@@ -105,6 +105,13 @@ withdrawals applied) and
 `run.stats["publish"]` (the change summary) are written for every verdict, so a held
 run shows what it would change.
 
+Metrics follow the stored verdict. After the transaction commits, and only then,
+`publish_run` and `release_run` count the verdict (`lawc_pipeline_verdicts_total`) and
+hand it to `lawc.health` (`record_judged`, `record_released`), which sets the
+`lawc_health_*` gauges from it, a fail-closed `quarantined` included
+([health checks §7.1](health.md#71-the-health-evaluators-metrics)). A transaction that
+fails moves no metric.
+
 ## 3. Publishing a staged document
 
 The pipeline writes through the models, not `Repository`, so it sees tombstoned rows

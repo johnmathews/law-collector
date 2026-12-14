@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the health tests](../tests/health/test_health_acceptance.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14: the acceptance runs, and the gauges against the stored verdict after an apply failure, a raising provider, a raising hook, a failed transaction and a release ([the health tests](../tests/health/test_health_stored_verdict.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -21,9 +21,10 @@ whether the source refused us, whether files declare an unknown schema version),
 compares the volume with the source's own recent history, and gives one of four
 verdicts: `publishable`, `quarantined`, `blocked`, or `held` (W6's hold rule, which the
 evaluator keeps). It then **triages** the run: a list of actions such as "retry",
-"back off and alert" or "open an incident", for the healer (W12) to carry out. Every
-verdict updates a few Prometheus metrics, and Grafana alert rules on those metrics send
-a Pushover notification when a source is stale, blocked, quarantined or held.
+"back off and alert" or "open an incident", for the healer (W12) to carry out. Once the
+pipeline has stored a verdict, a few Prometheus metrics show it, and Grafana alert rules
+on those metrics send a Pushover notification when a source is stale, blocked,
+quarantined or held.
 
 ## 2. Signals
 
@@ -158,8 +159,9 @@ as blank for `provisions` but adds nothing to `provisions.text`.
 ## 6. Triage
 
 `lawc.health.triage(assessment)` maps a judged run to actions. It is a pure function;
-the evaluator logs its result (`health triage`, with `actions`), counts it in
-`lawc_health_triage_actions_total`, and passes it to the `on_triage` hook.
+the evaluator logs its result (`health triage`, with `actions`) and passes it to the
+`on_triage` hook. Its actions are counted in `lawc_health_triage_actions_total` once
+the evaluator's verdict is stored (section 7.1).
 
 | Verdict | Cause | Actions |
 | --- | --- | --- |
@@ -187,7 +189,14 @@ run by the fetch layer, and the next attempt is the next scheduled run a day lat
 W12 consumes decisions by passing `on_triage=` to `HealthEvaluator`: an async callable
 that receives each `TriageDecision`. It runs inside the publish transaction, before
 the verdict is written, so it must only queue work (a procrastinate job), never commit,
-and should not raise: a hook that raises fails closed and quarantines the run.
+and should not raise.
+
+**A hook that raises fails closed.** The pipeline stores the run as `quarantined`, with
+the hook's error as the reason, and publishes nothing, whatever the evaluator decided.
+The metrics follow the stored verdict, not the decision the hook was given: the verdict
+gauge shows `quarantined`, the last-good gauge does not move to this run, the run is
+counted once in `lawc_health_quarantines_total{check="provider_error"}` (not under the
+checks the evaluator found), and the decision's actions are not counted.
 
 ## 7. Metrics
 
@@ -203,14 +212,14 @@ All carry the `lawc_health_` prefix and a `source` label (the source key).
 
 | Metric | Type | Labels | Value |
 | --- | --- | --- | --- |
-| `lawc_health_run_verdict` | gauge | `source`, `verdict` | 1 for the verdict of the source's latest judged run, 0 for the other three |
-| `lawc_health_last_run_timestamp_seconds` | gauge | `source` | when the latest run was judged (Unix time) |
-| `lawc_health_last_good_run_timestamp_seconds` | gauge | `source` | when the source's latest publishable run finished; the lag is `time() - this` |
-| `lawc_health_run_documents` | gauge | `source` | the latest run's volume |
+| `lawc_health_run_verdict` | gauge | `source`, `verdict` | 1 for the verdict stored for the source's latest judged run, 0 for the other three |
+| `lawc_health_last_run_timestamp_seconds` | gauge | `source` | when the latest run's verdict was stored (Unix time) |
+| `lawc_health_last_good_run_timestamp_seconds` | gauge | `source` | when the source's latest published run finished; the lag is `time() - this` |
+| `lawc_health_run_documents` | gauge | `source` | the volume of the latest run the evaluator measured |
 | `lawc_health_volume_baseline` | gauge | `source` | the baseline median it was compared with; absent while the band applies |
-| `lawc_health_run_changes` | gauge | `source` | the latest run's changed documents plus withdrawals (`run.changed_count`) |
-| `lawc_health_quarantines_total` | counter | `source`, `check` | quarantined runs, once per failed check (`completion`, `schema_drift`, `parse_failures`, `null_rate`, `fetch_failures`, `volume`) |
-| `lawc_health_triage_actions_total` | counter | `source`, `action` | triage actions decided (section 6) |
+| `lawc_health_run_changes` | gauge | `source` | that run's changed documents plus withdrawals (`run.changed_count`) |
+| `lawc_health_quarantines_total` | counter | `source`, `check` | quarantined runs, once per cause: each check that decided it (`completion`, `schema_drift`, `parse_failures`, `null_rate`, `fetch_failures`, `volume`), or `apply` (a staged item could not be applied) or `provider_error` (the provider or its hook raised) |
+| `lawc_health_triage_actions_total` | counter | `source`, `action` | triage actions of the evaluator's stored verdicts (section 6) |
 
 **How they differ from `lawc_pipeline_verdicts_total`.** The pipeline's counter counts
 every verdict written, `lawc release` included: use it for "how many runs were
@@ -220,13 +229,38 @@ resolves when a later run is good. Counters are also awkward to alert on here: a
 runs once a day, so its counter series are sparse, and `increase()` misses the first
 increment of a series that was just born.
 
-**When they change.** The evaluator sets them right after it decides, inside the
-publish transaction. If that transaction then fails, the gauges show a verdict that was
-never stored, until the next run. `lawc_health_last_good_run_timestamp_seconds` is
-read from the database at every judgement (the latest `finished_at` of the source's
-publishable runs, or this run's own when it is judged publishable), so a run published
-with `lawc release`, or by `lawc run` in another process, shows up at the next
-judgement.
+**When they change.** Nothing is set while a run is judged. `publish_run` stores the
+verdict, commits, and only then hands the verdict it stored to `lawc.health.record_judged`;
+`release_run` does the same through `record_released`. If the transaction fails, no
+metric moves. So the verdict gauge never shows a verdict the database does not hold,
+whichever path stored it:
+
+| The verdict was stored by | Verdict gauge and `last_run` | Last-good gauge | Volume, baseline, changes | Counted |
+| --- | --- | --- | --- | --- |
+| the evaluator | its verdict | this run's `finished_at` if published, else the latest good run the database knew | what it measured | each deciding check; each triage action |
+| an apply failure (the evaluator is never asked) | `quarantined` | unchanged | unchanged: the last run measured | `check="apply"` |
+| a provider that raised (the baseline query, say) | `quarantined` | unchanged | unchanged | `check="provider_error"` |
+| a hook that raised (section 6) | `quarantined` | the latest good run the database knew, never this run | what it measured | `check="provider_error"` alone; no actions |
+| another provider (`DefaultVerdictProvider`, a test's) | its verdict | this run's `finished_at` if published | unchanged | `apply` or `provider_error` only |
+| `lawc release` | `publishable`, only if the gauge showed this run; `last_run` stays | this run's `finished_at` | unchanged | nothing (`lawc_pipeline_verdicts_total` counts it) |
+
+- **The last-good gauge only moves forward,** to the latest `finished_at` of the
+  source's published runs, as `last_good_runs` and `restore_last_good` read it from the
+  database. It never takes the time of a run that was not published.
+- **The latest good run the database knew** is read in the evaluator's baseline query
+  (the source's other publishable runs), so a run published in another process
+  (`lawc release`, or `lawc run`, from the CLI) shows up here at the source's next
+  judgement.
+- **A release** changes the verdict gauge only when the run it publishes is the one the
+  gauge shows (the held run was the latest). After a newer run, the gauge keeps that
+  run's verdict, so a newer quarantine keeps alerting. `lawc release` from the CLI runs
+  in its own process, so its metrics end with it; the worker sees the release at the
+  next judgement, as above.
+- **Which metrics.** A `HealthEvaluator` records into its own `metrics` (tests give
+  each a private registry); any other provider and `lawc release` record into the
+  process-wide `HEALTH_METRICS`. The evaluator keeps what it measured for a run until
+  its verdict is stored, and drops the oldest of those it holds beyond 1,024 (runs
+  whose transaction failed).
 
 **After a restart** the gauges are empty until each source is judged again: the
 values live in the process. `lawc.health.restore_last_good(session_factory, sources)`
@@ -318,7 +352,7 @@ rule's `datasourceUid`; the test checks that all rules use one uid.
 ## 10. Verification
 
 Verified on 2026-12-14 against Postgres 17 in the local stack with
-`uv run pytest tests/health tests/pipeline/test_verdicts.py`:
+`uv run pytest tests/health tests/pipeline/test_verdicts.py tests/pipeline/test_publish.py`:
 
 - the acceptance runs (`test_health_acceptance.py`): healthy is `publishable`, volume halved
   is `quarantined`, all required values blank is `quarantined`, WAF responses are
@@ -332,3 +366,9 @@ Verified on 2026-12-14 against Postgres 17 in the local stack with
   (`test_health_grafana.py`)
 - `default_verdict_provider()` returns the health evaluator, and `held` results exactly
   when W6's hold rule says so (`tests/pipeline/test_verdicts.py`)
+- the gauges follow the stored verdict (`test_health_stored_verdict.py`, and the
+  health-gauge tests in `tests/pipeline/test_publish.py`): after an apply failure, a
+  provider or a baseline query that raises, and a hook that raises, the verdict gauge
+  shows `quarantined` and the last-good gauge stays; a transaction that fails moves
+  nothing; a published run, and a released held run, advance the last good run, and
+  releasing an older run leaves a newer run's verdict shown

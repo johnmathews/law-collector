@@ -185,8 +185,10 @@ async def test_the_triage_hook_gets_each_decision_and_fails_closed(
     async def collect(decision: TriageDecision) -> None:
         decisions.append(decision)
 
+    registry = CollectorRegistry()
+    metrics = HealthMetrics(registry)
     run_id = await add_run(started_at=monday, status=RunStatus.FAILED, verdict=None)
-    evaluator = HealthEvaluator(metrics=HealthMetrics(CollectorRegistry()), on_triage=collect)
+    evaluator = HealthEvaluator(metrics=metrics, on_triage=collect)
     await publish_run(run_env.session_factory, run_id, config=toy.config, provider=evaluator)
     (decision,) = decisions
     assert (decision.run_id, decision.verdict) == (run_id, RunVerdict.QUARANTINED)
@@ -196,9 +198,21 @@ async def test_the_triage_hook_gets_each_decision_and_fails_closed(
         raise RuntimeError("the incident store is down")
 
     healthy_id = await add_run(started_at=monday + timedelta(hours=1), verdict=None)
-    evaluator = HealthEvaluator(metrics=HealthMetrics(CollectorRegistry()), on_triage=broken)
+    evaluator = HealthEvaluator(metrics=metrics, on_triage=broken)
     outcome = await publish_run(
         run_env.session_factory, healthy_id, config=toy.config, provider=evaluator
     )
     assert outcome.verdict is RunVerdict.QUARANTINED
     assert "the incident store is down" in outcome.reason
+    # The gauges show the stored verdict, not the evaluator's `publishable`, and no run
+    # of the source was ever published, so there is still no last good run.
+    labels = {"source": "toy_source"}
+    verdicts = {
+        verdict.value: registry.get_sample_value(
+            "lawc_health_run_verdict", {**labels, "verdict": verdict.value}
+        )
+        for verdict in RunVerdict
+    }
+    assert verdicts == {"publishable": 0, "quarantined": 1, "held": 0, "blocked": 0}
+    last_good = "lawc_health_last_good_run_timestamp_seconds"
+    assert registry.get_sample_value(last_good, labels) is None
