@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
+from prometheus_client import CollectorRegistry
 from sqlalchemy import select
 
 from lawc.db.models import (
@@ -26,6 +27,8 @@ from lawc.db.models import (
 )
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.db.repository import Repository
+from lawc.health import HealthEvaluator, HealthMetrics
+from lawc.health import evaluator as health_evaluator
 from lawc.pipeline import (
     DefaultVerdictProvider,
     RunAlreadyJudgedError,
@@ -33,8 +36,10 @@ from lawc.pipeline import (
     UnknownRunError,
     Verdict,
     provision_hash,
+    release_run,
     takedown,
 )
+from lawc.pipeline import publish as publish_module
 from lawc.pipeline.apply import Applier
 from lawc.pipeline.verdicts import RunReview
 
@@ -712,3 +717,159 @@ async def test_a_new_number_at_the_same_path_is_published_as_renumbered(
     assert (event.details["number"], event.details["previous_number"]) == ("1a", "1")
     assert (event.details["text_changed"], event.details["similarity"]) == (False, 1.0)
     assert event.provision_version_id != event.previous_provision_version_id
+
+
+# --- the health gauges follow the stored verdict (docs/health.md §7.1) ------------------ #
+
+VERDICT_GAUGE = "lawc_health_run_verdict"
+LAST_GOOD_GAUGE = "lawc_health_last_good_run_timestamp_seconds"
+QUARANTINES = "lawc_health_quarantines_total"
+EARLIER = datetime(2026, 12, 13, 4, 40, tzinfo=UTC)  # the seeded last good run
+
+
+@pytest.fixture
+def gauges(monkeypatch: pytest.MonkeyPatch) -> HealthMetrics:
+    """Health metrics on a private registry, standing in for the process-wide ones.
+
+    A provider other than `HealthEvaluator`, and `lawc release`, record into
+    `HEALTH_METRICS`; the test swaps it, so nothing is shared between tests or workers.
+    The gauges start as after a publishable run that finished at `EARLIER`.
+    """
+    metrics = HealthMetrics(CollectorRegistry())
+    monkeypatch.setattr(health_evaluator, "HEALTH_METRICS", metrics)
+    for verdict in RunVerdict:
+        metrics.verdict.labels("toy_source", verdict.value).set(
+            1 if verdict is RunVerdict.PUBLISHABLE else 0
+        )
+    metrics.last_good.labels("toy_source").set(EARLIER.timestamp())
+    return metrics
+
+
+def _gauge(metrics: HealthMetrics, name: str, **labels: str) -> float | None:
+    return metrics.registry.get_sample_value(name, {"source": "toy_source", **labels})
+
+
+def _shows(metrics: HealthMetrics) -> list[str]:
+    """The verdicts the verdict gauge shows as 1 (exactly one, when it is consistent)."""
+    return [v.value for v in RunVerdict if _gauge(metrics, VERDICT_GAUGE, verdict=v.value) == 1]
+
+
+async def _unappliable_run(harness: "PipelineHarness") -> int:
+    good = harness.document("A")
+    run_id = await harness.run(good)
+    async with harness.env.session_factory.begin() as session:
+        session.add(
+            StagedItem(
+                run_id=run_id,
+                kind=StagedItemKind.DOCUMENT,
+                native_id="B",
+                raw_sha256=good[0].sha256,
+                ref={"native_id": "B", "url": "https://toy.example.test/docs/B.json"},
+                document={"work": {"native_id": "B"}},  # not a NormalizedDocument
+            )
+        )
+    return run_id
+
+
+async def test_an_apply_failure_shows_quarantined_and_keeps_the_last_good_run(
+    harness: "PipelineHarness", gauges: HealthMetrics
+) -> None:
+    # The evaluator is never asked: the change set could not be computed.
+    evaluator = HealthEvaluator(metrics=gauges)
+    outcome = await harness.publish(await _unappliable_run(harness), evaluator)
+    assert outcome.verdict is RunVerdict.QUARANTINED
+    assert _shows(gauges) == ["quarantined"]
+    assert _gauge(gauges, LAST_GOOD_GAUGE) == EARLIER.timestamp()
+    assert _gauge(gauges, QUARANTINES, check="apply") == 1
+
+
+async def test_a_baseline_that_cannot_be_read_shows_quarantined(
+    harness: "PipelineHarness", gauges: HealthMetrics, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def down(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("baseline query timed out")
+
+    monkeypatch.setattr(health_evaluator, "load_baseline", down)
+    outcome = await harness.publish_items(
+        harness.document("A"), provider=HealthEvaluator(metrics=gauges)
+    )
+    assert outcome.verdict is RunVerdict.QUARANTINED
+    assert _shows(gauges) == ["quarantined"]
+    assert _gauge(gauges, LAST_GOOD_GAUGE) == EARLIER.timestamp()
+    assert _gauge(gauges, QUARANTINES, check="provider_error") == 1
+
+
+async def test_any_provider_that_raises_shows_quarantined(
+    harness: "PipelineHarness", gauges: HealthMetrics
+) -> None:
+    class Broken:
+        async def judge(self, review: RunReview) -> Verdict:
+            raise RuntimeError("the verdict service is down")
+
+    outcome = await harness.publish_items(harness.document("A"), provider=Broken())
+    assert outcome.verdict is RunVerdict.QUARANTINED
+    assert _shows(gauges) == ["quarantined"]
+    assert _gauge(gauges, LAST_GOOD_GAUGE) == EARLIER.timestamp()
+    assert _gauge(gauges, QUARANTINES, check="provider_error") == 1
+
+
+async def test_a_published_run_advances_the_last_good_run_to_its_finish(
+    harness: "PipelineHarness", gauges: HealthMetrics
+) -> None:
+    outcome = await harness.publish_items(harness.document("A"))  # FixedVerdict: publishable
+    run = await harness.the_run(outcome.run_id)
+    assert run.finished_at is not None
+    assert _shows(gauges) == ["publishable"]
+    assert _gauge(gauges, LAST_GOOD_GAUGE) == run.finished_at.timestamp()
+
+
+async def test_a_publish_that_rolls_back_moves_no_gauge(
+    harness: "PipelineHarness",
+    gauges: HealthMetrics,
+    fixed_verdict: "type[FixedVerdict]",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def lost(*args: object, **kwargs: object) -> None:
+        raise ConnectionError("the database went away")
+
+    monkeypatch.setattr(publish_module, "_record", lost)
+    with pytest.raises(ConnectionError):
+        await harness.publish_items(
+            harness.document("A"), provider=fixed_verdict(RunVerdict.QUARANTINED, "bad")
+        )
+    assert _shows(gauges) == ["publishable"]
+    assert _gauge(gauges, LAST_GOOD_GAUGE) == EARLIER.timestamp()
+    assert _gauge(gauges, QUARANTINES, check="provider_error") is None
+
+
+async def test_releasing_the_held_run_shows_publishable_and_advances_the_last_good_run(
+    harness: "PipelineHarness", gauges: HealthMetrics, fixed_verdict: "type[FixedVerdict]"
+) -> None:
+    held = await harness.publish_items(
+        harness.document("A"), provider=fixed_verdict(RunVerdict.HELD, "too many")
+    )
+    assert _shows(gauges) == ["held"]
+    assert _gauge(gauges, LAST_GOOD_GAUGE) == EARLIER.timestamp()
+
+    await release_run(harness.env.session_factory, held.run_id)
+    run = await harness.the_run(held.run_id)
+    assert run.finished_at is not None
+    assert _shows(gauges) == ["publishable"]
+    assert _gauge(gauges, LAST_GOOD_GAUGE) == run.finished_at.timestamp()
+
+
+async def test_releasing_an_older_run_leaves_the_newer_runs_verdict(
+    harness: "PipelineHarness", gauges: HealthMetrics, fixed_verdict: "type[FixedVerdict]"
+) -> None:
+    held = await harness.publish_items(
+        harness.document("A"), provider=fixed_verdict(RunVerdict.HELD, "too many")
+    )
+    await harness.publish_items(
+        harness.document("B"), provider=fixed_verdict(RunVerdict.QUARANTINED, "blank titles")
+    )
+    await release_run(harness.env.session_factory, held.run_id)
+    run = await harness.the_run(held.run_id)
+    assert run.finished_at is not None
+    # The newest run is still quarantined, so its alert keeps firing; the data is fresh.
+    assert _shows(gauges) == ["quarantined"]
+    assert _gauge(gauges, LAST_GOOD_GAUGE) == run.finished_at.timestamp()

@@ -1,0 +1,374 @@
+# Health checks, verdicts, metrics and alerts
+
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14: the acceptance runs, and the gauges against the stored verdict after an apply failure, a raising provider, a raising hook, a failed transaction and a release ([the health tests](../tests/health/test_health_stored_verdict.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+
+> Purpose
+>
+> How law-collector decides whether a run is healthy enough to publish, what it does
+> about a run that is not, which Prometheus metrics it exposes, and the Grafana
+> dashboard and alert rules that page the owner. Read it before tuning a threshold,
+> onboarding a source (its `health` settings), adding an alert, or building the healer
+> (W11, W12), which consumes the triage decisions and must emit the metrics listed in
+> section 7.3. The verdict seam itself is in [the pipeline](pipeline.md#2-verdicts).
+
+## 1. In one paragraph
+
+After every run the pipeline asks a **verdict provider** whether the run may publish
+([pipeline §2](pipeline.md#2-verdicts)). The default provider is the **health evaluator**
+(`lawc.health.HealthEvaluator`). It measures the run (how many documents it found, how
+many required fields came back blank, how many documents failed to parse or fetch,
+whether the source refused us, whether files declare an unknown schema version),
+compares the volume with the source's own recent history, and gives one of four
+verdicts: `publishable`, `quarantined`, `blocked`, or `held` (W6's hold rule, which the
+evaluator keeps). It then **triages** the run: a list of actions such as "retry",
+"back off and alert" or "open an incident", for the healer (W12) to carry out. Once the
+pipeline has stored a verdict, a few Prometheus metrics show it, and Grafana alert rules
+on those metrics send a Pushover notification when a source is stale, blocked,
+quarantined or held.
+
+## 2. Signals
+
+A signal is one measurement of a run. All of them come from the `run` row and the
+change summary the pipeline computed; nothing is fetched again.
+
+| Signal | Read from | What it is |
+| --- | --- | --- |
+| Volume | `run.discovered_count` | documents and withdrawals the source listed (duplicates excluded) |
+| Volume baseline | earlier runs (section 4) | median and MAD of the volume of comparable earlier runs |
+| Null rate per required field | `run.stats["required_fields"]` | `blank / total` for each `health.required_fields` path |
+| Parse and schema failures | `run.stats["failures"]` | (`parse` + `invalid_document`) / `run.fetched_count` |
+| Fetch failures | `run.stats["failures"]` | (`fetch` + `hash_mismatch` + `host_not_allowed`) / documents the run tried to fetch |
+| Status-class mix | `run.stats["fetch_outcomes"]` | fetch-layer outcomes counted: `ok`, `not_modified`, `blocked`, `not_found`, `gone`, `throttled`, `error` |
+| Blocked | `fetch_outcomes["blocked"]` | requests refused by a WAF, a bot challenge or a 403 |
+| Schema-version change | `run.stats["schema_drift"]` | files declaring a version that `source.toml` does not list (F15) |
+| Share of documents changed | `RunReview.changes` | works changed or withdrawn ÷ works published before the run (W6's share) |
+
+The fetch layer's outcomes stand in for HTTP status classes: `ok` is a 2xx, `throttled`
+a 429, `not_found`/`gone` a 404/410, `error` a 5xx, a network error or an undeclared
+status ([fetch layer §4](fetch-layer.md#4-outcomes)). The run's statistics keep the
+outcomes, not the raw status codes.
+
+## 3. Checks and the order of the rules
+
+Each check turns a signal into a finding. The evaluator composes them with W6's rules
+through `first_verdict`, in this order; the first rule that objects decides the verdict:
+
+| # | Rule | Fails when | Verdict |
+| --- | --- | --- | --- |
+| 1 | `blocked` | any fetch outcome was `blocked` | `blocked` |
+| 2 | W6's `completion_rule` | the run did not succeed (`failed`, `cancelled`) | `quarantined` |
+| 3 | `schema_drift` | a file declares a schema version `source.toml` does not list | `quarantined` |
+|   | `parse_failures` | the parse failure rate is above `health_parse_failure_rate_max` | `quarantined` |
+|   | `null_rate` | a required field's blank rate is above `health_null_rate_max` | `quarantined` |
+|   | `fetch_failures` | the fetch failure rate is above `health_fetch_failure_rate_max` | `quarantined` |
+|   | `volume` | the volume is anomalously low (section 4) | `quarantined` |
+| 4 | W6's `hold_rule` | the changed share is above `health.change_threshold` | `held` |
+| - | none of the above | | `publishable` |
+
+The checks in row 3 form one rule: all of them run, and the reason lists every one
+that failed, so the healer sees the whole picture.
+
+Why this order:
+
+- **Blocked first.** A source that refuses us usually breaks discovery too, so the run
+  ends `failed`. Blocked must still win: it calls for backing off, not for a parser fix.
+  The fetch layer stops contacting a host for the rest of the run once it blocks, so a
+  single `blocked` outcome already means the run is incomplete.
+- **Completion before the health checks.** The counts of a run that broke off say
+  nothing about the source.
+- **Quarantine before hold.** A broken parser that blanks every article also "changes"
+  every work. Holding it would invite `lawc release`, which would publish the damage.
+  Quarantined runs can never be released.
+
+The verdict's reason names each failed check with its numbers, for example
+`health checks failed: provisions.text is blank in 120 of 120 values (100%, limit 20%);
+nothing is published and the raw data stays staged`. A publishable run's reason says
+what was compared, and notes a busy day.
+
+## 4. The volume baseline
+
+**Which runs count.** The baseline is the same source's earlier runs that:
+
+- started in the 28 days before this run (`health_baseline_days`);
+- succeeded and were judged `publishable` (released held runs included), so a broken
+  day never becomes the norm;
+- were not backfills (a backfill's volume depends on its window), and
+- started on the **same weekday** as this run, in the source's schedule timezone.
+
+The weekday matters because publications follow the working week: a Sunday gazette
+run finds far fewer items than a Tuesday one, and comparing it with a mixed median
+would quarantine every weekend. 28 days gives up to four runs per weekday.
+
+**Too few runs.** With fewer than `health_baseline_min_runs` (3) such runs, as for a
+new source in its first three weeks, the evaluator uses the band in `source.toml`
+instead: a volume below `health.volume_min` quarantines. A volume above
+`health.volume_max` is only noted.
+
+**Median and MAD, in plain words.** The median is the middle value of the earlier
+volumes; one strange day cannot move it. The MAD (median absolute deviation) is the
+median distance of those volumes from their median: how much the volume normally
+wobbles. The evaluator turns the gap between today's volume and the median into a
+robust score, `(volume − median) / scale`, where `scale` is `1.4826 × MAD` (which makes
+the score comparable with a standard deviation), but never less than 10% of the median
+or 1 document. The floor matters when the history is constant: then the MAD is 0, and
+without a floor a dip of one document would score minus infinity.
+
+**When the volume quarantines.** Only on the low side, and only when both hold:
+
+- the volume is below `health_volume_min_ratio` (60%) of the median, and
+- the robust score is at or below `−health_volume_z` (−3.5).
+
+| History (same weekday) | Today | Score | Verdict |
+| --- | --- | --- | --- |
+| 100, 98, 102, 100 | 50 (halved) | about −5 | `quarantined` |
+| 100, 98, 102, 100 | 95 (a small dip) | about −0.5 | publishable |
+| 100, 98, 102, 100 | 400 (a busy day) | about +30 | publishable, noted |
+| 40, 100, 160, 100 | 50 | about −1.1 | publishable: normal wobble |
+
+**A high volume never quarantines.** A busy day (a large consolidation, the year's
+first Official Journal) is real; the reason notes it and the documents gauge shows it.
+If a busy day also changes too much of the collection, W6's hold rule holds it.
+
+**A lasting drop does not quarantine forever.** A quarantined run does not move
+discovery forward (the pipeline rediscovers from the last *published* run), so after a
+real, lasting drop each run covers a longer window and its volume climbs back towards
+the baseline's level. At the latest, 28 days after the last good run no comparable run
+is left in the window and the `source.toml` band applies. The owner is alerted on each
+quarantined run meanwhile.
+
+## 5. Thresholds
+
+The thresholds are settings (`src/lawc/config.py`, `.env.example`), read once per
+process when `default_verdict_provider()` builds the evaluator.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `LAWC_HEALTH_BASELINE_DAYS` | 28 | how far back the baseline looks |
+| `LAWC_HEALTH_BASELINE_MIN_RUNS` | 3 | runs on the same weekday needed before the baseline replaces the band |
+| `LAWC_HEALTH_VOLUME_MIN_RATIO` | 0.6 | a volume below this share of the median may quarantine |
+| `LAWC_HEALTH_VOLUME_Z` | 3.5 | and only if its robust score is at or below minus this |
+| `LAWC_HEALTH_NULL_RATE_MAX` | 0.2 | the highest blank rate a required field may have |
+| `LAWC_HEALTH_PARSE_FAILURE_RATE_MAX` | 0.05 | the highest share of fetched documents that may fail to parse |
+| `LAWC_HEALTH_FETCH_FAILURE_RATE_MAX` | 0.2 | the highest share of documents that may fail to fetch |
+
+`health.required_fields` should name only fields a source always fills: a field that is
+legitimately blank in more than a fifth of documents does not belong there. List
+`provisions` as well as `provisions.text`: a document with no provisions at all counts
+as blank for `provisions` but adds nothing to `provisions.text`.
+
+## 6. Triage
+
+`lawc.health.triage(assessment)` maps a judged run to actions. It is a pure function;
+the evaluator logs its result (`health triage`, with `actions`) and passes it to the
+`on_triage` hook. Its actions are counted in `lawc_health_triage_actions_total` once
+the evaluator's verdict is stored (section 7.1).
+
+| Verdict | Cause | Actions |
+| --- | --- | --- |
+| `publishable` | | none |
+| `held` | too much changed at once | `await_release`: the owner reviews it and runs `lawc release` |
+| `blocked` | WAF, bot challenge, 403 | `back_off_and_alert` |
+| `quarantined` | transient: the failures are network errors, 5xx or 429 | `quarantine`, `retry` |
+| `quarantined` | drift: anything else (parse failures, blank fields, schema drift, low volume, 404s, a collector error) | `quarantine`, `try_fallback_route`, `open_incident` |
+
+A failure counts as transient when the run's `error` and `throttled` fetch outcomes
+outnumber its `not_found` and `gone` ones and no document failed a hash or host check.
+Triage looks only at the deciding rule's checks: for a run that did not complete, that
+is the completion rule alone, because its other counts are partial.
+
+**What is wired now.** The verdict itself is enforced by the pipeline: nothing
+publishes unless `publishable`. A blocked host is already left alone for the rest of the
+run by the fetch layer, and the next attempt is the next scheduled run a day later; the
+"source blocked" alert is the alert. The other actions are data for the healer:
+
+- `retry` and `try_fallback_route` mean queueing a run with `defer_run(...)`
+  (`route=` for the fallback, which `lawc.runs` owns). The decision carries the route
+  the run used (`TriageDecision.route`).
+- `open_incident` is for W12's incident lifecycle.
+
+W12 consumes decisions by passing `on_triage=` to `HealthEvaluator`: an async callable
+that receives each `TriageDecision`. It runs inside the publish transaction, before
+the verdict is written, so it must only queue work (a procrastinate job), never commit,
+and should not raise.
+
+**A hook that raises fails closed.** The pipeline stores the run as `quarantined`, with
+the hook's error as the reason, and publishes nothing, whatever the evaluator decided.
+The metrics follow the stored verdict, not the decision the hook was given: the verdict
+gauge shows `quarantined`, the last-good gauge does not move to this run, the run is
+counted once in `lawc_health_quarantines_total{check="provider_error"}` (not under the
+checks the evaluator found), and the decision's actions are not counted.
+
+## 7. Metrics
+
+**Prometheus in two lines.** Every law-collector process serves its metrics at
+`/metrics`; Prometheus reads (scrapes) them every few seconds and stores each value
+over time. A *gauge* is a value that goes up and down (the time of the last good run);
+a *counter* only goes up, and `increase(...[1d])` turns it into "how many in the last
+day".
+
+### 7.1 The health evaluator's metrics
+
+All carry the `lawc_health_` prefix and a `source` label (the source key).
+
+| Metric | Type | Labels | Value |
+| --- | --- | --- | --- |
+| `lawc_health_run_verdict` | gauge | `source`, `verdict` | 1 for the verdict stored for the source's latest judged run, 0 for the other three |
+| `lawc_health_last_run_timestamp_seconds` | gauge | `source` | when the latest run's verdict was stored (Unix time) |
+| `lawc_health_last_good_run_timestamp_seconds` | gauge | `source` | when the source's latest published run finished; the lag is `time() - this` |
+| `lawc_health_run_documents` | gauge | `source` | the volume of the latest run the evaluator measured |
+| `lawc_health_volume_baseline` | gauge | `source` | the baseline median it was compared with; absent while the band applies |
+| `lawc_health_run_changes` | gauge | `source` | that run's changed documents plus withdrawals (`run.changed_count`) |
+| `lawc_health_quarantines_total` | counter | `source`, `check` | quarantined runs, once per cause: each check that decided it (`completion`, `schema_drift`, `parse_failures`, `null_rate`, `fetch_failures`, `volume`), or `apply` (a staged item could not be applied) or `provider_error` (the provider or its hook raised) |
+| `lawc_health_triage_actions_total` | counter | `source`, `action` | triage actions of the evaluator's stored verdicts (section 6) |
+
+**How they differ from `lawc_pipeline_verdicts_total`.** The pipeline's counter counts
+every verdict written, `lawc release` included: use it for "how many runs were
+quarantined this month". `lawc_health_run_verdict` is the *current state* of each
+source, which is what an alert should look at: it fires while the latest run is bad and
+resolves when a later run is good. Counters are also awkward to alert on here: a source
+runs once a day, so its counter series are sparse, and `increase()` misses the first
+increment of a series that was just born.
+
+**When they change.** Nothing is set while a run is judged. `publish_run` stores the
+verdict, commits, and only then hands the verdict it stored to `lawc.health.record_judged`;
+`release_run` does the same through `record_released`. If the transaction fails, no
+metric moves. So the verdict gauge never shows a verdict the database does not hold,
+whichever path stored it:
+
+| The verdict was stored by | Verdict gauge and `last_run` | Last-good gauge | Volume, baseline, changes | Counted |
+| --- | --- | --- | --- | --- |
+| the evaluator | its verdict | this run's `finished_at` if published, else the latest good run the database knew | what it measured | each deciding check; each triage action |
+| an apply failure (the evaluator is never asked) | `quarantined` | unchanged | unchanged: the last run measured | `check="apply"` |
+| a provider that raised (the baseline query, say) | `quarantined` | unchanged | unchanged | `check="provider_error"` |
+| a hook that raised (section 6) | `quarantined` | the latest good run the database knew, never this run | what it measured | `check="provider_error"` alone; no actions |
+| another provider (`DefaultVerdictProvider`, a test's) | its verdict | this run's `finished_at` if published | unchanged | `apply` or `provider_error` only |
+| `lawc release` | `publishable`, only if the gauge showed this run; `last_run` stays | this run's `finished_at` | unchanged | nothing (`lawc_pipeline_verdicts_total` counts it) |
+
+- **The last-good gauge only moves forward,** to the latest `finished_at` of the
+  source's published runs, as `last_good_runs` and `restore_last_good` read it from the
+  database. It never takes the time of a run that was not published.
+- **The latest good run the database knew** is read in the evaluator's baseline query
+  (the source's other publishable runs), so a run published in another process
+  (`lawc release`, or `lawc run`, from the CLI) shows up here at the source's next
+  judgement.
+- **A release** changes the verdict gauge only when the run it publishes is the one the
+  gauge shows (the held run was the latest). After a newer run, the gauge keeps that
+  run's verdict, so a newer quarantine keeps alerting. `lawc release` from the CLI runs
+  in its own process, so its metrics end with it; the worker sees the release at the
+  next judgement, as above.
+- **Which metrics.** A `HealthEvaluator` records into its own `metrics` (tests give
+  each a private registry); any other provider and `lawc release` record into the
+  process-wide `HEALTH_METRICS`. The evaluator keeps what it measured for a run until
+  its verdict is stored, and drops the oldest of those it holds beyond 1,024 (runs
+  whose transaction failed).
+
+**After a restart** the gauges are empty until each source is judged again: the
+values live in the process. `lawc.health.restore_last_good(session_factory, sources)`
+sets the last-good gauge from the database; the worker should call it at start for its
+enabled sources (W18 wires it). Until then, the stale alert cannot fire for a source
+that is never judged after a restart; the home server's scrape-target alert covers a
+worker that is down altogether.
+
+### 7.2 Metrics from other parts, on the dashboard
+
+| Metric | From | Labels |
+| --- | --- | --- |
+| `lawc_fetch_results_total` | the fetch layer ([§6](fetch-layer.md#6-metrics)) | `host`, `outcome` |
+| `lawc_run_schema_drift_total` | runs ([§6](collectors.md#6-runs)) | `source`, `schema_version` |
+| `lawc_runs_total` | runs | `source`, `kind`, `status` |
+| `lawc_pipeline_verdicts_total` | the pipeline ([§6](pipeline.md#6-change-events)) | `source`, `verdict` |
+| `lawc_pipeline_change_events_total` | the pipeline | `source`, `kind` |
+
+### 7.3 The healer's metrics: a contract for W11 and W12
+
+Two alert rules read metrics that W11 and W12 will emit. They carry the `lawc_healer_`
+prefix (the `lawc.healer` package), and must be exposed by the process that runs the
+healer, with exactly these names and labels:
+
+| Metric | Type | Labels | Value | Emitted by |
+| --- | --- | --- | --- | --- |
+| `lawc_healer_incidents` | gauge | `source`, `state` | incidents now in each state (`open`, `investigating`, `fix_proposed`, `unhealed`, `partly_healed`, `healed`) | W12 |
+| `lawc_healer_agent_budget_exhausted` | gauge | none | 1 when this month's agent spend has reached the cap, else 0 | W11 |
+
+Until they exist, the two rules see no data and stay quiet (`noDataState: OK`).
+
+## 8. Grafana: dashboard and alert rules
+
+`deploy/grafana/` holds files in Grafana's file-provisioning format; W18 loads them
+into the home server's Grafana:
+
+- `dashboards/law-collector-health.json`: one row per question. Is each source fresh
+  (hours since its last good run), what was each source's latest verdict, documents per
+  run against the baseline, changes per run, quarantines by check, fetch outcomes, and
+  schema drift, then the healer's incidents and budget. It reads Prometheus through a
+  `datasource` variable, and a `source` variable filters it to some sources.
+- `alerts/health.json`: the alert rules, one group (`law-collector health`) in folder
+  `law-collector`, evaluated every minute, each sending to the `Pushover` contact point.
+
+**Alerting in plain words.** A Grafana alert rule runs a Prometheus query every minute
+(query `A`), tests the result against a threshold (expression `T`), and fires for each
+series (here: each source) that passes it. Firing sends a Pushover notification whose
+text is the rule's `summary` annotation; when the series no longer passes, Grafana sends
+a "resolved" one. "No data" means the query returned nothing (no source judged yet);
+these rules treat that as normal.
+
+| Rule | Query `A` | Fires when | What to do |
+| --- | --- | --- | --- |
+| law-collector: source stale | hours since `lawc_health_last_good_run_timestamp_seconds` | more than 36 h | look at the source's recent runs and their verdict reasons; a run may be quarantined, held or not running at all |
+| law-collector: source blocked | `lawc_health_run_verdict{verdict="blocked"}` | 1 | the source refused us; never work around it. Check the hosts' rate limits, then ask the source owner |
+| law-collector: run quarantined | `lawc_health_run_verdict{verdict="quarantined"}` | 1 | read the run's `verdict_reason`; the incident (W12) tracks the fix |
+| law-collector: run held for review | `lawc_health_run_verdict{verdict="held"}` | 1 | check the run's change summary, then `lawc release <run_id>` |
+| law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand |
+| law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
+
+The held rule is not in the M1 plan's list; it is there because a held run publishes
+nothing until the owner acts, and otherwise the owner would hear of it only 36 hours
+later, from the stale rule. W12 adds its own rules for `fix_proposed` and
+`partly_healed` in `deploy/grafana/alerts/`.
+
+**Notification text.** Each rule's `summary` is the whole message, one line, such as
+`nl_bwb: no publishable run for 41 h`. A value is read only inside
+`{{ with $values.A }}…{{ else }}[no data]{{ end }}`: when Prometheus cannot be reached,
+`$values` is empty, and an unguarded `$values.A.Value` makes Grafana send the raw
+template text to the phone. `tests/health/test_health_grafana.py` checks this, that
+every rule the plan asks for exists, and that every metric a query or panel reads is
+listed in section 7.
+
+**The data source.** The rules name Prometheus by uid (`cethp6u3gnwg0b`, the home
+server's, from its reference export). If Grafana's uid differs, change it in every
+rule's `datasourceUid`; the test checks that all rules use one uid.
+
+## 9. Known limits
+
+- **One baseline per weekday,** not per route: a run on a fallback route is compared
+  with the primary route's volume.
+- **Public holidays** look like a low-volume weekday and quarantine that day's run
+  (and alert). The next run rediscovers its items.
+- **A required field that is blank in a tiny run** (one of two documents) quarantines
+  it: there is no minimum count.
+- **Triage actions are not executed yet** (section 6): retries and fallback routes
+  wait for W12.
+
+## 10. Verification
+
+Verified on 2026-12-14 against Postgres 17 in the local stack with
+`uv run pytest tests/health tests/pipeline/test_verdicts.py tests/pipeline/test_publish.py`:
+
+- the acceptance runs (`test_health_acceptance.py`): healthy is `publishable`, volume halved
+  is `quarantined`, all required values blank is `quarantined`, WAF responses are
+  `blocked` (even when the run failed), and a busy day of four times the median with
+  field rates intact is `publishable`; the same through `publish_run` against
+  Postgres, with a baseline the evaluator reads from the database
+- each signal and check (`test_health_signals.py`, `test_health_checks.py`), the
+  baseline query and the triage hook (`test_health_baseline.py`), triage
+  (`test_health_triage.py`), metrics (`test_health_metrics.py`), the thresholds against
+  the settings (`test_health_thresholds.py`), and the Grafana files
+  (`test_health_grafana.py`)
+- `default_verdict_provider()` returns the health evaluator, and `held` results exactly
+  when W6's hold rule says so (`tests/pipeline/test_verdicts.py`)
+- the gauges follow the stored verdict (`test_health_stored_verdict.py`, and the
+  health-gauge tests in `tests/pipeline/test_publish.py`): after an apply failure, a
+  provider or a baseline query that raises, and a hook that raises, the verdict gauge
+  shows `quarantined` and the last-good gauge stays; a transaction that fails moves
+  nothing; a published run, and a released held run, advance the last good run, and
+  releasing an older run leaves a newer run's verdict shown

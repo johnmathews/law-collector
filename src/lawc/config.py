@@ -54,6 +54,15 @@ class Settings(BaseSettings):
     metrics_port: int = Field(default=9100, ge=0, le=65535)
     worker_interval_seconds: float = Field(default=30.0, gt=0)
 
+    # Health checks (W10): what makes a run quarantined. docs/health.md §4 and §5 explain each.
+    health_baseline_days: int = Field(default=28, ge=1)
+    health_baseline_min_runs: int = Field(default=3, ge=1)
+    health_volume_min_ratio: float = Field(default=0.6, gt=0, lt=1)
+    health_volume_z: float = Field(default=3.5, gt=0)
+    health_null_rate_max: float = Field(default=0.2, ge=0, lt=1)
+    health_parse_failure_rate_max: float = Field(default=0.05, ge=0, lt=1)
+    health_fetch_failure_rate_max: float = Field(default=0.2, ge=0, lt=1)
+
     # The standard local demo login (see CLAUDE.md). The account itself is seeded by the
     # accounts work (W13/W17); every seed must check `demo_login_allowed` first.
     demo_email: str = "demo@example.com"

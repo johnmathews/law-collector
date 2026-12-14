@@ -16,6 +16,10 @@
    for a publishable run only, append the change events, last, so the change-event
    triggers (one writer at a time, publishable runs only) hold their lock briefly.
 
+After the commit, and only then, it counts the verdict and sets the `lawc_health_*`
+gauges from the verdict it stored (`lawc.health.record_judged`), so they never show a
+verdict the database does not hold (docs/health.md §7.1).
+
 `release_run` publishes a held run the same way, against the state current at release,
 without asking for a verdict again. `takedown` withdraws a work or an expression on
 request, outside any run. docs/pipeline.md §3, §6 and §7 give the rules.
@@ -23,7 +27,8 @@ request, outside any run. docs/pipeline.md §3, §6 and §7 give the rules.
 
 import logging
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from typing import Any, Literal
 
 from prometheus_client import Counter as PromCounter
 from sqlalchemy import func, insert, select, update
@@ -63,6 +68,11 @@ CHANGE_EVENTS = PromCounter(
     "lawc_pipeline_change_events", "Change events published by runs.", ["source", "kind"]
 )
 VERDICTS = PromCounter("lawc_pipeline_verdicts", "Verdicts given to runs.", ["source", "verdict"])
+
+FailedClosed = Literal["apply", "provider_error"]
+"""Why `publish_run` quarantined a run without the provider's verdict: a staged item could
+not be applied (`apply`), or the provider, or its triage hook, raised (`provider_error`).
+`lawc_health_quarantines_total` counts the run under this `check` (docs/health.md §7.1)."""
 
 # --- what publishing returns ------------------------------------------------------ #
 
@@ -182,10 +192,14 @@ async def _record(
     verdict: Verdict,
     changes: ChangeSummary,
     events: list[PendingEvent],
-) -> int:
-    """Write the verdict on the run; for a publishable run, append its events."""
+) -> tuple[int, datetime | None]:
+    """Write the verdict on the run; for a publishable run, append its events.
+
+    Returns the number of events written and the run's `finished_at`, which the
+    last-good gauge takes once the transaction commits.
+    """
     stats = {**run.stats, "publish": changes.as_json()}
-    await session.execute(
+    finished_at: datetime | None = await session.scalar(
         update(Run)
         .where(Run.id == run.id)
         .values(
@@ -194,9 +208,10 @@ async def _record(
             changed_count=changes.changed_items,
             stats=stats,
         )
+        .returning(Run.finished_at)
     )
     if verdict.verdict is not RunVerdict.PUBLISHABLE or not events:
-        return 0
+        return 0, finished_at
     await session.flush()  # the verdict first: the trigger checks it at each insert
     await session.execute(
         insert(ChangeEvent),
@@ -215,7 +230,7 @@ async def _record(
             for event in events
         ],
     )
-    return len(events)
+    return len(events), finished_at
 
 
 def _count(outcome: PublishOutcome) -> None:
@@ -247,8 +262,10 @@ async def publish_run(
 
     Raises `UnknownRunError`, `RunNotFinishedError` or `RunAlreadyJudgedError` (nothing
     is written then). A staged item that cannot be applied, or a provider that raises,
-    gives the verdict `quarantined`.
+    gives the verdict `quarantined`. The health gauges are set from the stored verdict
+    after the commit; a transaction that fails moves none of them.
     """
+    failed_closed: FailedClosed | None = None
     async with session_factory() as session, session.begin():
         locked = await _lock_run(session, run_id)
         if locked is None:
@@ -265,6 +282,7 @@ async def publish_run(
         savepoint = await session.begin_nested()
         failure = await _apply_all(publisher, run_id)
         if failure is not None:
+            failed_closed = "apply"
             verdict = Verdict(
                 RunVerdict.QUARANTINED,
                 f"{failure}; nothing was published and the raw data stays staged",
@@ -276,6 +294,7 @@ async def publish_run(
                 )
             except Exception as error:  # fail closed: no verdict, no publication
                 log.exception("the verdict provider failed", extra={"run_id": run_id})
+                failed_closed = "provider_error"
                 verdict = Verdict(
                     RunVerdict.QUARANTINED,
                     f"the verdict provider failed ({short_error(error)}), so the run is "
@@ -285,7 +304,7 @@ async def publish_run(
             await savepoint.commit()
         else:
             await savepoint.rollback()
-        written = await _record(session, run, verdict, changes, publisher.events)
+        written, finished_at = await _record(session, run, verdict, changes, publisher.events)
 
     outcome = PublishOutcome(
         run_id=run_id,
@@ -297,6 +316,10 @@ async def publish_run(
         events=written,
     )
     _count(outcome)
+    # Imported here, not at the top: lawc.health imports lawc.pipeline.verdicts.
+    from lawc.health import record_judged
+
+    record_judged(outcome, finished_at=finished_at, provider=provider, failed_closed=failed_closed)
     return outcome
 
 
@@ -336,7 +359,9 @@ async def release_run(
 ) -> PublishOutcome:
     """Publish a held run against the state current now (`lawc release`).
 
-    The hold rule is not applied again: a person reviewed the run. Raises
+    The hold rule is not applied again: a person reviewed the run. After the commit the
+    last-good gauge advances, and the verdict gauge shows `publishable` if it showed
+    this run (docs/health.md §7.1). Raises
     `ReleaseRefusedError` for a run that is not held, and `PublishFailedError` when a
     staged item cannot be applied (the run stays held, nothing is published).
     """
@@ -357,7 +382,7 @@ async def release_run(
         verdict = Verdict(
             RunVerdict.PUBLISHABLE, f"{released}; it was held: {locked.verdict_reason}"
         )
-        written = await _record(session, run, verdict, changes, publisher.events)
+        written, finished_at = await _record(session, run, verdict, changes, publisher.events)
 
     outcome = PublishOutcome(
         run_id=run_id,
@@ -369,6 +394,9 @@ async def release_run(
         events=written,
     )
     _count(outcome)
+    from lawc.health import record_released  # not at the top: see publish_run
+
+    record_released(outcome, finished_at=finished_at)
     return outcome
 
 

@@ -65,8 +65,8 @@ A verdict provider is anything with `async judge(review: RunReview) -> Verdict`
 | `changes` | the `ChangeSummary` (section 6) the run would publish |
 | `session` | the publish transaction's session, for reads such as a 28-day baseline |
 
-The default, `DefaultVerdictProvider`, applies W6's two rules in order. The first rule
-that returns a verdict wins; if neither does, the run is `publishable`.
+W6's own provider, `DefaultVerdictProvider`, applies W6's two rules in order. The first
+rule that returns a verdict wins; if neither does, the run is `publishable`.
 
 | Rule | Function | Verdict |
 | --- | --- | --- |
@@ -91,16 +91,26 @@ never a change, even when the same run brings a second version of it (a new law 
 same-day amendment) or withdraws it, so the share never exceeds 100%. The share must be
 strictly above the threshold to hold.
 
-W10 replaces the default by returning its own provider from
-`lawc.pipeline.default_verdict_provider()`, and keeps W6's rule by calling
-`hold_rule(review)` (and `completion_rule`) from its own `judge`; `first_verdict(...)`
-composes rules. A provider that raises, or a staged item that cannot be applied, fails
-closed: the run is `quarantined` and the reason names the error.
+`lawc.pipeline.default_verdict_provider()`, which scheduled jobs, `lawc run` and
+`lawc backfill` use, returns W10's health evaluator (`lawc.health.HealthEvaluator`,
+[health checks](health.md)). It composes these two rules with its own through
+`first_verdict(...)`: `blocked` first, then `completion_rule`, then its health checks
+(`quarantined`), then `hold_rule`, so `held` results exactly when the hold rule says so
+and no health check failed. `DefaultVerdictProvider` stays for tests and for running
+W6's rules alone. A provider that raises, or a staged item that cannot be applied,
+fails closed: the run is `quarantined` and the reason names the error.
 
 `run.verdict`, `run.verdict_reason`, `run.changed_count` (changed documents plus
 withdrawals applied) and
 `run.stats["publish"]` (the change summary) are written for every verdict, so a held
 run shows what it would change.
+
+Metrics follow the stored verdict. After the transaction commits, and only then,
+`publish_run` and `release_run` count the verdict (`lawc_pipeline_verdicts_total`) and
+hand it to `lawc.health` (`record_judged`, `record_released`), which sets the
+`lawc_health_*` gauges from it, a fail-closed `quarantined` included
+([health checks §7.1](health.md#71-the-health-evaluators-metrics)). A transaction that
+fails moves no metric.
 
 ## 3. Publishing a staged document
 

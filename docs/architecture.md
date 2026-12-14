@@ -43,13 +43,13 @@ worker or API.
 | Postgres | Works, versions, provisions, runs, change events, the job queue and full-text search. pgvector is installed for later use. | W1, W3 |
 | Scheduler and workers | procrastinate periodic jobs, one per source per day, with a lock per source. | W5 |
 | Pipeline | Stages a run's parsed documents, asks for the run's verdict, then turns them into versions and provisions, diffs them, and writes change events and tombstones ([pipeline](pipeline.md)). | W6 |
-| Health evaluator | Scores each run against its baseline and gives a verdict: `publishable`, `quarantined` or `blocked`. | W10 |
+| Health evaluator | Scores each run against its 28-day baseline and gives a verdict: `publishable`, `quarantined`, `blocked`, or `held` by W6's hold rule; triages the bad ones ([health checks](health.md)). | W10 |
 | Healer | Opens incidents, runs the repair agent in its sandbox, and opens fix pull requests. | W11, W12 |
 | API | FastAPI under `/v1`: works, `as_of` reads, provisions, diffs, the change feed, search, keys, quotas and usage. Scalar reference at `/docs`. | W13, W14 |
 | Webhooks | Signed deliveries of change events to client URLs. | W15 |
 | Guides site | Static guides served under `/guides`. | W16 |
 | Subscriber web app | Vue app for sign-in, API keys, usage and watches. | W17 |
-| Observability | Prometheus metrics, JSON logs to Loki, Grafana dashboards and alert rules to Pushover. | W10, W18 |
+| Observability | Prometheus metrics, JSON logs to Loki, Grafana dashboards and alert rules to Pushover ([health checks §7–8](health.md#7-metrics)). | W10, W18 |
 
 ## 3. The newer tools, in plain words
 
@@ -149,7 +149,8 @@ it, and tells the owner what it could not fix.
 | `healed` | The fix merged and the next run is publishable | none |
 
 Grafana also alerts on a source with no good run for 36 hours, a blocked source, a
-quarantined run and an exhausted agent budget.
+quarantined or held run and an exhausted agent budget
+([health checks §8](health.md#8-grafana-dashboard-and-alert-rules)).
 
 The repair agent runs with no secrets. Its only network route is a proxy that
 reaches `api.anthropic.com` and adds the API key on the way out. It can read pages

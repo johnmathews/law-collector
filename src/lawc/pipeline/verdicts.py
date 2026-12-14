@@ -7,9 +7,9 @@ asks a `VerdictProvider` for the verdict (`publishable`, `quarantined`, `held` o
 - `completion_rule`: a run that did not succeed is `quarantined`.
 - `hold_rule`: a run whose changed share is above the source's
   `health.change_threshold` is `held` for review (`lawc release`).
-- `DefaultVerdictProvider` applies both, in that order; W10 replaces it through
-  `default_verdict_provider()` and keeps W6's hold rule by calling `hold_rule` from its
-  own `judge` (`first_verdict` composes rules).
+- `DefaultVerdictProvider` applies both, in that order. `default_verdict_provider()`
+  returns W10's health evaluator (`lawc.health.HealthEvaluator`) instead, which composes
+  both rules with its own checks through `first_verdict` (docs/health.md §3).
 
 docs/pipeline.md §2 explains the changed share and the seam.
 """
@@ -234,5 +234,13 @@ class DefaultVerdictProvider(RulesVerdictProvider):
 
 
 def default_verdict_provider() -> VerdictProvider:
-    """The provider scheduled jobs, `lawc run` and `lawc backfill` use. W10 replaces it."""
-    return DefaultVerdictProvider()
+    """The provider scheduled jobs, `lawc run` and `lawc backfill` use: W10's health
+    evaluator, with the thresholds the `LAWC_HEALTH_*` settings configure.
+
+    It keeps W6's rules, composed with its own through `first_verdict`: `blocked`, then
+    `completion_rule`, then W10's health checks, then `hold_rule` (docs/health.md §3).
+    """
+    # Imported here, not at the top: lawc.health imports this module.
+    from lawc.health import HealthEvaluator
+
+    return HealthEvaluator.from_settings()

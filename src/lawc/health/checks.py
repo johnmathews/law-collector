@@ -1,0 +1,270 @@
+"""The checks, and the order in which they decide a run's verdict (docs/health.md §3).
+
+`assess` is pure: given a run, its change summary and a baseline, it composes four rules
+with W6's `first_verdict`, and the first that objects decides:
+
+1. `blocked`: a fetch was refused by a WAF, a bot challenge or a 403 -> `blocked`;
+2. W6's `completion_rule`: the run did not succeed -> `quarantined`;
+3. the health checks (schema drift, parse failures, null rates, fetch failures, low
+   volume), as one rule -> `quarantined`, naming every check that failed;
+4. W6's `hold_rule`: too much of the collection changed -> `held`.
+
+Otherwise the run is `publishable`. W6's rules are called, never re-implemented, so a
+run is `held` exactly when `hold_rule` says so and no earlier rule objects.
+"""
+
+import calendar
+from dataclasses import dataclass
+from enum import StrEnum
+
+from lawc.db.models import RunVerdict
+from lawc.health.signals import Baseline, Signals, VolumeBasis, VolumeSignal, measure
+from lawc.health.thresholds import HealthThresholds
+from lawc.pipeline.verdicts import (
+    RunReview,
+    Verdict,
+    VerdictRule,
+    completion_rule,
+    first_verdict,
+    hold_rule,
+)
+
+NOT_PUBLISHED = "nothing is published and the raw data stays staged"
+
+
+class Check(StrEnum):
+    """One check. The values label `lawc_health_quarantines_total`."""
+
+    BLOCKED = "blocked"
+    COMPLETION = "completion"
+    SCHEMA_DRIFT = "schema_drift"
+    PARSE_FAILURES = "parse_failures"
+    NULL_RATE = "null_rate"
+    FETCH_FAILURES = "fetch_failures"
+    VOLUME = "volume"
+    HOLD = "hold"
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    """A check that failed: the verdict it calls for, why, and whether it looks passing."""
+
+    check: Check
+    verdict: RunVerdict
+    reason: str
+    transient: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Assessment:
+    """The verdict on a run, its signals, and every check that failed.
+
+    `findings` lists all failed checks in rule order, including those of rules after the
+    deciding one (a failed run's blank fields, say). `causes` are the deciding rule's
+    own findings: what triage and the quarantine counter act on.
+    """
+
+    verdict: Verdict
+    signals: Signals
+    findings: tuple[Finding, ...]
+    causes: tuple[Finding, ...]
+
+
+# --- the health checks -------------------------------------------------------------- #
+
+
+def _blocked(signals: Signals) -> list[Finding]:
+    count = signals.blocked
+    if not count:
+        return []
+    requests = "request" if count == 1 else "requests"
+    return [
+        Finding(
+            Check.BLOCKED,
+            RunVerdict.BLOCKED,
+            f"the source refused {count} {requests} (a WAF, a bot challenge or HTTP 403), so "
+            "the run is incomplete and nothing is published; the fetch layer stopped asking "
+            "those hosts. Never work around a block: wait for the next run, and if it "
+            "persists, ask the source's owner",
+        )
+    ]
+
+
+def _weekday(baseline: Baseline) -> str:
+    return calendar.day_name[baseline.weekday] if baseline.weekday is not None else "comparable"
+
+
+def _thin(volume: VolumeSignal, baseline: Baseline, thresholds: HealthThresholds) -> str:
+    return (
+        f"the {baseline.days}-day baseline has {volume.samples} of the "
+        f"{thresholds.baseline_min_runs} {_weekday(baseline)} runs it needs, so source.toml's "
+        "band applies"
+    )
+
+
+def _volume(
+    review: RunReview, signals: Signals, baseline: Baseline, thresholds: HealthThresholds
+) -> list[Finding]:
+    volume = signals.volume
+    key = review.run.source_key
+    if volume.basis is VolumeBasis.BAND and volume.volume < volume.band[0]:
+        reason = (
+            f"volume {volume.volume} is below {key}'s volume_min of {volume.band[0]} "
+            f"({_thin(volume, baseline, thresholds)})"
+        )
+        return [Finding(Check.VOLUME, RunVerdict.QUARANTINED, reason)]
+    if volume.basis is not VolumeBasis.BASELINE or volume.median is None:
+        return []
+    score = volume.score if volume.score is not None else 0.0
+    if volume.volume >= thresholds.volume_min_ratio * volume.median or score > -thresholds.volume_z:
+        return []
+    reason = (
+        f"volume {volume.volume} is below {thresholds.volume_min_ratio:.0%} of the median "
+        f"{volume.median:g} of the last {volume.samples} {_weekday(baseline)} runs (robust "
+        f"score {score:.1f}, limit -{thresholds.volume_z:g})"
+    )
+    return [Finding(Check.VOLUME, RunVerdict.QUARANTINED, reason)]
+
+
+def _health(
+    review: RunReview, signals: Signals, baseline: Baseline, thresholds: HealthThresholds
+) -> list[Finding]:
+    """Rule 3: every quarantine check, in the order the reason lists them."""
+    found: list[Finding] = []
+    quarantine = RunVerdict.QUARANTINED
+    if signals.schema_drift:
+        versions = ", ".join(f"{name} ({count})" for name, count in signals.schema_drift.items())
+        found.append(
+            Finding(
+                Check.SCHEMA_DRIFT,
+                quarantine,
+                f"documents declare schema versions that {review.run.source_key}'s "
+                f"source.toml does not list: {versions}",
+            )
+        )
+    if signals.parse_failure_rate > thresholds.parse_failure_rate_max:
+        found.append(
+            Finding(
+                Check.PARSE_FAILURES,
+                quarantine,
+                f"{signals.parse_failures} of {signals.parse_attempts} fetched documents failed "
+                f"to parse ({signals.parse_failure_rate:.0%}, limit "
+                f"{thresholds.parse_failure_rate_max:.0%})",
+            )
+        )
+    for field in signals.fields:
+        if field.rate is not None and field.rate > thresholds.null_rate_max:
+            found.append(
+                Finding(
+                    Check.NULL_RATE,
+                    quarantine,
+                    f"{field.path} is blank in {field.blank} of {field.total} values "
+                    f"({field.rate:.0%}, limit {thresholds.null_rate_max:.0%})",
+                )
+            )
+    if signals.fetch_failure_rate > thresholds.fetch_failure_rate_max:
+        outcomes = ", ".join(f"{name} {count}" for name, count in sorted(signals.outcomes.items()))
+        found.append(
+            Finding(
+                Check.FETCH_FAILURES,
+                quarantine,
+                f"{signals.fetch_failures} of {signals.fetch_attempts} documents could not be "
+                f"fetched ({signals.fetch_failure_rate:.0%}, limit "
+                f"{thresholds.fetch_failure_rate_max:.0%}), with fetch outcomes {outcomes}",
+                transient=signals.transient,
+            )
+        )
+    found += _volume(review, signals, baseline, thresholds)
+    return found
+
+
+# --- composing the rules -------------------------------------------------------------- #
+
+
+def _share(review: RunReview) -> str:
+    changes = review.changes
+    return (
+        f"{changes.changed_works} of {changes.published_works} published works changed or "
+        f"withdrawn ({changes.changed_share:.0%})"
+    )
+
+
+def _volume_note(
+    review: RunReview, signals: Signals, baseline: Baseline, thresholds: HealthThresholds
+) -> str:
+    volume = signals.volume
+    key = review.run.source_key
+    if volume.basis is VolumeBasis.SKIPPED:
+        return f"{volume.volume} documents; a backfill's volume is not compared"
+    if volume.basis is VolumeBasis.BAND:
+        low, high = volume.band
+        if volume.volume > high:
+            where = f"above {key}'s volume_max of {high}: a busy day"
+        else:
+            where = f"within {key}'s band of {low}-{high}"
+        return f"{volume.volume} documents, {where} ({_thin(volume, baseline, thresholds)})"
+    busy = volume.score is not None and volume.score >= thresholds.volume_z
+    return (
+        f"{volume.volume} documents against the median {volume.median:g} of "
+        f"{volume.samples} {_weekday(baseline)} runs{': a busy day' if busy else ''}"
+    )
+
+
+def _publishable(
+    review: RunReview, signals: Signals, baseline: Baseline, thresholds: HealthThresholds
+) -> Verdict:
+    threshold = review.config.health.change_threshold
+    return Verdict(
+        RunVerdict.PUBLISHABLE,
+        f"the run passed its health checks ({_volume_note(review, signals, baseline, thresholds)}"
+        f"); {_share(review)}, within the change threshold of {threshold:.0%}",
+    )
+
+
+def _as_finding(check: Check, verdict: Verdict | None, *, transient: bool = False) -> list[Finding]:
+    return [] if verdict is None else [Finding(check, verdict.verdict, verdict.reason, transient)]
+
+
+def _joined(findings: list[Finding]) -> VerdictRule:
+    """A rule that objects with every finding's reason, or not at all."""
+
+    def rule(review: RunReview) -> Verdict | None:
+        if not findings:
+            return None
+        if findings[0].verdict is RunVerdict.BLOCKED:
+            return Verdict(RunVerdict.BLOCKED, "; ".join(f.reason for f in findings))
+        reasons = "; ".join(finding.reason for finding in findings)
+        return Verdict(RunVerdict.QUARANTINED, f"health checks failed: {reasons}; {NOT_PUBLISHED}")
+
+    return rule
+
+
+def assess(
+    review: RunReview, baseline: Baseline, thresholds: HealthThresholds | None = None
+) -> Assessment:
+    """The run's verdict, from its signals and W6's rules, in the order of section 3."""
+    thresholds = thresholds or HealthThresholds()
+    signals = measure(review, baseline, thresholds)
+    blocked = _blocked(signals)
+    health = _health(review, signals, baseline, thresholds)
+    completion = _as_finding(Check.COMPLETION, completion_rule(review), transient=signals.transient)
+    held = _as_finding(Check.HOLD, hold_rule(review))
+
+    rules: list[tuple[VerdictRule, list[Finding]]] = [
+        (_joined(blocked), blocked),
+        (completion_rule, completion),
+        (_joined(health), health),
+        (hold_rule, held),
+    ]
+    verdict = first_verdict(review, *(rule for rule, _ in rules))
+    causes: list[Finding] = []
+    if verdict is None:
+        verdict = _publishable(review, signals, baseline, thresholds)
+    else:
+        causes = next(found for rule, found in rules if rule(review) == verdict)
+    return Assessment(
+        verdict=verdict,
+        signals=signals,
+        findings=tuple(blocked + completion + health + held),
+        causes=tuple(causes),
+    )

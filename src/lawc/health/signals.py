@@ -1,0 +1,219 @@
+"""Signals: what the health evaluator measures about one run (docs/health.md §2 and §4).
+
+Everything here is pure. The inputs are the run's row (`RunFacts`: counts and `stats`,
+as `lawc.runs.service` writes them), the change summary the pipeline computed, and a
+`Baseline` that `lawc.health.baseline` reads from earlier runs.
+"""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+from statistics import median as _median
+from typing import Any
+
+from lawc.db.models import RunKind
+from lawc.health.thresholds import HealthThresholds
+from lawc.pipeline.verdicts import RunReview
+
+MAD_TO_SIGMA = 1.4826
+"""Scales a MAD to a standard deviation's size for normally distributed data."""
+SCALE_FLOOR_SHARE = 0.1
+"""The robust score's scale is at least this share of the median (a constant history)."""
+SCALE_FLOOR_DOCUMENTS = 1.0
+"""... and at least one document (a median near zero)."""
+
+PARSE_STAGES = ("parse", "invalid_document")
+FETCH_STAGES = ("fetch", "hash_mismatch", "host_not_allowed")
+INTEGRITY_STAGES = ("hash_mismatch", "host_not_allowed")
+TRANSIENT_OUTCOMES = ("error", "throttled")
+PERSISTENT_OUTCOMES = ("not_found", "gone")
+
+
+@dataclass(frozen=True, slots=True)
+class Baseline:
+    """What earlier runs say is normal for this source on this weekday.
+
+    `volumes` are the volumes of the comparable earlier runs (section 4 of the doc);
+    `weekday` is the run's weekday in the source's timezone (0 is Monday); `days` the
+    window looked back over. `last_good_at` is when the source's latest publishable run
+    (other than this one) finished, and `run_finished_at` when this run finished.
+    """
+
+    volumes: tuple[int, ...] = ()
+    weekday: int | None = None
+    days: int = 28
+    last_good_at: datetime | None = None
+    run_finished_at: datetime | None = None
+
+
+class VolumeBasis(StrEnum):
+    """What the volume was compared with."""
+
+    BASELINE = "baseline"  # the median of earlier runs
+    BAND = "band"  # source.toml's volume_min/volume_max: too few earlier runs
+    SKIPPED = "skipped"  # a backfill: its volume depends on its window
+
+
+@dataclass(frozen=True, slots=True)
+class VolumeSignal:
+    """The run's volume, and how it compares. `score` is `(volume - median) / scale`."""
+
+    volume: int
+    basis: VolumeBasis
+    samples: int
+    band: tuple[int, int]
+    median: float | None = None
+    mad: float | None = None
+    scale: float | None = None
+    score: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FieldRate:
+    """Blank values of one required field over the run's parsed documents."""
+
+    path: str
+    blank: int
+    total: int
+
+    @property
+    def rate(self) -> float | None:
+        """`blank / total`, or None when the run had no values of this field."""
+        return self.blank / self.total if self.total else None
+
+
+@dataclass(frozen=True, slots=True)
+class Signals:
+    """Every measurement of one run that the checks read."""
+
+    volume: VolumeSignal
+    fields: tuple[FieldRate, ...]
+    parse_failures: int
+    parse_attempts: int
+    fetch_failures: int
+    fetch_attempts: int
+    integrity_failures: int
+    outcomes: Mapping[str, int]
+    schema_drift: Mapping[str, int]
+    changed_share: float
+
+    @property
+    def parse_failure_rate(self) -> float:
+        return self.parse_failures / self.parse_attempts if self.parse_attempts else 0.0
+
+    @property
+    def fetch_failure_rate(self) -> float:
+        return self.fetch_failures / self.fetch_attempts if self.fetch_attempts else 0.0
+
+    @property
+    def blocked(self) -> int:
+        return self.outcomes.get("blocked", 0)
+
+    @property
+    def transient_outcomes(self) -> int:
+        return sum(self.outcomes.get(name, 0) for name in TRANSIENT_OUTCOMES)
+
+    @property
+    def persistent_outcomes(self) -> int:
+        return sum(self.outcomes.get(name, 0) for name in PERSISTENT_OUTCOMES)
+
+    @property
+    def transient(self) -> bool:
+        """The fetch failures look passing: network errors, 5xx and 429 outnumber 404/410,
+        and no document failed a hash or host check."""
+        return (
+            self.integrity_failures == 0
+            and self.transient_outcomes > 0
+            and self.transient_outcomes > self.persistent_outcomes
+        )
+
+
+def median(values: Sequence[float]) -> float:
+    """The middle value (the mean of the two middle ones for an even count)."""
+    return float(_median(values))
+
+
+def mad(values: Sequence[float]) -> float:
+    """The median absolute deviation from the median: how much the values normally wobble."""
+    center = median(values)
+    return median([abs(value - center) for value in values])
+
+
+def volume_signal(
+    volume: int,
+    kind: RunKind,
+    baseline: Baseline,
+    *,
+    band: tuple[int, int],
+    min_runs: int,
+) -> VolumeSignal:
+    """Compare `volume` with the baseline, or with the band while the baseline is thin."""
+    samples = len(baseline.volumes)
+    if kind is RunKind.BACKFILL:
+        return VolumeSignal(volume, VolumeBasis.SKIPPED, samples, band)
+    if samples < min_runs:
+        return VolumeSignal(volume, VolumeBasis.BAND, samples, band)
+    center = median(baseline.volumes)
+    spread = mad(baseline.volumes)
+    scale = max(MAD_TO_SIGMA * spread, SCALE_FLOOR_SHARE * center, SCALE_FLOOR_DOCUMENTS)
+    return VolumeSignal(
+        volume,
+        VolumeBasis.BASELINE,
+        samples,
+        band,
+        median=center,
+        mad=spread,
+        scale=scale,
+        score=(volume - center) / scale,
+    )
+
+
+def _counts(value: Any) -> dict[str, int]:
+    """A `{name: count}` mapping from the run's stats; anything else reads as empty."""
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(name): int(count) for name, count in value.items() if isinstance(count, int)}
+
+
+def _field_rates(stats: Mapping[str, Any], paths: Sequence[str]) -> tuple[FieldRate, ...]:
+    recorded = stats.get("required_fields")
+    if not isinstance(recorded, Mapping):
+        return ()
+    rates = []
+    for path in paths:
+        counts = recorded.get(path)
+        if isinstance(counts, Mapping):
+            rates.append(FieldRate(path, int(counts.get("blank", 0)), int(counts.get("total", 0))))
+    return tuple(rates)
+
+
+def _drift(stats: Mapping[str, Any]) -> dict[str, int]:
+    drift = stats.get("schema_drift")
+    return _counts(drift.get("undeclared")) if isinstance(drift, Mapping) else {}
+
+
+def measure(review: RunReview, baseline: Baseline, thresholds: HealthThresholds) -> Signals:
+    """Every signal of the run under review."""
+    run, health = review.run, review.config.health
+    stats = run.stats
+    failures = _counts(stats.get("failures"))
+    fetch_failures = sum(failures.get(stage, 0) for stage in FETCH_STAGES)
+    return Signals(
+        volume=volume_signal(
+            run.discovered_count,
+            run.kind,
+            baseline,
+            band=(health.volume_min, health.volume_max),
+            min_runs=thresholds.baseline_min_runs,
+        ),
+        fields=_field_rates(stats, health.required_fields),
+        parse_failures=sum(failures.get(stage, 0) for stage in PARSE_STAGES),
+        parse_attempts=run.fetched_count,
+        fetch_failures=fetch_failures,
+        fetch_attempts=run.fetched_count + fetch_failures,
+        integrity_failures=sum(failures.get(stage, 0) for stage in INTEGRITY_STAGES),
+        outcomes=_counts(stats.get("fetch_outcomes")),
+        schema_drift=_drift(stats),
+        changed_share=review.changes.changed_share,
+    )
