@@ -1583,6 +1583,11 @@ async def test_the_spend_is_the_proxy_s_last_committed_amount(tmp_path: Path) ->
     assert await sandbox.proxy_spend(names) == Decimal("0.41")
     nothing = fake_sandbox(FakeDocker(HAPPY, proxy_logs=b"Traceback: boom\n"), tmp_path)
     assert await nothing.proxy_spend(names) is None
+    # A proxy image older than this host logs no committed amount: the spend is unknown,
+    # so the caller charges the whole reservation rather than the metered spend alone.
+    older = b'{"event": "forwarded", "spent_usd": "0.5"}\n{"event": "x", "committed_usd": "lots"}\n'
+    skewed = fake_sandbox(FakeDocker(HAPPY, proxy_logs=older), tmp_path)
+    assert await skewed.proxy_spend(names) is None
     unreadable = fake_sandbox(FakeDocker(HAPPY, failing=("logs",)), tmp_path)
     assert await unreadable.proxy_spend(names) is None
 
