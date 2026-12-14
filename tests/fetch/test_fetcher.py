@@ -1,0 +1,611 @@
+"""End-to-end tests for Fetcher: httpx2.MockTransport in place of the network.
+
+No test makes a live request. Each one scripts the source's answers in a handler and
+asserts both the result and what was sent.
+"""
+
+import asyncio
+import hashlib
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC
+from typing import Any
+
+import httpx2
+import pytest
+from prometheus_client import CollectorRegistry
+
+from lawc.blobstore import InMemoryBlobStore, StoredBlob, sha256_hex
+from lawc.fetch import (
+    USER_AGENT,
+    ExpectedDigests,
+    Fetcher,
+    FetchMetrics,
+    FetchOutcome,
+    HashMismatchError,
+    HostNotAllowedError,
+    HostPolicy,
+    ManualClock,
+    PriorSnapshot,
+    RetryPolicy,
+)
+
+SRU = "zoekservice.overheid.nl"
+CELLAR = "publications.europa.eu"
+SRU_URL = f"https://{SRU}/sru/Search?query=dcterms.modified%3E%3D2026-12-12"
+SRU_BODY = (
+    b'<?xml version="1.0" encoding="UTF-8"?>'
+    b'<sru:searchRetrieveResponse xmlns:sru="http://docs.oasis-open.org/ns/search-ws/sruResponse">'
+    b"<sru:numberOfRecords>63</sru:numberOfRecords></sru:searchRetrieveResponse>"
+)
+
+
+def fast(accept: str = "application/xml", **kwargs: Any) -> HostPolicy:
+    """A policy whose limits never make a test wait, unless the test is about waiting."""
+    return HostPolicy(
+        accept=accept, rate_per_second=1000.0, burst=1000, max_concurrency=10, **kwargs
+    )
+
+
+Handler = Callable[[httpx2.Request], Awaitable[httpx2.Response]]
+
+
+class Harness:
+    """A Fetcher wired to a scripted handler, an in-memory store and a manual clock."""
+
+    def __init__(
+        self,
+        handler: Handler,
+        policies: dict[str, HostPolicy] | None = None,
+        *,
+        jitter: float = 1.0,
+    ) -> None:
+        self.calls: list[httpx2.Request] = []
+        self.clock = ManualClock()
+        self.store = InMemoryBlobStore()
+        self.registry = CollectorRegistry()
+
+        async def recording(request: httpx2.Request) -> httpx2.Response:
+            self.calls.append(request)
+            return await handler(request)
+
+        self.fetcher = Fetcher(
+            policies or {SRU: fast("application/xml")},
+            self.store,
+            transport=httpx2.MockTransport(recording),
+            clock=self.clock,
+            rng=lambda: jitter,
+            metrics=FetchMetrics(self.registry),
+        )
+
+    def sample(self, name: str, **labels: str) -> float:
+        return self.registry.get_sample_value(name, labels) or 0.0
+
+
+def respond(status: int, body: bytes = b"", headers: dict[str, str] | None = None) -> Handler:
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(status, content=body, headers=headers)
+
+    return handler
+
+
+def sequence(*responses: httpx2.Response | Exception) -> Handler:
+    remaining = list(responses)
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        item = remaining.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    return handler
+
+
+# --- success, headers and storage -----------------------------------------------------
+
+
+async def test_ok_stores_the_body_and_reports_its_address() -> None:
+    h = Harness(
+        respond(
+            200,
+            SRU_BODY,
+            {
+                "content-type": "application/xml",
+                "etag": '"v1"',
+                "last-modified": "Fri, 11 Dec 2026 10:00:00 GMT",
+            },
+        )
+    )
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    digest = sha256_hex(SRU_BODY)
+    assert result.outcome is FetchOutcome.OK
+    assert result.ok
+    assert result.status == 200
+    assert result.blob == StoredBlob(
+        sha256=digest, key=h.store.key_for(digest), size=len(SRU_BODY), created=True
+    )
+    assert result.body == SRU_BODY
+    assert result.content_type == "application/xml"
+    assert result.etag == '"v1"'
+    assert result.last_modified == "Fri, 11 Dec 2026 10:00:00 GMT"
+    assert result.attempts == 1
+    assert result.url == result.final_url == SRU_URL
+    assert result.fetched_at.tzinfo is UTC
+    assert await h.store.get(digest) == SRU_BODY
+
+
+async def test_sends_the_honest_user_agent_and_the_hosts_accept_header() -> None:
+    policy = fast("application/xml", default_headers={"Accept-Language": "nl"})
+    h = Harness(respond(200, b"<x/>"), {SRU: policy})
+    async with h.fetcher:
+        await h.fetcher.fetch(SRU_URL)
+    sent = h.calls[0].headers
+    assert sent["user-agent"] == USER_AGENT
+    assert "law-collector" in USER_AGENT
+    assert "https://github.com/johnmathews/law-collector" in USER_AGENT
+    assert "@" not in USER_AGENT
+    assert sent["accept"] == "application/xml"
+    assert sent["accept-language"] == "nl"
+
+
+async def test_per_request_headers_override_accept_but_never_the_user_agent() -> None:
+    h = Harness(respond(200, b"{}"))
+    async with h.fetcher:
+        await h.fetcher.fetch(SRU_URL, headers={"Accept": "application/json"})
+        assert h.calls[0].headers["accept"] == "application/json"
+        with pytest.raises(ValueError, match="User-Agent"):
+            await h.fetcher.fetch(SRU_URL, headers={"user-agent": "Mozilla/5.0"})
+
+
+# --- F13: the 406 with a valid body ---------------------------------------------------
+
+
+async def test_406_with_a_valid_sru_body_is_not_success_and_is_not_stored() -> None:
+    h = Harness(respond(406, SRU_BODY, {"content-type": "text/xml"}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.ERROR
+    assert not result.ok
+    assert result.status == 406
+    assert result.blob is None
+    assert result.body == SRU_BODY  # kept for the incident bundle, not stored as a snapshot
+    assert h.store.writes == 0
+    assert len(h.calls) == 1  # a 406 is not retried
+
+
+async def test_406_is_success_when_the_source_declares_it() -> None:
+    policy = fast("application/xml", accept_statuses=frozenset({406}))
+    h = Harness(respond(406, SRU_BODY, {"content-type": "text/xml"}), {SRU: policy})
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.OK
+    assert result.status == 406
+    assert result.blob is not None
+    assert h.store.writes == 1
+
+
+# --- F1, F2: blocked ------------------------------------------------------------------
+
+
+async def test_waf_202_is_blocked_not_retried_and_trips_the_host(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    policies = {CELLAR: fast("application/sparql-results+json")}
+    h = Harness(respond(202, b"", {"x-amzn-waf-action": "challenge"}), policies)
+    url = f"https://{CELLAR}/webapi/rdf/sparql"
+    with caplog.at_level(logging.WARNING, logger="lawc.fetch"):
+        async with h.fetcher:
+            first = await h.fetcher.fetch(url)
+            second = await h.fetcher.fetch(url)
+    assert first.outcome is FetchOutcome.BLOCKED
+    assert first.status == 202
+    assert first.blob is None
+    assert h.store.writes == 0
+    # Never hammer a challenge: no retry, and later requests to the host are not sent.
+    assert len(h.calls) == 1
+    assert second.outcome is FetchOutcome.BLOCKED
+    assert second.status is None
+    assert second.attempts == 0
+    assert "blocked earlier" in second.reason
+    assert any(r.levelno == logging.WARNING and "blocked" in r.getMessage() for r in caplog.records)
+
+
+async def test_even_geduld_page_with_status_200_is_blocked() -> None:
+    page = b"<html><head><title>Even geduld - Wettenbank</title></head></html>"
+    h = Harness(respond(200, page, {"content-type": "text/html"}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.BLOCKED
+    assert h.store.writes == 0
+
+
+async def test_403_is_blocked_not_gone() -> None:
+    h = Harness(respond(403, b"Forbidden"))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.BLOCKED
+
+
+async def test_410_is_gone_and_404_is_not_found() -> None:
+    h = Harness(sequence(httpx2.Response(410), httpx2.Response(404)))
+    async with h.fetcher:
+        assert (await h.fetcher.fetch(SRU_URL)).outcome is FetchOutcome.GONE
+        assert (await h.fetcher.fetch(SRU_URL)).outcome is FetchOutcome.NOT_FOUND
+
+
+# --- conditional GET ------------------------------------------------------------------
+
+
+async def test_304_reuses_the_stored_blob_without_refetching() -> None:
+    old = b"<toestand versie='1'/>"
+    lm = "Thu, 10 Dec 2026 08:00:00 GMT"
+    h = Harness(respond(304, b"", {"etag": '"v1"'}))
+    stored = await h.store.put(old)
+    async with h.fetcher:
+        result = await h.fetcher.fetch(
+            SRU_URL, prior=PriorSnapshot(sha256=stored.sha256, etag='"v1"', last_modified=lm)
+        )
+    sent = h.calls[0].headers
+    assert sent["if-none-match"] == '"v1"'
+    assert sent["if-modified-since"] == lm
+    assert result.outcome is FetchOutcome.NOT_MODIFIED
+    assert result.ok
+    assert result.blob == StoredBlob(
+        sha256=stored.sha256, key=stored.key, size=len(old), created=False
+    )
+    assert result.body is None
+    assert result.etag == '"v1"'
+    assert result.last_modified == lm  # kept from the prior when the 304 does not repeat it
+    assert h.store.writes == 1  # only the seed
+
+
+async def test_validators_are_not_sent_when_the_prior_blob_is_missing() -> None:
+    h = Harness(respond(200, b"<new/>"))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(
+            SRU_URL, prior=PriorSnapshot(sha256=sha256_hex(b"lost"), etag='"v1"')
+        )
+    assert "if-none-match" not in h.calls[0].headers
+    assert result.outcome is FetchOutcome.OK
+    assert result.blob is not None
+
+
+async def test_a_304_to_an_unconditional_request_is_an_error() -> None:
+    h = Harness(respond(304))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.ERROR
+
+
+async def test_a_changed_document_under_validators_is_stored_as_new() -> None:
+    h = Harness(respond(200, b"<v2/>", {"etag": '"v2"'}))
+    stored = await h.store.put(b"<v1/>")
+    async with h.fetcher:
+        result = await h.fetcher.fetch(
+            SRU_URL, prior=PriorSnapshot(sha256=stored.sha256, etag='"v1"')
+        )
+    assert result.outcome is FetchOutcome.OK
+    assert result.blob is not None
+    assert result.blob.sha256 == sha256_hex(b"<v2/>")
+    assert result.etag == '"v2"'
+
+
+# --- declared hashes ------------------------------------------------------------------
+
+
+async def test_a_matching_sha512_is_verified_and_reported() -> None:
+    body = b"<toestand/>"
+    sha512 = hashlib.sha512(body).hexdigest()
+    h = Harness(respond(200, body))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL, expected=ExpectedDigests(sha512=sha512.upper()))
+    assert result.outcome is FetchOutcome.OK
+    assert result.sha512 == sha512
+
+
+async def test_a_sha512_mismatch_raises_and_stores_nothing() -> None:
+    h = Harness(respond(200, b"<toestand/>"))
+    wrong = hashlib.sha512(b"something else").hexdigest()
+    async with h.fetcher:
+        with pytest.raises(HashMismatchError) as caught:
+            await h.fetcher.fetch(SRU_URL, expected=ExpectedDigests(sha512=wrong))
+    assert caught.value.algorithm == "sha512"
+    assert caught.value.expected == wrong
+    assert caught.value.actual == hashlib.sha512(b"<toestand/>").hexdigest()
+    assert caught.value.url == SRU_URL
+    assert h.store.writes == 0
+
+
+async def test_a_sha256_mismatch_raises() -> None:
+    h = Harness(respond(200, b"<toestand/>"))
+    async with h.fetcher:
+        with pytest.raises(HashMismatchError, match="sha256"):
+            await h.fetcher.fetch(SRU_URL, expected=ExpectedDigests(sha256=sha256_hex(b"other")))
+    assert h.store.writes == 0
+
+
+async def test_without_a_declared_sha512_none_is_computed() -> None:
+    h = Harness(respond(200, b"<x/>"))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.sha512 is None
+
+
+def test_expected_digests_reject_malformed_hex() -> None:
+    with pytest.raises(ValueError, match="sha512"):
+        ExpectedDigests(sha512="abc")
+    with pytest.raises(ValueError, match="sha256"):
+        ExpectedDigests(sha256="z" * 64)
+
+
+# --- retries --------------------------------------------------------------------------
+
+
+async def test_retries_server_errors_with_jittered_exponential_backoff() -> None:
+    h = Harness(
+        sequence(httpx2.Response(503), httpx2.Response(502), httpx2.Response(200, content=b"<x/>")),
+        jitter=0.25,
+    )
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.OK
+    assert result.attempts == 3
+    # Full jitter: rng() * min(max_delay, base * 2**(n-1)), base 1 s.
+    assert h.clock.sleeps == [0.25, 0.5]
+
+
+async def test_backoff_is_capped_at_the_maximum_delay() -> None:
+    policy = fast(
+        "*/*", retry=RetryPolicy(max_attempts=4, base_delay_seconds=10, max_delay_seconds=15)
+    )
+    h = Harness(respond(500), {SRU: policy})
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.ERROR
+    assert result.attempts == 4
+    assert h.clock.sleeps == [10.0, 15.0, 15.0]
+
+
+async def test_retry_after_seconds_is_honoured() -> None:
+    h = Harness(
+        sequence(
+            httpx2.Response(429, headers={"retry-after": "7"}),
+            httpx2.Response(200, content=b"<x/>"),
+        )
+    )
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.OK
+    assert h.clock.sleeps == [7.0]
+
+
+async def test_retry_after_http_date_is_honoured() -> None:
+    h = Harness(
+        sequence(
+            httpx2.Response(503, headers={"retry-after": "Wed, 21 Oct 2015 07:28:00 GMT"}),
+            httpx2.Response(200, content=b"<x/>"),
+        )
+    )
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    # A date in the past means "now": retry after no extra wait.
+    assert result.outcome is FetchOutcome.OK
+    assert h.clock.sleeps == [0.0]
+
+
+async def test_a_retry_after_beyond_the_maximum_delay_stops_retrying() -> None:
+    h = Harness(respond(429, b"", {"retry-after": "3600"}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.THROTTLED
+    assert result.attempts == 1
+    assert "Retry-After" in result.reason
+    assert h.clock.sleeps == []
+
+
+async def test_an_unparseable_retry_after_falls_back_to_backoff() -> None:
+    h = Harness(
+        sequence(
+            httpx2.Response(503, headers={"retry-after": "soon"}),
+            httpx2.Response(200, content=b"<x/>"),
+        )
+    )
+    async with h.fetcher:
+        await h.fetcher.fetch(SRU_URL)
+    assert h.clock.sleeps == [1.0]
+
+
+async def test_network_errors_are_retried_then_reported_as_error() -> None:
+    h = Harness(sequence(*(httpx2.ConnectError("refused") for _ in range(3))))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.ERROR
+    assert result.status is None
+    assert result.attempts == 3
+    assert "ConnectError" in result.reason
+    assert h.sample("lawc_fetch_requests_total", host=SRU, status_class="network") == 3
+
+
+async def test_a_timeout_then_success_is_ok() -> None:
+    h = Harness(sequence(httpx2.ReadTimeout("slow"), httpx2.Response(200, content=b"<x/>")))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.OK
+    assert result.attempts == 2
+
+
+# --- the acceptance criterion: rate limit under concurrency ---------------------------
+
+
+async def test_rate_limit_holds_under_concurrent_fetches() -> None:
+    policy = HostPolicy(accept="application/xml", rate_per_second=2.0, burst=1, max_concurrency=4)
+    seen: list[float] = []
+    h: Harness
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(h.clock.monotonic())
+        await asyncio.sleep(0)
+        return httpx2.Response(200, content=request.url.query)
+
+    h = Harness(handler, {SRU: policy})
+    async with h.fetcher:
+        results = await asyncio.gather(*(h.fetcher.fetch(f"{SRU_URL}&page={i}") for i in range(10)))
+    assert all(r.outcome is FetchOutcome.OK for r in results)
+    assert seen == [i * 0.5 for i in range(10)]
+
+
+async def test_hosts_are_limited_independently() -> None:
+    slow = HostPolicy(accept="*/*", rate_per_second=0.1, burst=1)
+    quick = fast("*/*")
+    h = Harness(respond(200, b"<x/>"), {SRU: slow, CELLAR: quick})
+    async with h.fetcher:
+        await h.fetcher.fetch(SRU_URL)
+        for _ in range(5):
+            await h.fetcher.fetch(f"https://{CELLAR}/resource/x")
+    assert h.clock.sleeps == []
+
+
+# --- hosts and redirects --------------------------------------------------------------
+
+
+async def test_a_host_without_a_policy_is_refused_before_any_request() -> None:
+    h = Harness(respond(200))
+    async with h.fetcher:
+        with pytest.raises(HostNotAllowedError, match=r"eur-lex\.europa\.eu"):
+            await h.fetcher.fetch("https://eur-lex.europa.eu/robots.txt")
+    assert h.calls == []
+
+
+async def test_host_matching_ignores_case() -> None:
+    h = Harness(respond(200, b"<x/>"))
+    async with h.fetcher:
+        result = await h.fetcher.fetch("https://ZoekService.Overheid.NL/sru/Search")
+    assert result.ok
+
+
+@pytest.mark.parametrize("url", ["ftp://zoekservice.overheid.nl/x", "zoekservice.overheid.nl/x"])
+async def test_only_http_urls_are_fetched(url: str) -> None:
+    h = Harness(respond(200))
+    async with h.fetcher:
+        with pytest.raises(ValueError, match="http"):
+            await h.fetcher.fetch(url)
+
+
+async def test_redirects_within_allowed_hosts_are_followed() -> None:
+    # CELLAR content negotiation answers 303 See Other to the manifestation.
+    policies = {CELLAR: fast("application/xml;notice=object")}
+    target = f"https://{CELLAR}/resource/cellar/abc.0006.02/DOC_1"
+    h = Harness(
+        sequence(
+            httpx2.Response(303, headers={"location": "/resource/cellar/abc.0006.02/DOC_1"}),
+            httpx2.Response(200, content=b"<formex/>"),
+        ),
+        policies,
+    )
+    async with h.fetcher:
+        result = await h.fetcher.fetch(f"https://{CELLAR}/resource/cellar/abc")
+    assert result.outcome is FetchOutcome.OK
+    assert result.final_url == target
+    assert [str(c.url) for c in h.calls][1] == target
+    assert h.calls[1].headers["accept"] == "application/xml;notice=object"
+
+
+async def test_a_redirect_to_a_host_without_a_policy_is_not_followed() -> None:
+    h = Harness(respond(302, b"", {"location": "https://eur-lex.europa.eu/legal-content/x"}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.ERROR
+    assert "eur-lex.europa.eu" in result.reason
+    assert len(h.calls) == 1
+
+
+async def test_a_redirect_without_location_is_an_error() -> None:
+    h = Harness(respond(301))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.ERROR
+    assert "Location" in result.reason
+
+
+async def test_a_redirect_loop_stops() -> None:
+    h = Harness(respond(302, b"", {"location": SRU_URL}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.ERROR
+    assert "redirects" in result.reason
+    assert len(h.calls) == 6  # the first request and five redirects
+
+
+# --- limits and metrics ---------------------------------------------------------------
+
+
+async def test_a_body_over_the_limit_is_an_error_and_is_not_stored() -> None:
+    policy = fast("*/*", max_body_bytes=10)
+    h = Harness(respond(200, b"x" * 11), {SRU: policy})
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.ERROR
+    assert "10 bytes" in result.reason
+    assert result.body is None
+    assert h.store.writes == 0
+
+
+async def test_metrics_per_host_status_class_and_outcome() -> None:
+    h = Harness(
+        sequence(httpx2.Response(503), httpx2.Response(200, content=b"<x/>"), httpx2.Response(404))
+    )
+    async with h.fetcher:
+        await h.fetcher.fetch(SRU_URL)
+        await h.fetcher.fetch(SRU_URL)
+    assert h.sample("lawc_fetch_requests_total", host=SRU, status_class="5xx") == 1
+    assert h.sample("lawc_fetch_requests_total", host=SRU, status_class="2xx") == 1
+    assert h.sample("lawc_fetch_requests_total", host=SRU, status_class="4xx") == 1
+    assert h.sample("lawc_fetch_request_duration_seconds_count", host=SRU, status_class="2xx") == 1
+    assert h.sample("lawc_fetch_results_total", host=SRU, outcome="ok") == 1
+    assert h.sample("lawc_fetch_results_total", host=SRU, outcome="not_found") == 1
+
+
+async def test_the_default_fetcher_uses_the_process_registry_and_a_real_transport() -> None:
+    fetcher = Fetcher({SRU: HostPolicy(accept="*/*")}, InMemoryBlobStore())
+    await fetcher.aclose()
+
+
+async def test_a_prior_with_only_last_modified_sends_only_if_modified_since() -> None:
+    h = Harness(respond(304))
+    stored = await h.store.put(b"<v1/>")
+    lm = "Thu, 10 Dec 2026 08:00:00 GMT"
+    async with h.fetcher:
+        result = await h.fetcher.fetch(
+            SRU_URL, prior=PriorSnapshot(sha256=stored.sha256, last_modified=lm)
+        )
+    assert "if-none-match" not in h.calls[0].headers
+    assert h.calls[0].headers["if-modified-since"] == lm
+    assert result.outcome is FetchOutcome.NOT_MODIFIED
+    assert result.etag is None
+
+
+async def test_a_matching_sha256_alone_passes_without_computing_sha512() -> None:
+    h = Harness(respond(200, b"<x/>"))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(
+            SRU_URL, expected=ExpectedDigests(sha256=sha256_hex(b"<x/>"))
+        )
+    assert result.outcome is FetchOutcome.OK
+    assert result.sha512 is None
+
+
+def test_default_metrics_are_created_once() -> None:
+    from lawc.fetch.metrics import default_metrics
+
+    assert default_metrics() is default_metrics()
+
+
+@pytest.mark.parametrize("status", [429, 503])
+async def test_a_challenge_with_a_retryable_status_is_still_not_retried(status: int) -> None:
+    h = Harness(respond(status, b"", {"x-amzn-waf-action": "challenge", "retry-after": "1"}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.BLOCKED
+    assert len(h.calls) == 1
+    assert h.clock.sleeps == []

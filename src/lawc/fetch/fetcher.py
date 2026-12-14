@@ -1,0 +1,355 @@
+"""`Fetcher`: the one way law-collector code makes an HTTP request (ADR-0005).
+
+A Fetcher is built per run with the HostPolicy of every host the run may contact, and
+refuses any other host, redirects included. For each URL it paces the request
+(`HostLimiter`), retries transient failures with jittered backoff, sends conditional
+headers when the caller's prior snapshot is still stored, classifies the response
+(`classify`), verifies declared hashes, stores successful bodies in the BlobStore, and
+records metrics. Once a host answers with a bot challenge, the Fetcher stops contacting
+it: never hammer a WAF.
+"""
+
+import hashlib
+import logging
+import random
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from types import TracebackType
+from typing import Self
+
+import httpx2
+
+from lawc import __version__
+from lawc.blobstore import BlobStore, StoredBlob, sha256_hex
+from lawc.fetch.classify import classify
+from lawc.fetch.clock import Clock, SystemClock
+from lawc.fetch.errors import HashMismatchError, HostNotAllowedError
+from lawc.fetch.metrics import FetchMetrics, default_metrics
+from lawc.fetch.policy import HostPolicy
+from lawc.fetch.ratelimit import HostLimiter
+from lawc.fetch.result import ExpectedDigests, FetchOutcome, FetchResult, PriorSnapshot
+
+logger = logging.getLogger("lawc.fetch")
+
+PROJECT_URL = "https://github.com/johnmathews/law-collector"
+USER_AGENT = f"law-collector/{__version__} (+{PROJECT_URL})"
+_REDIRECTS = frozenset({301, 302, 303, 307, 308})
+
+
+@dataclass(slots=True)
+class _Response:
+    """The last response (or network failure) of one hop, after its retries."""
+
+    url: httpx2.URL
+    attempts: int
+    status: int | None = None
+    headers: httpx2.Headers = field(default_factory=httpx2.Headers)
+    body: bytes | None = None
+    outcome: FetchOutcome = FetchOutcome.ERROR
+    reason: str = ""
+    retryable: bool = False
+
+
+class Fetcher:
+    """Fetch documents from the hosts in `policies`, politely, into `blobstore`.
+
+    Use one per run, as an async context manager (or call `aclose`). `transport`,
+    `clock`, `rng` and `metrics` exist for tests; production passes none of them.
+    """
+
+    def __init__(
+        self,
+        policies: Mapping[str, HostPolicy],
+        blobstore: BlobStore,
+        *,
+        transport: httpx2.AsyncBaseTransport | None = None,
+        clock: Clock | None = None,
+        rng: Callable[[], float] = random.random,
+        metrics: FetchMetrics | None = None,
+        max_redirects: int = 5,
+    ) -> None:
+        self._clock = clock or SystemClock()
+        self._policies = {host.lower(): policy for host, policy in policies.items()}
+        self._limiters = {
+            host: HostLimiter(policy, self._clock) for host, policy in self._policies.items()
+        }
+        self._store = blobstore
+        self._rng = rng
+        self._metrics = metrics or default_metrics()
+        self._max_redirects = max_redirects
+        self._blocked: dict[str, str] = {}
+        self._client = httpx2.AsyncClient(
+            transport=transport,
+            follow_redirects=False,  # followed by hand, so every hop is checked and paced
+            headers={"User-Agent": USER_AGENT},
+        )
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    def _policy(self, url: httpx2.URL) -> tuple[str, HostPolicy]:
+        host = url.host.lower()
+        policy = self._policies.get(host)
+        if policy is None:
+            msg = f"no fetch policy for host {host!r}; refusing to contact it ({url})"
+            raise HostNotAllowedError(msg)
+        return host, policy
+
+    async def fetch(
+        self,
+        url: str,
+        *,
+        prior: PriorSnapshot | None = None,
+        expected: ExpectedDigests | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> FetchResult:
+        """GET `url` and return its outcome. Raises only for caller mistakes and hashes.
+
+        - `prior`: the snapshot stored last time. If its blob is still in the store, its
+          validators go out as If-None-Match / If-Modified-Since, and a 304 returns that
+          blob as `not_modified`.
+        - `expected`: hashes the source declares; a mismatch raises HashMismatchError
+          and nothing is stored.
+        - `headers`: per-request headers (e.g. a different Accept for content
+          negotiation). They cannot set the User-Agent.
+
+        Raises HostNotAllowedError for a host without a policy, and ValueError for a
+        non-HTTP URL or a User-Agent header.
+        """
+        target = httpx2.URL(url)
+        if target.scheme not in {"http", "https"}:
+            msg = f"only http and https URLs can be fetched, got {url!r}"
+            raise ValueError(msg)
+        host, _ = self._policy(target)
+        extra = dict(headers or {})
+        if any(name.lower() == "user-agent" for name in extra):
+            msg = "the User-Agent is set by the fetch layer and cannot be overridden"
+            raise ValueError(msg)
+
+        prior_blob: StoredBlob | None = None
+        if prior is not None:
+            prior_blob = await self._store.head(prior.sha256)
+            if prior_blob is not None:
+                if prior.etag:
+                    extra["If-None-Match"] = prior.etag
+                if prior.last_modified:
+                    extra["If-Modified-Since"] = prior.last_modified
+        conditional = prior_blob is not None and (
+            "If-None-Match" in extra or "If-Modified-Since" in extra
+        )
+
+        response = await self._follow(target, extra, conditional=conditional)
+        result = await self._finish(url, response, prior, prior_blob, expected)
+        self._metrics.result(host, result.outcome.value)
+        return result
+
+    async def _follow(
+        self, url: httpx2.URL, extra: dict[str, str], *, conditional: bool
+    ) -> _Response:
+        """Fetch `url`, following redirects to hosts that have a policy."""
+        attempts = 0
+        redirects = 0
+        while True:
+            response = await self._hop(url, extra, conditional=conditional)
+            response.attempts += attempts
+            attempts = response.attempts
+            if response.outcome is FetchOutcome.BLOCKED or response.status not in _REDIRECTS:
+                return response
+            location = response.headers.get("location")
+            if not location:
+                response.reason = f"HTTP {response.status} redirect without a Location header"
+                return response
+            if redirects >= self._max_redirects:
+                response.reason = f"too many redirects (more than {self._max_redirects})"
+                return response
+            following = url.join(location)
+            if following.host.lower() not in self._policies:
+                response.reason = (
+                    f"redirect to {following.host}, which has no fetch policy: {following}"
+                )
+                return response
+            redirects += 1
+            url = following
+
+    async def _hop(self, url: httpx2.URL, extra: dict[str, str], *, conditional: bool) -> _Response:
+        """One URL, with retries. Returns the last response."""
+        host, policy = self._policy(url)
+        if host in self._blocked:
+            return _Response(
+                url=url,
+                attempts=0,
+                outcome=FetchOutcome.BLOCKED,
+                reason=f"host {host} blocked earlier in this run: {self._blocked[host]}",
+            )
+        request_headers = {**policy.headers(), **extra}
+        retry = policy.retry
+        attempt = 0
+        while True:
+            attempt += 1
+            response = await self._exchange(url, host, policy, request_headers, conditional)
+            response.attempts = attempt
+            if attempt >= retry.max_attempts or not response.retryable:
+                return response
+            delay = self._retry_after(response)
+            if delay is None:
+                cap = min(retry.max_delay_seconds, retry.base_delay_seconds * 2 ** (attempt - 1))
+                delay = cap * self._rng()
+            elif delay > retry.max_delay_seconds:
+                response.reason += (
+                    f"; Retry-After {delay:.0f}s exceeds the {retry.max_delay_seconds:.0f}s "
+                    "maximum delay, so not retried"
+                )
+                return response
+            logger.info(
+                "retrying %s in %.2fs (%s)",
+                url,
+                delay,
+                response.reason,
+                extra={"host": host, "attempt": attempt, "status": response.status},
+            )
+            await self._clock.sleep(delay)
+
+    @staticmethod
+    def _retry_after(response: _Response) -> float | None:
+        value = response.headers.get("retry-after")
+        if value is None:
+            return None
+        value = value.strip()
+        if value.isdigit():
+            return float(value)
+        try:
+            when = parsedate_to_datetime(value)
+        except (TypeError, ValueError):
+            return None
+        return max(0.0, (when - datetime.now(UTC)).total_seconds())
+
+    async def _exchange(
+        self,
+        url: httpx2.URL,
+        host: str,
+        policy: HostPolicy,
+        headers: dict[str, str],
+        conditional: bool,
+    ) -> _Response:
+        """One paced HTTP request, with its body read up to the host's size limit."""
+        async with self._limiters[host].slot():
+            started = self._clock.monotonic()
+            try:
+                async with self._client.stream(
+                    "GET", url, headers=headers, timeout=policy.timeouts.as_httpx()
+                ) as raw:
+                    body = bytearray()
+                    too_large = False
+                    async for chunk in raw.aiter_bytes():
+                        body.extend(chunk)
+                        if len(body) > policy.max_body_bytes:
+                            too_large = True
+                            break
+            except httpx2.TransportError as error:
+                self._metrics.exchange(host, None, self._clock.monotonic() - started)
+                return _Response(
+                    url=url, attempts=0, reason=f"{type(error).__name__}: {error}", retryable=True
+                )
+        self._metrics.exchange(host, raw.status_code, self._clock.monotonic() - started)
+        if too_large:
+            return _Response(
+                url=url,
+                attempts=0,
+                status=raw.status_code,
+                headers=raw.headers,
+                reason=f"response body exceeds the {policy.max_body_bytes} bytes limit",
+            )
+        outcome, reason = classify(
+            raw.status_code, raw.headers, bytes(body), policy, conditional=conditional
+        )
+        return _Response(
+            url=url,
+            attempts=0,
+            status=raw.status_code,
+            headers=raw.headers,
+            body=bytes(body),
+            outcome=outcome,
+            reason=reason,
+            # Never retry a challenge: that is hammering a WAF.
+            retryable=outcome is not FetchOutcome.BLOCKED
+            and raw.status_code in policy.retry.retry_statuses,
+        )
+
+    async def _finish(
+        self,
+        url: str,
+        response: _Response,
+        prior: PriorSnapshot | None,
+        prior_blob: StoredBlob | None,
+        expected: ExpectedDigests | None,
+    ) -> FetchResult:
+        headers = response.headers
+        result = FetchResult(
+            url=url,
+            final_url=str(response.url),
+            outcome=response.outcome,
+            status=response.status,
+            reason=response.reason,
+            attempts=response.attempts,
+            fetched_at=datetime.now(UTC),
+            body=response.body,
+            content_type=headers.get("content-type"),
+            etag=headers.get("etag"),
+            last_modified=headers.get("last-modified"),
+        )
+        if response.outcome is FetchOutcome.OK and response.body is not None:
+            sha512 = self._verify(result.final_url, response.body, expected)
+            blob = await self._store.put(response.body, content_type=result.content_type)
+            return replace(result, blob=blob, sha512=sha512)
+        if response.outcome is FetchOutcome.NOT_MODIFIED and prior is not None:
+            return replace(
+                result,
+                blob=prior_blob,
+                body=None,
+                etag=result.etag or prior.etag,
+                last_modified=result.last_modified or prior.last_modified,
+            )
+        host = response.url.host.lower()
+        if response.outcome is FetchOutcome.BLOCKED:
+            self._blocked.setdefault(host, response.reason)
+            logger.warning(
+                "fetch blocked: %s (%s)", response.url, response.reason, extra={"host": host}
+            )
+        else:
+            logger.info(
+                "fetch %s: %s (%s)",
+                response.outcome.value,
+                response.url,
+                response.reason,
+                extra={"host": host, "status": response.status},
+            )
+        return result
+
+    @staticmethod
+    def _verify(url: str, body: bytes, expected: ExpectedDigests | None) -> str | None:
+        """Check declared hashes; return the SHA-512 when one was declared."""
+        if expected is None:
+            return None
+        if expected.sha256 is not None:
+            actual = sha256_hex(body)
+            if actual != expected.sha256:
+                raise HashMismatchError(url, "sha256", expected.sha256, actual)
+        if expected.sha512 is None:
+            return None
+        actual512 = hashlib.sha512(body).hexdigest()
+        if actual512 != expected.sha512:
+            raise HashMismatchError(url, "sha512", expected.sha512, actual512)
+        return actual512

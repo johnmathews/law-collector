@@ -1,0 +1,157 @@
+# Fetch layer and raw snapshot store
+
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the fetch tests](../tests/fetch/test_fetcher.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
+
+> Purpose
+>
+> How law-collector downloads documents and keeps the original bytes: `lawc.fetch`,
+> the only code that makes HTTP requests to a source, and `lawc.blobstore`, the
+> write-once store for raw snapshots. Read this before writing a collector. The
+> decisions behind them are [ADR-0004](adr/0004-garage-raw-snapshots.md) and
+> [ADR-0005](adr/0005-httpx-fetch-layer-official-apis.md).
+
+## 1. In one paragraph
+
+A collector builds one `Fetcher` per run and gives it a `HostPolicy` for every API
+host the run may contact. `fetch(url)` paces the request, retries transient failures,
+sends conditional headers when it can, and decides what the response means. A success
+is stored in the blob store under the SHA-256 of its bytes. The result names its
+outcome explicitly, so a WAF challenge can never pass for a missing document or for
+content. The Fetcher refuses any host it has no policy for, redirects included.
+
+## 2. Using it
+
+```python
+from lawc.blobstore import S3BlobStore
+from lawc.config import get_settings
+from lawc.fetch import ExpectedDigests, Fetcher, FetchOutcome, HostPolicy, PriorSnapshot
+
+policies = {
+    "zoekservice.overheid.nl": HostPolicy(accept="application/xml", rate_per_second=1),
+    "repository.officiele-overheidspublicaties.nl": HostPolicy(accept="application/xml"),
+}
+store = S3BlobStore.from_settings(get_settings())
+
+async with Fetcher(policies, store) as fetcher:
+    result = await fetcher.fetch(
+        url,
+        prior=PriorSnapshot(sha256=last.sha256, etag=last.etag, last_modified=last.last_modified),
+        expected=ExpectedDigests(sha512=manifest_sha512),
+    )
+if result.outcome is FetchOutcome.OK:
+    parse(result.body)  # result.blob.sha256 and result.blob.key go into raw_snapshot
+```
+
+- `prior` makes the request conditional. A `304` comes back as `not_modified`, carrying
+  the stored blob, with nothing downloaded. If the prior blob is no longer in the store,
+  no validators are sent, so the document is downloaded again.
+- `expected` checks the hashes a source declares, such as the SHA-512 in a BWB
+  manifest. A mismatch raises `HashMismatchError`, and nothing is stored.
+- Per-request `headers` can change `Accept`, for example for CELLAR content
+  negotiation. They cannot change the User-Agent.
+
+Keep `result.etag` and `result.last_modified` with the snapshot, so the next run can
+send them back.
+
+## 3. Host policy
+
+`HostPolicy` is a pydantic model. W5's `source.toml` maps onto it, one per host.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `accept` | required | The Accept header. Required because BWB SRU answers `406` without one. |
+| `rate_per_second`, `burst` | 1, 1 | A token bucket: the sustained rate, and how many requests may start at once after a quiet spell. |
+| `crawl_delay_seconds` | 0 | The minimum gap between two request starts. |
+| `max_concurrency` | 2 | The most requests in flight at once. |
+| `default_headers` | none | Extra headers. `User-Agent` and `Accept` are refused here. |
+| `accept_statuses` | none | Statuses other than 200 that this host's API uses for real content. |
+| `max_body_bytes` | 512 MiB | A larger body is an `error`, and is not stored. |
+| `timeouts` | 10 / 60 / 30 / 30 s | Connect, read, write and pool timeouts. |
+| `retry` | 3 attempts | Retry policy: 1 s base, 60 s cap, retrying statuses 429, 500, 502, 503 and 504. |
+
+Retries use full-jitter exponential backoff: before attempt *n*+1 the Fetcher waits
+a random fraction of `min(cap, base × 2^(n−1))`. A `Retry-After` header replaces that
+wait. If the server asks for longer than the cap, the Fetcher stops retrying and
+reports the outcome instead. Network errors are retried too.
+
+Every request carries the same honest User-Agent:
+`law-collector/<version> (+https://github.com/johnmathews/law-collector)`.
+
+## 4. Outcomes
+
+| Outcome | When | Stored? |
+| --- | --- | --- |
+| `ok` | status 200, or a status listed in `accept_statuses` | yes |
+| `not_modified` | 304 to a conditional request | the prior blob is returned |
+| `blocked` | a WAF or bot challenge (`x-amzn-waf-action`, `cf-mitigated: challenge`, the "Even geduld" page), whatever its status; or a 403 | no |
+| `not_found`, `gone` | 404, 410 | no |
+| `throttled` | 429 once the retries are spent, or a Retry-After longer than the cap | no |
+| `error` | anything else: another status (such as a 406 the host does not declare), a network error, an oversize body, a redirect to a host without a policy, too many redirects | no |
+
+Two rules come from the sources' behaviour:
+
+- **A valid-looking body under a non-success status is not success.** The BWB SRU
+  `406` carries a valid SRU body. It counts as success only if the host's policy lists
+  `406` in `accept_statuses`.
+- **Blocked is not gone.** A challenge says nothing about the document. A blocked
+  response is never retried. The Fetcher also stops contacting that host for the rest
+  of its life (one run), so it never hammers a WAF. W10 turns `blocked` into a back-off
+  and an alert. Getting past a challenge is never an option.
+
+For failures, `result.body` keeps what the server sent, as evidence for an incident
+bundle. Only `ok` bodies go into the blob store.
+
+## 5. Raw snapshot store
+
+`lawc.blobstore` keeps each file under `sha256/ab/cd/<hash>`, where `ab` and `cd` are
+the first four hex digits of the hash. Code depends on the `BlobStore` protocol, which
+has four operations: `put`, `head`, `get` and `key_for`.
+
+- **`S3BlobStore`** talks to Garage locally, and to any S3 API in a cloud, configured
+  by the `LAWC_S3_*` settings. It uses boto3, running each call in a worker thread.
+- **`put`** checks first with a `HEAD`, and skips the write when the key exists. So
+  storing the same bytes twice writes one object.
+- **The PUT also sends `If-None-Match: *`.** AWS S3 then refuses a second writer
+  outright. Garage v2.6.0 ignores the header (checked on 2026-12-14), so two writers
+  racing on Garage can both write. Both write identical bytes to the same key, because
+  the key is the hash of the bytes.
+- **`get` re-hashes the bytes,** and raises `BlobIntegrityError` if they no longer
+  match their key.
+- **Nothing in the package overwrites or deletes** an object.
+- **`InMemoryBlobStore`** is the fake for tests. It follows the same rules, and counts
+  the writes it makes.
+
+## 6. Metrics
+
+| Metric | Labels | Counts |
+| --- | --- | --- |
+| `lawc_fetch_requests_total` | `host`, `status_class` | every HTTP exchange, retries included. `status_class` is `2xx` to `5xx`, or `network` when no response came. |
+| `lawc_fetch_request_duration_seconds` | `host`, `status_class` | latency of those exchanges (histogram) |
+| `lawc_fetch_results_total` | `host`, `outcome` | one per `fetch`, by outcome |
+
+Hosts come only from configured policies, so the number of label values stays small.
+
+## 7. Testing collectors
+
+No test may reach a real source. Tests build a Fetcher with three stand-ins:
+
+- `transport=httpx2.MockTransport(handler)`, where the handler scripts each response
+- `clock=ManualClock()`, a clock that moves only when something sleeps on it, so
+  rate limits and backoff are exact and take no time
+- an `InMemoryBlobStore`
+
+`tests/fetch/test_fetcher.py` shows the pattern. The Garage tests in
+`tests/blobstore/` follow the stack convention: they connect at the settings
+defaults, skip when Garage is down, and fail instead when `LAWC_REQUIRE_STACK=1`. Each
+test writes under its own `w4-tests/<uuid>/` prefix and deletes only what it wrote.
+
+## 8. Libraries
+
+- **httpx2** is the HTTP client. It is the Pydantic-maintained continuation of httpx,
+  with the same API under the import name `httpx2`. Starlette's test client already
+  requires it. Upstream httpx has had one minor release since December 2024 (0.29.0, November 2026).
+  respx cannot mock httpx2 yet, so tests use httpx2's built-in `MockTransport`.
+  [ADR-0014](adr/0014-httpx2-http-client.md) records the choice.
+- **boto3** is the S3 client, called through `asyncio.to_thread`. It has the widest
+  S3 compatibility, it is released weekly, and the `types-boto3` stubs give mypy full
+  types. aiobotocore pins botocore tightly and brings aiohttp as a second HTTP stack.

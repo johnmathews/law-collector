@@ -38,7 +38,7 @@ worker or API.
 | Component | What it does | Built in |
 | --- | --- | --- |
 | Collectors | One package per source (`nl_bwb`, `nl_op`, `eu_cellar`) with a `source.toml`. Each implements `discover`, `fetch`, a pure `parse`, and `routes` for fallback. | W5, W7, W8, W9 |
-| Fetch layer | Every HTTP request goes through it: rate limits, retries, conditional GET, hash checks, `blocked` detection, metrics. Built on httpx. | W4 |
+| Fetch layer | Every HTTP request goes through it: rate limits, retries, conditional GET, hash checks, `blocked` detection, metrics. Built on httpx2. | W4 |
 | Raw snapshot store | Garage, holding every downloaded file under its SHA-256, written once. | W1, W4 |
 | Postgres | Works, versions, provisions, runs, change events, the job queue and full-text search. pgvector is installed for later use. | W1, W3 |
 | Scheduler and workers | procrastinate periodic jobs, one per source per day, with a lock per source. | W5 |
@@ -57,10 +57,12 @@ worker or API.
   S3 API, the interface Amazon S3 and Cloudflare R2 use. law-collector stores every
   original file there, so any API response can prove what the source served
   ([ADR-0004](adr/0004-garage-raw-snapshots.md)).
-- **httpx** is a Python HTTP client library, a modern equivalent of `requests` with
-  async support. It only sends requests and returns responses, so politeness, retries
-  and evidence hashing live in law-collector's own fetch layer around it
-  ([ADR-0005](adr/0005-httpx-fetch-layer-official-apis.md)).
+- **httpx2** is a Python HTTP client library, a modern equivalent of `requests` with
+  async support, and the maintained successor of httpx with the same API. It only sends
+  requests and returns responses, so politeness, retries and evidence hashing live in
+  law-collector's own fetch layer around it
+  ([ADR-0005](adr/0005-httpx-fetch-layer-official-apis.md),
+  [ADR-0014](adr/0014-httpx2-http-client.md)).
 - **Scalar** renders the API's OpenAPI description as an interactive reference page,
   with a panel to try requests. Its files ship inside the image, so `/docs` loads
   nothing from a CDN ([ADR-0008](adr/0008-api-fastapi-scalar-standard-webhooks.md)).
