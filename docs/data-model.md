@@ -9,10 +9,11 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migrations `0001` and `0003`. Migration `0002` adds the job queue's own tables
+> migrations `0001`, `0003` and `0004`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
 > which are not models; `0003` adds `staged_item`, where a run stages what it found
-> until [the pipeline](pipeline.md) judges and publishes it. Why the model looks like this:
+> until [the pipeline](pipeline.md) judges and publishes it; `0004` adds `api_key` and
+> `api_usage`, the API's keys and their daily counts ([API](api.md)). Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -192,6 +193,8 @@ database.
 | `tombstone` | Withdrawn works and expressions | Exactly one of `work_id`, `expression_id`; at most one per target |
 | `change_event` | The change feed | Append-only; `id` is the cursor; a withdrawal carries no provision text; a modification changes the version |
 | `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; kept after publishing |
+| `api_key` | One API key: public `prefix`, `key_sha256` (the SHA-256 of the whole key, never the key), `owner`, `label`, `daily_quota` (NULL: the default), `created_at`, `revoked_at` | `prefix` unique, 12 of `a-z0-9`; `key_sha256` unique, lowercase hex; `owner` not empty; quota above 0; revoked no earlier than created; revoked, never deleted |
+| `api_usage` | A key's requests on one UTC day: `requests` (counted toward the quota) and `throttled` (refused with a 429) | Key (`api_key_id`, `day`); counts not negative; one atomic upsert per request ([API §4.3](api.md#43-the-usage-table)) |
 
 Values held as text with a check constraint (not Postgres enum types, so a migration
 can add or remove one in a single transaction):
@@ -230,7 +233,7 @@ pgvector is installed by migration `0001` and unused until M1.1.
 ## 9. Working with the schema
 
 - **Migrations.** `make migrate` runs `alembic upgrade head` on `LAWC_DATABASE_URL`.
-  Name new revisions in sequence (`alembic revision --autogenerate --rev-id 0003 -m
+  Name new revisions in sequence (`alembic revision --autogenerate --rev-id 0005 -m
   "..."`); there is one linear chain, and a test fails on a second head. Constraint
   names come from the naming convention in `lawc/db/models/base.py`, so autogenerate is
   stable. A test fails when the models and the migrations disagree; it and
@@ -247,14 +250,17 @@ pgvector is installed by migration `0001` and unused until M1.1.
 ## 10. Verification
 
 Verified on 2026-12-14 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
-`uv run pytest tests/db tests/pipeline`, which covers:
+`LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api`, which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
-  database (through `0003`, the staging table), with nothing left after the downgrade,
-  and the models and the migrations in agreement (`test_db_migrations.py`)
+  database (through `0004`, the API tables), with nothing left after the downgrade;
+  `0004` down to `0003` and back; and the models and the migrations in agreement
+  (`test_db_migrations.py`)
 - `as_of` before, at and after each boundary of a future-dated EU consolidation and of
   an NL version closed later, the overlap rule and efficacy (`test_db_as_of.py`)
 - a tombstoned work left out of every read path (`test_db_tombstones.py`)
 - the change-feed triggers, including two concurrent writers (`test_db_change_event.py`),
   and every constraint above (`test_db_constraints.py`, `test_db_fetch_state.py`)
 - staging, publishing, quarantine and tombstones end to end (`tests/pipeline`)
+- `api_key` holding only the key's hash, and `api_usage` counting per key per UTC day,
+  with 20 concurrent requests admitting exactly the quota (`tests/api`)

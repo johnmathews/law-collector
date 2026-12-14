@@ -1,8 +1,16 @@
 """The `lawc` command line, also the image's entry point (`python -m lawc <command>`).
 
 Processes:
-    lawc api                     the HTTP API (placeholder until W13)
+    lawc api                     the HTTP API (docs/api.md)
     lawc worker                  the procrastinate worker: scheduled and queued runs
+
+API keys and description (docs/api.md §9):
+    lawc keys create --owner WHO [--label TEXT] [--quota N]
+                                 issue a key; it is printed once, on stdout
+    lawc keys list               every key: prefix, owner, quota, revoked, last used
+    lawc keys revoke <prefix>    revoke a key at once
+    lawc keys demo               seed the local demo key (only with LAWC_ENV=local set)
+    lawc openapi [--output FILE] write the API's OpenAPI description
 
 Sources:
     lawc sources                 list the registered sources and their schedules
@@ -17,9 +25,10 @@ Sources:
 only if publishable (docs/pipeline.md).
 
 Exit codes: 0 success (for a run: published, or held for review); 1 a failed or
-quarantined run, a replay mismatch, a discovery that broke off, or a release that could
-not publish; 2 a usage error (an unknown source, a bad argument, a run that is not held);
-3 the source is busy (a run is in progress or already queued).
+quarantined run, a replay mismatch, a discovery that broke off, a release that could not
+publish, or an OpenAPI description that could not be built; 2 a usage error (an unknown
+source or key prefix, a bad argument, a run that is not held, `keys demo` without
+LAWC_ENV=local); 3 the source is busy (a run is in progress or already queued).
 """
 
 import argparse
@@ -32,14 +41,26 @@ from pathlib import Path
 
 import httpx2
 from procrastinate.exceptions import AlreadyEnqueued
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc import __version__
+from lawc.api.app import export_openapi
+from lawc.api.auth import (
+    DEMO_API_KEY,
+    DEMO_PREFIX,
+    create_key,
+    demo_key_refusal,
+    ensure_demo_key,
+    list_keys,
+    revoke_key,
+)
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.base import CollectorError, DocRefKind, SourceHttp, UnknownRouteError
 from lawc.collectors.registry import Registry, RegistryError, UnknownSourceError
 from lawc.collectors.scaffold import ScaffoldError, scaffold_source
 from lawc.config import Settings, get_settings
 from lawc.db.models import RunKind, RunVerdict
+from lawc.db.session import create_engine, create_session_factory
 from lawc.fetch import Fetcher, FetchError
 from lawc.logging import configure_logging
 from lawc.pipeline import PublishFailedError, ReleaseRefusedError, release_run, run_pipeline
@@ -91,6 +112,19 @@ def _date(value: str) -> date:
         return date.fromisoformat(value)
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def _quota(value: str) -> int:
+    """A daily quota: a whole number of requests, at least 1."""
+    try:
+        quota = int(value)
+    except ValueError as error:
+        msg = f"{value!r} is not a whole number of requests"
+        raise argparse.ArgumentTypeError(msg) from error
+    if quota < 1:
+        msg = f"a quota must be at least 1 request a day, not {quota}"
+        raise argparse.ArgumentTypeError(msg)
+    return quota
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -150,6 +184,26 @@ def _parser() -> argparse.ArgumentParser:
     new_source = commands.add_parser("new-source", help="scaffold a source package")
     new_source.add_argument("name", help="the source key, such as nl_bwb")
     new_source.add_argument("--dest", type=Path, help="parent directory (default: lawc/collectors)")
+
+    keys = commands.add_parser("keys", help="issue, list and revoke API keys")
+    key_commands = keys.add_subparsers(dest="keys_command", required=True)
+    create = key_commands.add_parser("create", help="issue a key; it is printed once")
+    create.add_argument("--owner", required=True, help="who the key is for: a name or an email")
+    create.add_argument("--label", help="what the key is for, such as `ci` or `laptop`")
+    create.add_argument(
+        "--quota",
+        type=_quota,
+        help="counted requests per UTC day (default: LAWC_API_DEFAULT_DAILY_QUOTA)",
+    )
+    key_commands.add_parser("list", help="list every key, without its secret")
+    revoke = key_commands.add_parser("revoke", help="revoke a key at once")
+    revoke.add_argument("prefix", help="the key's prefix: the 12 characters after `lawc_`")
+    key_commands.add_parser(
+        "demo", help="seed the local demo key and print it (only with LAWC_ENV=local set)"
+    )
+
+    openapi = commands.add_parser("openapi", help="write the API's OpenAPI description")
+    openapi.add_argument("--output", type=Path, help="write to this file (default: stdout)")
     return parser
 
 
@@ -330,6 +384,147 @@ def _new_source(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+async def _keys(args: argparse.Namespace, settings: Settings) -> int:
+    if args.keys_command == "demo":
+        # Refused before any connection: a process that may not hold the demo key does
+        # not touch the database for it.
+        reason = demo_key_refusal(settings)
+        if reason is not None:
+            _error(
+                f"won't seed the demo API key: {reason}. The demo key is public, so it "
+                "exists only on a local stack that says so: set LAWC_ENV=local (the local "
+                "stack's .env, copied from .env.example, does) and run it again"
+            )
+            return EXIT_USAGE
+    engine = create_engine(settings)
+    sessions = create_session_factory(engine)
+    try:
+        if args.keys_command == "create":
+            return await _keys_create(args, settings, sessions)
+        if args.keys_command == "revoke":
+            return await _keys_revoke(args, sessions)
+        if args.keys_command == "demo":
+            return await _keys_demo(settings, sessions)
+        return await _keys_list(settings, sessions)
+    finally:
+        await engine.dispose()
+
+
+async def _keys_demo(settings: Settings, sessions: async_sessionmaker[AsyncSession]) -> int:
+    async with sessions.begin() as session:
+        demo = await ensure_demo_key(session, settings)
+    # The key alone on stdout, like `keys create`; everything else on stderr.
+    print(DEMO_API_KEY)
+    owner = f"{demo.owner} (label {demo.label or '-'})"
+    if demo.created:
+        said = f"Seeded the local demo key lawc_{DEMO_PREFIX}_... for {owner}."
+    else:
+        said = f"The local demo key lawc_{DEMO_PREFIX}_... already exists, for {owner}."
+    if demo.revoked_at is not None:
+        revoked_on = demo.revoked_at.astimezone(UTC).date().isoformat()
+        said += (
+            f" It was revoked on {revoked_on}, so requests with it get a 401; this command "
+            "does not undo that."
+        )
+    print(
+        f"{said}\nIt is public and works only where LAWC_ENV=local is set. Send it as "
+        "`Authorization: Bearer <key>`, for example:\n"
+        f'  curl -H "Authorization: Bearer {DEMO_API_KEY}" http://localhost:8100/v1/sources',
+        file=sys.stderr,
+    )
+    return EXIT_OK
+
+
+async def _keys_create(
+    args: argparse.Namespace, settings: Settings, sessions: async_sessionmaker[AsyncSession]
+) -> int:
+    try:
+        async with sessions.begin() as session:
+            issued = await create_key(
+                session, owner=args.owner, label=args.label, daily_quota=args.quota
+            )
+    except ValueError as error:
+        _error(f"can't create the key: {error}")
+        return EXIT_USAGE
+    quota = (
+        f"{_plural(issued.daily_quota, 'request')}"
+        if issued.daily_quota
+        else f"the default, {_plural(settings.api_default_daily_quota, 'request')}"
+    )
+    # The key alone on stdout, so it can be piped; everything else on stderr.
+    print(issued.key)
+    print(
+        f"Created key lawc_{issued.prefix}_... for {issued.owner} ({quota} per UTC day).\n"
+        "This is the only time the key is shown: law-collector stores only its hash. Give "
+        "it to its owner over a private channel; they send it as `Authorization: Bearer "
+        f"<key>`. Revoke it with `lawc keys revoke {issued.prefix}`.",
+        file=sys.stderr,
+    )
+    return EXIT_OK
+
+
+async def _keys_revoke(args: argparse.Namespace, sessions: async_sessionmaker[AsyncSession]) -> int:
+    async with sessions.begin() as session:
+        revocation = await revoke_key(session, args.prefix)
+    if revocation is None:
+        _error(
+            f"no API key has the prefix {args.prefix} (the 12 characters after `lawc_`). "
+            "`lawc keys list` shows every key's prefix"
+        )
+        return EXIT_USAGE
+    when = revocation.revoked_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    if revocation.already:
+        print(f"{revocation.prefix} ({revocation.owner}) was already revoked on {when}")
+    else:
+        print(
+            f"revoked {revocation.prefix} ({revocation.owner}) at {when}; requests with it "
+            "now get a 401"
+        )
+    return EXIT_OK
+
+
+async def _keys_list(settings: Settings, sessions: async_sessionmaker[AsyncSession]) -> int:
+    async with sessions() as session:
+        keys = await list_keys(session)
+    if not keys:
+        print("no API keys yet; `lawc keys create --owner <who>` issues one")
+        return EXIT_OK
+    default = f"{settings.api_default_daily_quota} (default)"
+    rows = [["prefix", "owner", "label", "quota", "created", "revoked", "last used"]]
+    rows.extend(
+        [
+            key.prefix,
+            key.owner,
+            key.label or "-",
+            str(key.daily_quota) if key.daily_quota else default,
+            key.created_at.astimezone(UTC).date().isoformat(),
+            key.revoked_at.astimezone(UTC).date().isoformat() if key.revoked_at else "-",
+            key.last_used.isoformat() if key.last_used else "-",
+        ]
+        for key in keys
+    )
+    widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
+    for row in rows:
+        print(
+            "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()
+        )
+    return EXIT_OK
+
+
+def _openapi(args: argparse.Namespace) -> int:
+    try:
+        description = export_openapi()
+    except Exception as error:
+        _error(f"could not build the OpenAPI description: {type(error).__name__}: {error}")
+        return EXIT_FAILED
+    if args.output is None:
+        sys.stdout.write(description)
+        return EXIT_OK
+    args.output.write_text(description, encoding="utf-8")
+    print(f"wrote {args.output}", file=sys.stderr)
+    return EXIT_OK
+
+
 def _sources() -> int:
     registry = load_registry()
     if not len(registry):
@@ -359,6 +554,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return _sources()
     if args.command == "discover":
         return await _discover(args)
+    if args.command == "openapi":
+        return _openapi(args)
     settings = get_settings()
     if args.command == "worker":
         configure_logging(settings.log_level)
@@ -368,6 +565,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await _run_or_backfill(args, settings)
     if args.command == "release":
         return await _release(args, settings)
+    if args.command == "keys":
+        return await _keys(args, settings)
     msg = f"{args.command} cannot run inside an event loop; use `lawc {args.command}`"
     raise RuntimeError(msg)
 

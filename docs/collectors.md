@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the collector and run tests](../tests/runs/test_run_service.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the collector and run tests](../tests/runs/test_run_service.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -280,7 +280,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 
 | Command | Does |
 | --- | --- |
-| `lawc api` | serves the API (the placeholder until W13) |
+| `lawc api` | serves the HTTP API: the `/v1` endpoints, the reference at `/docs`, `/healthz` and `/metrics` ([the API](api.md)) |
 | `lawc worker` | runs scheduled and queued jobs until stopped |
 | `lawc sources` | lists sources: key, enabled, cron, timezone, routes |
 | `lawc run <key> [--since T] [--route R] [--defer]` | runs a source now through the pipeline and prints the outcome, verdict and change summary as JSON; `--defer` queues it |
@@ -289,6 +289,9 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)) |
 | `lawc replay <key> [--case C] [--update]` | replays golden fixtures (section 4) |
 | `lawc new-source <key> [--dest DIR]` | scaffolds a source package |
+| `lawc keys create --owner O [--label L] [--quota N]` | issues an API key and prints it once; `lawc keys list` lists keys without their secrets, `lawc keys revoke <prefix>` revokes one at once ([keys from the command line](api.md#9-keys-from-the-command-line)) |
+| `lawc keys demo` | seeds the local demo API key once and prints it; refused unless `LAWC_ENV=local` is set explicitly ([the demo key](api.md#9-keys-from-the-command-line)) |
+| `lawc openapi [--output FILE]` | writes the API's OpenAPI description (stdout by default); CI runs it so a description that cannot be built fails the build ([the API](api.md#8-the-reference-at-docs-and-openapijson)) |
 
 `--since` takes a date (midnight UTC) or an ISO date-time with a timezone. A held run
 also prints, on stderr, why it is held and the `lawc release <run_id>` that publishes

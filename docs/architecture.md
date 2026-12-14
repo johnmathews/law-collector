@@ -7,9 +7,10 @@
 > How law-collector is put together: its components, how a document flows from a
 > source to a client, the self-healing loop, and what keeps it portable to a cloud.
 >
-> This document describes the M1 design as planned on 2026-12-14. Only the scaffold
-> and local stack (W1) exist so far, so each component names the work unit (W1 to W21 of the M1 plan, tracked in
-> [issue #9](https://github.com/johnmathews/law-collector/issues/9)) that builds it.
+> This document describes the M1 design as planned on 2026-12-14. It is being built
+> unit by unit, so each component names the work unit (W1 to W21 of the M1 plan, tracked in
+> [issue #9](https://github.com/johnmathews/law-collector/issues/9)) that builds it; issue #9
+> shows which units have merged.
 > The reasons for each choice live in the [ADRs](adr/in-force.md). The tables and
 > dates live in [the data model](data-model.md).
 
@@ -45,7 +46,7 @@ worker or API.
 | Pipeline | Stages a run's parsed documents, asks for the run's verdict, then turns them into versions and provisions, diffs them, and writes change events and tombstones ([pipeline](pipeline.md)). | W6 |
 | Health evaluator | Scores each run against its 28-day baseline and gives a verdict: `publishable`, `quarantined`, `blocked`, or `held` by W6's hold rule; triages the bad ones ([health checks](health.md)). | W10 |
 | Healer | Opens incidents, runs the repair agent in its sandbox, and opens fix pull requests. | W11, W12 |
-| API | FastAPI under `/v1`: works, `as_of` reads, provisions, diffs, the change feed, search, keys, quotas and usage. Scalar reference at `/docs`. | W13, W14 |
+| API | FastAPI under `/v1` ([API](api.md)). Built: API keys (bearer tokens, stored as SHA-256 only), daily quotas counted in `api_usage`, RFC 9457 problem errors, the provenance schema, the coverage and usage endpoints, and the Scalar reference at `/docs`, served from the image. W14 adds works, `as_of` reads, provisions, diffs, the change feed and search. | W13, W14 |
 | Webhooks | Signed deliveries of change events to client URLs. | W15 |
 | Guides site | Static guides served under `/guides`. | W16 |
 | Subscriber web app | Vue app for sign-in, API keys, usage and watches. | W17 |

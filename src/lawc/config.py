@@ -32,6 +32,10 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    # The default keeps tests and host-side tools on the local stack. It is not a
+    # declaration: anything that opens a demo credential needs `LAWC_ENV=local` set
+    # explicitly (`demo_credentials_allowed`), so a deployment that forgets LAWC_ENV
+    # does not get them.
     env: Environment = "local"
     log_level: LogLevel = "INFO"
 
@@ -63,8 +67,15 @@ class Settings(BaseSettings):
     health_parse_failure_rate_max: float = Field(default=0.05, ge=0, lt=1)
     health_fetch_failure_rate_max: float = Field(default=0.2, ge=0, lt=1)
 
-    # The standard local demo login (see CLAUDE.md). The account itself is seeded by the
-    # accounts work (W13/W17); every seed must check `demo_login_allowed` first.
+    # The API (W13): docs/api.md §3 and §4. A key without a quota of its own may make this
+    # many counted requests per UTC day. The contact is named in every 401's "how to get a
+    # key" sentence; a deployment sets it to a real address.
+    api_default_daily_quota: int = Field(default=1000, ge=1)
+    api_access_contact: str = Field(default="the person who invited you to the beta", min_length=1)
+
+    # The standard local demo login (see CLAUDE.md). `lawc keys demo` seeds the demo API
+    # key (docs/api.md §9), W17 the web sign-in; every seed, and the API before it accepts
+    # the demo key, checks `demo_credentials_allowed` first.
     demo_email: str = "demo@example.com"
     demo_password: SecretStr = SecretStr("demo-password")
     demo_username: str = "demo"
@@ -100,8 +111,28 @@ class Settings(BaseSettings):
 
     @property
     def demo_login_allowed(self) -> bool:
-        """The demo account exists only on a local stack, never on a deployed one."""
+        """Whether `env` is `local`, which is also the default.
+
+        Not enough on its own to seed or accept a demo credential: those check
+        `demo_credentials_allowed`, which also needs LAWC_ENV set explicitly.
+        """
         return self.env == "local"
+
+    @property
+    def env_declared(self) -> bool:
+        """Whether LAWC_ENV was given (environment, `.env` or an argument), not defaulted."""
+        return "env" in self.model_fields_set
+
+    @property
+    def demo_credentials_allowed(self) -> bool:
+        """Whether the demo credentials may be seeded and accepted: the demo API key, and
+        W17's demo sign-in.
+
+        True only when LAWC_ENV=local was set explicitly: in the environment, in `.env`
+        (as `.env.example` does) or as an argument. A missing LAWC_ENV counts as not
+        local, so a deployment that forgets it refuses these public credentials.
+        """
+        return self.env_declared and self.env == "local"
 
 
 @lru_cache(maxsize=1)

@@ -81,9 +81,10 @@ to them.
   (`uses: owner/action@<40-char sha> # v1.2.3`). Tags can move; a SHA cannot. Dependabot
   (`.github/dependabot.yml`) opens weekly PRs to bump the pins and `uv.lock`.
 - **Local demo login:** `demo@example.com` / `demo-password` / username `demo`, from
-  `LAWC_DEMO_*`. Local stacks only: a seed must check `Settings.demo_login_allowed`
-  (true only when `LAWC_ENV=local`). The account is seeded by the accounts work (W13 API
-  keys, W17 web sign-in); there is no user table before then.
+  `LAWC_DEMO_*`. Local stacks only: a seed, and any check that accepts a demo credential,
+  must use `Settings.demo_credentials_allowed`, which is true only when `LAWC_ENV=local`
+  is set explicitly (a missing `LAWC_ENV` counts as not local). The demo API key is seeded
+  by `lawc keys demo`, never by a request (`docs/api.md` §9); W17 seeds the web sign-in.
 - **Local data survives.** The stack's data lives in named volumes of the fixed Compose
   project `law-collector`, shared by every checkout and worktree. Never run
   `docker compose down -v` or delete the volumes unless the owner asks.
