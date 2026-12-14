@@ -9,6 +9,8 @@
   waiting. The same string is the `queueing_lock`, so at most one more waits. Inside
   the job, `run_source` takes the source's advisory lock as well, which also keeps a
   job and an inline `lawc run` apart.
+- Every job goes through the pipeline (`lawc.pipeline.run_pipeline`): the run is
+  staged, judged by the app's `VerdictProvider` and published only if `publishable`.
 
 procrastinate keeps its jobs in Postgres (ADR-0003); migration 0002 creates its tables.
 """
@@ -23,8 +25,9 @@ from sqlalchemy.engine import make_url
 
 from lawc.collectors.registry import Registry
 from lawc.db.models import RunKind
+from lawc.pipeline import VerdictProvider, default_verdict_provider, run_pipeline
 from lawc.runs.locking import SourceBusyError
-from lawc.runs.service import RunEnvironment, run_source
+from lawc.runs.service import RunEnvironment
 
 log = logging.getLogger("lawc.runs.jobs")
 
@@ -57,13 +60,16 @@ def create_app(
     conninfo: str,
     registry: Registry,
     environment: Callable[[], RunEnvironment] | None,
+    verdicts: VerdictProvider | None = None,
 ) -> RunApp:
     """The app with its tasks and one periodic job per enabled source.
 
     `environment` gives the tasks their `RunEnvironment` when a job runs; the worker
-    builds one at start. Code that only defers jobs may pass None.
+    builds one at start. Code that only defers jobs may pass None. `verdicts` judges
+    each run (default `lawc.pipeline.default_verdict_provider()`).
     """
     app = RunApp(connector=PsycopgConnector(conninfo=conninfo), registry=registry)
+    provider = verdicts if verdicts is not None else default_verdict_provider()
 
     async def _run(
         source: str,
@@ -78,13 +84,14 @@ def create_app(
             raise RuntimeError(msg)
         window = (date.fromisoformat(start), date.fromisoformat(end)) if start and end else None
         try:
-            outcome = await run_source(
+            outcome = await run_pipeline(
                 environment(),
                 registry.get(source),
                 kind=kind,
                 route=route,
                 since=datetime.fromisoformat(since) if since else None,
                 window=window,
+                verdicts=provider,
             )
         except SourceBusyError as busy:
             # Another run of the source (an inline `lawc run`) holds the lock: this

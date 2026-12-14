@@ -70,8 +70,8 @@ class Health(BaseModel):
     - `volume_min`/`volume_max`: the expected band of documents per daily run.
     - `required_fields`: document fields that must not go blank, as paths such as
       `expression.title` or `provisions.text` (`lawc.collectors.base.REQUIRED_FIELD_PATHS`).
-    - `change_threshold`: the share of documents that may change in one run before W6
-      holds the run for review.
+    - `change_threshold`: the share of the source's published works that one run may
+      change or withdraw before W6 holds the run for review.
     """
 
     model_config = _STRICT

@@ -17,7 +17,9 @@ from procrastinate.jobs import Status
 from sqlalchemy import select
 
 from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
-from lawc.db.models import Run, RunKind
+from lawc.db.models import ChangeEvent, Run, RunKind, RunVerdict
+from lawc.pipeline import Verdict
+from lawc.pipeline.verdicts import RunReview
 from lawc.runs.jobs import (
     QUEUE,
     RUN_TASK,
@@ -131,6 +133,10 @@ async def test_the_worker_runs_a_queued_run(
         runs = list((await session.scalars(select(Run))).all())
     assert [(r.kind, r.status, r.parsed_count) for r in runs] == [("manual", "succeeded", 1)]
     assert runs[0].stats["route"] == "all"
+    # Queued runs go through the pipeline: judged, then published.
+    assert runs[0].verdict == "publishable"
+    async with run_env.session_factory() as session:
+        assert list((await session.scalars(select(ChangeEvent.kind))).all()) == ["added"]
     jobs = await app.job_manager.list_jobs_async()
     assert [job.status for job in jobs] == ["succeeded"]
 
@@ -146,8 +152,34 @@ async def test_the_scheduled_task_runs_as_scheduled(
     await app.run_worker_async(wait=False, install_signal_handlers=False, listen_notify=False)
 
     async with run_env.session_factory() as session:
-        kinds = list((await session.scalars(select(Run.kind))).all())
-    assert kinds == ["scheduled"]
+        runs = list((await session.scalars(select(Run))).all())
+    assert [(run.kind, run.verdict) for run in runs] == [("scheduled", "publishable")]
+
+
+async def test_the_app_uses_the_verdict_provider_it_is_given(
+    fresh_database_url: str,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+    toy_api: "ToyApi",
+) -> None:
+    class Quarantine:
+        async def judge(self, review: RunReview) -> Verdict:
+            return Verdict(RunVerdict.QUARANTINED, "W10 says no")
+
+    app = create_app(
+        conninfo=conninfo_from_url(fresh_database_url),
+        registry=Registry([enabled_toy]),
+        environment=lambda: run_env,
+        verdicts=Quarantine(),
+    )
+    toy_api.add("A")
+    async with app.open_async():
+        await defer_run(app, "toy_source")
+        await app.run_worker_async(wait=False, install_signal_handlers=False, listen_notify=False)
+    async with run_env.session_factory() as session:
+        [run] = list((await session.scalars(select(Run))).all())
+        assert list((await session.scalars(select(ChangeEvent))).all()) == []
+    assert (run.verdict, run.verdict_reason) == ("quarantined", "W10 says no")
 
 
 async def test_a_job_that_finds_the_source_busy_ends_without_a_run(

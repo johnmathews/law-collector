@@ -8,11 +8,17 @@ Sources:
     lawc sources                 list the registered sources and their schedules
     lawc run <source>            run a source now, in this process (or --defer to queue it)
     lawc backfill <source> --from DATE --to DATE
+    lawc release <run_id>        publish a run the pipeline held for review
     lawc replay <source>         re-parse the golden fixtures and compare every field
     lawc new-source <name>       scaffold a source package from the template
 
-Exit codes: 0 success; 1 a failed run or a replay mismatch; 2 a usage error (an unknown
-source, a bad argument); 3 the source is busy (a run is in progress or already queued).
+`run` and `backfill` go through the pipeline: the run is staged, judged and published
+only if publishable (docs/pipeline.md).
+
+Exit codes: 0 success (for a run: published, or held for review); 1 a failed or
+quarantined run, a replay mismatch, or a release that could not publish; 2 a usage error
+(an unknown source, a bad argument, a run that is not held); 3 the source is busy (a run
+is in progress or already queued).
 """
 
 import argparse
@@ -29,13 +35,14 @@ from lawc import __version__
 from lawc.collectors.registry import Registry, RegistryError, UnknownSourceError
 from lawc.collectors.scaffold import ScaffoldError, scaffold_source
 from lawc.config import Settings, get_settings
-from lawc.db.models import RunKind
+from lawc.db.models import RunKind, RunVerdict
 from lawc.logging import configure_logging
+from lawc.pipeline import PublishFailedError, ReleaseRefusedError, release_run, run_pipeline
 from lawc.roles import run_api
 from lawc.runs.jobs import conninfo_from_url, create_app, defer_run
 from lawc.runs.locking import SourceBusyError
 from lawc.runs.replay import FixtureError, format_report, replay_source
-from lawc.runs.service import RunEnvironment, run_source
+from lawc.runs.service import RunEnvironment
 from lawc.runs.worker import run_worker
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_BUSY = 0, 1, 2, 3
@@ -101,6 +108,10 @@ def _parser() -> argparse.ArgumentParser:
     backfill.add_argument("--route", help="a backfill route (default: the primary route)")
     backfill.add_argument("--defer", action="store_true", help="queue it for the worker instead")
 
+    release = commands.add_parser("release", help="publish a run held for review")
+    release.add_argument("run_id", type=int, help="the held run's id (`lawc run` prints it)")
+    release.add_argument("--reason", help="why it is released, kept in the run's verdict_reason")
+
     replay = commands.add_parser("replay", help="re-parse golden fixtures and compare values")
     replay.add_argument("source")
     replay.add_argument(
@@ -156,7 +167,7 @@ async def _run_or_backfill(args: argparse.Namespace, settings: Settings) -> int:
 
     environment = open_environment(settings)
     try:
-        outcome = await run_source(
+        outcome = await run_pipeline(
             environment, source, kind=kind, since=since, window=window, route=args.route
         )
     except SourceBusyError as error:
@@ -168,7 +179,36 @@ async def _run_or_backfill(args: argparse.Namespace, settings: Settings) -> int:
     finally:
         await environment.aclose()
     _print_json(outcome.summary())
-    return EXIT_OK if outcome.status == "succeeded" else EXIT_FAILED
+    verdict = outcome.publish.verdict
+    if verdict is RunVerdict.HELD:
+        run_id = outcome.run.run_id
+        _error(
+            f"run {run_id} of {source.key} is held for review: {outcome.publish.reason}. "
+            f"Nothing is published until you run `lawc release {run_id}`"
+        )
+        return EXIT_OK
+    if verdict is not RunVerdict.PUBLISHABLE:
+        _error(
+            f"run {outcome.run.run_id} of {source.key} is {verdict.value}: {outcome.publish.reason}"
+        )
+        return EXIT_FAILED
+    return EXIT_OK if outcome.run.status == "succeeded" else EXIT_FAILED
+
+
+async def _release(args: argparse.Namespace, settings: Settings) -> int:
+    environment = open_environment(settings)
+    try:
+        outcome = await release_run(environment.session_factory, args.run_id, reason=args.reason)
+    except ReleaseRefusedError as error:
+        _error(str(error))
+        return EXIT_USAGE
+    except PublishFailedError as error:
+        _error(str(error))
+        return EXIT_FAILED
+    finally:
+        await environment.aclose()
+    _print_json(outcome.summary())
+    return EXIT_OK
 
 
 def _replay(args: argparse.Namespace) -> int:
@@ -233,6 +273,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return EXIT_OK
     if args.command in {"run", "backfill"}:
         return await _run_or_backfill(args, settings)
+    if args.command == "release":
+        return await _release(args, settings)
     msg = f"{args.command} cannot run inside an event loop; use `lawc {args.command}`"
     raise RuntimeError(msg)
 

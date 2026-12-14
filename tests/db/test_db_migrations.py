@@ -32,6 +32,8 @@ M1_TABLES = {
     "unapplied_effect",
     "work",
 }
+# Migration 0003 adds the pipeline's staging table (W6).
+STAGING_TABLES = {"staged_item"}
 M1_FUNCTIONS = {
     "lawc_append_only",
     "lawc_change_event_serialize",
@@ -106,8 +108,8 @@ def test_upgrade_downgrade_upgrade(
 
     command.upgrade(config, "head")
     upgraded = _schema(empty_database_url)
-    # Migration 0002 adds procrastinate's queue tables (W5).
-    assert upgraded["tables"] == M1_TABLES | QUEUE_TABLES | {"alembic_version"}
+    # Migration 0002 adds procrastinate's queue tables (W5), 0003 the staging table (W6).
+    assert upgraded["tables"] == M1_TABLES | QUEUE_TABLES | STAGING_TABLES | {"alembic_version"}
     assert "vector" in upgraded["extensions"]
     assert upgraded["functions"] == M1_FUNCTIONS
     assert upgraded["triggers"] == CHANGE_EVENT_TRIGGERS

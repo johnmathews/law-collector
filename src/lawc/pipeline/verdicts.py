@@ -1,0 +1,238 @@
+"""The verdict seam: who decides whether a run publishes, and W6's own rules.
+
+After a run, the pipeline computes the run's change set against the published state and
+asks a `VerdictProvider` for the verdict (`publishable`, `quarantined`, `held` or
+`blocked`) with a reason. Only `publishable` publishes.
+
+- `completion_rule`: a run that did not succeed is `quarantined`.
+- `hold_rule`: a run whose changed share is above the source's
+  `health.change_threshold` is `held` for review (`lawc release`).
+- `DefaultVerdictProvider` applies both, in that order; W10 replaces it through
+  `default_verdict_provider()` and keeps W6's hold rule by calling `hold_rule` from its
+  own `judge` (`first_verdict` composes rules).
+
+docs/pipeline.md §2 explains the changed share and the seam.
+"""
+
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Protocol, runtime_checkable
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from lawc.collectors.source_config import SourceConfig
+from lawc.db.models import RunKind, RunStatus, RunVerdict
+
+
+@dataclass(frozen=True, slots=True)
+class Verdict:
+    """A run's verdict and the reason a person reads (`run.verdict_reason`)."""
+
+    verdict: RunVerdict
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class RunFacts:
+    """What the `run` row says about the run being judged."""
+
+    id: int
+    source_id: int
+    source_key: str
+    kind: RunKind
+    status: RunStatus
+    error: str | None
+    discovered_count: int
+    fetched_count: int
+    parsed_count: int
+    failed_count: int
+    stats: dict[str, Any]
+
+
+@dataclass
+class ChangeSummary:
+    """What publishing a run's staged items does, or would do, to the published state.
+
+    Documents: `new_works`, `new_expressions` (a first expression in a language),
+    `new_versions` (an expression with a predecessor), `historical` (a version older
+    than every visible one in its language: stored, no event), `corrections` (an
+    expression's own text changed), `metadata_updates`, `unchanged`, `stale` (older than
+    what is published: an older copy, or a version tied with a newer one) and
+    `skipped_withdrawn`. `changed` counts the documents that change text: new versions
+    that differ from their predecessor, and corrections. Withdrawals: `withdrawn`
+    (tombstoned now), `already_withdrawn`, `unknown_withdrawals`, and
+    `superseded_withdrawals` (the source served the item again after withdrawing it).
+    `events` counts change events by kind.
+
+    The changed share, which the hold rule reads, is measured against the source's whole
+    published collection: the works changed or withdrawn by this run (each counted once,
+    whatever its languages or versions) divided by `published_works`, the source's works
+    visible before the run. The sources discover only what changed, so a share of the
+    run's own items would be near 100% on every normal day. A work the run itself
+    creates (`mark_created`) never counts, so the share never exceeds 100%.
+    """
+
+    documents: int = 0
+    new_works: int = 0
+    new_expressions: int = 0
+    new_versions: int = 0
+    historical: int = 0
+    changed: int = 0
+    corrections: int = 0
+    metadata_updates: int = 0
+    unchanged: int = 0
+    stale: int = 0
+    skipped_withdrawn: int = 0
+    withdrawals: int = 0
+    withdrawn: int = 0
+    already_withdrawn: int = 0
+    unknown_withdrawals: int = 0
+    superseded_withdrawals: int = 0
+    alias_conflicts: int = 0
+    published_works: int = 0
+    events: Counter[str] = field(default_factory=Counter)
+    changed_work_ids: set[int] = field(default_factory=set, repr=False)
+    created_work_ids: set[int] = field(default_factory=set, repr=False)
+
+    def mark_created(self, work_id: int) -> None:
+        """Record that this run creates `work_id`: it was not published before the run."""
+        self.created_work_ids.add(work_id)
+
+    def mark_changed(self, work_id: int) -> None:
+        """Record that this run changes or withdraws published data of `work_id`.
+
+        A work this run created is ignored: only works visible before the run count.
+        """
+        if work_id not in self.created_work_ids:
+            self.changed_work_ids.add(work_id)
+
+    @property
+    def changed_works(self) -> int:
+        """The share's numerator: published works this run changes or withdraws."""
+        return len(self.changed_work_ids)
+
+    @property
+    def changed_items(self) -> int:
+        """Changed documents plus withdrawals applied (`run.changed_count`)."""
+        return self.changed + self.withdrawn
+
+    @property
+    def changed_share(self) -> float:
+        """Works changed or withdrawn over works published before the run; 0 if none were."""
+        if not self.published_works:
+            return 0.0
+        return self.changed_works / self.published_works
+
+    def as_json(self) -> dict[str, Any]:
+        """The summary as JSON values (`run.stats["publish"]`, the CLI's output)."""
+        names = [
+            name
+            for name in self.__dataclass_fields__
+            if name not in ("events", "changed_work_ids", "created_work_ids")
+        ]
+        values: dict[str, Any] = {name: getattr(self, name) for name in names}
+        values["events"] = dict(sorted(self.events.items()))
+        values["changed_works"] = self.changed_works
+        values["changed_share"] = round(self.changed_share, 4)
+        return values
+
+
+@dataclass(frozen=True, slots=True)
+class RunReview:
+    """Everything a verdict provider is given.
+
+    `session` is the publish transaction's session, with the change set applied inside a
+    savepoint: read from it (a 28-day baseline, say), but do not commit or roll it back.
+    """
+
+    run: RunFacts
+    config: SourceConfig
+    changes: ChangeSummary
+    session: AsyncSession
+
+
+@runtime_checkable
+class VerdictProvider(Protocol):
+    """Decides a run's verdict. W6 ships `DefaultVerdictProvider`; W10 supplies its own."""
+
+    async def judge(self, review: RunReview) -> Verdict:
+        """The verdict on `review.run`. Raising quarantines the run (fail closed)."""
+        ...
+
+
+VerdictRule = Callable[[RunReview], Verdict | None]
+"""A rule gives a verdict, or None when it has nothing against the run."""
+
+
+def completion_rule(review: RunReview) -> Verdict | None:
+    """`quarantined` when the run did not succeed (it failed or was cancelled)."""
+    run = review.run
+    if run.status is RunStatus.SUCCEEDED:
+        return None
+    detail = f" ({run.error})" if run.error else ""
+    return Verdict(
+        RunVerdict.QUARANTINED,
+        f"the run {run.status.value} before discovery finished{detail}, so what it staged "
+        f"may be incomplete; nothing is published until a run of {run.source_key} completes",
+    )
+
+
+def _share(review: RunReview) -> str:
+    changes = review.changes
+    return (
+        f"{changes.changed_works} of {changes.published_works} published works changed or "
+        f"withdrawn ({changes.changed_share:.0%})"
+    )
+
+
+def hold_rule(review: RunReview) -> Verdict | None:
+    """`held` when the changed share is above the source's `health.change_threshold`."""
+    threshold = review.config.health.change_threshold
+    if review.changes.changed_share <= threshold:
+        return None
+    return Verdict(
+        RunVerdict.HELD,
+        f"{_share(review)}, above {review.run.source_key}'s change threshold of "
+        f"{threshold:.0%}; check the change summary in the run's stats, then publish it "
+        f"with `lawc release {review.run.id}`",
+    )
+
+
+def first_verdict(review: RunReview, *rules: VerdictRule) -> Verdict | None:
+    """The verdict of the first rule that gives one, or None."""
+    for rule in rules:
+        verdict = rule(review)
+        if verdict is not None:
+            return verdict
+    return None
+
+
+class RulesVerdictProvider:
+    """A provider that applies rules in order and finds a run `publishable` if none objects."""
+
+    def __init__(self, *rules: VerdictRule) -> None:
+        self.rules = rules
+
+    async def judge(self, review: RunReview) -> Verdict:
+        verdict = first_verdict(review, *self.rules)
+        if verdict is not None:
+            return verdict
+        threshold = review.config.health.change_threshold
+        return Verdict(
+            RunVerdict.PUBLISHABLE,
+            f"the run succeeded and {_share(review)}, within the change threshold of "
+            f"{threshold:.0%}",
+        )
+
+
+class DefaultVerdictProvider(RulesVerdictProvider):
+    """W6's rules: `completion_rule`, then `hold_rule`."""
+
+    def __init__(self) -> None:
+        super().__init__(completion_rule, hold_rule)
+
+
+def default_verdict_provider() -> VerdictProvider:
+    """The provider scheduled jobs, `lawc run` and `lawc backfill` use. W10 replaces it."""
+    return DefaultVerdictProvider()

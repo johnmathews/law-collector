@@ -42,7 +42,7 @@ worker or API.
 | Raw snapshot store | Garage, holding every downloaded file under its SHA-256, written once. | W1, W4 |
 | Postgres | Works, versions, provisions, runs, change events, the job queue and full-text search. pgvector is installed for later use. | W1, W3 |
 | Scheduler and workers | procrastinate periodic jobs, one per source per day, with a lock per source. | W5 |
-| Pipeline | Turns a parsed document into versions and provisions, diffs them, and writes change events, quarantines and tombstones. | W6 |
+| Pipeline | Stages a run's parsed documents, asks for the run's verdict, then turns them into versions and provisions, diffs them, and writes change events and tombstones ([pipeline](pipeline.md)). | W6 |
 | Health evaluator | Scores each run against its baseline and gives a verdict: `publishable`, `quarantined` or `blocked`. | W10 |
 | Healer | Opens incidents, runs the repair agent in its sandbox, and opens fix pull requests. | W11, W12 |
 | API | FastAPI under `/v1`: works, `as_of` reads, provisions, diffs, the change feed, search, keys, quotas and usage. Scalar reference at `/docs`. | W13, W14 |
@@ -78,8 +78,11 @@ worker or API.
 flowchart LR
   S[Source APIs] -->|fetch layer| C[Collector]
   C -->|raw bytes| G[(Garage)]
-  C -->|parsed document| H{Health verdict}
-  H -->|publishable| P[Pipeline]
+  C -->|parsed document| ST[(Staging)]
+  ST --> H{Health verdict}
+  H -->|publishable| P[Pipeline publishes]
+  H -->|held| R[Owner review: lawc release]
+  R --> P
   H -->|quarantined or blocked| I[Incident]
   P --> DB[(Postgres)]
   DB --> API[API /v1]
@@ -99,17 +102,20 @@ A daily run of one source goes through these steps:
 3. **Fetch.** The fetch layer downloads each document and verifies any declared hash.
 4. **Store raw.** The bytes go to Garage under their SHA-256. Identical bytes are
    stored once.
-5. **Parse.** The collector's pure `parse` turns the raw file into a normalised
-   document: work, expression, provisions and dates.
-6. **Judge the run.** The health evaluator compares the run with its 28-day baseline
-   and gives its verdict.
+5. **Parse and stage.** The collector's pure `parse` turns the raw file into a
+   normalised document: work, expression, provisions and dates. The pipeline stages it;
+   nothing is published during the run.
+6. **Judge the run.** The pipeline computes the run's change set against the published
+   state, and the health evaluator gives its verdict from that and the run's 28-day
+   baseline. A run that changes too much at once is held for the owner.
 7. **Publish.** For a `publishable` run, the pipeline stores new expressions and
    provision versions, decides changes by content hash, and appends change events.
    Withdrawn items become tombstones and emit a `withdrawn` event.
 8. **Deliver.** Change events feed the API's change cursor and the webhook jobs.
 
-A quarantined run stops after step 6. Its raw data is kept, nothing is published,
-and the API keeps serving the last good data.
+A quarantined or held run stops after step 6. Its staged and raw data are kept,
+nothing is published, and the API keeps serving the last good data. A held run is
+published by `lawc release` ([pipeline](pipeline.md#8-held-and-quarantined-runs)).
 
 ## 5. The self-healing loop
 

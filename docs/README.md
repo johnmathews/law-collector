@@ -22,6 +22,9 @@
 - [Collector framework, runs and scheduling](collectors.md): the collector contract,
   `source.toml`, golden fixtures and replay, what a run records, the per-source locks,
   and the `lawc` command.
+- [Pipeline](pipeline.md): how a run is staged, judged and published; what counts
+  as a change; alignment and renumbering; the change events' kinds and payload;
+  quarantine, held runs and `lawc release`; tombstones.
 - [Journal](../journal/): dated entries on what happened and why, starting with
   [discovery and the M1 plan](../journal/261214-discovery-and-m1-plan.md).
 

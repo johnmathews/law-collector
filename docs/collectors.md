@@ -26,6 +26,7 @@
 | `lawc.runs.locking`, `lawc.runs.fetch_state` | the per-source run lock; fetch state and raw rows in Postgres |
 | `lawc.runs.jobs`, `lawc.runs.worker` | the procrastinate app, the periodic jobs, the worker process |
 | `lawc.cli` | the `lawc` command, also the image's entry point |
+| `lawc.pipeline` | stages a run's documents, judges the run and publishes it ([the pipeline](pipeline.md)) |
 
 ## 2. A source package
 
@@ -73,7 +74,7 @@ initial_lookback_days = 2          # how far the first run looks back
 volume_min = 0
 volume_max = 5000
 required_fields = ["expression.title", "provisions.text"]
-change_threshold = 0.2             # the share of changed documents that holds a run
+change_threshold = 0.2             # share of published works one run may change before it is held
 
 [licence]
 name = "CC0 1.0"
@@ -207,9 +208,14 @@ green.
 | `failed` | discovery broke off (a blocked feed, an error in the collector); `error` says why |
 | `cancelled` | the process was stopped mid-run (a worker shutting down) |
 
-`verdict` stays NULL: the health checks (W10) set it from the counts and `stats`.
-Runs write no expressions, provisions or change events; the pipeline (W6) does, as a
-`DocumentSink`. Without a sink, parsed documents are counted and dropped.
+`run_source` leaves `verdict` NULL and writes no expressions, provisions or change
+events. Without a sink, parsed documents are counted and dropped. Scheduled jobs,
+`lawc run` and `lawc backfill` call `lawc.pipeline.run_pipeline` instead, which passes
+`StagingSink` as the sink (each document and withdrawal becomes a `staged_item` row),
+then judges the run, writes `verdict` and publishes only a `publishable` run
+([the pipeline](pipeline.md#1-stage-judge-publish)). It also passes `since`: the start
+of the source's last *published* run minus `overlap_hours`, so a quarantined or held
+run's items are discovered again.
 
 `run.stats` holds:
 
@@ -240,6 +246,10 @@ two tasks on the `runs` queue:
   defers a missed occurrence up to 10 minutes late, and no later.
 - `lawc.run_source`, for runs asked for by `lawc run --defer`, `lawc backfill
   --defer`, or later the healer (with a fallback `route`).
+
+Both run the source through `lawc.pipeline.run_pipeline`. The verdict provider is the
+`verdicts` argument of `create_app`, by default W6's rules
+(`lawc.pipeline.default_verdict_provider()`).
 
 Two locks keep runs of one source apart:
 
@@ -273,12 +283,17 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc api` | serves the API (the placeholder until W13) |
 | `lawc worker` | runs scheduled and queued jobs until stopped |
 | `lawc sources` | lists sources: key, enabled, cron, timezone, routes |
-| `lawc run <key> [--since T] [--route R] [--defer]` | runs a source now and prints the outcome as JSON; `--defer` queues it |
+| `lawc run <key> [--since T] [--route R] [--defer]` | runs a source now through the pipeline and prints the outcome, verdict and change summary as JSON; `--defer` queues it |
 | `lawc backfill <key> --from D --to D [--route R] [--defer]` | collects a date window (inclusive) |
+| `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)) |
 | `lawc replay <key> [--case C] [--update]` | replays golden fixtures (section 4) |
 | `lawc new-source <key> [--dest DIR]` | scaffolds a source package |
 
-`--since` takes a date (midnight UTC) or an ISO date-time with a timezone. Exit codes:
-`0` success; `1` a failed run or a replay mismatch; `2` a usage error, such as an
-unknown source; `3` the source is busy. In the image the entry point is
+`--since` takes a date (midnight UTC) or an ISO date-time with a timezone. A held run
+also prints, on stderr, why it is held and the `lawc release <run_id>` that publishes
+it; a quarantined one why it is quarantined. Exit codes:
+`0` success (for `run`: the run was published or held); `1` a failed or quarantined
+run, a replay mismatch, or a release that could not publish; `2` a usage error, such
+as an unknown source, or a run that `release` cannot release (the message says why
+and what to do); `3` the source is busy. In the image the entry point is
 `python -m lawc`, so `docker compose run --rm worker run nl_bwb` works too.

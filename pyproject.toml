@@ -24,6 +24,7 @@ lawc = "lawc.cli:main"
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.173.3",
     "mypy>=2.4",
     "pytest>=9.2",
     "pytest-asyncio>=1.0",
@@ -79,7 +80,12 @@ addopts = [
     "--cov=lawc",
     "--cov-report=term-missing",
 ]
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # pytest's clean-up of old temp dirs races with other projects' pytest runs on the
+    # same machine (a shared pytest-of-<user> folder); it is harmless, never ours to fail.
+    "ignore:\\(rm_rf\\) error removing:pytest.PytestWarning",
+]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
