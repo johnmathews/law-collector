@@ -1,0 +1,319 @@
+# NL national gazettes and parliamentary papers (officiële publicaties)
+
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
+
+> Purpose
+>
+> How law-collector collects the Dutch national gazettes and parliamentary papers from
+> the government's publication repository: what the collections are, which official
+> interfaces the `nl_op` collector uses, how it finds new and withdrawn publications,
+> how it turns one publication into a document with provisions, and what a normal day
+> looks like. It follows the [onboarding checklist](README.md). The framework it plugs
+> into is [the collector framework](../collectors.md); what happens to the documents
+> afterwards is [the pipeline](../pipeline.md).
+
+## 1. The official publications in plain terms
+
+Every Dutch government body publishes its official announcements on
+officielebekendmakingen.nl. KOOP (part of Logius) runs it. Behind the website is a
+repository that serves every publication as files: XML, HTML, ODT, PDF and two metadata
+files. Each publication belongs to a **collection**, named by a short code that starts
+its identifier.
+
+| Code | Collection | What it holds | Example |
+| --- | --- | --- | --- |
+| `stb` | **Staatsblad** | Acts of parliament, orders in council and royal decrees, including the decrees that set when an act enters into force. Publication here is what makes them law. | `stb-2026-454` |
+| `stcrt` | **Staatscourant** | The government gazette: ministerial regulations, decisions of agencies, notices and policy rules. The largest national collection. | `stcrt-2026-24909-n1` |
+| `trb` | **Tractatenblad** | Treaties: their text, signature, approval and entry into force for the Kingdom. | `trb-2026-134` |
+| `kst` | **Kamerstukken** | Parliamentary papers: bills, explanatory memoranda, letters from ministers, motions and amendments, grouped in numbered dossiers (one dossier per bill or subject). | `kst-21501-02-3517` (dossier 21501-02, paper 3517) |
+| `h-tk` | **Handelingen** | The verbatim record of the House of Representatives (Tweede Kamer), one publication per agenda item of a sitting. | `h-tk-20262027-13-1` |
+| `ah-tk` | **Aanhangsel van de Handelingen** | Written questions from members of the House together with the government's answers. | `ah-tk-20262027-621` |
+| `kv-tk` | **Kamervragen zonder antwoord** | Written questions as submitted, before the answer arrives. | `kv-tk-2026Z27218` |
+
+These seven are the national scope decided for M1. Municipal, provincial and water-board
+gazettes (`gmb`, `prb`, `wsb`) and joint-arrangement gazettes (`bgr`) are about three
+quarters of the repository's daily volume (F18) and are out of scope; so are the other
+national collections (`blg` attachments, `ag-tk` agendas, the older `ah`, `kv` and `nds`
+series, and the Eerste Kamer's `-ek` collections). The allowlist is
+`src/lawc/collectors/nl_op/collections.py`, not `source.toml`, because `source.toml`
+accepts only the framework's keys.
+
+| Term | Meaning |
+| --- | --- |
+| **Publication** | One numbered item in a collection: one identifier, one text. law-collector stores it as one work with one expression. |
+| **Manifestation** | One file format of a publication: `xml`, `html`, `odt`, `pdf`, `metadata` (`metadata.xml`) and `metadataowms`. The collector reads `xml` and `metadata`. |
+| **Item path** | Where a manifestation lives: `<collection>/<group>/<identifier>/<version>/<manifestation>`. The group is the year (`stb/2026`), the dossier number (`kst/21501-02`), the session year (`h-tk/20262027`) or `onopgemaakt`. |
+| **Onopgemaakt** | "Unformatted": a provisional paper published as a PDF only, replaced by the formatted publication later. It has no XML, so the collector skips it. |
+| **Event file** | One XML file per day listing every manifestation added (`Toegevoegd`) or removed (`Verwijderd`) in the repository that day. |
+
+## 2. Access and rights
+
+- **Interfaces.** Two official hosts, both through the [fetch layer](../fetch-layer.md)
+  with the project's User-Agent:
+  - `repository.officiele-overheidspublicaties.nl`: the daily event files and each
+    publication's `xml` and `metadata` manifestations, under `/officielepublicaties/`.
+  - `repository.overheid.nl`: the repository's SRU 2.0 search service (`/sru`), one
+    record per publication with its metadata and the list of its manifestations.
+    `zoekservice.overheid.nl`, which serves BWB's SRU, has no connection for these
+    collections (it answers "Unsupported parameter value" for `x-connection=oep` and
+    `officielepublicaties`), and `repository.officiele-overheidspublicaties.nl/sru`
+    answers 404. Its host policy is stricter than the repository's: one request a second,
+    one at a time, `Accept: application/xml`.
+- **No HTML.** The collector never requests zoek.officielebekendmakingen.nl or any other
+  web page. That host appears in the data only as the publication's public link.
+- **robots.txt** says `Disallow: /` on `repository.officiele-overheidspublicaties.nl`
+  (F10, as for [nl_bwb](nl-bwb.md)) and on `repository.overheid.nl` (`User-agent: *`,
+  `Disallow: /`, read once on 2026-12-14), while the government's reuse handbook invites
+  reuse. W19 asks Logius to confirm daily commercial harvesting in
+  writing before the public launch; the build does not wait for it.
+- **Licence.** Official publications carry no copyright (Auteurswet article 11) and are
+  open data under CC0. Attribution text: "Bron: officielebekendmakingen.nl".
+- **Takedown.** The publisher removes publications after the fact, mostly the
+  machine-readable text of Staatscourant notices that name people, while the metadata
+  and the PDF stay (F6). An event file reports it as the `xml` manifestation
+  `Verwijderd`. The collector turns that into a withdrawal of the work, and the pipeline
+  into a tombstone and one `withdrawn` event ([pipeline §7](../pipeline.md#7-withdrawals-and-tombstones)).
+
+## 3. Finding changes: event files and SRU
+
+A change shows up in up to two places, so the primary route reads both:
+
+1. **Event files** (`officielepublicaties/_events/<YYYY-MM-DD>.xml`), for every day from
+   the day of `since` to today (Amsterdam time), at most 31 days back. They name every
+   manifestation added or removed, withdrawals included, with the time of each event.
+2. **SRU day slices** on `repository.overheid.nl/sru`: one query per day,
+   `c.product-area==officielepublicaties AND dt.modified==<day> AND (w.publicatienaam==...)`
+   over the seven collections' publication names, 1,000 records a page. A record lists
+   the publication's manifestations, so SRU says whether an XML exists. It also names
+   publications whose metadata alone changed, which an event file shows only as a
+   `metadata` event. SRU reports no deletions.
+
+**Per publication**, the collector orders the events of all the days read by time and
+keeps each manifestation's last action. Then:
+
+| The `xml` manifestation... | Becomes |
+| --- | --- |
+| was last `Verwijderd` | a **withdrawal** of the work, whatever SRU says (the event file is newer than the index) |
+| was last `Toegevoegd` (a new publication, or one removed and added again) | a **document** reference |
+| has no event, and SRU lists the publication with an XML | a **document** reference (a metadata-only change) |
+| has no event, and SRU lists none, or lists one without an XML | skipped as `no_xml` (an onopgemaakt paper, or a publication whose text was withdrawn earlier) |
+
+Publications of other collections are skipped before any of that. Every skipped
+publication is counted once per discovery in the Prometheus counter
+`lawc_collector_skipped_items_total{source="nl_op", reason, collection}`:
+
+- `reason="decentralised_collection"` for `gmb`, `prb`, `wsb` and `bgr`;
+- `reason="out_of_scope_collection"` for the other national collections;
+- `reason="no_xml"` for an in-scope publication without an XML.
+
+`collection` is the collection's code for the codes listed in `collections.py`, and
+`other` for any code it does not know, so the label set stays small and fixed.
+
+A document reference carries the XML's URL on the repository host, the identifier as
+both the work's and the expression's native id, and in `hints` the collection, the
+group and the version. Withdrawals name the work alone.
+
+**Quirks.**
+
+- **Two files per publication.** The XML holds the text but only a pointer to its
+  metadata. So `fetch` downloads the `metadata` manifestation as well, reads its
+  `<metadata name scheme content>` entries, and passes them to `parse` in the reference's
+  `hints["metadata"]`. The raw snapshot is the XML, byte for byte; the metadata file is
+  stored by the fetch layer like any other download.
+- **A day without an event file** is treated as nl_bwb does: a `404`, or a redirect to
+  the repository root (which answers `204`), means no events that day.
+- **Events in a file are not in time order**, and a publication can be removed and added
+  again within minutes (on 2026-12-11, 100 national publications: mostly written
+  questions and answers whose formatted version replaced the provisional one). The
+  last action by time decides.
+
+## 4. Routes and backfill
+
+`lawc run nl_op --route <name>` picks one; self-healing switches to the next when one
+breaks.
+
+| Route | Signals | Use |
+| --- | --- | --- |
+| `events` (primary) | event files and SRU day slices | every day |
+| `sru` | SRU day slices only | when the event files are missing or broken. It finds new and changed publications but **no withdrawals**: they wait until the `events` route works again. Also the backfill route |
+| `event-files` | event files only | when SRU is down. It misses a change to the metadata alone |
+
+**Day slices, never deep offsets.** Each SRU query covers one day. A weekday's national
+slice holds about 700 records (728 on 2026-12-11), so it fits in one page of 1,000. A
+slice of up to 5,000 records is read page by page. When a day holds more than 5,000, the
+collector queries it once per collection instead of paging deeper; a single collection
+above 5,000 on one day, which has not been seen, is paged and logged as a warning.
+
+**Backfill.** `lawc backfill nl_op --from D1 --to D2` runs the `sru` slices for every day
+in the window. It selects publications by the day they were **last modified**, not by
+their publication date, so the union of all days from the first publication to today
+holds every publication exactly once (one modified while the backfill runs moves to a
+later day, which the daily runs cover). Each day costs one SRU request per 1,000
+records, then two downloads per publication (about 430 on a weekday): a year is roughly 110,000
+publications and 30 hours at the repository's two requests a second.
+
+Run a backfill of at least the last two parliamentary years **before** enabling the
+daily schedule (`enabled = false` until then). The pipeline's hold rule measures a run's
+changed and withdrawn works against the works already published
+([pipeline §2](../pipeline.md#2-verdicts)). With a small collection, one day's
+replacements and withdrawals of works already collected are a large share of it, and the
+run is held.
+
+`lawc discover nl_op --date D [--route R]` runs discovery alone through the real fetch
+layer: it reads the event files and SRU slices, prints every reference and the counts,
+and downloads no publication.
+
+## 5. From a publication to a document
+
+The parser (`publication.py`) reads the XML with the standard library's parser (no
+DOCTYPE or ENTITY, as for BWB). The root must be `<officiele-publicatie>`; its first
+child that is not `metadata` or the masthead `kop` is the body (`<staatsblad>`,
+`<staatscourant>`, `<kamerstuk>`, `<handelingen>`, `<kamervragen>`, `<tractatenblad>`).
+
+**Work.**
+
+| Field | From |
+| --- | --- |
+| `native_id` | the identifier (`DC.identifier`, which must match the reference) |
+| `type` | the collection: `staatsblad`, `staatscourant`, `tractatenblad`, `kamerstuk`, `handelingen`, `aanhangsel` or `kamervragen` |
+| aliases | `op:<identifier>`; for a Kamerstuk also `kamerstuk:<dossier>-<number>` (`kamerstuk:21501-02-3517`) |
+| `metadata` | `collection`, `publication_name`, `document_types` (each `DC.type` by scheme, such as `OVERHEIDop.KamerstukTypen: Motie`), and where present `dossier`, `dossier_title`, `vraagnummer`, `vergaderjaar`, `verdragnummer`, `requires` |
+
+A dossier number, a question number (`2026Z22540` is on the question and on its answer)
+and a treaty number are shared by several publications, and an alias names one work
+([data model](../data-model.md)), so they are work metadata, not aliases.
+
+**Expression.**
+
+| Field | From |
+| --- | --- |
+| `native_id` | the identifier, so a republication updates the same row |
+| `language` | `DCTERMS.language` (`nl`) |
+| `title` | `DC.title` |
+| `published_on`, `valid_from` | `DCTERMS.available`, the day the publication appeared, else `DCTERMS.issued` |
+| `valid_to` | none: a publication is never superseded, only withdrawn |
+| `gazette_ref` | the identifier |
+| `source_declared` | false: the source states a publication date, not a validity period |
+| `authoritative` | false: the authentic publication is the one on officielebekendmakingen.nl |
+| `authentic_url` | `https://zoek.officielebekendmakingen.nl/<identifier>.html` (a link, never requested) |
+| `schema_version` | the XSD the file declares: `op-consolidated/op-consolidated_2014-05-15` or `OP/2020-10-12` |
+| `metadata` | `issued`, `available`, `group`, `version`, `document_status` (`Onopgemaakt`, `Opgemaakt na onopgemaakt`), and `record`: every metadata entry as `[name, scheme, content]` |
+
+**Provisions.** Gazette publications have no articles in the BWB sense, so the parser
+uses the structure each one has:
+
+- **Units.** Each outermost `artikel` (an article of an act or regulation), `divisie` (a
+  numbered section, as in a treaty publication), `vraag` and `antwoord` (a question and
+  its answer) and `spreekbeurt` (one speaker's turn in the Handelingen) is one provision.
+  `number` comes from its `kop/nr` or `nr` (`1`, `A`, `Vraag 3` gives `3`), `heading` from
+  `kop/titel` (with the label, for "Enig artikel"). The path is `<tag>-<number>`, or
+  `<tag>@<position>` when the number is missing or repeats.
+- **Text around the units** (the preamble and closing of an act, the heading of a
+  question set, the whole text of a letter or notice) becomes numbered blocks, `tekst-1`,
+  `tekst-2` and so on, in document order. A publication without units, such as a motion,
+  a Staatscourant notice or a short Handelingen item, is one provision, `tekst-1`.
+
+Text is one line per paragraph, list item, table row, heading or name line. Inline
+markup (emphasis, references, names, dates) continues the line; a list item or note
+keeps its number in front; table cells are joined with ` | ` and empty cells and rows are
+left out. Footnotes are taken out of the running text and follow the provision's text as
+`noot <n>: <text>`. A unit with a heading but no text (an article marked "Vervallen")
+keeps the heading as its text, and a unit with neither is left out, so no provision has
+blank text. A publication with no text at all is refused (`ParseError`) rather than
+published as an empty work. In the seven recorded publications no unit or block was
+empty; how often a whole publication has no text is not yet measured, and the backfill's
+parse failures will show it (a rate above 5% quarantines a run).
+
+**Schema versions.** `source.toml` lists the two XSDs the repository served in the
+recordings of 2026-12-14. `declared_schema_version` reads the file's
+`noNamespaceSchemaLocation` from its first bytes. A file that declares another version
+is counted as schema drift, which quarantines the run (W10), and `parse` refuses it.
+
+## 6. Golden fixtures
+
+`src/lawc/collectors/nl_op/fixtures/` holds one case per collection, recorded on
+2026-12-14 from the repository (the XML byte-identical; the metadata entries in the
+reference's `hints`, as `fetch` builds them), plus cases that must fail:
+
+| Case | What it covers |
+| --- | --- |
+| `stb_decree` | `stb-2026-454`, a royal decree setting an entry-into-force date: preamble, the single article ("Enig artikel"), closing formula with signatures, explanatory note |
+| `stcrt_rectification` | `stcrt-2026-24909-n1`, a rectification (`-n1`) of an earlier notice: one block, a table with an empty cell, lists with symbols as numbers |
+| `trb_treaty` | `trb-2026-134`, a treaty notice in lettered sections (`divisie` A and G) |
+| `kst_motion` | `kst-21501-02-3517`, a motion in dossier 21501-02: one block, the `kamerstuk` alias |
+| `h_tk_opening` | `h-tk-20262027-13-1`, the opening of a sitting (schema `OP/2020-10-12`): speaker turns |
+| `ah_tk_answers` | `ah-tk-20262027-621`, seven questions with their answers, footnotes |
+| `kv_tk_questions` | `kv-tk-2026Z27218`, fourteen questions awaiting an answer |
+| `unknown_schema` | the Staatsblad file declaring an XSD of 2099 (edited): refused |
+| `event_file` | an event file passed to the parser: refused |
+| `without_metadata` | the Staatsblad file with no metadata in its reference: refused |
+
+The discovery tests replay recorded event files of 2026-12-11 and 2026-12-14, trimmed to
+the events of a few dozen publications (every kept line is byte-identical), and the
+recorded SRU day slices of 2026-12-11 and 2026-12-13, through a mock transport
+(`tests/collectors/nl_op/recorded/`).
+
+## 7. Health baselines
+
+Counted from the full event files of 2026-12-10 to 2026-12-14 (national collections, one
+count per publication):
+
+| Day | Documents | Withdrawals | No XML | Out of scope | Of which decentralised |
+| --- | --- | --- | --- | --- | --- |
+| Thu 2026-12-10 | 460 | 100 | 129 | 3,407 | 3,214 |
+| Fri 2026-12-11 | 427 | 87 | 131 | 2,656 | 2,423 |
+| Sat 2026-12-12 | 10 | 104 | 10 | 98 | 84 |
+| Sun 2026-12-13 | 0 | 162 | 0 | 30 | 30 |
+| Mon 2026-12-14 (to 17:03) | 391 | 0 | 117 | 2,646 | 2,416 |
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `volume_min`, `volume_max` | 0, 5,000 | see below |
+| `required_fields` | `work.type`, `expression.title`, `provisions`, `provisions.text` | every publication has a collection, a title and text; `provisions.text` makes a parser that blanks the text quarantine (more than 20% blank) |
+| `change_threshold` | 0.05 | see below |
+
+**The volume band.** It applies until the source has three publishable runs on the same
+weekday. Volume is the run's discovered references (documents plus withdrawals). A daily
+run reads four days of event files: from the day of `since`, 48 hours before the last
+run started, through today. That makes about 800 references on a Monday and up to about
+1,700 midweek; the live discovery below, from Friday to Monday afternoon, found 1,183.
+A weekend day brings no new publications (Sunday 2026-12-13 had none), and a holiday
+weekend can bring nothing at all, so `volume_min` is 0. 5,000 leaves room for the busy
+days around the budget in September and the end of the year; a volume above it is only
+noted.
+
+**The change threshold.** W6 holds a run when the works it changes or withdraws are more
+than the threshold's share of the works published before it. A normal day withdraws up
+to about 160 national publications, and replaces up to about 130 (written questions and
+answers whose formatted text replaces the provisional one); if every replacement changed
+its text, that is under 300 works a day. After a backfill of two years (about 200,000
+publications) that is 0.15%. 0.05 therefore holds no normal day, and still holds a
+source-side mass withdrawal or rewrite of a twentieth of the collection (10,000
+publications) for review. The framework default of 0.20 would not hold normal runs
+either, once the backfill has run. Before it, any threshold can: the first days' few
+hundred works make one day's replacements a large share.
+
+## 8. Verification
+
+Verified on 2026-12-14:
+
+- `uv run lawc replay nl_op`: every golden fixture matches.
+- `uv run pytest tests/collectors/nl_op`: event-file and SRU readers, discovery on every
+  route, the skipped-items counter, `fetch` with its metadata, the parser, the backfill,
+  and the stack-backed test that a recorded `Verwijderd` withdraws a published
+  publication with exactly one tombstone and one `withdrawn` event
+  (`test_op_withdrawal_tombstone.py`); its second run ends `publishable`: "1 of 30
+  published works changed or withdrawn (3%), within the change threshold of 5%".
+- `lawc discover nl_op --date 2026-12-11` against the live source, on Monday 2026-12-14
+  at 17:26 CET. It read four event files (2026-12-11 to 2026-12-14) and four SRU day
+  slices, eight requests, each of them one page, and found:
+
+  | | stb | stcrt | trb | kst | h-tk | ah-tk | kv-tk |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | documents | 8 | 454 | 4 | 128 | 40 | 86 | 110 |
+  | withdrawals | 0 | 353 | 0 | 0 | 0 | 0 | 0 |
+
+  It skipped 5,700 publications: 4,953 decentralised (`gmb` 4,485, `wsb` 264, `prb`
+  199, `bgr` 5), 484 of other national collections (`blg` 308, `ah` 105, `kv` 37, `nds`
+  19, `nds-tk` 12, `ag`, `ag-tk` and `kv-ek` 1 each) and 263 Kamerstukken without an
+  XML (`no_xml`).

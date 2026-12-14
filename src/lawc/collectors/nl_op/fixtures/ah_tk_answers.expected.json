@@ -1,0 +1,259 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "ah-tk-20262027-621",
+    "type": "aanhangsel",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "ah-tk-20262027-621"
+      }
+    ],
+    "metadata": {
+      "collection": "ah-tk",
+      "publication_name": "Kamervragen (Aanhangsel)",
+      "document_types": {
+        "OVERHEIDop.AanhangselTypen": "Antwoord",
+        "OVERHEIDop.Parlementair": "Aanhangsel van de Handelingen"
+      },
+      "vraagnummer": "2026Z22540",
+      "vergaderjaar": "2026-2027",
+      "creator": "Tweede Kamer der Staten-Generaal"
+    }
+  },
+  "expression": {
+    "native_id": "ah-tk-20262027-621",
+    "language": "nl",
+    "title": "Antwoord op vragen van de leden Van der Werf, Van Lanschot en Piri over de Israëlische annexatie van Palestijnse grond via landregistratie in Area C en de zaak van de familie Nassar (Tent of Nations)",
+    "valid_from": "2026-11-13",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-11-13",
+    "gazette_ref": "ah-tk-20262027-621",
+    "source_declared": false,
+    "authoritative": false,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/ah-tk-20262027-621.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/ah-tk/20262027/ah-tk-20262027-621/1/xml/ah-tk-20262027-621.xml",
+    "retrieved_at": "2026-12-14T16:07:53.978992Z",
+    "raw_sha256": "51a783fa963ca1b4fd40608c63bdbab9475b9b12e244d453a3ce5f9010a3c44c",
+    "source_format": "op-xml",
+    "schema_version": "op-consolidated/op-consolidated_2014-05-15",
+    "metadata": {
+      "issued": "2026-11-12",
+      "available": "2026-11-13",
+      "group": "20262027",
+      "version": "1",
+      "document_status": "Opgemaakt na onopgemaakt",
+      "record": [
+        [
+          "OVERHEIDop.documentStatus",
+          "",
+          "Opgemaakt na onopgemaakt"
+        ],
+        [
+          "DC.title",
+          "",
+          "Antwoord op vragen van de leden Van der Werf, Van Lanschot en Piri over de Israëlische annexatie van Palestijnse grond via landregistratie in Area C en de zaak van de familie Nassar (Tent of Nations)"
+        ],
+        [
+          "OVERHEIDop.aanhangselNummer",
+          "",
+          "621"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-KamervragenAanhangsel-Web/1.9/xml/MC-OEP-KamervragenAanhangsel-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "J.J. van der Werf"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "M.R.H. van Lanschot"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "K.P. Piri"
+        ],
+        [
+          "OVERHEIDop.ontvanger",
+          "",
+          "T.B.W. Berendsen"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Kamervragen (Aanhangsel)"
+        ],
+        [
+          "OVERHEIDop.vergaderjaar",
+          "",
+          "2026-2027"
+        ],
+        [
+          "OVERHEIDop.vraagnummer",
+          "",
+          "2026Z22540"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-11-13"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2026-11-12"
+        ],
+        [
+          "OVERHEIDop.datumOntvangst",
+          "DCTERMS.W3CDTF",
+          "2026-11-12"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "staten generaal"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.StatenGeneraal",
+          "Tweede Kamer der Staten-Generaal"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Internationaal | Organisatie en beleid"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.AanhangselTypen",
+          "Antwoord"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Parlementair",
+          "Aanhangsel van de Handelingen"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.ParlID",
+          "ah-tk-20262027-621"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Vergaderjaar 2026-2027\nTweede Kamer der Staten-Generaal\n2\nAanhangsel van de Handelingen\nVragen gesteld door de leden der Kamer, met de daarop door de regering gegeven antwoorden\n621\nVragen van de leden Van der Werf (D66), Van Lanschot (CDA) en Piri (PRO) aan de Minister van Buitenlandse Zaken over de Israëlische annexatie van Palestijnse grond via landregistratie in Area C en de zaak van de familie Nassar (Tent of Nations) (ingezonden 16 oktober 2026).\nAntwoord van Minister Berendsen (Buitenlandse Zaken) (ontvangen 12 november 2026)."
+    },
+    {
+      "path": "vraag-1",
+      "number": "1",
+      "heading": null,
+      "text": "Bent u bekend met het bericht dat Israël een digitaal landregister heeft gelanceerd voor de bezette Westelijke Jordaanoever, waarmee het voor het eerst sinds 1967 zelf eigendom van grond in Area C vastlegt?\nnoot 1: Al Jazeera, «Israel to restart land registration in West Bank. What that means», 16 februari 2026, https://edition.cnn.com/2026/02/15/middleeast/israel-advances-registration-of-west-bank-territory-as-state-land-intl-latam."
+    },
+    {
+      "path": "antwoord-1",
+      "number": "1",
+      "heading": null,
+      "text": "Ja."
+    },
+    {
+      "path": "vraag-2",
+      "number": "2",
+      "heading": null,
+      "text": "Deelt u de zorg dat Israël hiermee op grote schaal Palestijnse grond onteigent, omdat veel Palestijnen hun eigendom niet op papier kunnen aantonen? Erkent u dat dit neerkomt op annexatie langs bureaucratische weg?\nnoot 2: Al Jazeera, «Israel to restart land registration in West Bank. What that means», 16 februari 2026."
+    },
+    {
+      "path": "antwoord-2",
+      "number": "2",
+      "heading": null,
+      "text": "Het kabinet deelt de zorgen over gevolgen die landregistratie kan hebben voor de eigendomsrechten van Palestijnen en hun toegang tot land. In het bijzonder bestaat het risico dat Palestijnen hun eigendomsrechten onvoldoende kunnen aantonen en daardoor grond verliezen, bijvoorbeeld wanneer historische eigendomsdocumenten ontbreken of niet worden erkend.\nHet Internationaal Gerechtshof (IGH) heeft in zijn advies van 19 juli 2024 geoordeeld dat Israël als bezettende macht geen soevereiniteit over het bezette Palestijnse gebied kan verwerven en dat Israëlische beleidsmaatregelen die zijn gericht op permanente controle en inlijving van gebied in strijd zijn met het internationaal recht. Het Hof heeft daarbij vastgesteld dat Israëlische beleidsmaatregelen en praktijken, onder meer in Area C, neerkomen op annexatie van grote delen van het bezette Palestijnse gebied. Het IGH advies stelt eveneens in bredere zin dat de bezetting onrechtmatig is, waaronder de Israëlische nederzettingen. Dit geldt ook voor eigendomsregistraties die via dit proces tot stand komen. Nederland schaart zich achter dit advies."
+    },
+    {
+      "path": "vraag-3",
+      "number": "3",
+      "heading": null,
+      "text": "Hoe verhoudt dit registratieproces zich tot het advies van het Internationaal Gerechtshof van 19 juli 2024, waarin het Hof oordeelde dat een bezettende macht geen soevereine bevoegdheden mag uitoefenen en dat onteigening en wetgeving gericht op inlijving van bezet gebied ongeldig zijn? Bent u bereid uitdrukkelijk te verklaren dat Nederland eigendomsregistraties die via dit proces tot stand komen niet erkent, en dit ook in EU-verband te bepleiten?"
+    },
+    {
+      "path": "antwoord-3",
+      "number": "3",
+      "heading": null,
+      "text": "Zie het antwoord op vraag 2."
+    },
+    {
+      "path": "vraag-4",
+      "number": "4",
+      "heading": null,
+      "text": "Bent u bekend met het besluit van een Israëlische militaire commissie van 8 oktober 2026 om de registratie van de grond van de Palestijnse familie Nassar (Tent of Nations, bij Bethlehem) af te wijzen, tenzij de familie ook de grond van haar buren registreert?\nnoot 3: Verklaring familie Nassar/Vrienden van Tent of Nations over het besluit van 8 oktober 2026."
+    },
+    {
+      "path": "antwoord-4",
+      "number": "4",
+      "heading": null,
+      "text": "Ja."
+    },
+    {
+      "path": "vraag-5",
+      "number": "5",
+      "heading": null,
+      "text": "Deelt u de opvatting dat dit een onmogelijke eis is, die bovendien ingaat tegen een uitspraak van het Israëlische Hooggerechtshof uit 2006? Ziet u deze zaak als voorbeeld van hoe registratie wordt ingezet om Palestijnse grond in te nemen, zelfs wanneer eigendom aantoonbaar is?"
+    },
+    {
+      "path": "antwoord-5",
+      "number": "5",
+      "heading": null,
+      "text": "De uitspraak van het Israëlische Hooggerechtshof uit 2006 betrof de bevestiging dat de familie Nassar het recht heeft om de grond te registreren als privaat bezit, nadat dit eerder door de militaire rechtbank was afgewezen. De recente uitspraak van de militaire commissie betreft de uitkomst van dat registratieproces, waarin de militaire commissie aanvullende en naar inschatting een onhaalbare eis stelt aan de familie Nassar om ook grond van buren gelijktijdig te registreren.\nHet kabinet acht het van belang dat eigendomsrechten worden gerespecteerd, en dat de familie toegang heeft tot een effectieve en eerlijke rechtsgang. Daarbij dient het registratieproces op een transparante en niet-discriminerende wijze te verlopen. Het kabinet vindt het zorgelijk wanneer voorwaarden aan een registratieprocedure worden gesteld die de afronding daarvan langdurig belemmeren dan wel onmogelijk maken.\nDe Nederlandse vertegenwoordiging in Ramallah heeft contact gehad met de familie Nassar. Daaruit blijkt dat beroep tegen de uitspraak van de militaire commissie nog mogelijk is. Dat beroep is ook aangevraagd door de advocaat van de familie."
+    },
+    {
+      "path": "vraag-6",
+      "number": "6",
+      "heading": null,
+      "text": "Bent u bereid deze zaak op te nemen met de Israëlische autoriteiten en aan te dringen op registratie van de grond van de familie, een einde aan de toegangsbeperkingen en bescherming tegen intimidatie? Bent u tevens bereid de Nederlandse vertegenwoordiging het terrein te laten bezoeken?"
+    },
+    {
+      "path": "antwoord-6",
+      "number": "6",
+      "heading": null,
+      "text": "Nederland heeft de zaak van de familie Nassar en de Tent of Nations in het verleden herhaaldelijk bij de Israëlische autoriteiten aan de orde gesteld. Daarbij is onder meer aandacht gevraagd voor de langdurige juridische procedure en de onzekerheid die deze voor de familie met zich meebrengt. De Nederlandse vertegenwoordiging in Ramallah heeft de Tent of Nations herhaaldelijk bezocht en staat in contact met de familie Nassar.\nHet kabinet blijft de ontwikkelingen volgen en zal waar gepast aandacht vragen voor de positie van de familie Nassar. Tegelijkertijd moet het kabinet constateren dat de landregistratie nog niet is afgerond en dat de familie met aanhoudende onzekerheid wordt geconfronteerd. Het kabinet kan daarom niet stellen dat de Nederlandse inzet tot een structurele oplossing heeft geleid."
+    },
+    {
+      "path": "vraag-7",
+      "number": "7",
+      "heading": null,
+      "text": "Kunt u deze vragen afzonderlijk beantwoorden?"
+    },
+    {
+      "path": "antwoord-7",
+      "number": "7",
+      "heading": null,
+      "text": "Ja."
+    }
+  ]
+}

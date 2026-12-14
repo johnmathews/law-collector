@@ -1,0 +1,114 @@
+{
+  "ref": {
+    "native_id": "stcrt-2026-24909-n1",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-24909-n1/1/xml/stcrt-2026-24909-n1.xml",
+    "expression_native_id": "stcrt-2026-24909-n1",
+    "language": "nl",
+    "route": "events",
+    "hints": {
+      "collection": "stcrt",
+      "group": "2026",
+      "version": "1",
+      "metadata": [
+        [
+          "DC.title",
+          "",
+          "Publicatie Rijksdienst voor Ondernemend Nederland, rectificatie goedgekeurde standaardwijziging van het productdossier van de naam “Manchuela” (BOB)"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-StcrtRegmutRegStreekproducten-Web/1.14/xml/MC-OEP-StcrtRegmutRegStreekproducten-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "24909"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEIDop.versieInformatie",
+          "",
+          "Rectificatie"
+        ],
+        [
+          "OVERHEIDop.versienummer",
+          "",
+          "n1"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-14"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "dienst en agentschap"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Landbouw | Voedselkwaliteit"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Economie | Handel"
+        ],
+        [
+          "DC.creator",
+          "OVERHEIDop.DienstAgentschapInstellingOfProject",
+          "Rijksdienst voor Ondernemend Nederland"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "register streekproducten"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-24909-n1"
+        ],
+        [
+          "DCTERMS.requires",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-24909"
+        ]
+      ]
+    }
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-24909-n1/1/xml/stcrt-2026-24909-n1.xml",
+  "retrieved_at": "2026-12-14T16:07:51.044673+00:00",
+  "media_type": "application/xml"
+}

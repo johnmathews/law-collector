@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<events xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" dag="2026-12-14">
+  <event itempath="stcrt/2026/stcrt-2026-24909-n1/1/metadataowms" itemname="metadata_owms.xml" time_created="09:05:33.7961205+01:00" action="Toegevoegd" />
+  <event itempath="stcrt/2026/stcrt-2026-24909-n1/1/pdf" itemname="stcrt-2026-24909-n1.pdf" time_created="09:05:33.9331215+01:00" action="Toegevoegd" />
+  <event itempath="stcrt/2026/stcrt-2026-24909-n1/1/odt" itemname="stcrt-2026-24909-n1.odt" time_created="09:05:34.0291222+01:00" action="Toegevoegd" />
+  <event itempath="gmb/2026/gmb-2026-572136/1/metadataowms" itemname="metadata_owms.xml" time_created="09:00:31.7328930+01:00" action="Toegevoegd" />
+  <event itempath="gmb/2026/gmb-2026-572948/1/metadataowms" itemname="metadata_owms.xml" time_created="09:00:31.7788933+01:00" action="Toegevoegd" />
+  <event itempath="gmb/2026/gmb-2026-572136/1/pdf" itemname="gmb-2026-572136.pdf" time_created="09:00:31.8368937+01:00" action="Toegevoegd" />
+</events>

@@ -1,0 +1,129 @@
+{
+  "ref": {
+    "native_id": "kst-21501-02-3517",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/kst/21501-02/kst-21501-02-3517/1/xml/kst-21501-02-3517.xml",
+    "expression_native_id": "kst-21501-02-3517",
+    "language": "nl",
+    "route": "events",
+    "hints": {
+      "collection": "kst",
+      "group": "21501-02",
+      "version": "1",
+      "metadata": [
+        [
+          "OVERHEIDop.documentStatus",
+          "",
+          "Opgemaakt na onopgemaakt"
+        ],
+        [
+          "DC.title",
+          "",
+          "Raad Algemene Zaken en Raad Buitenlandse Zaken; Motie; Motie van de leden Piri en Van Baarle over de druk op de nieuwe Israëlische regering onverminderd voortzetten zodat deze meer humanitaire hulp tot Gaza toelaat"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-Kamerstuk-Web/1.10/xml/MC-OEP-Kamerstuk-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.documenttitel",
+          "",
+          "Motie van de leden Piri en Van Baarle over de druk op de nieuwe Israëlische regering onverminderd voortzetten zodat deze meer humanitaire hulp tot Gaza toelaat"
+        ],
+        [
+          "OVERHEIDop.dossiernummer",
+          "",
+          "21501-02"
+        ],
+        [
+          "OVERHEIDop.dossiertitel",
+          "",
+          "Raad Algemene Zaken en Raad Buitenlandse Zaken"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "K.P. Piri"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "S.R.T. van Baarle"
+        ],
+        [
+          "OVERHEIDop.ondernummer",
+          "",
+          "3517"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Kamerstuk"
+        ],
+        [
+          "OVERHEIDop.vergaderjaar",
+          "",
+          "2026-2027"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-11"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2026-12-10"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "staten generaal"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.StatenGeneraal",
+          "Tweede Kamer der Staten-Generaal"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Internationaal | Europese zaken"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.KamerstukTypen",
+          "Motie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Parlementair",
+          "Kamerstuk"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.ParlID",
+          "kst-21501-02-3517"
+        ]
+      ]
+    }
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/kst/21501-02/kst-21501-02-3517/1/xml/kst-21501-02-3517.xml",
+  "retrieved_at": "2026-12-14T16:07:52.978452+00:00",
+  "media_type": "application/xml"
+}

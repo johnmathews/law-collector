@@ -1,0 +1,23 @@
+<metadata_gegevens>
+<metadata name="OVERHEIDop.documentStatus" scheme="" content="Opgemaakt na onopgemaakt" />
+<metadata name="DC.title" scheme="" content="Huiselijk geweld" />
+<metadata name="OVERHEIDop.configuratie" scheme="" content="https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-KamervragenZonderAntwoord-Web/1.9/xml/MC-OEP-KamervragenZonderAntwoord-Web.xml" />
+<metadata name="OVERHEIDop.doctype" scheme="" content="Officiële Publicaties, versie 1.1" />
+<metadata name="OVERHEIDop.indiener" scheme="" content="S. Mutluer" />
+<metadata name="OVERHEIDop.indiener" scheme="" content="E.M. Westerveld" />
+<metadata name="OVERHEIDop.indiener" scheme="" content="H.E. de Hoop" />
+<metadata name="OVERHEIDop.publicationName" scheme="" content="Kamervragen zonder antwoord" />
+<metadata name="OVERHEIDop.vergaderjaar" scheme="" content="2026-2027" />
+<metadata name="OVERHEIDop.vraagnummer" scheme="" content="2026Z27218" />
+<metadata name="DCTERMS.language" scheme="DCTERMS.RFC4646" content="nl" />
+<metadata name="DCTERMS.available" scheme="DCTERMS.W3CDTF" content="2026-12-03" />
+<metadata name="DCTERMS.issued" scheme="DCTERMS.W3CDTF" content="2026-12-03" />
+<metadata name="OVERHEIDop.datumIndiening" scheme="DCTERMS.W3CDTF" content="2026-12-03" />
+<metadata name="DC.type" scheme="OVERHEID.Informatietype" content="officiële publicatie" />
+<metadata name="OVERHEID.organisationType" scheme="OVERHEID.Organisatietype" content="staten generaal" />
+<metadata name="DC.creator" scheme="OVERHEID.StatenGeneraal" content="Tweede Kamer der Staten-Generaal" />
+<metadata name="OVERHEID.category" scheme="OVERHEID.TaxonomieBeleidsagenda" content="Recht | Strafrecht" />
+<metadata name="DC.type" scheme="OVERHEIDop.KamervraagTypen" content="Schriftelijke vragen" />
+<metadata name="DC.type" scheme="OVERHEIDop.Parlementair" content="Kamervragen zonder Antwoord" />
+<metadata name="DC.identifier" scheme="OVERHEIDop.ParlID" content="kv-tk-2026Z27218" />
+</metadata_gegevens>

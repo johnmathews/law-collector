@@ -1,0 +1,61 @@
+# nl_op: the Dutch national gazettes and parliamentary papers from the officiële-publicaties
+# repository. docs/sources/nl-op.md explains every value. Validated by
+# lawc.collectors.source_config; unknown keys are errors. The collections in scope (stb,
+# stcrt, trb, kst, h-tk, ah-tk, kv-tk) are listed in collections.py: source.toml has no
+# key for them.
+key = "nl_op"
+name = "Officiële publicaties: national gazettes and parliamentary papers"
+jurisdiction = "NL"
+# Enable after a backfill of at least two parliamentary years
+# (`lawc backfill nl_op --from 2025-01-01 --to <today>`), so the hold rule measures daily
+# replacements and withdrawals against the collection, not against a few days of it.
+enabled = false
+description = "Staatsblad, Staatscourant, Tractatenblad, Kamerstukken, Handelingen and Kamervragen of the Tweede Kamer."
+# The XSDs the publication files declare (xsi:noNamespaceSchemaLocation), as
+# <directory>/<version>. The repository served these two on 2026-12-14 (F15).
+schema_versions = ["op-consolidated/op-consolidated_2014-05-15", "OP/2020-10-12"]
+
+[endpoints]
+# Event files (<repository>/_events/<day>.xml) and each publication's xml and metadata.
+repository = "https://repository.officiele-overheidspublicaties.nl/officielepublicaties"
+# The repository's SRU 2.0 search: one day slice (dt.modified) per query.
+sru = "https://repository.overheid.nl/sru"
+
+[hosts."repository.officiele-overheidspublicaties.nl"]
+accept = "application/xml"
+rate_per_second = 2
+burst = 2
+max_concurrency = 2
+
+[hosts."repository.overheid.nl"]
+accept = "application/xml"
+rate_per_second = 1
+max_concurrency = 1
+
+[schedule]
+# The repository writes events through the day, from midnight to as late as 22:00
+# (2026-12-10 to 2026-12-14); 06:45 Amsterdam time picks up the evening before.
+# The 48-hour overlap rereads D-2 and D-1.
+cron = "45 6 * * *"
+timezone = "Europe/Amsterdam"
+overlap_hours = 48
+initial_lookback_days = 2
+
+[health]
+# The band applies until three same-weekday runs exist (docs/sources/nl-op.md §7). A
+# weekend brings no new publications (Sunday 2026-12-13: none) and a holiday weekend can
+# bring nothing at all, so volume_min must be 0. A run reads four days of event files:
+# about 800 references on a Monday, up to about 1,700 midweek. Above 5,000 is only noted.
+volume_min = 0
+volume_max = 5000
+required_fields = ["work.type", "expression.title", "provisions", "provisions.text"]
+# A normal day withdraws up to ~160 and replaces up to ~130 national publications: under
+# 0.2% of a two-year backfill (~200,000). 0.05 holds no normal day and still holds a mass
+# withdrawal or rewrite of a twentieth of the collection for review.
+change_threshold = 0.05
+
+[licence]
+name = "CC0 1.0 Universal (official publications carry no copyright: Auteurswet article 11)"
+url = "https://creativecommons.org/publicdomain/zero/1.0/"
+attribution = "Bron: officielebekendmakingen.nl"
+takedown = "A publication whose xml manifestation an event file reports as removed (Verwijderd, with no later Toegevoegd) becomes a work tombstone in the next run."

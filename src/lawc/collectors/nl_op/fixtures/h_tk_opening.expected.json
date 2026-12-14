@@ -1,0 +1,160 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "h-tk-20262027-13-1",
+    "type": "handelingen",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "h-tk-20262027-13-1"
+      }
+    ],
+    "metadata": {
+      "collection": "h-tk",
+      "publication_name": "Handelingen",
+      "document_types": {
+        "OVERHEIDop.HandelingTypen": "Opening",
+        "OVERHEIDop.Parlementair": "Handeling"
+      },
+      "vergaderjaar": "2026-2027",
+      "creator": "Tweede Kamer der Staten-Generaal"
+    }
+  },
+  "expression": {
+    "native_id": "h-tk-20262027-13-1",
+    "language": "nl",
+    "title": "Presentie en opening",
+    "valid_from": "2026-12-14",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-14",
+    "gazette_ref": "h-tk-20262027-13-1",
+    "source_declared": false,
+    "authoritative": false,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/h-tk-20262027-13-1.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/h-tk/20262027/h-tk-20262027-13-1/1/xml/h-tk-20262027-13-1.xml",
+    "retrieved_at": "2026-12-14T16:07:54.988266Z",
+    "raw_sha256": "570822908b1ec26e4776723027284cdf599878b60acadcf7e97c1ab5664ef376",
+    "source_format": "op-xml",
+    "schema_version": "OP/2020-10-12",
+    "metadata": {
+      "issued": "2026-10-13",
+      "available": "2026-12-14",
+      "group": "20262027",
+      "version": "1",
+      "document_status": "Onopgemaakt",
+      "record": [
+        [
+          "OVERHEIDop.documentStatus",
+          "",
+          "Onopgemaakt"
+        ],
+        [
+          "DC.title",
+          "",
+          "Presentie en opening"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-HandelingenVLOS-Web/1.15/xml/MC-OEP-HandelingenVLOS-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.handelingenItemNummer",
+          "",
+          "1"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "13"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Handelingen"
+        ],
+        [
+          "OVERHEIDop.vergaderjaar",
+          "",
+          "2026-2027"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-14"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2026-10-13"
+        ],
+        [
+          "OVERHEIDop.datumVergadering",
+          "DCTERMS.W3CDTF",
+          "2026-10-13"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "staten generaal"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.StatenGeneraal",
+          "Tweede Kamer der Staten-Generaal"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Bestuur | Parlement"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.HandelingTypen",
+          "Opening"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Parlementair",
+          "Handeling"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.ParlID",
+          "h-tk-20262027-13-1"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "13e vergadering\nDinsdag 13 oktober 2026\nAanvang 14:00 uur\n1 Voorzitter: Van Campen\nAanwezig zijn 148 leden der Kamer, te weten:\nEl Abassi, Abdi, Van Ark, Armut, Van Asten, Van Baarle, Bamenga, Becker, Beckerman, De Beer, Belhirch, Van den Berg, Biekman, Bikker, Bikkers, Al Biyati, Boelsma-Hoekstra, Bolhuis, Bontenbal, Boomsma, Boon, Martin Bosma, El Boujdaini, Brekelmans, Van Brenk, Tijs van den Brink, Bromet, Bühler, Bushoff, Van Campen, Ceulemans, Claassen, Clemminck, Coenradie, Dassen, Dekker, Tony van Dijck, Heera Dijk, Diederik van Dijk, Emiel van Dijk, Inge van Dijk, Dobbe, Van Duijvenvoorde, Eerdmans, Van Eijk, Ellian, Ergin, Faber, Flach, Goudzwaard, Graus, Grinwis, Peter de Groot, Hamstra, Heutink, Den Hollander, Hoogeveen, De Hoop, Van Houwelingen, Ten Hove, Huidekooper, Huizenga, Jagtenberg, Chris Jansen, Jumelet, Kathmann, Keijzer, Kisteman, Klaver, Klos, Koorevaar, Kops, De Kort, Köse, Kostić, Kröger, Krul, Lammers, Van Lanschot, Van der Lee, Van Leijen, Lohman, Van der Maas, Maeijer, Maes, Markuszower, Martens-America, Mathlouti, Van Meetelen, Van Meijeren, Meulenkamp, Michon-Derkzen, Mohandis, Moinat, Mooiman, Moorman, Edgar Mulder, Müller, Mutluer, Nanninga, Neijenhuis, Nobel, Van Oosterhout, Oosterhuis, Oualhadj, Ouwehand, Paternotte, Patijn, Paulusma, Piri, Van der Plas, Podt, Poortman, Prickaertz, Raijer, Rajkowski, Rooderkerk, De Roon, Russcher, Schenk, Schilder, Schoonis, Schutz, Sneller, Steen, Stoffer, Stöteler, Straatman, Struijs, Stultiens, Synhaeve, Teunissen, Tijmstra, Tseggai, Vellinga-Beemsterboer, Verkuijlen, Vermeer, Vervuurt, Vliegenthart, Vlottes, Vondeling, Wendel, Van der Werf, Westerveld, Wiersma, Wilders, Zalinyan en Zwinkels,\nen mevrouw Boekholt-O'Sullivan, minister van Volkshuisvesting en Ruimtelijke Ordening, de heer Erkens, staatssecretaris van Landbouw, Visserij, Voedselzekerheid en Natuur, de heer Jetten, minister-president, minister van Algemene Zaken, en de heer Van Weel, minister van Justitie en Veiligheid."
+    },
+    {
+      "path": "spreekbeurt@1",
+      "number": null,
+      "heading": null,
+      "text": "De heer Thom Campen van VVD\nDe voorzitter:\nIk open de vergadering van 13 oktober 2026."
+    }
+  ]
+}

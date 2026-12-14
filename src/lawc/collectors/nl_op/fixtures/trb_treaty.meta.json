@@ -1,0 +1,139 @@
+{
+  "ref": {
+    "native_id": "trb-2026-134",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/trb/2026/trb-2026-134/1/xml/trb-2026-134.xml",
+    "expression_native_id": "trb-2026-134",
+    "language": "nl",
+    "route": "events",
+    "hints": {
+      "collection": "trb",
+      "group": "2026",
+      "version": "1",
+      "metadata": [
+        [
+          "DC.title",
+          "",
+          "Overeenkomst tussen het Koninkrijk der Nederlanden en het Koninkrijk Thailand tot het vermijden van dubbele belasting en het voorkomen van het ontgaan van belasting met betrekking tot belastingen naar het inkomen en naar het vermogen, met Protocol; Bangkok, 11 september 1975"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-TrbVerdrag-Web/1.12/xml/MC-OEP-TrbVerdrag-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.plaatsTotstandkoming",
+          "",
+          "Bangkok"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "134"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Tractatenblad"
+        ],
+        [
+          "OVERHEIDop.sysNumber",
+          "",
+          "21"
+        ],
+        [
+          "OVERHEIDop.sysSeqNumber",
+          "",
+          "3"
+        ],
+        [
+          "OVERHEIDop.sysYear",
+          "",
+          "1975"
+        ],
+        [
+          "OVERHEIDop.verdragnummer",
+          "",
+          "002081"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-11"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2026-12-11"
+        ],
+        [
+          "OVERHEIDop.datumTotstandkoming",
+          "DCTERMS.W3CDTF",
+          "1975-09-11"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Buitenlandse Zaken"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Buitenlandse Zaken"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Financiën | Belasting"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Internationaal | Internationale samenwerking"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBuza",
+          "Belasting"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Tractatenblad",
+          "Verdrag"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.TrbID",
+          "trb-2026-134"
+        ]
+      ]
+    }
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/trb/2026/trb-2026-134/1/xml/trb-2026-134.xml",
+  "retrieved_at": "2026-12-14T16:07:51.975681+00:00",
+  "media_type": "application/xml"
+}

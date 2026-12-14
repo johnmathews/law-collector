@@ -1,0 +1,79 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<officiele-publicatie xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://technische-documentatie.oep.overheid.nl/repository/schemas/op-consolidated/op-consolidated_2099-01-01/xsd/op-xsd-2099-01-01.xsd">
+  <metadata>
+    <meta name="OVERHEIDop.externMetadataRecord" scheme="" content="https://zoek.officielebekendmakingen.nl/stb-2026-454/metadata.xml" />
+  </metadata>
+  <kop>
+    <titel>Staatsblad</titel>
+    <subtitel>van het Koninkrijk der Nederlanden</subtitel>
+  </kop>
+  <staatsblad>
+    <intitule>Besluit van 7 december 2026 tot vaststelling van het tijdstip van inwerkingtreding van het besluit van 4 november 2026 houdende wijziging van het Besluit bouwwerken leefomgeving en het Aanwijzingsbesluit Wet kenbaarheid publiekrechtelijke beperkingen onroerende zaken in verband met het regelen van een maatwerkvoorschrift ingebruikname en het herstel van enkele wetstechnische gebreken</intitule>
+    <wet-besluit>
+      <aanhef>
+        <wij>Wij Willem-Alexander, bij de gratie Gods, Koning der Nederlanden, Prins van Oranje-Nassau, enz. enz. enz.</wij>
+        <considerans>
+          <considerans.al bevat="voordracht">Op de voordracht van Onze Minister van Volkshuisvesting en Ruimtelijke Ordening van 2 december 2026, nr. 2026-0000530327;</considerans.al>
+          <considerans.al bevat="grondslag">Gelet op artikel IV van het Besluit van 4 november 2026 houdende wijziging van het Besluit bouwwerken leefomgeving en het Aanwijzingsbesluit Wet kenbaarheid publiekrechtelijke beperkingen onroerende zaken in verband met het regelen van een maatwerkvoorschrift ingebruikname en het herstel van enkele wetstechnische gebreken (<extref doc="stb-2026-382" soort="document" status="actief">Stb. 2026, 382</extref>);</considerans.al>
+        </considerans>
+        <afkondiging>
+          <al>Hebben goedgevonden en verstaan:</al>
+        </afkondiging>
+      </aanhef>
+      <wettekst>
+        <?xpp qa?>
+        <?xpp lead;-1?>
+        <artikel status="goed">
+          <kop>
+            <label>Enig</label>
+            <titel>artikel</titel>
+          </kop>
+          <al>Het besluit van 4 november 2026 houdende wijziging van het Besluit bouwwerken leefomgeving en het Aanwijzingsbesluit Wet kenbaarheid publiekrechtelijke beperkingen onroerende zaken in verband met het regelen van een maatwerkvoorschrift ingebruikname en het herstel van enkele wetstechnische gebreken treedt in werking met ingang van 1 januari 2027.</al>
+        </artikel>
+      </wettekst>
+      <wetsluiting status="goed">
+        <slotformulering>
+          <al>Onze Minister van Volkshuisvesting en Ruimtelijke Ordening is belast met de uitvoering van dit besluit dat in het Staatsblad zal worden geplaatst.</al>
+        </slotformulering>
+        <gegeven>
+          <dagtekening>
+            <plaats>’s-Gravenhage,</plaats>
+            <datum isodatum="2026-12-07">7 december 2026</datum>
+          </dagtekening>
+          <koning>Willem-Alexander</koning>
+        </gegeven>
+        <ondertekening>
+          <functie>De Minister van Volkshuisvesting en Ruimtelijke Ordening,</functie>
+          <naam>
+            <voornaam>E.</voornaam>
+            <achternaam>Boekholt-O’Sullivan</achternaam>
+          </naam>
+        </ondertekening>
+        <uitgifte>
+          <datum isodatum="2026-12-11">Uitgegeven de <nadruk type="cur">elfde</nadruk> december 2026</datum>
+          <ondertekening>
+            <functie>De Minister van Justitie en Veiligheid,</functie>
+            <naam>
+              <voornaam>D.M. van</voornaam>
+              <achternaam>Weel</achternaam>
+            </naam>
+          </ondertekening>
+        </uitgifte>
+      </wetsluiting>
+      <nota-toelichting>
+        <kop>
+          <titel>NOTA VAN TOELICHTING</titel>
+        </kop>
+        <al>Dit besluit regelt de inwerkingtreding van het besluit van 4 november 2026 houdende wijziging van het Besluit bouwwerken leefomgeving en het Aanwijzingsbesluit Wet kenbaarheid publiekrechtelijke beperkingen onroerende zaken in verband met het regelen van een maatwerkvoorschrift ingebruikname en het herstel van enkele wetstechnische gebreken (<extref doc="stb-2026-382" soort="document" status="actief">Staatsblad 2026, 382</extref>).</al>
+        <al>In lijn met het systeem van vaste verandermomenten treedt het besluit in werking op 1 januari 2027. Er wordt afgeweken van de minimale invoeringstermijn van twee maanden. Belanghebbende partijen zijn hierover geïnformeerd en zijn van mening dat een zo spoedig mogelijke invoering van belang is voor het stelsel van kwaliteitsborging.</al>
+        <ondertekening>
+          <functie>De Minister van Volkshuisvesting en Ruimtelijke Ordening,</functie>
+          <naam>
+            <voornaam>E.</voornaam>
+            <achternaam>Boekholt-O’Sullivan</achternaam>
+          </naam>
+        </ondertekening>
+      </nota-toelichting>
+    </wet-besluit>
+  </staatsblad>
+</officiele-publicatie>

@@ -20,6 +20,10 @@
 - [NL consolidated legislation (BWB)](sources/nl-bwb.md): the `nl_bwb` collector:
   BWB concepts, event files, SRU and manifests, routes and backfill, the toestand
   parser, golden fixtures and health baselines.
+- [NL national gazettes and parliamentary papers](sources/nl-op.md): the `nl_op`
+  collector: the seven national collections, event files and SRU day slices,
+  withdrawals, how a publication becomes provisions, golden fixtures and health
+  baselines.
 - [Fetch layer and raw snapshot store](fetch-layer.md): how collectors download
   documents, what each fetch outcome means, and how raw bytes are stored.
 - [Collector framework, runs and scheduling](collectors.md): the collector contract,

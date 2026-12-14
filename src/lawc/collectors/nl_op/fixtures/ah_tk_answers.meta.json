@@ -1,0 +1,134 @@
+{
+  "ref": {
+    "native_id": "ah-tk-20262027-621",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/ah-tk/20262027/ah-tk-20262027-621/1/xml/ah-tk-20262027-621.xml",
+    "expression_native_id": "ah-tk-20262027-621",
+    "language": "nl",
+    "route": "sru",
+    "hints": {
+      "collection": "ah-tk",
+      "group": "20262027",
+      "version": "1",
+      "metadata": [
+        [
+          "OVERHEIDop.documentStatus",
+          "",
+          "Opgemaakt na onopgemaakt"
+        ],
+        [
+          "DC.title",
+          "",
+          "Antwoord op vragen van de leden Van der Werf, Van Lanschot en Piri over de Israëlische annexatie van Palestijnse grond via landregistratie in Area C en de zaak van de familie Nassar (Tent of Nations)"
+        ],
+        [
+          "OVERHEIDop.aanhangselNummer",
+          "",
+          "621"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-KamervragenAanhangsel-Web/1.9/xml/MC-OEP-KamervragenAanhangsel-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "J.J. van der Werf"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "M.R.H. van Lanschot"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "K.P. Piri"
+        ],
+        [
+          "OVERHEIDop.ontvanger",
+          "",
+          "T.B.W. Berendsen"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Kamervragen (Aanhangsel)"
+        ],
+        [
+          "OVERHEIDop.vergaderjaar",
+          "",
+          "2026-2027"
+        ],
+        [
+          "OVERHEIDop.vraagnummer",
+          "",
+          "2026Z22540"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-11-13"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2026-11-12"
+        ],
+        [
+          "OVERHEIDop.datumOntvangst",
+          "DCTERMS.W3CDTF",
+          "2026-11-12"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "staten generaal"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.StatenGeneraal",
+          "Tweede Kamer der Staten-Generaal"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Internationaal | Organisatie en beleid"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.AanhangselTypen",
+          "Antwoord"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Parlementair",
+          "Aanhangsel van de Handelingen"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.ParlID",
+          "ah-tk-20262027-621"
+        ]
+      ]
+    }
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/ah-tk/20262027/ah-tk-20262027-621/1/xml/ah-tk-20262027-621.xml",
+  "retrieved_at": "2026-12-14T16:07:53.978992+00:00",
+  "media_type": "application/xml"
+}

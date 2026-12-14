@@ -1,0 +1,21 @@
+<metadata_gegevens>
+<metadata name="DC.title" scheme="" content="Publicatie Rijksdienst voor Ondernemend Nederland, rectificatie goedgekeurde standaardwijziging van het productdossier van de naam “Manchuela” (BOB)" />
+<metadata name="OVERHEIDop.configuratie" scheme="" content="https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-StcrtRegmutRegStreekproducten-Web/1.14/xml/MC-OEP-StcrtRegmutRegStreekproducten-Web.xml" />
+<metadata name="OVERHEIDop.doctype" scheme="" content="Officiële Publicaties, versie 1.1" />
+<metadata name="OVERHEIDop.publicationIssue" scheme="" content="24909" />
+<metadata name="OVERHEIDop.publicationName" scheme="" content="Staatscourant" />
+<metadata name="OVERHEIDop.versieInformatie" scheme="" content="Rectificatie" />
+<metadata name="OVERHEIDop.versienummer" scheme="" content="n1" />
+<metadata name="DCTERMS.language" scheme="DCTERMS.RFC4646" content="nl" />
+<metadata name="DCTERMS.available" scheme="DCTERMS.W3CDTF" content="2026-12-14" />
+<metadata name="OVERHEIDop.jaargang" scheme="DCTERMS.W3CDTF" content="2026" />
+<metadata name="DC.type" scheme="OVERHEID.Informatietype" content="officiële publicatie" />
+<metadata name="DCTERMS.publisher" scheme="OVERHEID.Ministerie" content="Ministerie van Binnenlandse Zaken en Koninkrijksrelaties" />
+<metadata name="OVERHEID.organisationType" scheme="OVERHEID.Organisatietype" content="dienst en agentschap" />
+<metadata name="OVERHEID.category" scheme="OVERHEID.TaxonomieBeleidsagenda" content="Landbouw | Voedselkwaliteit" />
+<metadata name="OVERHEID.category" scheme="OVERHEID.TaxonomieBeleidsagenda" content="Economie | Handel" />
+<metadata name="DC.creator" scheme="OVERHEIDop.DienstAgentschapInstellingOfProject" content="Rijksdienst voor Ondernemend Nederland" />
+<metadata name="DC.type" scheme="OVERHEIDop.Rubriek" content="register streekproducten" />
+<metadata name="DC.identifier" scheme="OVERHEIDop.StcrtID" content="stcrt-2026-24909-n1" />
+<metadata name="DCTERMS.requires" scheme="OVERHEIDop.StcrtID" content="stcrt-2026-24909" />
+</metadata_gegevens>

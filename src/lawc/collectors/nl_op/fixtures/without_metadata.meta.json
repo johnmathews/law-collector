@@ -1,0 +1,17 @@
+{
+  "ref": {
+    "native_id": "stb-2026-454",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stb/2026/stb-2026-454/1/xml/stb-2026-454.xml",
+    "expression_native_id": "stb-2026-454",
+    "language": "nl",
+    "route": "events",
+    "hints": {
+      "collection": "stb",
+      "group": "2026",
+      "version": "1"
+    }
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stb/2026/stb-2026-454/1/xml/stb-2026-454.xml",
+  "retrieved_at": "2026-12-14T16:06:52.646492+00:00",
+  "media_type": "application/xml"
+}
