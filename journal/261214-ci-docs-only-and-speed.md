@@ -24,3 +24,5 @@
 ## 3. Found on the way
 
 - `tests/runs/test_run_locking.py` killed every backend holding advisory lock `objid = 1` in **any** database. Each test database numbers its first source 1, so under xdist it killed another worker's run (`AdminShutdown` in `test_an_undeclared_schema_version_is_recorded_as_drift`). It would do the same to a concurrent test run in another checkout. The query is now scoped to the test's own database; three parallel runs in a row passed.
+
+<!-- probe: docs-only change for PR #13; this PR is closed unmerged -->
