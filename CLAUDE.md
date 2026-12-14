@@ -25,12 +25,18 @@ to them.
 | `make format` | apply ruff fixes and formatting |
 | `make up` / `make down` | start the local stack and wait for healthy / stop it, keeping data |
 | `make ps`, `make logs` | the stack's status and logs |
-| `make migrate` | `alembic upgrade head` (fails with a message until W3 adds Alembic) |
+| `make migrate` | `alembic upgrade head` against the local stack (in the image: `--entrypoint alembic`) |
 
 ## Layout
 
 - `src/lawc/`: the package. `roles.py` holds the placeholder API and worker until W13
   (`lawc/api/`) and W5 (`lawc/cli.py`, the procrastinate worker) replace them.
+  - `db/`: SQLAlchemy models, the async session and the `Repository` read and write paths;
+    every read excludes tombstoned works and expressions. Schema: `docs/data-model.md`.
+  - `blobstore/`: content-addressed raw snapshots in Garage. `fetch/`: the only way to make
+    an HTTP request to a source (`docs/fetch-layer.md`).
+- `migrations/`: Alembic, one linear chain. A new revision takes the next number
+  (`alembic revision --rev-id 0002 ...`) and must pass the up/down/up and model-drift tests.
 - `tests/`: pytest. `deploy/garage/`: Garage config and the idempotent `garage-init` job.
 - `docs/` (architecture, ADRs) and `journal/` (dated `yymmdd-name.md` entries).
 - `.github/workflows/`: `ci.yml` (lint, types, test, docker-build, `ci-ok`), `release.yml`.

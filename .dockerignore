@@ -1,8 +1,11 @@
-# Keep the build context to what the image needs: pyproject.toml, uv.lock, README.md, src/.
+# Keep the build context to what the image needs: pyproject.toml, uv.lock, README.md, src/,
+# and the Alembic migrations (alembic.ini, migrations/).
 *
 !pyproject.toml
 !uv.lock
 !README.md
 !src/
+!alembic.ini
+!migrations/
 **/__pycache__
 **/*.py[cod]

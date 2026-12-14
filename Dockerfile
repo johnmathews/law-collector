@@ -42,6 +42,9 @@ ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONDONTWRITEBYTECODE=1
 
 WORKDIR /app
+# Migrations ship in the image: `docker run --entrypoint alembic IMAGE upgrade head`.
+COPY alembic.ini ./alembic.ini
+COPY migrations ./migrations
 USER lawc:lawc
 
 # 8000: the API (with /healthz and /metrics); 9100: the worker's /metrics.

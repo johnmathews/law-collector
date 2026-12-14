@@ -1,15 +1,15 @@
 # Data model
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** not yet — the schema is designed and not built (W3). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([tests against Postgres 17](#10-verification)). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
 
 > Purpose
 >
 > How law-collector represents a law, its versions, its articles and their dates, and
-> what provenance travels with each version. Read it before touching the schema or
-> writing a collector's `parse`.
+> what provenance travels with each version. Read it before touching the schema, writing
+> a collector's `parse`, or writing a query that clients see.
 >
-> This document describes the M1 schema as designed on 2026-12-14. W3 builds it and
-> updates this document to match the migrations. Why the model looks like this:
+> It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
+> migration `0001`. Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -22,15 +22,19 @@ documents.
 | --- | --- | --- |
 | **Work** | The act itself, independent of version and language | The GDPR, Regulation (EU) 2016/679 |
 | **Expression** | One version of a work in one language, with its dates | The Dutch text of the GDPR as consolidated on a given date |
-| **Provision** | A unit inside a work, with a stable path | Article 5, paragraph 1 |
-| **Provision version** | The text of one provision in one expression, deduplicated by content hash and linked to its predecessor | The wording of article 5(1) from a given date |
+| **Provision** | A unit inside a work, under a stable path, across all its versions | Article 5, paragraph 1 |
+| **Provision version** | One distinct text of a provision in one language, stored once however many expressions contain it | The wording of article 5(1) from a given date |
 
 A gazette publication, such as one Staatscourant item, is a work with one expression.
 
+An expression lists its provisions through `expression_provision`: for each provision,
+which provision version it contains and in what order. An article that did not change
+between two consolidations points both expressions at the same provision version.
+
 ## 2. Identifiers
 
-Each work has one native key from its source, plus aliases for every other
-identifier that names it.
+Each work has one native key from its source, plus aliases for every other identifier
+that names it.
 
 | Source | Native key | Aliases |
 | --- | --- | --- |
@@ -38,10 +42,20 @@ identifier that names it.
 | NL gazettes and parliamentary papers | the publication id, such as `stcrt-2026-29643` | |
 | EU (CELLAR) | the CELLAR UUID | CELEX, ELI, OJ id |
 
-Identifiers are stored as text, without fixed-shape validation, because real EU
-identifiers vary. CELEX values seen on 2026-12-11 include `C/2026/06423`,
-`52026AS122461` and `32026D06441`, and a fixed CELEX regex rejects some of them.
-`GET /v1/resolve?id=` accepts any alias.
+- `work.native_id` is unique per source. An alias (`identifier_alias`) is a scheme
+  plus a value, unique per scheme: one CELEX value names one work. Schemes are free
+  text in lowercase (`celex`, `eli`, `oj`, `bwb`, `juriconnect`).
+- Identifiers are stored as text, with no check on their shape beyond "not empty",
+  because real EU identifiers vary. CELEX values seen on 2026-12-11 include
+  `C/2026/06423`, `52026AS122461` and `32026D06441`, and a fixed CELEX regex rejects
+  some of them (F23).
+- `Repository.resolve(value)` matches the value exactly against every alias and every
+  native id, and returns each work it names. With a scheme, it matches aliases of that
+  scheme only, so a collector that wants scheme lookups on its native key also stores
+  that key as an alias. `GET /v1/resolve?id=` builds on it.
+- `expression.native_id` is the source's id for one version (a BWB toestand, a
+  consolidated CELEX). It is optional, unique per work and language, and is the key a
+  collector uses to find an expression again and update it in place.
 
 ## 3. The four kinds of date
 
@@ -50,67 +64,184 @@ consolidations can be dated years ahead (a consolidation valid from 2030-07-01 w
 modified on 2026-12-11), and the Netherlands sets end dates on old versions after
 the fact.
 
-| Kind | Fields | Meaning |
+| Kind | Columns | Meaning |
 | --- | --- | --- |
-| Validity | `valid_from`, `valid_to` | When this text is the law. `valid_to` is empty while it still is. |
-| Efficacy | `efficacy_from`, `efficacy_to` | When it applies, where the source declares that separately from validity. |
+| Validity | `valid_from`, `valid_to` | When this text is the law. Required start; `valid_to` is NULL while it still is. |
+| Efficacy | `efficacy_from`, `efficacy_to` | When it applies, where the source declares that separately from validity. NULL means "same as validity". |
 | Publication | `published_on`, `gazette_ref` | When and where the official gazette published it. |
 | Observed | `observed_at` | When law-collector first saw this expression. |
 
-- `source_declared` says whether the source stated the dates or law-collector
-  inferred them. A source with no version history gets `observed` dates only.
-- `as_of` reads select by validity: the expression whose validity interval contains
-  the requested date. A consolidation valid from 2030 is stored when observed and
-  served only for dates from 2030.
-- A source that later closes a version's `valid_to` updates that expression in
-  place. It does not create a new expression.
+- **Intervals are half-open, `[from, to)`.** `valid_to` and `efficacy_to` are the
+  first day the text no longer holds. A source that gives an inclusive last day, as BWB
+  does with `einddatum`, is converted by adding one day: an `einddatum` of 2025-06-30
+  is stored as `valid_to` 2025-07-01. The database refuses an end on or before its
+  start.
+- **An open end is NULL.** No sentinel dates.
+- `source_declared` says whether the source stated the validity dates or law-collector
+  inferred them. A source with no version history (German GII, in M2) gets
+  `valid_from` set to the day it was observed and `source_declared = false`.
+- A source that later closes a version's `valid_to` updates that expression in place.
+  It does not create a new expression.
 
-## 4. Provenance
+## 4. Reading a version as of a date
+
+`Repository.expression_as_of(work, date, language, by=...)` returns the expression a
+client sees for a date. `provision_as_of` returns one provision of it.
+
+- **Which dates.** Validity by default. With `by="efficacy"`, the efficacy interval,
+  where an undeclared bound falls back to the validity bound: no `efficacy_from` means
+  `valid_from`, and no `efficacy_to` means `valid_to`.
+- **Which expressions.** Those of the work in the requested language whose interval
+  contains the date, and that are not tombstoned.
+- **When several contain the date, the latest start wins, then the latest
+  `observed_at`, then the highest id.** Overlaps are normal, so they are resolved,
+  not forbidden:
+  - The Netherlands closes an old version only after the new one exists (F14). Until
+    it does, both are open-ended. The later start is the version that replaced the
+    other, so it wins from its first day.
+  - A backfill observes old versions after new ones, so observation order is not
+    version order. Ranking by start first keeps a backfilled 2018 version from hiding
+    the 2024 one.
+  - A source can reissue the same window (a corrected consolidation under a new
+    version id). Then the later observation supersedes the earlier one.
+  - The id makes the answer stable when everything else ties.
+- A consolidation valid from 2030 is stored the day it is observed and served only for
+  dates from 2030.
+- This is why there is no exclusion constraint on overlapping intervals: the overlap
+  in the second case above is a real state the data passes through every week.
+- Limitation: a version made retroactive (valid from a date before the current
+  version's start) is served only once the source also closes the earlier version.
+
+## 5. Provenance
 
 Publishers disclaim accuracy, and EU consolidated texts have no legal value, so every
 API response says where its data came from. Each expression stores:
 
-- the source URL and `retrieved_at`
-- `raw_sha256`, the SHA-256 of the original bytes in the raw snapshot store
-- the licence and the attribution text from the source's `source.toml`
+- `source_url` and `retrieved_at`: where and when its raw file was fetched
+- `raw_sha256`: the SHA-256 of the original bytes, a key of `raw_snapshot`, whose
+  `blob_key` locates them in Garage
 - `authoritative`: `false` for consolidations, which are for information only
-- a link to the authentic version, such as the Official Journal PDF, where one exists
-- `source_format` and `schema_version`, the format and schema the source declared
+- `authentic_url`: the authentic version, such as the Official Journal PDF, if any
+- `source_format` and `schema_version`: the format and schema the source declared
+- `run_id`: the run that last wrote it, and `source_metadata` for source fields that
+  have no column
 
-## 5. Change, withdrawal and quarantine
+The licence and attribution text come from the source's `source.toml`, not the
+database.
+
+## 6. Change, withdrawal and quarantine
 
 - **Change.** A provision has changed when the hash of its normalised text differs
-  from its previous version's hash. Source timestamps never decide it.
+  from its previous version's hash. Source timestamps never decide it. The pipeline
+  (W6) normalises and hashes; `provision_version.text_sha256` must cover every field
+  the row stores (number, heading, text), because two rows with one hash cannot both
+  exist.
 - **Diff kinds.** Per provision: `added`, `removed`, `modified` or `renumbered`.
-  Provisions are aligned by path, with a fuzzy fallback that reports a renumbered
-  article as `renumbered`.
-- **Change events** are append-only, with a cursor that clients page through. They
-  are written only for runs whose verdict is `publishable`.
-- **Tombstones.** A work or expression the source withdraws gets a tombstone. It
-  disappears from every read path (API, search, exports) and emits one `withdrawn`
-  event. On 2026-12-11 the Dutch gazettes withdrew 1,835 items in one day.
-- **Unapplied effects.** Amendments a source knows about but has not yet applied to
-  its consolidated text. The table exists from M1 and stays empty until UK sources
-  arrive in M2. Every API response carries an `unapplied_effects` field, an empty
-  list in M1.
+  Provisions are aligned by path, with a fuzzy fallback. A renumbered article gets a
+  new provision under its new path, and its first version's `predecessor_id` points at
+  the old path's last version.
+- **Change events** (`change_event`) are the feed clients page through. The database
+  itself enforces three rules, by trigger:
+  - **Append-only.** UPDATE, DELETE and TRUNCATE fail.
+  - **Only from publishable runs.** An event with a `run_id` needs that run's verdict
+    to be `publishable` at insert time (ADR-0007). An event without a run, such as an
+    owner's takedown, is allowed.
+  - **Ids appear in order.** The cursor is `id`, a bigint. Writers take a lock before
+    drawing ids and keep it until commit, so a reader paging by "id greater than the
+    last one I saw" never skips an event that commits later with a lower id. The cost:
+    one event-writing transaction at a time, so writers add events at the end of their
+    transaction.
+- **Tombstones.** A work or expression the source withdraws, or that is taken down
+  on request, gets one `tombstone` row (`source_withdrawn` or `takedown`). It
+  disappears from every read path: every `Repository` method filters through one
+  shared definition, and a test fails if a read method is added without a tombstone
+  check. The change feed keeps one event of a tombstoned work: the `withdrawn` event,
+  which clients need to delete their copies. On 2026-12-11 the Dutch gazettes withdrew
+  1,835 items in one day (F6).
+- **Quarantine.** A run whose verdict is not `publishable` writes no expressions and
+  no events, so `as_of` reads keep serving the last good data. Its raw files stay in
+  `raw_snapshot` and Garage.
+- **Unapplied effects** (`unapplied_effect`). Amendments a source knows about but has
+  not yet applied to its consolidated text (F9). The table exists from M1 and stays
+  empty until UK sources arrive in M2. Every API response carries an
+  `unapplied_effects` field, an empty list in M1.
 
-## 6. Tables
+## 7. Tables
 
-The planned M1 tables, built by W3:
+| Table | Holds | Keys and rules |
+| --- | --- | --- |
+| `source` | One row per configured source | `key` unique (`nl_bwb`) |
+| `run` | One collection run of a source | `kind`, `status`, `verdict` (below); `finished_at` set exactly when the status is not `running`; counts; `schema_versions` (declared version to document count, F15); `stats` |
+| `fetch_state` | Validators each URL last answered with, for conditional GETs | Key (`source_id`, `url`); `etag`, `last_modified` (header text), `raw_sha256`, `last_outcome`, `last_status` (100–599) |
+| `raw_snapshot` | Original bytes in Garage | Key `sha256` (lowercase hex); `blob_key` unique |
+| `work` | Jurisdiction, native key, type | (`source_id`, `native_id`) unique |
+| `identifier_alias` | Other identifiers per work | (`scheme`, `value`) unique; no shape check |
+| `expression` | Language, the four kinds of date, provenance | (`work_id`, `language`, `native_id`) unique; language a lowercase ISO 639 code; ends after starts |
+| `provision` | Stable path per work | (`work_id`, `path`) unique |
+| `provision_version` | Hash, number, heading, text, predecessor, search vector | (`provision_id`, `language`, `text_sha256`) unique; not its own predecessor |
+| `expression_provision` | Which version of each provision an expression contains, in order | Key (`expression_id`, `provision_id`); composite foreign keys keep work and language consistent; `ordinal` unique per expression, checked at commit |
+| `unapplied_effect` | Known, unapplied amendments | Empty in M1 |
+| `tombstone` | Withdrawn works and expressions | Exactly one of `work_id`, `expression_id`; at most one per target |
+| `change_event` | The change feed | Append-only; `id` is the cursor; a withdrawal carries no provision text; a modification changes the version |
 
-| Table | Holds |
+Values held as text with a check constraint (not Postgres enum types, so a migration
+can add or remove one in a single transaction):
+
+| Column | Values |
 | --- | --- |
-| `source` | One row per configured source |
-| `run` | One row per collection run: status, counts, health verdict |
-| `work` | Jurisdiction and native key |
-| `identifier_alias` | ELI, CELEX, BWB, OJ id and CELLAR UUID per work |
-| `expression` | Language, the four kinds of date, provenance |
-| `provision` | Stable path, number, heading, order, and a `text_search` column with a text-search configuration per row |
-| `provision_version` | Content hash, text and the link to its predecessor |
-| `unapplied_effect` | Empty in M1 |
-| `tombstone` | Withdrawn works and expressions |
-| `change_event` | Append-only change feed with a cursor |
-| `raw_snapshot` | SHA-256 and blob key in Garage |
+| `run.kind` | `scheduled`, `manual`, `backfill` |
+| `run.status` | `running`, `succeeded`, `failed`, `cancelled` |
+| `run.verdict` | `publishable` (healthy: publish), `quarantined` (failed health checks: publish nothing), `held` (too many documents changed: wait for review), `blocked` (the source refused us); NULL until judged |
+| `fetch_state.last_outcome` | `ok`, `not_modified`, `blocked`, `not_found`, `gone`, `throttled`, `error` |
+| `change_event.kind` | `added`, `modified`, `removed`, `renumbered`, `withdrawn` |
+| `tombstone.reason` | `source_withdrawn`, `takedown` |
 
-The text-search configuration is stored per row because Postgres stemmers differ by
-language. M1's four full-text languages (nl, en, de, fr) all have one.
+`FetchStateRepository.record_fetch` upserts a URL's state. An `ok` replaces the
+validators and body hash with what it was given, None included. Any other outcome keeps
+the stored ones where it gives none, so a 304, a block or an error never loses the
+validators of the body already stored.
+
+## 8. Search
+
+`provision_version.search_config` holds a Postgres text-search configuration per row,
+and `text_search` is a vector generated from it, with the heading weighted above the
+body text, under a GIN index. Inserts through the models fill `search_config` from the
+row's language (`lawc.db.search.search_config_for`). A query must use the same
+configuration, for example `to_tsquery('dutch', 'huurovereenkomst')`, which matches
+"huurovereenkomsten".
+
+M1's four full-text languages (nl, en, de, fr) all have a stemmer. Postgres 17 has none
+for nine EU languages (Bulgarian, Croatian, Czech, Estonian, Latvian, Maltese, Polish,
+Slovak, Slovenian), which get `simple` (F21). The stored vectors must be recomputed when
+a Postgres upgrade changes a stemmer, as PG 19 does for Dutch.
+
+pgvector is installed by migration `0001` and unused until M1.1.
+
+## 9. Working with the schema
+
+- **Migrations.** `make migrate` runs `alembic upgrade head` on `LAWC_DATABASE_URL`.
+  Name new revisions in sequence (`alembic revision --autogenerate --rev-id 0002 -m
+  "..."`); there is one linear chain, and a test fails on a second head. Constraint
+  names come from the naming convention in `lawc/db/models/base.py`, so autogenerate is
+  stable. A test fails when the models and the migrations disagree.
+- **New models** go in a new module under `src/lawc/db/models/`; the package imports
+  every module in it, so Alembic sees them.
+- **Writing.** The models declare no ORM relationships, so one flush does not order
+  rows by foreign key. Flush a parent before adding rows that reference it, and flush a
+  run's `publishable` verdict before adding its change events.
+- **Reading for clients.** Use `Repository`, or the shared `work_is_visible` and
+  `expression_is_visible` filters in any new query.
+
+## 10. Verification
+
+Verified on 2026-12-14 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
+`uv run pytest tests/db` (112 tests), which covers:
+
+- `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
+  database, with nothing left after the downgrade, and the models and the migration in
+  agreement (`test_db_migrations.py`)
+- `as_of` before, at and after each boundary of a future-dated EU consolidation and of
+  an NL version closed later, the overlap rule and efficacy (`test_db_as_of.py`)
+- a tombstoned work left out of every read path (`test_db_tombstones.py`)
+- the change-feed triggers, including two concurrent writers (`test_db_change_event.py`),
+  and every constraint above (`test_db_constraints.py`, `test_db_fetch_state.py`)
