@@ -1,6 +1,9 @@
-# Checks every pull request and every push to main. Unfiltered on purpose: a path filter
-# would stop the required `ci-ok` check from reporting on PRs that miss the filter.
-# Require only `ci-ok` in branch protection; it passes when every leg passed.
+# Checks every pull request and every push to main. `ci-ok` is the one required check on
+# `main`, so the workflow itself is unfiltered: a path filter would stop `ci-ok` from
+# reporting on PRs that miss the filter, and those PRs could never merge.
+# Instead the `changes` job asks scripts/change_scope.py what changed. A docs-only change
+# skips lint, types, test and docker-build, and `ci-ok` passes; the docs gates
+# (docs.yml, `docs-ok`, not required) still check it. The legs run in parallel.
 name: CI
 
 on:
@@ -19,8 +22,35 @@ env:
   UV_VERSION: "0.13.15"
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Docs-only or code?
+        id: scope
+        env:
+          # A pull request compares with its base; a push with the commit before it.
+          # A first push has no "before" (all zeros), so everything runs.
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            scope=code
+          else
+            scope=$(python3 scripts/change_scope.py --base "$BASE" --head "$GITHUB_SHA")
+          fi
+          echo "scope: $scope"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+
   lint:
     name: lint
+    needs: changes
+    if: needs.changes.outputs.scope == 'code'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -35,6 +65,8 @@ jobs:
 
   types:
     name: types
+    needs: changes
+    if: needs.changes.outputs.scope == 'code'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -49,6 +81,8 @@ jobs:
 
   test:
     name: test
+    needs: changes
+    if: needs.changes.outputs.scope == 'code'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -61,10 +95,13 @@ jobs:
       - name: Start Postgres and Garage (the local stack's own Compose file)
         run: |
           cp .env.example .env
+          # Pull all three images at once, then start; health checks poll every second
+          # while the services start (`start_interval` in docker-compose.yml).
+          docker compose pull --quiet postgres garage garage-init
           docker compose up --detach --wait --wait-timeout 300 postgres garage
           # A one-off run: `up --wait` treats a one-shot job's exit, even exit 0, as a failure.
           docker compose run --rm garage-init
-      - name: pytest with coverage
+      - name: pytest with coverage, across every CPU (pytest-xdist)
         env:
           # Tests that need Postgres or Garage fail here, instead of skipping, if either is down.
           LAWC_REQUIRE_STACK: "1"
@@ -75,6 +112,8 @@ jobs:
 
   docker-build:
     name: docker-build
+    needs: changes
+    if: needs.changes.outputs.scope == 'code'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -91,23 +130,31 @@ jobs:
           push: false
           tags: law-collector:ci
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Exporting the cache takes ~20 s, so only pushes to main write it (release.yml
+          # writes it too); pull requests read it.
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
 
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [lint, types, test, docker-build]
+    needs: [changes, lint, types, test, docker-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every leg passed
+      - name: Every leg passed, or the change is docs-only
         env:
+          CHANGES: ${{ needs.changes.result }}
+          SCOPE: ${{ needs.changes.outputs.scope }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "results: $RESULTS"
+          echo "changes: $CHANGES, scope: $SCOPE, results: $RESULTS"
+          if [ "$CHANGES" != "success" ]; then
+            echo "the changes job ended with: $CHANGES, so nothing was checked" >&2
+            exit 1
+          fi
           for result in $RESULTS; do
-            if [ "$result" != "success" ]; then
-              echo "a required job ended with: $result" >&2
-              exit 1
-            fi
+            if [ "$result" = "success" ]; then continue; fi
+            if [ "$result" = "skipped" ] && [ "$SCOPE" = "docs" ]; then continue; fi
+            echo "a required job ended with: $result (scope: $SCOPE)" >&2
+            exit 1
           done

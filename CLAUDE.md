@@ -21,8 +21,10 @@ to them.
 | Command | What it does |
 | --- | --- |
 | `make install` | `uv sync --frozen` |
+| `make check` | what CI runs for your change: the docs gates only for a docs-only change, else ruff, mypy, tests and docs gates in parallel |
 | `make lint` | ruff check, ruff format check, mypy |
-| `make test` | pytest with coverage |
+| `make test` | pytest with coverage across every CPU (`make test-serial` for one process) |
+| `make docs-check` | the docs gates: links (needs `lychee`), status stamps, ADR digest |
 | `make format` | apply ruff fixes and formatting |
 | `make up` / `make down` | start the local stack and wait for healthy / stop it, keeping data |
 | `make ps`, `make logs` | the stack's status and logs |
@@ -51,7 +53,8 @@ to them.
 - `tests/`: pytest. `tests/collectors/toy_source` is a test-only source the framework's
   tests run against. `deploy/garage/`: Garage config and the idempotent `garage-init` job.
 - `docs/` (architecture, ADRs) and `journal/` (dated `yymmdd-name.md` entries).
-- `.github/workflows/`: `ci.yml` (lint, types, test, docker-build, `ci-ok`), `release.yml`.
+- `.github/workflows/`: `ci.yml` (changes, then lint, types, test and docker-build in
+  parallel, then `ci-ok`), `docs.yml` (docs gates, `docs-ok`), `release.yml`.
 
 ## Rules
 
@@ -63,8 +66,12 @@ to them.
   interfaces (SRU, event files, CELLAR SPARQL and content negotiation). Never parse a
   portal's HTML pages and never work around bot protection or a WAF. Self-healing means
   switching between API routes, never falling back to scraping.
-- **Gates stay unfiltered.** CI runs on every PR and push to `main` with no path filter;
-  branch protection requires only `ci-ok`. Job keys stay unique across workflows.
+- **`ci-ok` is the one required check** on `main` (branch protection, admins included);
+  `docs-ok` reports but does not block. So `ci.yml` has no path filter: its `changes` job
+  runs `scripts/change_scope.py`, and a docs-only change (`docs/`, `journal/`, root `*.md`,
+  `lychee.toml`) skips the code legs while `ci-ok` still passes. Locally, `make check`
+  makes the same call. Keep both on that one script, and keep job keys unique across
+  workflows.
 - **Tests that need Postgres or Garage** reach them at the settings defaults (the local
   stack on the host: `make up`). Their fixtures skip when the service is unreachable, unless
   `LAWC_REQUIRE_STACK=1`, when they fail instead. CI sets it, and its `test` job starts

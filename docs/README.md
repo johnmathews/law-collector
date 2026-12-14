@@ -65,7 +65,10 @@ and carry no stamp.
 ## 4. CI gates
 
 `.github/workflows/docs.yml` runs three checks on every pull request and every push
-to `main`. Each job also runs a known-bad fixture and fails if that fixture passes.
+to `main`, code changes included. Each job also runs a known-bad fixture and fails if
+that fixture passes. `docs-ok` is not a required check: a red docs gate shows on the PR
+but does not block the merge. Only `ci-ok` does, and a docs-only change skips its code
+legs.
 
 | Job | Fails when |
 | --- | --- |
@@ -74,13 +77,15 @@ to `main`. Each job also runs a known-bad fixture and fails if that fixture pass
 | `docs-adr-digest` | an ADR is missing from `docs/adr/in-force.md`, is on it twice, or shares its number with another ADR file, or the digest cites an ADR that does not exist |
 | `docs-ok` | any of the three above did not pass |
 
-Run them locally from the repository root:
+Run them locally from the repository root with `make docs-check`, which runs:
 
 ```bash
 lychee --config lychee.toml --include-fragments --no-progress './**/*.md'
 python3 scripts/check_doc_stamps.py
 python3 scripts/check_adr_digest.py
 ```
+
+`make check` runs only these for a docs-only change, and everything for any other.
 
 Each prints `OK` on success. A failure prints one line per problem, with a code
 (`S1`–`S11` for stamps, `D1`–`D5` for the digest) explained at the top of its script.

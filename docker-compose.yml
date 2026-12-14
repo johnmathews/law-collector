@@ -31,7 +31,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
-      start_period: 10s
+      start_period: 30s
+      start_interval: 1s  # poll every second while starting, so `up --wait` returns sooner
     restart: unless-stopped
 
   garage:
@@ -52,14 +53,16 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
-      start_period: 5s
+      start_period: 30s
+      start_interval: 1s
     restart: unless-stopped
 
   # One-shot: lays out the single node, imports the key and creates the bucket.
   # Idempotent, so it runs on every `make up`. Uses the app image for its Python.
   garage-init:
-    image: law-collector:local
-    build: .
+    # init.py needs only the standard library, so a stock Python image runs it: no app
+    # image build before the stack is usable.
+    image: python:3.13-slim-trixie
     entrypoint: ["python", "/opt/garage-init/init.py"]
     command: []
     environment:

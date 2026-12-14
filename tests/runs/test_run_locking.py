@@ -94,9 +94,13 @@ async def test_the_lock_dies_with_its_connection(
             await run_source(run_env, toy, kind=RunKind.MANUAL)
         async with run_env.engine.connect() as conn:
             await conn.execute(
+                # Only this test's database: every test database numbers its first
+                # source 1, so an unscoped query kills other tests' runs (other xdist
+                # workers, other checkouts) that hold the same lock key.
                 text(
                     "SELECT pg_terminate_backend(pid) FROM pg_locks "
-                    "WHERE locktype = 'advisory' AND objid = :id"
+                    "WHERE locktype = 'advisory' AND objid = :id AND database = "
+                    "(SELECT oid FROM pg_database WHERE datname = current_database())"
                 ),
                 {"id": source_id},
             )
