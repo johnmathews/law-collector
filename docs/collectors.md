@@ -1,0 +1,284 @@
+# Collector framework, runs and scheduling
+
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the collector and run tests](../tests/runs/test_run_service.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+
+> Purpose
+>
+> How a source's collector is built, tested and run: the collector contract, the
+> `source.toml` settings, golden fixtures and replay, the contract suite, what a run
+> records, how runs are scheduled and kept apart, and the `lawc` command line. Read it
+> with the [onboarding checklist](sources/README.md), which says what to find out
+> about a portal before writing its collector. Downloads go through the
+> [fetch layer](fetch-layer.md); the job queue is procrastinate
+> ([ADR-0003](adr/0003-procrastinate-job-queue.md)).
+
+## 1. The pieces
+
+| Module | What it holds |
+| --- | --- |
+| `lawc.collectors.base` | the contract: `BaseCollector`, `DocRef`, `RawSnapshot`, `NormalizedDocument`, `Route`, `SourceHttp` |
+| `lawc.collectors.source_config` | `SourceConfig`, the validated `source.toml` |
+| `lawc.collectors.registry` | finds source packages and loads them (`Registry`) |
+| `lawc.collectors.contract` | the contract checks every source must pass |
+| `lawc.collectors.scaffold`, `_template/` | `lawc new-source` and the package it copies |
+| `lawc.runs.replay` | golden-fixture replay, value comparison, the purity guard |
+| `lawc.runs.service` | `run_source`: one run of one source, recorded in `run` |
+| `lawc.runs.locking`, `lawc.runs.fetch_state` | the per-source run lock; fetch state and raw rows in Postgres |
+| `lawc.runs.jobs`, `lawc.runs.worker` | the procrastinate app, the periodic jobs, the worker process |
+| `lawc.cli` | the `lawc` command, also the image's entry point |
+
+## 2. A source package
+
+A source is a package under `src/lawc/collectors/<key>/`, where `<key>` is
+`<jurisdiction>_<source>` in lower case (`nl_bwb`):
+
+```text
+nl_bwb/
+  __init__.py      COLLECTOR = NlBwbCollector
+  collector.py     the collector class
+  source.toml      settings, validated at load
+  fixtures/        golden fixtures (section 4)
+```
+
+The registry loads every directory there with an `__init__.py` and a `source.toml`,
+except names starting with `_` (the template). The key in `source.toml` must equal the
+directory name, and `COLLECTOR` must subclass `BaseCollector`.
+
+`source.toml` is checked by pydantic models that forbid unknown keys, so a misspelt
+setting is an error at load, not a silent default:
+
+```toml
+key = "nl_bwb"
+name = "Basiswettenbestand"
+jurisdiction = "NL"
+enabled = false                    # the worker schedules enabled sources only
+schema_versions = ["bwb-1.0"]      # every file format version parse understands (F15)
+
+[endpoints]                        # named URLs; collectors use config.endpoint("sru")
+sru = "https://zoekservice.overheid.nl/sru/Search"
+
+[hosts."zoekservice.overheid.nl"]  # the fetch layer's HostPolicy, one per host
+accept = "application/xml"         # required: some APIs answer 406 without it
+rate_per_second = 2
+crawl_delay_seconds = 0
+max_concurrency = 2
+
+[schedule]
+cron = "0 3 * * *"                 # five fields, checked by croniter
+timezone = "Europe/Amsterdam"
+overlap_hours = 48                 # each run looks back this far past the last one
+initial_lookback_days = 2          # how far the first run looks back
+
+[health]                           # baselines for the health checks (W10)
+volume_min = 0
+volume_max = 5000
+required_fields = ["expression.title", "provisions.text"]
+change_threshold = 0.2             # the share of changed documents that holds a run
+
+[licence]
+name = "CC0 1.0"
+url = "https://creativecommons.org/publicdomain/zero/1.0/"
+attribution = "Bron: overheid.nl"
+takedown = "Withdrawn regulations become tombstones in the next run."
+```
+
+Every endpoint's host must have a `[hosts]` policy, and the fetch layer refuses any
+other host. `required_fields` takes paths from `REQUIRED_FIELD_PATHS` in
+`lawc.collectors.base`: `work.*`, `expression.*`, `provisions` and `provisions.*`.
+
+## 3. The collector contract
+
+A collector subclasses `BaseCollector`, gets its `SourceConfig` as `self.config` and a
+`SourceHttp` as `self.http`, and implements:
+
+| Method | Does | Rules |
+| --- | --- | --- |
+| `routes()` | the API routes, primary first | each `Route` names its hosts; `backfill=True` marks a route with deep history |
+| `discover(since, *, route=None)` | yields a `DocRef` per changed item | an async generator: it streams, never builds the whole list |
+| `backfill(start, end, *, route=None)` | yields `DocRef`s for a date window | optional; override it only together with a `backfill=True` route |
+| `fetch(ref)` | returns a `RawSnapshot` | the default fetches `ref.url` through `self.http` and checks `ref.sha256`/`sha512` |
+| `parse(raw)` | returns a `NormalizedDocument` | pure: no network, database, clock or randomness |
+| `declared_schema_version(raw)` | the version the file declares, or None | a cheap sniff that never raises; must agree with `parse` |
+
+`self.http.get(url)` fetches through the [fetch layer](fetch-layer.md) with the
+source's host policies and conditional GET: it sends the stored ETag or
+Last-Modified, and on `304` returns the stored body. It returns a `Fetched`: the
+fetch-layer result and the body. `require_body()` gives the body, or raises
+`FetchFailedError` for any outcome other than `ok` or `not_modified`. `self.route(name)` resolves a route
+name and raises `UnknownRouteError` (a `ValueError`) for an unknown one.
+
+A `DocRef` names one item: `native_id`, the document `url`, optionally the
+`expression_native_id`, `language`, `route`, expected `sha256`/`sha512` and `hints`
+for `parse`. A withdrawn item is a `DocRef` with `kind=DocRefKind.WITHDRAWN` and no
+URL; the run hands it to the sink, which makes it a tombstone (F6). A run skips a
+second `DocRef` with the same kind, ids, language and URL.
+
+`NormalizedDocument` is what `parse` returns: the work (jurisdiction, native id,
+type, aliases by scheme), the expression (fields named as the `expression` columns in
+[the data model](data-model.md), with the four kinds of date and provenance:
+`source_url`, `retrieved_at`, `raw_sha256`, `source_format`, `schema_version`), and
+the provisions in document order (path, number, heading, text; paths unique). Its
+validators reject intervals that end before they start and timestamps without a
+timezone. `parse` raises `ParseError` for a file it cannot read.
+
+## 4. Golden fixtures and replay
+
+Each case in `fixtures/` is three files:
+
+| File | Holds |
+| --- | --- |
+| `<case>.raw.<ext>` | the bytes exactly as the source served them |
+| `<case>.meta.json` | the `DocRef`, `source_url`, `retrieved_at` and `media_type` of the fetch |
+| `<case>.expected.json` | the `NormalizedDocument` that `parse` must return, as JSON |
+
+An expected file of `{"parse_error": "<text>"}` says that `parse` must raise
+`ParseError` with that text in its message: use it for a challenge page or a broken
+file. Record 5 to 20 cases, covering the edge cases found during onboarding.
+
+`lawc replay <key>` parses every case and compares the result with the expected file
+field by field, so a changed value fails even when the shape is right:
+
+```text
+FAIL    demo/example
+    provisions[0].text: expected 'This Act applies to everything.', got 'This Act applies to examples.'
+0/1 fixtures match
+```
+
+Long texts are shown as a unified diff. Replay also fails when `parse` is not
+deterministic (it parses twice), when `declared_schema_version` disagrees with the
+parsed `schema_version`, or when that version is not in `schema_versions`.
+
+While parsing, a purity guard is on: an audit hook refuses sockets and subprocesses,
+and the clock (`datetime.now`, `date.today`, `time.time` and the like) is hidden in
+the collector's own modules. A violation fails the case even if `parse` swallowed the
+error.
+
+`lawc replay <key> --update` rewrites the expected files from the current parser.
+Review the diff before committing it: it is how a parser change is accepted.
+
+## 5. The contract suite
+
+`tests/collectors/test_contract.py` runs every check in `lawc.collectors.contract`
+on every source package, the template, and a toy source that lives in
+`tests/collectors/toy_source`. A source passes when:
+
+1. it loads: valid `source.toml`, matching key, a `COLLECTOR` class;
+2. it lists at least one route, route names are unique, and every route names hosts
+   that have a `[hosts]` policy;
+3. `discover` (and `backfill`, if overridden) are async generators, and `backfill` is
+   overridden exactly when a route says `backfill=True`;
+4. it has at least one document fixture, and fixtures cover every declared schema
+   version;
+5. every fixture replays cleanly (section 4);
+6. built without a fetch layer (replay, the repair sandbox), `self.http.get` raises
+   `NetworkDisabledError`.
+
+`lawc new-source <key>` copies `_template` into a new package that passes all six;
+replace its endpoints, parser and fixtures with the source's own, keeping the suite
+green.
+
+## 6. Runs
+
+`run_source(env, source, *, kind, since, window, route, sink)` runs a source once:
+
+1. It checks its arguments (a backfill needs a window and a backfill route; a window
+   belongs to backfills only; the route must exist) and raises `ValueError` before
+   writing anything.
+2. It upserts the `source` row and takes the source's run lock (section 7). If another
+   run holds it, it raises `SourceBusyError` at once.
+3. It fails any `running` row the source still has, with error `abandoned: ...`: the
+   process that wrote it died, since it no longer holds the lock.
+4. It inserts the `run` row (`status = running`) and commits it.
+5. It discovers: `discover(since)`, or `backfill(start, end)`. Without `since`, it
+   starts `overlap_hours` before the start of the last successful non-backfill run, or
+   `initial_lookback_days` ago on the first run.
+6. For each new `DocRef`: a withdrawal goes to the sink; a document is fetched (the
+   bytes into the blob store, a `raw_snapshot` row, `fetch_state` updated), its
+   declared schema version counted, parsed, and passed to the sink with its raw
+   snapshot. A document that fails is counted, and the run goes on.
+7. It finishes the row in one update: `status`, `finished_at`, the counts,
+   `schema_versions`, `stats` and `error`.
+
+`status` says whether the run completed, not whether it was healthy:
+
+| Status | When |
+| --- | --- |
+| `succeeded` | discovery finished, even if some documents failed |
+| `failed` | discovery broke off (a blocked feed, an error in the collector); `error` says why |
+| `cancelled` | the process was stopped mid-run (a worker shutting down) |
+
+`verdict` stays NULL: the health checks (W10) set it from the counts and `stats`.
+Runs write no expressions, provisions or change events; the pipeline (W6) does, as a
+`DocumentSink`. Without a sink, parsed documents are counted and dropped.
+
+`run.stats` holds:
+
+| Key | Value |
+| --- | --- |
+| `route`, `since`, `window` | what the run asked for |
+| `fetch_outcomes` | fetch-layer outcomes, counted (`ok`, `not_modified`, `blocked`, ...) |
+| `withdrawn`, `duplicates` | withdrawals seen; repeated `DocRef`s skipped |
+| `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document` |
+| `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256` |
+| `required_fields` | per `health.required_fields` path: `{"blank": n, "total": n}` over parsed documents |
+| `schema_drift` | only when present: `{"undeclared": {version: count}, "declared": [...]}` |
+
+**Schema drift (F15).** Every document's declared schema version is counted in
+`run.schema_versions`, even when parsing fails. A version missing from
+`schema_versions` in `source.toml` goes into `stats.schema_drift`, a warning log line,
+the `lawc_run_schema_drift_total{source,schema_version}` counter and
+`RunOutcome.schema_drift`. It does not stop the run: the health checks and the healer
+(W12) act on it. Finished runs also count in `lawc_runs_total{source,kind,status}`.
+
+## 7. Scheduling, locking and the job queue
+
+The worker (`lawc worker`) runs procrastinate on Postgres. `lawc.runs.jobs` defines
+two tasks on the `runs` queue:
+
+- `lawc.scheduled_run`, registered once per **enabled** source as a periodic job with
+  the source's `cron` and `timezone` (`periodic_id` is the source key). procrastinate
+  defers a missed occurrence up to 10 minutes late, and no later.
+- `lawc.run_source`, for runs asked for by `lawc run --defer`, `lawc backfill
+  --defer`, or later the healer (with a fallback `route`).
+
+Two locks keep runs of one source apart:
+
+1. **The job lock.** Every run job of a source carries procrastinate's `lock` and
+   `queueing_lock` `lawc.run:<key>`. A second worker does not start a run job while
+   one is `doing`, and at most one more waits (`AlreadyEnqueued` otherwise).
+2. **The run lock.** `run_source` holds a Postgres session advisory lock,
+   `pg_try_advisory_lock(1818326883, source_id)`, on its own connection for the whole
+   run. This also covers inline `lawc run` and any process the job lock cannot see.
+   Postgres releases it when the connection ends, so a crashed worker never leaves a
+   source locked. A job that finds the lock taken ends with `status: busy` and no run.
+
+The worker serves `/metrics` on `LAWC_METRICS_PORT` (9100). Started before the
+migrations (a fresh `make up`), it waits, logging `run make migrate`, until
+procrastinate's tables exist. On SIGTERM it finishes the job in hand and stops.
+
+**Upgrading procrastinate.** Migration 0002 applies procrastinate 3.12.0's
+`schema.sql`, vendored next to it in `migrations/versions/`, so the schema is part of
+the one linear Alembic chain (procrastinate's own Alembic branch is not used). The
+installed version is pinned by a test against `QUEUE_SCHEMA_VERSION` in
+`lawc/runs/queue_schema.py`. To upgrade: bump the dependency, add a migration that
+runs procrastinate's `sql/migrations/*.sql` files between the two versions in order,
+raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test and
+`alembic revision --autogenerate` ignore tables named `procrastinate_*`
+(`queue_schema.include_name`).
+
+## 8. The `lawc` command
+
+| Command | Does |
+| --- | --- |
+| `lawc api` | serves the API (the placeholder until W13) |
+| `lawc worker` | runs scheduled and queued jobs until stopped |
+| `lawc sources` | lists sources: key, enabled, cron, timezone, routes |
+| `lawc run <key> [--since T] [--route R] [--defer]` | runs a source now and prints the outcome as JSON; `--defer` queues it |
+| `lawc backfill <key> --from D --to D [--route R] [--defer]` | collects a date window (inclusive) |
+| `lawc replay <key> [--case C] [--update]` | replays golden fixtures (section 4) |
+| `lawc new-source <key> [--dest DIR]` | scaffolds a source package |
+
+`--since` takes a date (midnight UTC) or an ISO date-time with a timezone. Exit codes:
+`0` success; `1` a failed run or a replay mismatch; `2` a usage error, such as an
+unknown source; `3` the source is busy. In the image the entry point is
+`python -m lawc`, so `docker compose run --rm worker run nl_bwb` works too.

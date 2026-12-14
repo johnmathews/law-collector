@@ -1,0 +1,11 @@
+{
+  "schema": "template-1",
+  "id": "EX-1",
+  "version": "EX-1@2026-01-01",
+  "language": "en",
+  "title": "Example Act",
+  "valid_from": "2026-01-01",
+  "articles": [
+    {"number": "1", "heading": "Scope", "text": "This Act applies to examples."}
+  ]
+}

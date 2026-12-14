@@ -1,0 +1,111 @@
+"""The contract checks every source package must pass, run by the generic test suite.
+
+`tests/collectors/test_contract.py` runs each check over every source package, the
+`_template` and the toy source. They live here, not in the tests, so other code can run
+them too: the scaffold test, and the repair agent's offline sandbox (W11). Each check
+raises `ContractError` with a readable message, or returns None.
+"""
+
+import inspect
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+
+from lawc.collectors.base import BaseCollector, NetworkDisabledError
+from lawc.collectors.registry import RegisteredSource
+from lawc.runs.replay import fixtures_of, format_report, replay_source
+
+
+class ContractError(AssertionError):
+    """A source package breaks the collector contract."""
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ContractError(message)
+
+
+def check_routes(source: RegisteredSource) -> None:
+    """Routes exist, have unique names, and contact only hosts with a fetch policy."""
+    routes = list(source.create().routes())
+    _require(bool(routes), "routes() must list at least the primary route")
+    names = [route.name for route in routes]
+    _require(len(names) == len(set(names)), f"route names repeat: {names}")
+    for route in routes:
+        _require(bool(route.hosts), f"route {route.name} names no host")
+        unknown = sorted(set(route.hosts) - set(source.config.hosts))
+        _require(not unknown, f"route {route.name} uses hosts without a [hosts] policy: {unknown}")
+
+
+def check_discovery_is_streamed(source: RegisteredSource) -> None:
+    """discover (and backfill, when overridden) are async generators, so a run streams."""
+    cls = source.collector_class
+    _require(inspect.isasyncgenfunction(cls.discover), "discover must be an async generator")
+    overrides_backfill = cls.backfill is not BaseCollector.backfill
+    if overrides_backfill:
+        _require(inspect.isasyncgenfunction(cls.backfill), "backfill must be an async generator")
+    backfill_routes = [route.name for route in source.create().routes() if route.backfill]
+    _require(
+        overrides_backfill == bool(backfill_routes),
+        "a collector that implements backfill marks its route(s) backfill=True, and only then",
+    )
+
+
+def check_fixtures(source: RegisteredSource) -> None:
+    """At least one fixture parses to a document, and each declared schema version has one."""
+    collector = source.create()
+    seen: set[str | None] = set()
+    for fixture in fixtures_of(source):
+        expected = fixture.expected()
+        if isinstance(expected, dict) and "parse_error" in expected:
+            continue
+        seen.add(collector.parse(fixture.raw_snapshot()).expression.schema_version)
+    _require(bool(seen), f"{source.fixtures_dir} needs at least one golden fixture that parses")
+    missing = sorted(set(source.config.schema_versions) - seen)
+    _require(not missing, f"no fixture covers the declared schema versions {missing}")
+
+
+def check_golden_replay(source: RegisteredSource) -> None:
+    """Every fixture parses, purely and deterministically, to exactly its expected values."""
+    results = replay_source(source)
+    _require(all(result.ok for result in results), "\n" + format_report(results))
+
+
+async def check_offline_collectors_cannot_fetch(source: RegisteredSource) -> None:
+    """Built offline (replay, the repair sandbox), a collector's HTTP refuses to run."""
+    collector = source.create()
+    url = next(iter(source.config.endpoints.values()), "https://example.invalid/")
+    try:
+        await collector.http.get(url)
+    except NetworkDisabledError:
+        return
+    raise ContractError("an offline collector fetched")
+
+
+CHECKS: tuple[Callable[[RegisteredSource], None], ...] = (
+    check_routes,
+    check_discovery_is_streamed,
+    check_fixtures,
+    check_golden_replay,
+)
+ASYNC_CHECKS: tuple[Callable[[RegisteredSource], Awaitable[None]], ...] = (
+    check_offline_collectors_cannot_fetch,
+)
+
+
+async def check_contract(source: RegisteredSource) -> None:
+    """Run every check; the first failure raises ContractError."""
+    for check in CHECKS:
+        check(source)
+    for async_check in ASYNC_CHECKS:
+        await async_check(source)
+
+
+def source_dirs(collectors_dir: Path) -> list[Path]:
+    """The source packages directly under a directory, by name (not `_template`)."""
+    return [
+        child
+        for child in sorted(collectors_dir.iterdir())
+        if child.is_dir()
+        and not child.name.startswith(("_", "."))
+        and (child / "source.toml").is_file()
+    ]

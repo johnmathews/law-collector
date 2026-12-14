@@ -1,0 +1,195 @@
+"""`source.toml`: one source's settings, validated with pydantic. Unknown keys are errors.
+
+Each collector package holds a `source.toml` next to its code. It says where the source
+is (`endpoints`), how politely to talk to each host (`hosts`, mapped one to one onto the
+fetch layer's `HostPolicy`), when to run (`schedule`), what a normal run looks like
+(`health`), the licence and takedown duties (`licence`), and the file-format versions
+the collector understands (`schema_versions`, F15). docs/collectors.md has an annotated
+example.
+"""
+
+import tomllib
+from pathlib import Path
+from typing import Self
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from croniter import croniter
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from lawc.collectors.base import REQUIRED_FIELD_PATHS
+from lawc.fetch import HostPolicy
+
+_STRICT = ConfigDict(frozen=True, extra="forbid")
+SOURCE_KEY_PATTERN = r"^[a-z][a-z0-9_]*$"
+
+
+class SourceConfigError(ValueError):
+    """A `source.toml` that cannot be read or does not validate. The message names the file."""
+
+
+class Schedule(BaseModel):
+    """When the source's periodic run starts, and how far back discovery looks.
+
+    - `cron`: a five-field cron expression, read in `timezone` (default UTC).
+    - `overlap_hours`: a scheduled run discovers from the last successful run's start
+      minus this overlap, so a late-published change is not missed (the NL event files
+      are read for D-1 and D-2).
+    - `initial_lookback_days`: how far back the very first run looks.
+    """
+
+    model_config = _STRICT
+
+    cron: str
+    timezone: str = "UTC"
+    overlap_hours: float = Field(default=48.0, ge=0)
+    initial_lookback_days: int = Field(default=2, ge=1)
+
+    @field_validator("cron")
+    @classmethod
+    def _valid_cron(cls, value: str) -> str:
+        if len(value.split()) != 5 or not croniter.is_valid(value):
+            msg = f"cron must be a five-field cron expression, got {value!r}"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def _valid_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            msg = f"unknown timezone {value!r}"
+            raise ValueError(msg) from error
+        return value
+
+
+class Health(BaseModel):
+    """What a normal run looks like, before the 28-day baseline exists (W10).
+
+    - `volume_min`/`volume_max`: the expected band of documents per daily run.
+    - `required_fields`: document fields that must not go blank, as paths such as
+      `expression.title` or `provisions.text` (`lawc.collectors.base.REQUIRED_FIELD_PATHS`).
+    - `change_threshold`: the share of documents that may change in one run before W6
+      holds the run for review.
+    """
+
+    model_config = _STRICT
+
+    volume_min: int = Field(ge=0)
+    volume_max: int = Field(ge=1)
+    required_fields: tuple[str, ...]
+    change_threshold: float = Field(default=0.2, gt=0, le=1)
+
+    @field_validator("required_fields")
+    @classmethod
+    def _known_paths(cls, fields: tuple[str, ...]) -> tuple[str, ...]:
+        unknown = [name for name in fields if name not in REQUIRED_FIELD_PATHS]
+        if unknown:
+            msg = f"unknown document fields in required_fields: {', '.join(unknown)}"
+            raise ValueError(msg)
+        return fields
+
+    @model_validator(mode="after")
+    def _band(self) -> Self:
+        if self.volume_min > self.volume_max:
+            msg = f"volume_min ({self.volume_min}) is above volume_max ({self.volume_max})"
+            raise ValueError(msg)
+        return self
+
+
+class Licence(BaseModel):
+    """The reuse licence, the attribution text clients must show, and the takedown policy."""
+
+    model_config = _STRICT
+
+    name: str = Field(min_length=1)
+    url: str = Field(min_length=1)
+    attribution: str = Field(min_length=1)
+    takedown: str = Field(min_length=1)
+
+
+def _http_url(value: str) -> str:
+    parts = urlsplit(value)
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        msg = f"endpoints must be http(s) URLs, got {value!r}"
+        raise ValueError(msg)
+    return value
+
+
+class SourceConfig(BaseModel):
+    """One source's `source.toml`. `key` matches the package name (`nl_bwb`)."""
+
+    model_config = _STRICT
+
+    key: str = Field(pattern=SOURCE_KEY_PATTERN)
+    name: str = Field(min_length=1)
+    jurisdiction: str = Field(min_length=1)
+    enabled: bool = True
+    description: str | None = None
+    schema_versions: tuple[str, ...] = Field(min_length=1)
+    endpoints: dict[str, str] = Field(default_factory=dict)
+    hosts: dict[str, HostPolicy] = Field(min_length=1)
+    schedule: Schedule
+    health: Health
+    licence: Licence
+
+    @field_validator("endpoints")
+    @classmethod
+    def _endpoints_are_urls(cls, endpoints: dict[str, str]) -> dict[str, str]:
+        for url in endpoints.values():
+            _http_url(url)
+        return endpoints
+
+    @field_validator("hosts")
+    @classmethod
+    def _hosts_lowercase(cls, hosts: dict[str, HostPolicy]) -> dict[str, HostPolicy]:
+        upper = [host for host in hosts if host != host.lower()]
+        if upper:
+            msg = f"host names must be lowercase: {', '.join(upper)}"
+            raise ValueError(msg)
+        return hosts
+
+    @model_validator(mode="after")
+    def _endpoints_have_policies(self) -> Self:
+        missing = sorted(
+            {
+                str(urlsplit(url).hostname)
+                for url in self.endpoints.values()
+                if urlsplit(url).hostname not in self.hosts
+            }
+        )
+        if missing:
+            msg = f"endpoints use hosts without a [hosts] policy: {', '.join(missing)}"
+            raise ValueError(msg)
+        return self
+
+    def host_policies(self) -> dict[str, HostPolicy]:
+        """The fetch layer's policies, one per host: pass them to `Fetcher`."""
+        return dict(self.hosts)
+
+    def endpoint(self, name: str) -> str:
+        """The endpoint URL with this name."""
+        try:
+            return self.endpoints[name]
+        except KeyError:
+            known = ", ".join(sorted(self.endpoints)) or "none"
+            msg = f"{self.key} has no endpoint {name!r} (endpoints: {known})"
+            raise KeyError(msg) from None
+
+
+def load_source_config(path: Path) -> SourceConfig:
+    """Read and validate a `source.toml`. Every failure is a SourceConfigError naming `path`."""
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        msg = f"{path}: source.toml not found"
+        raise SourceConfigError(msg) from None
+    except tomllib.TOMLDecodeError as error:
+        msg = f"{path}: not valid TOML: {error}"
+        raise SourceConfigError(msg) from error
+    try:
+        return SourceConfig.model_validate(data)
+    except ValidationError as error:
+        msg = f"{path}: invalid source.toml:\n{error}"
+        raise SourceConfigError(msg) from error

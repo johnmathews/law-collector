@@ -1,0 +1,32 @@
+{
+  "work": {
+    "jurisdiction": "XX",
+    "native_id": "TOY-3",
+    "type": "gazette_publication",
+    "aliases": [],
+    "metadata": {}
+  },
+  "expression": {
+    "native_id": null,
+    "language": "nl",
+    "title": "Besluit speelgoedkeuring",
+    "valid_from": "2026-12-11",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-11",
+    "gazette_ref": "Stcrt. 2026, 29643",
+    "source_declared": true,
+    "authoritative": false,
+    "authentic_url": null,
+    "source_url": "https://toy.example.test/docs/TOY-3.json",
+    "retrieved_at": "2026-12-14T03:30:02Z",
+    "raw_sha256": "2159b8e028f2274e5ecca0045134a90149b0cabffa913c4a09abdce1f717846e",
+    "source_format": "toy-json",
+    "schema_version": "toy-2",
+    "metadata": {}
+  },
+  "provisions": [
+    {"path": "artI", "number": "I", "heading": "Keuring", "text": "Speelgoed wordt gekeurd."}
+  ]
+}

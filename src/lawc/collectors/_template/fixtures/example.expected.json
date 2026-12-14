@@ -1,0 +1,32 @@
+{
+  "work": {
+    "jurisdiction": "XX",
+    "native_id": "EX-1",
+    "type": "act",
+    "aliases": [],
+    "metadata": {}
+  },
+  "expression": {
+    "native_id": "EX-1@2026-01-01",
+    "language": "en",
+    "title": "Example Act",
+    "valid_from": "2026-01-01",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "source_declared": true,
+    "authoritative": false,
+    "authentic_url": null,
+    "source_url": "https://api.example.invalid/docs/EX-1.json",
+    "retrieved_at": "2026-12-14T03:00:00Z",
+    "raw_sha256": "4e51965cdefc0ce058afd6872aa994720d386836b49b634a2da60b5135d5096d",
+    "source_format": "template-json",
+    "schema_version": "template-1",
+    "metadata": {}
+  },
+  "provisions": [
+    {"path": "art1", "number": "1", "heading": "Scope", "text": "This Act applies to examples."}
+  ]
+}

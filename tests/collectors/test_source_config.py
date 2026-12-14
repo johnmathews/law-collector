@@ -1,0 +1,177 @@
+"""`source.toml`: pydantic-validated, unknown keys refused, hosts mapped onto HostPolicy."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from lawc.collectors.source_config import (
+    SourceConfig,
+    SourceConfigError,
+    load_source_config,
+)
+from lawc.fetch import HostPolicy
+
+VALID = """
+key = "nl_demo"
+name = "Demo source"
+jurisdiction = "NL"
+schema_versions = ["demo-1"]
+
+[endpoints]
+changes = "https://api.example.test/changes"
+
+[hosts."api.example.test"]
+accept = "application/xml"
+rate_per_second = 2
+accept_statuses = [203]
+
+[hosts."api.example.test".retry]
+max_attempts = 5
+
+[schedule]
+cron = "15 3 * * *"
+timezone = "Europe/Amsterdam"
+
+[health]
+volume_min = 10
+volume_max = 500
+required_fields = ["expression.title", "provisions", "provisions.text"]
+change_threshold = 0.25
+
+[licence]
+name = "CC0 1.0"
+url = "https://creativecommons.org/publicdomain/zero/1.0/"
+attribution = "Source: Demo"
+takedown = "Withdrawn items become tombstones in the next run."
+"""
+
+
+def write(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "source.toml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_a_valid_file_loads(tmp_path: Path) -> None:
+    config = load_source_config(write(tmp_path, VALID))
+    assert config.key == "nl_demo"
+    assert config.enabled is True
+    assert config.schedule.cron == "15 3 * * *"
+    assert config.health.change_threshold == 0.25
+    assert config.schema_versions == ("demo-1",)
+    assert config.endpoint("changes") == "https://api.example.test/changes"
+
+
+def test_hosts_map_onto_the_fetch_layers_host_policy(tmp_path: Path) -> None:
+    config = load_source_config(write(tmp_path, VALID))
+    policies = config.host_policies()
+    assert set(policies) == {"api.example.test"}
+    policy = policies["api.example.test"]
+    assert isinstance(policy, HostPolicy)
+    assert policy.accept == "application/xml"
+    assert policy.rate_per_second == 2
+    assert policy.accept_statuses == frozenset({203})
+    assert policy.retry.max_attempts == 5
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ('key = "nl_demo"', 'key = "nl_demo"\nsurprise = 1', "surprise"),
+        ("rate_per_second = 2", "rate_per_second = 2\nspeed = 3", "speed"),
+        ("max_attempts = 5", "max_attempts = 5\nforever = true", "forever"),
+        ("change_threshold = 0.25", "change_threshold = 0.25\nextra = 1", "extra"),
+        ('takedown = "Withdrawn', 'mystery = 1\ntakedown = "Withdrawn', "mystery"),
+    ],
+)
+def test_unknown_keys_are_an_error_at_every_level(
+    tmp_path: Path, old: str, new: str, message: str
+) -> None:
+    with pytest.raises(SourceConfigError, match=message):
+        load_source_config(write(tmp_path, VALID.replace(old, new)))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ('key = "nl_demo"', 'key = "NL-Demo"', "key"),
+        ('cron = "15 3 * * *"', 'cron = "every day"', "cron"),
+        ('timezone = "Europe/Amsterdam"', 'timezone = "Mars/Olympus"', "timezone"),
+        ("volume_min = 10", "volume_min = 900", "volume_min"),
+        ("change_threshold = 0.25", "change_threshold = 0", "change_threshold"),
+        ("change_threshold = 0.25", "change_threshold = 1.5", "change_threshold"),
+        ('"provisions.text"]', '"provisions.colour"]', "provisions.colour"),
+        ('"expression.title",', '"expression.nonsense",', "expression.nonsense"),
+        ('schema_versions = ["demo-1"]', "schema_versions = []", "schema_versions"),
+        ('accept = "application/xml"', 'accept = ""', "accept"),
+        (
+            'changes = "https://api.example.test/changes"',
+            'changes = "https://elsewhere.example.test/changes"',
+            "elsewhere.example.test",
+        ),
+        ('changes = "https://api.example.test/changes"', 'changes = "ftp://x/y"', "http"),
+        ('[hosts."api.example.test"]', '[hosts."API.Example.test"]', "lowercase"),
+    ],
+)
+def test_invalid_values_are_refused_with_the_field_named(
+    tmp_path: Path, old: str, new: str, message: str
+) -> None:
+    text = VALID.replace(old, new)
+    if "API.Example" in new:
+        text = text.replace('[hosts."api.example.test".retry]', '[hosts."API.Example.test".retry]')
+    with pytest.raises(SourceConfigError, match=message):
+        load_source_config(write(tmp_path, text))
+
+
+def test_the_file_path_is_in_the_error(tmp_path: Path) -> None:
+    path = write(tmp_path, VALID.replace("volume_min = 10", "volume_min = -1"))
+    with pytest.raises(SourceConfigError, match=str(path)):
+        load_source_config(path)
+
+
+def test_broken_toml_is_a_config_error(tmp_path: Path) -> None:
+    with pytest.raises(SourceConfigError, match="TOML"):
+        load_source_config(write(tmp_path, "key = [unclosed"))
+
+
+def test_a_missing_file_is_a_config_error(tmp_path: Path) -> None:
+    with pytest.raises(SourceConfigError, match="not found"):
+        load_source_config(tmp_path / "nope.toml")
+
+
+def test_unknown_endpoint_names_are_refused(tmp_path: Path) -> None:
+    config = load_source_config(write(tmp_path, VALID))
+    with pytest.raises(KeyError, match="no endpoint 'feed'"):
+        config.endpoint("feed")
+
+
+def test_defaults(tmp_path: Path) -> None:
+    text = VALID.replace('timezone = "Europe/Amsterdam"\n', "")
+    config = load_source_config(write(tmp_path, text))
+    assert config.schedule.timezone == "UTC"
+    assert config.schedule.overlap_hours == 48
+    assert config.schedule.initial_lookback_days == 2
+
+
+def test_the_model_validates_dicts_too() -> None:
+    data: dict[str, Any] = {
+        "key": "eu_demo",
+        "name": "EU demo",
+        "jurisdiction": "EU",
+        "enabled": False,
+        "schema_versions": ["x"],
+        "endpoints": {},
+        "hosts": {"a.example.test": {"accept": "*/*"}},
+        "schedule": {"cron": "0 4 * * *"},
+        "health": {"volume_min": 0, "volume_max": 1, "required_fields": []},
+        "licence": {
+            "name": "n",
+            "url": "https://example.test/licence",
+            "attribution": "a",
+            "takedown": "t",
+        },
+    }
+    config = SourceConfig.model_validate(data)
+    assert config.enabled is False
+    assert config.health.change_threshold == 0.2

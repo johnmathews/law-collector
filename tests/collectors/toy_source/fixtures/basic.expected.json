@@ -1,0 +1,41 @@
+{
+  "work": {
+    "jurisdiction": "XX",
+    "native_id": "TOY-1",
+    "type": "act",
+    "aliases": [
+      {"scheme": "eli", "value": "https://toy.example.test/eli/2025/101"},
+      {"scheme": "juriconnect", "value": "jci1.3:c:TOY-1"}
+    ],
+    "metadata": {}
+  },
+  "expression": {
+    "native_id": "TOY-1@2026-01-01",
+    "language": "nl",
+    "title": "Wet op het speelgoed",
+    "valid_from": "2026-01-01",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2025-12-20",
+    "gazette_ref": "Stb. 2025, 101",
+    "source_declared": true,
+    "authoritative": false,
+    "authentic_url": null,
+    "source_url": "https://toy.example.test/docs/TOY-1.json",
+    "retrieved_at": "2026-12-14T03:30:00Z",
+    "raw_sha256": "7b2255051e59de40020becf67fb8ab3337aa1adc8bc5d41c373e9413c944a886",
+    "source_format": "toy-json",
+    "schema_version": "toy-1",
+    "metadata": {}
+  },
+  "provisions": [
+    {
+      "path": "art1",
+      "number": "1",
+      "heading": "Begripsbepalingen",
+      "text": "In deze wet wordt verstaan onder speelgoed: alles waarmee gespeeld wordt."
+    },
+    {"path": "art2", "number": "2", "heading": null, "text": "Speelgoed is veilig."}
+  ]
+}

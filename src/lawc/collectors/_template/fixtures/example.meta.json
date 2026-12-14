@@ -1,0 +1,6 @@
+{
+  "ref": {"native_id": "EX-1", "url": "https://api.example.invalid/docs/EX-1.json", "route": "changes"},
+  "source_url": "https://api.example.invalid/docs/EX-1.json",
+  "retrieved_at": "2026-12-14T03:00:00+00:00",
+  "media_type": "application/json"
+}

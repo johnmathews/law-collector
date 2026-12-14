@@ -1,6 +1,6 @@
 # Onboarding a new source
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** not yet — the collector framework (W5) and the first collectors (W7 to W9) are not built. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the scaffold test](../../tests/collectors/test_scaffold.py)); the first collectors (W7 to W9) are not built. **Supersedes:** none.
 
 > Purpose
 >
@@ -8,9 +8,10 @@
 > through it in order: the first section can rule a portal out before any code is
 > written.
 >
-> The collector framework it refers to (`source.toml`, `lawc new-source`, the generic
-> test suite) is planned for W5 of the M1 plan and not built yet. The design is in
-> [the architecture](../architecture.md) and [the data model](../data-model.md).
+> The framework it refers to (`source.toml`, `lawc new-source`, golden replay and the
+> contract suite) is described in [the collector framework](../collectors.md). The
+> wider design is in [the architecture](../architecture.md) and
+> [the data model](../data-model.md).
 
 ## 1. Access and rights
 
@@ -62,38 +63,49 @@ Settle these first. A portal that fails here is not onboarded, however good its 
 
 ## 3. Build
 
-1. **Scaffold the package** with `lawc new-source <jurisdiction>_<source>`.
-2. **Fill in `source.toml`:** endpoints, schedule, rate limit, crawl delay,
-   concurrency, the default `Accept` header, the expected volume band, the required
-   fields, the change-share threshold, the licence, the attribution text and the
-   takedown policy.
-3. **Implement the collector:** `discover(since)`, `fetch(ref)`, a pure
-   `parse(raw)` and `routes()`. `parse` must not touch the network or the database,
-   so every repair can be tested offline.
+1. **Scaffold the package** with `uv run lawc new-source <jurisdiction>_<source>`. It
+   copies a working template into `src/lawc/collectors/<key>/`, disabled.
+2. **Fill in `source.toml`:** endpoints, one `[hosts]` policy per API host (rate
+   limit, crawl delay, concurrency, the default `Accept` header), the schedule, the
+   declared schema versions, the expected volume band, the required fields, the
+   change-share threshold, the licence, the attribution text and the takedown policy
+   ([the annotated example](../collectors.md#2-a-source-package)).
+3. **Implement the collector:** `routes()`, `discover(since)`, a pure `parse(raw)`
+   and `declared_schema_version(raw)`; `fetch(ref)` rarely needs overriding. `parse`
+   must not touch the network, the database or the clock, so every repair can be
+   tested offline; replay enforces it.
 4. **Record 5 to 20 golden fixtures** with expected JSON. Cover the edge cases found
-   in section 2: a withdrawn item, a future-dated version, an odd identifier. The
-   replay compares field values as well as the schema.
-5. **Run the generic suite.** It checks the contract, the schema and the golden
-   replay for every registered collector.
-6. **Write a backfill** over the route with the deepest history.
+   in section 2: a withdrawn item, a future-dated version, an odd identifier, a
+   challenge page that must fail. `uv run lawc replay <key>` compares every field
+   value; `--update` writes the expected files for review.
+5. **Run the contract suite:** `uv run pytest tests/collectors`. It checks the
+   package, routes, streaming discovery, fixture coverage and the golden replay for
+   every source.
+6. **Write a backfill** over the route with the deepest history: override
+   `backfill(start, end)`, mark the route `backfill=True`, and try it with
+   `uv run lawc backfill <key> --from <date> --to <date>`.
 
 ## 4. Health baselines
 
 Before the first scheduled run, set what normal looks like, so the health evaluator
 can tell a quiet day from a broken parser:
 
-- the expected daily volume band
-- the required fields, which must not go blank
+- the expected daily volume band (`[health] volume_min`, `volume_max`)
+- the required fields, which must not go blank (`required_fields`; each run counts
+  the blanks in `run.stats`)
 - the share of documents that may change in one run before the run is held for review
+  (`change_threshold`)
 
 The 28-day baseline takes over once the source has history.
 
 ## 5. Launch
 
-1. Add a coverage page to the API guides, naming the licence and the attribution
+1. Run the source once by hand (`uv run lawc run <key>`), then set `enabled = true` in
+   `source.toml`: the worker schedules it with its `[schedule]` cron from then on.
+2. Add a coverage page to the API guides, naming the licence and the attribution
    text.
-2. Add the source to the table below.
-3. Watch the first seven daily runs against an independent count from the source.
+3. Add the source to the table below.
+4. Watch the first seven daily runs against an independent count from the source.
 
 ## 6. Sources
 

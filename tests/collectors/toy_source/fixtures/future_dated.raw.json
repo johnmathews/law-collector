@@ -1,0 +1,17 @@
+{
+  "schema": "toy-1",
+  "id": "TOY-2",
+  "version": "TOY-2@2030-07-01",
+  "language": "en",
+  "title": "Toy Regulation (consolidated)",
+  "valid_from": "2030-07-01",
+  "valid_to": "2031-01-01",
+  "efficacy_from": "2030-09-01",
+  "authentic_url": "https://toy.example.test/oj/2026/7.pdf",
+  "aliases": {"celex": "C/2026/06423"},
+  "articles": [
+    {"number": "1", "heading": "Scope", "text": "This Regulation applies to toys."},
+    {"number": "1a", "heading": "Definitions", "text": "'Toy' means a product for play."},
+    {"number": "2", "heading": "Entry into force", "text": ""}
+  ]
+}

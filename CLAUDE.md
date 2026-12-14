@@ -9,7 +9,8 @@ to them.
 
 - Python 3.13, uv (only), ruff, mypy strict, pytest with coverage (90% floor on `lawc`).
 - Postgres 17 with pgvector, Garage (S3 API) for raw snapshots, one Docker image whose
-  command picks the role: `python -m lawc api` or `python -m lawc worker`.
+  command picks the role: `python -m lawc api` or `python -m lawc worker` (the `lawc`
+  command, `src/lawc/cli.py`). Jobs and schedules: procrastinate, in Postgres.
 - Settings: `src/lawc/config.py`, read from `LAWC_*` variables and `.env`. Add a new
   setting there and in `.env.example` together; a test checks they agree.
 - Logs: JSON lines on stdout (`lawc.logging.configure_logging`). Metrics: Prometheus
@@ -26,23 +27,38 @@ to them.
 | `make up` / `make down` | start the local stack and wait for healthy / stop it, keeping data |
 | `make ps`, `make logs` | the stack's status and logs |
 | `make migrate` | `alembic upgrade head` against the local stack (in the image: `--entrypoint alembic`) |
+| `uv run lawc sources` | the registered sources and their schedules |
+| `uv run lawc run <key>` / `backfill <key> --from D --to D` | run a source now (`--defer` queues it for the worker) |
+| `uv run lawc replay <key> [--update]` | re-parse a source's golden fixtures and compare every field |
+| `uv run lawc new-source <key>` | scaffold a source package from `collectors/_template` |
 
 ## Layout
 
-- `src/lawc/`: the package. `roles.py` holds the placeholder API and worker until W13
-  (`lawc/api/`) and W5 (`lawc/cli.py`, the procrastinate worker) replace them.
+- `src/lawc/`: the package. `cli.py` is the `lawc` command and the image's entry point;
+  `roles.py` holds the placeholder API until W13 (`lawc/api/`) replaces it.
   - `db/`: SQLAlchemy models, the async session and the `Repository` read and write paths;
     every read excludes tombstoned works and expressions. Schema: `docs/data-model.md`.
   - `blobstore/`: content-addressed raw snapshots in Garage. `fetch/`: the only way to make
     an HTTP request to a source (`docs/fetch-layer.md`).
+  - `collectors/`: the collector contract, `source.toml` models, the registry and the
+    contract checks; one package per source, plus `_template/`. `runs/`: `run_source`,
+    the per-source run lock, golden replay, the procrastinate app and the worker
+    (`docs/collectors.md`).
 - `migrations/`: Alembic, one linear chain. A new revision takes the next number
-  (`alembic revision --rev-id 0002 ...`) and must pass the up/down/up and model-drift tests.
-- `tests/`: pytest. `deploy/garage/`: Garage config and the idempotent `garage-init` job.
+  (`alembic revision --rev-id 0003 ...`) and must pass the up/down/up and model-drift tests.
+  `0002` vendors procrastinate's schema; upgrading procrastinate needs a migration
+  (`docs/collectors.md` §7; a test pins the version).
+- `tests/`: pytest. `tests/collectors/toy_source` is a test-only source the framework's
+  tests run against. `deploy/garage/`: Garage config and the idempotent `garage-init` job.
 - `docs/` (architecture, ADRs) and `journal/` (dated `yymmdd-name.md` entries).
 - `.github/workflows/`: `ci.yml` (lint, types, test, docker-build, `ci-ok`), `release.yml`.
 
 ## Rules
 
+- **Collectors keep `parse` pure** (no network, database, clock or randomness) and every
+  source passes the contract suite (`tests/collectors`) with golden fixtures that compare
+  field values. A parser change updates the expected files with `lawc replay --update`,
+  reviewed in the diff.
 - **Official APIs only; never scrape.** Collect only through a source's documented machine
   interfaces (SRU, event files, CELLAR SPARQL and content negotiation). Never parse a
   portal's HTML pages and never work around bot protection or a WAF. Self-healing means

@@ -1,0 +1,34 @@
+{
+  "work": {
+    "jurisdiction": "XX",
+    "native_id": "TOY-2",
+    "type": "act",
+    "aliases": [{"scheme": "celex", "value": "C/2026/06423"}],
+    "metadata": {}
+  },
+  "expression": {
+    "native_id": "TOY-2@2030-07-01",
+    "language": "en",
+    "title": "Toy Regulation (consolidated)",
+    "valid_from": "2030-07-01",
+    "valid_to": "2031-01-01",
+    "efficacy_from": "2030-09-01",
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "source_declared": true,
+    "authoritative": false,
+    "authentic_url": "https://toy.example.test/oj/2026/7.pdf",
+    "source_url": "https://toy.example.test/docs/TOY-2.json",
+    "retrieved_at": "2026-12-14T03:30:01Z",
+    "raw_sha256": "297baeb8f1d1de7439d73a07f4fd614fff23ce36801f64f9f6d737a9c9e17609",
+    "source_format": "toy-json",
+    "schema_version": "toy-1",
+    "metadata": {}
+  },
+  "provisions": [
+    {"path": "art1", "number": "1", "heading": "Scope", "text": "This Regulation applies to toys."},
+    {"path": "art1a", "number": "1a", "heading": "Definitions", "text": "'Toy' means a product for play."},
+    {"path": "art2", "number": "2", "heading": "Entry into force", "text": ""}
+  ]
+}

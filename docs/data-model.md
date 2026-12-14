@@ -9,7 +9,9 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migration `0001`. Why the model looks like this:
+> migration `0001`. Migration `0002` adds the job queue's own tables
+> (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
+> which are not models. Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -220,10 +222,11 @@ pgvector is installed by migration `0001` and unused until M1.1.
 ## 9. Working with the schema
 
 - **Migrations.** `make migrate` runs `alembic upgrade head` on `LAWC_DATABASE_URL`.
-  Name new revisions in sequence (`alembic revision --autogenerate --rev-id 0002 -m
+  Name new revisions in sequence (`alembic revision --autogenerate --rev-id 0003 -m
   "..."`); there is one linear chain, and a test fails on a second head. Constraint
   names come from the naming convention in `lawc/db/models/base.py`, so autogenerate is
-  stable. A test fails when the models and the migrations disagree.
+  stable. A test fails when the models and the migrations disagree; it and
+  autogenerate skip the `procrastinate_*` tables.
 - **New models** go in a new module under `src/lawc/db/models/`; the package imports
   every module in it, so Alembic sees them.
 - **Writing.** The models declare no ORM relationships, so one flush does not order
@@ -238,8 +241,8 @@ Verified on 2026-12-14 against Postgres 17.12 (pgvector 1.0.0) in the local stac
 `uv run pytest tests/db` (112 tests), which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
-  database, with nothing left after the downgrade, and the models and the migration in
-  agreement (`test_db_migrations.py`)
+  database (through `0002`, the queue tables), with nothing left after the downgrade,
+  and the models and the migrations in agreement (`test_db_migrations.py`)
 - `as_of` before, at and after each boundary of a future-dated EU consolidation and of
   an NL version closed later, the overlap rule and efficacy (`test_db_as_of.py`)
 - a tombstoned work left out of every read path (`test_db_tombstones.py`)

@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.pool import NullPool
 
 from lawc.db.models import Base
+from lawc.runs.queue_schema import QUEUE_TABLES, include_name
 
 M1_TABLES = {
     "change_event",
@@ -105,7 +106,8 @@ def test_upgrade_downgrade_upgrade(
 
     command.upgrade(config, "head")
     upgraded = _schema(empty_database_url)
-    assert upgraded["tables"] == M1_TABLES | {"alembic_version"}
+    # Migration 0002 adds procrastinate's queue tables (W5).
+    assert upgraded["tables"] == M1_TABLES | QUEUE_TABLES | {"alembic_version"}
     assert "vector" in upgraded["extensions"]
     assert upgraded["functions"] == M1_FUNCTIONS
     assert upgraded["triggers"] == CHANGE_EVENT_TRIGGERS
@@ -121,8 +123,10 @@ def test_upgrade_downgrade_upgrade(
 
 
 def _diff(connection: Connection, metadata: MetaData) -> list[object]:
+    # The same filter as migrations/env.py: procrastinate's tables are not models.
     context = MigrationContext.configure(
-        connection, opts={"compare_type": True, "compare_server_default": True}
+        connection,
+        opts={"compare_type": True, "compare_server_default": True, "include_name": include_name},
     )
     return list(compare_metadata(context, metadata))
 
@@ -152,7 +156,8 @@ async def test_every_constraint_and_index_follows_the_naming_convention(
                 text(
                     "SELECT conname FROM pg_constraint c JOIN pg_namespace n "
                     "ON n.oid = c.connamespace WHERE n.nspname = 'public' "
-                    "AND c.conrelid <> to_regclass('public.alembic_version')"
+                    "AND c.conrelid <> to_regclass('public.alembic_version') "
+                    "AND c.conrelid::regclass::text NOT LIKE 'procrastinate\\_%'"
                 )
             )
         ).all()
@@ -160,7 +165,8 @@ async def test_every_constraint_and_index_follows_the_naming_convention(
             await conn.scalars(
                 text(
                     "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' "
-                    "AND tablename <> 'alembic_version'"
+                    "AND tablename <> 'alembic_version' "
+                    "AND tablename NOT LIKE 'procrastinate\\_%'"
                 )
             )
         ).all()

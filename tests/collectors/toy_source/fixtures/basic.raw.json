@@ -1,0 +1,15 @@
+{
+  "schema": "toy-1",
+  "id": "TOY-1",
+  "version": "TOY-1@2026-01-01",
+  "language": "nl",
+  "title": "Wet op het speelgoed",
+  "valid_from": "2026-01-01",
+  "published_on": "2025-12-20",
+  "gazette": "Stb. 2025, 101",
+  "aliases": {"eli": "https://toy.example.test/eli/2025/101", "juriconnect": "jci1.3:c:TOY-1"},
+  "articles": [
+    {"number": "1", "heading": "Begripsbepalingen", "text": "In deze wet wordt verstaan onder speelgoed: alles waarmee gespeeld wordt."},
+    {"number": "2", "heading": null, "text": "Speelgoed is veilig."}
+  ]
+}

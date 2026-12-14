@@ -1,0 +1,542 @@
+"""`run_source`: one run of one source, from discovery to parsed documents, recorded in `run`.
+
+A run, in order:
+
+1. checks its arguments, upserts the `source` row and takes the source's run lock
+   (`lawc.runs.locking`): a second concurrent run of the source fails with
+   SourceBusyError;
+2. closes any `running` row the source still has (a process that died mid-run);
+3. inserts its `run` row (`status = running`) and commits it, so it is visible at once;
+4. discovers (`discover(since)`, or `backfill(start, end)`) through the fetch layer,
+   with conditional GETs from `fetch_state`;
+5. for each new reference: a withdrawal goes to the sink; a document is fetched (raw
+   bytes into the blob store and `raw_snapshot`), its declared schema version noted,
+   parsed, and handed to the sink. A failing document is counted and the run goes on;
+6. finishes the row in one UPDATE: status, `finished_at`, counts, `schema_versions`,
+   `stats` and `error`. `verdict` stays NULL: W10 judges the run. Nothing here writes
+   expressions, provisions or change events: W6 does, as a `DocumentSink`.
+
+`status` says whether the run itself completed: `succeeded` when discovery finished
+(even if documents failed), `failed` when discovery broke off, `cancelled` when the
+process was stopped. Health is W10's verdict, from the counts and `stats`.
+
+Schema drift (F15): every file's declared schema version is counted in
+`run.schema_versions`. A version that `source.toml` does not list is recorded in
+`run.stats["schema_drift"]`, logged as a warning, counted in the
+`lawc_run_schema_drift_total` metric, and returned in `RunOutcome.schema_drift`. It
+does not stop the run. The health checks (W10) and the healer (W12) read it from there.
+"""
+
+import asyncio
+import logging
+from collections import Counter
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, Protocol, Self
+
+import httpx2
+from prometheus_client import Counter as PromCounter
+from pydantic import ValidationError
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from lawc.blobstore import BlobStore, S3BlobStore
+from lawc.collectors.base import (
+    BaseCollector,
+    DocRef,
+    DocRefKind,
+    FetchFailedError,
+    NormalizedDocument,
+    RawSnapshot,
+    SourceHttp,
+    blank_counts,
+)
+from lawc.collectors.registry import RegisteredSource
+from lawc.config import Settings
+from lawc.db.models import Run, RunKind, RunStatus, Source
+from lawc.db.session import create_engine, create_session_factory
+from lawc.fetch import Clock, Fetcher, HashMismatchError, HostNotAllowedError
+from lawc.runs.fetch_state import DbFetchState
+from lawc.runs.locking import source_lock
+
+log = logging.getLogger("lawc.runs")
+
+RUNS = PromCounter("lawc_runs", "Finished collection runs.", ["source", "kind", "status"])
+SCHEMA_DRIFT = PromCounter(
+    "lawc_run_schema_drift",
+    "Documents declaring a schema version that the source's source.toml does not list.",
+    ["source", "schema_version"],
+)
+MAX_FAILED_DOCUMENTS = 50
+ABANDONED = "abandoned: the process running it ended before it finished"
+
+
+# --- what a run needs and what it returns ------------------------------------------ #
+
+
+@dataclass
+class RunEnvironment:
+    """The services a run uses. `transport` and `clock` exist for tests; production
+    leaves them None, so the fetch layer uses the network and real time."""
+
+    engine: AsyncEngine
+    session_factory: async_sessionmaker[AsyncSession]
+    blobstore: BlobStore
+    transport: httpx2.AsyncBaseTransport | None = None
+    clock: Clock | None = None
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> Self:
+        """Postgres and Garage as the settings configure them."""
+        engine = create_engine(settings)
+        return cls(
+            engine=engine,
+            session_factory=create_session_factory(engine),
+            blobstore=S3BlobStore.from_settings(settings),
+        )
+
+    async def aclose(self) -> None:
+        await self.engine.dispose()
+
+
+class DocumentSink(Protocol):
+    """Where a run hands what it found. W6's pipeline implements it."""
+
+    async def document(self, run_id: int, raw: RawSnapshot, document: NormalizedDocument) -> None:
+        """One parsed document, with the raw snapshot it came from."""
+        ...
+
+    async def withdrawal(self, run_id: int, ref: DocRef) -> None:
+        """One item the source withdrew (`DocRefKind.WITHDRAWN`): W6 tombstones it (F6)."""
+        ...
+
+
+@dataclass
+class CollectingSink:
+    """A sink that keeps everything in memory: for tests and small manual runs."""
+
+    documents: list[tuple[RawSnapshot, NormalizedDocument]] = field(default_factory=list)
+    withdrawals: list[DocRef] = field(default_factory=list)
+
+    async def document(self, run_id: int, raw: RawSnapshot, document: NormalizedDocument) -> None:
+        self.documents.append((raw, document))
+
+    async def withdrawal(self, run_id: int, ref: DocRef) -> None:
+        self.withdrawals.append(ref)
+
+
+@dataclass(frozen=True, slots=True)
+class RunOutcome:
+    """What a run did, as recorded in its `run` row."""
+
+    run_id: int
+    source_key: str
+    kind: RunKind
+    status: str
+    since: datetime | None
+    discovered: int
+    fetched: int
+    parsed: int
+    failed: int
+    withdrawn: int
+    schema_versions: dict[str, int]
+    schema_drift: dict[str, int]
+    error: str | None
+    window: tuple[date, date] | None = None
+
+    def summary(self) -> dict[str, Any]:
+        """The outcome as JSON-ready values (the CLI prints it; jobs return it)."""
+        return {
+            "run_id": self.run_id,
+            "source": self.source_key,
+            "kind": self.kind.value,
+            "status": self.status,
+            "since": self.since.isoformat() if self.since else None,
+            "window": [day.isoformat() for day in self.window] if self.window else None,
+            "discovered": self.discovered,
+            "fetched": self.fetched,
+            "parsed": self.parsed,
+            "failed": self.failed,
+            "withdrawn": self.withdrawn,
+            "schema_versions": self.schema_versions,
+            "schema_drift": self.schema_drift,
+            "error": self.error,
+        }
+
+
+# --- bookkeeping while a run goes ------------------------------------------------------ #
+
+
+@dataclass
+class _Tally:
+    source: RegisteredSource
+    run_id: int
+    sink: DocumentSink | None
+    seen: set[tuple[str, str, str | None, str | None, str | None]] = field(default_factory=set)
+    discovered: int = 0
+    duplicates: int = 0
+    fetched: int = 0
+    parsed: int = 0
+    withdrawn: int = 0
+    schema_versions: Counter[str] = field(default_factory=Counter)
+    failures: Counter[str] = field(default_factory=Counter)
+    failed_documents: list[dict[str, Any]] = field(default_factory=list)
+    blanks: dict[str, list[int]] = field(default_factory=dict)
+
+    @property
+    def failed(self) -> int:
+        return sum(self.failures.values())
+
+    def fail(self, stage: str, ref: DocRef, reason: str, raw_sha256: str | None = None) -> None:
+        self.failures[stage] += 1
+        log.info(
+            "document failed at %s: %s",
+            stage,
+            reason,
+            extra={"source": self.source.key, "native_id": ref.native_id, "stage": stage},
+        )
+        if len(self.failed_documents) < MAX_FAILED_DOCUMENTS:
+            self.failed_documents.append(
+                {
+                    "native_id": ref.native_id,
+                    "expression_native_id": ref.expression_native_id,
+                    "url": ref.url,
+                    "stage": stage,
+                    "reason": reason[:500],
+                    "raw_sha256": raw_sha256,
+                }
+            )
+
+    def note_version(self, version: str | None) -> None:
+        if version is not None:
+            self.schema_versions[version] += 1
+
+    def note_required_fields(self, document: NormalizedDocument) -> None:
+        for path in self.source.config.health.required_fields:
+            blank, total = blank_counts(document, path)
+            counts = self.blanks.setdefault(path, [0, 0])
+            counts[0] += blank
+            counts[1] += total
+
+    def drift(self) -> dict[str, int]:
+        declared = set(self.source.config.schema_versions)
+        return {v: n for v, n in sorted(self.schema_versions.items()) if v not in declared}
+
+    async def handle(self, collector: BaseCollector, ref: DocRef) -> None:
+        if ref.dedup_key in self.seen:
+            self.duplicates += 1
+            return
+        self.seen.add(ref.dedup_key)
+        self.discovered += 1
+        if ref.kind is DocRefKind.WITHDRAWN:
+            self.withdrawn += 1
+            if self.sink is not None:
+                await self.sink.withdrawal(self.run_id, ref)
+            return
+
+        try:
+            raw = await collector.fetch(ref)
+        except HashMismatchError as error:
+            self.fail("hash_mismatch", ref, str(error))
+            return
+        except HostNotAllowedError as error:
+            self.fail("host_not_allowed", ref, str(error))
+            return
+        except FetchFailedError as error:
+            self.fail("fetch", ref, str(error))
+            return
+        except Exception as error:  # a bug in a collector's fetch must not end the run
+            self.fail("fetch", ref, f"{type(error).__name__}: {error}")
+            return
+        self.fetched += 1
+
+        try:
+            declared = collector.declared_schema_version(raw)
+        except Exception:  # the sniff is best effort; parse decides
+            log.warning("declared_schema_version failed", exc_info=True)
+            declared = None
+        try:
+            document = collector.parse(raw)
+        except ValidationError as error:
+            self.note_version(declared)
+            self.fail("invalid_document", ref, str(error), raw.sha256)
+            return
+        except Exception as error:
+            self.note_version(declared)
+            self.fail("parse", ref, f"{type(error).__name__}: {error}", raw.sha256)
+            return
+        self.note_version(declared or document.expression.schema_version)
+        self.parsed += 1
+        self.note_required_fields(document)
+        if self.sink is not None:
+            await self.sink.document(self.run_id, raw, document)
+
+
+# --- the run ------------------------------------------------------------------------- #
+
+
+def _check_arguments(
+    source: RegisteredSource,
+    kind: RunKind,
+    since: datetime | None,
+    window: tuple[date, date] | None,
+    route: str | None,
+) -> str:
+    """Refuse mistakes before anything is written; return the route's name."""
+    collector = source.create()
+    if kind is RunKind.BACKFILL:
+        if window is None:
+            msg = "a backfill needs a window: (start, end)"
+            raise ValueError(msg)
+        start, end = window
+        if start > end:
+            msg = f"the window start {start} is after its end {end}"
+            raise ValueError(msg)
+        if type(collector).backfill is BaseCollector.backfill:
+            msg = f"{source.key} has no backfill route"
+            raise ValueError(msg)
+    elif window is not None:
+        msg = "a window is only for a backfill run"
+        raise ValueError(msg)
+    if since is not None and since.tzinfo is None:
+        msg = "since needs a timezone"
+        raise ValueError(msg)
+    chosen = collector.route(route)
+    if kind is RunKind.BACKFILL and route is not None and not chosen.backfill:
+        msg = f"route {chosen.name} of {source.key} cannot backfill"
+        raise ValueError(msg)
+    return chosen.name
+
+
+async def ensure_source(env: RunEnvironment, source: RegisteredSource) -> int:
+    """Insert or refresh the source's `source` row from its source.toml; return its id."""
+    config = source.config
+    async with env.session_factory.begin() as session:
+        source_id: int | None = await session.scalar(
+            pg_insert(Source)
+            .values(key=config.key, name=config.name, jurisdiction=config.jurisdiction)
+            .on_conflict_do_update(
+                index_elements=[Source.key],
+                set_={"name": config.name, "jurisdiction": config.jurisdiction},
+            )
+            .returning(Source.id)
+        )
+    if source_id is None:  # pragma: no cover - RETURNING always yields the row
+        msg = f"could not register source {config.key}"
+        raise RuntimeError(msg)
+    return source_id
+
+
+async def _close_abandoned(env: RunEnvironment, source_id: int) -> None:
+    """Fail `running` rows left by a process that died: we hold the lock, so none is live."""
+    async with env.session_factory.begin() as session:
+        result = await session.execute(
+            update(Run)
+            .where(Run.source_id == source_id, Run.status == RunStatus.RUNNING)
+            .values(status=RunStatus.FAILED, finished_at=func.now(), error=ABANDONED)
+            .returning(Run.id)
+        )
+        closed = list(result.scalars())
+    if closed:
+        log.warning("closed abandoned runs", extra={"source_id": source_id, "run_ids": closed})
+
+
+async def _default_since(env: RunEnvironment, source: RegisteredSource, source_id: int) -> datetime:
+    schedule = source.config.schedule
+    async with env.session_factory() as session:
+        last_start = await session.scalar(
+            select(Run.started_at)
+            .where(
+                Run.source_id == source_id,
+                Run.status == RunStatus.SUCCEEDED,
+                Run.kind != RunKind.BACKFILL,
+            )
+            .order_by(Run.started_at.desc())
+            .limit(1)
+        )
+    if last_start is None:
+        return datetime.now(UTC) - timedelta(days=schedule.initial_lookback_days)
+    return last_start - timedelta(hours=schedule.overlap_hours)
+
+
+async def _start_run(env: RunEnvironment, source_id: int, kind: RunKind) -> int:
+    async with env.session_factory.begin() as session:
+        run = Run(source_id=source_id, kind=kind)
+        session.add(run)
+        await session.flush()
+        return run.id
+
+
+async def _finish_run(
+    env: RunEnvironment,
+    run_id: int,
+    status: RunStatus,
+    tally: _Tally,
+    stats: dict[str, Any],
+    error: str | None,
+) -> None:
+    async with env.session_factory.begin() as session:
+        await session.execute(
+            update(Run)
+            .where(Run.id == run_id)
+            .values(
+                status=status,
+                finished_at=func.now(),
+                discovered_count=tally.discovered,
+                fetched_count=tally.fetched,
+                parsed_count=tally.parsed,
+                failed_count=tally.failed,
+                schema_versions=dict(tally.schema_versions),
+                stats=stats,
+                error=error,
+            )
+        )
+
+
+def _stats(
+    tally: _Tally,
+    http: SourceHttp | None,
+    route: str,
+    since: datetime | None,
+    window: tuple[date, date] | None,
+) -> dict[str, Any]:
+    stats: dict[str, Any] = {
+        "route": route,
+        "since": since.isoformat() if since else None,
+        "window": [day.isoformat() for day in window] if window else None,
+        "fetch_outcomes": dict(http.outcomes) if http is not None else {},
+        "withdrawn": tally.withdrawn,
+        "duplicates": tally.duplicates,
+        "failures": dict(tally.failures),
+        "failed_documents": tally.failed_documents,
+        "required_fields": {
+            path: {"blank": blank, "total": total} for path, (blank, total) in tally.blanks.items()
+        },
+    }
+    drift = tally.drift()
+    if drift:
+        stats["schema_drift"] = {
+            "undeclared": drift,
+            "declared": list(tally.source.config.schema_versions),
+        }
+    return stats
+
+
+async def _references(
+    collector: BaseCollector,
+    kind: RunKind,
+    since: datetime | None,
+    window: tuple[date, date] | None,
+    route: str | None,
+) -> AsyncIterator[DocRef]:
+    if kind is RunKind.BACKFILL and window is not None:
+        async for ref in collector.backfill(window[0], window[1], route=route):
+            yield ref
+        return
+    if since is None:  # pragma: no cover - run_source always sets it for these kinds
+        msg = "since is required"
+        raise ValueError(msg)
+    async for ref in collector.discover(since, route=route):
+        yield ref
+
+
+async def run_source(
+    env: RunEnvironment,
+    source: RegisteredSource,
+    *,
+    kind: RunKind = RunKind.MANUAL,
+    since: datetime | None = None,
+    window: tuple[date, date] | None = None,
+    route: str | None = None,
+    sink: DocumentSink | None = None,
+) -> RunOutcome:
+    """Run one source once and record it. Raises SourceBusyError if it is already running.
+
+    - `kind`: what started it. `backfill` needs `window` (start and end dates,
+      inclusive) and uses the collector's `backfill`; the others use `discover`.
+    - `since`: where discovery starts. Default: the last successful run's start minus
+      the source's `overlap_hours`, or `initial_lookback_days` ago for a first run.
+    - `route`: a route name from the collector's `routes()`; default the primary one.
+    - `sink`: receives each parsed document and each withdrawal (W6's pipeline).
+
+    Argument mistakes raise ValueError before anything is written.
+    """
+    route_name = _check_arguments(source, kind, since, window, route)
+    source_id = await ensure_source(env, source)
+    async with source_lock(env.engine, source_id, source.key):
+        await _close_abandoned(env, source_id)
+        if kind is not RunKind.BACKFILL and since is None:
+            since = await _default_since(env, source, source_id)
+        run_id = await _start_run(env, source_id, kind)
+        log.info(
+            "run started",
+            extra={"source": source.key, "run_id": run_id, "kind": kind.value, "route": route_name},
+        )
+        tally = _Tally(source=source, run_id=run_id, sink=sink)
+        http: SourceHttp | None = None
+        status, error = RunStatus.SUCCEEDED, None
+        try:
+            async with Fetcher(
+                source.config.host_policies(),
+                env.blobstore,
+                transport=env.transport,
+                clock=env.clock,
+            ) as fetcher:
+                http = SourceHttp(
+                    fetcher, env.blobstore, DbFetchState(env.session_factory, source_id)
+                )
+                collector = source.create(http)
+                async for ref in _references(collector, kind, since, window, route):
+                    await tally.handle(collector, ref)
+        except (asyncio.CancelledError, KeyboardInterrupt):
+            stats = _stats(tally, http, route_name, since, window)
+            await _finish_run(env, run_id, RunStatus.CANCELLED, tally, stats, "cancelled")
+            RUNS.labels(source.key, kind.value, RunStatus.CANCELLED.value).inc()
+            raise
+        except Exception as caught:
+            status, error = RunStatus.FAILED, f"{type(caught).__name__}: {caught}"
+            log.warning("run failed: %s", error, extra={"source": source.key, "run_id": run_id})
+
+        stats = _stats(tally, http, route_name, since, window)
+        await _finish_run(env, run_id, status, tally, stats, error)
+
+    drift = tally.drift()
+    for version, count in drift.items():
+        SCHEMA_DRIFT.labels(source.key, version).inc(count)
+    if drift:
+        log.warning(
+            "schema drift: undeclared schema versions %s",
+            drift,
+            extra={"source": source.key, "run_id": run_id, "schema_drift": drift},
+        )
+    RUNS.labels(source.key, kind.value, status.value).inc()
+    outcome = RunOutcome(
+        run_id=run_id,
+        source_key=source.key,
+        kind=kind,
+        status=status.value,
+        since=since,
+        window=window,
+        discovered=tally.discovered,
+        fetched=tally.fetched,
+        parsed=tally.parsed,
+        failed=tally.failed,
+        withdrawn=tally.withdrawn,
+        schema_versions=dict(tally.schema_versions),
+        schema_drift=drift,
+        error=error,
+    )
+    log.info("run finished", extra={"source": source.key, **outcome.summary()})
+    return outcome
+
+
+__all__ = [
+    "CollectingSink",
+    "DocumentSink",
+    "RunEnvironment",
+    "RunOutcome",
+    "ensure_source",
+    "run_source",
+]

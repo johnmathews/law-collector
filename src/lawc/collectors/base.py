@@ -1,0 +1,556 @@
+"""The collector contract: what every source package implements and what it hands on.
+
+This module is the contract between the collector lanes (W7, W8, W9), the pipeline (W6)
+and the health and healing units (W10 to W12). docs/collectors.md explains it in prose.
+
+A collector has four operations (`Collector`, implemented by subclassing `BaseCollector`):
+
+- `discover(since, route=None)` yields a `DocRef` for every document that may have
+  changed since `since`, or that the source withdrew (`DocRefKind.WITHDRAWN`).
+- `fetch(ref)` downloads one document through the fetch layer and returns a
+  `RawSnapshot`: the original bytes, already stored in the blob store.
+- `parse(raw)` turns those bytes into a `NormalizedDocument`. It must be **pure**: no
+  network, no database, no clock, no randomness. The same bytes always give the same
+  document, so every repair can be replayed offline against golden fixtures.
+- `routes()` lists the source's official API routes in order of preference. Self-healing
+  switches between them; it never falls back to scraping.
+
+A `NormalizedDocument` is one expression of one work: the work's identity and aliases,
+the expression's dates and provenance (field names match the `expression` table), and
+its provisions in document order. W6 ingests it; parsers never write to the database.
+"""
+
+import hashlib
+import re
+from abc import ABC, abstractmethod
+from collections import Counter
+from collections.abc import AsyncIterator, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from enum import StrEnum
+from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+
+from lawc.blobstore import BlobStore
+from lawc.fetch import ExpectedDigests, Fetcher, FetchOutcome, FetchResult, PriorSnapshot
+
+if TYPE_CHECKING:
+    from lawc.collectors.source_config import SourceConfig
+
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_FROZEN = ConfigDict(frozen=True, extra="forbid")
+
+
+# --- errors ---------------------------------------------------------------------- #
+
+
+class CollectorError(Exception):
+    """Base class for errors a collector raises."""
+
+
+class ParseError(CollectorError):
+    """`parse` could not turn the raw bytes into a document (a broken or unexpected file)."""
+
+
+class FetchFailedError(CollectorError):
+    """A fetch ended in an outcome other than `ok` or `not_modified`. `result` says why."""
+
+    def __init__(self, result: FetchResult) -> None:
+        self.result = result
+        super().__init__(
+            f"fetch {result.outcome.value} for {result.url}: {result.reason or result.status}"
+        )
+
+
+class NetworkDisabledError(CollectorError):
+    """The collector tried to fetch while the network is off (replay, contract tests)."""
+
+
+class UnknownRouteError(CollectorError, ValueError):
+    """A route name that the collector's `routes()` does not list."""
+
+
+class BackfillNotSupportedError(CollectorError):
+    """The collector has no backfill route."""
+
+
+# --- discovery ------------------------------------------------------------------- #
+
+
+class DocRefKind(StrEnum):
+    """What a discovered reference asks the run to do."""
+
+    DOCUMENT = "document"  # fetch and parse it
+    WITHDRAWN = "withdrawn"  # the source withdrew it: W6 tombstones it (F6); never fetched
+
+
+class DocRef(BaseModel):
+    """One discovered document, or one withdrawal.
+
+    - `native_id` is the work's key at the source (a BWB id, a publication id, a CELLAR
+      UUID). `expression_native_id` names one version, when the source has version ids.
+    - `url` is where `fetch` downloads it; required for documents, unused for withdrawals.
+    - `sha256`/`sha512`: hashes the source declares (a manifest), checked by the fetch layer.
+    - `accept`: an Accept header for this request only (content negotiation).
+    - `route`: the route that discovered it. `note`: a human-readable remark, such as a
+      withdrawal reason. `hints`: source-specific JSON the collector passes to itself.
+    - `source_modified`: the source's own last-modified time. Information only: it never
+      decides whether anything changed (F4).
+    """
+
+    model_config = _FROZEN
+
+    native_id: str = Field(min_length=1)
+    kind: DocRefKind = DocRefKind.DOCUMENT
+    url: str | None = None
+    expression_native_id: str | None = None
+    language: str | None = None
+    route: str | None = None
+    sha256: str | None = None
+    sha512: str | None = None
+    accept: str | None = None
+    source_modified: datetime | None = None
+    note: str | None = None
+    hints: dict[str, JsonValue] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _documents_have_a_url(self) -> Self:
+        if self.kind is DocRefKind.DOCUMENT and not self.url:
+            msg = "a document reference needs a url"
+            raise ValueError(msg)
+        return self
+
+    def expected_digests(self) -> ExpectedDigests | None:
+        """The declared hashes, for the fetch layer to verify; None if none was declared."""
+        if self.sha256 is None and self.sha512 is None:
+            return None
+        return ExpectedDigests(sha256=self.sha256, sha512=self.sha512)
+
+    @property
+    def dedup_key(self) -> tuple[str, str, str | None, str | None, str | None]:
+        """Two refs with this key are one document; a run fetches it once."""
+        return (self.kind.value, self.native_id, self.expression_native_id, self.language, self.url)
+
+
+@dataclass(frozen=True, slots=True)
+class Route:
+    """One official API route a collector can discover through.
+
+    `hosts` are the hosts it contacts (each needs a policy in `source.toml`).
+    `history_days` is how far back it reaches (None: no known limit); the CELLAR feed
+    keeps about 400 days (F12). `backfill` says whether `backfill()` can use it.
+    """
+
+    name: str
+    description: str
+    hosts: tuple[str, ...]
+    history_days: int | None = None
+    backfill: bool = False
+
+
+# --- raw snapshots ----------------------------------------------------------------- #
+
+
+@dataclass(frozen=True, slots=True)
+class RawSnapshot:
+    """The original bytes of one document, as fetched, plus where and when they came from.
+
+    `sha256` must be the hash of `body`; `blob_key` is where the blob store keeps them
+    (None in fixtures). `not_modified` is true when the source answered 304 and the
+    bytes are the stored ones.
+    """
+
+    ref: DocRef
+    body: bytes
+    sha256: str
+    source_url: str
+    retrieved_at: datetime
+    media_type: str | None = None
+    blob_key: str | None = None
+    not_modified: bool = False
+
+    def __post_init__(self) -> None:
+        if hashlib.sha256(self.body).hexdigest() != self.sha256:
+            msg = "sha256 does not match the body"
+            raise ValueError(msg)
+        if self.retrieved_at.tzinfo is None:
+            msg = "retrieved_at needs a timezone"
+            raise ValueError(msg)
+
+    @classmethod
+    def from_bytes(
+        cls,
+        ref: DocRef,
+        body: bytes,
+        *,
+        source_url: str,
+        retrieved_at: datetime,
+        media_type: str | None = None,
+        blob_key: str | None = None,
+        not_modified: bool = False,
+    ) -> Self:
+        return cls(
+            ref=ref,
+            body=body,
+            sha256=hashlib.sha256(body).hexdigest(),
+            source_url=source_url,
+            retrieved_at=retrieved_at,
+            media_type=media_type,
+            blob_key=blob_key,
+            not_modified=not_modified,
+        )
+
+    def text(self, encoding: str = "utf-8") -> str:
+        """The body decoded as text."""
+        return self.body.decode(encoding)
+
+
+# --- the normalised document --------------------------------------------------------- #
+
+
+class Alias(BaseModel):
+    """Another identifier of the work: a scheme (`celex`, `eli`, `oj`, `bwb`,
+    `juriconnect`) and a value. Values are never checked against a shape (F23)."""
+
+    model_config = _FROZEN
+
+    scheme: str = Field(pattern=r"^[a-z][a-z0-9_.-]*$")
+    value: str = Field(min_length=1)
+
+
+class NormalizedWork(BaseModel):
+    """The work's identity: the `work` table's fields plus its aliases."""
+
+    model_config = _FROZEN
+
+    jurisdiction: str = Field(min_length=1)
+    native_id: str = Field(min_length=1)
+    type: str = Field(min_length=1)
+    aliases: tuple[Alias, ...] = ()
+    metadata: dict[str, JsonValue] = Field(default_factory=dict)
+
+    @field_validator("aliases")
+    @classmethod
+    def _aliases_unique(cls, aliases: tuple[Alias, ...]) -> tuple[Alias, ...]:
+        seen = Counter((alias.scheme, alias.value) for alias in aliases)
+        twice = sorted(f"{scheme}:{value}" for (scheme, value), n in seen.items() if n > 1)
+        if twice:
+            msg = f"aliases listed twice: {', '.join(twice)}"
+            raise ValueError(msg)
+        return aliases
+
+
+class NormalizedExpression(BaseModel):
+    """One version of the work in one language. Field names are the `expression` table's.
+
+    Intervals are half-open: `valid_to` and `efficacy_to` are the first day the text no
+    longer holds (a source's inclusive end date plus one day), and None is open-ended.
+    `source_declared` says whether the source stated the validity dates. `raw_sha256`,
+    `source_url` and `retrieved_at` are the provenance of the raw file it was parsed from:
+    copy them from the `RawSnapshot`. `schema_version` is the format version the file
+    itself declares (F15). `metadata` holds source fields that have no column.
+    """
+
+    model_config = _FROZEN
+
+    native_id: str | None = None
+    language: str = Field(pattern=r"^[a-z]{2,3}$")
+    title: str | None = None
+    valid_from: date
+    valid_to: date | None = None
+    efficacy_from: date | None = None
+    efficacy_to: date | None = None
+    published_on: date | None = None
+    gazette_ref: str | None = None
+    source_declared: bool
+    authoritative: bool
+    authentic_url: str | None = None
+    source_url: str = Field(min_length=1)
+    retrieved_at: datetime
+    raw_sha256: str = Field(pattern=_SHA256.pattern)
+    source_format: str = Field(min_length=1)
+    schema_version: str | None = None
+    metadata: dict[str, JsonValue] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _intervals(self) -> Self:
+        if self.valid_to is not None and self.valid_to <= self.valid_from:
+            msg = f"valid_to {self.valid_to} must be after valid_from {self.valid_from}"
+            raise ValueError(msg)
+        efficacy_start = self.efficacy_from or self.valid_from
+        if self.efficacy_to is not None and self.efficacy_to <= efficacy_start:
+            msg = f"efficacy_to {self.efficacy_to} must be after its start {efficacy_start}"
+            raise ValueError(msg)
+        if self.retrieved_at.tzinfo is None:
+            msg = "retrieved_at needs a timezone"
+            raise ValueError(msg)
+        return self
+
+
+class NormalizedProvision(BaseModel):
+    """One provision: a stable `path` within the work (such as `art5/par1`), plus the
+    number, heading and text W6 hashes to decide whether it changed."""
+
+    model_config = _FROZEN
+
+    path: str = Field(min_length=1)
+    number: str | None = None
+    heading: str | None = None
+    text: str
+
+
+class NormalizedDocument(BaseModel):
+    """What `parse` returns: one expression of one work, with its provisions in order."""
+
+    model_config = _FROZEN
+
+    work: NormalizedWork
+    expression: NormalizedExpression
+    provisions: tuple[NormalizedProvision, ...]
+
+    @field_validator("provisions")
+    @classmethod
+    def _paths_unique(
+        cls, provisions: tuple[NormalizedProvision, ...]
+    ) -> tuple[NormalizedProvision, ...]:
+        seen = Counter(provision.path for provision in provisions)
+        twice = sorted(path for path, n in seen.items() if n > 1)
+        if twice:
+            msg = f"provision paths must be unique; repeated: {', '.join(twice)}"
+            raise ValueError(msg)
+        return provisions
+
+
+def _field_paths() -> frozenset[str]:
+    paths = {f"work.{name}" for name in NormalizedWork.model_fields}
+    paths |= {f"expression.{name}" for name in NormalizedExpression.model_fields}
+    paths |= {"provisions"} | {f"provisions.{name}" for name in NormalizedProvision.model_fields}
+    return frozenset(paths)
+
+
+REQUIRED_FIELD_PATHS: frozenset[str] = _field_paths()
+"""Every path `source.toml`'s `health.required_fields` may name."""
+
+
+def _is_blank(value: object) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, (tuple, list, dict)):
+        return len(value) == 0
+    return False
+
+
+def blank_counts(document: NormalizedDocument, path: str) -> tuple[int, int]:
+    """(blank, total) values of a required-field path in one document.
+
+    Blank means None, an empty or whitespace-only string, or an empty list. For
+    `provisions.<field>` each provision counts once; for the others the document does.
+    Raises KeyError for a path not in `REQUIRED_FIELD_PATHS`. W10 turns the sums over a
+    run into null rates.
+    """
+    if path not in REQUIRED_FIELD_PATHS:
+        msg = f"not a document field path: {path!r}"
+        raise KeyError(msg)
+    head, _, name = path.partition(".")
+    if head == "provisions":
+        if not name:
+            return (int(_is_blank(document.provisions)), 1)
+        values = [getattr(provision, name) for provision in document.provisions]
+        return (sum(_is_blank(value) for value in values), len(values))
+    part: BaseModel = document.work if head == "work" else document.expression
+    return (int(_is_blank(getattr(part, name))), 1)
+
+
+# --- HTTP for collectors ---------------------------------------------------------- #
+
+
+@dataclass(frozen=True, slots=True)
+class Fetched:
+    """A fetch result plus its bytes: the new body for `ok`, the stored one for `not_modified`."""
+
+    result: FetchResult
+    body: bytes | None
+
+    @property
+    def ok(self) -> bool:
+        return self.result.ok and self.body is not None
+
+    def require_body(self) -> bytes:
+        """The bytes, or FetchFailedError when the fetch did not succeed."""
+        if not self.ok or self.body is None:
+            raise FetchFailedError(self.result)
+        return self.body
+
+
+class FetchStateStore(Protocol):
+    """Where a run keeps each URL's validators (W3's `fetch_state`) and raw snapshot rows."""
+
+    async def prior(self, url: str) -> PriorSnapshot | None:
+        """The snapshot stored for `url` last time, for a conditional GET."""
+        ...
+
+    async def record(self, result: FetchResult) -> None:
+        """Record what a fetch returned (and its raw snapshot row, for `ok`)."""
+        ...
+
+
+class NoFetchState:
+    """A FetchStateStore that remembers nothing: every fetch is unconditional."""
+
+    async def prior(self, url: str) -> PriorSnapshot | None:
+        return None
+
+    async def record(self, result: FetchResult) -> None:
+        return None
+
+
+class SourceHttp:
+    """The only HTTP a collector has: W4's Fetcher, plus fetch state and raw snapshots.
+
+    `get` sends a conditional request when the URL has stored validators, records the
+    outcome, and returns the bytes (loading them from the blob store after a 304).
+    `outcomes` counts every fetch by outcome, for the run's statistics. Built offline
+    (`SourceHttp.offline()`), every request raises NetworkDisabledError.
+    """
+
+    def __init__(
+        self,
+        fetcher: Fetcher | None,
+        blobstore: BlobStore | None,
+        state: FetchStateStore | None = None,
+    ) -> None:
+        self._fetcher = fetcher
+        self._store = blobstore
+        self._state: FetchStateStore = state or NoFetchState()
+        self.outcomes: Counter[str] = Counter()
+
+    @classmethod
+    def offline(cls) -> Self:
+        """An instance that refuses every request: for replays and the contract suite."""
+        return cls(None, None)
+
+    async def get(
+        self,
+        url: str,
+        *,
+        expected: ExpectedDigests | None = None,
+        headers: Mapping[str, str] | None = None,
+        conditional: bool = True,
+    ) -> Fetched:
+        """GET `url` through the fetch layer. Failures are results; check `Fetched.ok`."""
+        if self._fetcher is None or self._store is None:
+            msg = f"the network is disabled here; refusing to fetch {url}"
+            raise NetworkDisabledError(msg)
+        prior = await self._state.prior(url) if conditional else None
+        result = await self._fetcher.fetch(url, prior=prior, expected=expected, headers=headers)
+        self.outcomes[result.outcome.value] += 1
+        await self._state.record(result)
+        body = result.body if result.outcome is FetchOutcome.OK else None
+        if result.outcome is FetchOutcome.NOT_MODIFIED and result.blob is not None:
+            body = await self._store.get(result.blob.sha256)
+        return Fetched(result=result, body=body)
+
+    async def snapshot(self, ref: DocRef) -> RawSnapshot:
+        """Fetch a document reference and return its raw snapshot (FetchFailedError if not)."""
+        if ref.url is None:
+            msg = f"{ref.native_id} has no url to fetch"
+            raise CollectorError(msg)
+        headers = {"Accept": ref.accept} if ref.accept else None
+        fetched = await self.get(ref.url, expected=ref.expected_digests(), headers=headers)
+        body = fetched.require_body()
+        result = fetched.result
+        return RawSnapshot.from_bytes(
+            ref,
+            body,
+            source_url=result.final_url,
+            retrieved_at=result.fetched_at,
+            media_type=result.content_type,
+            blob_key=result.blob.key if result.blob is not None else None,
+            not_modified=result.outcome is FetchOutcome.NOT_MODIFIED,
+        )
+
+
+# --- the collector ------------------------------------------------------------------- #
+
+
+@runtime_checkable
+class Collector(Protocol):
+    """What the run service and the replay harness call. Implement it with BaseCollector."""
+
+    config: "SourceConfig"
+
+    def routes(self) -> Sequence[Route]: ...
+
+    def discover(self, since: datetime, *, route: str | None = None) -> AsyncIterator[DocRef]: ...
+
+    def backfill(
+        self, start: date, end: date, *, route: str | None = None
+    ) -> AsyncIterator[DocRef]: ...
+
+    async def fetch(self, ref: DocRef) -> RawSnapshot: ...
+
+    def parse(self, raw: RawSnapshot) -> NormalizedDocument: ...
+
+    def declared_schema_version(self, raw: RawSnapshot) -> str | None: ...
+
+
+class BaseCollector(ABC):
+    """Subclass this in `<source>/collector.py`.
+
+    The framework builds one instance per run with the source's config and a
+    `SourceHttp`. Implement `routes`, `discover` and `parse`; override `fetch` when a
+    document needs more than one GET, and `backfill` when the source has a deep-history
+    route. `parse` must stay pure: it may read only its argument and `self.config`.
+    """
+
+    def __init__(self, config: "SourceConfig", http: SourceHttp) -> None:
+        self.config = config
+        self.http = http
+
+    @abstractmethod
+    def routes(self) -> Sequence[Route]:
+        """The official API routes, primary first."""
+
+    @abstractmethod
+    def discover(self, since: datetime, *, route: str | None = None) -> AsyncIterator[DocRef]:
+        """Yield every document changed or withdrawn since `since`, through `route`."""
+
+    def backfill(
+        self, start: date, end: date, *, route: str | None = None
+    ) -> AsyncIterator[DocRef]:
+        """Yield every document of the source dated in `[start, end]` (inclusive)."""
+        msg = f"{self.config.key} has no backfill route"
+        raise BackfillNotSupportedError(msg)
+
+    async def fetch(self, ref: DocRef) -> RawSnapshot:
+        """Download one document. The default is one GET of `ref.url`."""
+        return await self.http.snapshot(ref)
+
+    @abstractmethod
+    def parse(self, raw: RawSnapshot) -> NormalizedDocument:
+        """Turn raw bytes into a document. Pure; raise ParseError for a file it cannot read."""
+
+    def declared_schema_version(self, raw: RawSnapshot) -> str | None:
+        """The format version the raw file declares, read cheaply and without parsing it all.
+
+        The run records it for every file, even one `parse` then fails on, so a new
+        version shows up as schema drift (F15) exactly when it breaks the parser. Pure,
+        like `parse`; it must agree with `parse(raw).expression.schema_version`, and the
+        replay checks that. Return None when the file declares nothing (the default).
+        """
+        return None
+
+    def route(self, name: str | None) -> Route:
+        """The named route, or the primary one for None."""
+        routes = list(self.routes())
+        if name is None:
+            return routes[0]
+        for candidate in routes:
+            if candidate.name == name:
+                return candidate
+        known = ", ".join(r.name for r in routes)
+        msg = f"{self.config.key} has no route {name!r} (routes: {known})"
+        raise UnknownRouteError(msg)
