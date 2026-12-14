@@ -1,0 +1,294 @@
+"""The parser (`document.py`, `formex.py`, `xhtml.py`) on the golden fixtures and edits of them.
+
+The replay (`lawc replay eu_cellar`) compares every field of every fixture; these tests
+state the behaviour the expected files encode, so a regenerated expected file cannot
+quietly lose it.
+"""
+
+import io
+import json
+import zipfile
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import pytest
+
+from lawc.collectors.base import DocRef, NormalizedDocument, ParseError, RawSnapshot
+from lawc.collectors.eu_cellar.document import declared_schema, parse_document
+from lawc.runs.replay import FixtureMeta
+
+FIXTURES = Path(__file__).resolve().parents[3] / "src/lawc/collectors/eu_cellar/fixtures"
+SCHEMAS = ("formex-05", "formex-06", "xhtml")
+NOTICE = "642e787c-f503-11f1-a9c0-01aa75ed71a1"
+
+
+def snapshot(case: str, body: bytes | None = None, **ref_update: object) -> RawSnapshot:
+    meta = FixtureMeta.model_validate_json((FIXTURES / f"{case}.meta.json").read_bytes())
+    raw = body if body is not None else next(FIXTURES.glob(f"{case}.raw.*")).read_bytes()
+    ref = meta.ref.model_copy(update=ref_update) if ref_update else meta.ref
+    return RawSnapshot.from_bytes(
+        ref, raw, source_url=meta.source_url, retrieved_at=meta.retrieved_at
+    )
+
+
+def parse(case: str, body: bytes | None = None, **ref_update: object) -> NormalizedDocument:
+    return parse_document(snapshot(case, body, **ref_update), schema_versions=SCHEMAS)
+
+
+def paths(document: NormalizedDocument, prefix: str) -> list[str]:
+    return [p.path for p in document.provisions if p.path.startswith(prefix)]
+
+
+def aliases(document: NormalizedDocument) -> set[tuple[str, str]]:
+    return {(alias.scheme, alias.value) for alias in document.work.aliases}
+
+
+# --- the GDPR, as published and consolidated ------------------------------------------ #
+
+
+def test_the_gdpr_as_published_has_its_recitals_and_articles() -> None:
+    document = parse("gdpr_en")
+    assert document.work.native_id == "3e485e15-11bd-11e6-ba9a-01aa75ed71a1"
+    assert document.work.type == "resource_legal"
+    assert paths(document, "rct_") == [f"rct_{n}" for n in range(1, 174)]
+    assert paths(document, "art_") == [f"art_{n}" for n in range(1, 100)]
+    art17 = next(p for p in document.provisions if p.path == "art_17")
+    assert art17.number == "17"
+    assert art17.heading == "Right to erasure (\u2018right to be forgotten\u2019)"
+    assert art17.text.startswith("1. The data subject shall have the right")
+    assert all(p.text.strip() for p in document.provisions)
+
+
+def test_the_gdpr_keys_on_its_cellar_uuid_with_celex_eli_and_oj_aliases() -> None:
+    document = parse("gdpr_en")
+    assert {
+        ("cellar", "3e485e15-11bd-11e6-ba9a-01aa75ed71a1"),
+        ("celex", "32016R0679"),
+        ("eli", "http://data.europa.eu/eli/reg/2016/679/oj"),
+        ("oj", "JOL_2016_119_R_0001"),
+    } <= aliases(document)
+    expression = document.expression
+    assert expression.native_id == "3e485e15-11bd-11e6-ba9a-01aa75ed71a1.en"
+    assert expression.language == "en"
+    assert expression.valid_from == date(2016, 5, 4)  # OJ L 119 of 4 May 2016
+    assert expression.published_on == date(2016, 5, 4)
+    assert expression.gazette_ref == "JOL_2016_119_R_0001"
+    assert expression.source_declared is False
+    assert expression.authoritative is False
+    assert expression.authentic_url == "http://data.europa.eu/eli/reg/2016/679/oj/eng/pdf"
+    assert (expression.source_format, expression.schema_version) == ("formex", "formex-05")
+
+
+def test_metadata_for_all_24_languages_lives_on_the_work() -> None:
+    work = parse("gdpr_en").work
+    titles = work.metadata["titles"]
+    assert isinstance(titles, dict)
+    assert len(titles) == 24
+    assert str(titles["NLD"]).startswith("Verordening (EU) 2016/679")
+    assert len(work.metadata["languages"]) == 24  # type: ignore[arg-type]
+
+
+def test_footnotes_follow_the_text_of_their_provision() -> None:
+    document = parse("gdpr_en")
+    noted = [p for p in document.provisions if "\nnote 1: " in p.text]
+    assert noted, "the GDPR's footnotes (OJ references in the citations) are kept"
+
+
+def test_the_gdpr_consolidation_has_no_legal_value_and_names_its_acts() -> None:
+    document = parse("gdpr_consolidated_en")
+    work, expression = document.work, document.expression
+    assert work.type == "act_consolidated"
+    assert ("celex", "02016R0679-20160504") in aliases(document)
+    assert ("consolidation", "2016R0679/20160504") in aliases(document)
+    assert expression.authoritative is False
+    assert expression.valid_from == date(2016, 5, 4)
+    assert expression.source_declared is True
+    assert expression.published_on is None
+    assert expression.authentic_url == "http://data.europa.eu/eli/reg/2016/679/oj/eng/pdf"
+    assert work.metadata["base_act"] == {
+        "cellar": "3e485e15-11bd-11e6-ba9a-01aa75ed71a1",
+        "celex": "32016R0679",
+        "eli": "http://data.europa.eu/eli/reg/2016/679/oj",
+    }
+    amending = work.metadata["amending_acts"]
+    assert isinstance(amending, list)
+    assert amending and "32016R0679" not in amending
+    assert str(work.metadata["legal_value"]).startswith("none")
+    assert paths(document, "rct_") == []  # a consolidation carries no recitals
+    assert paths(document, "art_") == [f"art_{n}" for n in range(1, 100)]
+
+
+def test_a_future_dated_consolidation_is_valid_from_its_date() -> None:
+    document = parse("future_consolidation_en")
+    assert document.expression.valid_from == date(2027, 8, 13)
+    assert document.expression.schema_version == "formex-06"
+    assert ("celex", "02022D1954-20270813") in aliases(document)
+
+
+# --- an OJ C notice: C/ identifiers, languages and the XHTML fallback ------------------ #
+
+
+def test_an_oj_c_act_keeps_its_c_identifier_as_an_alias_and_gazette_ref() -> None:
+    document = parse("oj_c_notice_en")
+    assert document.work.type == "official-journal-act"
+    assert {
+        ("celex", "52026M12631(01)"),
+        ("oj", "C/2026/6591"),
+        ("oj", "C_202606591"),
+        ("eli", "http://data.europa.eu/eli/C/2026/6591/oj"),
+    } <= aliases(document)
+    assert document.expression.gazette_ref == "C/2026/6591"
+    assert document.expression.published_on == date(2026, 12, 11)
+    assert document.expression.valid_from == date(2026, 12, 11)
+    assert document.work.metadata["oj_collection"] == "OJ-C"
+    [body] = document.provisions
+    assert body.path == "txt"
+    assert "On 8 December 2026, the Commission decided" in body.text
+    assert (
+        "\nnote 1: OJ L 24, 29.1.2004, p. 1, ELI: http://data.europa.eu/eli/reg/2004/139/oj."
+        in (body.text)
+    )
+    assert "\u2018Competition policy\u2019" in body.text  # QUOT.START and QUOT.END restored
+
+
+def test_each_language_is_its_own_expression_of_the_same_work() -> None:
+    english, dutch = parse("oj_c_notice_en"), parse("oj_c_notice_nl")
+    assert english.work == dutch.work
+    assert dutch.expression.native_id == f"{NOTICE}.nl"
+    assert dutch.expression.language == "nl"
+    assert str(dutch.expression.title).startswith("Besluit om geen bezwaar aan te tekenen")
+    assert [p.path for p in dutch.provisions] == [p.path for p in english.provisions]
+
+
+def test_the_xhtml_fallback_gives_the_same_paths_without_the_page_furniture() -> None:
+    document = parse("oj_c_notice_xhtml")
+    assert (document.expression.source_format, document.expression.schema_version) == (
+        "xhtml",
+        "xhtml",
+    )
+    [body] = document.provisions
+    assert body.path == "txt"
+    assert "On 8 December 2026, the Commission decided" in body.text
+    assert "Official Journal" not in body.text
+    assert "C series" not in body.text
+
+
+def test_a_file_in_another_language_than_the_reference_is_refused() -> None:
+    with pytest.raises(ParseError, match="language"):
+        parse("oj_c_notice_nl", language="en", expression_native_id=f"{NOTICE}.en")
+
+
+def test_a_reference_without_its_metadata_is_refused() -> None:
+    with pytest.raises(ParseError, match="hints"):
+        parse("oj_c_notice_en", hints={})
+
+
+# --- Formex edge cases, on edited files ------------------------------------------------ #
+
+
+def _zip(files: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, text in files.items():
+            archive.writestr(name, text)
+    return buffer.getvalue()
+
+
+SCHEMA = (
+    'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+    'xsi:noNamespaceSchemaLocation="http://formex.publications.europa.eu/schema/'
+    'formex-06.02.3-20250123.xd"'
+)
+
+
+def _act(body: str, schema: str = SCHEMA) -> bytes:
+    return _zip(
+        {
+            "X.doc.fmx.xml": f'<DOC {schema}><FMX><DOC.MAIN.PUB><REF.PHYS FILE="X.xml"/>'
+            "</DOC.MAIN.PUB></FMX></DOC>",
+            "X.xml": f"<ACT {schema}><BIB.INSTANCE><LG.DOC>EN</LG.DOC></BIB.INSTANCE>"
+            f"<ENACTING.TERMS>{body}</ENACTING.TERMS></ACT>",
+        }
+    )
+
+
+def test_articles_quoted_in_an_amendment_stay_text_of_the_amending_article() -> None:
+    body = (
+        '<ARTICLE IDENTIFIER="001"><TI.ART>Article 1</TI.ART><ALINEA>Article 5 is replaced:'
+        '<QUOT.S><ARTICLE IDENTIFIER="005"><TI.ART>Article 5</TI.ART><ALINEA>New text.'
+        "</ALINEA></ARTICLE></QUOT.S></ALINEA></ARTICLE>"
+        '<ARTICLE IDENTIFIER="002"><TI.ART>Article 2</TI.ART><ALINEA>In force.</ALINEA></ARTICLE>'
+    )
+    document = parse("oj_c_notice_en", _act(body))
+    assert [p.path for p in document.provisions] == ["art_1", "art_2"]
+    assert "New text." in document.provisions[0].text
+
+
+def test_a_repeated_article_number_gets_a_unique_path() -> None:
+    body = (
+        '<ARTICLE IDENTIFIER="004a"><ALINEA>One.</ALINEA></ARTICLE>'
+        '<ARTICLE IDENTIFIER="004a"><ALINEA>Two.</ALINEA></ARTICLE>'
+    )
+    document = parse("oj_c_notice_en", _act(body))
+    assert [p.path for p in document.provisions] == ["art_4a", "art_4a@2"]
+
+
+def test_a_table_row_joins_its_cells_and_leaves_empty_ones_out() -> None:
+    body = (
+        '<ARTICLE IDENTIFIER="001"><ALINEA><TBL><CORPUS><ROW><CELL>a</CELL><CELL><IE/></CELL>'
+        "<CELL>b</CELL></ROW></CORPUS></TBL></ALINEA></ARTICLE>"
+    )
+    document = parse("oj_c_notice_en", _act(body))
+    assert document.provisions[0].text == "a | b"
+
+
+def test_an_unknown_formex_family_is_refused_and_declared() -> None:
+    schema = SCHEMA.replace("formex-06.02.3", "formex-07.00.0")
+    body = _act('<ARTICLE IDENTIFIER="001"><ALINEA>x</ALINEA></ARTICLE>', schema)
+    raw = snapshot("oj_c_notice_en", body)
+    assert declared_schema(raw.body) == "formex-07"
+    with pytest.raises(ParseError, match="formex-07"):
+        parse_document(raw, schema_versions=SCHEMAS)
+
+
+def test_a_file_without_text_is_refused() -> None:
+    with pytest.raises(ParseError, match="no text"):
+        parse("oj_c_notice_en", _act(""))
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        (_zip({"X.doc.fmx.xml": "<DOC/>"}), "no Formex document"),
+        (_zip({f"f{n}.xml": "<ACT/>" for n in range(301)}), "files"),
+        (_act('<!ENTITY a "b">'), "ENTITY"),
+        (b"PK\x03\x04 not really a zip", "ZIP"),
+        (b"%PDF-1.7", "neither a Formex ZIP nor XHTML"),
+    ],
+)
+def test_broken_or_hostile_files_are_refused(body: bytes, message: str) -> None:
+    with pytest.raises(ParseError, match=message):
+        parse("oj_c_notice_en", body)
+
+
+def test_declared_schema_reads_the_main_document_of_each_fixture() -> None:
+    expected = {
+        "gdpr_en": "formex-05",
+        "gdpr_consolidated_en": "formex-05",
+        "future_consolidation_en": "formex-06",
+        "oj_c_notice_en": "formex-06",
+        "oj_c_notice_xhtml": "xhtml",
+        "feed_page": None,
+    }
+    for case, family in expected.items():
+        assert declared_schema(snapshot(case).body) == family, case
+
+
+def test_pin_the_fixture_references_point_at_cellar_content_negotiation() -> None:
+    for meta_path in FIXTURES.glob("*.meta.json"):
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        ref = DocRef.model_validate(meta["ref"])
+        assert ref.url is not None
+        assert ref.url.startswith("https://publications.europa.eu/resource/cellar/")
+        assert "eur-lex" not in meta["source_url"]
+        assert datetime.fromisoformat(meta["retrieved_at"]).tzinfo == UTC

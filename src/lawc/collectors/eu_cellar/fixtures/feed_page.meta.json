@@ -1,0 +1,96 @@
+{
+  "ref": {
+    "native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1",
+    "kind": "document",
+    "url": "https://publications.europa.eu/resource/cellar/642e787c-f503-11f1-a9c0-01aa75ed71a1",
+    "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.en",
+    "language": "en",
+    "route": "feed",
+    "accept": "application/zip;mtype=fmx4",
+    "hints": {
+      "class": "official-journal-act",
+      "language_code": "ENG",
+      "format": "fmx4",
+      "formats": [
+        "fmx4",
+        "xhtml"
+      ],
+      "metadata": {
+        "celex": [
+          "52026M12631(01)"
+        ],
+        "date_document": [
+          "2026-12-08"
+        ],
+        "date_publication": [
+          "2026-12-11"
+        ],
+        "eli": [
+          "http://data.europa.eu/eli/C/2026/6591/oj"
+        ],
+        "format": [
+          "DEU|fmx4",
+          "DEU|xhtml",
+          "ENG|fmx4",
+          "ENG|xhtml",
+          "FRA|fmx4",
+          "FRA|xhtml",
+          "NLD|fmx4",
+          "NLD|xhtml"
+        ],
+        "id_document": [
+          "celex:52026M12631(01)",
+          "eli:C/2026/6591/oj",
+          "immc:C(2026)9225/5244973",
+          "oj:C_202606591"
+        ],
+        "modified": [
+          "2026-12-11T19:24:17.153+01:00"
+        ],
+        "oj_collection": [
+          "http://publications.europa.eu/resource/authority/document-collection/OJ-C"
+        ],
+        "oj_reference": [
+          "C/2026/6591"
+        ],
+        "sector": [
+          "5"
+        ],
+        "title": [
+          "BUL|\u041d\u0435\u043f\u0440\u043e\u0442\u0438\u0432\u043e\u043f\u043e\u0441\u0442\u0430\u0432\u044f\u043d\u0435 \u043d\u0430 \u043a\u043e\u043d\u0446\u0435\u043d\u0442\u0440\u0430\u0446\u0438\u044f, \u0437\u0430 \u043a\u043e\u044f\u0442\u043e \u0435 \u043f\u043e\u0441\u0442\u044a\u043f\u0438\u043b\u043e \u0443\u0432\u0435\u0434\u043e\u043c\u043b\u0435\u043d\u0438\u0435 (\u0414\u0435\u043b\u043e M.12631\u00a0\u2014 SLB\u00a0/ KELVION)",
+          "CES|Bez n\u00e1mitek k\u00a0navrhovan\u00e9mu spojen\u00ed (V\u011bc M.12631 \u2013 SLB\u00a0/ KELVION)",
+          "DAN|Beslutning om ikke at g\u00f8re indsigelse mod en anmeldt fusion (Sag M.12631 \u2014 SLB\u00a0/ KELVION)",
+          "DEU|Keine Einw\u00e4nde gegen einen angemeldeten Zusammenschluss (Sache M.12631\u00a0\u2014 SLB\u00a0/ KELVION)",
+          "ELL|\u039c\u03b7 \u03b4\u03b9\u03b1\u03c4\u03cd\u03c0\u03c9\u03c3\u03b7 \u03b1\u03bd\u03c4\u03b9\u03c1\u03c1\u03ae\u03c3\u03b5\u03c9\u03bd \u03c3\u03b5 \u03ba\u03bf\u03b9\u03bd\u03bf\u03c0\u03bf\u03b9\u03b7\u03b8\u03b5\u03af\u03c3\u03b1 \u03c3\u03c5\u03b3\u03ba\u03ad\u03bd\u03c4\u03c1\u03c9\u03c3\u03b7 (\u03a5\u03c0\u03cc\u03b8\u03b5\u03c3\u03b7 M.12631 \u2014 SLB\u00a0/ KELVION)",
+          "ENG|Non-opposition to a notified concentration (Case M.12631 \u2013 SLB\u00a0/ KELVION)",
+          "EST|Vastuv\u00e4idete esitamisest loobumine teatatud koondumise kohta (Juhtum M.12631 \u2013 SLB\u00a0/ KELVION)",
+          "FIN|Ilmoitetun keskittym\u00e4n vastustamatta j\u00e4tt\u00e4minen (Asia M.12631 \u2013 SLB\u00a0/ KELVION)",
+          "FRA|Non-opposition \u00e0 une concentration notifi\u00e9e (Affaire M.12631\u00a0\u2014 SLB\u00a0/ KELVION)",
+          "GLE|Gan cur i gcoinne comhchruinni\u00fa ar tugadh f\u00f3gra faoi (C\u00e1s M.12631 \u2013 SLB\u00a0/ KELVION)",
+          "HRV|Neprotivljenje prijavljenoj koncentraciji (Predmet M.12631 \u2013 SLB\u00a0/ KELVION)",
+          "HUN|Bejelentett \u00f6sszefon\u00f3d\u00e1s enged\u00e9lyez\u00e9se (\u00dcgysz\u00e1m M.12631 \u2013 SLB\u00a0/ KELVION)",
+          "ITA|Non opposizione ad un\u2019operazione di concentrazione notificata (Caso M.12631 \u2014 SLB\u00a0/ KELVION)",
+          "LAV|Iebildumu necel\u0161ana pret pazi\u0146oto koncentr\u0101ciju (Lieta M.12631 \u2013 SLB\u00a0/ KELVION)",
+          "LIT|Neprie\u0161taravimas koncentracijai, apie kuri\u0105 prane\u0161ta (Byla M.12631 \u2013 SLB\u00a0/ KELVION)",
+          "MLT|Ebda oppo\u017cizzjoni g\u0127al kon\u010bentrazzjoni notifikata (Il-Ka\u017c M.12631 \u2014 SLB\u00a0/ KELVION)",
+          "NLD|Besluit om geen bezwaar aan te tekenen tegen een aangemelde concentratie (Zaak M.12631\u00a0\u2014 SLB\u00a0/ KELVION)",
+          "POL|Brak sprzeciwu wobec zg\u0142oszonej koncentracji (Sprawa M.12631 \u2013 SLB\u00a0/ KELVION)",
+          "POR|N\u00e3o oposi\u00e7\u00e3o a uma concentra\u00e7\u00e3o notificada (Processo M.12631 \u2014 SLB/KELVION)",
+          "RON|Nonopozi\u021bie la o concentrare notificat\u0103 (Cazul M.12631 \u2013 SLB/KELVION)",
+          "SLK|Nevznesenie n\u00e1mietky vo\u010di ozn\u00e1menej koncentr\u00e1cii (Vec M.12631 \u2013 SLB\u00a0/ KELVION)",
+          "SLV|Nenasprotovanje prigla\u0161eni koncentraciji (Zadeva M.12631 \u2013 SLB\u00a0/ KELVION)",
+          "SPA|No oposici\u00f3n a una concentraci\u00f3n notificada (Asunto M.12631 \u2014 SLB\u00a0/ KELVION)",
+          "SWE|Beslut om att inte g\u00f6ra inv\u00e4ndningar mot en anm\u00e4ld koncentration (\u00c4rende M.12631 \u2013 SLB\u00a0/ KELVION)"
+        ],
+        "type": [
+          "http://publications.europa.eu/ontology/cdm#official-journal-act",
+          "http://publications.europa.eu/ontology/cdm#resource_legal",
+          "http://publications.europa.eu/ontology/cdm#work"
+        ]
+      }
+    }
+  },
+  "source_url": "https://publications.europa.eu/webapi/notification/ingestion?startDate=2026-12-11T00:00:00&endDate=2026-12-11T23:59:59&wemiClasses=work",
+  "retrieved_at": "2026-12-14T20:50:54+00:00",
+  "media_type": "text/xml;charset=UTF-8"
+}

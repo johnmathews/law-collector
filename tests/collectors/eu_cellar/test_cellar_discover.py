@@ -1,0 +1,240 @@
+"""Discovery on recorded CELLAR data: the feed, the SPARQL sweep, metadata and skips.
+
+The recorded day (conftest) is page 1 of the feed for 2026-12-11 (14 works), its
+metadata, and the sweep of 2026-12-11, which adds two works the page does not list.
+The skipped-items counter is process-global, so tests compare it before and after
+(xdist runs each worker in its own process; within one, tests run one at a time).
+"""
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING
+
+import pytest
+from prometheus_client import REGISTRY
+
+from lawc.collectors.base import CollectorError, DocRef, DocRefKind
+from lawc.collectors.eu_cellar import collector as collector_module
+from lawc.collectors.eu_cellar.collector import FEED, SPARQL
+
+if TYPE_CHECKING:
+    from tests.collectors.eu_cellar.conftest import CellarApi, Kit, MakeCollector
+
+SINCE = datetime(2026, 12, 11, tzinfo=UTC)
+FOUR = ["nl", "en", "de", "fr"]
+# work -> the languages discovered for it, on the primary route
+RECORDED_DAY: dict[str, list[str]] = {
+    "006550d7-f504-11f1-a9c0-01aa75ed71a1": FOUR,  # OJ C, found by the sweep only
+    "642e787c-f503-11f1-a9c0-01aa75ed71a1": FOUR,  # OJ C, C/2026/6591
+    "64dfc71d-f503-11f1-a9c0-01aa75ed71a1": FOUR,  # OJ C, C/2026/6536
+    "7091b475-f503-11f1-a9c0-01aa75ed71a1": ["de"],  # OJ L corrigendum, German only
+    "7218f8a8-f40c-11f1-a9c0-01aa75ed71a1": FOUR,  # consolidation, notified 17 times
+    "ba6f5a80-40a0-11f0-b9f2-01aa75ed71a1": FOUR,  # consolidation valid from 2030
+}
+SKIPPED_DAY = {
+    ("out_of_scope_class", "procurement"): 3,
+    ("out_of_scope_class", "signature"): 3,
+    ("out_of_scope_class", "other"): 2,  # two Council documents (sector 5, not in the OJ)
+    ("no_celex", "act_consolidated"): 2,  # one from the page, one from the sweep
+}
+METRIC = "lawc_collector_skipped_items_total"
+
+
+def value(reason: str, collection: str) -> float:
+    labels = {"source": "eu_cellar", "reason": reason, "collection": collection}
+    return REGISTRY.get_sample_value(METRIC, labels) or 0.0
+
+
+@contextmanager
+def deltas(keys: list[tuple[str, str]]) -> Iterator[dict[tuple[str, str], float]]:
+    before = {key: value(*key) for key in keys}
+    result: dict[tuple[str, str], float] = {}
+    yield result
+    result.update({key: value(*key) - before[key] for key in keys})
+
+
+def by_work(refs: list[DocRef]) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for ref in refs:
+        out.setdefault(ref.native_id, []).append(str(ref.language))
+    return out
+
+
+async def test_the_recorded_day_gives_one_reference_per_work_and_language(
+    online: "MakeCollector", day_api: "CellarApi", pin_now: Callable[[datetime], None]
+) -> None:
+    async with online(day_api) as collector:
+        refs = [ref async for ref in collector.discover(SINCE)]
+    assert by_work(refs) == RECORDED_DAY
+    assert len(refs) == 21
+    assert len({ref.dedup_key for ref in refs}) == len(refs)
+    notice = next(r for r in refs if r.native_id.startswith("642e787c") and r.language == "en")
+    assert notice.kind is DocRefKind.DOCUMENT
+    assert notice.expression_native_id == "642e787c-f503-11f1-a9c0-01aa75ed71a1.en"
+    assert (
+        notice.url
+        == "https://publications.europa.eu/resource/cellar/642e787c-f503-11f1-a9c0-01aa75ed71a1"
+    )
+    assert notice.accept == "application/zip;mtype=fmx4"
+    assert notice.route == FEED
+    assert notice.hints["class"] == "official-journal-act"
+    assert notice.hints["language_code"] == "ENG"
+    assert notice.hints["formats"] == ["fmx4", "xhtml"]
+    metadata = notice.hints["metadata"]
+    assert isinstance(metadata, dict)
+    assert metadata["oj_reference"] == ["C/2026/6591"]
+
+
+async def test_skips_are_counted_once_per_work_in_the_shared_counter(
+    online: "MakeCollector", day_api: "CellarApi", pin_now: Callable[[datetime], None]
+) -> None:
+    with deltas(list(SKIPPED_DAY)) as counted:
+        async with online(day_api) as collector:
+            refs = [ref async for ref in collector.discover(SINCE)]
+    assert counted == SKIPPED_DAY
+    assert "81712fb8-f422-11f1-a9c0-01aa75ed71a1" not in by_work(refs)
+
+
+async def test_the_feed_is_read_page_by_page_until_more_entries_is_false(
+    online: "MakeCollector",
+    day_api: "CellarApi",
+    kit: "type[Kit]",
+    pin_now: Callable[[datetime], None],
+) -> None:
+    async with online(day_api) as collector:
+        _ = [ref async for ref in collector.discover(SINCE)]
+    feed = [r for r in day_api.requests if r.url.path.endswith("/ingestion")]
+    assert [r.url.params["page"] for r in feed] == ["1", "2"]
+    first = feed[0]
+    assert first.url.params["startDate"] == "2026-12-11T01:00:00"  # Brussels time
+    assert first.url.params["endDate"] == "2026-12-11T23:59:59"
+    assert first.url.params["wemiClasses"] == "work"
+    assert first.headers["accept"] == "application/atom+xml"
+
+
+async def test_metadata_is_asked_in_batches_of_forty(
+    online: "MakeCollector", kit: "type[Kit]", pin_now: Callable[[datetime], None]
+) -> None:
+    ids = [f"00000000-0000-0000-0000-{n:012d}" for n in range(85)]
+    page = kit.feed_page(
+        [(i, "2026-12-11T10:00:00.000+01:00", "create", ["resource_legal"]) for i in ids],
+        page=1,
+        more=False,
+    )
+    api = kit.Api(feed={1: page})
+    with deltas([("no_metadata", "resource_legal")]) as counted:
+        async with online(api) as collector:
+            assert [ref async for ref in collector.discover(SINCE)] == []
+    batches = api.queries("SELECT ?work ?k ?v")
+    assert [len(set(q.split("cellar:")[2:])) for q in batches] == [40, 40, 5]
+    assert counted == {("no_metadata", "resource_legal"): 85}
+
+
+async def test_a_delete_notification_never_becomes_a_withdrawal(
+    online: "MakeCollector", kit: "type[Kit]", pin_now: Callable[[datetime], None]
+) -> None:
+    """F4: a delete may be part of a reingestion; the work stays published."""
+    notice = "642e787c-f503-11f1-a9c0-01aa75ed71a1"
+    page = kit.feed_page(
+        [
+            (notice, "2026-12-11T09:00:00.000+01:00", "create", ["resource_legal"]),
+            (notice, "2026-12-11T10:00:00.000+01:00", "delete", ["resource_legal"]),
+        ],
+        page=1,
+        more=False,
+    )
+    api = kit.Api(
+        feed={1: page},
+        rows=kit.recorded_rows(),
+        sweeps={("2026-12-11T00:00:00+00:00", 0): kit.sweep_rows([notice])},
+    )
+    with deltas([("delete_notification", "resource_legal")]) as counted:
+        async with online(api) as collector:
+            refs = [ref async for ref in collector.discover(SINCE)]
+    assert refs == []
+    assert not [ref for ref in refs if ref.kind is DocRefKind.WITHDRAWN]
+    assert counted == {("delete_notification", "resource_legal"): 1}
+
+
+async def test_the_sparql_route_reads_no_feed(
+    online: "MakeCollector", day_api: "CellarApi", pin_now: Callable[[datetime], None]
+) -> None:
+    async with online(day_api) as collector:
+        refs = [ref async for ref in collector.discover(SINCE, route=SPARQL)]
+    assert not [p for p in day_api.paths() if p.endswith("/ingestion")]
+    assert sorted(by_work(refs)) == sorted(RECORDED_DAY)  # the sweep lists all six
+    assert {ref.route for ref in refs} == {SPARQL}
+
+
+async def test_a_feed_that_never_ends_breaks_off_with_an_error(
+    online: "MakeCollector",
+    kit: "type[Kit]",
+    pin_now: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(collector_module, "MAX_FEED_PAGES", 3)
+    endless = kit.feed_page(
+        [("00000000-0000-0000-0000-000000000001", "2026-12-11T10:00:00.000+01:00", "create", [])],
+        page=1,
+        more=True,
+    )
+    api = kit.Api(feed=dict.fromkeys(range(1, 10), endless))
+    async with online(api) as collector:
+        with pytest.raises(CollectorError, match="more than 3 pages"):
+            _ = [ref async for ref in collector.discover(SINCE)]
+
+
+async def test_a_failing_feed_is_a_fetch_failure(
+    online: "MakeCollector", kit: "type[Kit]", pin_now: Callable[[datetime], None]
+) -> None:
+    api = kit.Api(feed_status=503)
+    async with online(api) as collector:
+        with pytest.raises(CollectorError, match="ingestion"):
+            _ = [ref async for ref in collector.discover(SINCE)]
+
+
+async def test_the_sweep_pages_by_offset_while_pages_are_full(
+    online: "MakeCollector", kit: "type[Kit]", pin_now: Callable[[datetime], None]
+) -> None:
+    full = kit.sweep_rows([f"00000000-0000-0000-0000-{n:012d}" for n in range(1000)])
+    api = kit.Api(
+        sweeps={
+            ("2026-12-11T00:00:00+00:00", 0): full,
+            ("2026-12-11T00:00:00+00:00", 1000): kit.sweep_rows(
+                ["00000000-0000-0000-0000-999999999999"]
+            ),
+        }
+    )
+    async with online(api) as collector:
+        _ = [ref async for ref in collector.discover(SINCE, route=SPARQL)]
+    offsets = [q.rsplit("OFFSET ", 1)[1] for q in api.queries("SELECT DISTINCT ?work ?modified")]
+    assert offsets == ["0", "1000"]
+
+
+async def test_backfill_queries_one_day_slice_per_day(
+    online: "MakeCollector", day_api: "CellarApi", pin_now: Callable[[datetime], None]
+) -> None:
+    async with online(day_api) as collector:
+        refs = [ref async for ref in collector.backfill(date(2026, 12, 10), date(2026, 12, 11))]
+    sweeps = day_api.queries("SELECT DISTINCT ?work ?modified")
+    assert len(sweeps) == 2
+    assert '?modified >= "2026-12-10T00:00:00+00:00"' in sweeps[0]
+    assert '?modified < "2026-12-11T00:00:00+00:00"' in sweeps[0]
+    assert '?modified >= "2026-12-11T00:00:00+00:00"' in sweeps[1]
+    assert '?modified < "2026-12-12T00:00:00+00:00"' in sweeps[1]
+    assert not [p for p in day_api.paths() if p.endswith("/ingestion")]
+    assert sorted(by_work(refs)) == sorted(RECORDED_DAY)
+
+
+async def test_backfill_refuses_the_feed_route(
+    online: "MakeCollector", day_api: "CellarApi", pin_now: Callable[[datetime], None]
+) -> None:
+    async with online(day_api) as collector:
+        with pytest.raises(ValueError, match="cannot backfill"):
+            _ = [
+                ref
+                async for ref in collector.backfill(
+                    date(2026, 12, 10), date(2026, 12, 11), route=FEED
+                )
+            ]

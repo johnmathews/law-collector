@@ -1,0 +1,194 @@
+"""Text out of Formex elements, and the ordered set of provisions a file becomes.
+
+`render` turns an element into lines: one per paragraph, list item, table row or title
+line. Inline markup (emphasis, dates, references, links) continues the line; a
+paragraph's or point's number (`NO.PARAG`, `NO.P`) goes in front of its text; table
+cells are joined with ` | ` and empty ones are left out; `QUOT.START` and `QUOT.END`
+become the quotation marks their `CODE` names. Footnotes (`NOTE`) are taken out of the
+running text and returned separately, so a provision lists them after its text.
+
+`Units` collects provisions in document order: numbered units (`art_1`, `rct_1`,
+`anx_II`) and one `txt` provision for all text outside them, placed where that text
+first appears.
+"""
+
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+
+from lawc.collectors.base import NormalizedProvision
+
+INLINE = frozenset(
+    {
+        "HT",
+        "FT",
+        "DATE",
+        "LINK",
+        "REF.DOC",
+        "REF.DOC.OJ",
+        "REF.DOC.ECR",
+        "REF.DOC.SEED",
+        "REF.NOTE",
+        "REF.CORRIG",
+        "TXT",
+        "IE",
+        "QUOT.START",
+        "QUOT.END",
+        "ACRONYM",
+        "PERSON",
+        "ADDR",
+        "SUP",
+        "INF",
+    }
+)
+_PREFIXES = frozenset({"NO.P", "NO.PARAG"})
+_LIST_MARKS = {"DASH": "—", "NDASH": "\u2013", "BULLET": "•"}
+TXT = "txt"
+
+
+def collapse(text: str) -> str:
+    """Whitespace collapsed to single spaces, trimmed."""
+    return " ".join(text.split())
+
+
+class _Renderer:
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+        self.notes: list[str] = []
+        self._buffer: list[str] = []
+        self._prefix: str | None = None
+
+    def write(self, text: str | None) -> None:
+        if not text:
+            return
+        if self._prefix is not None and text.strip():
+            self._buffer.append(f"{self._prefix} ")
+            self._prefix = None
+        self._buffer.append(text)
+
+    def newline(self) -> None:
+        line = collapse("".join(self._buffer))
+        self._buffer = []
+        if line:
+            self.lines.append(line)
+
+    def finish(self) -> None:
+        self.newline()
+        if self._prefix:
+            self.lines.append(self._prefix)
+            self._prefix = None
+
+    def walk(self, element: ET.Element) -> None:
+        tag = element.tag
+        if tag == "NOTE":
+            note = collapse(" ".join(render(element)))
+            if note:
+                self.notes.append(note)
+            self.write(element.tail)
+            return
+        if tag in _PREFIXES:
+            self._prefix = collapse("".join(element.itertext())) or None
+            self.write(element.tail)
+            return
+        if tag in ("QUOT.START", "QUOT.END"):
+            code = element.get("CODE")
+            self.write(chr(int(code, 16)) if code else '"')
+            self.write(element.tail)
+            return
+        if tag == "ROW":
+            self.newline()
+            cells = [" ".join(render(cell)) for cell in element if cell.tag == "CELL"]
+            row = " | ".join(cell for cell in cells if cell)
+            if row:
+                self.lines.append(row)
+            self.write(element.tail)
+            return
+        inline = tag in INLINE
+        if not inline:
+            self.newline()
+        self.write(element.text)
+        mark = _LIST_MARKS.get(element.get("TYPE", "")) if tag == "LIST" else None
+        for child in element:
+            if mark is not None and child.tag == "ITEM" and child.find(".//NO.P") is None:
+                self.newline()
+                self._prefix = mark
+            self.walk(child)
+        if not inline:
+            self.newline()
+        self.write(element.tail)
+
+
+def render(element: ET.Element | None) -> list[str]:
+    """The element's text as lines, footnotes left out."""
+    return render_notes(element)[0]
+
+
+def render_notes(element: ET.Element | None) -> tuple[list[str], list[str]]:
+    """The element's text as lines, and its footnotes' texts."""
+    renderer = _Renderer()
+    if element is not None:
+        renderer.write(element.text)
+        for child in element:
+            renderer.walk(child)
+        renderer.finish()
+    return renderer.lines, renderer.notes
+
+
+@dataclass(slots=True)
+class _Unit:
+    kind: str
+    number: str | None
+    heading: str | None
+    lines: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+class Units:
+    """Provisions in document order; all loose text gathers in one `txt` provision."""
+
+    def __init__(self) -> None:
+        self._units: list[_Unit] = []
+        self._txt: _Unit | None = None
+
+    def add(
+        self,
+        kind: str,
+        number: str | None,
+        heading: str | None,
+        lines: list[str],
+        notes: list[str],
+    ) -> None:
+        self._units.append(_Unit(kind, number, heading, list(lines), list(notes)))
+
+    def text(self, lines: list[str], notes: list[str]) -> None:
+        if not lines and not notes:
+            return
+        if self._txt is None:
+            self._txt = _Unit(TXT, None, None)
+            self._units.append(self._txt)
+        self._txt.lines += lines
+        self._txt.notes += notes
+
+    def count(self, kind: str) -> int:
+        return sum(unit.kind == kind for unit in self._units)
+
+    def provisions(self) -> list[NormalizedProvision]:
+        seen: dict[str, int] = {}
+        out: list[NormalizedProvision] = []
+        for position, unit in enumerate(self._units, start=1):
+            lines = list(unit.lines)
+            lines += [f"note {n}: {note}" for n, note in enumerate(unit.notes, start=1)]
+            text = "\n".join(lines) or (unit.heading or "")
+            if not text.strip():
+                continue
+            if unit.kind == TXT:
+                base = TXT
+            elif unit.number:
+                base = f"{unit.kind}_{unit.number}"
+            else:
+                base = f"{unit.kind}@{position}"
+            seen[base] = seen.get(base, 0) + 1
+            path = base if seen[base] == 1 else f"{base}@{seen[base]}"
+            out.append(
+                NormalizedProvision(path=path, number=unit.number, heading=unit.heading, text=text)
+            )
+        return out

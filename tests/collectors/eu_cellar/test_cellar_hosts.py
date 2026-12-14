@@ -1,0 +1,82 @@
+"""W9 acceptance criterion 4: no request goes to eur-lex.europa.eu.
+
+EUR-Lex answers automated clients with a web firewall challenge (F1); the collector uses
+CELLAR's machine interfaces on publications.europa.eu only. The guarantee is by
+construction: `source.toml` gives no host policy to any eur-lex host, and the fetch layer
+refuses a host without one, redirects included.
+"""
+
+from collections.abc import Callable
+from datetime import datetime
+from typing import TYPE_CHECKING
+
+import httpx2
+import pytest
+
+from lawc.blobstore import InMemoryBlobStore
+from lawc.collectors.base import DocRef, FetchFailedError
+from lawc.collectors.registry import RegisteredSource
+from lawc.fetch import Fetcher, FetchOutcome, HostNotAllowedError, ManualClock
+
+if TYPE_CHECKING:
+    from tests.collectors.eu_cellar.conftest import CellarApi, Kit, MakeCollector
+
+EUR_LEX = "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32016R0679"
+NOTICE = "642e787c-f503-11f1-a9c0-01aa75ed71a1"
+
+
+def test_pin_the_only_host_with_a_policy_is_publications_europa_eu(
+    eu_cellar: RegisteredSource,
+) -> None:
+    assert set(eu_cellar.config.hosts) == {"publications.europa.eu"}
+    assert not [host for host in eu_cellar.config.host_policies() if "eur-lex" in host]
+    assert not [url for url in eu_cellar.config.endpoints.values() if "eur-lex" in url]
+    routes = eu_cellar.create().routes()
+    assert {host for route in routes for host in route.hosts} == {"publications.europa.eu"}
+
+
+async def test_a_fetch_to_eur_lex_is_refused_before_any_request(
+    eu_cellar: RegisteredSource,
+) -> None:
+    requests: list[httpx2.Request] = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(200)
+
+    transport = httpx2.MockTransport(answer)
+    async with Fetcher(
+        eu_cellar.config.host_policies(),
+        InMemoryBlobStore(),
+        transport=transport,
+        clock=ManualClock(),
+    ) as fetcher:
+        with pytest.raises(HostNotAllowedError, match=r"eur-lex\.europa\.eu"):
+            await fetcher.fetch(EUR_LEX)
+    assert requests == []
+
+
+async def test_a_redirect_to_eur_lex_is_refused_and_never_followed(
+    online: "MakeCollector", kit: "type[Kit]", pin_now: Callable[[datetime], None]
+) -> None:
+    api: CellarApi = kit.Api(redirects={f"/resource/cellar/{NOTICE}": EUR_LEX})
+    ref = DocRef(
+        native_id=NOTICE,
+        url=f"https://publications.europa.eu/resource/cellar/{NOTICE}",
+        language="en",
+        expression_native_id=f"{NOTICE}.en",
+        accept="application/zip;mtype=fmx4",
+        hints={
+            "class": "official-journal-act",
+            "language_code": "ENG",
+            "format": "fmx4",
+            "formats": ["fmx4"],
+            "metadata": {},
+        },
+    )
+    async with online(api) as collector:
+        with pytest.raises(FetchFailedError) as failure:
+            await collector.fetch(ref)
+    assert failure.value.result.outcome is FetchOutcome.ERROR
+    assert "no fetch policy" in failure.value.result.reason
+    assert {request.url.host for request in api.requests} == {"publications.europa.eu"}

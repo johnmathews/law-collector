@@ -1,0 +1,108 @@
+{
+  "ref": {
+    "native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1",
+    "kind": "document",
+    "url": "https://publications.europa.eu/resource/cellar/2cc3afed-e2c6-11f1-aefc-01aa75ed71a1",
+    "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en",
+    "language": "en",
+    "route": "feed",
+    "accept": "application/zip;mtype=fmx4",
+    "hints": {
+      "class": "act_consolidated",
+      "language_code": "ENG",
+      "format": "fmx4",
+      "formats": [
+        "fmx4",
+        "xhtml"
+      ],
+      "metadata": {
+        "based_on": [
+          "http://publications.europa.eu/resource/cellar/19f48596-4db8-11ed-92ed-01aa75ed71a1"
+        ],
+        "based_on_celex": [
+          "32022D1954"
+        ],
+        "based_on_eli": [
+          "http://data.europa.eu/eli/dec_impl/2022/1954/oj"
+        ],
+        "celex": [
+          "02022D1954-20270813"
+        ],
+        "consolidates": [
+          "http://publications.europa.eu/resource/cellar/19f48596-4db8-11ed-92ed-01aa75ed71a1",
+          "http://publications.europa.eu/resource/cellar/e5414ab7-1e7e-11f1-8c3a-01aa75ed71a1"
+        ],
+        "consolidates_celex": [
+          "32022D1954",
+          "32026D0550"
+        ],
+        "date_consolidated": [
+          "2027-08-13"
+        ],
+        "date_document": [
+          "2027-08-13"
+        ],
+        "date_entry_into_force": [
+          "2027-08-13"
+        ],
+        "eli": [
+          "http://data.europa.eu/eli/dec_impl/2022/1954/2027-08-13"
+        ],
+        "format": [
+          "DEU|fmx4",
+          "DEU|xhtml",
+          "ENG|fmx4",
+          "ENG|xhtml",
+          "FRA|fmx4",
+          "FRA|xhtml",
+          "NLD|fmx4",
+          "NLD|xhtml"
+        ],
+        "id_document": [
+          "celex:02022D1954-20270813",
+          "consolidation:2022D1954/20270813",
+          "eli:dec_impl/2022/1954/2027-08-13"
+        ],
+        "modified": [
+          "2026-12-09T19:23:26.673+01:00"
+        ],
+        "sector": [
+          "0"
+        ],
+        "title": [
+          "BUL|Решение за изпълнение (ЕС) 2022/1954 на Комисията от 12 октомври 2022 година относно хармонизираните стандарти за плавателните съдове за отдих и плавателните съдове за лично ползване в подкрепа на Директива 2013/53/ЕС на Европейския парламент и на Съвета (текст от значение за ЕИП)",
+          "CES|Prováděcí rozhodnutí Komise (EU) 2022/1954 ze dne 12. října 2022 o harmonizovaných normách pro rekreační plavidla a vodní skútry vypracovaných na podporu směrnice Evropského parlamentu a Rady 2013/53/EU (Text s významem pro EHP)",
+          "DAN|Kommissionens gennemførelsesafgørelse (EU) 2022/1954 af 12. oktober 2022 om harmoniserede standarder for fritidsfartøjer og personlige fartøjer, der er udarbejdet til støtte for Europa-Parlamentets og Rådets direktiv 2013/53/EU (EØS-relevant tekst)",
+          "DEU|Durchführungsbeschluss (EU) 2022/1954 der Kommission vom 12. Oktober 2022 über harmonisierte Normen für Sportboote und Wassermotorräder zur Unterstützung der Richtlinie 2013/53/EU des Europäischen Parlaments und des Rates (Text von Bedeutung für den EWR)",
+          "ELL|Εκτελεστική απόφαση (ΕΕ) 2022/1954 της Επιτροπής, της 12ης Οκτωβρίου 2022, σχετικά με τα εναρμονισμένα πρότυπα που εκπονήθηκαν για τα σκάφη αναψυχής και τα ατομικά σκάφη προς υποστήριξη της οδηγίας 2013/53/ΕΕ του Ευρωπαϊκού Κοινοβουλίου και του Συμβουλίου (Κείμενο που παρουσιάζει ενδιαφέρον για τον ΕΟΧ)",
+          "ENG|Commission Implementing Decision (EU) 2022/1954 of 12 October 2022 on harmonised standards for recreational craft and personal watercraft drafted in support of Directive 2013/53/EU of the European Parliament and of the Council (Text with EEA relevance)",
+          "EST|Komisjoni rakendusotsus (EL) 2022/1954, 12. oktoober 2022, Euroopa Parlamendi ja nõukogu direktiivi 2013/53/EL toetuseks koostatud väikelaevu ja jette käsitlevate harmoneeritud standardite kohta (EMPs kohaldatav tekst)",
+          "FIN|Komission täytäntöönpanopäätös (EU) 2022/1954, annettu 12 päivänä lokakuuta 2022, Euroopan parlamentin ja neuvoston direktiivin 2013/53/EU tueksi laadituista huviveneitä ja vesiskoottereita koskevista yhdenmukaistetuista standardeista (ETA:n kannalta merkityksellinen teksti)",
+          "FRA|Décision d’exécution (UE) 2022/1954 de la Commission du 12 octobre 2022 concernant les normes harmonisées relatives aux bateaux de plaisance et aux véhicules nautiques à moteur élaborées à l’appui de la directive 2013/53/UE du Parlement européen et du Conseil (Texte présentant de l’intérêt pour l’EEE)",
+          "GLE|Cinneadh Cur Chun Feidhme (AE) 2022/1954 ón gCoimisiún an 12 Deireadh Fómhair 2022 maidir le caighdeáin chomhchuibhithe i dtaca le hárthaí áineasa agus báid phearsanta, caighdeáin a dréachtaíodh chun tacú le Treoir 2013/53/AE ó Pharlaimint na hEorpa agus ón gComhairle (Téacs atá ábhartha maidir le LEE)",
+          "HRV|Provedbena odluka Komisije (EU) 2022/1954 оd 12. listopada 2022. o usklađenim normama za rekreacijska plovila i osobna plovila na vodomlazni pogon izrađenima za potrebe Direktive 2013/53/EU Europskog parlamenta i Vijeća (Tekst značajan za EGP)",
+          "HUN|A Bizottság (EU) 2022/1954 végrehajtási határozata (2022. október 12.) a 2013/53/EU európai parlamenti és tanácsi irányelv támogatása céljából a kedvtelési célú vízi járművekre és motoros vízi sporteszközökre vonatkozóan kidolgozott harmonizált szabványokról (EGT-vonatkozású szöveg)",
+          "ITA|Decisione di esecuzione (UE) 2022/1954 della Commissione, del 12 ottobre 2022, relativa alle norme armonizzate per le imbarcazioni da diporto e le moto d’acqua elaborate a sostegno della direttiva 2013/53/UE del Parlamento europeo e del Consiglio (Testo rilevante ai fini del SEE)",
+          "LAV|Komisijas Īstenošanas lēmums (ES) 2022/1954 (2022. gada 12. oktobris) par atpūtas kuģu un ūdens motociklu saskaņotajiem standartiem, kas izstrādāti Eiropas Parlamenta un Padomes Direktīvas 2013/53/ES īstenošanas vajadzībām (Dokuments attiecas uz EEZ)",
+          "LIT|2022 m. spalio 12 d. Komisijos įgyvendinimo sprendimas (ES) 2022/1954 dėl pramoginiams ir asmeniniams laivams taikomų darniųjų standartų, parengtų įgyvendinant Europos Parlamento ir Tarybos direktyvą 2013/53/ES (Tekstas svarbus EEE)",
+          "MLT|Deċiżjoni ta’ Implimentazzjoni tal-Kummissjoni (UE) 2022/1954 tal-12 ta’ Ottubru 2022 dwar standards armonizzati għall-inġenji li jintużaw għar-rikreazzjoni u għall-inġenji tal-ilma personali abbozzati b’appoġġ għad-Direttiva 2013/53/UE tal-Parlament Ewropew u tal-Kunsill (Test b’rilevanza għaż-ŻEE)",
+          "NLD|Uitvoeringsbesluit (EU) 2022/1954 van de Commissie van 12 oktober 2022 inzake de ter ondersteuning van Richtlijn 2013/53/EU van het Europees Parlement en de Raad opgestelde geharmoniseerde normen voor pleziervaartuigen en waterscooters (Voor de EER relevante tekst)",
+          "POL|Decyzja wykonawcza Komisji (UE) 2022/1954 z dnia 12 października 2022 r. w sprawie norm zharmonizowanych dotyczących rekreacyjnych jednostek pływających i skuterów wodnych, opracowanych na potrzeby dyrektywy Parlamentu Europejskiego i Rady 2013/53/UE (Tekst mający znaczenie dla EOG)",
+          "POR|Decisão de Execução (UE) 2022/1954 da Comissão, de 12 de outubro de 2022, relativa a normas harmonizadas aplicáveis às embarcações de recreio e às motos de água, elaboradas em apoio da Diretiva 2013/53/UE do Parlamento Europeu e do Conselho (Texto relevante para efeitos do EEE)",
+          "RON|Decizia de punere în aplicare (UE) 2022/1954 a Comisiei din 12 octombrie 2022 privind standardele armonizate pentru ambarcațiunile de agrement și motovehiculele nautice elaborate în sprijinul Directivei 2013/53/UE a Parlamentului European și a Consiliului (Text cu relevanță pentru SEE)",
+          "SLK|Vykonávacie rozhodnutie Komisie (EÚ) 2022/1954 zo 12. októbra 2022 o harmonizovaných normách pre rekreačné plavidlá a vodné skútre vypracovaných na podporu smernice Európskeho parlamentu a Rady 2013/53/EÚ (Text s významom pre EHP)",
+          "SLV|Izvedbeni sklep Komisije (EU) 2022/1954 z dne 12. oktobra 2022 o harmoniziranih standardih za plovila za rekreacijo in osebna plovila, pripravljenih v podporo Direktivi 2013/53/EU Evropskega parlamenta in Sveta (Besedilo velja za EGP)",
+          "SPA|Decisión de Ejecución (UE) 2022/1954 de la Comisión, de 12 de octubre de 2022, relativa a las normas armonizadas aplicables a las embarcaciones de recreo y a las motos acuáticas elaboradas en apoyo de la Directiva 2013/53/UE del Parlamento Europeo y del Consejo (Texto pertinente a efectos del EEE)",
+          "SWE|Kommissionens genomförandebeslut (EU) 2022/1954 av den 12 oktober 2022 om harmoniserade standarder för fritidsbåtar och vattenskotrar till stöd för Europaparlamentets och rådets direktiv 2013/53/EU (Text av betydelse för EES)"
+        ],
+        "type": [
+          "http://publications.europa.eu/ontology/cdm#act_consolidated",
+          "http://publications.europa.eu/ontology/cdm#work"
+        ]
+      }
+    }
+  },
+  "source_url": "http://publications.europa.eu/resource/cellar/2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.0006.01/zip",
+  "retrieved_at": "2026-12-14T20:57:10+00:00",
+  "media_type": "application/zip;charset=UTF-8"
+}

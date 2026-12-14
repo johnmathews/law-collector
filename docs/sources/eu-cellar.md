@@ -1,0 +1,357 @@
+# EU legislation and the Official Journal (CELLAR)
+
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the eu_cellar tests](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+
+> Purpose
+>
+> How law-collector collects EU legislation and the Official Journal from CELLAR, the
+> Publications Office's repository: what the EU's publishing concepts mean, which
+> official interfaces the `eu_cellar` collector uses, how it finds new and changed
+> works, how it turns a Formex or XHTML file into provisions, and what a normal day
+> looks like. It follows the [onboarding checklist](README.md). The framework it plugs
+> into is [the collector framework](../collectors.md); what happens to the documents
+> afterwards is [the pipeline](../pipeline.md).
+
+## 1. EU publishing in plain terms
+
+The Publications Office of the European Union publishes the **Official Journal** (OJ),
+the EU's gazette, and keeps every act, consolidated text and many other documents in
+**CELLAR**, a repository with a SPARQL endpoint and a REST interface. EUR-Lex, the
+website people read, shows the same data, but it answers automated clients with a web
+firewall challenge (F1). law-collector reads CELLAR only.
+
+CELLAR describes everything with **FRBR**, a library model with four levels:
+
+| Level | Meaning | Example |
+| --- | --- | --- |
+| **Work** | The abstract document, the same in every language. One CELLAR UUID. In law-collector: one work. | the GDPR, `cellar:3e485e15-11bd-11e6-ba9a-01aa75ed71a1` |
+| **Expression** | The work in one language. In law-collector: one expression per language collected. | the GDPR in English |
+| **Manifestation** | One file format of an expression: `fmx4` (Formex), `xhtml`, `pdfa1a`/`pdfa2a` (PDF) and others. | the English GDPR as a Formex ZIP |
+| **Item** | One file of a manifestation. | `L_2016119EN.01000101.xml` |
+
+The identifiers that name a work:
+
+| Identifier | Meaning | Examples |
+| --- | --- | --- |
+| **CELLAR UUID** | CELLAR's own key for the work. Stable; the work's native id in law-collector. | `3e485e15-11bd-11e6-ba9a-01aa75ed71a1` |
+| **CELEX** | The EUR-Lex document number: a sector digit, the year, a type letter and a number. Sector `3` is legislation (regulations, directives, decisions), `5` preparatory and other OJ C documents, `0` consolidated texts. Its shape varies (F23), so it is never checked against a pattern. | `32016R0679`, `02016R0679-20160504`, `52026M12631(01)` |
+| **ELI** | The European Legislation Identifier, a URI. `/oj` names the act as published; a date names a consolidated version. | `http://data.europa.eu/eli/reg/2016/679/oj`, `http://data.europa.eu/eli/dir/2011/16/2030-01-01` |
+| **OJ reference** | Where the OJ published it. Since October 2023 the OJ publishes each act on its own with a number per series: `C/2026/6591` is act 6591 of the C series of 2026. Older acts are cited by issue: `JOL_2016_119_R_0001` is OJ L 119 of 2016, item 1. | `C/2026/6591`, `C_202606591`, `JOL_2016_119_R_0001` |
+
+The documents and formats:
+
+- **OJ L and OJ C.** The OJ has two series. **L** (legislation) carries regulations,
+  directives, decisions and their corrigenda. **C** (information and notices) carries
+  communications, notices, opinions and preparatory documents. Each published act is an
+  `official-journal-act` work in CELLAR.
+- **Legislation, sector 3.** Acts with a CELEX of sector 3 are `resource_legal` works
+  of sector 3. Acts published before the act-by-act OJ (such as the GDPR, 2016) are
+  not `official-journal-act` works; the collector takes them as `resource_legal`.
+- **Consolidated texts.** After an act is amended, the Publications Office merges the
+  amendments into a new **consolidated version**, a separate CELLAR work of class
+  `act_consolidated` with its own UUID and a CELEX such as `02016R0679-20160504` (base
+  act 2016/679, version of 4 May 2016). A consolidation can be dated years ahead: the
+  version of a directive that applies from 2030-01-01 was published in December 2026.
+  **A consolidated text has no legal value.** Each one says so: "This text is meant
+  purely as a documentation tool and has no legal effect" (F17). Only the acts as
+  published in the OJ are authentic.
+- **Formex** is the Publications Office's XML format for the OJ and consolidated texts
+  (version 4; its schema files are numbered `formex-05.xx` and `formex-06.xx`).
+  CELLAR serves a Formex manifestation as a ZIP: a descriptor (`*.doc.xml`) and the
+  act's XML files, one per annex. **XHTML** is the HTML rendering, served for nearly
+  every act.
+
+## 2. Access and rights
+
+- **Interfaces.** One host, `publications.europa.eu`, through the
+  [fetch layer](../fetch-layer.md) with the project's User-Agent:
+  - the **ingestion notification feed**, `/webapi/notification/ingestion`: an Atom feed
+    of every work CELLAR created or updated in a time window, 1,000 entries a page;
+  - the **SPARQL endpoint**, `/webapi/rdf/sparql`: the metadata of every work;
+  - **content negotiation**, `/resource/cellar/<uuid>`: asked with an `Accept` header
+    for a format and an `Accept-Language` header for a language, it answers `303` to the
+    manifestation (`http://publications.europa.eu/resource/cellar/<uuid>.0006.02/zip`),
+    on the same host. On 2026-12-14 every redirect observed (Formex and XHTML, for OJ L,
+    OJ C, a sector-3 act and two consolidations) stayed on `publications.europa.eu`, so
+    it is the only host with a policy. A redirect to any other host ends as an `error`
+    outcome without contacting it.
+- **Never eur-lex.europa.eu.** `source.toml` has no policy for `eur-lex.europa.eu`, so
+  the fetch layer refuses it by construction, redirects included. A test asserts it
+  (`tests/collectors/eu_cellar/test_cellar_hosts.py`). The collector also never
+  requests an HTML portal page. EUR-Lex links in the texts are text, never fetched.
+- **Licence.** Commission Decision 2011/833/EU allows reuse of the Commission's
+  documents, commercial reuse included, free of charge with attribution, and the
+  Publications Office applies it to EUR-Lex and CELLAR. EUR-Lex's own legal notice may
+  exclude some content from free reuse (national case law, national transposition
+  measures). It sits behind the web firewall and has not been read (F11, still open).
+  None of the collected classes is such content, but W19's letter asks the Publications
+  Office to confirm commercial resale before the public launch. Attribution text:
+  "© European Union, https://eur-lex.europa.eu (source: Publications Office of the
+  European Union, CELLAR)".
+- **Takedown.** CELLAR has no withdrawal signal the collector trusts: the feed carries
+  `create` and `update` notifications, and a `delete` notification is skipped and
+  counted, never turned into a withdrawal (section 3). A work CELLAR stops serving
+  stays published until the owner takes it down (`lawc.pipeline.takedown`).
+- **Volume.** Section 7.
+
+## 3. Finding changes: the feed and a SPARQL sweep
+
+A daily run reads two signals, merged per work:
+
+1. **The ingestion feed** at work level (`wemiClasses=work`), from the day of `since` to
+   the end of today (Brussels time), every page until `moreEntries` is false. Each entry
+   names one work (`notifEntry:cellarId`), the time of the notification (`updated`),
+   its type (`create`, `update`), the CDM classes and the identifiers.
+2. **A SPARQL sweep** for works of the three classes whose
+   `cmr:lastModificationDate` is on or after `since`. It covers a gap in the feed (an
+   outage, a notification lost) and is the fallback route.
+
+**Keyed on `cellarId`, never on the Atom id (F22).** Every feed entry carries unfilled
+template text: `<title>$item.title</title>`, `<link href="$item.cellarUri"/>` and
+`<id>${item.cellarUri}_2026-12-11T00:00:33.240+01:00</id>`. A generic Atom reader
+would key on that id: one id per notification, so one work notified twice is two items,
+and two works notified in the same millisecond are one. The collector keys each entry on
+`notifEntry:cellarId` and keeps the latest notification per work by `updated`. On
+2026-12-11 the first page held 1,000 entries for 804 works.
+
+**Scope.** Most of the feed is out of scope: public procurement notices (TED), case law,
+general publications and digital signatures. The collector skips an entry whose classes
+include none of `resource_legal`, `act_consolidated` and `official-journal-act`. The
+classes in a `create` notification can be incomplete (the OJ C act `C/2026/6591` was
+announced as `resource_legal` alone), so the remaining works are classified from their
+SPARQL metadata, fetched in batches of 40:
+
+| CELLAR types and sector | Class (`work.type`) |
+| --- | --- |
+| `act_consolidated` | `act_consolidated` |
+| `official-journal-act` | `official-journal-act` (OJ L and C) |
+| `resource_legal` of sector 3 | `resource_legal` |
+| anything else (case law, preparatory acts outside the OJ, summaries) | skipped |
+
+**Languages.** Each in-scope work becomes one document reference per full-text
+language, Dutch, English, German and French, for which CELLAR lists a Formex or XHTML
+manifestation. The titles in all 24 EU languages are work metadata (section 5), so no
+expression is created without text. A work with none of the four languages is skipped.
+
+**Skipped items** are counted once per discovery in the shared Prometheus counter
+`lawc_collector_skipped_items_total{source="eu_cellar", reason, collection}`
+(`lawc.collectors.metrics`):
+
+| `reason` | When |
+| --- | --- |
+| `out_of_scope_class` | the feed's classes or the SPARQL types put the work out of scope |
+| `no_celex` | a work of a collected class without a CELEX: CELLAR keeps some consolidations under a consolidation number alone, and the collector waits until one is assigned (the overlap and the sweep reread it) |
+| `no_text_language` | an in-scope work has no Formex or XHTML in nl, en, de or fr |
+| `no_metadata` | SPARQL returned nothing for a work in the feed (not indexed yet; the next run's overlap rereads it) |
+| `delete_notification` | the work's latest notification is a `delete` |
+
+`collection` is a fixed bucket, so the label set stays small: the three classes, then
+`procurement`, `case-law`, `preparatory`, `publication`, `signature` and `other`.
+
+**Why a `delete` is never a withdrawal.** The feed's documentation names a `delete`
+type, but none appeared in the pages read on 2026-12-14, and a delete notification does
+not say whether the work is gone for good or deleted as part of a reingestion that
+recreates it. A false `withdrawn` event is the failure this product must avoid (F4), so
+the collector logs and counts it and leaves the work published. A withdrawal path needs
+a confirmation the collector can check first, such as CELLAR answering `404` for the
+work's own URI and SPARQL no longer listing it; that is a follow-up, not built.
+
+A document reference carries:
+
+- `native_id`: the work's CELLAR UUID; `expression_native_id`: `<uuid>.<language>`;
+- `url`: `https://publications.europa.eu/resource/cellar/<uuid>`, with `accept` the
+  Formex ZIP (`application/zip;mtype=fmx4`) or, when the language has no Formex, XHTML;
+- `hints`: the work's class, the language's CELLAR code (`ENG`), the format asked for
+  and the formats listed, and the SPARQL metadata as `{key: [values]}`, so `parse`
+  needs no other request.
+
+## 4. Routes and backfill
+
+| Route | Signals | Use |
+| --- | --- | --- |
+| `feed` (primary) | the feed and the SPARQL sweep | every day |
+| `sparql` | the SPARQL sweep only | when the feed is down; also the backfill route |
+
+Both routes need SPARQL, which gives every work's class and metadata: when SPARQL is
+down, discovery fails and the next run's overlap catches up.
+
+**Backfill: SPARQL only (F12).** The feed keeps about 13 months (2024-12-11 returned no
+entries on 2026-12-14). `lawc backfill eu_cellar --from D1 --to D2` queries SPARQL one
+day at a time for works of the three classes **last modified** that day, ordered by
+URI, 1,000 a page. Every work has one last-modified day, so the union of all days holds
+each work once; a work modified while the backfill runs moves to a later day, which the
+daily runs cover. A day of more than 100 pages is logged as a warning and paged on;
+2,000 pages (2 million works) ends the run with an error rather than a silent cut.
+The feed has a guard of its own: more than 500 pages (500,000 notifications) is an
+error, not a truncated discovery.
+
+`lawc discover eu_cellar --date D [--route R]` runs discovery alone through the real
+fetch layer: the feed pages, the sweep and the metadata batches, and no document.
+
+## 5. From a Formex or XHTML file to a document
+
+**Fetch.** `fetch` asks `/resource/cellar/<uuid>` for the reference's format and
+language (`Accept-Language: eng`). When the Formex request answers `404` or `406` and
+the language has XHTML, it asks for XHTML instead. The request is never conditional:
+the URL is the same for all four languages, so a stored ETag of one language must not
+answer for another. The raw snapshot is the ZIP or the XHTML, byte for byte; its
+`source_url` is the manifestation the redirect reached.
+
+**Work.**
+
+| Field | From |
+| --- | --- |
+| `native_id` | the CELLAR UUID, bare |
+| `type` | the class: `act_consolidated`, `official-journal-act` or `resource_legal` |
+| aliases | `cellar:<uuid>`; `celex:<CELEX>`; `eli:<ELI URI>`; `oj:<OJ id>` (`oj:C_202606591`, `oj:JOL_2016_119_R_0001`) and `oj:<OJ reference>` (`oj:C/2026/6591`); for a consolidation `consolidation:<number>` (`consolidation:2016R0679/20160504`) |
+| `metadata` | `class`, `cdm_types`, `sector`, `celex`, `date_document`, `dates_entry_into_force`, `oj_collection` (`OJ-L`, `OJ-C`), `titles` (every language, keyed by CELLAR's language code, `ENG`), `languages`; for a consolidation also `consolidation_date`, `base_act` (its CELLAR UUID, CELEX and ELI), `amending_acts` (the CELEX of every act it merges, besides the base act) and `legal_value`: "none: documentation tool" |
+
+**Expression.**
+
+| Field | From |
+| --- | --- |
+| `native_id` | `<uuid>.<language>`, so a re-ingest updates the same row |
+| `language` | the reference's language; the language the file states (Formex `LG.DOC`; in XHTML the OJ header's language line or a consolidation's reference line) must agree, or `parse` refuses it |
+| `title` | the expression's title in SPARQL, else the file's title |
+| `valid_from` | consolidation: its date (`act_consolidated_date`, `source_declared` true); OJ act: its publication date; sector-3 act: its OJ issue's publication date, else the date of the document (`source_declared` false) |
+| `valid_to` | the end of validity SPARQL declares, plus one day; none when it is `9999-12-31` or absent, and none for a consolidation (its successor is a separate work) |
+| `published_on`, `gazette_ref` | the OJ publication date and reference (`C/2026/6591`, or the OJ id of an older act); none for a consolidation |
+| `authoritative` | **false**: a consolidated text has no legal value (F17), and the authentic edition of the OJ is its signed PDF, not Formex or XHTML |
+| `authentic_url` | the OJ PDF through ELI, `<ELI of the act as published>/<language>/pdf` (for a consolidation, its base act's); a link, never requested |
+| `source_format`, `schema_version` | `formex` and `formex-05` or `formex-06` (the family of the schema file the main XML declares), or `xhtml` and `xhtml` |
+| `metadata` | `schema_file` (the full Formex schema name) and, for a consolidation, the `consolidation_period` Formex states |
+
+**Provisions.** Paths follow the ELI subdivision ids CELLAR's XHTML uses, so Formex and
+XHTML give the same paths:
+
+- **Articles** (`ARTICLE` in Formex, `div id="art_N"` in XHTML): `art_<n>`, the number
+  from the Formex `IDENTIFIER` without leading zeros (`001` gives `1`, `004a` gives
+  `4a`); the heading is the article's subtitle (`STI.ART`). Articles quoted inside an
+  amendment (`QUOT.S`) are text of the article that quotes them, not provisions.
+- **Recitals** (`CONSID`, `rct_N`): `rct_<n>`, the number from `(1)`.
+- **Annexes** (each annex file of the ZIP, or `CONS.ANNEX`, or `anx_N`): `anx_<n>`, the
+  numeral at the end of the annex title (`ANNEX II` gives `anx_II`), else its position.
+- **Everything else** (the preamble's citations, chapter and section titles, the final
+  formula and signatures, the whole text of a short notice) becomes one provision `txt`,
+  in document order.
+
+Text is one line per paragraph, list item, table row and title line. Inline markup
+continues the line; numbers of paragraphs and points stay in front; table cells are
+joined with ` | `; quotation marks are restored from `QUOT.START`/`QUOT.END`. Footnotes
+are taken out of the running text and follow the provision's text as `note <n>: <text>`.
+In XHTML the consolidation markers (`►B`, `►M1`, `◄`) and the page furniture (the OJ
+header, the disclaimer) are left out. A file with no text is refused (`ParseError`).
+
+**Schema versions.** `source.toml` lists `formex-05`, `formex-06` and `xhtml`. The
+Formex schema file changes with each minor release (`formex-05.55-20141201`,
+`formex-06.02.3-20250123`, `formex-06.02.4-20260721` were all served on 2026-12-14);
+those are compatible, so the family is the declared version and the full name is
+metadata. A new family is schema drift (W10 quarantines the run) and `parse` refuses it.
+
+**Known limits.**
+
+- A language that moves from XHTML to Formex (CELLAR adds the Formex later) is
+  re-parsed from the new format; the two renderings differ in small ways (footnote
+  placement), which the pipeline records as a correction of that expression.
+- Consolidations are separate works, one per consolidated version, as CELLAR has them.
+  A new consolidation of an act is an `added` work, not a diff of the act's articles
+  against the previous version. Grouping them as expressions of one work needs a rule
+  that never diffs an OJ text (with recitals) against a consolidation (without them);
+  that is a follow-up.
+
+## 6. Golden fixtures
+
+`src/lawc/collectors/eu_cellar/fixtures/` holds these cases, recorded on 2026-12-14
+through content negotiation (raw files byte-identical; the SPARQL metadata in the
+reference's `hints`, as discovery builds it):
+
+| Case | What it covers |
+| --- | --- |
+| `gdpr_en` | Regulation (EU) 2016/679 (GDPR), `32016R0679`, English Formex (`formex-05`): 173 recitals, 99 articles in chapters, the `resource_legal` class, OJ L 119 of 2016 |
+| `gdpr_consolidated_en` | `02016R0679-20160504`, the GDPR's consolidation with the 2018 corrigendum: no recitals, `authoritative` false, base act and amending acts |
+| `future_consolidation_en` | `02022D1954-20270813`, a consolidation valid from 2027-08-13 (`formex-06`) |
+| `oj_c_notice_en` | `C/2026/6591`, an OJ C notice (`official-journal-act`, CELEX `52026M12631(01)`), one `txt` provision with a footnote |
+| `oj_c_notice_nl` | the same notice in Dutch |
+| `oj_c_notice_xhtml` | the same notice in English XHTML, the fallback format |
+| `wrong_language` | the Dutch notice under a reference for English: refused |
+| `feed_page` | a feed page passed to the parser: refused |
+
+The discovery tests replay recorded feed pages and SPARQL answers through a mock
+transport (`tests/collectors/eu_cellar/recorded/`): a feed page of 2026-12-11 trimmed to
+a few dozen entries (each kept entry byte-identical), with works notified twice and the
+template text in `<id>`.
+
+## 7. Health baselines
+
+Works of the three classes by the day of their last modification in CELLAR (SPARQL,
+2026-12-14; a work modified on several days counts on the last). `resource_legal` here
+excludes OJ acts, which are also sector-3 `resource_legal` works:
+
+| Day | `official-journal-act` | `act_consolidated` | `resource_legal` | Total |
+| --- | --- | --- | --- | --- |
+| Tue 2026-12-01 | 45 | 40 | 0 | 85 |
+| Wed 2026-12-02 | 4,422 | 0 | 17 | 4,439 |
+| Thu 2026-12-03 | 5,096 | 10 | 33 | 5,139 |
+| Fri 2026-12-04 | 14 | 10 | 17 | 41 |
+| Mon 2026-12-07 | 19 | 0 | 16 | 35 |
+| Tue 2026-12-08 | 147 | 0 | 5 | 152 |
+| Wed 2026-12-09 | 79 | 26 | 9 | 114 |
+| Thu 2026-12-10 | 46 | 112 | 2 | 160 |
+| Fri 2026-12-11 | 34 | 22 | 3 | 59 |
+| Mon 2026-12-14 (to 22:00) | 148 | 10 | 7 | 165 |
+
+No work was modified on the weekends. 2 and 3 December were a **mass re-ingestion**:
+CELLAR rewrote about 9,500 OJ acts, a quarter of the 35,417 it holds. The same day the
+collection held 76,266 consolidations and 232,787 sector-3 works (OJ L acts included),
+about 300,000 works in the three classes.
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `volume_min`, `volume_max` | 0, 5,000 | see below |
+| `required_fields` | `work.type`, `expression.title`, `provisions`, `provisions.text` | every expression has a class, a title (SPARQL gives one in every language) and text; `provisions.text` makes a parser that blanks the text quarantine |
+| `change_threshold` | 0.02 | see below |
+
+**The volume band.** It applies until the source has three publishable runs on the same
+weekday. Volume is the run's discovered references, one per work and language: 3.9 per
+work on average (most works have all four languages). A daily run reads about three days
+(48 hours of overlap): the busiest three weekdays above, 8 to 10 December, hold 426 works,
+about 1,700 references. The live discovery from Friday 2026-12-11 to Monday evening found
+773 references for 198 works. Weekends and the OJ's holiday break bring nothing, so
+`volume_min` is 0. 5,000 leaves room for a busy week; a mass re-ingestion such as 2 and
+3 December (about 37,000 references) is above it, which the run notes. Such a run fetches
+every one of those files at one request a second, about ten hours.
+
+**The change threshold.** W6 holds a run when the works it changes or withdraws are more
+than the threshold's share of the works published before it. The collector never
+withdraws (section 3). A run's three-day window touches at most about 430 works, many of
+them new (an `added` work never counts); if every one changed, that is 0.14% of the
+300,000 works a backfill brings in. 0.02 therefore holds no normal run, and holds for
+review a source-side rewrite that changes 6,000 works or more, such as a re-ingestion
+like December's if it changed the text or the metadata the collector keeps. **The
+framework default of 0.20 would not hold normal runs either**, once the backfill has
+run, but it would let a rewrite of 60,000 works through. Before the backfill any
+threshold can hold: the first days' few hundred works make one day's changes a large
+share. That is why `enabled` stays false until a backfill has run.
+
+## 8. Verification
+
+Verified on 2026-12-14:
+
+- `uv run lawc replay eu_cellar`: every golden fixture matches (8/8).
+- The tests in `tests/collectors/eu_cellar/` replay the recorded feed page and SPARQL
+  answers: the 43 entries of the trimmed page key on `cellarId` to 14 works (one of them
+  notified 17 times), never on the Atom id; with the sweep, discovery gives 21 references
+  for 6 works and counts every skip. `test_cellar_hosts.py` asserts that no host policy
+  names EUR-Lex and that a fetch to `eur-lex.europa.eu`, directly or through a redirect,
+  is refused without a request.
+- **Live discovery against SPARQL.** `uv run lawc discover eu_cellar --date 2026-12-11`
+  (run on 2026-12-14 at 22:14 CET, so the window ran to Monday evening) found 773
+  references for 198 works with 72 requests, all `ok`. An independent SPARQL query of
+  the OJ acts published on 2026-12-11 lists 17 in OJ L and 19 in OJ C, 36 in all.
+  Discovery found 33 of them: 15 of OJ L and 18 of OJ C. The three it left out are
+  corrigenda published in one language only (Latvian `32000L0043R(07)`, Italian
+  `32020R0741R(02)`, Polish `52022XC0630(01)R(02)`), skipped as `no_text_language` by
+  design. Monday's OJ acts showed the same: 115 of 119 found, the four others
+  single-language corrigenda (Swedish, Bulgarian, Slovenian). Every OJ act found that
+  was published on those days is on SPARQL's lists (148); the other 50 works found are
+  works of the three classes that CELLAR modified in the window.

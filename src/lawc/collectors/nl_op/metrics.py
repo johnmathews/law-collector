@@ -1,9 +1,8 @@
-"""nl_op's Prometheus metric: items discovery skipped (lane a's `lawc_collector_` prefix)."""
+"""nl_op's Prometheus metric: the shared skipped-items counter, re-exported.
 
-from prometheus_client import Counter
+The counter lives in `lawc.collectors.metrics` since eu_cellar counts its skips too.
+"""
 
-SKIPPED = Counter(
-    "lawc_collector_skipped_items",
-    "Publications a collector's discovery skipped, counted once per discovery.",
-    ["source", "reason", "collection"],
-)
+from lawc.collectors.metrics import SKIPPED
+
+__all__ = ["SKIPPED"]

@@ -1,0 +1,55 @@
+# eu_cellar: EU legislation, consolidated texts and the Official Journal from CELLAR.
+# docs/sources/eu-cellar.md explains every value. Validated by
+# lawc.collectors.source_config; unknown keys are errors. The classes and languages in
+# scope are in classify.py: source.toml has no key for them.
+key = "eu_cellar"
+name = "EU legislation and the Official Journal (CELLAR)"
+jurisdiction = "EU"
+# Enable after a backfill (`lawc backfill eu_cellar --from <date> --to <today>`), so the
+# hold rule measures a day's changes against the collection, not against a few days of it.
+enabled = false
+description = "OJ L and C acts, sector-3 legislation and consolidated texts from CELLAR: metadata in all 24 languages, text in Dutch, English, German and French."
+# The Formex schema families the main XML declares (formex-05.xx, formex-06.xx), and the
+# XHTML fallback (F15). docs/sources/eu-cellar.md §5.
+schema_versions = ["formex-05", "formex-06", "xhtml"]
+
+[endpoints]
+# The ingestion notification feed (Atom, 1,000 work notifications a page).
+feed = "https://publications.europa.eu/webapi/notification/ingestion"
+# The SPARQL endpoint: metadata, the sweep and the backfill.
+sparql = "https://publications.europa.eu/webapi/rdf/sparql"
+# Content negotiation: /<uuid> with Accept and Accept-Language answers 303 to the file.
+cellar = "https://publications.europa.eu/resource/cellar"
+
+# The only host. Content negotiation redirects to http://publications.europa.eu/... (same
+# host); no policy for eur-lex.europa.eu, so the fetch layer refuses it, redirects
+# included (F1).
+[hosts."publications.europa.eu"]
+accept = "application/xml"
+rate_per_second = 1
+burst = 2
+max_concurrency = 2
+
+[hosts."publications.europa.eu".timeouts]
+read = 120.0
+
+[schedule]
+# The OJ appears early in the morning (the feed of 2026-12-11 announced that day's OJ
+# acts between 00:00 and 03:00 CET); 07:15 Amsterdam time picks it up. The 48-hour
+# overlap rereads two days of the feed.
+cron = "15 7 * * *"
+timezone = "Europe/Amsterdam"
+overlap_hours = 48
+initial_lookback_days = 2
+
+[health]
+volume_min = 0
+volume_max = 5000
+required_fields = ["work.type", "expression.title", "provisions", "provisions.text"]
+change_threshold = 0.02
+
+[licence]
+name = "Commission Decision 2011/833/EU on the reuse of Commission documents (commercial reuse with attribution); EUR-Lex reuse exceptions unconfirmed (F11)"
+url = "http://data.europa.eu/eli/dec/2011/833/oj"
+attribution = "© European Union, https://eur-lex.europa.eu (source: Publications Office of the European Union, CELLAR)"
+takedown = "CELLAR has no withdrawal signal the collector trusts: a delete notification is counted, never applied; the owner takes a work down with lawc.pipeline.takedown."
