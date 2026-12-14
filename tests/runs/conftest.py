@@ -1,0 +1,157 @@
+"""Fixtures for run tests: W3's Postgres fixtures, the toy source and a scripted toy API.
+
+Postgres follows the stack convention (plan §10): the fixtures are W3's, from
+`tests/db/conftest.py`, loaded by path and re-exported here so this directory gets the
+same isolated `lawc_test_*` databases (skipped when Postgres is down, failing instead
+under `LAWC_REQUIRE_STACK=1`). The toy source's HTTP API is an `httpx2.MockTransport`;
+no test touches the network.
+"""
+
+import asyncio
+import importlib.util
+import json
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import httpx2
+import pytest
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from lawc.blobstore import InMemoryBlobStore
+from lawc.collectors.registry import RegisteredSource, load_source_package
+from lawc.db.session import create_session_factory
+from lawc.runs.service import RunEnvironment
+
+TESTS = Path(__file__).resolve().parents[1]
+TOY_DIR = TESTS / "collectors" / "toy_source"
+TOY_FIXTURES = TOY_DIR / "fixtures"
+TOY_HOST = "toy.example.test"
+
+
+def _load_db_conftest() -> ModuleType:
+    path = TESTS / "db" / "conftest.py"
+    spec = importlib.util.spec_from_file_location("lawc_tests_db_fixtures", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_db = _load_db_conftest()
+postgres_available = _db.postgres_available
+template_database = _db.template_database
+fresh_database_url = _db.fresh_database_url
+empty_database_url = _db.empty_database_url
+make_alembic_config = _db.make_alembic_config
+alembic_config = _db.alembic_config
+REQUIRE_STACK: bool = _db.REQUIRE_STACK
+
+
+@pytest.fixture
+def toy() -> RegisteredSource:
+    return load_source_package(TOY_DIR)
+
+
+def toy_document(native_id: str, *, schema: str = "toy-1", text: str = "Tekst.") -> bytes:
+    """A toy document's bytes."""
+    body: dict[str, Any] = {
+        "schema": schema,
+        "id": native_id,
+        "version": f"{native_id}@2026-01-01",
+        "language": "nl",
+        "title": f"Wet {native_id}",
+        "valid_from": "2026-01-01",
+    }
+    if schema == "toy-2":
+        body["sections"] = [{"nr": "1", "kop": None, "body": text}]
+    else:
+        body["articles"] = [{"number": "1", "heading": None, "text": text}]
+    return json.dumps(body).encode()
+
+
+@dataclass
+class ToyApi:
+    """The toy source's API, scripted: a feed of items, and documents by id.
+
+    `feed_gate`, when set, makes the feed wait until the test opens it (to hold a run
+    open while a second one starts). `requests` records every request; `etags` answers
+    conditional requests for a document with 304.
+    """
+
+    items: list[dict[str, Any]] = field(default_factory=list)
+    documents: dict[str, bytes] = field(default_factory=dict)
+    statuses: dict[str, int] = field(default_factory=dict)
+    feed_status: int = 200
+    etags: dict[str, str] = field(default_factory=dict)
+    feed_gate: asyncio.Event | None = None
+    feed_entered: asyncio.Event = field(default_factory=asyncio.Event)
+    requests: list[httpx2.Request] = field(default_factory=list)
+
+    document = staticmethod(toy_document)
+
+    def add(self, native_id: str, body: bytes | None = None, **item: Any) -> None:
+        url = f"https://{TOY_HOST}/docs/{native_id}.json"
+        self.items.append({"id": native_id, "action": "added", "url": url, **item})
+        self.documents[native_id] = body if body is not None else toy_document(native_id)
+
+    def withdraw(self, native_id: str) -> None:
+        self.items.append({"id": native_id, "action": "withdrawn", "reason": "Verwijderd"})
+
+    async def handle(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        path = request.url.path
+        if path in {"/changes", "/all"}:
+            self.feed_entered.set()
+            if self.feed_gate is not None:
+                await self.feed_gate.wait()
+            return httpx2.Response(self.feed_status, json={"items": self.items})
+        native_id = path.removeprefix("/docs/").removesuffix(".json")
+        if native_id in self.statuses:
+            return httpx2.Response(self.statuses[native_id], text="no")
+        if native_id not in self.documents:
+            return httpx2.Response(404, text="not found")
+        etag = self.etags.get(native_id)
+        if etag is not None and request.headers.get("if-none-match") == etag:
+            return httpx2.Response(304, headers={"ETag": etag})
+        headers = {"Content-Type": "application/json"}
+        if etag is not None:
+            headers["ETag"] = etag
+        return httpx2.Response(200, content=self.documents[native_id], headers=headers)
+
+    def transport(self) -> httpx2.MockTransport:
+        return httpx2.MockTransport(self.handle)
+
+
+@pytest.fixture
+def toy_api() -> ToyApi:
+    return ToyApi()
+
+
+@pytest.fixture
+def blobstore() -> InMemoryBlobStore:
+    return InMemoryBlobStore()
+
+
+MakeEnvironment = Callable[..., RunEnvironment]
+
+
+@pytest.fixture
+async def run_env(
+    fresh_database_url: str, toy_api: ToyApi, blobstore: InMemoryBlobStore
+) -> AsyncIterator[RunEnvironment]:
+    """A run environment on a private migrated database, the toy API and an in-memory store."""
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    env = RunEnvironment(
+        engine=engine,
+        session_factory=create_session_factory(engine),
+        blobstore=blobstore,
+        transport=toy_api.transport(),
+    )
+    try:
+        yield env
+    finally:
+        await engine.dispose()

@@ -1,0 +1,13 @@
+{
+  "schema": "toy-2",
+  "id": "TOY-3",
+  "type": "gazette_publication",
+  "language": "nl",
+  "title": "Besluit speelgoedkeuring",
+  "valid_from": "2026-12-11",
+  "published_on": "2026-12-11",
+  "gazette": "Stcrt. 2026, 29643",
+  "sections": [
+    {"nr": "I", "kop": "Keuring", "body": "Speelgoed wordt gekeurd."}
+  ]
+}

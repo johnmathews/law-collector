@@ -1,0 +1,11 @@
+{
+  "ref": {
+    "native_id": "TOY-1",
+    "url": "https://toy.example.test/docs/TOY-1.json",
+    "expression_native_id": "TOY-1@2026-01-01",
+    "route": "changes"
+  },
+  "source_url": "https://toy.example.test/docs/TOY-1.json",
+  "retrieved_at": "2026-12-14T03:30:00+00:00",
+  "media_type": "application/json"
+}

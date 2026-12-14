@@ -61,7 +61,8 @@ make help       # every target
 
 Settings are environment variables with the `LAWC_` prefix, read from `.env`
 (see `.env.example` and `src/lawc/config.py`). The image runs one role per container:
-`python -m lawc api` or `python -m lawc worker`.
+`python -m lawc api` or `python -m lawc worker`. The same `lawc` command runs, backfills
+and replays sources (`uv run lawc --help`; [the collector framework](docs/collectors.md)).
 
 ## CI and releases
 

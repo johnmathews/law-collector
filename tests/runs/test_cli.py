@@ -1,0 +1,284 @@
+"""The `lawc` command line: run, backfill, new-source, replay, sources, worker and api."""
+
+import json
+import shutil
+import urllib.request
+from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from lawc import cli
+from lawc.blobstore import InMemoryBlobStore
+from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
+from lawc.config import Settings, get_settings
+from lawc.db.models import Run
+from lawc.db.session import create_session_factory
+from lawc.runs import worker as worker_module
+from lawc.runs.service import RunEnvironment
+
+if TYPE_CHECKING:
+    from tests.runs.conftest import ToyApi
+
+
+@pytest.fixture
+def toy_registry(toy: RegisteredSource, monkeypatch: pytest.MonkeyPatch) -> Registry:
+    registry = Registry([toy])
+    monkeypatch.setattr(cli, "load_registry", lambda: registry)
+    return registry
+
+
+@pytest.fixture
+def cli_database(fresh_database_url: str) -> Iterator[str]:
+    """Point the CLI's settings at a private migrated database.
+
+    A patch of its own, undone before the database is dropped: the drop connects with
+    the settings defaults, and must not see this URL.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("LAWC_DATABASE_URL", fresh_database_url)
+        get_settings.cache_clear()
+        yield fresh_database_url
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+async def cli_env(
+    cli_database: str,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncIterator[RunEnvironment]:
+    """Make the CLI's runs use the toy API and an in-memory blob store."""
+    engine = create_async_engine(cli_database, poolclass=NullPool)
+    env = RunEnvironment(
+        engine=engine,
+        session_factory=create_session_factory(engine),
+        blobstore=InMemoryBlobStore(),
+        transport=toy_api.transport(),
+    )
+
+    def open_environment(settings: Settings) -> RunEnvironment:
+        assert settings.database_url == cli_database
+        return env
+
+    monkeypatch.setattr(cli, "open_environment", open_environment)
+    try:
+        yield env
+    finally:
+        await engine.dispose()
+
+
+async def _runs(env: RunEnvironment) -> list[Run]:
+    async with env.session_factory() as session:
+        return list((await session.scalars(select(Run).order_by(Run.id))).all())
+
+
+# --- run and backfill ------------------------------------------------------------ #
+
+
+async def test_run_runs_inline_and_prints_the_outcome(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    toy_api.add("A")
+    code = await cli.main_async(["run", "toy_source", "--since", "2026-12-01"])
+    assert code == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["status"] == "succeeded"
+    assert printed["parsed"] == 1
+    assert printed["since"] == "2026-12-01T00:00:00+00:00"
+    [run] = await _runs(cli_env)
+    assert run.kind == "manual"
+
+
+async def test_a_failed_run_exits_1(
+    toy_registry: Registry, cli_env: RunEnvironment, toy_api: "ToyApi"
+) -> None:
+    toy_api.feed_status = 500
+    assert await cli.main_async(["run", "toy_source"]) == 1
+
+
+async def test_backfill_runs_its_window(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    toy_api.add("A")
+    code = await cli.main_async(
+        ["backfill", "toy_source", "--from", "2020-01-01", "--to", "2020-12-31"]
+    )
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["window"] == ["2020-01-01", "2020-12-31"]
+    assert toy_api.requests[0].url.params["from"] == "2020-01-01"
+
+
+async def test_run_of_an_unknown_source_exits_2(
+    toy_registry: Registry, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await cli.main_async(["run", "nope"]) == 2
+    assert "toy_source" in capsys.readouterr().err
+
+
+async def test_a_naive_since_is_refused(toy_registry: Registry) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        await cli.main_async(["run", "toy_source", "--since", "2026-12-01T10:00:00"])
+    assert excinfo.value.code == 2
+
+
+async def test_run_defer_queues_a_job_and_a_second_one_is_refused(
+    toy_registry: Registry, cli_database: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await cli.main_async(["run", "toy_source", "--defer", "--route", "all"]) == 0
+    assert "queued" in capsys.readouterr().out
+    assert await cli.main_async(["run", "toy_source", "--defer"]) == 3
+    assert "already waiting" in capsys.readouterr().err
+
+
+async def test_backfill_defer_queues_its_window(
+    toy_registry: Registry, cli_database: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = await cli.main_async(
+        ["backfill", "toy_source", "--from", "2020-01-01", "--to", "2020-01-31", "--defer"]
+    )
+    assert code == 0
+    assert "queued" in capsys.readouterr().out
+
+
+async def test_a_busy_source_exits_3(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy: RegisteredSource,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Hold the source's lock, as a running worker job would.
+    from lawc.runs.locking import source_lock
+    from lawc.runs.service import ensure_source
+
+    source_id = await ensure_source(cli_env, toy)
+    async with source_lock(cli_env.engine, source_id, toy.key):
+        assert await cli.main_async(["run", "toy_source"]) == 3
+    assert "already in progress" in capsys.readouterr().err
+
+
+# --- new-source and replay ---------------------------------------------------------- #
+
+
+async def test_new_source_scaffolds_a_package(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await cli.main_async(["new-source", "demo", "--dest", str(tmp_path)]) == 0
+    assert (tmp_path / "demo" / "source.toml").is_file()
+    out = capsys.readouterr().out
+    assert str(tmp_path / "demo") in out
+    assert "docs/sources/README.md" in out
+    assert await cli.main_async(["new-source", "demo", "--dest", str(tmp_path)]) == 2
+
+
+async def test_replay_passes_on_the_toy(
+    toy_registry: Registry, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await cli.main_async(["replay", "toy_source"]) == 0
+    assert "4/4 fixtures match" in capsys.readouterr().out
+
+
+@pytest.fixture
+def broken_toy(toy: RegisteredSource, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    target = tmp_path / "toy_source"
+    shutil.copytree(toy.path, target, ignore=shutil.ignore_patterns("__pycache__"))
+    expected = target / "fixtures" / "basic.expected.json"
+    data: dict[str, Any] = json.loads(expected.read_text(encoding="utf-8"))
+    data["expression"]["title"] = "Wet op het spel"
+    expected.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(cli, "load_registry", lambda: Registry([load_source_package(target)]))
+    return target
+
+
+async def test_replay_shows_the_field_that_differs_and_exits_1(
+    broken_toy: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await cli.main_async(["replay", "toy_source"]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL    toy_source/basic" in out
+    assert "expression.title: expected 'Wet op het spel', got 'Wet op het speelgoed'" in out
+
+
+async def test_replay_update_rewrites_and_then_passes(
+    broken_toy: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await cli.main_async(["replay", "toy_source", "--update"]) == 0
+    assert "UPDATED toy_source/basic" in capsys.readouterr().out
+    assert await cli.main_async(["replay", "toy_source", "--case", "basic"]) == 0
+
+
+async def test_sources_lists_the_registry(
+    toy_registry: Registry, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await cli.main_async(["sources"]) == 0
+    out = capsys.readouterr().out
+    assert "toy_source" in out
+    assert "30 4 * * *" in out
+    assert "disabled" in out
+
+
+async def test_sources_says_when_there_are_none(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "load_registry", lambda: Registry([]))
+    assert await cli.main_async(["sources"]) == 0
+    assert "no sources registered yet" in capsys.readouterr().out
+
+
+# --- processes ---------------------------------------------------------------------- #
+
+
+def test_main_without_a_command_exits_with_usage(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main([])
+    assert excinfo.value.code == 2
+    assert "worker" in capsys.readouterr().err
+
+
+@pytest.fixture
+def no_logging_setup(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setattr(cli, "configure_logging", lambda level: None)
+    yield
+
+
+def test_api_and_worker_dispatch(monkeypatch: pytest.MonkeyPatch, no_logging_setup: None) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(cli, "run_api", lambda settings: calls.append("api"))
+
+    async def fake_worker(settings: Settings) -> None:
+        calls.append("worker")
+
+    monkeypatch.setattr(cli, "run_worker", fake_worker)
+    assert cli.main(["api"]) == 0
+    assert cli.main(["worker"]) == 0
+    assert calls == ["api", "worker"]
+
+
+async def test_the_worker_serves_metrics_and_stops_when_idle(
+    cli_database: str, no_logging_setup: None
+) -> None:
+    settings = Settings(_env_file=None, database_url=cli_database, metrics_port=0)
+    served: list[str] = []
+
+    def on_started(port: int) -> None:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as response:
+            served.append(response.read().decode())
+
+    await worker_module.run_worker(
+        settings,
+        Registry([]),
+        wait=False,
+        install_signal_handlers=False,
+        on_started=on_started,
+    )
+    assert "lawc_build_info" in served[0]

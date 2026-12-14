@@ -4,6 +4,9 @@ The URL comes from, in order: `config.attributes["database_url"]` (set by code, 
 the tests), `sqlalchemy.url` in the config, then `Settings.database_url`
 (LAWC_DATABASE_URL). Code can also pass an open sync connection as
 `config.attributes["connection"]`.
+
+procrastinate's tables (migration 0002) are not models; `include_name` keeps
+autogenerate from proposing to drop them.
 """
 
 import asyncio
@@ -17,6 +20,7 @@ from sqlalchemy.pool import NullPool
 from lawc.config import get_settings
 from lawc.db.models import Base
 from lawc.db.session import async_database_url
+from lawc.runs.queue_schema import include_name
 
 config = context.config
 target_metadata = Base.metadata
@@ -43,6 +47,7 @@ def run_migrations_offline() -> None:
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
         compare_server_default=True,
+        include_name=include_name,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -54,6 +59,7 @@ def _run(connection: Connection) -> None:
         target_metadata=target_metadata,
         compare_type=True,
         compare_server_default=True,
+        include_name=include_name,
     )
     with context.begin_transaction():
         context.run_migrations()

@@ -1,0 +1,33 @@
+# The toy source: tests only (enabled = false, so the worker never schedules it).
+key = "toy_source"
+name = "Toy source"
+jurisdiction = "XX"
+enabled = false
+description = "A tiny JSON API used by the framework's own tests."
+schema_versions = ["toy-1", "toy-2"]
+
+[endpoints]
+changes = "https://toy.example.test/changes"
+all = "https://toy.example.test/all"
+
+[hosts."toy.example.test"]
+accept = "application/json"
+rate_per_second = 1000
+burst = 1000
+max_concurrency = 10
+
+[schedule]
+cron = "30 4 * * *"
+timezone = "Europe/Amsterdam"
+
+[health]
+volume_min = 0
+volume_max = 100
+required_fields = ["expression.title", "provisions", "provisions.text"]
+change_threshold = 0.5
+
+[licence]
+name = "CC0 1.0"
+url = "https://creativecommons.org/publicdomain/zero/1.0/"
+attribution = "Toy data, no attribution needed."
+takedown = "Withdrawn items become tombstones in the next run."

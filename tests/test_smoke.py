@@ -12,6 +12,7 @@ def test_package_has_a_version() -> None:
 
 
 def test_modules_import() -> None:
+    import lawc.cli
     import lawc.config
     import lawc.logging
     import lawc.metrics
@@ -20,7 +21,8 @@ def test_modules_import() -> None:
     assert lawc.config.Settings is not None
     assert lawc.logging.configure_logging is not None
     assert lawc.metrics.start_metrics_server is not None
-    assert lawc.roles.main is not None
+    assert lawc.roles.create_app is not None
+    assert lawc.cli.main is not None
 
 
 def test_module_entry_point_prints_help() -> None:

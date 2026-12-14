@@ -1,7 +1,7 @@
-"""Run a law-collector process: `python -m lawc api|worker`."""
+"""Run a law-collector command: `python -m lawc api|worker|run|...` (the image's entry point)."""
 
 import sys
 
-from lawc.roles import main
+from lawc.cli import main
 
 sys.exit(main())
