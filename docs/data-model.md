@@ -9,11 +9,12 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migrations `0001`, `0003` and `0004`. Migration `0002` adds the job queue's own tables
+> migrations `0001`, `0003`, `0004` and `0005`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
 > which are not models; `0003` adds `staged_item`, where a run stages what it found
 > until [the pipeline](pipeline.md) judges and publishes it; `0004` adds `api_key` and
-> `api_usage`, the API's keys and their daily counts ([API](api.md)). Why the model looks like this:
+> `api_usage`, the API's keys and their daily counts ([API](api.md)); `0005` adds
+> `agent_session`, the repair agent's budget record ([repair agent](repair-agent.md#7-budget)). Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -195,6 +196,7 @@ database.
 | `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; kept after publishing |
 | `api_key` | One API key: public `prefix`, `key_sha256` (the SHA-256 of the whole key, never the key), `owner`, `label`, `daily_quota` (NULL: the default), `created_at`, `revoked_at` | `prefix` unique, 12 of `a-z0-9`; `key_sha256` unique, lowercase hex; `owner` not empty; quota above 0; revoked no earlier than created; revoked, never deleted |
 | `api_usage` | A key's requests on one UTC day: `requests` (counted toward the quota) and `throttled` (refused with a 429) | Key (`api_key_id`, `day`); counts not negative; one atomic upsert per request ([API §4.3](api.md#43-the-usage-table)) |
+| `agent_session` | One repair-agent session, or one refused: `session_key`, `source_key`, `model`, `month` (the first day of the UTC month it counts against), the caps in force, `reserved_usd` (the session cap while running), `spent_usd` (the proxy's committed amount: the metered spend plus the worst case of any request in flight when the session stopped, or the whole cap when that is unknown), `refusal_reason` | `session_key` unique; `month` the first of a month, indexed; money `NUMERIC(12,6)`, not negative; `finished_at` set exactly when the status is not `running`; `spent_usd` set exactly when it is `finished` or `failed`; a refusal has a reason and reserves nothing ([repair agent §7](repair-agent.md#7-budget)) |
 
 Values held as text with a check constraint (not Postgres enum types, so a migration
 can add or remove one in a single transaction):
@@ -208,6 +210,7 @@ can add or remove one in a single transaction):
 | `change_event.kind` | `added`, `modified`, `removed`, `renumbered`, `withdrawn` (payload: [change events](pipeline.md#6-change-events)) |
 | `staged_item.kind` | `document`, `withdrawal` |
 | `tombstone.reason` | `source_withdrawn`, `takedown` |
+| `agent_session.status` | `running` (its cap reserved), `finished`, `failed` (both settled with the proxy's committed amount), `refused` (would have crossed the monthly cap; no container started) |
 
 `FetchStateRepository.record_fetch` upserts a URL's state. An `ok` replaces the
 validators and body hash with what it was given, None included. Any other outcome keeps
@@ -250,12 +253,12 @@ pgvector is installed by migration `0001` and unused until M1.1.
 ## 10. Verification
 
 Verified on 2026-12-14 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
-`LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api`, which covers:
+`LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api tests/healer`, which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
-  database (through `0004`, the API tables), with nothing left after the downgrade;
-  `0004` down to `0003` and back; and the models and the migrations in agreement
-  (`test_db_migrations.py`)
+  database (through `0005`, the agent's budget table), with nothing left after the
+  downgrade; `0004` down to `0003` and `0005` down to `0004`, and back; and the models
+  and the migrations in agreement (`test_db_migrations.py`)
 - `as_of` before, at and after each boundary of a future-dated EU consolidation and of
   an NL version closed later, the overlap rule and efficacy (`test_db_as_of.py`)
 - a tombstoned work left out of every read path (`test_db_tombstones.py`)
@@ -264,3 +267,6 @@ Verified on 2026-12-14 against Postgres 17.12 (pgvector 1.0.0) in the local stac
 - staging, publishing, quarantine and tombstones end to end (`tests/pipeline`)
 - `api_key` holding only the key's hash, and `api_usage` counting per key per UTC day,
   with 20 concurrent requests admitting exactly the quota (`tests/api`)
+- `agent_session`: reservations, refusals at the monthly cap, settlement, concurrent
+  reservations of which only those that fit are admitted, and its constraints
+  (`tests/healer/test_budget.py`)

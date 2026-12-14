@@ -12,7 +12,7 @@
 > CI fails if one is missing (`scripts/check_adr_digest.py`). A new ADR updates
 > this file in the same pull request.
 
-Written 2026-12-14 against ADRs 0001 to 0014.
+Written 2026-12-14 against ADRs 0001 to 0015.
 
 ## 1. Toolchain and code
 
@@ -56,5 +56,6 @@ Written 2026-12-14 against ADRs 0001 to 0014.
 
 - **Claude Agent SDK in an owned container.** Egress only through a proxy that allows `api.anthropic.com` and injects the key. No secrets in the container. Output is a patch, host code opens the PR, and the owner approves. ([0009](0009-repair-agent-agent-sdk-owned-container.md))
 - **Hard cap of $50 a month, checked before each session, with a Pushover alert at the cap.** ([0010](0010-agent-budget-cap.md))
+- **The sandbox: a runner with no network at all, one egress proxy per session, and a stdio tool channel.** The proxy alone holds the key, forwards only `/v1/messages` to `api.anthropic.com`, refuses server-side tools and meters the session's spend; each session reserves its cap in Postgres before it starts. ([0015](0015-repair-agent-sandbox.md))
 
-- **In force:** 0009, 0010
+- **In force:** 0009, 0010, 0015

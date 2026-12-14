@@ -36,6 +36,8 @@ M1_TABLES = {
 STAGING_TABLES = {"staged_item"}
 # Migration 0004 adds API keys and their daily usage (W13).
 API_TABLES = {"api_key", "api_usage"}
+# Migration 0005 adds the repair agent's budget record (W11).
+HEALER_TABLES = {"agent_session"}
 M1_FUNCTIONS = {
     "lawc_append_only",
     "lawc_change_event_serialize",
@@ -99,7 +101,7 @@ def test_offline_sql_creates_the_extension_and_every_table(
     command.upgrade(config, "head", sql=True)
     sql = config.output_buffer.getvalue()
     assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
-    for table in M1_TABLES | STAGING_TABLES | API_TABLES:
+    for table in M1_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES:
         assert f"CREATE TABLE {table} " in sql, table
 
 
@@ -111,9 +113,9 @@ def test_upgrade_downgrade_upgrade(
     command.upgrade(config, "head")
     upgraded = _schema(empty_database_url)
     # Migration 0002 adds procrastinate's queue tables (W5), 0003 the staging table (W6),
-    # 0004 the API's keys and usage (W13).
+    # 0004 the API's keys and usage (W13), 0005 the agent's budget record (W11).
     assert upgraded["tables"] == (
-        M1_TABLES | QUEUE_TABLES | STAGING_TABLES | API_TABLES | {"alembic_version"}
+        M1_TABLES | QUEUE_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES | {"alembic_version"}
     )
     assert "vector" in upgraded["extensions"]
     assert upgraded["functions"] == M1_FUNCTIONS
@@ -140,6 +142,19 @@ def test_0004_downgrades_to_0003_and_back(
     assert tables >= STAGING_TABLES
     command.upgrade(config, "0004")
     assert _schema(empty_database_url)["tables"] >= API_TABLES
+
+
+def test_0005_downgrades_to_0004_and_back(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+    command.downgrade(config, "0004")
+    tables = _schema(empty_database_url)["tables"]
+    assert not tables & HEALER_TABLES
+    assert tables >= API_TABLES
+    command.upgrade(config, "0005")
+    assert _schema(empty_database_url)["tables"] >= HEALER_TABLES
 
 
 def _diff(connection: Connection, metadata: MetaData) -> list[object]:
