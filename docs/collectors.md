@@ -290,6 +290,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc replay <key> [--case C] [--update]` | replays golden fixtures (section 4) |
 | `lawc new-source <key> [--dest DIR]` | scaffolds a source package |
 | `lawc keys create --owner O [--label L] [--quota N]` | issues an API key and prints it once; `lawc keys list` lists keys without their secrets, `lawc keys revoke <prefix>` revokes one at once ([keys from the command line](api.md#9-keys-from-the-command-line)) |
+| `lawc keys demo` | seeds the local demo API key once and prints it; refused unless `LAWC_ENV=local` is set explicitly ([the demo key](api.md#9-keys-from-the-command-line)) |
 | `lawc openapi [--output FILE]` | writes the API's OpenAPI description (stdout by default); CI runs it so a description that cannot be built fails the build ([the API](api.md#8-the-reference-at-docs-and-openapijson)) |
 
 `--since` takes a date (midnight UTC) or an ISO date-time with a timezone. A held run

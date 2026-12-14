@@ -2,13 +2,13 @@
 
 Acceptance (W13): a request without a key gets a 401 problem body that says how to get
 a key; a revoked key gets a 401, different from the missing key's, that does not say
-whether some other key exists. The local demo key works locally and nowhere else.
+whether some other key exists. The local demo key has its own file,
+`test_api_demo_key.py`.
 """
 
 import hashlib
 import logging
 import re
-from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import pytest
@@ -21,13 +21,11 @@ from lawc.api.auth import (
     DEMO_PREFIX,
     KEY_LENGTH,
     create_key,
-    ensure_demo_key,
     generate_key,
     hash_key,
     parse_key,
     revoke_key,
 )
-from lawc.config import Settings
 from lawc.db.models.api import ApiKey
 
 if TYPE_CHECKING:
@@ -145,15 +143,6 @@ async def test_create_key_refuses_a_blank_owner_and_a_zero_quota(
             await create_key(session, owner=" ")
         with pytest.raises(ValueError, match="at least 1"):
             await create_key(session, owner="ana@example.com", daily_quota=0)
-
-
-async def test_the_demo_key_cannot_be_seeded_outside_a_local_stack(
-    sessions: async_sessionmaker[AsyncSession],
-    production_settings: Callable[..., Settings],
-) -> None:
-    async with sessions.begin() as session:
-        with pytest.raises(PermissionError, match="LAWC_ENV=production"):
-            await ensure_demo_key(session, production_settings())
 
 
 # --- refusals ----------------------------------------------------------------------- #
@@ -304,49 +293,6 @@ async def test_revoking_twice_keeps_the_first_date(
     assert second.revoked_at == first.revoked_at
     async with sessions.begin() as session:
         assert await revoke_key(session, "nosuchprefix") is None
-
-
-# --- the local demo key --------------------------------------------------------------- #
-
-
-async def test_the_demo_key_works_on_a_local_stack_and_seeds_its_owner_once(
-    client: TestClient, sessions: async_sessionmaker[AsyncSession]
-) -> None:
-    for _ in range(2):
-        response = client.get("/v1/sources", headers=bearer(DEMO_API_KEY))
-        assert response.status_code == 200, response.text
-    async with sessions() as session:
-        rows = (await session.scalars(select(ApiKey))).all()
-    assert [(row.prefix, row.owner, row.label) for row in rows] == [
-        (DEMO_PREFIX, "demo@example.com", "demo")
-    ]
-    assert rows[0].key_sha256 == hash_key(DEMO_API_KEY)
-
-
-async def test_the_demo_key_is_never_accepted_in_production(
-    make_client: "MakeClient",
-    production_settings: Callable[..., Settings],
-    sessions: async_sessionmaker[AsyncSession],
-) -> None:
-    # A local process seeds the demo row; a production process on the same database
-    # (a copied local database, say) must still refuse the key, and seed nothing.
-    local = make_client()
-    assert local.get("/v1/sources", headers=bearer(DEMO_API_KEY)).status_code == 200
-
-    production = make_client(production_settings())
-    _problem(production.get("/v1/sources", headers=bearer(DEMO_API_KEY)), 401, "invalid-api-key")
-
-    async with sessions.begin() as session:
-        await session.execute(text("DELETE FROM api_usage"))
-        await session.execute(text("DELETE FROM api_key"))
-    _problem(production.get("/v1/sources", headers=bearer(DEMO_API_KEY)), 401, "invalid-api-key")
-    async with sessions() as session:
-        assert (await session.scalars(select(ApiKey))).all() == []
-
-
-def test_the_demo_key_is_refused_outside_a_local_stack(make_client: "MakeClient") -> None:
-    client = make_client(env="test")
-    _problem(client.get("/v1/sources", headers=bearer(DEMO_API_KEY)), 401, "invalid-api-key")
 
 
 # --- secrets stay secret ------------------------------------------------------------- #

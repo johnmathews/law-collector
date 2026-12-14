@@ -154,8 +154,8 @@ row comes back, the quota is used up: the request adds one to `throttled` and ge
 
 ### 4.4 Headers
 
-Every response to a request with an accepted key carries three headers, from the IETF
-draft [draft-ietf-httpapi-ratelimit-headers-06](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-ratelimit-headers-06)
+Every response to a request with an accepted key carries three headers, a 500 included,
+from the IETF draft [draft-ietf-httpapi-ratelimit-headers-06](https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-ratelimit-headers-06)
 (December 2022):
 
 | Header | Value |
@@ -343,21 +343,33 @@ database in `LAWC_DATABASE_URL`):
 | `lawc keys create --owner EMAIL [--label TEXT] [--quota N]` | creates a key; prints it once on stdout, and what to do with it on stderr |
 | `lawc keys list` | every key: prefix, owner, label, quota, created, revoked, last day used |
 | `lawc keys revoke PREFIX` | revokes the key with that prefix, at once |
+| `lawc keys demo` | seeds the local demo key, once, and prints it; refused (exit 2) unless `LAWC_ENV=local` is set |
 
 `--owner` is a name or an email. W17 adds accounts: `api_key` then gains an
 `account_id`, filled from `owner`, and nothing else in this design changes.
 
-**The local demo key.** On a local stack (`LAWC_ENV=local`) the key
+**The local demo key.** The key
 `lawc_demo00000000_LocalDemoKeyNeverAcceptedInProduction000000` belongs to
-`demo@example.com` (label `demo`). It has the real key format, and the first request
-that uses it creates its row. Any other environment refuses it before reading the
-database, even if a copied local database holds its row. It is public on purpose,
-like the demo login in `CLAUDE.md`.
+`demo@example.com` (label `demo`) and has the real key format. It is public on purpose,
+like the demo login in `CLAUDE.md`, so it fails closed:
+
+- **It works only where `LAWC_ENV=local` is set explicitly:** in the environment, or in
+  `.env` (the local stack's `.env`, copied from `.env.example`, sets it). A missing
+  `LAWC_ENV` counts as not local, although the setting's default is `local`: a
+  deployment that forgets `LAWC_ENV` refuses the key. The rule is
+  `Settings.demo_credentials_allowed`.
+- **`lawc keys demo` seeds it,** once; running it again changes nothing. A request
+  never creates its row: until it is seeded, the key is unknown (`invalid-api-key`).
+- **Anywhere else, the key is refused before the database is read,** with the answer an
+  unknown key gets, even when a copied local database holds its row.
 
 ```bash
+uv run lawc keys demo   # from the host, with the stack's .env; prints the key
 curl -H "Authorization: Bearer lawc_demo00000000_LocalDemoKeyNeverAcceptedInProduction000000" \
   http://localhost:8100/v1/sources
 ```
+
+Inside Compose, `docker compose exec api python -m lawc keys demo` does the same.
 
 ## 10. Metrics and logs
 
@@ -382,7 +394,9 @@ never logged, and never reaches the database. A refused key, a 429 and every 500
 - **W15:** the same for `routes/watches.py`. A body larger than 1 MiB gets a 413
   problem (`lawc.api.app.BodyLimit`), whether or not it declares its length.
 - **W17:** keys gain `account_id` (section 9). Session-authenticated routes are not
-  `metered_router`s; the guard test lists them when they arrive.
+  `metered_router`s; the guard test lists them when they arrive. Seed and accept the
+  demo sign-in only when `Settings.demo_credentials_allowed` (section 9), not
+  `demo_login_allowed`, which is also true when `LAWC_ENV` is missing.
 - **W18:** set `LAWC_API_ACCESS_CONTACT`; keep `/metrics` off the public hostname; the
   API has no CORS headers and no per-minute burst limit, so Traefik's rate limiting
   is the burst guard.
@@ -396,3 +410,6 @@ missing key's 401 body says how to get a key, a revoked key gets its own 401, a 
 over quota gets a 429 with `Retry-After`, `api_usage` counts requests per key per day
 (also under concurrency), and `/docs` holds no external host. The migration's
 upgrade, downgrade and model agreement are in `tests/db/test_db_migrations.py`.
+`tests/api/test_api_demo_key.py` proves the demo key fails closed: without `LAWC_ENV`
+it is refused like an unknown key, even with its row; no request creates its row; and
+a `.env` copied from `.env.example` lets `lawc keys demo` seed it and the API admit it.

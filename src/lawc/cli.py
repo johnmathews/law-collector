@@ -9,6 +9,7 @@ API keys and description (docs/api.md §9):
                                  issue a key; it is printed once, on stdout
     lawc keys list               every key: prefix, owner, quota, revoked, last used
     lawc keys revoke <prefix>    revoke a key at once
+    lawc keys demo               seed the local demo key (only with LAWC_ENV=local set)
     lawc openapi [--output FILE] write the API's OpenAPI description
 
 Sources:
@@ -26,8 +27,8 @@ only if publishable (docs/pipeline.md).
 Exit codes: 0 success (for a run: published, or held for review); 1 a failed or
 quarantined run, a replay mismatch, a discovery that broke off, a release that could not
 publish, or an OpenAPI description that could not be built; 2 a usage error (an unknown
-source or key prefix, a bad argument, a run that is not held); 3 the source is busy (a
-run is in progress or already queued).
+source or key prefix, a bad argument, a run that is not held, `keys demo` without
+LAWC_ENV=local); 3 the source is busy (a run is in progress or already queued).
 """
 
 import argparse
@@ -44,7 +45,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc import __version__
 from lawc.api.app import export_openapi
-from lawc.api.auth import create_key, list_keys, revoke_key
+from lawc.api.auth import (
+    DEMO_API_KEY,
+    DEMO_PREFIX,
+    create_key,
+    demo_key_refusal,
+    ensure_demo_key,
+    list_keys,
+    revoke_key,
+)
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.base import CollectorError, DocRefKind, SourceHttp, UnknownRouteError
 from lawc.collectors.registry import Registry, RegistryError, UnknownSourceError
@@ -189,6 +198,9 @@ def _parser() -> argparse.ArgumentParser:
     key_commands.add_parser("list", help="list every key, without its secret")
     revoke = key_commands.add_parser("revoke", help="revoke a key at once")
     revoke.add_argument("prefix", help="the key's prefix: the 12 characters after `lawc_`")
+    key_commands.add_parser(
+        "demo", help="seed the local demo key and print it (only with LAWC_ENV=local set)"
+    )
 
     openapi = commands.add_parser("openapi", help="write the API's OpenAPI description")
     openapi.add_argument("--output", type=Path, help="write to this file (default: stdout)")
@@ -373,6 +385,17 @@ def _new_source(args: argparse.Namespace) -> int:
 
 
 async def _keys(args: argparse.Namespace, settings: Settings) -> int:
+    if args.keys_command == "demo":
+        # Refused before any connection: a process that may not hold the demo key does
+        # not touch the database for it.
+        reason = demo_key_refusal(settings)
+        if reason is not None:
+            _error(
+                f"won't seed the demo API key: {reason}. The demo key is public, so it "
+                "exists only on a local stack that says so: set LAWC_ENV=local (the local "
+                "stack's .env, copied from .env.example, does) and run it again"
+            )
+            return EXIT_USAGE
     engine = create_engine(settings)
     sessions = create_session_factory(engine)
     try:
@@ -380,9 +403,36 @@ async def _keys(args: argparse.Namespace, settings: Settings) -> int:
             return await _keys_create(args, settings, sessions)
         if args.keys_command == "revoke":
             return await _keys_revoke(args, sessions)
+        if args.keys_command == "demo":
+            return await _keys_demo(settings, sessions)
         return await _keys_list(settings, sessions)
     finally:
         await engine.dispose()
+
+
+async def _keys_demo(settings: Settings, sessions: async_sessionmaker[AsyncSession]) -> int:
+    async with sessions.begin() as session:
+        demo = await ensure_demo_key(session, settings)
+    # The key alone on stdout, like `keys create`; everything else on stderr.
+    print(DEMO_API_KEY)
+    owner = f"{demo.owner} (label {demo.label or '-'})"
+    if demo.created:
+        said = f"Seeded the local demo key lawc_{DEMO_PREFIX}_... for {owner}."
+    else:
+        said = f"The local demo key lawc_{DEMO_PREFIX}_... already exists, for {owner}."
+    if demo.revoked_at is not None:
+        revoked_on = demo.revoked_at.astimezone(UTC).date().isoformat()
+        said += (
+            f" It was revoked on {revoked_on}, so requests with it get a 401; this command "
+            "does not undo that."
+        )
+    print(
+        f"{said}\nIt is public and works only where LAWC_ENV=local is set. Send it as "
+        "`Authorization: Bearer <key>`, for example:\n"
+        f'  curl -H "Authorization: Bearer {DEMO_API_KEY}" http://localhost:8100/v1/sources',
+        file=sys.stderr,
+    )
+    return EXIT_OK
 
 
 async def _keys_create(

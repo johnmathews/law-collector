@@ -35,7 +35,7 @@ from sqlalchemy.pool import NullPool
 from lawc.api.app import create_app
 from lawc.api.auth import IssuedKey, create_key
 from lawc.collectors.registry import RegisteredSource, Registry
-from lawc.config import Settings
+from lawc.config import Settings, get_settings
 from lawc.db.session import create_session_factory
 
 TESTS = Path(__file__).resolve().parents[1]
@@ -91,6 +91,16 @@ def production_settings(fresh_database_url: str) -> Callable[..., Settings]:
         return Settings(_env_file=None, **(values | overrides))
 
     return build
+
+
+@pytest.fixture
+def lawc_env(fresh_database_url: str) -> Iterator[pytest.MonkeyPatch]:
+    """A monkeypatch for `LAWC_*` variables and `Settings.model_config` in a test with a
+    database. It is undone before the database is dropped: the drop reads `Settings` too,
+    so a leftover `LAWC_ENV=production` or `LAWC_DATABASE_URL` would break it."""
+    with pytest.MonkeyPatch.context() as patch:
+        yield patch
+    get_settings.cache_clear()
 
 
 @pytest.fixture

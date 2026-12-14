@@ -1,18 +1,22 @@
-"""`lawc keys create|list|revoke` and `lawc openapi`, the command lines of the API."""
+"""`lawc keys create|list|revoke|demo` and `lawc openapi`, the command lines of the API."""
 
 import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc import cli
-from lawc.api.auth import hash_key
+from lawc.api.auth import DEMO_API_KEY, DEMO_PREFIX, hash_key
 from lawc.config import get_settings
 from lawc.db.models.api import ApiKey
+
+if TYPE_CHECKING:
+    from tests.api.conftest import MakeClient
 
 KEY_LINE = re.compile(r"^lawc_[a-z0-9]{12}_[A-Za-z0-9]{43}$")
 
@@ -116,6 +120,81 @@ async def test_revoke_revokes_and_explains_unknown_and_repeated_prefixes(
     err = capsys.readouterr().err
     assert "no API key has the prefix nosuchprefix" in err
     assert "lawc keys list" in err
+
+
+# --- lawc keys demo ------------------------------------------------------------------ #
+
+
+async def test_demo_seeds_the_demo_key_once_and_the_api_then_admits_it(
+    cli_database: str,
+    lawc_env: pytest.MonkeyPatch,
+    sessions: async_sessionmaker[AsyncSession],
+    make_client: "MakeClient",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    lawc_env.setenv("LAWC_ENV", "local")
+    get_settings.cache_clear()
+    for said in ("Seeded the local demo key", "already exists"):
+        assert await cli.main_async(["keys", "demo"]) == 0
+        out, err = capsys.readouterr()
+        assert out == f"{DEMO_API_KEY}\n"  # the key alone on stdout, so it can be piped
+        assert said in err
+        assert "Authorization: Bearer" in err
+    [row] = await _keys(sessions)
+    assert (row.prefix, row.owner, row.label, row.revoked_at) == (
+        DEMO_PREFIX,
+        "demo@example.com",
+        "demo",
+        None,
+    )
+    response = make_client(get_settings()).get(
+        "/v1/sources", headers={"Authorization": f"Bearer {DEMO_API_KEY}"}
+    )
+    assert response.status_code == 200, response.text
+
+
+async def test_demo_says_when_the_demo_key_was_revoked(
+    cli_database: str, lawc_env: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lawc_env.setenv("LAWC_ENV", "local")
+    get_settings.cache_clear()
+    await cli.main_async(["keys", "demo"])
+    await cli.main_async(["keys", "revoke", DEMO_PREFIX])
+    capsys.readouterr()
+    assert await cli.main_async(["keys", "demo"]) == 0
+    err = capsys.readouterr().err
+    assert "was revoked on 20" in err
+    assert "401" in err
+
+
+@pytest.mark.parametrize(
+    ("env", "reason"),
+    [
+        (None, "LAWC_ENV is not set"),
+        ("test", "LAWC_ENV=test"),
+        ("production", "LAWC_ENV=production"),
+    ],
+)
+async def test_demo_refuses_unless_lawc_env_local_is_set_explicitly(
+    env: str | None,
+    reason: str,
+    cli_database: str,
+    lawc_env: pytest.MonkeyPatch,
+    sessions: async_sessionmaker[AsyncSession],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    if env is not None:
+        lawc_env.setenv("LAWC_ENV", env)
+    if env == "production":  # the database is already the test's own, not the local one
+        lawc_env.setenv("LAWC_S3_ACCESS_KEY_ID", "GKaaaaaaaaaaaaaaaaaaaaaaaa")
+        lawc_env.setenv("LAWC_S3_SECRET_ACCESS_KEY", "a-real-secret")
+    get_settings.cache_clear()
+    assert await cli.main_async(["keys", "demo"]) == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert reason in err
+    assert "LAWC_ENV=local" in err
+    assert await _keys(sessions) == []
 
 
 # --- lawc openapi -------------------------------------------------------------------- #

@@ -9,7 +9,8 @@ key without counting, for `/v1/usage`.
 Both leave the key's `RateLimit` in the request's state, and `RateLimitHeaders` (an ASGI
 middleware) adds `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`
 (draft-ietf-httpapi-ratelimit-headers-06) to whatever response the request ends with:
-a 200, a 404 from an endpoint, a 422, or the 429 itself.
+a 200, a 404 from an endpoint, a 422, or the 429 itself. A 500 is answered outside the
+middleware, so `lawc.api.errors` adds them to it from the same state.
 
 Routes join `/v1` through `metered_router()` (counted) or `unmetered_router()`.
 """
@@ -30,13 +31,13 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from lawc.api.auth import ApiCaller, ApiContext, api_context, require_api_key
-from lawc.api.errors import ProblemError, problem_responses, problem_type
+from lawc.api.errors import RATE_LIMIT_STATE_KEY, ProblemError, problem_responses, problem_type
 from lawc.db.models.api import ApiUsage
 
 log = logging.getLogger("lawc.api")
 
 V1 = "/v1"
-STATE_KEY = "lawc_rate_limit"
+STATE_KEY = RATE_LIMIT_STATE_KEY
 
 REQUESTS = Counter(
     "lawc_api_requests",

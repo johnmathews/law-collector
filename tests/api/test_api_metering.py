@@ -14,7 +14,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lawc.api.metering import RateLimit, record_request, seconds_until_reset, utc_day
+from lawc.api.metering import (
+    RateLimit,
+    metered_router,
+    record_request,
+    seconds_until_reset,
+    utc_day,
+)
 from lawc.db.models.api import ApiUsage
 
 if TYPE_CHECKING:
@@ -168,6 +174,40 @@ async def test_requests_after_admission_count_and_carry_the_headers(
     assert no_route.status_code == 404
     assert "ratelimit-limit" not in no_route.headers
     assert await _usage(sessions) == [(issued.key_id, TODAY, 1, 0)]
+
+
+async def test_a_500_after_admission_counts_and_carries_the_headers(
+    make_client: "MakeClient", issue_key: "IssueKey", sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    # Starlette answers an unexpected error from its outermost middleware, outside
+    # RateLimitHeaders, so the 500 handler adds the headers itself.
+    client = make_client(raise_server_exceptions=False)
+    router = metered_router()
+
+    @router.get("/boom")
+    def boom() -> None:
+        msg = "an endpoint failed after the key was counted"
+        raise RuntimeError(msg)
+
+    client.app.include_router(router)  # type: ignore[attr-defined]
+    issued = await issue_key(daily_quota=10)
+    response = client.get("/v1/boom", headers=bearer(issued.key))
+    assert response.status_code == 500
+    assert response.json()["type"] == "/problems/internal-error"
+    assert response.headers["ratelimit-limit"] == "10"
+    assert response.headers["ratelimit-remaining"] == "9"
+    assert response.headers["ratelimit-reset"] == str(SEVEN_HOURS)
+    assert await _usage(sessions) == [(issued.key_id, TODAY, 1, 0)]
+
+    # A 500 before any key was read carries none.
+    @client.app.get("/boom")  # type: ignore[attr-defined, untyped-decorator]
+    def unkeyed_boom() -> None:
+        msg = "an endpoint without a key failed"
+        raise RuntimeError(msg)
+
+    unkeyed = client.get("/boom")
+    assert unkeyed.status_code == 500
+    assert "ratelimit-limit" not in unkeyed.headers
 
 
 async def test_refused_keys_are_not_counted(

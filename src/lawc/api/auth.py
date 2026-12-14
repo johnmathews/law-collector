@@ -10,7 +10,9 @@ log line holds it. A request sends the key as `Authorization: Bearer <key>`.
 (`missing-api-key`), a key that is not accepted (`invalid-api-key`: not a bearer token,
 not shaped like a key, unknown, or a known prefix with the wrong secret, all alike), and
 a revoked key (`revoked-api-key`, which needs the whole key). Every request reads the
-key's row, so revoking takes effect at once.
+key's row, so revoking takes effect at once. A request never creates a row: the local
+demo key is seeded by `lawc keys demo` (`ensure_demo_key`), and only where LAWC_ENV=local
+was set explicitly (`Settings.demo_credentials_allowed`).
 
 `ApiContext` is what the API's dependencies read: the settings, the session factory, the
 source registry and the clock. `create_app` puts one on `app.state.lawc`.
@@ -55,8 +57,9 @@ KEY_PATTERN = re.compile(
 REALM = "law-collector"
 
 # The local demo key (docs/api.md §9): public on purpose, like the demo login, in the
-# real key format. Only a local stack accepts it; every other environment refuses its
-# prefix before reading the database.
+# real key format. Only a process with LAWC_ENV=local set explicitly accepts it, once
+# `lawc keys demo` has seeded its row; any other process, including one that left
+# LAWC_ENV to its default, refuses its prefix before reading the database.
 DEMO_PREFIX = "demo00000000"
 DEMO_API_KEY = f"{KEY_START}{DEMO_PREFIX}_LocalDemoKeyNeverAcceptedInProduction000000"
 
@@ -290,12 +293,37 @@ async def list_keys(session: AsyncSession) -> list[KeyListing]:
     ]
 
 
-async def ensure_demo_key(session: AsyncSession, settings: Settings) -> None:
-    """Seed the demo key's row (owner: the demo login), once. Local stacks only."""
-    if not settings.demo_login_allowed:
-        msg = f"the demo API key exists only on a local stack, not with LAWC_ENV={settings.env}"
+@dataclass(frozen=True, slots=True)
+class DemoKey:
+    """The demo key's row after `ensure_demo_key`: whether this call created it, and when
+    it was revoked, if it was."""
+
+    created: bool
+    owner: str
+    label: str | None
+    revoked_at: datetime | None
+
+
+def demo_key_refusal(settings: Settings) -> str | None:
+    """Why these settings may not seed or accept the demo key, or None when they may."""
+    if settings.demo_credentials_allowed:
+        return None
+    if not settings.env_declared:
+        return "LAWC_ENV is not set, which counts as not local"
+    return f"LAWC_ENV={settings.env}"
+
+
+async def ensure_demo_key(session: AsyncSession, settings: Settings) -> DemoKey:
+    """Seed the demo key's row (owner: the demo login) in the caller's transaction.
+
+    Idempotent: an existing row is left as it is, revoked or not. Raises PermissionError
+    unless LAWC_ENV=local was set explicitly (`Settings.demo_credentials_allowed`).
+    """
+    reason = demo_key_refusal(settings)
+    if reason is not None:
+        msg = f"the demo API key exists only where LAWC_ENV=local is set; here {reason}"
         raise PermissionError(msg)
-    await session.execute(
+    created = await session.scalar(
         pg_insert(ApiKey)
         .values(
             prefix=DEMO_PREFIX,
@@ -304,6 +332,14 @@ async def ensure_demo_key(session: AsyncSession, settings: Settings) -> None:
             label=settings.demo_username,
         )
         .on_conflict_do_nothing()
+        .returning(ApiKey.id)
+    )
+    row = await session.scalar(select(ApiKey).where(ApiKey.prefix == DEMO_PREFIX))
+    if row is None:  # pragma: no cover - inserted above, or already there
+        msg = "the demo key's row is missing right after seeding it"
+        raise RuntimeError(msg)
+    return DemoKey(
+        created=created is not None, owner=row.owner, label=row.label, revoked_at=row.revoked_at
     )
 
 
@@ -398,17 +434,14 @@ async def require_api_key(
         "exactly as you received it. Keys are shown only once, so if yours is lost, ask "
         f"{contact} for a new key."
     )
-    is_demo = parsed.prefix == DEMO_PREFIX
-    if is_demo and not settings.demo_login_allowed:
+    # The demo key's prefix is refused unless LAWC_ENV=local was set explicitly, before
+    # the lookup, so a demo row in a restored local database opens nothing. Where it is
+    # allowed, it is checked like any key: no row (not seeded yet) means unknown.
+    if parsed.prefix == DEMO_PREFIX and not settings.demo_credentials_allowed:
         _refuse(INVALID_API_KEY, unknown, prefix=parsed.prefix)
 
-    digest = hash_key(token)
     row = await _find_key(context, parsed.prefix)
-    if row is None and is_demo and hmac.compare_digest(token, DEMO_API_KEY):
-        async with context.session_factory.begin() as session:
-            await ensure_demo_key(session, settings)
-        row = await _find_key(context, parsed.prefix)
-    if row is None or not hmac.compare_digest(row.key_sha256, digest):
+    if row is None or not hmac.compare_digest(row.key_sha256, hash_key(token)):
         _refuse(INVALID_API_KEY, unknown, prefix=parsed.prefix)
     if row.revoked_at is not None:
         revoked_on = row.revoked_at.astimezone(UTC).date().isoformat()

@@ -21,7 +21,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -37,6 +37,16 @@ log = logging.getLogger("lawc.api")
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 PROBLEM_BASE = "/problems/"
 DOCS = "/docs"
+
+# Where `lawc.api.metering` leaves an admitted request's rate limit in the request's
+# state. Its RateLimitHeaders middleware adds the headers to most responses; the 500
+# handler adds them itself, because Starlette answers an unexpected error from its
+# outermost middleware, outside RateLimitHeaders.
+RATE_LIMIT_STATE_KEY = "lawc_rate_limit"
+
+
+class _RateLimitHeaders(Protocol):
+    def headers(self) -> dict[str, str]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,7 +322,16 @@ async def _unexpected(request: Request, error: Exception) -> JSONResponse:
         f"side. It was logged with the reference {request_id}. Try again later; if it keeps "
         "failing, report that reference."
     )
-    return problem_response(request, INTERNAL_ERROR, detail, extensions={"request_id": request_id})
+    rate_limit: _RateLimitHeaders | None = (request.scope.get("state") or {}).get(
+        RATE_LIMIT_STATE_KEY
+    )
+    return problem_response(
+        request,
+        INTERNAL_ERROR,
+        detail,
+        headers=rate_limit.headers() if rate_limit is not None else None,
+        extensions={"request_id": request_id},
+    )
 
 
 def _register[E: Exception](
