@@ -1,0 +1,10 @@
+# The runner image builds from the repository root (docker build -f agent/runner/Dockerfile .),
+# for law-collector's lock file; it needs nothing else from the repository.
+*
+!pyproject.toml
+!uv.lock
+!agent/runner/pyproject.toml
+!agent/runner/uv.lock
+!agent/runner/agent_runner/
+**/__pycache__
+**/*.py[cod]

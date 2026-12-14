@@ -5,6 +5,7 @@ host-side commands work after `cp .env.example .env`. Inside Compose, `docker-co
 overrides the host names (`postgres`, `garage`).
 """
 
+from decimal import Decimal
 from functools import lru_cache
 from typing import Literal, Self
 
@@ -80,6 +81,29 @@ class Settings(BaseSettings):
     demo_password: SecretStr = SecretStr("demo-password")
     demo_username: str = "demo"
 
+    # The repair agent (W11): docs/repair-agent.md §8. Off until the owner switches it on.
+    # The API key belongs to the egress proxy alone: `healer_api_key_file` is the path, on
+    # the Docker host, of the file the home server's secret store deploys; nothing here
+    # reads it. Caps in US dollars; a session reserves its whole cap before it starts.
+    healer_enabled: bool = False
+    healer_monthly_cap_usd: Decimal = Field(
+        default=Decimal(50), gt=0, max_digits=12, decimal_places=6
+    )
+    healer_session_cap_usd: Decimal = Field(
+        default=Decimal(5), gt=0, max_digits=12, decimal_places=6
+    )
+    healer_model: str = Field(default="claude-opus-5-5", min_length=1)
+    healer_runner_image: str = Field(
+        default="ghcr.io/johnmathews/law-collector-agent-runner:latest", min_length=1
+    )
+    healer_proxy_image: str = Field(
+        default="ghcr.io/johnmathews/law-collector-egress-proxy:latest", min_length=1
+    )
+    healer_api_key_file: str = ""
+    healer_egress_network: str = Field(default="bridge", min_length=1)
+    healer_session_timeout_seconds: int = Field(default=1800, ge=60)
+    healer_max_turns: int = Field(default=60, ge=1)
+
     @field_validator("database_url")
     @classmethod
     def _must_be_postgres(cls, value: str) -> str:
@@ -106,6 +130,16 @@ class Settings(BaseSettings):
         ]
         if local:
             msg = f"LAWC_ENV=production but these still hold local-only values: {', '.join(local)}"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _session_cap_within_monthly_cap(self) -> Self:
+        if self.healer_session_cap_usd > self.healer_monthly_cap_usd:
+            msg = (
+                "LAWC_HEALER_SESSION_CAP_USD must not exceed LAWC_HEALER_MONTHLY_CAP_USD "
+                f"({self.healer_session_cap_usd} > {self.healer_monthly_cap_usd})"
+            )
             raise ValueError(msg)
         return self
 

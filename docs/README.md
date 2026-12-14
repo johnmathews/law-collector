@@ -38,6 +38,9 @@
 - [API](api.md): API keys and how they are checked, daily quotas, `api_usage` and the
   rate-limit headers, the problem-details errors, provenance, the coverage endpoints,
   the Scalar reference at `/docs`, and the `lawc keys` command.
+- [The repair agent and its sandbox](repair-agent.md): how a repair session runs, the
+  runner with no network and the egress proxy that alone holds the API key, the agent's
+  tools and the tool channel, the budget and its alert, and the threat model.
 - [Journal](../journal/): dated entries on what happened and why, starting with
   [discovery and the M1 plan](../journal/261214-discovery-and-m1-plan.md).
 

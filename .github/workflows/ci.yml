@@ -105,10 +105,40 @@ jobs:
           docker compose up --detach --wait --wait-timeout 300 postgres garage
           # A one-off run: `up --wait` treats a one-shot job's exit, even exit 0, as a failure.
           docker compose run --rm garage-init
+      # The repair agent's sandbox tests (tests/healer/test_sandbox.py) run its two images.
+      # Built here with the GHA cache so pytest need not build them; only pushes to main
+      # write the cache, and the runner also reads release.yml's (docs/repair-agent.md §9).
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the agent runner image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: agent/runner/Dockerfile
+          load: true
+          push: false
+          tags: lawc-ci-agent-runner:${{ github.sha }}
+          cache-from: |
+            type=gha,scope=agent-runner-ci
+            type=gha,scope=agent-runner
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=agent-runner-ci' || '' }}
+      - name: Build the egress proxy image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: agent/egress-proxy
+          load: true
+          push: false
+          tags: lawc-ci-egress-proxy:${{ github.sha }}
+          cache-from: |
+            type=gha,scope=egress-proxy-ci
+            type=gha,scope=egress-proxy
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=egress-proxy-ci' || '' }}
       - name: pytest with coverage, across every CPU (pytest-xdist)
         env:
-          # Tests that need Postgres or Garage fail here, instead of skipping, if either is down.
+          # Tests that need Postgres, Garage or Docker fail here, instead of skipping, if
+          # any is unavailable.
           LAWC_REQUIRE_STACK: "1"
+          LAWC_TEST_RUNNER_IMAGE: lawc-ci-agent-runner:${{ github.sha }}
+          LAWC_TEST_PROXY_IMAGE: lawc-ci-egress-proxy:${{ github.sha }}
         run: make test
       - name: Stack logs on failure
         if: failure()

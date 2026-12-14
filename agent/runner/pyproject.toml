@@ -1,0 +1,15 @@
+# The repair agent runner's own dependencies, locked in uv.lock beside this file. The
+# runner image also installs law-collector's locked dependencies (../../uv.lock) into a
+# second environment, /opt/lawc, so `lawc replay` can run inside the sandbox.
+[project]
+name = "lawc-agent-runner"
+version = "0.1.0"
+description = "law-collector's repair agent, run in the sandbox (docs/repair-agent.md)"
+requires-python = ">=3.13"
+dependencies = [
+    # The Python package bundles the Claude Code program it drives (2.1.346 here).
+    "claude-agent-sdk==0.2.193",
+]
+
+[tool.uv]
+package = false
