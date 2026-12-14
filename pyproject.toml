@@ -6,19 +6,25 @@ readme = "README.md"
 requires-python = ">=3.13"
 license = "LicenseRef-Proprietary"
 dependencies = [
+    "alembic>=1.16",
+    "boto3>=1.44",
     "fastapi>=0.168",
+    "httpx2>=2.18",
     "prometheus-client>=0.26",
+    "psycopg[binary]>=3.2",
     "pydantic-settings>=2.16",
+    "sqlalchemy[asyncio]>=2.0",
     "uvicorn>=0.56",
 ]
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.18",
     "mypy>=2.4",
     "pytest>=9.2",
+    "pytest-asyncio>=1.0",
     "pytest-cov>=7.1",
     "ruff>=0.17",
+    "types-boto3[s3]>=1.44",
 ]
 
 [build-system]
@@ -54,7 +60,7 @@ ignore = ["ANN401"]
 [tool.mypy]
 python_version = "3.13"
 strict = true
-files = ["src", "tests", "scripts", "deploy"]
+files = ["src", "tests", "scripts", "deploy", "migrations"]
 mypy_path = "src"
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
@@ -67,6 +73,8 @@ addopts = [
     "--cov-report=term-missing",
 ]
 filterwarnings = ["error"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.coverage.run]
 branch = true

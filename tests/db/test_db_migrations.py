@@ -1,0 +1,169 @@
+"""Alembic: one linear chain, upgrade and downgrade on a real Postgres, models in step."""
+
+import io
+import re
+from collections.abc import Callable
+
+from alembic import command
+from alembic.autogenerate import compare_metadata
+from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import Column, Connection, MetaData, Text, create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.pool import NullPool
+
+from lawc.db.models import Base
+
+M1_TABLES = {
+    "change_event",
+    "expression",
+    "expression_provision",
+    "fetch_state",
+    "identifier_alias",
+    "provision",
+    "provision_version",
+    "raw_snapshot",
+    "run",
+    "source",
+    "tombstone",
+    "unapplied_effect",
+    "work",
+}
+M1_FUNCTIONS = {
+    "lawc_append_only",
+    "lawc_change_event_serialize",
+    "lawc_change_event_requires_publishable_run",
+}
+CHANGE_EVENT_TRIGGERS = {
+    "change_event_append_only",
+    "change_event_no_truncate",
+    "change_event_serialize",
+    "change_event_publishable_run",
+}
+# Constraint and index names follow lawc.db.models.base.NAMING_CONVENTION.
+NAME_PATTERN = re.compile(r"^(pk|fk|uq|ck|ix)_[a-z0-9_]+$")
+
+
+def _sync_url(async_url: str) -> str:
+    return make_url(async_url).render_as_string(hide_password=False)
+
+
+def _schema(url: str) -> dict[str, set[str]]:
+    """Tables, extensions, lawc_* functions and change_event triggers in the public schema."""
+    engine = create_engine(_sync_url(url), poolclass=NullPool)
+    try:
+        with engine.connect() as conn:
+            return {
+                "tables": set(
+                    conn.scalars(
+                        text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+                    )
+                ),
+                "extensions": set(conn.scalars(text("SELECT extname FROM pg_extension"))),
+                "functions": set(
+                    conn.scalars(text("SELECT proname FROM pg_proc WHERE proname LIKE 'lawc_%'"))
+                ),
+                "triggers": set(
+                    conn.scalars(
+                        text(
+                            "SELECT tgname FROM pg_trigger "
+                            "WHERE tgrelid = to_regclass('public.change_event') "
+                            "AND NOT tgisinternal"
+                        )
+                    )
+                ),
+            }
+    finally:
+        engine.dispose()
+
+
+def test_one_linear_chain_starting_at_0001(make_alembic_config: Callable[[str], Config]) -> None:
+    script = ScriptDirectory.from_config(make_alembic_config("postgresql+psycopg://unused/x"))
+    # W13, W15 and W17 add migrations after this one; Alembic needs a single head.
+    assert script.get_bases() == ["0001"]
+    assert len(script.get_heads()) == 1
+
+
+def test_offline_sql_creates_the_extension_and_every_table(
+    make_alembic_config: Callable[[str], Config],
+) -> None:
+    config = make_alembic_config("postgresql+psycopg://unused@localhost/unused")
+    config.output_buffer = io.StringIO()
+    command.upgrade(config, "head", sql=True)
+    sql = config.output_buffer.getvalue()
+    assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
+    for table in M1_TABLES:
+        assert f"CREATE TABLE {table} " in sql, table
+
+
+def test_upgrade_downgrade_upgrade(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    config = make_alembic_config(empty_database_url)
+
+    command.upgrade(config, "head")
+    upgraded = _schema(empty_database_url)
+    assert upgraded["tables"] == M1_TABLES | {"alembic_version"}
+    assert "vector" in upgraded["extensions"]
+    assert upgraded["functions"] == M1_FUNCTIONS
+    assert upgraded["triggers"] == CHANGE_EVENT_TRIGGERS
+
+    command.downgrade(config, "base")
+    downgraded = _schema(empty_database_url)
+    assert downgraded["tables"] == {"alembic_version"}
+    assert "vector" not in downgraded["extensions"]
+    assert downgraded["functions"] == set()
+
+    command.upgrade(config, "head")
+    assert _schema(empty_database_url) == upgraded
+
+
+def _diff(connection: Connection, metadata: MetaData) -> list[object]:
+    context = MigrationContext.configure(
+        connection, opts={"compare_type": True, "compare_server_default": True}
+    )
+    return list(compare_metadata(context, metadata))
+
+
+async def test_models_and_migrations_agree(engine: AsyncEngine) -> None:
+    async with engine.connect() as conn:
+        diff = await conn.run_sync(_diff, Base.metadata)
+    assert diff == []
+
+
+async def test_the_comparison_sees_a_drifted_model(engine: AsyncEngine) -> None:
+    drifted = MetaData(naming_convention=Base.metadata.naming_convention)
+    for table in Base.metadata.sorted_tables:
+        table.to_metadata(drifted)
+    drifted.tables["work"].append_column(Column("not_in_the_migration", Text))
+    async with engine.connect() as conn:
+        diff = await conn.run_sync(_diff, drifted)
+    assert [entry[0] for entry in diff if isinstance(entry, tuple)] == ["add_column"]
+
+
+async def test_every_constraint_and_index_follows_the_naming_convention(
+    engine: AsyncEngine,
+) -> None:
+    async with engine.connect() as conn:
+        constraints = (
+            await conn.scalars(
+                text(
+                    "SELECT conname FROM pg_constraint c JOIN pg_namespace n "
+                    "ON n.oid = c.connamespace WHERE n.nspname = 'public' "
+                    "AND c.conrelid <> to_regclass('public.alembic_version')"
+                )
+            )
+        ).all()
+        indexes = (
+            await conn.scalars(
+                text(
+                    "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' "
+                    "AND tablename <> 'alembic_version'"
+                )
+            )
+        ).all()
+    names = [*constraints, *indexes]
+    assert names
+    assert [name for name in names if not NAME_PATTERN.match(name)] == []

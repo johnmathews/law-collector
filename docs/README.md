@@ -17,6 +17,8 @@
   and provenance.
 - [Onboarding a new source](sources/README.md): the checklist for assessing and
   building a collector for a new portal.
+- [Fetch layer and raw snapshot store](fetch-layer.md): how collectors download
+  documents, what each fetch outcome means, and how raw bytes are stored.
 - [Journal](../journal/): dated entries on what happened and why, starting with
   [discovery and the M1 plan](../journal/261214-discovery-and-m1-plan.md).
 
