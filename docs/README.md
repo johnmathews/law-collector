@@ -35,6 +35,9 @@
 - [Health checks, metrics and alerts](health.md): how a run's verdict is decided (signals,
   the 28-day baseline, the order of the rules), triage, the `lawc_health_` metrics, and
   the Grafana dashboard and alert rules that page the owner.
+- [API](api.md): API keys and how they are checked, daily quotas, `api_usage` and the
+  rate-limit headers, the problem-details errors, provenance, the coverage endpoints,
+  the Scalar reference at `/docs`, and the `lawc keys` command.
 - [Journal](../journal/): dated entries on what happened and why, starting with
   [discovery and the M1 plan](../journal/261214-discovery-and-m1-plan.md).
 

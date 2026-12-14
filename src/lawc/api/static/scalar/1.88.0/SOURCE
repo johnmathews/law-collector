@@ -1,0 +1,16 @@
+@scalar/api-reference 1.88.0 (published to npm on 2026-12-10), vendored 2026-12-14.
+
+package:   https://www.npmjs.com/package/@scalar/api-reference/v/1.88.0
+tarball:   https://registry.npmjs.org/@scalar/api-reference/-/api-reference-1.88.0.tgz
+integrity: sha512-YCsuG/t1H2oHbbngjCa+cv1bXCMc4EHewQOEhrTSLnu7G4bZ3ZCaSCwbbwh0leqK2aE6NbNyF1fU8H3vwouPCg==
+licence:   MIT (LICENSE; bundled third-party licences in THIRD_PARTY_NOTICES)
+
+Files, copied unchanged from the tarball's package/ folder:
+  standalone.js        from dist/browser/standalone.js
+                       sha256: 48304cd12df6acc37f06fd9ba49b8c7099f1cc37663fa2c0be2c510413fd6537
+  LICENSE              from LICENSE
+  THIRD_PARTY_NOTICES  from THIRD_PARTY_NOTICES
+
+standalone.js ends with a sourceMappingURL comment; the map is not vendored, so a
+browser's developer tools get a 404 for it from this app. Nothing else is fetched.
+To upgrade, follow docs/api.md §8.

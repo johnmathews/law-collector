@@ -63,8 +63,14 @@ class Settings(BaseSettings):
     health_parse_failure_rate_max: float = Field(default=0.05, ge=0, lt=1)
     health_fetch_failure_rate_max: float = Field(default=0.2, ge=0, lt=1)
 
-    # The standard local demo login (see CLAUDE.md). The account itself is seeded by the
-    # accounts work (W13/W17); every seed must check `demo_login_allowed` first.
+    # The API (W13): docs/api.md §3 and §4. A key without a quota of its own may make this
+    # many counted requests per UTC day. The contact is named in every 401's "how to get a
+    # key" sentence; a deployment sets it to a real address.
+    api_default_daily_quota: int = Field(default=1000, ge=1)
+    api_access_contact: str = Field(default="the person who invited you to the beta", min_length=1)
+
+    # The standard local demo login (see CLAUDE.md). W13 seeds the demo API key's owner
+    # (docs/api.md §9), W17 the web sign-in; every seed checks `demo_login_allowed` first.
     demo_email: str = "demo@example.com"
     demo_password: SecretStr = SecretStr("demo-password")
     demo_username: str = "demo"

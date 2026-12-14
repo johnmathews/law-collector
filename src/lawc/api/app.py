@@ -1,0 +1,326 @@
+"""The API app: `create_app()` builds it, `lawc api` serves it (docs/api.md).
+
+What it serves:
+
+- `/v1/...`: the data endpoints. Every module in `lawc.api.routes` that defines `router`
+  or `routers` is included, in module-name order; build them with
+  `lawc.api.metering.metered_router()`, so each route needs a key and counts against
+  its quota.
+- `/v1/openapi.json`: the OpenAPI 3.1 description, public. Errors are described as
+  `application/problem+json` (`lawc.api.errors`).
+- `/docs`: the API reference, Scalar, served from `static/` so the page loads nothing
+  from another host; its Content-Security-Policy makes the browser enforce that.
+- `/healthz`, `/metrics`, `/problems/<slug>`: public, outside the OpenAPI description.
+
+`create_app` takes the engine, registry and clock as arguments so tests can supply
+their own; by default it makes an engine from the settings, discovers the sources, and
+reads the system clock.
+"""
+
+import importlib
+import json
+import pkgutil
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from os import PathLike
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, FastAPI, Request, Response
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.datastructures import Headers
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+import lawc.api.routes
+from lawc import __version__
+from lawc.api.auth import ApiContext, Clock
+from lawc.api.errors import (
+    NOT_FOUND,
+    PROBLEM_MEDIA_TYPE,
+    Problem,
+    ProblemError,
+    install_error_handlers,
+    problem_page,
+    status_problem,
+)
+from lawc.api.metering import RateLimitHeaders
+from lawc.collectors.registry import Registry
+from lawc.config import Settings, get_settings
+from lawc.db.session import create_engine, create_session_factory
+from lawc.metrics import render_metrics
+
+TITLE = "law-collector API"
+OPENAPI_URL = "/v1/openapi.json"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+# The vendored @scalar/api-reference release (static/scalar/<version>/SOURCE records
+# where it came from and its digest; docs/api.md §8 says how to upgrade it).
+SCALAR_VERSION = "1.88.0"
+MAX_BODY_BYTES = 1024 * 1024
+TOO_LARGE = (
+    "The request body is larger than law-collector accepts (1 MiB). Send a smaller body; "
+    "no endpoint needs a large one."
+)
+
+DESCRIPTION = """\
+Dutch and EU legislation, collected from the official sources, with the provenance of
+every document.
+
+**Keys.** Every `/v1` endpoint needs an API key, sent as `Authorization: Bearer <key>`.
+law-collector is in an invite-only beta; keys are issued by its operator.
+
+**Quotas.** Each key may make a fixed number of requests per UTC day. Every response
+to a keyed request carries `RateLimit-Limit`, `RateLimit-Remaining` and
+`RateLimit-Reset`; past the quota, requests get a 429 with `Retry-After`.
+`GET /v1/usage` shows your quota and usage, and is not counted.
+
+**Errors** are RFC 9457 problem details (`application/problem+json`). Match on `type`;
+`detail` says what went wrong and what to do.
+
+**Provenance.** law-collector's text is a copy, never the authentic one. Responses that
+carry law text say where it came from, under which licence, and where the authentic
+version is.
+"""
+
+# Scalar injects its styles at run time, so styles need 'unsafe-inline'; everything else
+# is this origin only. No script runs inline, and nothing may frame the page.
+DOCS_CSP = "; ".join(
+    [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data:",
+        "font-src 'self' data:",
+        "connect-src 'self'",
+        "frame-ancestors 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+    ]
+)
+
+DOCS_HTML = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{TITLE} reference</title>
+</head>
+<body>
+<div id="app"></div>
+<script src="/static/scalar/{SCALAR_VERSION}/standalone.js"></script>
+<script src="/static/docs.js"></script>
+</body>
+</html>
+"""
+
+
+class _StaticFiles(StaticFiles):
+    """Static files; a versioned Scalar file never changes, so browsers may keep it."""
+
+    def file_response(
+        self,
+        full_path: PathLike[str] | str,
+        stat_result: Any,
+        scope: Scope,
+        status_code: int = 200,
+    ) -> Response:
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        versioned = Path(full_path).resolve().is_relative_to(STATIC_DIR / "scalar")
+        response.headers["Cache-Control"] = (
+            "public, max-age=31536000, immutable" if versioned else "no-cache"
+        )
+        return response
+
+
+class BodyLimit:
+    """Refuses a request body over MAX_BODY_BYTES with a 413 problem.
+
+    FastAPI's own `max_body_size` answers in plain text from outside the app's error
+    handlers, so the API limits bodies itself: a declared Content-Length over the limit
+    is refused before the app runs, and a body that grows past it while being read
+    raises a 413 the error handlers turn into a problem.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        declared = Headers(scope=scope).get("content-length", "")
+        if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+            await status_problem(Request(scope), 413, TOO_LARGE)(scope, receive, send)
+            return
+        received = 0
+
+        async def receive_within_limit() -> Message:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > MAX_BODY_BYTES:
+                    raise StarletteHTTPException(413, detail=TOO_LARGE)
+            return message
+
+        await self.app(scope, receive_within_limit, send)
+
+
+def _system_clock() -> datetime:
+    return datetime.now(UTC)
+
+
+def _route_routers() -> list[APIRouter]:
+    """The routers of every module in `lawc.api.routes`, in module-name order."""
+    found: list[APIRouter] = []
+    for module_info in sorted(pkgutil.iter_modules(lawc.api.routes.__path__), key=lambda m: m.name):
+        module = importlib.import_module(f"{lawc.api.routes.__name__}.{module_info.name}")
+        router = getattr(module, "router", None)
+        routers = getattr(module, "routers", ())
+        found.extend(r for r in (router, *routers) if isinstance(r, APIRouter))
+    return found
+
+
+def _openapi_schema(app: FastAPI) -> dict[str, Any]:
+    """FastAPI's description, with every error described as a problem (RFC 9457)."""
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+        tags=[
+            {"name": "Coverage", "description": "What law-collector covers, and how fresh it is."},
+            {"name": "Usage", "description": "Your key's quota and usage."},
+        ],
+    )
+    components = schema.setdefault("components", {})
+    schemas = components.setdefault("schemas", {})
+    schemas.pop("HTTPValidationError", None)
+    schemas.pop("ValidationError", None)
+    problem = Problem.model_json_schema(ref_template="#/components/schemas/{model}")
+    problem["properties"]["errors"] = {
+        "type": "array",
+        "description": "For `invalid-request`: each invalid parameter and why.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "location": {"type": "string", "description": "Such as `query.days`."},
+                "message": {"type": "string"},
+            },
+        },
+    }
+    problem["properties"]["request_id"] = {
+        "type": "string",
+        "description": "For `internal-error` and `service-unavailable`: quote it when "
+        "reporting the problem.",
+    }
+    schemas["Problem"] = problem
+    for operations in schema.get("paths", {}).values():
+        for operation in operations.values():
+            invalid = operation.get("responses", {}).get("422")
+            if invalid is not None:
+                invalid["description"] = "A parameter is invalid (`invalid-request`)."
+                invalid["content"] = {
+                    PROBLEM_MEDIA_TYPE: {"schema": {"$ref": "#/components/schemas/Problem"}}
+                }
+    return schema
+
+
+class LawcApi(FastAPI):
+    """FastAPI, with errors described as problems in the OpenAPI description."""
+
+    def openapi(self) -> dict[str, Any]:
+        if self.openapi_schema is None:
+            self.openapi_schema = _openapi_schema(self)
+        return self.openapi_schema
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    engine: AsyncEngine | None = None,
+    registry: Registry | None = None,
+    clock: Clock | None = None,
+) -> FastAPI:
+    """The API app. Without `engine` it makes one from `settings` and disposes it at exit."""
+    settings = settings or get_settings()
+    owned_engine = engine is None
+    engine = engine or create_engine(settings)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            if owned_engine:
+                await engine.dispose()
+
+    app = LawcApi(
+        title=TITLE,
+        version=__version__,
+        description=DESCRIPTION,
+        openapi_url=OPENAPI_URL,
+        docs_url=None,
+        redoc_url=None,
+        generate_unique_id_function=lambda route: route.name,
+        lifespan=lifespan,
+    )
+    app.state.lawc = ApiContext(
+        settings=settings,
+        session_factory=create_session_factory(engine),
+        registry=registry if registry is not None else Registry.discover(),
+        clock=clock or _system_clock,
+    )
+    install_error_handlers(app)
+    app.add_middleware(RateLimitHeaders)
+    app.add_middleware(BodyLimit)
+    app.mount("/static", _StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.get("/healthz", include_in_schema=False)
+    def healthz() -> dict[str, str]:
+        return {"status": "ok", "version": __version__}
+
+    @app.get("/metrics", include_in_schema=False)
+    def metrics() -> Response:
+        body, content_type = render_metrics()
+        return Response(content=body, media_type=content_type)
+
+    @app.get("/docs", include_in_schema=False)
+    def docs() -> HTMLResponse:
+        return HTMLResponse(
+            DOCS_HTML,
+            headers={
+                "Content-Security-Policy": DOCS_CSP,
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+            },
+        )
+
+    @app.get("/problems/{slug}", include_in_schema=False)
+    def problem(slug: str) -> HTMLResponse:
+        page = problem_page(slug)
+        if page is None:
+            raise ProblemError(
+                NOT_FOUND,
+                f"There is no problem type {slug!r}. Each problem's `type` links to its page; "
+                "the reference at /docs lists the endpoints.",
+            )
+        return page
+
+    for router in _route_routers():
+        app.include_router(router)
+    return app
+
+
+def export_openapi() -> str:
+    """The OpenAPI description as JSON text (what `lawc openapi` writes).
+
+    It is built with the default settings, so it does not depend on the environment, and
+    it needs no database: the engine connects only when a request is served.
+    """
+    app = create_app(Settings(_env_file=None))
+    return json.dumps(app.openapi(), indent=2) + "\n"

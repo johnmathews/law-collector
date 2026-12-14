@@ -78,6 +78,10 @@ jobs:
       - run: uv sync --frozen
       - name: mypy (strict)
         run: make typecheck
+      # Builds the API's OpenAPI description (docs/api.md §8); a route or model that
+      # cannot be described fails here. No database or network is needed.
+      - name: OpenAPI description builds
+        run: uv run lawc openapi --output openapi.json
 
   test:
     name: test
