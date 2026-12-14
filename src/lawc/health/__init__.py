@@ -1,0 +1,41 @@
+"""Health checks (W10): signals, verdicts, triage, metrics. docs/health.md describes them.
+
+- `signals`: what is measured about a run, and the volume's robust score;
+- `baseline`: earlier comparable runs, read from Postgres;
+- `checks`: the checks and the order of the rules (`assess`), composed with W6's;
+- `triage`: the actions a judged run calls for;
+- `metrics`: the `lawc_health_*` metrics, and `restore_last_good` for a restarted worker;
+- `evaluator`: `HealthEvaluator`, the pipeline's default verdict provider.
+"""
+
+from lawc.health.baseline import load_baseline
+from lawc.health.checks import Assessment, Check, Finding, assess
+from lawc.health.evaluator import HealthEvaluator, TriageHook
+from lawc.health.metrics import HEALTH_METRICS, HealthMetrics, last_good_runs, restore_last_good
+from lawc.health.signals import Baseline, FieldRate, Signals, VolumeBasis, VolumeSignal, measure
+from lawc.health.thresholds import HealthThresholds
+from lawc.health.triage import Action, TriageDecision, triage
+
+__all__ = [
+    "HEALTH_METRICS",
+    "Action",
+    "Assessment",
+    "Baseline",
+    "Check",
+    "FieldRate",
+    "Finding",
+    "HealthEvaluator",
+    "HealthMetrics",
+    "HealthThresholds",
+    "Signals",
+    "TriageDecision",
+    "TriageHook",
+    "VolumeBasis",
+    "VolumeSignal",
+    "assess",
+    "last_good_runs",
+    "load_baseline",
+    "measure",
+    "restore_last_good",
+    "triage",
+]

@@ -1,0 +1,493 @@
+{
+  "apiVersion": 1,
+  "groups": [
+    {
+      "orgId": 1,
+      "name": "law-collector health",
+      "folder": "law-collector",
+      "interval": "1m",
+      "rules": [
+        {
+          "uid": "lawc-health-source-stale",
+          "title": "law-collector: source stale",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "(time() - max by (source) (lawc_health_last_good_run_timestamp_seconds)) / 3600",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        36
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: no publishable run for {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} h (limit 36 h). Its latest runs and their verdict reasons: the law-collector health dashboard",
+            "description": "Hours since the source's latest publishable run finished (lawc_health_last_good_run_timestamp_seconds, set when a run is judged and read back from the database). Fires above 36 h: a day's run was missed, quarantined, blocked or held, and so was the next. A skipped run gives no verdict at all, which is why this reads the last good time and not the verdicts. No data (no source judged since the worker started) is OK. law-collector docs/health.md section 8."
+          },
+          "notification_settings": {
+            "receiver": "Pushover"
+          }
+        },
+        {
+          "uid": "lawc-health-source-blocked",
+          "title": "law-collector: source blocked",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (lawc_health_run_verdict{verdict=\"blocked\"})",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: the source refused law-collector's requests in its latest run (a WAF, a bot challenge or HTTP 403), so nothing was published. Never work around it: read the run's verdict_reason, then check the source's status or ask its owner",
+            "description": "lawc_health_run_verdict is 1 for the verdict of the source's latest judged run. Fires while that verdict is blocked, and resolves when a later run is not. The fetch layer already stopped asking the blocked hosts during the run; the next scheduled run is the back-off. law-collector docs/health.md sections 3 and 6."
+          },
+          "notification_settings": {
+            "receiver": "Pushover"
+          }
+        },
+        {
+          "uid": "lawc-health-run-quarantined",
+          "title": "law-collector: run quarantined",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (lawc_health_run_verdict{verdict=\"quarantined\"})",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: the latest run was quarantined and nothing was published. Why: the run's verdict_reason (lawc_health_quarantines_total by check on the dashboard); the healer opens an incident for drift",
+            "description": "lawc_health_run_verdict is 1 for the verdict of the source's latest judged run. Fires while that verdict is quarantined: the run failed, or a health check failed (schema drift, parse failures, blank required fields, fetch failures, low volume). Resolves when a later run is not quarantined. law-collector docs/health.md section 3."
+          },
+          "notification_settings": {
+            "receiver": "Pushover"
+          }
+        },
+        {
+          "uid": "lawc-health-run-held",
+          "title": "law-collector: run held for review",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (lawc_health_run_verdict{verdict=\"held\"})",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: the latest run changes more of the collection than its change threshold allows, so it is held. Check its change summary (run.stats publish), then publish it with lawc release <run_id>",
+            "description": "lawc_health_run_verdict is 1 for the verdict of the source's latest judged run. Fires while that verdict is held (W6's hold rule). A held run publishes nothing until the owner releases it. law-collector docs/pipeline.md section 8."
+          },
+          "notification_settings": {
+            "receiver": "Pushover"
+          }
+        },
+        {
+          "uid": "lawc-health-incident-unhealed",
+          "title": "law-collector: incident unhealed",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "sum by (source) (lawc_healer_incidents{state=\"unhealed\"})",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} incident(s) the repair agent could not heal; the collector needs a fix by hand",
+            "description": "lawc_healer_incidents counts the source's incidents in each state; W12 emits it (the contract is in law-collector docs/health.md section 7.3). Fires while any is unhealed. No data (the healer is not running yet) is OK."
+          },
+          "notification_settings": {
+            "receiver": "Pushover"
+          }
+        },
+        {
+          "uid": "lawc-health-agent-budget",
+          "title": "law-collector: agent budget exhausted",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max(lawc_healer_agent_budget_exhausted)",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "law-collector's repair agent has spent its monthly budget: no repair sessions until next month, unless the cap is raised (ADR-0010)",
+            "description": "lawc_healer_agent_budget_exhausted is 1 once this month's agent spend reaches the cap ($50 a month); W11 emits it (law-collector docs/health.md section 7.3). No data (the healer is not running yet) is OK."
+          },
+          "notification_settings": {
+            "receiver": "Pushover"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,161 @@
+"""The checks and the order of the rules, composed with W6's completion and hold rules."""
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from lawc.collectors.registry import RegisteredSource
+from lawc.collectors.source_config import Health
+from lawc.db.models import RunKind, RunStatus, RunVerdict
+from lawc.health import Baseline, Check, HealthThresholds, assess
+from lawc.pipeline import completion_rule, hold_rule
+
+if TYPE_CHECKING:
+    from tests.health.conftest import MakeReview, MakeStats
+
+BASELINE = Baseline(volumes=(100, 98, 102, 100), weekday=0)
+ALL_BLANK = {"expression.title": 100, "provisions": 100, "provisions.text": 500}
+
+
+def _checks(assessment: object) -> set[Check]:
+    return {finding.check for finding in assessment.findings}  # type: ignore[attr-defined]
+
+
+def test_blocked_wins_over_every_other_check(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    stats = make_stats(documents=40, blank=ALL_BLANK, outcomes={"ok": 40, "blocked": 1})
+    review = make_review(volume=40, status=RunStatus.FAILED, error="blocked", stats=stats)
+    assessment = assess(review, BASELINE)
+    assert assessment.verdict.verdict is RunVerdict.BLOCKED
+    assert {Check.BLOCKED, Check.COMPLETION, Check.NULL_RATE, Check.VOLUME} <= _checks(assessment)
+
+
+def test_a_run_that_did_not_succeed_gets_w6s_completion_verdict(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    review = make_review(
+        volume=10,
+        status=RunStatus.FAILED,
+        error="KeyError: 'items'",
+        stats=make_stats(documents=10, blank=ALL_BLANK),
+    )
+    assessment = assess(review, BASELINE)
+    assert assessment.verdict == completion_rule(review)
+    assert {Check.COMPLETION, Check.NULL_RATE} <= _checks(assessment)
+
+
+def test_quarantine_wins_over_hold(make_review: "MakeReview", make_stats: "MakeStats") -> None:
+    # A parser that blanks every article also "changes" every work: never hold it.
+    review = make_review(stats=make_stats(blank=ALL_BLANK), changed=600, published_works=1000)
+    assert hold_rule(review) is not None
+    assessment = assess(review, BASELINE)
+    assert assessment.verdict.verdict is RunVerdict.QUARANTINED
+    assert Check.HOLD in _checks(assessment)
+
+
+@pytest.mark.parametrize("changed", [0, 499, 500, 501, 1000])
+def test_held_exactly_when_w6s_hold_rule_says(make_review: "MakeReview", changed: int) -> None:
+    review = make_review(changed=changed, published_works=1000)  # the toy's threshold: 50%
+    held = hold_rule(review)
+    verdict = assess(review, BASELINE).verdict
+    assert (verdict.verdict is RunVerdict.HELD) == (held is not None)
+    if held is not None:
+        assert verdict == held
+
+
+def test_every_failed_check_is_named_in_the_reason(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    stats = make_stats(
+        documents=40,
+        blank={"expression.title": 40},
+        failures={"parse": 10},
+        schema_drift={"toy-3": 40},
+    )
+    review = make_review(volume=50, fetched=50, parsed=40, failed=10, stats=stats)
+    assessment = assess(review, BASELINE)
+    reason = assessment.verdict.reason
+    assert assessment.verdict.verdict is RunVerdict.QUARANTINED
+    assert reason.startswith("health checks failed: ")
+    assert "toy-3 (40)" in reason
+    assert "10 of 50 fetched documents failed to parse (20%, limit 5%)" in reason
+    assert "expression.title is blank in 40 of 40 values (100%, limit 20%)" in reason
+    assert "volume 50" in reason
+    assert reason.endswith("nothing is published and the raw data stays staged")
+    assert {Check.SCHEMA_DRIFT, Check.PARSE_FAILURES, Check.NULL_RATE, Check.VOLUME} == _checks(
+        assessment
+    )
+
+
+@pytest.mark.parametrize(
+    ("failures", "verdict"),
+    [({"parse": 5}, RunVerdict.PUBLISHABLE), ({"parse": 6}, RunVerdict.QUARANTINED)],
+)
+def test_the_parse_failure_limit_is_inclusive(
+    make_review: "MakeReview",
+    make_stats: "MakeStats",
+    failures: dict[str, int],
+    verdict: RunVerdict,
+) -> None:
+    parsed = 100 - sum(failures.values())
+    stats = make_stats(documents=parsed, failures=failures)
+    review = make_review(volume=100, fetched=100, parsed=parsed, stats=stats)
+    assert assess(review, BASELINE).verdict.verdict is verdict
+
+
+@pytest.mark.parametrize(("blank", "verdict"), [(20, "publishable"), (21, "quarantined")])
+def test_the_null_rate_limit_is_inclusive(
+    make_review: "MakeReview", make_stats: "MakeStats", blank: int, verdict: str
+) -> None:
+    review = make_review(stats=make_stats(blank={"expression.title": blank}))
+    assert assess(review, BASELINE).verdict.verdict == verdict
+
+
+def test_fetch_failures_above_the_limit_quarantine(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    stats = make_stats(documents=70, outcomes={"ok": 71, "error": 30}, failures={"fetch": 30})
+    review = make_review(volume=100, fetched=70, parsed=70, failed=30, stats=stats)
+    assessment = assess(review, BASELINE)
+    assert assessment.verdict.verdict is RunVerdict.QUARANTINED
+    assert "30 of 100 documents could not be fetched (30%, limit 20%)" in assessment.verdict.reason
+    (finding,) = assessment.findings
+    assert finding.transient
+
+
+def test_the_band_applies_until_the_baseline_has_enough_runs(
+    make_review: "MakeReview", toy: RegisteredSource
+) -> None:
+    health = Health(volume_min=50, volume_max=200, required_fields=("expression.title",))
+    config = toy.config.model_copy(update={"health": health})
+    thin = Baseline(volumes=(100, 100), weekday=0)
+    low = assess(make_review(volume=40, config=config), thin)
+    assert low.verdict.verdict is RunVerdict.QUARANTINED
+    assert "below toy_source's volume_min of 50" in low.verdict.reason
+    assert "2 of the 3" in low.verdict.reason
+    high = assess(make_review(volume=500, config=config), thin)
+    assert high.verdict.verdict is RunVerdict.PUBLISHABLE
+    assert "above toy_source's volume_max of 200" in high.verdict.reason
+
+
+def test_a_backfill_is_not_judged_on_its_volume(make_review: "MakeReview") -> None:
+    assessment = assess(make_review(volume=1, kind=RunKind.BACKFILL), BASELINE)
+    assert assessment.verdict.verdict is RunVerdict.PUBLISHABLE
+    assert "backfill" in assessment.verdict.reason
+
+
+def test_a_small_dip_is_publishable_and_says_what_was_compared(make_review: "MakeReview") -> None:
+    assessment = assess(make_review(volume=95, changed=3), BASELINE)
+    assert assessment.verdict.verdict is RunVerdict.PUBLISHABLE
+    reason = assessment.verdict.reason
+    assert "95 documents against the median 100 of 4 Monday runs" in reason
+    assert "3 of 1000 published works changed or withdrawn" in reason
+    assert "change threshold of 50%" in reason
+    assert assessment.findings == ()
+
+
+def test_thresholds_can_be_tuned(make_review: "MakeReview") -> None:
+    lenient = HealthThresholds(volume_min_ratio=0.4)
+    assert assess(make_review(volume=50), BASELINE, lenient).verdict.verdict == "publishable"
+    assert assess(make_review(volume=30), BASELINE, lenient).verdict.verdict == "quarantined"

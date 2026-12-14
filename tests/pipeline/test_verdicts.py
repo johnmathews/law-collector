@@ -1,7 +1,7 @@
 """The verdict seam: W6's own rules, their composition, and the default provider.
 
-These are pure: no database. W10 replaces the default provider and composes
-`hold_rule` into its own evaluator.
+These are pure: no database. The default provider is W10's health evaluator, which
+composes `completion_rule` and `hold_rule` with its own checks (tests/health).
 """
 
 from typing import Any, cast
@@ -128,7 +128,40 @@ async def test_rules_compose_and_the_first_verdict_wins(toy: RegisteredSource) -
     assert first_verdict(_review(toy), hold_rule) is None
 
 
-def test_the_default_provider_is_a_verdict_provider() -> None:
+def test_the_default_provider_is_the_health_evaluator() -> None:
+    from lawc.health import HealthEvaluator, HealthThresholds
+
     provider: VerdictProvider = default_verdict_provider()
-    assert isinstance(provider, DefaultVerdictProvider)
+    assert isinstance(provider, HealthEvaluator)
     assert isinstance(provider, VerdictProvider)
+    assert provider.thresholds == HealthThresholds()
+    assert default_verdict_provider() is not provider  # one per call, as before
+
+
+@pytest.mark.parametrize(
+    ("status", "changed", "expected"),
+    [
+        (RunStatus.SUCCEEDED, 1, RunVerdict.PUBLISHABLE),
+        (RunStatus.SUCCEEDED, 4, RunVerdict.HELD),
+        (RunStatus.FAILED, 4, RunVerdict.QUARANTINED),
+    ],
+)
+def test_the_health_evaluator_keeps_w6s_rules(
+    toy: RegisteredSource, status: RunStatus, changed: int, expected: RunVerdict
+) -> None:
+    from lawc.health import Baseline, assess
+
+    # The same reviews as DefaultVerdictProvider's test: W6's verdicts, word for word.
+    review = _review(
+        toy,
+        status=status,
+        error=None if status is RunStatus.SUCCEEDED else "HTTPError: 500",
+        published_works=4,
+        documents=4,
+        changed=changed,
+    )
+    verdict = assess(review, Baseline(volumes=())).verdict
+    assert verdict.verdict is expected
+    w6 = completion_rule(review) or hold_rule(review)
+    if w6 is not None:
+        assert verdict == w6
