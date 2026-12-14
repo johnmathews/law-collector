@@ -1,0 +1,26 @@
+<metadata_gegevens>
+<metadata name="DC.title" scheme="" content="Overeenkomst tussen het Koninkrijk der Nederlanden en het Koninkrijk Thailand tot het vermijden van dubbele belasting en het voorkomen van het ontgaan van belasting met betrekking tot belastingen naar het inkomen en naar het vermogen, met Protocol; Bangkok, 11 september 1975" />
+<metadata name="OVERHEIDop.configuratie" scheme="" content="https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-TrbVerdrag-Web/1.12/xml/MC-OEP-TrbVerdrag-Web.xml" />
+<metadata name="OVERHEIDop.doctype" scheme="" content="Officiële Publicaties, versie 1.1" />
+<metadata name="OVERHEIDop.plaatsTotstandkoming" scheme="" content="Bangkok" />
+<metadata name="OVERHEIDop.publicationIssue" scheme="" content="134" />
+<metadata name="OVERHEIDop.publicationName" scheme="" content="Tractatenblad" />
+<metadata name="OVERHEIDop.sysNumber" scheme="" content="21" />
+<metadata name="OVERHEIDop.sysSeqNumber" scheme="" content="3" />
+<metadata name="OVERHEIDop.sysYear" scheme="" content="1975" />
+<metadata name="OVERHEIDop.verdragnummer" scheme="" content="002081" />
+<metadata name="DCTERMS.language" scheme="DCTERMS.RFC4646" content="nl" />
+<metadata name="DCTERMS.available" scheme="DCTERMS.W3CDTF" content="2026-12-11" />
+<metadata name="DCTERMS.issued" scheme="DCTERMS.W3CDTF" content="2026-12-11" />
+<metadata name="OVERHEIDop.datumTotstandkoming" scheme="DCTERMS.W3CDTF" content="1975-09-11" />
+<metadata name="OVERHEIDop.jaargang" scheme="DCTERMS.W3CDTF" content="2026" />
+<metadata name="DC.type" scheme="OVERHEID.Informatietype" content="officiële publicatie" />
+<metadata name="DC.creator" scheme="OVERHEID.Ministerie" content="Ministerie van Buitenlandse Zaken" />
+<metadata name="DCTERMS.publisher" scheme="OVERHEID.Ministerie" content="Ministerie van Buitenlandse Zaken" />
+<metadata name="OVERHEID.organisationType" scheme="OVERHEID.Organisatietype" content="ministerie" />
+<metadata name="OVERHEID.category" scheme="OVERHEID.TaxonomieBeleidsagenda" content="Financiën | Belasting" />
+<metadata name="OVERHEID.category" scheme="OVERHEID.TaxonomieBeleidsagenda" content="Internationaal | Internationale samenwerking" />
+<metadata name="OVERHEID.category" scheme="OVERHEID.TaxonomieBuza" content="Belasting" />
+<metadata name="DC.type" scheme="OVERHEIDop.Tractatenblad" content="Verdrag" />
+<metadata name="DC.identifier" scheme="OVERHEIDop.TrbID" content="trb-2026-134" />
+</metadata_gegevens>

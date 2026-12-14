@@ -1,0 +1,151 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stcrt-2026-24909-n1",
+    "type": "staatscourant",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stcrt-2026-24909-n1"
+      }
+    ],
+    "metadata": {
+      "collection": "stcrt",
+      "publication_name": "Staatscourant",
+      "document_types": {
+        "OVERHEIDop.Rubriek": "register streekproducten"
+      },
+      "requires": "stcrt-2026-24909",
+      "creator": "Rijksdienst voor Ondernemend Nederland"
+    }
+  },
+  "expression": {
+    "native_id": "stcrt-2026-24909-n1",
+    "language": "nl",
+    "title": "Publicatie Rijksdienst voor Ondernemend Nederland, rectificatie goedgekeurde standaardwijziging van het productdossier van de naam “Manchuela” (BOB)",
+    "valid_from": "2026-12-14",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-14",
+    "gazette_ref": "stcrt-2026-24909-n1",
+    "source_declared": false,
+    "authoritative": false,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stcrt-2026-24909-n1.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-24909-n1/1/xml/stcrt-2026-24909-n1.xml",
+    "retrieved_at": "2026-12-14T16:07:51.044673Z",
+    "raw_sha256": "f08c504cdee2b4e80af50353183461c596f9d1e2287679a794c0346144599d29",
+    "source_format": "op-xml",
+    "schema_version": "op-consolidated/op-consolidated_2014-05-15",
+    "metadata": {
+      "available": "2026-12-14",
+      "group": "2026",
+      "version": "1",
+      "record": [
+        [
+          "DC.title",
+          "",
+          "Publicatie Rijksdienst voor Ondernemend Nederland, rectificatie goedgekeurde standaardwijziging van het productdossier van de naam “Manchuela” (BOB)"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-StcrtRegmutRegStreekproducten-Web/1.14/xml/MC-OEP-StcrtRegmutRegStreekproducten-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "24909"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEIDop.versieInformatie",
+          "",
+          "Rectificatie"
+        ],
+        [
+          "OVERHEIDop.versienummer",
+          "",
+          "n1"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-14"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "dienst en agentschap"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Landbouw | Voedselkwaliteit"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Economie | Handel"
+        ],
+        [
+          "DC.creator",
+          "OVERHEIDop.DienstAgentschapInstellingOfProject",
+          "Rijksdienst voor Ondernemend Nederland"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "register streekproducten"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-24909-n1"
+        ],
+        [
+          "DCTERMS.requires",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-24909"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Publicatie Rijksdienst voor Ondernemend Nederland, rectificatie goedgekeurde standaardwijziging van het productdossier van de naam “Manchuela” (BOB)\nGelet op artikel 18 van de Landbouwkwaliteitsregeling 2007 en artikel 2.22 van de Regeling dierlijke producten maakt de Rijksdienst voor Ondernemend Nederland de volgende publicatie in Publicatieblad C/2026/90077 van 5 november 2026 van de Europese Unie bekend.\nMet onderstaande bekendmaking wordt de rectificatie van de goedkeuring van de standaardwijziging van een productdossier van een geografische aanduiding in het Unieregister van geografische aanduidingen bekendgemaakt.\nC/2026/90077 | 5.11.2026\nRectificatie van de bekendmaking van de mededeling van een goedgekeurde standaardwijziging van een productdossier van een geografische aanduiding overeenkomstig artikel 5, lid 4, van Gedelegeerde Verordening (EU) 2025/2027 van de Commissie (“Manchuela” – PDO-ES-A0046-AM05)\n( Publicatieblad van de Europese Unie C, C/2026/3565, 3 juli 2026 )\nBladzijde 2, in punt 7, wordt de tweede wijziging geschrapt:\n“Titel\nREDACTIONELE VERBETERING.\nBeschrijving\nDe verplichting om wijnmakerijen te registreren in het Registro de la Organización Interprofesional Agroalimentaria (register van de agro-voedselbrancheorganisatie) voor de oorsprongsbenaming “Manchuela”, die was opgenomen in het deel over de afbakening van het geografische gebied van de BOB, is geschrapt.\nPunt 4 van het productdossier is dienovereenkomstig gewijzigd en het enig document blijft onveranderd.\n□ De wijziging heeft gevolgen voor het enig document.”\nBladzijde 2, in punt 7, wordt de vierde wijziging geschrapt:\n“Titel\nSCHRAPPING VAN DE VERPLICHTING OM IN HET GEBIED VAN OORSPRONG TE BOTTELEN.\nBeschrijving\nDe bepaling dat het bottelen moet plaatsvinden in wijnmakerijen die gevestigd zijn in faciliteiten in het productiegebied, is geschrapt, evenals de rechtvaardiging voor dit verbod.\nPunt 8 van het productdossier en punt 11 van het enig document zijn gewijzigd.\n☒ De wijziging heeft gevolgen voor het enig document.”\nELI: http://data.europa.eu/eli/C/2026/3565/corrigendum/2026-11-05/oj\nISSN 1977-0995 (electronic edition)"
+    }
+  ]
+}

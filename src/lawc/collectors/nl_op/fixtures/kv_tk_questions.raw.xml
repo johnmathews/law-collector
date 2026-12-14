@@ -1,0 +1,75 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<officiele-publicatie xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://technische-documentatie.oep.overheid.nl/repository/schemas/op-consolidated/op-consolidated_2014-05-15/xsd/op-xsd-2014-05-15.xsd">
+  <metadata>
+    <meta name="OVERHEIDop.externMetadataRecord" scheme="" content="https://zoek.officielebekendmakingen.nl/kv-tk-2026Z27218/metadata.xml" />
+  </metadata>
+  <kamervragen>
+    <kamervraagkop>
+      <tekstregel inhoud="vergaderjaar">Vergaderjaar 2026-2027</tekstregel>
+      <tekstregel inhoud="kameraanduiding">Tweede Kamer der Staten-Generaal</tekstregel>
+      <tekstregel inhoud="kamernummer">2</tekstregel>
+      <tekstregel inhoud="documenttype">Kamervragen</tekstregel>
+      <tekstregel inhoud="overig">
+							Vragen gesteld door de leden der Kamer
+						</tekstregel>
+    </kamervraagkop>
+    <kamervraagnummer>2026Z27218</kamervraagnummer>
+    <kamervraagomschrijving type="vraag">Vragen van de leden <naam><achternaam>Mutluer</achternaam></naam>, <naam><achternaam>Westerveld</achternaam></naam> en <naam><achternaam>De Hoop</achternaam></naam> (allen PRO) aan de Ministers van Justitie en Veiligheid, van Langdurige Zorg, Jeugd en Sport en van Volkshuisvesting en Ruimtelijke Ordening over <kamervraagonderwerp>huiselijk geweld</kamervraagonderwerp> (ingezonden <datum isodatum="2026-12-03">3 december 2026</datum>).</kamervraagomschrijving>
+    <vraag>
+      <nr status="officieel">Vraag 1</nr>
+      <al>Kent u de berichten «Gemeenten stellen onrechtmatige voorwaarden aan slachtoffers van huiselijk geweld die een woning nodig hebben»<noot id="ID-2026Z27218-d41e81" type="voet"><noot.nr>1</noot.nr><noot.al>Investico, 2 december 2026, Gemeenten stellen onrechtmatige voorwaarden aan slachtoffers van huiselijk geweld die een woning nodig hebben (<extref soort="URL" doc="http://www.platform-investico.nl/onderzoeken/gemeenten-stellen-onrechtmatige-voorwaarden-aan-slachtoffers-van-huiselijk-geweld-die-een-woning-nodig-hebben" status="actief">www.platform-investico.nl/onderzoeken/gemeenten-stellen-onrechtmatige-voorwaarden-aan-slachtoffers-van-huiselijk-geweld-die-een-woning-nodig-hebben</extref>).</noot.al></noot> en «Blijvende investeringen nodig voor opvang huiselijk geweld»?<noot id="ID-2026Z27218-d41e89" type="voet"><noot.nr>2</noot.nr><noot.al>VNG, 24 november 2026, Blijvende investeringen nodig voor opvang huiselijk geweld <?xpp afbreek?>(<extref soort="URL" doc="https://vng.nl/nieuws/blijvende-investeringen-nodig-voor-opvang-huiselijk-geweld" status="actief">https://vng.nl/nieuws/blijvende-investeringen-nodig-voor-opvang-huiselijk-geweld</extref>).</noot.al></noot></al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 2</nr>
+      <al>Is het waar dat gemeenten geen eisen mogen stellen anders dan dat een persoon de opvang vanwege huiselijk geweld moet verlaten? Zo nee, welke eisen mogen gemeenten dan nog meer stellen?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 3</nr>
+      <al>Deelt u de mening dat het ongewenst is dat gemeenten aanvullende voorwaarden stellen aan slachtoffers van huiselijk geweld en intieme terreur voordat zij in aanmerking komen voor een sociale huurwoning? Zo ja, waarom? Zo nee, waarom niet?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 4</nr>
+      <al>Is het stellen van aanvullende voorwaarden zoals het bewijzen dat er sprake was van mishandeling, een ouderschapsplan laten ondertekenen door hun ex-partner of aantonen dat er binding is met de regio waar ze willen wonen onrechtmatig? Zo ja, wat kunnen de juridische en andere gevolgen daarvan zijn? Hoe kunnen deze voorwaarden aangevochten worden? Zo nee, waarom niet?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 5</nr>
+      <al>Hoeveel gemeenten stellen aanvullende voorwaarden die niet volgens de geldende regels voor huisvesting van deze groep slachtoffers mogen worden gesteld?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 6</nr>
+      <al>Wat gaat u doen om er voor te zorgen dat deze gemeenten geen aanvullende voorwaarden hanteren?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 7</nr>
+      <al>Hoe komt het dat de druk op de veilige opvang voor slachtoffers van huiselijk geweld nog steeds groot is en Nederland achterblijft bij de richtinggevende norm van het verdrag van Istanbul? Wat gaat u doen om er voor te zorgen dat er wel genoeg opvangplaatsen komen?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 8</nr>
+      <al>Is de financiering vanuit het Rijk voor de komende jaren afdoende om meer opvangplaatsen de creëren? Zo ja, waar blijkt dat uit? Zo nee, waarom niet en hoe gaat u wel zorgen voor afdoende financiering?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 9</nr>
+      <al>Hoeveel vrouwen verblijven er momenteel in de vrouwenopvang en kunnen na uitstroom in aanmerking komen voor een sociale huurwoning? Hoeveel van hen wachten op passende zelfstandige woonruimte?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 10</nr>
+      <al>Hoeveel vrouwen in de vrouwenopvang hebben een eigen inkomen dat boven de inkomensgrens voor sociale huur uitkomt, waardoor zij niet of moeilijk in aanmerking komen voor een sociale huurwoning?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 11</nr>
+      <al>Hoe worden van deze vrouwen geholpen bij het vinden van een betaalbare woning in de vrije sector? Welke ondersteuning is beschikbaar wanneer zij door hun inkomen niet voor sociale huur in aanmerking komen, maar tegelijkertijd onvoldoende financiële ruimte hebben om de hoge huren in de vrije sector te betalen?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 12</nr>
+      <al>Deelt u de mening dat het uitgangspunt zou moeten zijn dat de pleger van huiselijk geweld de woning verlaat en het slachtoffer en eventuele kinderen, indien dat veilig kan, in de eigen woning kan blijven? Zo ja, waarom? Zo nee, waarom niet?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 13</nr>
+      <al>Welke juridische, praktische en financiële belemmeringen bestaan er om plegers van huiselijk geweld structureel op te vangen en hen uit de gezamenlijke woning te plaatsen? Hoe gaat u er voor zorgen dat deze belemmeringen worden opgeheven om tot het uitgangspunt te maken dat de pleger de woning verlaat en niet het slachtoffer de gevolgen van het geweld hoeft te dragen?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 14</nr>
+      <al>Wat is uw mening over een beschermingsbevel zoals dat opgenomen is in de Surinaamse wet Bestrijding Huiselijk Geweld waarmee slachtoffers van huiselijke geweld aan een rechter om bescherming kunnen vragen en de rechter verboden en geboden kan opleggen aan de pleger? In hoeverre biedt dit beschermingsmodel meer mogelijkheden om slachtoffers te beschermen dan in Nederland mogelijk is? Acht invoering een gelijkaardig beschermingsbevel in Nederland wenselijk? Zo ja, hoe gaat u hier voor zorgen? Zo nee, waarom niet?</al>
+    </vraag>
+  </kamervragen>
+</officiele-publicatie>

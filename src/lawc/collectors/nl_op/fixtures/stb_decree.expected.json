@@ -1,0 +1,153 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stb-2026-454",
+    "type": "staatsblad",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stb-2026-454"
+      }
+    ],
+    "metadata": {
+      "collection": "stb",
+      "publication_name": "Staatsblad",
+      "document_types": {
+        "OVERHEIDop.Staatsblad": "Klein Koninklijk Besluit"
+      },
+      "creator": "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+    }
+  },
+  "expression": {
+    "native_id": "stb-2026-454",
+    "language": "nl",
+    "title": "Besluit van 7 december 2026 tot vaststelling van het tijdstip van inwerkingtreding van het besluit van 4 november 2026 houdende wijziging van het Besluit bouwwerken leefomgeving en het Aanwijzingsbesluit Wet kenbaarheid publiekrechtelijke beperkingen onroerende zaken in verband met het regelen van een maatwerkvoorschrift ingebruikname en het herstel van enkele wetstechnische gebreken",
+    "valid_from": "2026-12-11",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-11",
+    "gazette_ref": "stb-2026-454",
+    "source_declared": false,
+    "authoritative": false,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stb-2026-454.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stb/2026/stb-2026-454/1/xml/stb-2026-454.xml",
+    "retrieved_at": "2026-12-14T16:06:52.646492Z",
+    "raw_sha256": "021091e40047abf9196eca6911c874ce61c23126b2d2db5647966e020b8acb0c",
+    "source_format": "op-xml",
+    "schema_version": "op-consolidated/op-consolidated_2014-05-15",
+    "metadata": {
+      "issued": "2026-12-11",
+      "available": "2026-12-11",
+      "group": "2026",
+      "version": "1",
+      "record": [
+        [
+          "DC.title",
+          "",
+          "Besluit van 7 december 2026 tot vaststelling van het tijdstip van inwerkingtreding van het besluit van 4 november 2026 houdende wijziging van het Besluit bouwwerken leefomgeving en het Aanwijzingsbesluit Wet kenbaarheid publiekrechtelijke beperkingen onroerende zaken in verband met het regelen van een maatwerkvoorschrift ingebruikname en het herstel van enkele wetstechnische gebreken"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-StbKleinKoninkBesluit-Web/1.16/xml/MC-OEP-StbKleinKoninkBesluit-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "454"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatsblad"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-11"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2026-12-11"
+        ],
+        [
+          "OVERHEIDop.datumOndertekening",
+          "DCTERMS.W3CDTF",
+          "2026-12-07"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Justitie en Veiligheid"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Huisvesting | Bouwen en verbouwen"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Staatsblad",
+          "Klein Koninklijk Besluit"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StbID",
+          "stb-2026-454"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Besluit van 7 december 2026 tot vaststelling van het tijdstip van inwerkingtreding van het besluit van 4 november 2026 houdende wijziging van het Besluit bouwwerken leefomgeving en het Aanwijzingsbesluit Wet kenbaarheid publiekrechtelijke beperkingen onroerende zaken in verband met het regelen van een maatwerkvoorschrift ingebruikname en het herstel van enkele wetstechnische gebreken\nWij Willem-Alexander, bij de gratie Gods, Koning der Nederlanden, Prins van Oranje-Nassau, enz. enz. enz.\nOp de voordracht van Onze Minister van Volkshuisvesting en Ruimtelijke Ordening van 2 december 2026, nr. 2026-0000530327;\nGelet op artikel IV van het Besluit van 4 november 2026 houdende wijziging van het Besluit bouwwerken leefomgeving en het Aanwijzingsbesluit Wet kenbaarheid publiekrechtelijke beperkingen onroerende zaken in verband met het regelen van een maatwerkvoorschrift ingebruikname en het herstel van enkele wetstechnische gebreken (Stb. 2026, 382);\nHebben goedgevonden en verstaan:"
+    },
+    {
+      "path": "artikel@1",
+      "number": null,
+      "heading": "Enig artikel",
+      "text": "Het besluit van 4 november 2026 houdende wijziging van het Besluit bouwwerken leefomgeving en het Aanwijzingsbesluit Wet kenbaarheid publiekrechtelijke beperkingen onroerende zaken in verband met het regelen van een maatwerkvoorschrift ingebruikname en het herstel van enkele wetstechnische gebreken treedt in werking met ingang van 1 januari 2027."
+    },
+    {
+      "path": "tekst-2",
+      "number": null,
+      "heading": null,
+      "text": "Onze Minister van Volkshuisvesting en Ruimtelijke Ordening is belast met de uitvoering van dit besluit dat in het Staatsblad zal worden geplaatst.\n’s-Gravenhage,\n7 december 2026\nWillem-Alexander\nDe Minister van Volkshuisvesting en Ruimtelijke Ordening,\nE. Boekholt-O’Sullivan\nUitgegeven de elfde december 2026\nDe Minister van Justitie en Veiligheid,\nD.M. van Weel\nNOTA VAN TOELICHTING\nDit besluit regelt de inwerkingtreding van het besluit van 4 november 2026 houdende wijziging van het Besluit bouwwerken leefomgeving en het Aanwijzingsbesluit Wet kenbaarheid publiekrechtelijke beperkingen onroerende zaken in verband met het regelen van een maatwerkvoorschrift ingebruikname en het herstel van enkele wetstechnische gebreken (Staatsblad 2026, 382).\nIn lijn met het systeem van vaste verandermomenten treedt het besluit in werking op 1 januari 2027. Er wordt afgeweken van de minimale invoeringstermijn van twee maanden. Belanghebbende partijen zijn hierover geïnformeerd en zijn van mening dat een zo spoedig mogelijke invoering van belang is voor het stelsel van kwaliteitsborging.\nDe Minister van Volkshuisvesting en Ruimtelijke Ordening,\nE. Boekholt-O’Sullivan"
+    }
+  ]
+}

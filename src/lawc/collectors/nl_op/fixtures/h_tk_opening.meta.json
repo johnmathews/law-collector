@@ -1,0 +1,114 @@
+{
+  "ref": {
+    "native_id": "h-tk-20262027-13-1",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/h-tk/20262027/h-tk-20262027-13-1/1/xml/h-tk-20262027-13-1.xml",
+    "expression_native_id": "h-tk-20262027-13-1",
+    "language": "nl",
+    "route": "events",
+    "hints": {
+      "collection": "h-tk",
+      "group": "20262027",
+      "version": "1",
+      "metadata": [
+        [
+          "OVERHEIDop.documentStatus",
+          "",
+          "Onopgemaakt"
+        ],
+        [
+          "DC.title",
+          "",
+          "Presentie en opening"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-HandelingenVLOS-Web/1.15/xml/MC-OEP-HandelingenVLOS-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.handelingenItemNummer",
+          "",
+          "1"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "13"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Handelingen"
+        ],
+        [
+          "OVERHEIDop.vergaderjaar",
+          "",
+          "2026-2027"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-14"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2026-10-13"
+        ],
+        [
+          "OVERHEIDop.datumVergadering",
+          "DCTERMS.W3CDTF",
+          "2026-10-13"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "staten generaal"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.StatenGeneraal",
+          "Tweede Kamer der Staten-Generaal"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Bestuur | Parlement"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.HandelingTypen",
+          "Opening"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Parlementair",
+          "Handeling"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.ParlID",
+          "h-tk-20262027-13-1"
+        ]
+      ]
+    }
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/h-tk/20262027/h-tk-20262027-13-1/1/xml/h-tk-20262027-13-1.xml",
+  "retrieved_at": "2026-12-14T16:07:54.988266+00:00",
+  "media_type": "application/xml"
+}

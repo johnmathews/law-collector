@@ -1,0 +1,59 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<officiele-publicatie xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://technische-documentatie.oep.overheid.nl/repository/schemas/op-consolidated/op-consolidated_2014-05-15/xsd/op-xsd-2014-05-15.xsd">
+  <metadata>
+    <meta name="OVERHEIDop.externMetadataRecord" scheme="" content="https://zoek.officielebekendmakingen.nl/trb-2026-134/metadata.xml" />
+  </metadata>
+  <?xpp officieel?>
+  <kop>
+    <titel>TRACTATENBLAD</titel>
+    <subtitel>VAN HET</subtitel>
+    <subtitel>KONINKRIJK DER NEDERLANDEN</subtitel>
+  </kop>
+  <tractatenblad>
+    <sys.gegevens>21 (1975) Nr. 3</sys.gegevens>
+    <vrije-tekst>
+      <divisie opmaak="default">
+        <kop>
+          <nr status="officieel">A.</nr>
+          <titel>TITEL</titel>
+        </kop>
+        <al-groep>
+          <al>
+            <nadruk type="cur">Overeenkomst tussen het Koninkrijk der Nederlanden en het Koninkrijk Thailand tot het vermijden van dubbele belasting en het voorkomen van het ontgaan van belasting met betrekking tot belastingen naar het inkomen en naar het vermogen,</nadruk>
+          </al>
+          <al>
+            <nadruk type="cur">met Protocol;</nadruk>
+          </al>
+          <al>
+            <nadruk type="cur">Bangkok, 11 september 1975</nadruk>
+          </al>
+        </al-groep>
+        <box>
+          <al>Voor een overzicht van de verdragsgegevens, zie verdragsnummers <extref soort="URL" doc="https://verdragenbank.overheid.nl/nl/Verdrag/Details/002081.html" status="actief">002081</extref> en <extref soort="URL" doc="https://verdragenbank.overheid.nl/nl/Verdrag/Details/013113" status="actief">013113</extref> in de Verdragenbank.</al>
+        </box>
+      </divisie>
+      <divisie opmaak="default">
+        <kop>
+          <nr status="officieel">G.</nr>
+          <titel>INWERKINGTREDING</titel>
+        </kop>
+        <al>De bepalingen van de Overeenkomst, met Protocol, zullen ingevolge artikel 30, vierde lid, van het op 21 november 2025 te Brussel tot stand gekomen Verdrag tussen het Koninkrijk der Nederlanden en het Koninkrijk Thailand tot het vermijden van dubbele belasting met betrekking tot belastingen naar het inkomen en het voorkomen van het ontduiken en ontwijken van belasting, met Protocol (<extref soort="URL" doc="https://zoek.officielebekendmakingen.nl/trb-2025-94.html" status="actief">Trb. 2025, 94</extref>), op 1 januari 2027 buiten werking treden, in overeenstemming met artikel 30, derde lid, van dat Verdrag.</al>
+        <al>Wat betreft het Koninkrijk der Nederlanden, zal de Overeenkomst, met Protocol, die voor Nederland (het Europese deel) geldt, voor Nederland (het Europese deel) buiten werking treden.</al>
+      </divisie>
+    </vrije-tekst>
+    <tekst-sluiting>
+      <gegeven>
+        <dagtekening>
+          <datum isodatum="2026-12-11">Uitgegeven de <nadruk type="cur">elfde</nadruk> december 2026.</datum>
+        </dagtekening>
+      </gegeven>
+      <ondertekening>
+        <functie>De Minister van Buitenlandse Zaken,</functie>
+        <naam>
+          <voornaam>T.B.W.</voornaam>
+          <achternaam>BERENDSEN</achternaam>
+        </naam>
+      </ondertekening>
+    </tekst-sluiting>
+  </tractatenblad>
+</officiele-publicatie>

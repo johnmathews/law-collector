@@ -1,0 +1,124 @@
+{
+  "ref": {
+    "native_id": "kv-tk-2026Z27218",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/kv-tk/2026/kv-tk-2026Z27218/1/xml/kv-tk-2026Z27218.xml",
+    "expression_native_id": "kv-tk-2026Z27218",
+    "language": "nl",
+    "route": "events",
+    "hints": {
+      "collection": "kv-tk",
+      "group": "2026",
+      "version": "1",
+      "metadata": [
+        [
+          "OVERHEIDop.documentStatus",
+          "",
+          "Opgemaakt na onopgemaakt"
+        ],
+        [
+          "DC.title",
+          "",
+          "Huiselijk geweld"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-KamervragenZonderAntwoord-Web/1.9/xml/MC-OEP-KamervragenZonderAntwoord-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "S. Mutluer"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "E.M. Westerveld"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "H.E. de Hoop"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Kamervragen zonder antwoord"
+        ],
+        [
+          "OVERHEIDop.vergaderjaar",
+          "",
+          "2026-2027"
+        ],
+        [
+          "OVERHEIDop.vraagnummer",
+          "",
+          "2026Z27218"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-03"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2026-12-03"
+        ],
+        [
+          "OVERHEIDop.datumIndiening",
+          "DCTERMS.W3CDTF",
+          "2026-12-03"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "staten generaal"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.StatenGeneraal",
+          "Tweede Kamer der Staten-Generaal"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Recht | Strafrecht"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.KamervraagTypen",
+          "Schriftelijke vragen"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Parlementair",
+          "Kamervragen zonder Antwoord"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.ParlID",
+          "kv-tk-2026Z27218"
+        ]
+      ]
+    }
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/kv-tk/2026/kv-tk-2026Z27218/1/xml/kv-tk-2026Z27218.xml",
+  "retrieved_at": "2026-12-14T16:07:55.986479+00:00",
+  "media_type": "application/xml"
+}

@@ -1,0 +1,49 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<officiele-publicatie xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://repository.officiele-overheidspublicaties.nl/Schema/OP/2020-10-12/xsd/OP.xsd">
+  <metadata>
+    <meta name="OVERHEIDop.externMetadataRecord" scheme="" content="https://zoek.officielebekendmakingen.nl/h-tk-20262027-13-1/metadata.xml" />
+  </metadata>
+  <handelingen>
+    <vergadering>
+      <vergadering-nummer>13e vergadering</vergadering-nummer>
+      <vergaderdatum>Dinsdag 13 oktober 2026</vergaderdatum>
+      <vergadertijd>Aanvang 14:00 uur</vergadertijd>
+    </vergadering>
+    <opening>
+      <nr>1</nr>
+      <tekst status="goed">
+        <al-groep>
+          <al>
+            <nadruk type="vet">Voorzitter: Van Campen</nadruk>
+          </al>
+        </al-groep>
+        <al-groep>
+          <al>Aanwezig zijn 148 leden der Kamer, te weten:</al>
+        </al-groep>
+        <al-groep>
+          <al>El Abassi, Abdi, Van Ark, Armut, Van Asten, Van Baarle, Bamenga, Becker, Beckerman, De Beer, Belhirch, Van den Berg, Biekman, Bikker, Bikkers, Al Biyati, Boelsma-Hoekstra, Bolhuis, Bontenbal, Boomsma, Boon, Martin Bosma, El Boujdaini, Brekelmans, Van Brenk, Tijs van den Brink, Bromet, Bühler, Bushoff, Van Campen, Ceulemans, Claassen, Clemminck, Coenradie, Dassen, Dekker, Tony van Dijck, Heera Dijk, Diederik van Dijk, Emiel van Dijk, Inge van Dijk, Dobbe, Van Duijvenvoorde, Eerdmans, Van Eijk, Ellian, Ergin, Faber, Flach, Goudzwaard, Graus, Grinwis, Peter de Groot, Hamstra, Heutink, Den Hollander, Hoogeveen, De Hoop, Van Houwelingen, Ten Hove, Huidekooper, Huizenga, Jagtenberg, Chris Jansen, Jumelet, Kathmann, Keijzer, Kisteman, Klaver, Klos, Koorevaar, Kops, De Kort, Köse, Kostić, Kröger, Krul, Lammers, Van Lanschot, Van der Lee, Van Leijen, Lohman, Van der Maas, Maeijer, Maes, Markuszower, Martens-America, Mathlouti, Van Meetelen, Van Meijeren, Meulenkamp, Michon-Derkzen, Mohandis, Moinat, Mooiman, Moorman, Edgar Mulder, Müller, Mutluer, Nanninga, Neijenhuis, Nobel, Van Oosterhout, Oosterhuis, Oualhadj, Ouwehand, Paternotte, Patijn, Paulusma, Piri, Van der Plas, Podt, Poortman, Prickaertz, Raijer, Rajkowski, Rooderkerk, De Roon, Russcher, Schenk, Schilder, Schoonis, Schutz, Sneller, Steen, Stoffer, Stöteler, Straatman, Struijs, Stultiens, Synhaeve, Teunissen, Tijmstra, Tseggai, Vellinga-Beemsterboer, Verkuijlen, Vermeer, Vervuurt, Vliegenthart, Vlottes, Vondeling, Wendel, Van der Werf, Westerveld, Wiersma, Wilders, Zalinyan en Zwinkels,</al>
+        </al-groep>
+        <al-groep>
+          <al>en mevrouw Boekholt-O'Sullivan, minister van Volkshuisvesting en Ruimtelijke Ordening, de heer Erkens, staatssecretaris van Landbouw, Visserij, Voedselzekerheid en Natuur, de heer Jetten, minister-president, minister van Algemene Zaken, en de heer Van Weel, minister van Justitie en Veiligheid.</al>
+        </al-groep>
+      </tekst>
+      <tekst status="goed" />
+      <spreekbeurt nieuw="nee">
+        <spreker>
+          <voorvoegsels>De heer</voorvoegsels>
+          <naam>
+            <voornaam>Thom</voornaam>
+            <achternaam>Campen van</achternaam>
+          </naam>
+          <politiek>VVD</politiek>
+        </spreker>
+        <tekst status="goed">
+          <al-groep>
+            <al>De <nadruk type="vet">voorzitter</nadruk>:</al>
+            <al>Ik open de vergadering van 13 oktober 2026.</al>
+          </al-groep>
+        </tekst>
+      </spreekbeurt>
+    </opening>
+  </handelingen>
+</officiele-publicatie>

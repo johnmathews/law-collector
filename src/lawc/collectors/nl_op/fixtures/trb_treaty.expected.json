@@ -1,0 +1,195 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "trb-2026-134",
+    "type": "tractatenblad",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "trb-2026-134"
+      }
+    ],
+    "metadata": {
+      "collection": "trb",
+      "publication_name": "Tractatenblad",
+      "document_types": {
+        "OVERHEIDop.Tractatenblad": "Verdrag"
+      },
+      "verdragnummer": "002081",
+      "creator": "Ministerie van Buitenlandse Zaken"
+    }
+  },
+  "expression": {
+    "native_id": "trb-2026-134",
+    "language": "nl",
+    "title": "Overeenkomst tussen het Koninkrijk der Nederlanden en het Koninkrijk Thailand tot het vermijden van dubbele belasting en het voorkomen van het ontgaan van belasting met betrekking tot belastingen naar het inkomen en naar het vermogen, met Protocol; Bangkok, 11 september 1975",
+    "valid_from": "2026-12-11",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-11",
+    "gazette_ref": "trb-2026-134",
+    "source_declared": false,
+    "authoritative": false,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/trb-2026-134.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/trb/2026/trb-2026-134/1/xml/trb-2026-134.xml",
+    "retrieved_at": "2026-12-14T16:07:51.975681Z",
+    "raw_sha256": "32d574f5a6a320466967a16d11c34aa8a7df85dd98053c04fc030e5d21e9dc3a",
+    "source_format": "op-xml",
+    "schema_version": "op-consolidated/op-consolidated_2014-05-15",
+    "metadata": {
+      "issued": "2026-12-11",
+      "available": "2026-12-11",
+      "group": "2026",
+      "version": "1",
+      "record": [
+        [
+          "DC.title",
+          "",
+          "Overeenkomst tussen het Koninkrijk der Nederlanden en het Koninkrijk Thailand tot het vermijden van dubbele belasting en het voorkomen van het ontgaan van belasting met betrekking tot belastingen naar het inkomen en naar het vermogen, met Protocol; Bangkok, 11 september 1975"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-TrbVerdrag-Web/1.12/xml/MC-OEP-TrbVerdrag-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.plaatsTotstandkoming",
+          "",
+          "Bangkok"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "134"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Tractatenblad"
+        ],
+        [
+          "OVERHEIDop.sysNumber",
+          "",
+          "21"
+        ],
+        [
+          "OVERHEIDop.sysSeqNumber",
+          "",
+          "3"
+        ],
+        [
+          "OVERHEIDop.sysYear",
+          "",
+          "1975"
+        ],
+        [
+          "OVERHEIDop.verdragnummer",
+          "",
+          "002081"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-11"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2026-12-11"
+        ],
+        [
+          "OVERHEIDop.datumTotstandkoming",
+          "DCTERMS.W3CDTF",
+          "1975-09-11"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Buitenlandse Zaken"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Buitenlandse Zaken"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Financiën | Belasting"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Internationaal | Internationale samenwerking"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBuza",
+          "Belasting"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Tractatenblad",
+          "Verdrag"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.TrbID",
+          "trb-2026-134"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "21 (1975) Nr. 3"
+    },
+    {
+      "path": "divisie-A",
+      "number": "A",
+      "heading": "TITEL",
+      "text": "Overeenkomst tussen het Koninkrijk der Nederlanden en het Koninkrijk Thailand tot het vermijden van dubbele belasting en het voorkomen van het ontgaan van belasting met betrekking tot belastingen naar het inkomen en naar het vermogen,\nmet Protocol;\nBangkok, 11 september 1975\nVoor een overzicht van de verdragsgegevens, zie verdragsnummers 002081 en 013113 in de Verdragenbank."
+    },
+    {
+      "path": "divisie-G",
+      "number": "G",
+      "heading": "INWERKINGTREDING",
+      "text": "De bepalingen van de Overeenkomst, met Protocol, zullen ingevolge artikel 30, vierde lid, van het op 21 november 2025 te Brussel tot stand gekomen Verdrag tussen het Koninkrijk der Nederlanden en het Koninkrijk Thailand tot het vermijden van dubbele belasting met betrekking tot belastingen naar het inkomen en het voorkomen van het ontduiken en ontwijken van belasting, met Protocol (Trb. 2025, 94), op 1 januari 2027 buiten werking treden, in overeenstemming met artikel 30, derde lid, van dat Verdrag.\nWat betreft het Koninkrijk der Nederlanden, zal de Overeenkomst, met Protocol, die voor Nederland (het Europese deel) geldt, voor Nederland (het Europese deel) buiten werking treden."
+    },
+    {
+      "path": "tekst-2",
+      "number": null,
+      "heading": null,
+      "text": "Uitgegeven de elfde december 2026.\nDe Minister van Buitenlandse Zaken,\nT.B.W. BERENDSEN"
+    }
+  ]
+}

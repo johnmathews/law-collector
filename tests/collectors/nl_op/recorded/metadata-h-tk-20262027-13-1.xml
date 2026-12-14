@@ -1,0 +1,21 @@
+<metadata_gegevens>
+<metadata name="OVERHEIDop.documentStatus" scheme="" content="Onopgemaakt" />
+<metadata name="DC.title" scheme="" content="Presentie en opening" />
+<metadata name="OVERHEIDop.configuratie" scheme="" content="https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-HandelingenVLOS-Web/1.15/xml/MC-OEP-HandelingenVLOS-Web.xml" />
+<metadata name="OVERHEIDop.doctype" scheme="" content="Officiële Publicaties, versie 1.1" />
+<metadata name="OVERHEIDop.handelingenItemNummer" scheme="" content="1" />
+<metadata name="OVERHEIDop.publicationIssue" scheme="" content="13" />
+<metadata name="OVERHEIDop.publicationName" scheme="" content="Handelingen" />
+<metadata name="OVERHEIDop.vergaderjaar" scheme="" content="2026-2027" />
+<metadata name="DCTERMS.language" scheme="DCTERMS.RFC4646" content="nl" />
+<metadata name="DCTERMS.available" scheme="DCTERMS.W3CDTF" content="2026-12-14" />
+<metadata name="DCTERMS.issued" scheme="DCTERMS.W3CDTF" content="2026-10-13" />
+<metadata name="OVERHEIDop.datumVergadering" scheme="DCTERMS.W3CDTF" content="2026-10-13" />
+<metadata name="DC.type" scheme="OVERHEID.Informatietype" content="officiële publicatie" />
+<metadata name="OVERHEID.organisationType" scheme="OVERHEID.Organisatietype" content="staten generaal" />
+<metadata name="DC.creator" scheme="OVERHEID.StatenGeneraal" content="Tweede Kamer der Staten-Generaal" />
+<metadata name="OVERHEID.category" scheme="OVERHEID.TaxonomieBeleidsagenda" content="Bestuur | Parlement" />
+<metadata name="DC.type" scheme="OVERHEIDop.HandelingTypen" content="Opening" />
+<metadata name="DC.type" scheme="OVERHEIDop.Parlementair" content="Handeling" />
+<metadata name="DC.identifier" scheme="OVERHEIDop.ParlID" content="h-tk-20262027-13-1" />
+</metadata_gegevens>

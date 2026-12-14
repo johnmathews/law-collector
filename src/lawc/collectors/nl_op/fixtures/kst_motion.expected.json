@@ -1,0 +1,175 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "kst-21501-02-3517",
+    "type": "kamerstuk",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "kst-21501-02-3517"
+      },
+      {
+        "scheme": "kamerstuk",
+        "value": "21501-02-3517"
+      }
+    ],
+    "metadata": {
+      "collection": "kst",
+      "publication_name": "Kamerstuk",
+      "document_types": {
+        "OVERHEIDop.KamerstukTypen": "Motie",
+        "OVERHEIDop.Parlementair": "Kamerstuk"
+      },
+      "dossier": "21501-02",
+      "dossier_title": "Raad Algemene Zaken en Raad Buitenlandse Zaken",
+      "vergaderjaar": "2026-2027",
+      "creator": "Tweede Kamer der Staten-Generaal"
+    }
+  },
+  "expression": {
+    "native_id": "kst-21501-02-3517",
+    "language": "nl",
+    "title": "Raad Algemene Zaken en Raad Buitenlandse Zaken; Motie; Motie van de leden Piri en Van Baarle over de druk op de nieuwe Israëlische regering onverminderd voortzetten zodat deze meer humanitaire hulp tot Gaza toelaat",
+    "valid_from": "2026-12-11",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-11",
+    "gazette_ref": "kst-21501-02-3517",
+    "source_declared": false,
+    "authoritative": false,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/kst-21501-02-3517.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/kst/21501-02/kst-21501-02-3517/1/xml/kst-21501-02-3517.xml",
+    "retrieved_at": "2026-12-14T16:07:52.978452Z",
+    "raw_sha256": "586b6c11d6ab399ab51f8f6a810391c8c2e6b68a27eda0c85190abba80515499",
+    "source_format": "op-xml",
+    "schema_version": "op-consolidated/op-consolidated_2014-05-15",
+    "metadata": {
+      "issued": "2026-12-10",
+      "available": "2026-12-11",
+      "group": "21501-02",
+      "version": "1",
+      "document_status": "Opgemaakt na onopgemaakt",
+      "record": [
+        [
+          "OVERHEIDop.documentStatus",
+          "",
+          "Opgemaakt na onopgemaakt"
+        ],
+        [
+          "DC.title",
+          "",
+          "Raad Algemene Zaken en Raad Buitenlandse Zaken; Motie; Motie van de leden Piri en Van Baarle over de druk op de nieuwe Israëlische regering onverminderd voortzetten zodat deze meer humanitaire hulp tot Gaza toelaat"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-Kamerstuk-Web/1.10/xml/MC-OEP-Kamerstuk-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.documenttitel",
+          "",
+          "Motie van de leden Piri en Van Baarle over de druk op de nieuwe Israëlische regering onverminderd voortzetten zodat deze meer humanitaire hulp tot Gaza toelaat"
+        ],
+        [
+          "OVERHEIDop.dossiernummer",
+          "",
+          "21501-02"
+        ],
+        [
+          "OVERHEIDop.dossiertitel",
+          "",
+          "Raad Algemene Zaken en Raad Buitenlandse Zaken"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "K.P. Piri"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "S.R.T. van Baarle"
+        ],
+        [
+          "OVERHEIDop.ondernummer",
+          "",
+          "3517"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Kamerstuk"
+        ],
+        [
+          "OVERHEIDop.vergaderjaar",
+          "",
+          "2026-2027"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-11"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2026-12-10"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "staten generaal"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.StatenGeneraal",
+          "Tweede Kamer der Staten-Generaal"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Internationaal | Europese zaken"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.KamerstukTypen",
+          "Motie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Parlementair",
+          "Kamerstuk"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.ParlID",
+          "kst-21501-02-3517"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Vergaderjaar 2026-2027\nTweede Kamer der Staten-Generaal\n2\nKamerstukken\n21 501-02\nRaad Algemene Zaken en Raad Buitenlandse Zaken\nNr. 3517\nMOTIE VAN DE LEDEN PIRI EN VAN BAARLE\nVoorgesteld 10 december 2026\nDe Kamer,\ngehoord de beraadslaging,\nconstaterende dat Israël nog steeds veel te weinig humanitaire hulp tot Gaza toelaat;\nverzoekt het kabinet om de druk op de nieuwe Israëlische regering onverminderd voort te zetten zodat deze meer humanitaire hulp tot Gaza toelaat,\nen gaat over tot de orde van de dag.\nPiri\nVan Baarle"
+    }
+  ]
+}

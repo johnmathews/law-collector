@@ -1,0 +1,352 @@
+"""The nl_op collector: national gazettes and parliamentary papers (docs/sources/nl-op.md).
+
+Discovery reads two signals (signals.py) and merges them per publication:
+
+- the repository's daily **event files**, which name every manifestation added or
+  removed, and so are the only signal for withdrawals (F6);
+- **SRU day slices** on `repository.overheid.nl`, one query per day over the seven
+  collections (`dt.modified` and `c.product-area`), which catch a change the event files
+  miss and say whether a publication has an XML. Never deep offsets: a day too big for
+  one slice is split into one query per collection.
+
+The routes: `events` (both signals, the primary), `sru` (SRU only, no withdrawals; also
+the backfill route) and `event-files` (event files only, 31 days back at most).
+"""
+
+import dataclasses
+import logging
+from collections import Counter
+from collections.abc import AsyncIterator, Iterable, Sequence
+from datetime import date, datetime, timedelta
+from urllib.parse import urlencode, urlsplit
+from zoneinfo import ZoneInfo
+
+from lawc.collectors.base import (
+    BaseCollector,
+    CollectorError,
+    DocRef,
+    DocRefKind,
+    Fetched,
+    NormalizedDocument,
+    RawSnapshot,
+    Route,
+)
+from lawc.collectors.nl_op.collections import (
+    IN_SCOPE,
+    NO_XML_REASON,
+    metric_label,
+    skip_reason,
+)
+from lawc.collectors.nl_op.metrics import SKIPPED
+from lawc.collectors.nl_op.publication import (
+    LANGUAGE,
+    declared_schema,
+    parse_metadata,
+    parse_publication,
+)
+from lawc.collectors.nl_op.signals import (
+    ADDED,
+    REMOVED,
+    PublicationState,
+    SruPage,
+    SruRecord,
+    day_query,
+    latest_states,
+    parse_event_file,
+    parse_sru_page,
+)
+from lawc.fetch import FetchOutcome
+
+log = logging.getLogger("lawc.collectors.nl_op")
+
+AMSTERDAM = ZoneInfo("Europe/Amsterdam")
+REPOSITORY_HOST = "repository.officiele-overheidspublicaties.nl"
+SRU_HOST = "repository.overheid.nl"
+EVENTS, SRU, EVENT_FILES = "events", "sru", "event-files"
+MAX_EVENT_DAYS = 31  # event files read back from today at most; SRU covers older days
+SRU_PAGE_SIZE = 1000
+MAX_SLICE = 5000  # a day slice above this is split into one query per collection
+MAX_SRU_PAGES = 100  # per query: a guard against a paging loop, not a limit
+ALL_NAMES = tuple(collection.publication_name for collection in IN_SCOPE.values())
+
+
+class NlOpCollector(BaseCollector):
+    def routes(self) -> Sequence[Route]:
+        return (
+            Route(
+                EVENTS,
+                "event files plus SRU day slices on repository.overheid.nl",
+                hosts=(REPOSITORY_HOST, SRU_HOST),
+            ),
+            Route(
+                SRU,
+                "SRU day slices only: no withdrawals; the backfill route",
+                hosts=(SRU_HOST, REPOSITORY_HOST),
+                backfill=True,
+            ),
+            Route(
+                EVENT_FILES,
+                "event files only, 31 days back at most",
+                hosts=(REPOSITORY_HOST,),
+                history_days=MAX_EVENT_DAYS,
+            ),
+        )
+
+    def today(self) -> date:
+        """Today in Amsterdam, the zone the event files are dated in."""
+        return datetime.now(AMSTERDAM).date()
+
+    # --- discovery ------------------------------------------------------------------- #
+
+    async def discover(self, since: datetime, *, route: str | None = None) -> AsyncIterator[DocRef]:
+        chosen = self.route(route).name
+        today = self.today()
+        first = since.astimezone(AMSTERDAM).date()
+        states: dict[str, PublicationState] = {}
+        if chosen in (EVENTS, EVENT_FILES):
+            states = await self._event_states(
+                max(first, today - timedelta(days=MAX_EVENT_DAYS)), today
+            )
+        records: list[SruRecord] = []
+        if chosen in (EVENTS, SRU):
+            records = [record async for record in self._sru_days(first, today)]
+        for ref in self._merge(states, records, chosen, use_sru=chosen != EVENT_FILES):
+            yield ref
+
+    async def backfill(
+        self, start: date, end: date, *, route: str | None = None
+    ) -> AsyncIterator[DocRef]:
+        """Every publication last modified on a day in `[start, end]`, by SRU day slices."""
+        chosen = self.route(route or SRU)
+        if not chosen.backfill:
+            msg = f"route {chosen.name} cannot backfill; use {SRU}"
+            raise ValueError(msg)
+        records = [record async for record in self._sru_days(start, end)]
+        for ref in self._merge({}, records, chosen.name, use_sru=True):
+            yield ref
+
+    def _merge(
+        self,
+        states: dict[str, PublicationState],
+        records: Iterable[SruRecord],
+        route: str,
+        *,
+        use_sru: bool,
+    ) -> list[DocRef]:
+        """One reference per publication in scope; every other publication counted once.
+
+        Per publication: the XML's last event `Verwijderd` gives a withdrawal (it wins
+        over SRU, which lists no deletions); `Toegevoegd` gives a document; with no XML
+        event, an SRU record with an XML gives a document (a metadata-only change), and
+        anything else has no text to collect (`no_xml`).
+        """
+        listed = {record.identifier: record for record in records}  # a later day's wins
+        skipped: Counter[tuple[str, str]] = Counter()
+        refs: list[DocRef] = []
+        for state in sorted(states.values(), key=lambda s: s.last_at):
+            reason = skip_reason(state.collection)
+            listing = listed.pop(state.identifier, None)
+            if reason is not None:
+                skipped[reason, metric_label(state.collection)] += 1
+            elif state.xml_action == REMOVED:
+                refs.append(self._withdrawal(state, route))
+            elif state.xml_action == ADDED:
+                refs.append(self._document_ref(state, route))
+            elif use_sru and listing is not None and listing.has_xml:
+                refs.append(self._record_ref(listing, route))
+            else:
+                skipped[NO_XML_REASON, metric_label(state.collection)] += 1
+        for record in listed.values():
+            reason = skip_reason(record.collection)
+            if reason is not None:
+                skipped[reason, metric_label(record.collection)] += 1
+            elif record.has_xml:
+                refs.append(self._record_ref(record, route))
+            else:
+                skipped[NO_XML_REASON, metric_label(record.collection)] += 1
+        for (reason, collection), count in sorted(skipped.items()):
+            SKIPPED.labels(source=self.config.key, reason=reason, collection=collection).inc(count)
+        if skipped:
+            log.info(
+                "skipped %d publications: %s",
+                sum(skipped.values()),
+                ", ".join(f"{c} {r} {n}" for (r, c), n in sorted(skipped.items())),
+                extra={"source": self.config.key, "route": route},
+            )
+        return refs
+
+    # --- references ------------------------------------------------------------------ #
+
+    def _xml_url(self, collection: str, group: str, identifier: str, version: str) -> str:
+        return self._repository(f"{collection}/{group}/{identifier}/{version}/xml/{identifier}.xml")
+
+    def _document(
+        self,
+        collection: str,
+        group: str,
+        identifier: str,
+        version: str,
+        route: str,
+        modified: datetime | None,
+    ) -> DocRef:
+        return DocRef(
+            native_id=identifier,
+            url=self._xml_url(collection, group, identifier, version),
+            expression_native_id=identifier,
+            language=LANGUAGE,
+            route=route,
+            source_modified=modified,
+            hints={"collection": collection, "group": group, "version": version},
+        )
+
+    def _document_ref(self, state: PublicationState, route: str) -> DocRef:
+        return self._document(
+            state.collection, state.group, state.identifier, state.version, route, state.last_at
+        )
+
+    def _record_ref(self, record: SruRecord, route: str) -> DocRef:
+        return self._document(
+            record.collection,
+            record.group,
+            record.identifier,
+            record.version,
+            route,
+            record.modified,
+        )
+
+    def _withdrawal(self, state: PublicationState, route: str) -> DocRef:
+        _, at = state.last["xml"]
+        day = at.astimezone(AMSTERDAM).date().isoformat()
+        return DocRef(
+            native_id=state.identifier,
+            kind=DocRefKind.WITHDRAWN,
+            route=route,
+            source_modified=state.last_at,
+            hints={"collection": state.collection, "group": state.group, "version": state.version},
+            note=(
+                f"the repository removed the text of {state.identifier} "
+                f"(event file {day}: xml Verwijderd)"
+            ),
+        )
+
+    # --- signals --------------------------------------------------------------------- #
+
+    def _repository(self, path: str) -> str:
+        return f"{self.config.endpoint('repository').rstrip('/')}/{path}"
+
+    async def _event_states(self, first: date, last: date) -> dict[str, PublicationState]:
+        events = []
+        for day in _days(first, last):
+            url = self._repository(f"_events/{day.isoformat()}.xml")
+            fetched = await self.http.get(url)
+            if _absent(fetched, url):
+                log.info("no event file for %s", day, extra={"source": self.config.key})
+            else:
+                events += parse_event_file(fetched.require_body())
+        return latest_states(events)
+
+    async def _sru_days(self, first: date, last: date) -> AsyncIterator[SruRecord]:
+        for day in _days(first, last):
+            async for record in self._sru_day(day):
+                yield record
+
+    async def _sru_day(self, day: date) -> AsyncIterator[SruRecord]:
+        """One day's records: one slice over the seven collections, or one per collection
+        when the day holds more than MAX_SLICE records."""
+        first = await self._sru_page(day_query(day, ALL_NAMES), 1)
+        if first.total <= MAX_SLICE:
+            for record in first.records:
+                yield record
+            async for record in self._sru_pages(day_query(day, ALL_NAMES), first.next_position, 1):
+                yield record
+            return
+        log.info(
+            "SRU slice %s holds %d records: querying each collection",
+            day,
+            first.total,
+            extra={"source": self.config.key},
+        )
+        for name in ALL_NAMES:
+            query = day_query(day, (name,))
+            page = await self._sru_page(query, 1)
+            if page.total > MAX_SLICE:
+                log.warning(
+                    "SRU slice %s %s holds %d records: paging it",
+                    day,
+                    name,
+                    page.total,
+                    extra={"source": self.config.key},
+                )
+            for record in page.records:
+                yield record
+            async for record in self._sru_pages(query, page.next_position, 1):
+                yield record
+
+    async def _sru_pages(
+        self, query: str, position: int | None, previous: int
+    ) -> AsyncIterator[SruRecord]:
+        """The pages after the first, while the next position moves forward."""
+        pages = 1
+        while position is not None and position > previous and pages < MAX_SRU_PAGES:
+            page = await self._sru_page(query, position)
+            for record in page.records:
+                yield record
+            pages += 1
+            previous, position = position, page.next_position
+
+    async def _sru_page(self, query: str, start: int) -> SruPage:
+        parameters = {
+            "operation": "searchRetrieve",
+            "version": "2.0",
+            "query": query,
+            "maximumRecords": str(SRU_PAGE_SIZE),
+            "startRecord": str(start),
+        }
+        url = f"{self.config.endpoint('sru')}?{urlencode(parameters)}"
+        fetched = await self.http.get(url, conditional=False)
+        return parse_sru_page(fetched.require_body())
+
+    # --- fetch and parse ------------------------------------------------------------- #
+
+    async def fetch(self, ref: DocRef) -> RawSnapshot:
+        """The publication's XML, with its metadata record added to the reference's hints."""
+        collection, group = ref.hints.get("collection"), ref.hints.get("group")
+        version = ref.hints.get("version", "1")
+        if not (
+            isinstance(collection, str) and isinstance(group, str) and isinstance(version, str)
+        ):
+            msg = f"{ref.native_id}: the reference's hints lack its collection and group"
+            raise CollectorError(msg)
+        snapshot = await self.http.snapshot(ref)
+        url = self._repository(
+            f"{collection}/{group}/{ref.native_id}/{version}/metadata/metadata.xml"
+        )
+        fetched = await self.http.get(url)
+        metadata: list[list[str]] = parse_metadata(fetched.require_body())
+        hints = {**ref.hints, "metadata": metadata}
+        return dataclasses.replace(snapshot, ref=ref.model_copy(update={"hints": hints}))
+
+    def declared_schema_version(self, raw: RawSnapshot) -> str | None:
+        return declared_schema(raw.body)
+
+    def parse(self, raw: RawSnapshot) -> NormalizedDocument:
+        return parse_publication(raw, schema_versions=self.config.schema_versions)
+
+
+def _days(first: date, last: date) -> Iterable[date]:
+    day = first
+    while day <= last:
+        yield day
+        day += timedelta(days=1)
+
+
+def _absent(fetched: Fetched, url: str) -> bool:
+    """The repository has no such file: a 404 or 410, or a redirect to its root.
+
+    A missing event file (a day without one, or today until it is written) answers 301
+    to the repository root, which answers 204 (recorded 2026-12-14).
+    """
+    result = fetched.result
+    if result.outcome in (FetchOutcome.NOT_FOUND, FetchOutcome.GONE):
+        return True
+    return result.final_url != url and urlsplit(result.final_url).path in ("", "/")

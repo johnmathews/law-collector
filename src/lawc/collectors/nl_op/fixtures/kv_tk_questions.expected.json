@@ -1,0 +1,249 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "kv-tk-2026Z27218",
+    "type": "kamervragen",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "kv-tk-2026Z27218"
+      }
+    ],
+    "metadata": {
+      "collection": "kv-tk",
+      "publication_name": "Kamervragen zonder antwoord",
+      "document_types": {
+        "OVERHEIDop.KamervraagTypen": "Schriftelijke vragen",
+        "OVERHEIDop.Parlementair": "Kamervragen zonder Antwoord"
+      },
+      "vraagnummer": "2026Z27218",
+      "vergaderjaar": "2026-2027",
+      "creator": "Tweede Kamer der Staten-Generaal"
+    }
+  },
+  "expression": {
+    "native_id": "kv-tk-2026Z27218",
+    "language": "nl",
+    "title": "Huiselijk geweld",
+    "valid_from": "2026-12-03",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-03",
+    "gazette_ref": "kv-tk-2026Z27218",
+    "source_declared": false,
+    "authoritative": false,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/kv-tk-2026Z27218.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/kv-tk/2026/kv-tk-2026Z27218/1/xml/kv-tk-2026Z27218.xml",
+    "retrieved_at": "2026-12-14T16:07:55.986479Z",
+    "raw_sha256": "97e4f01ad1ffc53f241625f9dc4d434bb0f0d8e0fba928581c0aec2cec4effc7",
+    "source_format": "op-xml",
+    "schema_version": "op-consolidated/op-consolidated_2014-05-15",
+    "metadata": {
+      "issued": "2026-12-03",
+      "available": "2026-12-03",
+      "group": "2026",
+      "version": "1",
+      "document_status": "Opgemaakt na onopgemaakt",
+      "record": [
+        [
+          "OVERHEIDop.documentStatus",
+          "",
+          "Opgemaakt na onopgemaakt"
+        ],
+        [
+          "DC.title",
+          "",
+          "Huiselijk geweld"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-KamervragenZonderAntwoord-Web/1.9/xml/MC-OEP-KamervragenZonderAntwoord-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "S. Mutluer"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "E.M. Westerveld"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "H.E. de Hoop"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Kamervragen zonder antwoord"
+        ],
+        [
+          "OVERHEIDop.vergaderjaar",
+          "",
+          "2026-2027"
+        ],
+        [
+          "OVERHEIDop.vraagnummer",
+          "",
+          "2026Z27218"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-03"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2026-12-03"
+        ],
+        [
+          "OVERHEIDop.datumIndiening",
+          "DCTERMS.W3CDTF",
+          "2026-12-03"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "staten generaal"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.StatenGeneraal",
+          "Tweede Kamer der Staten-Generaal"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Recht | Strafrecht"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.KamervraagTypen",
+          "Schriftelijke vragen"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Parlementair",
+          "Kamervragen zonder Antwoord"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.ParlID",
+          "kv-tk-2026Z27218"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Vergaderjaar 2026-2027\nTweede Kamer der Staten-Generaal\n2\nKamervragen\nVragen gesteld door de leden der Kamer\n2026Z27218\nVragen van de leden Mutluer, Westerveld en De Hoop (allen PRO) aan de Ministers van Justitie en Veiligheid, van Langdurige Zorg, Jeugd en Sport en van Volkshuisvesting en Ruimtelijke Ordening over huiselijk geweld (ingezonden 3 december 2026)."
+    },
+    {
+      "path": "vraag-1",
+      "number": "1",
+      "heading": null,
+      "text": "Kent u de berichten «Gemeenten stellen onrechtmatige voorwaarden aan slachtoffers van huiselijk geweld die een woning nodig hebben» en «Blijvende investeringen nodig voor opvang huiselijk geweld»?\nnoot 1: Investico, 2 december 2026, Gemeenten stellen onrechtmatige voorwaarden aan slachtoffers van huiselijk geweld die een woning nodig hebben (www.platform-investico.nl/onderzoeken/gemeenten-stellen-onrechtmatige-voorwaarden-aan-slachtoffers-van-huiselijk-geweld-die-een-woning-nodig-hebben).\nnoot 2: VNG, 24 november 2026, Blijvende investeringen nodig voor opvang huiselijk geweld (https://vng.nl/nieuws/blijvende-investeringen-nodig-voor-opvang-huiselijk-geweld)."
+    },
+    {
+      "path": "vraag-2",
+      "number": "2",
+      "heading": null,
+      "text": "Is het waar dat gemeenten geen eisen mogen stellen anders dan dat een persoon de opvang vanwege huiselijk geweld moet verlaten? Zo nee, welke eisen mogen gemeenten dan nog meer stellen?"
+    },
+    {
+      "path": "vraag-3",
+      "number": "3",
+      "heading": null,
+      "text": "Deelt u de mening dat het ongewenst is dat gemeenten aanvullende voorwaarden stellen aan slachtoffers van huiselijk geweld en intieme terreur voordat zij in aanmerking komen voor een sociale huurwoning? Zo ja, waarom? Zo nee, waarom niet?"
+    },
+    {
+      "path": "vraag-4",
+      "number": "4",
+      "heading": null,
+      "text": "Is het stellen van aanvullende voorwaarden zoals het bewijzen dat er sprake was van mishandeling, een ouderschapsplan laten ondertekenen door hun ex-partner of aantonen dat er binding is met de regio waar ze willen wonen onrechtmatig? Zo ja, wat kunnen de juridische en andere gevolgen daarvan zijn? Hoe kunnen deze voorwaarden aangevochten worden? Zo nee, waarom niet?"
+    },
+    {
+      "path": "vraag-5",
+      "number": "5",
+      "heading": null,
+      "text": "Hoeveel gemeenten stellen aanvullende voorwaarden die niet volgens de geldende regels voor huisvesting van deze groep slachtoffers mogen worden gesteld?"
+    },
+    {
+      "path": "vraag-6",
+      "number": "6",
+      "heading": null,
+      "text": "Wat gaat u doen om er voor te zorgen dat deze gemeenten geen aanvullende voorwaarden hanteren?"
+    },
+    {
+      "path": "vraag-7",
+      "number": "7",
+      "heading": null,
+      "text": "Hoe komt het dat de druk op de veilige opvang voor slachtoffers van huiselijk geweld nog steeds groot is en Nederland achterblijft bij de richtinggevende norm van het verdrag van Istanbul? Wat gaat u doen om er voor te zorgen dat er wel genoeg opvangplaatsen komen?"
+    },
+    {
+      "path": "vraag-8",
+      "number": "8",
+      "heading": null,
+      "text": "Is de financiering vanuit het Rijk voor de komende jaren afdoende om meer opvangplaatsen de creëren? Zo ja, waar blijkt dat uit? Zo nee, waarom niet en hoe gaat u wel zorgen voor afdoende financiering?"
+    },
+    {
+      "path": "vraag-9",
+      "number": "9",
+      "heading": null,
+      "text": "Hoeveel vrouwen verblijven er momenteel in de vrouwenopvang en kunnen na uitstroom in aanmerking komen voor een sociale huurwoning? Hoeveel van hen wachten op passende zelfstandige woonruimte?"
+    },
+    {
+      "path": "vraag-10",
+      "number": "10",
+      "heading": null,
+      "text": "Hoeveel vrouwen in de vrouwenopvang hebben een eigen inkomen dat boven de inkomensgrens voor sociale huur uitkomt, waardoor zij niet of moeilijk in aanmerking komen voor een sociale huurwoning?"
+    },
+    {
+      "path": "vraag-11",
+      "number": "11",
+      "heading": null,
+      "text": "Hoe worden van deze vrouwen geholpen bij het vinden van een betaalbare woning in de vrije sector? Welke ondersteuning is beschikbaar wanneer zij door hun inkomen niet voor sociale huur in aanmerking komen, maar tegelijkertijd onvoldoende financiële ruimte hebben om de hoge huren in de vrije sector te betalen?"
+    },
+    {
+      "path": "vraag-12",
+      "number": "12",
+      "heading": null,
+      "text": "Deelt u de mening dat het uitgangspunt zou moeten zijn dat de pleger van huiselijk geweld de woning verlaat en het slachtoffer en eventuele kinderen, indien dat veilig kan, in de eigen woning kan blijven? Zo ja, waarom? Zo nee, waarom niet?"
+    },
+    {
+      "path": "vraag-13",
+      "number": "13",
+      "heading": null,
+      "text": "Welke juridische, praktische en financiële belemmeringen bestaan er om plegers van huiselijk geweld structureel op te vangen en hen uit de gezamenlijke woning te plaatsen? Hoe gaat u er voor zorgen dat deze belemmeringen worden opgeheven om tot het uitgangspunt te maken dat de pleger de woning verlaat en niet het slachtoffer de gevolgen van het geweld hoeft te dragen?"
+    },
+    {
+      "path": "vraag-14",
+      "number": "14",
+      "heading": null,
+      "text": "Wat is uw mening over een beschermingsbevel zoals dat opgenomen is in de Surinaamse wet Bestrijding Huiselijk Geweld waarmee slachtoffers van huiselijke geweld aan een rechter om bescherming kunnen vragen en de rechter verboden en geboden kan opleggen aan de pleger? In hoeverre biedt dit beschermingsmodel meer mogelijkheden om slachtoffers te beschermen dan in Nederland mogelijk is? Acht invoering een gelijkaardig beschermingsbevel in Nederland wenselijk? Zo ja, hoe gaat u hier voor zorgen? Zo nee, waarom niet?"
+    }
+  ]
+}
