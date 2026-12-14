@@ -1,0 +1,81 @@
+# law-collector documentation
+
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the docs gates](../.github/workflows/docs.yml)). **Supersedes:** none.
+
+> Purpose
+>
+> The index of law-collector's documentation: what each document is for, which ones
+> to trust for what, and the CI gates that keep them honest.
+
+## 1. Start here
+
+- [Decisions in force](adr/in-force.md): what is decided now, by topic, with links to
+  the ADRs. Read it first for any "why is it built this way?" question.
+- [Architecture](architecture.md): components, data flow, the self-healing loop and
+  cloud portability.
+- [Data model](data-model.md): works, expressions, provisions, the four kinds of date
+  and provenance.
+- [Onboarding a new source](sources/README.md): the checklist for assessing and
+  building a collector for a new portal.
+- [Journal](../journal/): dated entries on what happened and why, starting with
+  [discovery and the M1 plan](../journal/261214-discovery-and-m1-plan.md).
+
+The M1 build plan is tracked in
+[issue #9](https://github.com/johnmathews/law-collector/issues/9).
+
+## 2. Which document to trust
+
+| Type | Lives in | Kind | Authoritative for |
+| --- | --- | --- | --- |
+| ADR | `docs/adr/` | point-in-time | why one hard-to-reverse decision was made |
+| Decisions in force | `docs/adr/in-force.md` | kept current by CI | nothing. It points at the ADRs. |
+| Architecture, data model, guides | `docs/*.md`, `docs/sources/` | living | how the system works now |
+| Journal | `journal/` | point-in-time | nothing. It records what happened. |
+| Archived docs | `docs/archive/` | point-in-time | nothing. Each names the doc that replaced it. |
+
+When documents disagree, the code wins on what runs, a living doc on what the system
+does, and an ADR on why. A decision that changes gets a new ADR that supersedes the
+old one. The old ADR stays.
+
+## 3. Living docs carry a status stamp
+
+The first paragraph under the title of every living doc is its stamp:
+
+```markdown
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([evidence](link)). **Covers:** `src/lawc/db/**`. **Supersedes:** none.
+```
+
+- **Last updated** changes whenever the prose changes.
+- **Last verified** is the date the claims were last checked against the code or a
+  running system, with one link to the evidence. Before the first check it reads
+  `not yet — <reason>`, which expires 90 days after Last updated.
+- **Covers** is optional. It lists the paths the doc describes. A commit to one of
+  them after Last verified makes the doc due for re-verification. A doc without
+  Covers, or with a `runtime:<name>` entry, falls due 365 days after verification.
+- The stamp stays under 600 characters. Narrative belongs in the journal.
+
+Docs under `docs/adr/`, `docs/rfc/`, `docs/archive/` and `journal/` are point-in-time
+and carry no stamp.
+
+## 4. CI gates
+
+`.github/workflows/docs.yml` runs three checks on every pull request and every push
+to `main`. Each job also runs a known-bad fixture and fails if that fixture passes.
+
+| Job | Fails when |
+| --- | --- |
+| `docs-links` | a Markdown link points at a missing file or a missing `#anchor` |
+| `docs-stamps` | a living doc's stamp is missing, unparseable, over budget or due |
+| `docs-adr-digest` | an ADR is missing from `docs/adr/in-force.md`, is on it twice, or shares its number with another ADR file, or the digest cites an ADR that does not exist |
+| `docs-ok` | any of the three above did not pass |
+
+Run them locally from the repository root:
+
+```bash
+lychee --config lychee.toml --include-fragments --no-progress './**/*.md'
+python3 scripts/check_doc_stamps.py
+python3 scripts/check_adr_digest.py
+```
+
+Each prints `OK` on success. A failure prints one line per problem, with a code
+(`S1`–`S11` for stamps, `D1`–`D5` for the digest) explained at the top of its script.

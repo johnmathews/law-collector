@@ -1,0 +1,175 @@
+# Architecture
+
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** not yet — describes the M1 design, and no component is built to verify against. **Supersedes:** none.
+
+> Purpose
+>
+> How law-collector is put together: its components, how a document flows from a
+> source to a client, the self-healing loop, and what keeps it portable to a cloud.
+>
+> This document describes the M1 design as planned on 2026-12-14. Only the scaffold
+> and local stack (W1) exist so far, so each component names the work unit (W1 to W21 of the M1 plan, tracked in
+> [issue #9](https://github.com/johnmathews/law-collector/issues/9)) that builds it.
+> The reasons for each choice live in the [ADRs](adr/in-force.md). The tables and
+> dates live in [the data model](data-model.md).
+
+## 1. What the system does
+
+law-collector collects law documents every day from official public portals, keeps
+their version history, detects changes at article level, and sells the data through
+a paid API with webhooks, a subscriber web app and API documentation. M1 covers Dutch
+consolidated legislation (BWB), the Dutch national gazettes and parliamentary papers,
+and EU legislation and the Official Journal (CELLAR).
+
+Three rules shape everything below:
+
+- **Official machine interfaces only.** Collectors never scrape HTML and never get
+  around bot protection ([ADR-0005](adr/0005-httpx-fetch-layer-official-apis.md)).
+- **Nothing reaches a client unless the run that produced it is healthy.** A broken
+  run is quarantined ([ADR-0007](adr/0007-change-detection-content-hash.md)).
+- **The repair agent proposes and the owner approves.** It never merges or deploys
+  ([ADR-0009](adr/0009-repair-agent-agent-sdk-owned-container.md)).
+
+## 2. Components
+
+One Docker image holds the Python code. The command it starts with picks its role:
+worker or API.
+
+| Component | What it does | Built in |
+| --- | --- | --- |
+| Collectors | One package per source (`nl_bwb`, `nl_op`, `eu_cellar`) with a `source.toml`. Each implements `discover`, `fetch`, a pure `parse`, and `routes` for fallback. | W5, W7, W8, W9 |
+| Fetch layer | Every HTTP request goes through it: rate limits, retries, conditional GET, hash checks, `blocked` detection, metrics. Built on httpx. | W4 |
+| Raw snapshot store | Garage, holding every downloaded file under its SHA-256, written once. | W1, W4 |
+| Postgres | Works, versions, provisions, runs, change events, the job queue and full-text search. pgvector is installed for later use. | W1, W3 |
+| Scheduler and workers | procrastinate periodic jobs, one per source per day, with a lock per source. | W5 |
+| Pipeline | Turns a parsed document into versions and provisions, diffs them, and writes change events, quarantines and tombstones. | W6 |
+| Health evaluator | Scores each run against its baseline and gives a verdict: `publishable`, `quarantined` or `blocked`. | W10 |
+| Healer | Opens incidents, runs the repair agent in its sandbox, and opens fix pull requests. | W11, W12 |
+| API | FastAPI under `/v1`: works, `as_of` reads, provisions, diffs, the change feed, search, keys, quotas and usage. Scalar reference at `/docs`. | W13, W14 |
+| Webhooks | Signed deliveries of change events to client URLs. | W15 |
+| Guides site | Static guides served under `/guides`. | W16 |
+| Subscriber web app | Vue app for sign-in, API keys, usage and watches. | W17 |
+| Observability | Prometheus metrics, JSON logs to Loki, Grafana dashboards and alert rules to Pushover. | W10, W18 |
+
+## 3. The newer tools, in plain words
+
+- **Garage** is an object store: a server that keeps files under keys and speaks the
+  S3 API, the interface Amazon S3 and Cloudflare R2 use. law-collector stores every
+  original file there, so any API response can prove what the source served
+  ([ADR-0004](adr/0004-garage-raw-snapshots.md)).
+- **httpx** is a Python HTTP client library, a modern equivalent of `requests` with
+  async support. It only sends requests and returns responses, so politeness, retries
+  and evidence hashing live in law-collector's own fetch layer around it
+  ([ADR-0005](adr/0005-httpx-fetch-layer-official-apis.md)).
+- **Scalar** renders the API's OpenAPI description as an interactive reference page,
+  with a panel to try requests. Its files ship inside the image, so `/docs` loads
+  nothing from a CDN ([ADR-0008](adr/0008-api-fastapi-scalar-standard-webhooks.md)).
+- **procrastinate** is a job queue that lives in Postgres tables, so the stack needs
+  no separate broker ([ADR-0003](adr/0003-procrastinate-job-queue.md)).
+- **The Claude Agent SDK** is Anthropic's library for an LLM agent that calls tools in
+  a loop. The repair agent runs on it inside a locked-down container
+  ([ADR-0009](adr/0009-repair-agent-agent-sdk-owned-container.md)).
+
+## 4. Data flow
+
+```mermaid
+flowchart LR
+  S[Source APIs] -->|fetch layer| C[Collector]
+  C -->|raw bytes| G[(Garage)]
+  C -->|parsed document| H{Health verdict}
+  H -->|publishable| P[Pipeline]
+  H -->|quarantined or blocked| I[Incident]
+  P --> DB[(Postgres)]
+  DB --> API[API /v1]
+  DB --> W[Webhook jobs]
+  I --> A[Repair agent]
+  A -->|patch| PR[Pull request]
+```
+
+A daily run of one source goes through these steps:
+
+1. **Schedule.** procrastinate starts the source's periodic job and takes its lock.
+2. **Discover.** The collector asks the source what changed since its last good run.
+   The Netherlands needs two signals, the daily event files and SRU
+   `dcterms.modified`, because the event files miss end dates set on old versions.
+   The EU uses the CELLAR ingestion feed, keyed on `notifEntry:cellarId`, with a
+   SPARQL sweep for gaps.
+3. **Fetch.** The fetch layer downloads each document and verifies any declared hash.
+4. **Store raw.** The bytes go to Garage under their SHA-256. Identical bytes are
+   stored once.
+5. **Parse.** The collector's pure `parse` turns the raw file into a normalised
+   document: work, expression, provisions and dates.
+6. **Judge the run.** The health evaluator compares the run with its 28-day baseline
+   and gives its verdict.
+7. **Publish.** For a `publishable` run, the pipeline stores new expressions and
+   provision versions, decides changes by content hash, and appends change events.
+   Withdrawn items become tombstones and emit a `withdrawn` event.
+8. **Deliver.** Change events feed the API's change cursor and the webhook jobs.
+
+A quarantined run stops after step 6. Its raw data is kept, nothing is published,
+and the API keeps serving the last good data.
+
+## 5. The self-healing loop
+
+Portals change, so the collectors break. The loop below detects that, tries to fix
+it, and tells the owner what it could not fix.
+
+1. **Signals.** Each run records volume, null rate per required field, parse and
+   schema failures, the mix of HTTP status classes, the share of documents changed,
+   and any change in the declared schema version.
+2. **Detection.** Rules plus a robust z-score (median and MAD) against a 28-day
+   baseline flag a run that is off trend.
+3. **Triage.** Transient errors are retried. A `blocked` source backs off and alerts.
+   Drift quarantines the run.
+4. **Fallback.** The collector tries its next API route, for example SRU only when
+   the NL event files fail. It never falls back to scraping.
+5. **Investigation.** If the fallback does not heal the run, an incident opens and
+   the repair agent receives a bundle: the failing raw file, the last good one, the
+   collector code, its fixtures and the logs.
+6. **Patch.** The agent replays the fixtures offline and proposes a patch with an
+   evidence report. Host code opens a pull request on `heal/<source>/<incident>`.
+7. **Gates.** CI replays the golden fixtures, comparing field values. The owner
+   reviews and merges, or rejects.
+8. **Alerts.** Grafana sends a Pushover alert for each state that needs the owner.
+
+| Incident state | Meaning | Alert |
+| --- | --- | --- |
+| `open`, `investigating` | The healer is working on it | none |
+| `fix_proposed` | A fix pull request waits for review | yes |
+| `partly_healed` | The fix passes for some fixtures and fields only | yes |
+| `unhealed` | The agent gave up, or its budget is spent | yes |
+| `healed` | The fix merged and the next run is publishable | none |
+
+Grafana also alerts on a source with no good run for 36 hours, a blocked source, a
+quarantined run and an exhausted agent budget.
+
+The repair agent runs with no secrets. Its only network route is a proxy that
+reaches `api.anthropic.com` and adds the API key on the way out. It can read pages
+from the incident source's hosts only through a host-side tool, and its only output
+is a patch. The budget cap is $50 a month ([ADR-0010](adr/0010-agent-budget-cap.md)).
+
+## 6. Deployment and cloud portability
+
+M1 runs on the owner's Proxmox home server under Docker Compose: Postgres, Garage,
+the worker, the API and the agent's egress proxy (W18). The API is reached through a
+Cloudflare Tunnel into Traefik. Prometheus scrapes the metrics, Alloy ships the logs
+to Loki, and Grafana routes alerts to Pushover. What's Up Docker pulls new images
+from `ghcr.io`, and Proxmox Backup Server backs up the Postgres and Garage volumes.
+
+These choices keep a later move to a cloud cheap:
+
+- **Object storage through the S3 API only.** Garage becomes R2 or S3 by
+  configuration.
+- **Plain Postgres.** The queue, search and data all run on any managed Postgres that
+  offers pgvector.
+- **Configuration from the environment** through pydantic-settings, with secrets
+  injected from the host's secret store and never baked into the image.
+- **Stateless containers.** State lives in Postgres and the object store only.
+- **Standard telemetry.** JSON logs to stdout and Prometheus metrics fit any hosted
+  monitoring.
+- **One image, roles by command,** so a cloud runs the same artefact the home server
+  runs.
+
+The home-server specifics stay in the deployment files: the Traefik router, the
+tunnel route, the scrape targets and the backup job. Kubernetes and a cloud
+deployment are out of scope for M1.

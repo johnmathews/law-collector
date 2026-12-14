@@ -1,0 +1,58 @@
+# Decisions in force
+
+> Purpose
+>
+> The architecture decisions in force now, grouped by topic. Read this first to
+> learn what is decided about something, then open only the ADRs it names. The
+> digest is authoritative for nothing: the ADR wins on why, and the code and the
+> living docs win on what the system does. If the digest disagrees with either,
+> fix the digest.
+>
+> Every ADR in this directory appears on exactly one accounting line below, and
+> CI fails if one is missing (`scripts/check_adr_digest.py`). A new ADR updates
+> this file in the same pull request.
+
+Written 2026-12-14 against ADRs 0001 to 0013.
+
+## 1. Toolchain and code
+
+- **Python 3.13, uv, ruff, mypy strict on `src/`, pytest and coverage.** ([0001](0001-python-and-uv-toolchain.md))
+- **SQLAlchemy 2 in async mode, Alembic migrations with tested downgrades, psycopg 3.** One linear chain of migrations. ([0002](0002-sqlalchemy-and-alembic.md))
+- **The package and CLI are `lawc`.** The repository and image use the working name law-collector until the product has a name. ([0013](0013-package-name-lawc.md))
+
+- **In force:** 0001, 0002, 0013
+
+## 2. Jobs and storage
+
+- **procrastinate runs periodic jobs, retries and per-source locks in Postgres.** No separate broker. ([0003](0003-procrastinate-job-queue.md))
+- **Raw snapshots go to Garage over the S3 API,** keyed by SHA-256 and written once. ([0004](0004-garage-raw-snapshots.md))
+
+- **In force:** 0003, 0004
+
+## 3. Collection
+
+- **Collectors use official machine interfaces only, through the httpx-based fetch layer.** No HTML scraping and no circumvention of bot protection. Self-healing switches API routes. ([0005](0005-httpx-fetch-layer-official-apis.md))
+- **NL gazettes: national collections and parliamentary papers only.** Municipal, provincial and water board gazettes are excluded. ([0011](0011-nl-gazette-scope-national.md))
+- **EU: metadata in all 24 languages, full text in nl, en, de and fr.** ([0012](0012-eu-languages.md))
+
+- **In force:** 0005, 0011, 0012
+
+## 4. Data and change
+
+- **Own relational model on Akoma Ntoso concepts:** work, expression, provision, provision version, with validity, efficacy, publication and observed dates per expression. ([0006](0006-document-model-four-date-kinds.md))
+- **A change is a different hash of normalised provision text.** Source timestamps never decide it. Only `publishable` runs emit change events, and failing runs are quarantined. ([0007](0007-change-detection-content-hash.md))
+
+- **In force:** 0006, 0007
+
+## 5. API
+
+- **FastAPI under `/v1`, Scalar reference at `/docs` with self-hosted assets, Standard Webhooks signed with ed25519.** ([0008](0008-api-fastapi-scalar-standard-webhooks.md))
+
+- **In force:** 0008
+
+## 6. Repair agent
+
+- **Claude Agent SDK in an owned container.** Egress only through a proxy that allows `api.anthropic.com` and injects the key. No secrets in the container. Output is a patch, host code opens the PR, and the owner approves. ([0009](0009-repair-agent-agent-sdk-owned-container.md))
+- **Hard cap of $50 a month, checked before each session, with a Pushover alert at the cap.** ([0010](0010-agent-budget-cap.md))
+
+- **In force:** 0009, 0010

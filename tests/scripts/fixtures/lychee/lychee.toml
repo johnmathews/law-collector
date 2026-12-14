@@ -1,0 +1,4 @@
+# Config for the known-bad fixture run in docs.yml. The repository's lychee.toml
+# excludes tests/scripts/fixtures/, and an excluded input passes with "No files
+# found", so this run needs a config without that exclusion.
+offline = true

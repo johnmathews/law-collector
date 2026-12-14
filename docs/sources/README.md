@@ -1,0 +1,106 @@
+# Onboarding a new source
+
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** not yet — the collector framework (W5) and the first collectors (W7 to W9) are not built. **Supersedes:** none.
+
+> Purpose
+>
+> The checklist for assessing a new legal portal and building its collector. Work
+> through it in order: the first section can rule a portal out before any code is
+> written.
+>
+> The collector framework it refers to (`source.toml`, `lawc new-source`, the generic
+> test suite) is planned for W5 of the M1 plan and not built yet. The design is in
+> [the architecture](../architecture.md) and [the data model](../data-model.md).
+
+## 1. Access and rights
+
+Settle these first. A portal that fails here is not onboarded, however good its data.
+
+1. **Find the official machine interface:** an API, a bulk download, a change feed or
+   a SPARQL endpoint. Collectors use official interfaces only
+   ([ADR-0005](../adr/0005-httpx-fetch-layer-official-apis.md)).
+2. **Probe the HTML site once with a plain client** and record what comes back. A
+   bot challenge there (as on EUR-Lex and wetten.overheid.nl) rules out any HTML
+   fallback.
+3. **Read `robots.txt` on every API host,** and the portal's terms of use.
+4. **Find the reuse licence** and confirm that it allows commercial resale. Record
+   the attribution text the licence requires.
+5. **Find the takedown duties.** Does the publisher withdraw items, and how does it
+   signal that? Withdrawn items must become tombstones.
+6. **If anything above is ambiguous, draft a letter to the source owner** that names
+   the hosts, the request volume and the User-Agent, and asks one answerable
+   question. The answer gates the source's public launch, and the build can go
+   ahead meanwhile.
+7. **Estimate the daily volume** per collection, and decide which collections and
+   document types are in scope. Record a scope decision that is hard to reverse as
+   an ADR.
+
+## 2. Collection design
+
+1. **Discovery signals.** List every way the source announces a change. Use two
+   signals where one misses a kind of change: the Dutch event files miss end dates
+   set on old versions, so the NL collector also queries SRU `dcterms.modified`.
+2. **Routes and fallbacks.** Order the alternative API routes. The collector's
+   `routes()` lists them, and self-healing switches between them.
+3. **History depth.** Check how far back each route reaches. The CELLAR ingestion
+   feed keeps about 13 months, so the EU backfill uses SPARQL.
+4. **HTTP quirks.** Record required headers and odd status codes. BWB SRU answers
+   `406` unless it receives an `Accept` header.
+5. **Feed quirks.** Check that ids are real ids. CELLAR feed entries carry template
+   text in the Atom `<id>`, so the EU collector keys on `notifEntry:cellarId`.
+6. **Identifiers.** Choose the native key and list the aliases. Never validate an
+   identifier's shape with a fixed pattern.
+7. **Dates.** Map the source's fields to the four kinds of date in
+   [the data model](../data-model.md#3-the-four-kinds-of-date), and note which ones
+   the source declares.
+8. **Languages.** List the languages, and confirm each full-text language has a
+   Postgres text-search configuration.
+9. **Schema versions.** Find where each file declares its format version. The
+   collector records it on every run, and a change raises an event.
+10. **Authority.** Decide whether the texts are authoritative, and find the link to
+    the authentic version.
+
+## 3. Build
+
+1. **Scaffold the package** with `lawc new-source <jurisdiction>_<source>`.
+2. **Fill in `source.toml`:** endpoints, schedule, rate limit, crawl delay,
+   concurrency, the default `Accept` header, the expected volume band, the required
+   fields, the change-share threshold, the licence, the attribution text and the
+   takedown policy.
+3. **Implement the collector:** `discover(since)`, `fetch(ref)`, a pure
+   `parse(raw)` and `routes()`. `parse` must not touch the network or the database,
+   so every repair can be tested offline.
+4. **Record 5 to 20 golden fixtures** with expected JSON. Cover the edge cases found
+   in section 2: a withdrawn item, a future-dated version, an odd identifier. The
+   replay compares field values as well as the schema.
+5. **Run the generic suite.** It checks the contract, the schema and the golden
+   replay for every registered collector.
+6. **Write a backfill** over the route with the deepest history.
+
+## 4. Health baselines
+
+Before the first scheduled run, set what normal looks like, so the health evaluator
+can tell a quiet day from a broken parser:
+
+- the expected daily volume band
+- the required fields, which must not go blank
+- the share of documents that may change in one run before the run is held for review
+
+The 28-day baseline takes over once the source has history.
+
+## 5. Launch
+
+1. Add a coverage page to the API guides, naming the licence and the attribution
+   text.
+2. Add the source to the table below.
+3. Watch the first seven daily runs against an independent count from the source.
+
+## 6. Sources
+
+The M1 sources, all planned:
+
+| Source | Package | Interfaces | Unit |
+| --- | --- | --- | --- |
+| NL consolidated legislation (BWB) | `nl_bwb` | event files, SRU, manifests with SHA-512 | W7 |
+| NL national gazettes and parliamentary papers | `nl_op` | event files, repository SRU | W8 |
+| EU legislation and Official Journal | `eu_cellar` | ingestion feed, SPARQL, content negotiation | W9 |
