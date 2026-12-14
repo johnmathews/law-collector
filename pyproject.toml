@@ -1,0 +1,78 @@
+[project]
+name = "lawc"
+version = "0.1.0"
+description = "law-collector (working name): collects law documents from official portals, tracks their changes and serves them through an API."
+readme = "README.md"
+requires-python = ">=3.13"
+license = "LicenseRef-Proprietary"
+dependencies = [
+    "fastapi>=0.168",
+    "prometheus-client>=0.26",
+    "pydantic-settings>=2.16",
+    "uvicorn>=0.56",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18",
+    "mypy>=2.4",
+    "pytest>=9.2",
+    "pytest-cov>=7.1",
+    "ruff>=0.17",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+extend-exclude = [".claude"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # bugbear
+    "SIM", # simplify
+    "RUF", # ruff-specific
+    "N",   # pep8-naming
+    "S",   # bandit (security)
+    "ANN", # type annotations everywhere
+]
+# JSON payloads are genuinely `Any`; mypy strict still checks every annotation.
+ignore = ["ANN401"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use assert, fixed local credentials and loopback binds by design.
+"tests/**" = ["S101", "S104", "S105", "S106"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+files = ["src", "tests", "scripts", "deploy"]
+mypy_path = "src"
+explicit_package_bases = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+    "--strict-markers",
+    "--cov=lawc",
+    "--cov-report=term-missing",
+]
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+source = ["lawc"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = false

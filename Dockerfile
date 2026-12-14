@@ -1,0 +1,51 @@
+# syntax=docker/dockerfile:1
+# One image for every law-collector process; the command picks the role:
+#   docker run IMAGE api      (the HTTP API, the default)
+#   docker run IMAGE worker   (the background worker)
+
+ARG PYTHON_IMAGE=python:3.13-slim-trixie
+
+# --- build: install the locked dependencies and the package into /app/.venv ---
+FROM ${PYTHON_IMAGE} AS build
+COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /usr/local/bin/uv
+
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/app/.venv
+
+WORKDIR /src
+
+# Dependencies first, so a code-only change reuses this layer.
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-install-project
+
+COPY README.md ./
+COPY src ./src
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-editable
+
+# --- runtime: the virtualenv and a non-root user, nothing else ---
+FROM ${PYTHON_IMAGE} AS runtime
+
+LABEL org.opencontainers.image.source="https://github.com/johnmathews/law-collector" \
+      org.opencontainers.image.description="law-collector: collects law documents from official portals"
+
+RUN groupadd --system --gid 10001 lawc \
+    && useradd --system --uid 10001 --gid lawc --no-create-home --shell /usr/sbin/nologin lawc
+
+COPY --from=build /app/.venv /app/.venv
+
+ENV PATH="/app/.venv/bin:${PATH}" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+WORKDIR /app
+USER lawc:lawc
+
+# 8000: the API (with /healthz and /metrics); 9100: the worker's /metrics.
+EXPOSE 8000 9100
+
+ENTRYPOINT ["python", "-m", "lawc"]
+CMD ["api"]
