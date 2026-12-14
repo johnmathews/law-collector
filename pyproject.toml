@@ -6,9 +6,12 @@ readme = "README.md"
 requires-python = ">=3.13"
 license = "LicenseRef-Proprietary"
 dependencies = [
+    "alembic>=1.16",
     "fastapi>=0.168",
     "prometheus-client>=0.26",
+    "psycopg[binary]>=3.2",
     "pydantic-settings>=2.16",
+    "sqlalchemy[asyncio]>=2.0",
     "uvicorn>=0.56",
 ]
 
@@ -17,6 +20,7 @@ dev = [
     "httpx2>=2.18",
     "mypy>=2.4",
     "pytest>=9.2",
+    "pytest-asyncio>=1.0",
     "pytest-cov>=7.1",
     "ruff>=0.17",
 ]
@@ -67,6 +71,8 @@ addopts = [
     "--cov-report=term-missing",
 ]
 filterwarnings = ["error"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.coverage.run]
 branch = true
