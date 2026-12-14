@@ -1,0 +1,55 @@
+# nl_bwb: the Basiswettenbestand (BWB), Dutch consolidated legislation. docs/sources/nl-bwb.md
+# explains every value. Validated by lawc.collectors.source_config; unknown keys are errors.
+key = "nl_bwb"
+name = "Basiswettenbestand (BWB)"
+jurisdiction = "NL"
+# Enable after the backfill (`lawc backfill nl_bwb --from 1800-01-01 --to 9999-12-30`),
+# so the hold rule measures daily changes against the whole collection.
+enabled = false
+description = "Dutch consolidated legislation: acts, decrees, regulations and treaties, every version."
+# The BWB-toestand XSD versions the parser understands (F15): read from each file's
+# xsi:noNamespaceSchemaLocation. The repository served only 2016-1 on 2026-12-14.
+schema_versions = ["toestand_2016-1"]
+
+[endpoints]
+# Event files (<repository>/_events/<day>.xml), manifests and toestand files.
+repository = "https://repository.officiele-overheidspublicaties.nl/bwb"
+# SRU searchRetrieve, x-connection=BWB: one record per toestand.
+sru = "https://zoekservice.overheid.nl/sru/Search"
+
+[hosts."repository.officiele-overheidspublicaties.nl"]
+accept = "application/xml"
+rate_per_second = 2
+burst = 2
+max_concurrency = 2
+
+# SRU answers 406 without an Accept header (F13); 406 is never a success here.
+[hosts."zoekservice.overheid.nl"]
+accept = "application/xml"
+rate_per_second = 1
+max_concurrency = 1
+
+[schedule]
+# The repository publishes twice a day (about 04:05 and 17:45 Amsterdam time); 06:30
+# picks up both batches of the day before and the morning's. The overlap rereads D-2.
+cron = "30 6 * * *"
+timezone = "Europe/Amsterdam"
+overlap_hours = 48
+initial_lookback_days = 2
+
+[health]
+# The band applies until three same-weekday runs exist (docs/sources/nl-bwb.md §7).
+# A weekend has no event file at all (2026-12-12, -13), so a real day can bring nothing:
+# volume_min must be 0. The yearly peak: 2,670 records in the 12 days around 1 January.
+volume_min = 0
+volume_max = 5000
+required_fields = ["work.type", "expression.title", "provisions", "provisions.text"]
+# A normal day changes 15-20 of about 40,000 regulations (0.05%); the busiest window seen
+# stays under 7%. 0.10 holds no real day and still holds a mass reprocessing for review.
+change_threshold = 0.1
+
+[licence]
+name = "CC0 1.0 Universal (legislation carries no copyright: Auteurswet article 11)"
+url = "https://creativecommons.org/publicdomain/zero/1.0/"
+attribution = "Bron: Basiswettenbestand, wetten.overheid.nl"
+takedown = "A toestand the repository marks _deleted in its manifest, or removes (event file: Verwijderd) and no longer lists, becomes an expression tombstone in the next run."

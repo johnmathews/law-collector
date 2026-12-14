@@ -1,0 +1,427 @@
+<?xml version="1.0" encoding="UTF-8"?><toestand xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" bwb-ng-vast-deel="http://wetten.overheid.nl/id/BWBR0051895/2025-12-05/0" xsi:noNamespaceSchemaLocation="https://repository.officiele-overheidspublicaties.nl/Schema/BWB-toestand/2016-1/xsd/toestand_2016-1.xsd" bwb-id="BWBR0051895" inwerkingtreding="2025-12-05"><bwb-inputbestand/><bwb-wijzigingen/><redactionele-correcties/><wetgeving dtdversie="2.0" soort="zbo" stam-id="17652423" versie-id="31143812" id="C44567151" label-id="17552084" inwerkingtredingsdatum="2025-12-05">
+  <intitule bwb-ng-variabel-deel="/Intitule" stam-id="17652453" versie-id="31143622" id="C44566961" label-id="17551894" inwerking="2025-12-05" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">Beleidsregel van de Dienst Wegverkeer (RDW) inzake toepassing van regels van de Wet bevordering integriteitsbeoordelingen door het openbaar bestuur op de toetsing van erkenningen (Beleidsregel toetsing erkenningen aan de Wet Bibob)<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata></meta-data></intitule>
+  <citeertitel bwb-ng-variabel-deel="/Citeertitel" status="officieel" stam-id="17652463" versie-id="31143632" id="C44566971" label-id="17551904" inwerking="2025-12-05" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04">Beleidsregel toetsing erkenningen aan de Wet bevordering integriteitsbeoordelingen door het openbaar bestuur (Bibob) door de Dienst Wegverkeer<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata></meta-data></citeertitel>
+  <regeling>
+    <aanhef bwb-ng-variabel-deel="/Aanhef" stam-id="17652473" versie-id="31143642" id="C44566981" label-id="17551914" inwerking="2025-12-05" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <wie>De directie van de Dienst Wegverkeer,</wie>
+  <considerans>
+    <considerans.al bevat="grondslag">Gelet op <extref doc="jci1.3:c:BWBR0005537&amp;artikel=4:81" label-id="2819934" verwijzing-id="3406929" bwb-id="BWBR0005537">artikel 4:81 van de Algemene wet bestuursrecht</extref>;</considerans.al>
+  </considerans>
+  <afkondiging>
+    <al>Besluit:</al>
+  </afkondiging>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata></meta-data></aanhef>
+    <regeling-tekst>
+      <hoofdstuk bwb-ng-variabel-deel="/Hoofdstuk1" stam-id="17652493" versie-id="31143662" id="C44567001" label-id="17551934" inwerking="2025-12-05" label="Hoofdstuk 1" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Hoofdstuk</label>
+    <nr status="officieel">1</nr>
+    <titel status="officieel">Definities en toepassing</titel>
+  </kop><artikel bwb-ng-variabel-deel="/Hoofdstuk1/Artikel1" stam-id="17652483" versie-id="31143652" id="C44566991" label-id="17551924" inwerking="2025-12-05" label="Artikel 1" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr status="officieel">1</nr>
+    <titel status="officieel">Begripsomschrijvingen</titel>
+  </kop>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk1/Artikel1/Lid1" label-id="17551924L1">
+    <lidnr status="officieel">1</lidnr>
+    <al>De definities in <extref doc="jci1.3:c:BWBR0013798&amp;artikel=1" label-id="2804614" verwijzing-id="3406930" bwb-id="BWBR0013798">artikel 1, eerste lid van de wet</extref> zijn van overeenkomstige toepassing op deze beleidsregel, voor zover niet anders gedefinieerd in deze beleidsregel.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;artikel=1&amp;lid=1&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=1"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk1/Artikel1/Lid2" label-id="17551924L2">
+    <lidnr status="officieel">2</lidnr>
+    <al>In deze beleidsregel wordt verstaan onder:</al>
+    <lijst level="single" nr-sluiting="." start="1" type="expliciet">
+      <li bwb-ng-variabel-deel="/Hoofdstuk1/Artikel1/Lid2/Onderdeela">
+        <li.nr>a.</li.nr>
+        <al>
+          <nadruk type="cur">Minister:</nadruk> Minister van Infrastructuur en Waterstaat;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;artikel=1&amp;lid=2&amp;o=a&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=a"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk1/Artikel1/Lid2/Onderdeelb">
+        <li.nr>b.</li.nr>
+        <al>
+          <nadruk type="cur">wet:</nadruk>
+          <extref doc="jci1.3:c:BWBR0013798" label-id="2805284" verwijzing-id="3406931" bwb-id="BWBR0013798">Wet bevordering integriteitsbeoordelingen door het openbaar bestuur</extref>;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;artikel=1&amp;lid=2&amp;o=b&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=b"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk1/Artikel1/Lid2/Onderdeelc">
+        <li.nr>c.</li.nr>
+        <al>
+          <nadruk type="cur">Bibob-toets:</nadruk> het onderzoek en de beoordeling door het bestuursorgaan en/of het Bureau of, en zo ja in hoeverre sprake is van de situatie als bedoeld in <extref doc="jci1.3:c:BWBR0013798&amp;artikel=3" label-id="2804644" verwijzing-id="3406932" bwb-id="BWBR0013798">artikel 3</extref>, <extref doc="jci1.3:c:BWBR0013798&amp;artikel=4" label-id="2804654" verwijzing-id="3406933" bwb-id="BWBR0013798">artikel 4</extref> en <extref doc="jci1.3:c:BWBR0013798&amp;artikel=9" label-id="2804734" verwijzing-id="3406934" bwb-id="BWBR0013798">artikel 9 van de wet</extref>.</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;artikel=1&amp;lid=2&amp;o=c&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=c"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk1/Artikel1/Lid2/Onderdeeld">
+        <li.nr>d.</li.nr>
+        <al>
+          <nadruk type="cur">RDW:</nadruk> de Dienst Wegverkeer, als bedoeld in de <extref label-id="2959334" verwijzing-id="3406935" bwb-id="BWBR0006622" doc="onbekend">Wegenverkeerswet</extref>;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;artikel=1&amp;lid=2&amp;o=d&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=d"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk1/Artikel1/Lid2/Onderdeele">
+        <li.nr>e.</li.nr>
+        <al>
+          <nadruk type="cur">erkenning:</nadruk> basiserkenning of erkenning voor specifieke handelingen;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;artikel=1&amp;lid=2&amp;o=e&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=e"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk1/Artikel1/Lid2/Onderdeelf">
+        <li.nr>f.</li.nr>
+        <al>
+          <nadruk type="cur">basiserkenning:</nadruk> basiserkenning als bedoeld in <extref doc="jci1.3:c:BWBR0006622&amp;artikel=4aua" label-id="16686374" verwijzing-id="3406936" bwb-id="BWBR0006622">artikel 4aua, eerste lid van de Wegenverkeerswet</extref>;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;artikel=1&amp;lid=2&amp;o=f&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=f"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk1/Artikel1/Lid2/Onderdeelg">
+        <li.nr>g.</li.nr>
+        <al>
+          <nadruk type="cur">erkenning voor specifieke handelingen:</nadruk> erkenning als bedoeld in <extref doc="jci1.3:c:BWBR0006622&amp;artikel=4aud" label-id="16686404" verwijzing-id="3406937" bwb-id="BWBR0006622">artikel 4aud, eerste lid van de Wegenverkeerswet</extref>;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;artikel=1&amp;lid=2&amp;o=g&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=g"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk1/Artikel1/Lid2/Onderdeelh">
+        <li.nr>h.</li.nr>
+        <al>
+          <nadruk type="cur">erkenninghouder:</nadruk> een natuurlijk persoon of rechtspersoon waaraan een basiserkenning in combinatie met een of meer erkenningen voor specifieke handelingen is verleend (als bedoeld in <extref doc="jci1.3:c:BWBR0006622&amp;artikel=1" label-id="2956914" verwijzing-id="3406938" bwb-id="BWBR0006622">artikel 1, eerste lid, onderdeel x van de Wegenverkeerswet</extref>).</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;artikel=1&amp;lid=2&amp;o=h&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=h"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk1/Artikel1/Lid2/Onderdeeli">
+        <li.nr>i.</li.nr>
+        <al>
+          <nadruk type="cur">betrokkene:</nadruk> de erkenninghouder dan wel de aanvrager van een erkenning.</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;artikel=1&amp;lid=2&amp;o=i&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=i"/></jcis></meta-data></li>
+    </lijst>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;artikel=1&amp;lid=2&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=2"/></jcis></meta-data></lid>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;artikel=1&amp;g=2025-12-05" onderdeel="artikel=1" korte-verwijzing="1.0:c:BWBR0051895&amp;artikel=1"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;artikel=1&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="artikel=1" korte-verwijzing="jci1.3:c:BWBR0051895&amp;artikel=1"/></jcis></meta-data></artikel><meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;hoofdstuk=1&amp;g=2025-12-05" onderdeel="hoofdstuk=1" korte-verwijzing="1.0:c:BWBR0051895&amp;hoofdstuk=1"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="hoofdstuk=1" korte-verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=1"/></jcis></meta-data></hoofdstuk>
+      <hoofdstuk bwb-ng-variabel-deel="/Hoofdstuk2" stam-id="17652513" versie-id="31143682" id="C44567021" label-id="17551954" inwerking="2025-12-05" label="Hoofdstuk 2" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Hoofdstuk</label>
+    <nr status="officieel">2</nr>
+    <titel status="officieel">Publiekrechtelijke beschikkingen</titel>
+  </kop><artikel bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2" stam-id="17652503" versie-id="31143672" id="C44567011" label-id="17551944" inwerking="2025-12-05" label="Artikel 2" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr status="officieel">2</nr>
+    <titel status="officieel">Toepassingsbereik bij aanvraag om een erkenning of reeds verleende erkenning</titel>
+  </kop>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1" label-id="17551944L1">
+    <lidnr status="officieel">1</lidnr>
+    <al>De RDW kan uitvoering geven aan een Bibob-toets indien bij de aanvrager of erkenninghouder:</al>
+    <lijst level="single" nr-sluiting="." start="1" type="expliciet">
+      <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1/Onderdeela">
+        <li.nr>a.</li.nr>
+        <al>Sprake is van een nieuwe vestiging of van een inrichting van het bedrijf;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2&amp;artikel=2&amp;lid=1&amp;o=a&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=a"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1/Onderdeelb">
+        <li.nr>b.</li.nr>
+        <al>Sprake is van een overname van een erkenning of toetreding van een bestuurder tot het bedrijf;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2&amp;artikel=2&amp;lid=1&amp;o=b&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=b"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1/Onderdeelc">
+        <li.nr>c.</li.nr>
+        <al>Sprake is van de aanvraag van een extra erkenning door het bedrijf;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2&amp;artikel=2&amp;lid=1&amp;o=c&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=c"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1/Onderdeeld">
+        <li.nr>d.</li.nr>
+        <al>Een voorafgaande aanvraag door de aanvrager is ingetrokken na aankondiging of uitvoering van een Bibob-toets;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2&amp;artikel=2&amp;lid=1&amp;o=d&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=d"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1/Onderdeele">
+        <li.nr>e.</li.nr>
+        <al>Een voorafgaande aanvraag na aankondiging of uitvoering van een Bibob-toets is geweigerd of buiten behandeling is gesteld;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2&amp;artikel=2&amp;lid=1&amp;o=e&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=e"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1/Onderdeelf">
+        <li.nr>f.</li.nr>
+        <al>Op basis van gegevens uit open en/of gesloten bronnen;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2&amp;artikel=2&amp;lid=1&amp;o=f&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=f"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1/Onderdeelg">
+        <li.nr>g.</li.nr>
+        <al>Op grond van:</al>
+        <lijst level="single" nr-sluiting="." start="1" type="expliciet">
+          <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1/Onderdeelg/Onderdeel._1">
+            <li.nr>–</li.nr>
+            <al>informatie die bij de RDW bekend is;</al>
+          </li>
+          <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1/Onderdeelg/Onderdeel._2">
+            <li.nr>–</li.nr>
+            <al>informatie verkregen van het Bureau, zoals een tip als bedoeld in <extref doc="jci1.3:c:BWBR0013798&amp;artikel=11a" label-id="12150004" verwijzing-id="3406939" bwb-id="BWBR0013798">artikel 11a van de wet</extref>;</al>
+          </li>
+          <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1/Onderdeelg/Onderdeel._3">
+            <li.nr>–</li.nr>
+            <al>informatie verkregen op grond van <extref doc="jci1.3:c:BWBR0013798&amp;artikel=26" label-id="2804964" verwijzing-id="3406940" bwb-id="BWBR0013798">artikel 26 van de wet</extref>;</al>
+          </li>
+          <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1/Onderdeelg/Onderdeel._4">
+            <li.nr>–</li.nr>
+            <al>overige signalen;</al>
+          </li>
+          <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1/Onderdeelg/Onderdeel._5">
+            <li.nr>–</li.nr>
+            <al>gedragingen van de aanvrager of houder van een erkenning;</al>
+          </li>
+          <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid1/Onderdeelg/Onderdeel._6">
+            <li.nr>–</li.nr>
+            <al>betrokkenheid van de aanvrager of houder van een erkenning bij milieucriminaliteit, opiumwetfeiten, witwassen en/of mensenhandel.</al>
+          </li>
+        </lijst>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2&amp;artikel=2&amp;lid=1&amp;o=g&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=g"/></jcis></meta-data></li>
+    </lijst>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2&amp;artikel=2&amp;lid=1&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=1"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid2" label-id="17551944L2">
+    <lidnr status="officieel">2</lidnr>
+    <al>De RDW kan voorts uitvoering geven aan een Bibob-toets indien sprake is van de volgende kenmerken van de aanvrager of houder van een erkenning of de omgeving waarbinnen hij zijn activiteiten verricht:</al>
+    <lijst level="single" nr-sluiting="." start="1" type="expliciet">
+      <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid2/Onderdeela">
+        <li.nr>a.</li.nr>
+        <al>onduidelijke eigendom van in gebruik genomen panden, gronden en bedrijfsmiddelen;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2&amp;artikel=2&amp;lid=2&amp;o=a&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=a"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk2/Artikel2/Lid2/Onderdeelb">
+        <li.nr>b.</li.nr>
+        <al>samenwerking met bedrijven of personen met een vermoedelijk criminele achtergrond.</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2&amp;artikel=2&amp;lid=2&amp;o=b&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=b"/></jcis></meta-data></li>
+    </lijst>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2&amp;artikel=2&amp;lid=2&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=2"/></jcis></meta-data></lid>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;artikel=2&amp;g=2025-12-05" onderdeel="artikel=2" korte-verwijzing="1.0:c:BWBR0051895&amp;artikel=2"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2&amp;artikel=2&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="artikel=2" korte-verwijzing="jci1.3:c:BWBR0051895&amp;artikel=2"/></jcis></meta-data></artikel><meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;hoofdstuk=2&amp;g=2025-12-05" onderdeel="hoofdstuk=2" korte-verwijzing="1.0:c:BWBR0051895&amp;hoofdstuk=2"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="hoofdstuk=2" korte-verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=2"/></jcis></meta-data></hoofdstuk>
+      <hoofdstuk bwb-ng-variabel-deel="/Hoofdstuk3" stam-id="17652573" versie-id="31143742" id="C44567081" label-id="17552014" inwerking="2025-12-05" label="Hoofdstuk 3" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Hoofdstuk</label>
+    <nr status="officieel">3</nr>
+    <titel status="officieel">Uitvoering en beoordeling</titel>
+  </kop><artikel bwb-ng-variabel-deel="/Hoofdstuk3/Artikel3" stam-id="17652523" versie-id="31143692" id="C44567031" label-id="17551964" inwerking="2025-12-05" label="Artikel 3" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr status="officieel">3</nr>
+    <titel status="officieel">Beoordeling door de RDW</titel>
+  </kop>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel3/Lid1" label-id="17551964L1">
+    <lidnr status="officieel">1</lidnr>
+    <al>Nieuw ingediende aanvragen om een beschikking worden eerst aan de reguliere eisen getoetst.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=3&amp;lid=1&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=1"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel3/Lid2" label-id="17551964L2">
+    <lidnr status="officieel">2</lidnr>
+    <al>Indien aan de reguliere eisen wordt voldaan en er bezwaren zijn, dan kan de RDW een Bibob-toets uitvoeren. Deze bezwaren kunnen betrekking hebben op de omstandigheden in de persoon van de aanvrager en/of met hem in verband te brengen personen zoals onder meer de personen die direct of indirect leiding geven en/of direct of indirect zeggenschap uitoefenen en/of direct of indirect vermogen verschaffen aan de betreffende activiteiten en/of onderneming of dat in het verleden hebben gedaan en/of over de organisatiestructuur en/of wijze van financiering.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=3&amp;lid=2&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=2"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel3/Lid3" label-id="17551964L3">
+    <lidnr status="officieel">3</lidnr>
+    <al>Indien de Bibob-toets hiertoe aanleiding geeft, doet de RDW een verzoek om informatie bij de Justitiële Informatiedienst of de politie.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=3&amp;lid=3&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=3"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel3/Lid4" label-id="17551964L4">
+    <lidnr status="officieel">4</lidnr>
+    <al>Indien de verkregen informatie niet de gewenste duidelijkheid verschaft om zelfstandig een beslissing te kunnen nemen, vraagt de RDW advies aan het Bureau als bedoeld in <extref doc="jci1.3:c:BWBR0013798&amp;artikel=9" label-id="2804734" verwijzing-id="3406941" bwb-id="BWBR0013798">artikel 9 van de wet</extref>.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=3&amp;lid=4&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=4"/></jcis></meta-data></lid>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;artikel=3&amp;g=2025-12-05" onderdeel="artikel=3" korte-verwijzing="1.0:c:BWBR0051895&amp;artikel=3"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=3&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="artikel=3" korte-verwijzing="jci1.3:c:BWBR0051895&amp;artikel=3"/></jcis></meta-data></artikel><artikel bwb-ng-variabel-deel="/Hoofdstuk3/Artikel4" stam-id="17652533" versie-id="31143702" id="C44567041" label-id="17551974" inwerking="2025-12-05" label="Artikel 4" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr status="officieel">4</nr>
+    <titel status="officieel">Eigen onderzoek</titel>
+  </kop>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel4/Lid1" label-id="17551974L1">
+    <lidnr status="officieel">1</lidnr>
+    <al>De Bibob-toets start met een eigen onderzoek door de RDW.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=4&amp;lid=1&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=1"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel4/Lid2" label-id="17551974L2">
+    <lidnr status="officieel">2</lidnr>
+    <al>In het kader van het eigen onderzoek vult betrokkene het Bibob-vragenformulier volledig in en verstrekt de daarin verzochte gegevens en bescheiden aan de RDW binnen twee weken na dagtekening van het verzoek dit vragenformulier in te vullen.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=4&amp;lid=2&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=2"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel4/Lid3" label-id="17551974L3">
+    <lidnr status="officieel">3</lidnr>
+    <al>Het onderzoek naar de mate van gevaar als bedoeld in <extref doc="jci1.3:c:BWBR0013798&amp;artikel=3" label-id="2804644" verwijzing-id="3406942" bwb-id="BWBR0013798">artikel 3 van de wet</extref> bestaat uit:</al>
+    <lijst level="single" nr-sluiting="." start="1" type="expliciet">
+      <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel4/Lid3/Onderdeela">
+        <li.nr>a.</li.nr>
+        <al>het beoordelen van de aanvraag tot het verlenen van een erkenning, dan wel het beoordelen van een reeds verleende erkenning en de daarbij overgelegde gegevens, mede aan de hand van de bij het bestuursorgaan bekende feiten en omstandigheden; en</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=4&amp;lid=3&amp;o=a&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=a"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel4/Lid3/Onderdeelb">
+        <li.nr>b.</li.nr>
+        <al>het verzamelen, bewerken en analyseren van informatie die, al dan niet door middel van gegevens zoals vermeld in het Bibob-vragenformulier en bijbehorende bijlagen, is verstrekt door de betrokkene, alsmede van gegevens die zijn verkregen uit andere bronnen die het bestuursorgaan volgens de <extref doc="jci1.3:c:BWBR0013798" label-id="2805284" verwijzing-id="3406943" bwb-id="BWBR0013798">wet</extref> kan raadplegen.</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=4&amp;lid=3&amp;o=b&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=b"/></jcis></meta-data></li>
+    </lijst>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=4&amp;lid=3&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=3"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel4/Lid4" label-id="17551974L4">
+    <lidnr status="officieel">4</lidnr>
+    <al>De RDW kan naar aanleiding van de door de betrokkene verstrekte informatie nadere vragen stellen of stukken opvragen indien de RDW van oordeel is dat de reeds verstrekte informatie onvoldoende is om het Bibob-onderzoek volledig uit te kunnen voeren.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=4&amp;lid=4&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=4"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel4/Lid5" label-id="17551974L5">
+    <lidnr status="officieel">5</lidnr>
+    <al>Indien het eigen onderzoek onvoldoende uitsluitsel geeft over de mate van gevaar zoals bedoeld in <extref doc="jci1.3:c:BWBR0013798&amp;artikel=3" label-id="2804644" verwijzing-id="3406944" bwb-id="BWBR0013798">artikel 3 van de wet</extref>, kan ingevolge <extref doc="jci1.3:c:BWBR0013798&amp;artikel=9" label-id="2804734" verwijzing-id="3406945" bwb-id="BWBR0013798">artikel 9 van de wet</extref> advies worden ingewonnen bij het Bureau.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=4&amp;lid=5&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=5"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel4/Lid6" label-id="17551974L6">
+    <lidnr status="officieel">6</lidnr>
+    <al>Indien het advies van het Bureau aanleiding geeft tot aanvullende vragen, hervat de RDW het eigen onderzoek.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=4&amp;lid=6&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=6"/></jcis></meta-data></lid>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;artikel=4&amp;g=2025-12-05" onderdeel="artikel=4" korte-verwijzing="1.0:c:BWBR0051895&amp;artikel=4"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=4&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="artikel=4" korte-verwijzing="jci1.3:c:BWBR0051895&amp;artikel=4"/></jcis></meta-data></artikel><artikel bwb-ng-variabel-deel="/Hoofdstuk3/Artikel5" stam-id="17652543" versie-id="31143712" id="C44567051" label-id="17551984" inwerking="2025-12-05" label="Artikel 5" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr status="officieel">5</nr>
+    <titel status="officieel">Informatieplicht</titel>
+  </kop>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel5/Lid1" label-id="17551984L1">
+    <lidnr status="officieel">1</lidnr>
+    <al>De RDW informeert betrokkene schriftelijk over een adviesaanvraag aan het Bureau.</al>
+    <al>Betrokkene wordt daarbij gewezen op de opschorting van de beslistermijn als bedoeld in <extref doc="jci1.3:c:BWBR0013798&amp;artikel=15" label-id="2804804" verwijzing-id="3406946" bwb-id="BWBR0013798">artikel 15, tweede lid, van de wet</extref>.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=5&amp;lid=1&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=1"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel5/Lid2" label-id="17551984L2">
+    <lidnr status="officieel">2</lidnr>
+    <al>In geval een advies van het Bureau leidt tot het voornemen om een gevraagde erkenning te weigeren, een eerder verleende erkenning in te trekken, of aan een aangevraagde of reeds verstrekte erkenning aanvullende voorschriften te verbinden, wordt aan betrokkene de mogelijkheid geboden om over een kopie van het adviesrapport te beschikken.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=5&amp;lid=2&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=2"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel5/Lid3" label-id="17551984L3">
+    <lidnr status="officieel">3</lidnr>
+    <al>In aanvulling op het tweede lid wordt betrokkene door de RDW gewezen op zijn geheimhoudingsplicht als bedoeld in <extref doc="jci1.3:c:BWBR0013798&amp;artikel=28" label-id="2805004" verwijzing-id="3406947" bwb-id="BWBR0013798">artikel 28 van de wet</extref>.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=5&amp;lid=3&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=3"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel5/Lid4" label-id="17551984L4">
+    <lidnr status="officieel">4</lidnr>
+    <al>In het geval een derde wordt genoemd in het advies, dan wordt deze derde de mogelijkheid geboden om over een kopie van het onderdeel van het adviesrapport te beschikken, voor zover dit betrekking heeft op deze derde.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=5&amp;lid=4&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=4"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel5/Lid5" label-id="17551984L5">
+    <lidnr status="officieel">5</lidnr>
+    <al>In aanvulling op het vierde lid wordt de betreffende derde door de RDW gewezen op zijn geheimhoudingsplicht als bedoeld in <extref doc="jci1.3:c:BWBR0013798&amp;artikel=28" label-id="2805004" verwijzing-id="3406948" bwb-id="BWBR0013798">artikel 28 van de wet</extref>.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=5&amp;lid=5&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=5"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel5/Lid6" label-id="17551984L6">
+    <lidnr status="officieel">6</lidnr>
+    <al>Zowel de betrokkene als de in het advies genoemde derde dienen gewezen te worden op het feit dat beiden, onafhankelijk van elkaar, op grond van <extref doc="jci1.3:c:BWBR0013798&amp;artikel=33" label-id="2805064" verwijzing-id="3406949" bwb-id="BWBR0013798">artikel 33 van de wet</extref>, het recht hebben op het indienen van een zienswijze.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=5&amp;lid=6&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=6"/></jcis></meta-data></lid>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;artikel=5&amp;g=2025-12-05" onderdeel="artikel=5" korte-verwijzing="1.0:c:BWBR0051895&amp;artikel=5"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=5&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="artikel=5" korte-verwijzing="jci1.3:c:BWBR0051895&amp;artikel=5"/></jcis></meta-data></artikel><artikel bwb-ng-variabel-deel="/Hoofdstuk3/Artikel6" stam-id="17652553" versie-id="31143722" id="C44567061" label-id="17551994" inwerking="2025-12-05" label="Artikel 6" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr status="officieel">6</nr>
+    <titel status="officieel">Niet (volledig) invullen Bibob-vragenformulieren</titel>
+  </kop>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel6/Lid1" label-id="17551994L1">
+    <lidnr status="officieel">1</lidnr>
+    <al>De RDW laat een aanvraag voor een erkenning buiten behandeling in geval van het niet of niet volledig invullen van het Bibob-vragenformulier dan wel het niet of niet verstrekken van de in het Bibob-vragenformulier verzochte gegevens en bescheiden, mits de betrokkene de gelegenheid heeft gehad dit gebrek te herstellen voor zover dat betrekking heeft op een relevante onderzoeksvraag die niet beantwoord kan worden.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=6&amp;lid=1&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=1"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel6/Lid2" label-id="17551994L2">
+    <lidnr status="officieel">2</lidnr>
+    <al>De RDW trekt een reeds verleende erkenning in voor de periode van maximaal een jaar, in geval van het niet of niet volledig invullen van het Bibob-vragenformulier dan wel het niet of niet verstrekken van de in het Bibob-vragenformulier verzochte gegevens en bescheiden, mits de betrokkene de gelegenheid heeft gehad dit gebrek te herstellen voor zover dat betrekking heeft op een relevante onderzoeksvraag die niet beantwoord kan worden. Deze intrekking wordt opgeheven indien en zodra de benodigde informatie alsnog wordt aangeleverd.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=6&amp;lid=2&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=2"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk3/Artikel6/Lid3" label-id="17551994L3">
+    <lidnr status="officieel">3</lidnr>
+    <al>De RDW weigert de aanvraag of trekt de erkenning in indien de aanvrager of erkenninghouder de informatie niet overeenkomstig de volledige waarheid verschaft voor zover deze (ontbrekende) gegevens kunnen worden betrokken bij de gevaarsbeoordeling.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=6&amp;lid=3&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=3"/></jcis></meta-data></lid>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;artikel=6&amp;g=2025-12-05" onderdeel="artikel=6" korte-verwijzing="1.0:c:BWBR0051895&amp;artikel=6"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=6&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="artikel=6" korte-verwijzing="jci1.3:c:BWBR0051895&amp;artikel=6"/></jcis></meta-data></artikel><artikel bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7" stam-id="17652563" versie-id="31143732" id="C44567071" label-id="17552004" inwerking="2025-12-05" label="Artikel 7" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr status="officieel">7</nr>
+    <titel status="officieel">Gesloten en open bronnen</titel>
+  </kop>
+  <al>Onder de in <intref doc="jci1.3:c:BWBR0051895&amp;hoofdstuk=1&amp;artikel=1&amp;z=2025-12-05&amp;g=2025-12-05" label-id="17551924" verwijzing-id="3406952" bwb-id="BWBR0051895" bwb-ng-variabel-deel="/Hoofdstuk1/Artikel1">artikel 1, onderdeel f</intref>, genoemde gegevens uit gesloten of open bronnen wordt onder meer verstaan:</al>
+  <lijst level="single" nr-sluiting="." start="1" type="expliciet">
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeela">
+      <li.nr>a.</li.nr>
+      <al>berichten uit de media omtrent betrokkenheid bij criminaliteit;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=a&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=a"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeelb">
+      <li.nr>b.</li.nr>
+      <al>een strafblad;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=b&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=b"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeelc">
+      <li.nr>c.</li.nr>
+      <al>een strafrechtelijk onderzoek door het openbaar ministerie;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=c&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=c"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeeld">
+      <li.nr>d.</li.nr>
+      <al>de aanvaarding van een schikking of transactie;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=d&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=d"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeele">
+      <li.nr>e.</li.nr>
+      <al>de aard van de gegevens uit formele aanvraagformulieren;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=e&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=e"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeelf">
+      <li.nr>f.</li.nr>
+      <al>informatie van opsporingsambtenaren, openbaar ministerie en toezichthouders van andere nationale dan wel internationale overheden</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=f&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=f"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeelg">
+      <li.nr>g.</li.nr>
+      <al>onjuiste of onduidelijke gegevens uit de registers bij de Kamer van Koophandel;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=g&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=g"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeelh">
+      <li.nr>h.</li.nr>
+      <al>schikkingen, boetes en sepots in zaken waarbij toezichthouders van de Minister betrokken zijn geweest;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=h&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=h"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeeli">
+      <li.nr>i.</li.nr>
+      <al>opgelegde bestuursrechtelijke maatregelen in de laatste twee jaar afkomstig van andere bestuurs- c.q. opsporingsorganen, eventueel door tussenkomst van het Bureau;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=i&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=i"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeelj">
+      <li.nr>j.</li.nr>
+      <al>delicten blijkend uit handhavingsdocumenten;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=j&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=j"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeelk">
+      <li.nr>k.</li.nr>
+      <al>gebleken faillissementen in het verleden;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=k&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=k"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeell">
+      <li.nr>l.</li.nr>
+      <al>gebleken ongebruikelijke wijze van financieren;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=l&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=l"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeelm">
+      <li.nr>m.</li.nr>
+      <al>ondoorzichtige bedrijfsconstructies of eigendom van inactieve rechtspersonen;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=m&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=m"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeeln">
+      <li.nr>n.</li.nr>
+      <al>verplichte bedrijfsdocumenten die gemanipuleerd of verouderd zijn; of</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=n&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=n"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Hoofdstuk3/Artikel7/Onderdeelo">
+      <li.nr>o.</li.nr>
+      <al>veelvuldige personeels- en bestuurswisselingen.</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;o=o&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=o"/></jcis></meta-data></li>
+  </lijst>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;artikel=7&amp;g=2025-12-05" onderdeel="artikel=7" korte-verwijzing="1.0:c:BWBR0051895&amp;artikel=7"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;artikel=7&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="artikel=7" korte-verwijzing="jci1.3:c:BWBR0051895&amp;artikel=7"/></jcis></meta-data></artikel><meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;hoofdstuk=3&amp;g=2025-12-05" onderdeel="hoofdstuk=3" korte-verwijzing="1.0:c:BWBR0051895&amp;hoofdstuk=3"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="hoofdstuk=3" korte-verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=3"/></jcis></meta-data></hoofdstuk>
+      <hoofdstuk bwb-ng-variabel-deel="/Hoofdstuk4" stam-id="17652593" versie-id="31143762" id="C44567101" label-id="17552034" inwerking="2025-12-05" label="Hoofdstuk 4" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Hoofdstuk</label>
+    <nr status="officieel">4</nr>
+    <titel status="officieel">Beslissing van de RDW</titel>
+  </kop><artikel bwb-ng-variabel-deel="/Hoofdstuk4/Artikel8" stam-id="17652583" versie-id="31143752" id="C44567091" label-id="17552024" inwerking="2025-12-05" label="Artikel 8" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr status="officieel">8</nr>
+    <titel status="officieel">Conclusie naar aanleiding van Bibob-toets</titel>
+  </kop>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk4/Artikel8/Lid1" label-id="17552024L1">
+    <lidnr status="officieel">1</lidnr>
+    <al>De conclusie van het Bibob-onderzoek heeft de volgende resultaten:</al>
+    <lijst level="single" nr-sluiting="." start="1" type="expliciet">
+      <li bwb-ng-variabel-deel="/Hoofdstuk4/Artikel8/Lid1/Onderdeela">
+        <li.nr>a.</li.nr>
+        <al>de erkenning wordt verleend of in stand gelaten;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=4&amp;artikel=8&amp;lid=1&amp;o=a&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=a"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk4/Artikel8/Lid1/Onderdeelb">
+        <li.nr>b.</li.nr>
+        <al>er worden voorschriften verbonden aan de erkenningen die erop gericht zijn de mate van gevaar weg te nemen of te beperken;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=4&amp;artikel=8&amp;lid=1&amp;o=b&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=b"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Hoofdstuk4/Artikel8/Lid1/Onderdeelc">
+        <li.nr>c.</li.nr>
+        <al>de aanvraag voor een erkenning of een reeds verleende erkenning wordt ingetrokken.</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=4&amp;artikel=8&amp;lid=1&amp;o=c&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="o=c"/></jcis></meta-data></li>
+    </lijst>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=4&amp;artikel=8&amp;lid=1&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=1"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk4/Artikel8/Lid2" label-id="17552024L2">
+    <lidnr status="officieel">2</lidnr>
+    <al>Ernstig gevaar wordt in ieder geval aangenomen indien sprake is van milieucriminaliteit, opiumwetfeiten witwassen en/of mensenhandel.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=4&amp;artikel=8&amp;lid=2&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=2"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk4/Artikel8/Lid3" label-id="17552024L3">
+    <lidnr status="officieel">3</lidnr>
+    <al>In het geval een transactie in de zin van <extref doc="jci1.3:c:BWBR0001854&amp;artikel=74" label-id="2964094" verwijzing-id="3406950" bwb-id="BWBR0001854">artikel 74 van het Wetboek van Strafrecht</extref> is aangegaan of een vaststellingsovereenkomst in de zin van <extref doc="jci1.3:c:BWBR0005290&amp;artikel=900" label-id="2913434" verwijzing-id="3406951" bwb-id="BWBR0005290">artikel 7:900 BW</extref> met een overheidslichaam is gesloten, kan daarin aanleiding worden gezien om de onderliggende feiten anders te wegen dan wanneer die transactie of vaststellingsovereenkomst niet zou bestaan.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=4&amp;artikel=8&amp;lid=3&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=3"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Hoofdstuk4/Artikel8/Lid4" label-id="17552024L4">
+    <lidnr status="officieel">4</lidnr>
+    <al>De RDW kan in bijzondere omstandigheden van deze beleidsregel afwijken, met name wanneer deze beleidsregel in die bijzondere omstandigheid niet voorziet, voor zover dit, gelet op het achterhalen, voorkomen of tegengaan van misbruik van een erkenning niet zal leiden tot onevenredigheid.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=4&amp;artikel=8&amp;lid=4&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="lid=4"/></jcis></meta-data></lid>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;artikel=8&amp;g=2025-12-05" onderdeel="artikel=8" korte-verwijzing="1.0:c:BWBR0051895&amp;artikel=8"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=4&amp;artikel=8&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="artikel=8" korte-verwijzing="jci1.3:c:BWBR0051895&amp;artikel=8"/></jcis></meta-data></artikel><meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;hoofdstuk=4&amp;g=2025-12-05" onderdeel="hoofdstuk=4" korte-verwijzing="1.0:c:BWBR0051895&amp;hoofdstuk=4"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=4&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="hoofdstuk=4" korte-verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=4"/></jcis></meta-data></hoofdstuk>
+      <hoofdstuk bwb-ng-variabel-deel="/Hoofdstuk5" stam-id="17652623" versie-id="31143792" id="C44567131" label-id="17552064" inwerking="2025-12-05" label="Hoofdstuk 5" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Hoofdstuk</label>
+    <nr status="officieel">5</nr>
+    <titel status="officieel">Overige bepalingen</titel>
+  </kop><artikel bwb-ng-variabel-deel="/Hoofdstuk5/Artikel9" stam-id="17652603" versie-id="31143772" id="C44567111" label-id="17552044" inwerking="2025-12-05" label="Artikel 9" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr status="officieel">9</nr>
+  </kop>
+  <al>Deze beleidsregel treedt in werking met ingang van de dag na de datum van uitgifte van de Staatscourant waarin zij wordt geplaatst.</al>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;artikel=9&amp;g=2025-12-05" onderdeel="artikel=9" korte-verwijzing="1.0:c:BWBR0051895&amp;artikel=9"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=5&amp;artikel=9&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="artikel=9" korte-verwijzing="jci1.3:c:BWBR0051895&amp;artikel=9"/></jcis></meta-data></artikel><artikel bwb-ng-variabel-deel="/Hoofdstuk5/Artikel10" stam-id="17652613" versie-id="31143782" id="C44567121" label-id="17552054" inwerking="2025-12-05" label="Artikel 10" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr status="officieel">10</nr>
+  </kop>
+  <al>Deze beleidsregel wordt aangehaald als: Beleidsregel toetsing erkenningen aan de Wet bevordering integriteitsbeoordelingen door het openbaar bestuur (Bibob) door de Dienst Wegverkeer.</al>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;artikel=10&amp;g=2025-12-05" onderdeel="artikel=10" korte-verwijzing="1.0:c:BWBR0051895&amp;artikel=10"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=5&amp;artikel=10&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="artikel=10" korte-verwijzing="jci1.3:c:BWBR0051895&amp;artikel=10"/></jcis></meta-data></artikel><meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;hoofdstuk=5&amp;g=2025-12-05" onderdeel="hoofdstuk=5" korte-verwijzing="1.0:c:BWBR0051895&amp;hoofdstuk=5"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=5&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="hoofdstuk=5" korte-verwijzing="jci1.3:c:BWBR0051895&amp;hoofdstuk=5"/></jcis></meta-data></hoofdstuk>
+    </regeling-tekst>
+    <regeling-sluiting bwb-ng-variabel-deel="/SlotformulierEnOndertekening" stam-id="17652633" versie-id="31143802" id="C44567141" label-id="17552074" inwerking="2025-12-05" bron="Stcrt.2025-41479" effect="nieuwe-regeling" ondertekening_bron="2025-11-12" publicatie_bron="2025-12-04" publicatie_iwt="2025-12-04" status="goed">
+  <ondertekening>
+    <functie>De directie van de RDW,</functie>
+    <naam>
+      <voornaam>J.</voornaam>
+      <achternaam>Woudstra</achternaam>
+    </naam>
+    <functie>Algemeen Directeur</functie>
+  </ondertekening>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata></meta-data></regeling-sluiting>
+  </regeling>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier="stcrt-2025-41479"><publicatiejaar>2025</publicatiejaar><publicatienr>41479</publicatienr><uitgiftedatum isodatum="2025-12-04">04-12-2025</uitgiftedatum><ondertekeningsdatum isodatum="2025-11-12">12-11-2025</ondertekeningsdatum><kenmerk>JBZ.25.0099202</kenmerk></publicatie><inwerkingtreding.datum isodatum="2025-12-05">05-12-2025</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0051895&amp;g=2025-12-05" onderdeel="wetgeving" korte-verwijzing="1.0:c:BWBR0051895"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0051895&amp;z=2025-12-05&amp;g=2025-12-05" onderdeel="wetgeving" korte-verwijzing="jci1.3:c:BWBR0051895"/></jcis></meta-data></wetgeving></toestand>
