@@ -43,6 +43,11 @@ to them.
   switching between API routes, never falling back to scraping.
 - **Gates stay unfiltered.** CI runs on every PR and push to `main` with no path filter;
   branch protection requires only `ci-ok`. Job keys stay unique across workflows.
+- **Tests that need Postgres or Garage** reach them at the settings defaults (the local
+  stack on the host: `make up`). Their fixtures skip when the service is unreachable, unless
+  `LAWC_REQUIRE_STACK=1`, when they fail instead. CI sets it, and its `test` job starts
+  Postgres and Garage from `docker-compose.yml`, so a stack-backed test never passes in CI
+  by skipping.
 - **Actions are pinned to commit SHAs**, with the release in a comment
   (`uses: owner/action@<40-char sha> # v1.2.3`). Tags can move; a SHA cannot. Dependabot
   (`.github/dependabot.yml`) opens weekly PRs to bump the pins and `uv.lock`.

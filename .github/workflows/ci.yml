@@ -58,8 +58,20 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
       - run: uv sync --frozen
+      - name: Start Postgres and Garage (the local stack's own Compose file)
+        run: |
+          cp .env.example .env
+          docker compose up --detach --wait --wait-timeout 300 postgres garage
+          # A one-off run: `up --wait` treats a one-shot job's exit, even exit 0, as a failure.
+          docker compose run --rm garage-init
       - name: pytest with coverage
+        env:
+          # Tests that need Postgres or Garage fail here, instead of skipping, if either is down.
+          LAWC_REQUIRE_STACK: "1"
         run: make test
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose logs --no-color postgres garage garage-init
 
   docker-build:
     name: docker-build
