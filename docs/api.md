@@ -1,15 +1,15 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the API tests against Postgres 17](../tests/api/)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the API and read-endpoint tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
 > How law-collector's paid API works: API keys, daily quotas and usage, the error
-> format, provenance, the coverage endpoints, the reference page at `/docs` and the
-> `lawc keys` command. Read it before adding an endpoint (W14, W15), building the
-> subscriber web app (W17) or deploying the API (W18). The read endpoints for works,
-> changes and search are W14's. Why FastAPI and Scalar:
-> [ADR-0008](adr/0008-api-fastapi-scalar-standard-webhooks.md).
+> format, provenance, the data endpoints (coverage, works as of a date, versions,
+> provisions, diffs, the change feed, publications and search), the reference page at
+> `/docs` and the `lawc keys` command. Read it before adding an endpoint (W15),
+> building the subscriber web app (W17) or deploying the API (W18). Why FastAPI and
+> Scalar: [ADR-0008](adr/0008-api-fastapi-scalar-standard-webhooks.md).
 
 ## 1. In one paragraph
 
@@ -31,6 +31,15 @@ and what to do.
 | `GET /v1/jurisdictions` | yes | yes | the jurisdictions covered, with their sources |
 | `GET /v1/sources` | yes | yes | every source, its licence and attribution |
 | `GET /v1/sources/{key}/status` | yes | yes | the source's latest run, latest verdict and latest published run |
+| `GET /v1/resolve?id=` | yes | yes | the works an identifier names (BWB id, CELEX, ELI, any alias) |
+| `GET /v1/works` | yes | yes | works, filtered by jurisdiction, source, type, title words, date in force and language |
+| `GET /v1/works/{id}?as_of=&lang=` | yes | yes | the work's text valid on a date: its version, provisions and provenance |
+| `GET /v1/works/{id}/versions` | yes | yes | every version of the work, with its four kinds of date |
+| `GET /v1/works/{id}/provisions/{path}?as_of=` | yes | yes | one provision valid on a date |
+| `GET /v1/works/{id}/diff?from=&to=` | yes | yes | what changed between two dates: per provision, with a redline |
+| `GET /v1/changes?cursor=` | yes | yes | the change feed, in order, withdrawals included |
+| `GET /v1/publications?date=` | yes | yes | what an official gazette published on a date |
+| `GET /v1/search?q=` | yes | yes | full-text search of the provisions valid on a date |
 | `GET /v1/usage?days=30` | yes | no | the caller's quota and requests per day |
 | `GET /v1/openapi.json` | no | no | the OpenAPI 3.1 description |
 | `GET /docs` | no | no | the Scalar reference |
@@ -123,13 +132,16 @@ changes).
 | Request | Counted in `requests` | Counted in `throttled` |
 | --- | --- | --- |
 | No key, or a refused key (401) | no (there is no key to count against) | no |
-| A counted endpoint, key within its quota, whatever the response (200, 404, 422, 500) | yes | no |
+| A counted endpoint, key within its quota, whatever the response (200, or any 4xx or 5xx after the key check: 404, 410, 422, 500, 503) | yes | no |
 | A counted endpoint, key over its quota (429) | no | yes |
 | `GET /v1/usage`, whatever the response | no | no |
 | A path with no endpoint (404 `not-found`) | no (no key is read) | no |
 
-A request is counted when it is admitted, before its endpoint runs, so an error after
-admission still counts: an unknown source's 404, a bad parameter's 422, a 500. A path
+A request is counted when it is admitted, before its endpoint runs, so **any 4xx or 5xx
+answered after admission counts toward the quota**: an unknown work's 404, a withdrawn
+work's 410, a bad parameter's 422, a 500, and a 503 such as a read that ran past its
+time limit (`query-timeout`, section 7.2). Only the refusals before admission are free:
+a 401 and a 429, and a 503 when the database cannot be reached to check the key. A path
 that matches no endpoint never reaches the key check, so it is neither counted nor
 given the rate-limit headers. **A 429 does not count toward the quota:** a client that keeps
 retrying is refused, not billed. `throttled` records those refusals for the operator.
@@ -234,9 +246,12 @@ URL is the same on every host and resolves to that host's `GET /problems/{type}`
 | `quota-exceeded` | 429 | the key's daily quota is used up (section 4) |
 | `not-found` | 404 | no endpoint at that path |
 | `unknown-source` | 404 | `/v1/sources/{key}/status` with a key no source has |
+| `unknown-work`, `no-version-on-date`, `unknown-provision` | 404 | no work has that id or identifier; the work has no version valid on the date in the language; the version has no provision at the path (section 7.2) |
+| `work-withdrawn` | 410 | the work was withdrawn by its source or taken down (section 7.2) |
 | `method-not-allowed` | 405 | the endpoint exists but not for that method (an `Allow` header lists the right ones) |
 | `invalid-request` | 422 | a parameter is missing or invalid; `errors` lists each one |
 | `service-unavailable` | 503 | the database cannot be reached; `Retry-After: 30` |
+| `query-timeout` | 503 | a database query of a law endpoint ran past its 5-second limit (section 7.2); `Retry-After: 30` |
 | `internal-error` | 500 | an unexpected error; logged with the `request_id` |
 | `about:blank` | other 4xx | any other HTTP error, titled by its status: a body over 1 MiB gets a 413 |
 
@@ -266,15 +281,28 @@ The first four and the last two come from the `expression` row ([data
 model §5](data-model.md#5-provenance)); licence and attribution come from the source's
 `source.toml`. `Provenance.for_expression(expression, source_config)` builds it.
 
-**How W14 attaches it.** Each object in a response that carries a document's text or
-dates has a `provenance` member, built from the expression it came from; a list gives
-each item its own.
+**Where it appears.** Every `version` object (section 7.2) has a `provenance` member,
+built from the expression it describes, and every response that carries a document's
+text, title or dates carries such a version: a work's document, its versions, a
+provision, both sides of a diff, each list item and each search hit. A change event
+carries the provenance of the version it reports, except a `withdrawn` event, whose
+version is no longer served.
+
+**Not an official source.** `provenance` is how a response says so (F17): the
+`attribution` to show, `authoritative` (what the source says of its own text) and the
+link to the authentic publication. law-collector's copy is never the authentic one,
+even when `authoritative` is true.
 
 **The coverage endpoints carry no document provenance:** their data is
 law-collector's own description of its sources, not a document. `GET /v1/sources`
 carries the source-level part instead: each source's `licence` and `attribution`.
 
-## 7. Coverage endpoints
+## 7. Data endpoints
+
+Every data endpoint is a `GET` under `/v1` that needs a key and is counted (section 4).
+Section 7.1 describes law-collector's coverage; the rest serve the law it collected.
+
+### 7.1 Coverage
 
 They read the registry (each source's `source.toml`), so a source appears as soon as
 its package exists, before its first run; `enabled: false` means it does not collect
@@ -295,6 +323,374 @@ Each gives the run's kind, status, start, end, verdict and a `reason` written fo
 clients, one fixed sentence per verdict. The operator's own reason (`run.verdict_reason`)
 stays internal: it can quote internal errors. Grafana alerts when a source has had no
 published run for 36 hours ([health checks §8](health.md#8-grafana-dashboard-and-alert-rules)).
+
+### 7.2 Conventions of the law endpoints
+
+The routes are in `lawc.api.routes` (`works`, `changes`, `publications`, `search`) and
+their response models in `lawc.api.schemas`.
+
+- **Works, versions, provisions.** A *work* is a law or a publication; a *version* is one
+  text of it in one language, valid for a period (the data model's *expression*); a
+  *provision* is an article or another unit, under a `path` that stays the same across
+  versions ([data model §1](data-model.md#1-concepts)).
+- **Ids.** The `id` of a work, a version or a change event is law-collector's own
+  number, never reused. Paths take a work's `id`. To find it from a source's identifier
+  (a BWB id, a CELEX number, an ELI), call `GET /v1/resolve?id=` (section 7.3).
+- **Dates** are `YYYY-MM-DD`; times are RFC 3339, in UTC.
+- **`as_of` and "today".** A read as of a date gets the version valid on that date: the
+  one whose validity contains it, and when several do, the latest start, then the
+  latest observation ([data model §4](data-model.md#4-reading-a-version-as-of-a-date)).
+  Without `as_of`, the date is **today in the work's jurisdiction** (`NL`:
+  Europe/Amsterdam, `EU`: Europe/Brussels, `DE`: Europe/Berlin, `GB`: Europe/London,
+  any other: UTC), because a law takes effect at local midnight, not at 00:00 UTC.
+  Every response states the `as_of` it used.
+- **Languages.** `lang` is an ISO 639-1 code (`nl`, `en`) in any case. Without it, a
+  work's document is in English when the work has an English version valid on the
+  date, else in the first language, by code, that has one.
+- **The four kinds of date** (F3) are on every `version` object: validity
+  (`valid_from`, `valid_to`), efficacy (`efficacy_from`, `efficacy_to`; null means the
+  same as validity), publication (`published_on`, `gazette_ref`) and `observed_at`
+  (when law-collector first saw the version), with `source_declared` (false when
+  law-collector inferred the validity dates). **Every `*_to` date is exclusive:** the
+  first day the version no longer holds, so BWB's inclusive end date 2026-12-04 is
+  `valid_to` 2026-12-05. When law-collector last fetched the text is
+  `provenance.retrieved_at`.
+- **Provenance** is on every version (section 6).
+- **Unapplied effects** (F9). Every document, list item and search hit carries
+  `unapplied_effects`: amendments the source knows of but has not yet applied to the
+  text, read from the `unapplied_effect` table, in one query for every work of a
+  response (`lawc.api.routes.works.effects_out`, on the tombstone filters of
+  `Repository.unapplied_effects_of`). M1's sources declare none, so in M1 it is an
+  empty list; UK sources (M2) fill it. A text with unapplied effects is not the law as
+  it stands.
+- **Every read has a time limit.** Each response is read in one read-only transaction
+  (`lawc.api.routes.works.read_session`), whose database queries may run for 5 seconds
+  each (`READ_STATEMENT_TIMEOUT_MS`: Postgres's `statement_timeout`, set for that
+  transaction only, as `SET LOCAL` does). A query stopped at the limit answers
+  `503 query-timeout` with `Retry-After: 30`, never a 500: the detail says to retry,
+  and for search how to narrow the query. Like any error after the key check, it counts
+  toward the quota (section 4.2).
+- **Withdrawn works** (F6). A work its source withdrew, or that was taken down, answers
+  `410 work-withdrawn` on every path under `/v1/works/{id}` and on `/v1/resolve`, and is
+  left out of every list and every search. The problem body adds `work_id`,
+  `withdrawn_at` and `reason` (`source_withdrawn` or `takedown`). The change feed keeps
+  the work's `withdrawn` event (section 7.6). A withdrawn version of a live work is left
+  out the same way: `as_of` reads serve the versions that remain.
+- **Paged lists** answer `{"data": [...], "has_more": ..., "next_cursor": ...}`. Send
+  `next_cursor` back as `cursor` for the next page; `limit` sets the page size. Lists
+  that are short by nature (`/v1/resolve`, a work's versions) are not paged:
+  `{"data": [...]}`.
+- **Cursors are opaque** strings: send them back unchanged and never build or parse
+  one. They stay valid (none expires), and each works only on the endpoint that issued
+  it; any other gets a 422. Opaque, so law-collector can change what a cursor holds
+  without a `/v2`. Under the hood a cursor names a position: the last id seen, or for
+  search an offset.
+- **Invalid parameters** get `422 invalid-request`, with `errors` naming each one
+  (section 5): a malformed date, a damaged cursor, an unknown `source` or
+  `jurisdiction` (the detail lists the known ones), `from` after `to`, and a NUL
+  character (`%00`) in any query or path value, which no law text or identifier holds
+  and Postgres text can't store.
+
+| Problem type | Status | When |
+| --- | --- | --- |
+| `unknown-work` | 404 | no work has the `id`, or no work is named by the identifier given to `/v1/resolve` |
+| `work-withdrawn` | 410 | the work was withdrawn or taken down |
+| `no-version-on-date` | 404 | the work has no version valid on the date in the language; the detail gives the languages and the first start date it has |
+| `unknown-provision` | 404 | the version valid on the date has no provision at the path |
+| `query-timeout` | 503 | a database query of the read ran past 5 seconds; retry after `Retry-After` (30 seconds) |
+
+A `version` object:
+
+```json
+{
+  "id": 3, "native_id": "BWBR0039792_2026-12-05_0", "language": "nl",
+  "title": "Regeling vergoedingen militairen DSI",
+  "valid_from": "2026-12-05", "valid_to": null,
+  "efficacy_from": null, "efficacy_to": null,
+  "published_on": null, "gazette_ref": null,
+  "observed_at": "2026-12-14T15:24:43Z", "source_declared": true,
+  "provenance": {"source": "nl_bwb", "source_url": "https://repository.officiele-overheidspublicaties.nl/bwb/...",
+                 "retrieved_at": "2026-12-14T15:24:43Z", "sha256": "490e35a1...",
+                 "licence": {"name": "...", "url": "..."}, "attribution": "...",
+                 "authoritative": false, "authentic_url": null}
+}
+```
+
+A `work` object: `id`, `source`, `jurisdiction`, `type` (as the source names it:
+`wet`, `ministeriele-regeling`, `staatsblad`), `native_id`, `identifiers` (each
+`scheme` and `value`), `languages` and `url`.
+
+### 7.3 Finding works: `/v1/resolve` and `/v1/works`
+
+**`GET /v1/resolve?id=&scheme=`** matches `id` exactly (case-sensitive, no shape
+check, F23) against every work's native id and aliases, or only the aliases of
+`scheme` when it is given (`bwb`, `celex`, `eli`, `juriconnect`). It answers the works
+it names as `{"data": [item, ...]}`; usually one. No match is `404 unknown-work`; a
+match only among withdrawn works is `410 work-withdrawn`.
+
+**`GET /v1/works`** lists works by `id`, oldest first, paged (up to 1,000 a page,
+default 100). Filters, all optional and combined with AND:
+
+| Parameter | Keeps works... |
+| --- | --- |
+| `jurisdiction` | of this jurisdiction (`NL`, `EU`) |
+| `source` | from this source (`nl_bwb`) |
+| `type` | of this type, exactly as the source names it |
+| `q` | with a version whose title contains every word of `q`, in any case (a substring match; up to 10 words) |
+| `in_force_on` | with a version valid on this date |
+| `lang` | with a version in this language |
+
+`q`, `in_force_on` and `lang` test one version: a work is kept when one of its
+versions passes all three.
+
+Each item of both is `{"work": {...}, "version": {...}, "unapplied_effects": [...]}`.
+`version` is the one the work is listed by, so its title names the work: in `lang`
+when given; preferably valid on `in_force_on` (else today); then English, then by
+language code; and when none is valid on that date, the latest. It is null only for a
+work with no version left to serve.
+
+### 7.4 A work as of a date, its versions and a provision
+
+**`GET /v1/works/{id}?as_of=&lang=`** answers the text valid on `as_of`:
+
+```json
+{
+  "work": {"id": 1, "source": "nl_bwb", "jurisdiction": "NL", "type": "ministeriele-regeling",
+           "native_id": "BWBR0039792", "identifiers": [{"scheme": "bwb", "value": "BWBR0039792"}],
+           "languages": ["nl"], "url": "/v1/works/1"},
+  "as_of": "2026-12-05",
+  "language": "nl",
+  "version": {"id": 3, "valid_from": "2026-12-05", "valid_to": null, "provenance": {...}},
+  "provisions": [
+    {"path": "/Artikel1", "number": "1", "heading": "Begripsomschrijving",
+     "text": "In deze regeling wordt verstaan onder: ...", "sha256": "5c0e..."}
+  ],
+  "unapplied_effects": []
+}
+```
+
+`provisions` are in document order. `sha256` is the hash of the provision's normalised
+number, heading and text ([pipeline §4](pipeline.md#4-normalisation-and-the-hash)):
+equal hashes mean equal text, so a client can tell what changed without comparing
+text.
+
+**`GET /v1/works/{id}/versions?lang=`** lists every version still served, by language,
+then validity start, then observation; with the work and its unapplied effects.
+
+**`GET /v1/works/{id}/provisions/{path}?as_of=&lang=`** answers one provision of the
+version valid on `as_of`, with that version and the work. `{path}` is a provision's
+`path`; its leading slash is optional, so `/Hoofdstuk1/Artikel1` is
+`/v1/works/1/provisions/Hoofdstuk1/Artikel1`.
+
+### 7.5 Diffs: `GET /v1/works/{id}/diff?from=&to=&lang=`
+
+Compares the version valid on `from` with the one valid on `to` (default: today), in
+one language, with the alignment the pipeline uses to emit change events
+([pipeline §5](pipeline.md#5-aligning-provisions)), so a diff and the feed agree
+(except in a large diff, below):
+
+```json
+{
+  "work": {...}, "language": "nl",
+  "from": {"as_of": "2026-12-04", "version": {...}},
+  "to": {"as_of": "2026-12-05", "version": {...}},
+  "summary": {"added": 0, "removed": 0, "modified": 1, "renumbered": 0, "unchanged": 7},
+  "redline": "fine",
+  "changes": [
+    {"kind": "modified", "path": "/Artikel1", "previous_path": "/Artikel1",
+     "number": "1", "previous_number": "1", "heading": "...", "previous_heading": "...",
+     "text": "...", "previous_text": "...", "similarity": null, "redline": "fine",
+     "redline_html": "1 Begripsomschrijving\n... van de afdeling <del>operaties 2</del><ins>opsporing</ins> en ..."}
+  ],
+  "unapplied_effects": []
+}
+```
+
+- **`changes`** lists the provisions that differ, in `to`'s document order, then the
+  removed ones in `from`'s order. `kind` is `added`, `removed`, `modified` or
+  `renumbered`. Members without `previous_` describe the provision in `to` (null for
+  `removed`); `previous_` members describe it in `from` (null for `added`). A
+  `renumbered` provision has a `similarity` (1.0 when only its number or path moved;
+  below 1.0 when its text changed too).
+- **`from` must not be after `to`.** Equal dates, or two dates with the same version,
+  give no changes.
+- **The language** is `lang` when given. Without it, the diff compares the preferred
+  language (English, else the first by code) among the languages with a version valid
+  on both dates. When no language has a version on both, it takes the preferred
+  language on `to` (else on `from`), and the date without a version in it answers
+  `404 no-version-on-date`.
+- **The redline is a member, `redline_html`, of each change,** not a second
+  representation of the whole diff by content negotiation: one request gives the
+  structured diff and something to show, JSON stays the endpoint's only media type, and
+  no cache has to vary on `Accept`. Each is an HTML fragment of the provision: its
+  number and heading on the first line, then its text, with deleted words in `<del>`
+  and inserted words in `<ins>`. **Every character of source text is escaped**
+  (`&`, `<`, `>`, `"`, `'`): the text is third-party content, and the two tags are the
+  only markup, so a client may insert the fragment into a page as is. Line breaks
+  stay `\n`; show it with `white-space: pre-wrap`.
+- **`redline`** says how a redline was made: `fine` marks the deleted and inserted
+  words; `coarse` is the whole old text in one `<del>` and the whole new text in one
+  `<ins>`. Each change has one, and the diff has one: `coarse` when the whole diff is
+  coarse (below), so every change's is too.
+
+**Large diffs are bounded.** Matching word by word, and pairing a moved provision with
+its old text by similarity, both grow with the square of the text compared. So a diff
+does a bounded amount of work, in a worker thread (`asyncio.to_thread`) so that other
+requests are not held up while it runs, however large the law:
+
+- **A long provision gets a coarse redline:** when its old or its new text has more
+  than 2,000 tokens (`REDLINE_MAX_TOKENS`). A token is a word or a run of punctuation;
+  spaces and line breaks are not counted.
+- **A large diff is coarse:** when the provisions that differ (every provision in
+  `changes`: numbers, headings and texts, old and new together) hold more than 50,000
+  tokens (`DIFF_MAX_TOKENS`), the diff's `redline` is `coarse`, so is every change's,
+  and the alignment skips its similarity pass.
+- **The similarity pass stops at 2,500 pairs** (`DIFF_MAX_FUZZY_PAIRS`; the pipeline
+  allows 100,000): when the provisions left unpaired after the exact passes would make
+  more pairs than that (more than 50 removed by 50 added, say), the pass is skipped for
+  that diff.
+- **Without the similarity pass,** a provision that moved *and* whose text changed is
+  shown as `removed` plus `added`, not `renumbered`. Provisions that moved with their
+  heading and text unchanged are still `renumbered`. Only there does the diff's
+  alignment differ from the pipeline's, which has no token budget and allows 100,000
+  pairs, so the feed can say `renumbered` where such a diff says `removed` and `added`.
+- The structured fields (`text`, `previous_text`, paths, numbers, the summary) are
+  never cut.
+
+### 7.6 The change feed: `GET /v1/changes`
+
+Every change law-collector published, in the order it was published, as change events
+([pipeline §6](pipeline.md#6-change-events)): `added`, `modified`, `removed`,
+`renumbered` and `withdrawn`. It is append-only: an event never changes and nothing is
+inserted behind it. Only runs that passed their health checks publish events
+(ADR-0007), so a broken run never reaches the feed.
+
+| Parameter | |
+| --- | --- |
+| `cursor` | where to continue: a `next_cursor`, or an event's `cursor` |
+| `start` | without `cursor`: `earliest` (default), the first event; or `latest`, the end of the feed (an empty page whose `next_cursor` follows only new events) |
+| `jurisdiction`, `source`, `type`, `work` | only events of works that match; `work` is a work's `id` |
+| `limit` | events per page, 1 to 1,000, default 100 |
+
+**The cursor never repeats or skips an event, even while runs publish.** The database
+serialises event writers, so ids become visible in increasing order, and a writer's
+ids are visible only once every lower id is ([data model §6](data-model.md#6-change-withdrawal-and-quarantine)).
+Each page is read in one snapshot (a repeatable-read, read-only transaction): the
+events after the cursor, and the highest event id the snapshot sees. When the page holds
+everything after the cursor (`has_more` false), `next_cursor` is that highest id, so a
+filtered reader moves past the events it does not match; otherwise it is the page's last
+event. An event that commits while a page is read has a higher id than the snapshot
+saw, so the next page has it. (`lawc.api.routes.changes.events_after` is
+`Repository.changes_after` with the `source` filter added, on the same tombstone
+filters.)
+
+- **`next_cursor` is always set,** even on an empty page: keep it, and poll with it.
+  When `has_more` is false you are at the end; sources publish once a day, so polling
+  more than hourly gains nothing.
+- **A cursor holds a position in the whole feed,** so it works with any filters, and
+  each event's own `cursor` resumes the feed right after it (for example, after the
+  last event a webhook delivered, W15). A cursor ahead of the feed (not issued by this
+  deployment) gets a 422.
+- **A withdrawn work** keeps only its `withdrawn` events in the feed, which tell
+  clients to delete their copies: one for the work, and one for each version withdrawn
+  before it. Its earlier events are no longer served
+  (F6), so a client that reads past them later sees only the withdrawal.
+
+An event (`lawc.api.schemas.changes.ChangeEvent`):
+
+```json
+{
+  "id": 42, "cursor": "YzE6NDI", "kind": "renumbered", "scope": "provision",
+  "recorded_at": "2026-12-14T05:02:11Z",
+  "work": {"id": 7, "source": "nl_bwb", "jurisdiction": "NL", "type": "wet",
+           "native_id": "BWBR0001886", "url": "/v1/works/7"},
+  "version": {"id": 19, "native_id": "BWBR0001886_2027-01-01_0", "language": "nl",
+              "valid_from": "2027-01-01"},
+  "previous_version_id": 12,
+  "provision": {"path": "/Artikel4", "number": "4", "previous_path": "/Artikel3",
+                "previous_number": "3", "text_changed": false, "similarity": 1.0},
+  "correction": false,
+  "withdrawal": null,
+  "provenance": {...}
+}
+```
+
+| Member | Holds |
+| --- | --- |
+| `kind`, `scope` | what happened, and to what: `work` (a new or withdrawn work), `expression` (a new or withdrawn language or version), `provision` |
+| `version` | the version the event is about: the new one, or the withdrawn one (its ids stay in the event; its text is no longer served) |
+| `previous_version_id` | the version it was compared with; equal to `version.id` for an in-place correction |
+| `provision` | provision events: `path`/`number` after the change (null for `removed`), `previous_path`/`previous_number` before it (null for `added`); `text_changed` and `similarity` for `renumbered` |
+| `correction` | the source corrected a version's text in place |
+| `withdrawal` | for `withdrawn`: `reason`, `source_withdrawn` or `takedown` |
+| `provenance` | the version's provenance; null for `withdrawn` |
+
+### 7.7 Publications: `GET /v1/publications?date=`
+
+The versions an official gazette published on `date` (`published_on`), such as one
+day's Staatsblad, Staatscourant and parliamentary papers (`nl_op`), by version id,
+paged (up to 1,000, default 100). Filters: `source`, `jurisdiction`, `type`, `lang`.
+Each item is `{"work": {...}, "version": {...}, "unapplied_effects": [...]}`, where
+`version` is the published one. Consolidations (`nl_bwb`) have no publication date, so
+they never appear here.
+
+### 7.8 Search: `GET /v1/search?q=`
+
+Full-text search of the provisions valid on `as_of` (default: today in each work's
+jurisdiction), one hit per provision, best first. Filters: `lang`, `jurisdiction`,
+`source`, `type`, `work`; `limit` 1 to 100, default 20.
+
+- **The query** is web-search syntax (Postgres `websearch_to_tsquery`): words are
+  ANDed, `"quoted words"` are a phrase, `or` between words, `-word` excludes.
+- **A query needs a word to find.** In a language, a query has no word to find when it
+  holds only excluded words (`-huur`, or `huur or -pacht`), only words too common to be
+  indexed (Dutch `de`, English `the`), or no words at all. Such a query would match
+  nearly every row and cannot use the index, so before searching, the endpoint asks
+  Postgres (`querytree`, which answers `T` or nothing for such a query) in each
+  configuration it would test, and tests only those in which the query has a word to
+  find: `de -huur` searches no Dutch row, because Dutch drops `de`. When no
+  configuration is left (with `lang`, only that language's), the request is
+  `422 invalid-request` naming `q`, and the detail says to add a word to find.
+- **Each row is stemmed in its own language** (F21): a Dutch provision matches the query
+  as Dutch stems it, so "huurovereenkomsten" finds "huurovereenkomst". Every
+  `provision_version` row stores its text-search configuration
+  ([data model §8](data-model.md#8-search)). A query that takes the configuration from
+  the row (`text_search @@ websearch_to_tsquery(search_config, :q)`) gives the same
+  matches but cannot use the GIN index: the query changes from row to row, so Postgres
+  scans every row. The endpoint instead builds one test per configuration,
+  `search_config = 'dutch' AND text_search @@ websearch_to_tsquery('dutch', :q)`, joined
+  with OR (only the language's own with `lang`). Each test has a constant query, so
+  each can scan the GIN index and Postgres ORs the results (`BitmapOr`). What the tests
+  found on about 1,000 real provisions, analysed: with sequential scans discouraged, the
+  condition is a `BitmapOr` of 16 GIN index scans (one with `lang`), while the per-row
+  form still reads and filters every row (a pin test keeps that finding). At that size
+  reading the table is cheaper than 16 index scans, so the planner does; the index
+  pays once the table holds a few sources. The configurations are those of
+  `lawc.db.search`; changing one there needs the stored rows recomputed.
+- **Ranking:** `ts_rank_cd`, normalised by length, with headings weighted above text.
+- **Snippets:** `ts_headline` is expensive (it re-parses the text), so it runs only on
+  the page's hits, in a second query. A snippet is up to 35 words around the matches
+  (the whole text when it is short), on one line. `snippet` is plain text;
+  `snippet_html` is the same text escaped, with the matched words in `<mark>`, the only
+  markup. (`ts_headline` drops what looks like a tag; the escaping covers the rest.)
+- **Paging:** the cursor holds an offset into the ranked hits, so if a run publishes
+  between two pages, a hit can move across the page boundary.
+- **Search serves the first 1,000 hits** of a query (`SEARCH_MAX_HITS`): to answer a
+  page, Postgres sorts every hit up to it and skips the ones before it, so the deeper
+  the page, the more it sorts. The page that reaches the 1,000th hit ends there; when
+  more hits follow, it still has `has_more` and a `next_cursor`, and that cursor
+  answers `422 invalid-request` saying to narrow the query (more words, a phrase, or a
+  filter), so a client never mistakes the 1,000th hit for the last one.
+- **A slow search** answers `503 query-timeout` like any read past its time limit
+  (section 7.2). A query that matches a large share of the law can reach the limit
+  every time, so its detail adds how to narrow it.
+
+Each hit: `work`, `version`, `provision` (`path`, `number`, `heading`), `as_of`,
+`snippet`, `snippet_html`, `rank`, `url` (the provision's endpoint, as of the same
+date) and `unapplied_effects`.
+
+Languages without a Postgres stemmer (nine EU languages) match words only exactly
+(F21). M1's full-text languages (nl, en, de, fr) all have one.
 
 ## 8. The reference at `/docs` and `openapi.json`
 
@@ -384,28 +780,71 @@ never logged, and never reaches the database. A refused key, a 429 and every 500
 
 ## 11. For later units
 
-- **W14:** put routes in `src/lawc/api/routes/<name>.py` with
+- **Any new endpoint:** put its routes in `src/lawc/api/routes/<name>.py` with
   `router = metered_router(tags=[...])` from `lawc.api.metering`. The app includes
-  every module in `lawc.api.routes` that defines `router` (or `routers`), in module-name
-  order, so `app.py` needs no edit; within a module, declare a fixed path such as
-  `/v1/works/search` before `/v1/works/{id}`. A test fails if a `/v1` route lacks the key check, or if one other
-  than `/v1/usage` is not counted. Attach `Provenance` to each document; a withdrawn
-  work's 410 is a problem type of W14's own.
+  every module in `lawc.api.routes` that defines `router` (or `routers`), in
+  module-name order, so `app.py` needs no edit; within a module, declare a fixed path
+  before a parameterised one. A test fails if a `/v1` route lacks the key check, or if
+  one other than `/v1/usage` is not counted. Response models go in `lawc.api.schemas`.
 - **W15:** the same for `routes/watches.py`. A body larger than 1 MiB gets a 413
   problem (`lawc.api.app.BodyLimit`), whether or not it declares its length.
+  - A webhook's payload is the feed's event: build it with
+    `lawc.api.schemas.changes.ChangeEvent` (through `lawc.api.routes.changes.events_out`),
+    so a delivery and the feed never disagree. Its `cursor` lets a receiver that missed
+    deliveries resume the feed right after the last event it got.
+  - A watch's filters are the feed's (`jurisdiction`, `source`, `type`, `work` ids):
+    `lawc.api.routes.changes.ChangeFilters` holds them.
+- **W16:** the guides explain what a client trips over: `as_of` means today in the
+  work's jurisdiction, every `*_to` date is exclusive, cursors are opaque, the feed's
+  `start=latest`, and the redline fragment (section 7).
 - **W17:** keys gain `account_id` (section 9). Session-authenticated routes are not
   `metered_router`s; the guard test lists them when they arrive. Seed and accept the
   demo sign-in only when `Settings.demo_credentials_allowed` (section 9), not
-  `demo_login_allowed`, which is also true when `LAWC_ENV` is missing.
+  `demo_login_allowed`, which is also true when `LAWC_ENV` is missing. The web app
+  reads the law through the endpoints of section 7, with the subscriber's key.
 - **W18:** set `LAWC_API_ACCESS_CONTACT`; keep `/metrics` off the public hostname; the
   API has no CORS headers and no per-minute burst limit, so Traefik's rate limiting
   is the burst guard.
+- **Later, when it gets slow:** `GET /v1/works?q=` matches title substrings with no
+  index (`ILIKE` over `expression.title`). A `pg_trgm` GIN index on that column (a
+  migration) makes it indexed without changing the API.
 
 ## 12. Verification
 
 Verified on 2026-12-14 against Postgres 17.12 in the local stack with
-`LAWC_REQUIRE_STACK=1 uv run pytest tests/api tests/db tests/test_roles.py`, which
-covers each acceptance criterion of W13: a
+`LAWC_REQUIRE_STACK=1 uv run pytest tests/api tests/db tests/test_roles.py`.
+
+The law endpoints (W14) are tested in `tests/api/routes/`, on data published through
+the real pipeline from the golden fixtures of `nl_bwb` and `nl_op`, plus small
+synthetic toy documents where the fixtures lack a case:
+
+| Criterion | Test |
+| --- | --- |
+| `as_of` across a validity boundary returns the text valid on each side | `test_works.py::test_as_of_across_a_validity_boundary_returns_the_text_valid_on_each_side` (BWB data; also `test_one_provision_as_of_each_side_of_the_boundary`, `test_as_of_defaults_to_today_in_the_works_jurisdiction`) |
+| a withdrawn work answers 410 with a problem body | `test_works.py::test_a_withdrawn_work_is_a_410_problem_on_every_path`, `test_a_taken_down_work_says_so` |
+| the change cursor never repeats or skips an event under concurrent inserts | `test_changes.py::test_the_cursor_never_repeats_or_skips_an_event_under_concurrent_publishes` (fails with the serialising trigger dropped), `test_a_page_and_its_next_cursor_come_from_one_snapshot` (fails when the feed's end is read in a later snapshot) |
+| a diff of a renumbered article shows `renumbered` | `test_diff.py::test_a_diff_of_a_renumbered_article_shows_renumbered` |
+| Dutch "huurovereenkomsten" finds "huurovereenkomst" | `test_search.py::test_a_dutch_search_for_the_plural_matches_the_singular_through_stemming` |
+
+The bounds of sections 7.2, 7.5 and 7.8 (W14's gate review, 2026-12-15), each test seen
+failing before its fix:
+
+| Bound | Test |
+| --- | --- |
+| a large recodified law (2,000 articles, some of 3,000 words, all renumbered) diffs in under 5 s, coarse, while a 10 ms timer on the same event loop is never 0.25 s late, because the diff runs in another thread | `test_diff.py::test_a_large_recodified_law_diffs_in_bounded_time_off_the_event_loop` (before: 8.2 s, the loop stalled for 8.0 s; after: 0.7 s, 19 ms) |
+| a provision over 2,000 tokens on a side gets a coarse redline, the rest stay fine; spaces are not tokens | `test_diff.py::test_a_provision_over_the_token_cap_gets_a_coarse_redline_and_spaces_do_not_count`, `test_a_redline_marks_only_the_changed_words` |
+| past 50,000 tokens the whole diff is coarse and skips the similarity pass | `test_diff.py::test_a_diff_past_its_token_budget_is_coarse_throughout` |
+| the similarity pass stops at 2,500 pairs (51 moved and changed articles are removed and added; the feed says renumbered) | `test_diff.py::test_the_api_stops_pairing_by_similarity_at_its_cap_where_the_feed_does_not` |
+| without `lang`, a diff compares a language present on both dates | `test_diff.py::test_without_lang_a_diff_compares_a_language_present_on_both_dates` |
+| a query with no word to find is a 422; a language in which it has none is not searched | `test_search.py::test_a_query_with_no_word_to_find_is_refused_and_a_language_without_one_skipped` |
+| search serves the first 1,000 hits; the cursor past them is a 422 | `test_search.py::test_search_serves_the_first_hits_and_refuses_a_cursor_past_them` |
+| a query past the time limit is `503 query-timeout`, not a 500; the limit holds for the read's transaction only | `test_search.py::test_a_search_past_the_time_limit_is_a_503_problem_not_a_500`, `test_works.py::test_every_read_has_a_statement_timeout_and_a_cancelled_query_is_a_problem` |
+| a page of works reads its unapplied effects in one query, the same effects `Repository.unapplied_effects_of` reads | `test_works.py::test_a_page_of_works_reads_its_unapplied_effects_in_one_query` |
+
+`test_read_openapi.py` checks that every law endpoint has a response model and its
+problem responses in the OpenAPI description.
+
+W13's tests cover each of its acceptance criteria: a
 missing key's 401 body says how to get a key, a revoked key gets its own 401, a key
 over quota gets a 429 with `Retry-After`, `api_usage` counts requests per key per day
 (also under concurrency), and `/docs` holds no external host. The migration's

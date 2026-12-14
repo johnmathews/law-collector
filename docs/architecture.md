@@ -46,7 +46,7 @@ worker or API.
 | Pipeline | Stages a run's parsed documents, asks for the run's verdict, then turns them into versions and provisions, diffs them, and writes change events and tombstones ([pipeline](pipeline.md)). | W6 |
 | Health evaluator | Scores each run against its 28-day baseline and gives a verdict: `publishable`, `quarantined`, `blocked`, or `held` by W6's hold rule; triages the bad ones ([health checks](health.md)). | W10 |
 | Healer | Opens incidents, runs the repair agent in its sandbox, and opens fix pull requests. | W11, W12 |
-| API | FastAPI under `/v1` ([API](api.md)). Built: API keys (bearer tokens, stored as SHA-256 only), daily quotas counted in `api_usage`, RFC 9457 problem errors, the provenance schema, the coverage and usage endpoints, and the Scalar reference at `/docs`, served from the image. W14 adds works, `as_of` reads, provisions, diffs, the change feed and search. | W13, W14 |
+| API | FastAPI under `/v1` ([API](api.md)). Built: API keys (bearer tokens, stored as SHA-256 only), daily quotas counted in `api_usage`, RFC 9457 problem errors, the provenance schema, the coverage and usage endpoints, and the Scalar reference at `/docs`, served from the image; works and identifiers, `as_of` reads, versions, provisions, diffs with a redline, the change feed, publications and full-text search. | W13, W14 |
 | Webhooks | Signed deliveries of change events to client URLs. | W15 |
 | Guides site | Static guides served under `/guides`. | W16 |
 | Subscriber web app | Vue app for sign-in, API keys, usage and watches. | W17 |

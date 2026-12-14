@@ -1,0 +1,78 @@
+"""The change feed's event (docs/api.md §7.6), also the payload of webhooks (W15)."""
+
+from typing import Literal
+
+from pydantic import AwareDatetime, BaseModel, Field
+
+from lawc.api.provenance import Provenance
+from lawc.api.schemas.common import VersionRef, WorkRef
+from lawc.db.models import ChangeKind, TombstoneReason
+
+EventScope = Literal["work", "expression", "provision"]
+
+
+class ProvisionChange(BaseModel):
+    """The provision a provision event is about, before and after."""
+
+    path: str | None = Field(description="Its path after the change; null for `removed`.")
+    number: str | None = Field(description="Its number after the change.")
+    previous_path: str | None = Field(description="Its path before the change; null for `added`.")
+    previous_number: str | None = Field(description="Its number before the change.")
+    text_changed: bool | None = Field(
+        description="For `renumbered`: whether its heading or text changed too."
+    )
+    similarity: float | None = Field(
+        description="For `renumbered`: 1.0 for an exact move, lower when the text changed."
+    )
+
+
+class Withdrawal(BaseModel):
+    """Why a work or version was withdrawn."""
+
+    reason: TombstoneReason = Field(
+        description="`source_withdrawn` (the source removed it) or `takedown` (removed on request)."
+    )
+
+
+class ChangeEvent(BaseModel):
+    """One published change. Events never change, and none is inserted behind another."""
+
+    id: int = Field(description="The event's id; ids increase in the order events publish.")
+    cursor: str = Field(description="Send it as `cursor` to resume the feed after this event.")
+    kind: ChangeKind = Field(
+        description="`added`, `modified`, `removed`, `renumbered` or `withdrawn`."
+    )
+    scope: EventScope = Field(
+        description="What it is about: a work, a version (`expression`) or a provision."
+    )
+    recorded_at: AwareDatetime = Field(description="When law-collector published it (UTC).")
+    work: WorkRef = Field(description="The work it is about.")
+    version: VersionRef | None = Field(
+        description="The version it is about: the new one, or the withdrawn one (whose "
+        "text is no longer served). Null when a whole work was withdrawn."
+    )
+    previous_version_id: int | None = Field(
+        description="The version it was compared with; equal to `version.id` for a "
+        "correction in place."
+    )
+    provision: ProvisionChange | None = Field(
+        description="For provision events: the provision before and after."
+    )
+    correction: bool = Field(description="Whether the source corrected a version in place.")
+    withdrawal: Withdrawal | None = Field(description="For `withdrawn`: why.")
+    provenance: Provenance | None = Field(
+        description="The version's provenance; null for `withdrawn`."
+    )
+
+
+class ChangePage(BaseModel):
+    """One page of the change feed, oldest event first."""
+
+    data: list[ChangeEvent] = Field(description="The events, in feed order.")
+    has_more: bool = Field(
+        description="Whether more events follow now; false means you are at the end."
+    )
+    next_cursor: str = Field(
+        description="Always set: send it back as `cursor` for the next page, or to poll for "
+        "new events."
+    )

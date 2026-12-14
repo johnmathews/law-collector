@@ -1,0 +1,42 @@
+"""Full-text search hits (docs/api.md §7.8)."""
+
+from datetime import date
+
+from pydantic import BaseModel, Field
+
+from lawc.api.schemas.common import UNAPPLIED_EFFECTS, UnappliedEffect, Version, Work
+
+
+class HitProvision(BaseModel):
+    """The provision a hit is in."""
+
+    path: str = Field(description="Its path; read it whole at the hit's `url`.")
+    number: str | None = Field(description="Its number, if it has one.")
+    heading: str | None = Field(description="Its heading, if it has one.")
+
+
+class SearchHit(BaseModel):
+    """A provision that matches the query, in the version valid on `as_of`."""
+
+    work: Work = Field(description="The work.")
+    version: Version = Field(description="The version the provision is in, valid on `as_of`.")
+    provision: HitProvision = Field(description="The provision.")
+    as_of: date = Field(description="The date the version is valid on.")
+    snippet: str = Field(description="An excerpt around the matched words, as plain text.")
+    snippet_html: str = Field(
+        description="The same excerpt as HTML: the text escaped, the matched words in "
+        "`<mark>`, the only markup."
+    )
+    rank: float = Field(description="How well it matches; higher is better.")
+    url: str = Field(description="The provision's endpoint, as of the same date and language.")
+    unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+
+
+class SearchPage(BaseModel):
+    """One page of hits, best first."""
+
+    data: list[SearchHit] = Field(description="The hits on this page, best first.")
+    has_more: bool = Field(description="Whether another page follows.")
+    next_cursor: str | None = Field(
+        description="Send it back as `cursor` for the next page; null on the last page."
+    )
