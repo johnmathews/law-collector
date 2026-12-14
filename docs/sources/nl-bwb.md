@@ -1,0 +1,254 @@
+# NL consolidated legislation (BWB)
+
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the nl_bwb tests](../../tests/collectors/nl_bwb/test_discover.py)). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
+
+> Purpose
+>
+> How law-collector collects Dutch consolidated legislation from the Basiswettenbestand
+> (BWB): what the source's concepts mean, which official interfaces the `nl_bwb`
+> collector uses, how it finds changes, how it turns a BWB file into provisions, and
+> what a normal day looks like. It follows the [onboarding checklist](README.md). The
+> framework it plugs into is [the collector framework](../collectors.md); what happens
+> to the documents afterwards is [the pipeline](../pipeline.md).
+
+## 1. The BWB in plain terms
+
+The BWB is the Dutch government's database of consolidated legislation: every act,
+decree, ministerial regulation and treaty that applies in the Netherlands, rewritten
+after each amendment into the text as it reads on a given day. KOOP (part of Logius)
+runs it. wetten.overheid.nl shows it to people; law-collector reads the same data
+through the machine interfaces only.
+
+| Term | Meaning | Example |
+| --- | --- | --- |
+| **BWB-id** | The id of one regulation, the same across all its versions. `BWBR` is a national regulation, `BWBV` a treaty. It is the work's native id. | `BWBR0001840` (the Constitution) |
+| **Toestand** | One consolidated version ("state") of a regulation, valid from a start date. Each toestand is one XML file and one expression in law-collector. | `BWBR0001840_2023-02-22_0` |
+| **Label** | The toestand's name within its regulation: the start date plus a sequence number. Two toestanden can start on the same day (`_0`, `_1`), when a second amendment or a correction lands for that date. | `2023-02-22_0` |
+| **Manifest** | One XML file per regulation listing every toestand: its dates, the SHA-512 hash of its file, and whether the file was deleted. | `bwb/BWBR0001840/manifest.xml` |
+| **Inwerkingtreding** | The date a toestand starts to apply. | `2023-02-22` |
+| **Einddatum** | The last day a toestand applies, **inclusive**. `9999-12-31` means it still applies. The BWB sets it on the old toestand when a newer one arrives, sometimes days later. | `2023-02-21` |
+| **Juriconnect** | The Dutch standard for citing legislation. A reference such as `jci1.3:c:BWBR0001840&artikel=1` names article 1 of the Constitution, whatever the version. | |
+| **Event file** | One XML file per day listing every toestand file added (`Toegevoegd`) or removed (`Verwijderd`) in the repository that day. | `bwb/_events/2026-12-11.xml` |
+
+## 2. Access and rights
+
+- **Interfaces.** Two official hosts, both through the [fetch layer](../fetch-layer.md)
+  with the project's User-Agent:
+  - `repository.officiele-overheidspublicaties.nl`: the event files, the manifests and
+    the toestand XML files.
+  - `zoekservice.overheid.nl`: the SRU search service (`x-connection=BWB`), one record
+    per toestand with its dates and file location.
+- **No HTML.** wetten.overheid.nl answers plain clients with a bot interstitial (F2). The
+  collector never requests it. Its URLs appear in the data only as identifiers.
+- **robots.txt** on both API hosts says `Disallow: /` (F10), while the government's
+  reuse handbook invites reuse. W19 asks Logius to confirm daily commercial harvesting
+  in writing before the public launch; the build does not wait for it.
+- **Licence.** Legislation carries no copyright in the Netherlands (Auteurswet article 11),
+  and the BWB is published as open data under CC0. Attribution text: "Bron:
+  Basiswettenbestand, wetten.overheid.nl".
+- **Takedown.** The repository removes a toestand file by marking it `_deleted="true"` in
+  the manifest. The collector turns that into an expression withdrawal, and the pipeline
+  into a tombstone ([pipeline §7](../pipeline.md#7-withdrawals-and-tombstones)).
+- **Volume.** On 2026-12-14 SRU listed 149,326 toestand records. A normal weekday changes
+  15 to 20 regulations (2026-12-11: 65 toestand records in 15 regulations).
+
+## 3. Finding changes: two signals and a manifest
+
+A change at the source shows up in up to two places (F14), so the collector reads both:
+
+1. **Event files** (`bwb/_events/<YYYY-MM-DD>.xml`), for every day from the day of
+   `since` to today (Amsterdam time), at most 31 days back. They name toestand files
+   added or removed that day, but not a changed end date on an older toestand.
+2. **SRU** (`query=dcterms.modified>=<day of since>`, 1,000 records a page, following
+   `nextRecordPosition`). It names every toestand whose record changed, including an
+   older toestand whose einddatum was set, but no deletions.
+
+On 2026-12-11 the event file named 14 regulations and SRU 15. The one SRU found alone,
+`BWBR0051895`, was a repealed regulation whose only toestand got an einddatum that day:
+the event file had nothing to say about it.
+
+For each regulation either signal names, the collector reads its **manifest** and yields
+one reference per toestand that a signal named or whose manifest entry changed since
+`since` (`tijdstip_laatste_wijziging`):
+
+- a toestand whose file is `_deleted="true"` becomes a **withdrawal** of that expression;
+- a toestand an event file removed (`Verwijderd`, with no later `Toegevoegd`) that the
+  manifest no longer lists becomes a withdrawal too;
+- every other one becomes a **document** reference: the file's URL, its SHA-512 from the
+  manifest (the fetch layer refuses a file whose hash differs), and the manifest's dates
+  in `hints`.
+
+Toestanden are yielded per regulation in label order (date, then sequence number), so a
+`_1` is always observed after its `_0`. A regulation the repository has no manifest for
+(`404`, `410`, or a redirect to the root) is skipped with a warning, as is a toestand a
+signal names but the manifest does not list. Any other manifest failure (blocked, a
+`5xx`, a `429`, a manifest that does not parse) breaks the route, so the run fails and is
+retried instead of publishing without that regulation.
+
+**Why the dates travel in `hints`.** A toestand file states its own start date but not
+its einddatum, and the einddatum is set after the fact. So discovery copies the
+manifest's dates into the reference, and `parse` reads the einddatum from there. When
+only the einddatum changes, the file itself is unchanged (a `304` from the repository),
+the parsed text is the same, and the pipeline updates the expression's `valid_to` in
+place without a new expression or a change event
+([pipeline §3](../pipeline.md#3-publishing-a-staged-document)).
+
+**Quirks.**
+
+- **SRU answers `406` without an `Accept` header** (F13). Both hosts' policies send
+  `Accept: application/xml`, and `406` is not in `accept_statuses`, so a `406` is an
+  error, never a success.
+- **A day without an event file is a redirect, not a 404.** The repository answers `301`
+  to its root, which answers `204`. The collector treats a `404`, or a redirect to the
+  root, as "no events that day" (weekends, and today until the file is written). The
+  fetch layer still counts that `204` as an `error` outcome in the run's statistics: a
+  run covering a weekend shows two or three, which are not failures.
+- **Events in a file are not in time order.** The collector orders them by
+  `time_created`, so a `Verwijderd` followed by a `Toegevoegd` of the same file (a
+  replaced file, as for the 18 toestanden of treaty `BWBV0001716` on 2026-12-11) counts
+  as present.
+
+## 4. Routes and backfill
+
+`lawc run nl_bwb --route <name>` picks one; self-healing switches to the next when one
+breaks.
+
+| Route | Signals | Use |
+| --- | --- | --- |
+| `events` (primary) | event files and SRU, then manifests | every day |
+| `sru` | SRU only, then manifests | when the event files are missing or broken |
+| `manifests` | event files only, then a sweep of each named regulation's manifest | when SRU is down. The sweep still catches an einddatum set on an older toestand of a regulation that got a new one; it misses a repeal with no new toestand, which only SRU reports |
+| `sru-all` (backfill) | SRU `cql.allRecords=1`, every record, then manifests | `lawc backfill nl_bwb --from D --to D` |
+
+The backfill pages through every SRU record (149,326 on 2026-12-14, 150 pages of 1,000)
+and keeps the toestanden whose validity overlaps the window: `--from 2026-01-01 --to
+2026-12-31` collects the law as it stood during 2026, and `--from 1800-01-01 --to
+9999-12-30` collects everything. It reads each regulation's manifest once.
+
+Run the backfill **before** enabling the daily schedule. The pipeline's hold rule
+measures a run's changed regulations against the regulations already published
+([pipeline §2](../pipeline.md#2-verdicts)); with only a few days' worth published, an
+ordinary day can exceed the threshold.
+
+`lawc discover nl_bwb --date D [--route R]` runs discovery alone through the real fetch
+layer: it reads event files, SRU and manifests, prints every reference and the counts,
+and downloads no toestand file and writes nothing to the database.
+
+## 5. From a toestand file to a document
+
+The parser (`toestand.py`) reads BWB-toestand files with the standard library's XML
+parser. It refuses a file with a DOCTYPE (no entity expansion) and anything whose root
+is not `<toestand>`.
+
+**Work.** Native id: the root's `bwb-id`. Type: the `soort` of `<wetgeving>` (`wet`,
+`AMvB`, `ministeriele-regeling`, `zbo`, `verdrag`, ...). Aliases: `bwb:<BWB-id>` and
+`juriconnect:jci1.3:c:<BWB-id>`.
+
+**Expression.**
+
+| Field | From |
+| --- | --- |
+| `native_id` | `<BWB-id>_<label>`, the label read from the root's `bwb-ng-vast-deel` (`.../BWBR0051895/2025-12-05/0` gives `2025-12-05_0`) |
+| `language` | `nl` |
+| `title` | the official `<citeertitel>`, else the `<intitule>` |
+| `valid_from` | the root's `inwerkingtreding` |
+| `valid_to` | the manifest's einddatum plus one day (stored half-open, [data model §3](../data-model.md#3-the-four-kinds-of-date)); none for `9999-12-31` |
+| `source_declared` | true: the BWB states the dates |
+| `authoritative` | false: consolidations are for information; the gazettes are authentic |
+| `schema_version` | the XSD the file declares, such as `toestand_2016-1` (F15) |
+| `metadata` | `einddatum` (as the source gives it), `zichtdatum_start`, `zichtdatum_eind`, the XSD URL, and `juriconnect`: each provision's path mapped to its Juriconnect reference |
+
+A reference without an einddatum hint is refused (`ParseError`) rather than parsed as
+open-ended, so a route that forgets the manifest cannot reopen a closed version.
+
+**Provisions.** Every element carrying a `bwb-ng-variabel-deel` attribute, BWB's own
+stable location of a unit (`/Hoofdstuk1/Artikel1`), becomes one provision, unless it is
+a container (book, part, chapter, title, division, section, treaty text) or the title.
+In practice: each article, the preamble (`aanhef`), the closing formula and signatures,
+appendices and free text blocks. Containers are walked through; their headings are not
+provisions.
+
+| Field | From |
+| --- | --- |
+| `path` | `bwb-ng-variabel-deel`, unique within a file |
+| `number` | `kop/nr` (`1`, `1.1`, `XXVIII`), or none |
+| `heading` | `kop/titel`, without footnotes |
+| `text` | the rest, one line per paragraph, list item, member (`lid`) or table row; a member or list item keeps its number in front (`1 Allen die ...`); table cells are joined with ` \| `; `meta-data` (sources, Juriconnect lists) is left out |
+
+Articles marked `vervallen` (repealed) stay, with their "[Vervallen per ...]" text.
+
+**Schema versions.** `source.toml` lists `toestand_2016-1`, the only version the
+repository served on 2026-12-14. `declared_schema_version` reads it from the first bytes
+of the file. A file that declares another version is counted as schema drift by the run,
+and `parse` refuses it, so no text parsed against an unknown schema is published.
+
+## 6. Golden fixtures
+
+`src/lawc/collectors/nl_bwb/fixtures/` holds ten cases, recorded on 2026-12-14 from the
+repository (the bytes are byte-identical to the source; each SHA-512 matches its
+manifest):
+
+| Case | What it covers |
+| --- | --- |
+| `grondwet` | the Constitution, `BWBR0001840_2023-02-22_0`: an unnumbered article, chapters, additional articles numbered in Roman numerals |
+| `bw1` | Burgerlijk Wetboek Boek 1, `BWBR0002656_2025-07-05_0`: 623 articles under books, titles, divisions and sections |
+| `treaty` | treaty `BWBV0001716_2026-06-25_0`: four treaty texts, preambles, closing formula, a tariff table |
+| `regulation_v0`, `regulation_v1`, `regulation_latest` | three toestanden of `BWBR0039792` (44 versions): two starting the same day (`_0`, `_1`), one closed and one open |
+| `closed_later` | `BWBR0051895_2025-12-05_0`, whose einddatum the source set a year later (the SRU-only case of 2026-12-11) |
+| `unknown_schema` | the `regulation_latest` file declaring `toestand_2099-1` (edited): refused |
+| `manifest_not_toestand` | a manifest passed to the parser: refused |
+| `challenge_page` | the wetten.overheid.nl interstitial (synthetic): refused |
+
+The discovery tests replay the recorded event file and SRU page of 2026-12-11, and the
+recorded manifests, through a mock transport (`tests/collectors/nl_bwb/recorded/`).
+
+## 7. Health baselines
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `volume_min`, `volume_max` | 0, 5,000 | see below |
+| `required_fields` | `work.type`, `expression.title`, `provisions`, `provisions.text` | every toestand has a type, a title and at least one provision with text; `provisions.text` makes a parser that blanks the text quarantine (more than 20% blank) |
+| `change_threshold` | 0.10 | see below |
+
+**The volume band.** The health checks use this band until the source has three
+publishable runs on the same weekday; then the same-weekday baseline replaces it.
+Volume is the run's discovered references (toestanden plus withdrawals). Measured:
+
+- a working day: 65 toestanden of 15 regulations on Friday 2026-12-11 (event file and
+  SRU); 80 records of 19 regulations for 2026-12-10 and 2026-12-11 together;
+- weekends: no event file at all for Saturday 2026-12-12 and Sunday 2026-12-13, and
+  none for a Monday before the morning batch. A run whose window holds only those days
+  finds nothing, and with the 48-hour overlap a quiet holiday weekend can too. So
+  `volume_min` is 0: any higher floor would quarantine a real empty day;
+- the busiest windows: 2,670 records in the twelve days around 1 January 2026 (287
+  regulations on 2026-01-03 alone), and 733 records around 1 July 2026. A daily run
+  with its 48-hour overlap reads up to three days, so 5,000 leaves room for the yearly
+  peak; a volume above it is only noted, never quarantined.
+
+The cost of `volume_min = 0` is that a discovery that silently finds nothing is not
+caught by volume in the source's first weeks; the same-weekday baseline catches it after.
+
+**The change threshold.** W6 holds a run when the regulations it changes are more than
+the threshold's share of the regulations published before it. With the BWB loaded (about
+40,000 regulations), a normal day's 15 to 20 regulations are 0.05%. The busiest window
+seen, 2,670 records in the twelve days around 1 January 2026, is under 7% even if every
+record were a different regulation changed in one run. 0.10 therefore holds no real day,
+and still holds a source-side reprocessing of a tenth of the collection or more for
+review. The framework default of 0.20 would not hold normal runs either, once the
+backfill has run; before it, any threshold can (section 4).
+
+## 8. Verification
+
+Verified on 2026-12-14:
+
+- `uv run lawc replay nl_bwb`: all ten golden fixtures match.
+- `uv run pytest tests/collectors/nl_bwb`: parser, signal, manifest, route and backfill
+  tests on recorded data, and the stack-backed test that a version whose einddatum is set
+  later is updated in place, with no new expression and no change event
+  (`test_valid_to_closed_later.py`).
+- `uv run lawc discover nl_bwb --date 2026-12-11` against the live source (2026-12-14,
+  every route) found every regulation the 2026-12-11 event file and SRU list for that
+  day: the event file names 14 regulations (68 events), SRU 15 (65 records), together 15.
+  Route `events` found those 15, `sru` 15 and `manifests` 14 (no SRU, so it misses
+  `BWBR0051895`, whose einddatum was set without a new toestand), with nothing missing
+  or extra.

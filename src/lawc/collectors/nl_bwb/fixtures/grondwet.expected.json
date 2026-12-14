@@ -1,0 +1,1285 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "BWBR0001840",
+    "type": "wet",
+    "aliases": [
+      {
+        "scheme": "bwb",
+        "value": "BWBR0001840"
+      },
+      {
+        "scheme": "juriconnect",
+        "value": "jci1.3:c:BWBR0001840"
+      }
+    ],
+    "metadata": {}
+  },
+  "expression": {
+    "native_id": "BWBR0001840_2023-02-22_0",
+    "language": "nl",
+    "title": "Grondwet",
+    "valid_from": "2023-02-22",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "source_declared": true,
+    "authoritative": false,
+    "authentic_url": null,
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/bwb/BWBR0001840/2023-02-22_0/xml/BWBR0001840_2023-02-22_0.xml",
+    "retrieved_at": "2026-12-14T15:24:36Z",
+    "raw_sha256": "01daa61076951c9d9895f7808f573b801e26cec0be8a3eea6fa8538cc2b98a58",
+    "source_format": "bwb-toestand-xml",
+    "schema_version": "toestand_2016-1",
+    "metadata": {
+      "einddatum": "9999-12-31",
+      "xsd": "https://repository.officiele-overheidspublicaties.nl/Schema/BWB-toestand/2016-1/xsd/toestand_2016-1.xsd",
+      "zichtdatum_start": "2023-02-22",
+      "zichtdatum_eind": "9999-12-31",
+      "juriconnect": {
+        "/Hoofdstuk1/Artikel1": "jci1.3:c:BWBR0001840&artikel=1",
+        "/Hoofdstuk1/Artikel2": "jci1.3:c:BWBR0001840&artikel=2",
+        "/Hoofdstuk1/Artikel3": "jci1.3:c:BWBR0001840&artikel=3",
+        "/Hoofdstuk1/Artikel4": "jci1.3:c:BWBR0001840&artikel=4",
+        "/Hoofdstuk1/Artikel5": "jci1.3:c:BWBR0001840&artikel=5",
+        "/Hoofdstuk1/Artikel6": "jci1.3:c:BWBR0001840&artikel=6",
+        "/Hoofdstuk1/Artikel7": "jci1.3:c:BWBR0001840&artikel=7",
+        "/Hoofdstuk1/Artikel8": "jci1.3:c:BWBR0001840&artikel=8",
+        "/Hoofdstuk1/Artikel9": "jci1.3:c:BWBR0001840&artikel=9",
+        "/Hoofdstuk1/Artikel10": "jci1.3:c:BWBR0001840&artikel=10",
+        "/Hoofdstuk1/Artikel11": "jci1.3:c:BWBR0001840&artikel=11",
+        "/Hoofdstuk1/Artikel12": "jci1.3:c:BWBR0001840&artikel=12",
+        "/Hoofdstuk1/Artikel13": "jci1.3:c:BWBR0001840&artikel=13",
+        "/Hoofdstuk1/Artikel14": "jci1.3:c:BWBR0001840&artikel=14",
+        "/Hoofdstuk1/Artikel15": "jci1.3:c:BWBR0001840&artikel=15",
+        "/Hoofdstuk1/Artikel16": "jci1.3:c:BWBR0001840&artikel=16",
+        "/Hoofdstuk1/Artikel17": "jci1.3:c:BWBR0001840&artikel=17",
+        "/Hoofdstuk1/Artikel18": "jci1.3:c:BWBR0001840&artikel=18",
+        "/Hoofdstuk1/Artikel19": "jci1.3:c:BWBR0001840&artikel=19",
+        "/Hoofdstuk1/Artikel20": "jci1.3:c:BWBR0001840&artikel=20",
+        "/Hoofdstuk1/Artikel21": "jci1.3:c:BWBR0001840&artikel=21",
+        "/Hoofdstuk1/Artikel22": "jci1.3:c:BWBR0001840&artikel=22",
+        "/Hoofdstuk1/Artikel23": "jci1.3:c:BWBR0001840&artikel=23",
+        "/Hoofdstuk2/Paragraaf1/Artikel24": "jci1.3:c:BWBR0001840&artikel=24",
+        "/Hoofdstuk2/Paragraaf1/Artikel25": "jci1.3:c:BWBR0001840&artikel=25",
+        "/Hoofdstuk2/Paragraaf1/Artikel26": "jci1.3:c:BWBR0001840&artikel=26",
+        "/Hoofdstuk2/Paragraaf1/Artikel27": "jci1.3:c:BWBR0001840&artikel=27",
+        "/Hoofdstuk2/Paragraaf1/Artikel28": "jci1.3:c:BWBR0001840&artikel=28",
+        "/Hoofdstuk2/Paragraaf1/Artikel29": "jci1.3:c:BWBR0001840&artikel=29",
+        "/Hoofdstuk2/Paragraaf1/Artikel30": "jci1.3:c:BWBR0001840&artikel=30",
+        "/Hoofdstuk2/Paragraaf1/Artikel31": "jci1.3:c:BWBR0001840&artikel=31",
+        "/Hoofdstuk2/Paragraaf1/Artikel32": "jci1.3:c:BWBR0001840&artikel=32",
+        "/Hoofdstuk2/Paragraaf1/Artikel33": "jci1.3:c:BWBR0001840&artikel=33",
+        "/Hoofdstuk2/Paragraaf1/Artikel34": "jci1.3:c:BWBR0001840&artikel=34",
+        "/Hoofdstuk2/Paragraaf1/Artikel35": "jci1.3:c:BWBR0001840&artikel=35",
+        "/Hoofdstuk2/Paragraaf1/Artikel36": "jci1.3:c:BWBR0001840&artikel=36",
+        "/Hoofdstuk2/Paragraaf1/Artikel37": "jci1.3:c:BWBR0001840&artikel=37",
+        "/Hoofdstuk2/Paragraaf1/Artikel38": "jci1.3:c:BWBR0001840&artikel=38",
+        "/Hoofdstuk2/Paragraaf1/Artikel39": "jci1.3:c:BWBR0001840&artikel=39",
+        "/Hoofdstuk2/Paragraaf1/Artikel40": "jci1.3:c:BWBR0001840&artikel=40",
+        "/Hoofdstuk2/Paragraaf1/Artikel41": "jci1.3:c:BWBR0001840&artikel=41",
+        "/Hoofdstuk2/Paragraaf2/Artikel42": "jci1.3:c:BWBR0001840&artikel=42",
+        "/Hoofdstuk2/Paragraaf2/Artikel43": "jci1.3:c:BWBR0001840&artikel=43",
+        "/Hoofdstuk2/Paragraaf2/Artikel44": "jci1.3:c:BWBR0001840&artikel=44",
+        "/Hoofdstuk2/Paragraaf2/Artikel45": "jci1.3:c:BWBR0001840&artikel=45",
+        "/Hoofdstuk2/Paragraaf2/Artikel46": "jci1.3:c:BWBR0001840&artikel=46",
+        "/Hoofdstuk2/Paragraaf2/Artikel47": "jci1.3:c:BWBR0001840&artikel=47",
+        "/Hoofdstuk2/Paragraaf2/Artikel48": "jci1.3:c:BWBR0001840&artikel=48",
+        "/Hoofdstuk2/Paragraaf2/Artikel49": "jci1.3:c:BWBR0001840&artikel=49",
+        "/Hoofdstuk3/Paragraaf1/Artikel50": "jci1.3:c:BWBR0001840&artikel=50",
+        "/Hoofdstuk3/Paragraaf1/Artikel51": "jci1.3:c:BWBR0001840&artikel=51",
+        "/Hoofdstuk3/Paragraaf1/Artikel52": "jci1.3:c:BWBR0001840&artikel=52",
+        "/Hoofdstuk3/Paragraaf1/Artikel53": "jci1.3:c:BWBR0001840&artikel=53",
+        "/Hoofdstuk3/Paragraaf1/Artikel54": "jci1.3:c:BWBR0001840&artikel=54",
+        "/Hoofdstuk3/Paragraaf1/Artikel55": "jci1.3:c:BWBR0001840&artikel=55",
+        "/Hoofdstuk3/Paragraaf1/Artikel56": "jci1.3:c:BWBR0001840&artikel=56",
+        "/Hoofdstuk3/Paragraaf1/Artikel57": "jci1.3:c:BWBR0001840&artikel=57",
+        "/Hoofdstuk3/Paragraaf1/Artikel57a": "jci1.3:c:BWBR0001840&artikel=57a",
+        "/Hoofdstuk3/Paragraaf1/Artikel58": "jci1.3:c:BWBR0001840&artikel=58",
+        "/Hoofdstuk3/Paragraaf1/Artikel59": "jci1.3:c:BWBR0001840&artikel=59",
+        "/Hoofdstuk3/Paragraaf1/Artikel60": "jci1.3:c:BWBR0001840&artikel=60",
+        "/Hoofdstuk3/Paragraaf1/Artikel61": "jci1.3:c:BWBR0001840&artikel=61",
+        "/Hoofdstuk3/Paragraaf1/Artikel62": "jci1.3:c:BWBR0001840&artikel=62",
+        "/Hoofdstuk3/Paragraaf1/Artikel63": "jci1.3:c:BWBR0001840&artikel=63",
+        "/Hoofdstuk3/Paragraaf1/Artikel64": "jci1.3:c:BWBR0001840&artikel=64",
+        "/Hoofdstuk3/Paragraaf2/Artikel65": "jci1.3:c:BWBR0001840&artikel=65",
+        "/Hoofdstuk3/Paragraaf2/Artikel66": "jci1.3:c:BWBR0001840&artikel=66",
+        "/Hoofdstuk3/Paragraaf2/Artikel67": "jci1.3:c:BWBR0001840&artikel=67",
+        "/Hoofdstuk3/Paragraaf2/Artikel68": "jci1.3:c:BWBR0001840&artikel=68",
+        "/Hoofdstuk3/Paragraaf2/Artikel69": "jci1.3:c:BWBR0001840&artikel=69",
+        "/Hoofdstuk3/Paragraaf2/Artikel70": "jci1.3:c:BWBR0001840&artikel=70",
+        "/Hoofdstuk3/Paragraaf2/Artikel71": "jci1.3:c:BWBR0001840&artikel=71",
+        "/Hoofdstuk3/Paragraaf2/Artikel72": "jci1.3:c:BWBR0001840&artikel=72",
+        "/Hoofdstuk4/Artikel73": "jci1.3:c:BWBR0001840&artikel=73",
+        "/Hoofdstuk4/Artikel74": "jci1.3:c:BWBR0001840&artikel=74",
+        "/Hoofdstuk4/Artikel75": "jci1.3:c:BWBR0001840&artikel=75",
+        "/Hoofdstuk4/Artikel76": "jci1.3:c:BWBR0001840&artikel=76",
+        "/Hoofdstuk4/Artikel77": "jci1.3:c:BWBR0001840&artikel=77",
+        "/Hoofdstuk4/Artikel78": "jci1.3:c:BWBR0001840&artikel=78",
+        "/Hoofdstuk4/Artikel78a": "jci1.3:c:BWBR0001840&artikel=78a",
+        "/Hoofdstuk4/Artikel79": "jci1.3:c:BWBR0001840&artikel=79",
+        "/Hoofdstuk4/Artikel80": "jci1.3:c:BWBR0001840&artikel=80",
+        "/Hoofdstuk5/Paragraaf1/Artikel81": "jci1.3:c:BWBR0001840&artikel=81",
+        "/Hoofdstuk5/Paragraaf1/Artikel82": "jci1.3:c:BWBR0001840&artikel=82",
+        "/Hoofdstuk5/Paragraaf1/Artikel83": "jci1.3:c:BWBR0001840&artikel=83",
+        "/Hoofdstuk5/Paragraaf1/Artikel84": "jci1.3:c:BWBR0001840&artikel=84",
+        "/Hoofdstuk5/Paragraaf1/Artikel85": "jci1.3:c:BWBR0001840&artikel=85",
+        "/Hoofdstuk5/Paragraaf1/Artikel86": "jci1.3:c:BWBR0001840&artikel=86",
+        "/Hoofdstuk5/Paragraaf1/Artikel87": "jci1.3:c:BWBR0001840&artikel=87",
+        "/Hoofdstuk5/Paragraaf1/Artikel88": "jci1.3:c:BWBR0001840&artikel=88",
+        "/Hoofdstuk5/Paragraaf1/Artikel89": "jci1.3:c:BWBR0001840&artikel=89",
+        "/Hoofdstuk5/Paragraaf2/Artikel90": "jci1.3:c:BWBR0001840&artikel=90",
+        "/Hoofdstuk5/Paragraaf2/Artikel91": "jci1.3:c:BWBR0001840&artikel=91",
+        "/Hoofdstuk5/Paragraaf2/Artikel92": "jci1.3:c:BWBR0001840&artikel=92",
+        "/Hoofdstuk5/Paragraaf2/Artikel93": "jci1.3:c:BWBR0001840&artikel=93",
+        "/Hoofdstuk5/Paragraaf2/Artikel94": "jci1.3:c:BWBR0001840&artikel=94",
+        "/Hoofdstuk5/Paragraaf2/Artikel95": "jci1.3:c:BWBR0001840&artikel=95",
+        "/Hoofdstuk5/Paragraaf2/Artikel96": "jci1.3:c:BWBR0001840&artikel=96",
+        "/Hoofdstuk5/Paragraaf2/Artikel97": "jci1.3:c:BWBR0001840&artikel=97",
+        "/Hoofdstuk5/Paragraaf2/Artikel98": "jci1.3:c:BWBR0001840&artikel=98",
+        "/Hoofdstuk5/Paragraaf2/Artikel99": "jci1.3:c:BWBR0001840&artikel=99",
+        "/Hoofdstuk5/Paragraaf2/Artikel99a": "jci1.3:c:BWBR0001840&artikel=99a",
+        "/Hoofdstuk5/Paragraaf2/Artikel100": "jci1.3:c:BWBR0001840&artikel=100",
+        "/Hoofdstuk5/Paragraaf2/Artikel101": "jci1.3:c:BWBR0001840&artikel=101",
+        "/Hoofdstuk5/Paragraaf2/Artikel102": "jci1.3:c:BWBR0001840&artikel=102",
+        "/Hoofdstuk5/Paragraaf2/Artikel103": "jci1.3:c:BWBR0001840&artikel=103",
+        "/Hoofdstuk5/Paragraaf2/Artikel104": "jci1.3:c:BWBR0001840&artikel=104",
+        "/Hoofdstuk5/Paragraaf2/Artikel105": "jci1.3:c:BWBR0001840&artikel=105",
+        "/Hoofdstuk5/Paragraaf2/Artikel106": "jci1.3:c:BWBR0001840&artikel=106",
+        "/Hoofdstuk5/Paragraaf2/Artikel107": "jci1.3:c:BWBR0001840&artikel=107",
+        "/Hoofdstuk5/Paragraaf2/Artikel108": "jci1.3:c:BWBR0001840&artikel=108",
+        "/Hoofdstuk5/Paragraaf2/Artikel109": "jci1.3:c:BWBR0001840&artikel=109",
+        "/Hoofdstuk5/Paragraaf2/Artikel110": "jci1.3:c:BWBR0001840&artikel=110",
+        "/Hoofdstuk5/Paragraaf2/Artikel111": "jci1.3:c:BWBR0001840&artikel=111",
+        "/Hoofdstuk6/Artikel112": "jci1.3:c:BWBR0001840&artikel=112",
+        "/Hoofdstuk6/Artikel113": "jci1.3:c:BWBR0001840&artikel=113",
+        "/Hoofdstuk6/Artikel114": "jci1.3:c:BWBR0001840&artikel=114",
+        "/Hoofdstuk6/Artikel115": "jci1.3:c:BWBR0001840&artikel=115",
+        "/Hoofdstuk6/Artikel116": "jci1.3:c:BWBR0001840&artikel=116",
+        "/Hoofdstuk6/Artikel117": "jci1.3:c:BWBR0001840&artikel=117",
+        "/Hoofdstuk6/Artikel118": "jci1.3:c:BWBR0001840&artikel=118",
+        "/Hoofdstuk6/Artikel119": "jci1.3:c:BWBR0001840&artikel=119",
+        "/Hoofdstuk6/Artikel120": "jci1.3:c:BWBR0001840&artikel=120",
+        "/Hoofdstuk6/Artikel121": "jci1.3:c:BWBR0001840&artikel=121",
+        "/Hoofdstuk6/Artikel122": "jci1.3:c:BWBR0001840&artikel=122",
+        "/Hoofdstuk7/Artikel123": "jci1.3:c:BWBR0001840&artikel=123",
+        "/Hoofdstuk7/Artikel124": "jci1.3:c:BWBR0001840&artikel=124",
+        "/Hoofdstuk7/Artikel125": "jci1.3:c:BWBR0001840&artikel=125",
+        "/Hoofdstuk7/Artikel126": "jci1.3:c:BWBR0001840&artikel=126",
+        "/Hoofdstuk7/Artikel127": "jci1.3:c:BWBR0001840&artikel=127",
+        "/Hoofdstuk7/Artikel128": "jci1.3:c:BWBR0001840&artikel=128",
+        "/Hoofdstuk7/Artikel129": "jci1.3:c:BWBR0001840&artikel=129",
+        "/Hoofdstuk7/Artikel130": "jci1.3:c:BWBR0001840&artikel=130",
+        "/Hoofdstuk7/Artikel131": "jci1.3:c:BWBR0001840&artikel=131",
+        "/Hoofdstuk7/Artikel132": "jci1.3:c:BWBR0001840&artikel=132",
+        "/Hoofdstuk7/Artikel132a": "jci1.3:c:BWBR0001840&artikel=132a",
+        "/Hoofdstuk7/Artikel133": "jci1.3:c:BWBR0001840&artikel=133",
+        "/Hoofdstuk7/Artikel134": "jci1.3:c:BWBR0001840&artikel=134",
+        "/Hoofdstuk7/Artikel135": "jci1.3:c:BWBR0001840&artikel=135",
+        "/Hoofdstuk7/Artikel136": "jci1.3:c:BWBR0001840&artikel=136",
+        "/Hoofdstuk8/Artikel137": "jci1.3:c:BWBR0001840&artikel=137",
+        "/Hoofdstuk8/Artikel138": "jci1.3:c:BWBR0001840&artikel=138",
+        "/Hoofdstuk8/Artikel139": "jci1.3:c:BWBR0001840&artikel=139",
+        "/Hoofdstuk8/Artikel140": "jci1.3:c:BWBR0001840&artikel=140",
+        "/Hoofdstuk8/Artikel141": "jci1.3:c:BWBR0001840&artikel=141",
+        "/Hoofdstuk8/Artikel142": "jci1.3:c:BWBR0001840&artikel=142",
+        "/Hoofdstuk/ArtikelI": "jci1.3:c:BWBR0001840&artikel=I",
+        "/Hoofdstuk/ArtikelII": "jci1.3:c:BWBR0001840&artikel=II",
+        "/Hoofdstuk/ArtikelIII": "jci1.3:c:BWBR0001840&artikel=III",
+        "/Hoofdstuk/ArtikelIV": "jci1.3:c:BWBR0001840&artikel=IV",
+        "/Hoofdstuk/ArtikelV": "jci1.3:c:BWBR0001840&artikel=V",
+        "/Hoofdstuk/ArtikelVI": "jci1.3:c:BWBR0001840&artikel=VI",
+        "/Hoofdstuk/ArtikelVII": "jci1.3:c:BWBR0001840&artikel=VII",
+        "/Hoofdstuk/ArtikelVIII": "jci1.3:c:BWBR0001840&artikel=VIII",
+        "/Hoofdstuk/ArtikelIX": "jci1.3:c:BWBR0001840&artikel=IX",
+        "/Hoofdstuk/ArtikelX": "jci1.3:c:BWBR0001840&artikel=X",
+        "/Hoofdstuk/ArtikelXI": "jci1.3:c:BWBR0001840&artikel=XI",
+        "/Hoofdstuk/ArtikelXII": "jci1.3:c:BWBR0001840&artikel=XII",
+        "/Hoofdstuk/ArtikelXIII": "jci1.3:c:BWBR0001840&artikel=XIII",
+        "/Hoofdstuk/ArtikelXIV": "jci1.3:c:BWBR0001840&artikel=XIV",
+        "/Hoofdstuk/ArtikelXV": "jci1.3:c:BWBR0001840&artikel=XV",
+        "/Hoofdstuk/ArtikelXVI": "jci1.3:c:BWBR0001840&artikel=XVI",
+        "/Hoofdstuk/ArtikelXVII": "jci1.3:c:BWBR0001840&artikel=XVII",
+        "/Hoofdstuk/ArtikelXVIII": "jci1.3:c:BWBR0001840&artikel=XVIII",
+        "/Hoofdstuk/ArtikelXIX": "jci1.3:c:BWBR0001840&artikel=XIX",
+        "/Hoofdstuk/ArtikelXX": "jci1.3:c:BWBR0001840&artikel=XX",
+        "/Hoofdstuk/ArtikelXXI": "jci1.3:c:BWBR0001840&artikel=XXI",
+        "/Hoofdstuk/ArtikelXXII": "jci1.3:c:BWBR0001840&artikel=XXII",
+        "/Hoofdstuk/ArtikelXXIII": "jci1.3:c:BWBR0001840&artikel=XXIII",
+        "/Hoofdstuk/ArtikelXXIV": "jci1.3:c:BWBR0001840&artikel=XXIV",
+        "/Hoofdstuk/ArtikelXXV": "jci1.3:c:BWBR0001840&artikel=XXV",
+        "/Hoofdstuk/ArtikelXXVI": "jci1.3:c:BWBR0001840&artikel=XXVI",
+        "/Hoofdstuk/ArtikelXXVII": "jci1.3:c:BWBR0001840&artikel=XXVII",
+        "/Hoofdstuk/ArtikelXXVIII": "jci1.3:c:BWBR0001840&artikel=XXVIII",
+        "/Hoofdstuk/ArtikelXXIX": "jci1.3:c:BWBR0001840&artikel=XXIX",
+        "/Hoofdstuk/ArtikelXXX": "jci1.3:c:BWBR0001840&artikel=XXX"
+      }
+    }
+  },
+  "provisions": [
+    {
+      "path": "/Artikel",
+      "number": null,
+      "heading": "Algemene bepaling",
+      "text": "De Grondwet waarborgt de grondrechten en de democratische rechtsstaat."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel1",
+      "number": "1",
+      "heading": null,
+      "text": "Allen die zich in Nederland bevinden, worden in gelijke gevallen gelijk behandeld. Discriminatie wegens godsdienst, levensovertuiging, politieke gezindheid, ras, geslacht, handicap, seksuele gerichtheid of op welke grond dan ook, is niet toegestaan."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel2",
+      "number": "2",
+      "heading": null,
+      "text": "1 De wet regelt wie Nederlander is.\n2 De wet regelt de toelating en de uitzetting van vreemdelingen.\n3 Uitlevering kan slechts geschieden krachtens verdrag. Verdere voorschriften omtrent uitlevering worden bij de wet gegeven.\n4 Ieder heeft het recht het land te verlaten, behoudens in de gevallen, bij de wet bepaald."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel3",
+      "number": "3",
+      "heading": null,
+      "text": "Alle Nederlanders zijn op gelijke voet in openbare dienst benoembaar."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel4",
+      "number": "4",
+      "heading": null,
+      "text": "Iedere Nederlander heeft gelijkelijk recht de leden van algemeen vertegenwoordigende organen te verkiezen alsmede tot lid van deze organen te worden verkozen, behoudens bij de wet gestelde beperkingen en uitzonderingen."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel5",
+      "number": "5",
+      "heading": null,
+      "text": "Ieder heeft het recht verzoeken schriftelijk bij het bevoegd gezag in te dienen."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel6",
+      "number": "6",
+      "heading": null,
+      "text": "1 Ieder heeft het recht zijn godsdienst of levensovertuiging, individueel of in gemeenschap met anderen, vrij te belijden, behoudens ieders verantwoordelijkheid volgens de wet.\n2 De wet kan ter zake van de uitoefening van dit recht buiten gebouwen en besloten plaatsen regels stellen ter bescherming van de gezondheid, in het belang van het verkeer en ter bestrijding of voorkoming van wanordelijkheden."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel7",
+      "number": "7",
+      "heading": null,
+      "text": "1 Niemand heeft voorafgaand verlof nodig om door de drukpers gedachten of gevoelens te openbaren, behoudens ieders verantwoordelijkheid volgens de wet.\n2 De wet stelt regels omtrent radio en televisie. Er is geen voorafgaand toezicht op de inhoud van een radio- of televisieuitzending.\n3 Voor het openbaren van gedachten of gevoelens door andere dan in de voorgaande leden genoemde middelen heeft niemand voorafgaand verlof nodig wegens de inhoud daarvan, behoudens ieders verantwoordelijkheid volgens de wet. De wet kan het geven van vertoningen toegankelijk voor personen jonger dan zestien jaar regelen ter bescherming van de goede zeden.\n4 De voorgaande leden zijn niet van toepassing op het maken van handelsreclame."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel8",
+      "number": "8",
+      "heading": null,
+      "text": "Het recht tot vereniging wordt erkend. Bij de wet kan dit recht worden beperkt in het belang van de openbare orde."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel9",
+      "number": "9",
+      "heading": null,
+      "text": "1 Het recht tot vergadering en betoging wordt erkend, behoudens ieders verantwoordelijkheid volgens de wet.\n2 De wet kan regels stellen ter bescherming van de gezondheid, in het belang van het verkeer en ter bestrijding of voorkoming van wanordelijkheden."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel10",
+      "number": "10",
+      "heading": null,
+      "text": "1 Ieder heeft, behoudens bij of krachtens de wet te stellen beperkingen, recht op eerbiediging van zijn persoonlijke levenssfeer.\n2 De wet stelt regels ter bescherming van de persoonlijke levenssfeer in verband met het vastleggen en verstrekken van persoonsgegevens.\n3 De wet stelt regels inzake de aanspraken van personen op kennisneming van over hen vastgelegde gegevens en van het gebruik dat daarvan wordt gemaakt, alsmede op verbetering van zodanige gegevens."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel11",
+      "number": "11",
+      "heading": null,
+      "text": "Ieder heeft, behoudens bij of krachtens de wet te stellen beperkingen, recht op onaantastbaarheid van zijn lichaam."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel12",
+      "number": "12",
+      "heading": null,
+      "text": "1 Het binnentreden in een woning zonder toestemming van de bewoner is alleen geoorloofd in de gevallen bij of krachtens de wet bepaald, door hen die daartoe bij of krachtens de wet zijn aangewezen.\n2 Voor het binnentreden overeenkomstig het eerste lid zijn voorafgaande legitimatie en mededeling van het doel van het binnentreden vereist, behoudens bij de wet gestelde uitzonderingen.\n3 Aan de bewoner wordt zo spoedig mogelijk een schriftelijk verslag van het binnentreden verstrekt. Indien het binnentreden in het belang van de nationale veiligheid of dat van de strafvordering heeft plaatsgevonden, kan volgens bij de wet te stellen regels de verstrekking van het verslag worden uitgesteld. In de bij de wet te bepalen gevallen kan de verstrekking achterwege worden gelaten, indien het belang van de nationale veiligheid zich tegen verstrekking blijvend verzet."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel13",
+      "number": "13",
+      "heading": null,
+      "text": "1 Ieder heeft recht op eerbiediging van zijn brief- en telecommunicatiegeheim.\n2 Beperking van dit recht is mogelijk in de gevallen bij de wet bepaald met machtiging van de rechter of, in het belang van de nationale veiligheid, door of met machtiging van hen die daartoe bij de wet zijn aangewezen."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel14",
+      "number": "14",
+      "heading": null,
+      "text": "1 Onteigening kan alleen geschieden in het algemeen belang en tegen vooraf verzekerde schadeloosstelling, een en ander naar bij of krachtens de wet te stellen voorschriften.\n2 De schadeloosstelling behoeft niet vooraf verzekerd te zijn, wanneer in geval van nood onverwijld onteigening geboden is.\n3 In de gevallen bij of krachtens de wet bepaald bestaat recht op schadeloosstelling of tegemoetkoming in de schade, indien in het algemeen belang eigendom door het bevoegd gezag wordt vernietigd of onbruikbaar gemaakt of de uitoefening van het eigendomsrecht wordt beperkt."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel15",
+      "number": "15",
+      "heading": null,
+      "text": "1 Buiten de gevallen bij of krachtens de wet bepaald mag niemand zijn vrijheid worden ontnomen.\n2 Hij aan wie anders dan op rechterlijk bevel zijn vrijheid is ontnomen, kan aan de rechter zijn invrijheidstelling verzoeken. Hij wordt in dat geval door de rechter gehoord binnen een bij de wet te bepalen termijn. De rechter gelast de onmiddellijke invrijheidstelling, indien hij de vrijheidsontneming onrechtmatig oordeelt.\n3 De berechting van hem aan wie met het oog daarop zijn vrijheid is ontnomen, vindt binnen een redelijke termijn plaats.\n4 Hij aan wie rechtmatig zijn vrijheid is ontnomen, kan worden beperkt in de uitoefening van grondrechten voor zover deze zich niet met de vrijheidsontneming verdraagt."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel16",
+      "number": "16",
+      "heading": null,
+      "text": "Geen feit is strafbaar dan uit kracht van een daaraan voorafgegane wettelijke strafbepaling."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel17",
+      "number": "17",
+      "heading": null,
+      "text": "1 Ieder heeft bij het vaststellen van zijn rechten en verplichtingen of bij het bepalen van de gegrondheid van een tegen hem ingestelde vervolging recht op een eerlijk proces binnen een redelijke termijn voor een onafhankelijke en onpartijdige rechter.\n2 Niemand kan tegen zijn wil worden afgehouden van de rechter die de wet hem toekent."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel18",
+      "number": "18",
+      "heading": null,
+      "text": "1 Ieder kan zich in rechte en in administratief beroep doen bijstaan.\n2 De wet stelt regels omtrent het verlenen van rechtsbijstand aan minder draagkrachtigen."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel19",
+      "number": "19",
+      "heading": null,
+      "text": "1 Bevordering van voldoende werkgelegenheid is voorwerp van zorg der overheid.\n2 De wet stelt regels omtrent de rechtspositie van hen die arbeid verrichten en omtrent hun bescherming daarbij, alsmede omtrent medezeggenschap.\n3 Het recht van iedere Nederlander op vrije keuze van arbeid wordt erkend, behoudens de beperkingen bij of krachtens de wet gesteld."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel20",
+      "number": "20",
+      "heading": null,
+      "text": "1 De bestaanszekerheid der bevolking en spreiding van welvaart zijn voorwerp van zorg der overheid.\n2 De wet stelt regels omtrent de aanspraken op sociale zekerheid.\n3 Nederlanders hier te lande, die niet in het bestaan kunnen voorzien, hebben een bij de wet te regelen recht op bijstand van overheidswege."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel21",
+      "number": "21",
+      "heading": null,
+      "text": "De zorg van de overheid is gericht op de bewoonbaarheid van het land en de bescherming en verbetering van het leefmilieu."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel22",
+      "number": "22",
+      "heading": null,
+      "text": "1 De overheid treft maatregelen ter bevordering van de volksgezondheid.\n2 Bevordering van voldoende woongelegenheid is voorwerp van zorg der overheid.\n3 Zij schept voorwaarden voor maatschappelijke en culturele ontplooiing en voor vrijetijdsbesteding."
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel23",
+      "number": "23",
+      "heading": null,
+      "text": "1 Het onderwijs is een voorwerp van de aanhoudende zorg der regering.\n2 Het geven van onderwijs is vrij, behoudens het toezicht van de overheid en, voor wat bij de wet aangewezen vormen van onderwijs betreft, het onderzoek naar de bekwaamheid en de zedelijkheid van hen die onderwijs geven, een en ander bij de wet te regelen.\n3 Het openbaar onderwijs wordt, met eerbiediging van ieders godsdienst of levensovertuiging, bij de wet geregeld.\n4 In elke gemeente en in elk van de openbare lichamen, bedoeld in artikel 132a, wordt van overheidswege voldoend openbaar algemeen vormend lager onderwijs gegeven in een genoegzaam aantal openbare scholen. Volgens bij de wet te stellen regels kan afwijking van deze bepaling worden toegelaten, mits tot het ontvangen van zodanig onderwijs gelegenheid wordt gegeven, al dan niet in een openbare school.\n5 De eisen van deugdelijkheid, aan het geheel of ten dele uit de openbare kas te bekostigen onderwijs te stellen, worden bij de wet geregeld, met inachtneming, voor zover het bijzonder onderwijs betreft, van de vrijheid van richting.\n6 Deze eisen worden voor het algemeen vormend lager onderwijs zodanig geregeld, dat de deugdelijkheid van het geheel uit de openbare kas bekostigd bijzonder onderwijs en van het openbaar onderwijs even afdoende wordt gewaarborgd. Bij die regeling wordt met name de vrijheid van het bijzonder onderwijs betreffende de keuze der leermiddelen en de aanstelling der onderwijzers geëerbiedigd.\n7 Het bijzonder algemeen vormend lager onderwijs, dat aan de bij de wet te stellen voorwaarden voldoet, wordt naar dezelfde maatstaf als het openbaar onderwijs uit de openbare kas bekostigd. De wet stelt de voorwaarden vast, waarop voor het bijzonder algemeen vormend middelbaar en voorbereidend hoger onderwijs bijdragen uit de openbare kas worden verleend.\n8 De regering doet jaarlijks van de staat van het onderwijs verslag aan de Staten-Generaal."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel24",
+      "number": "24",
+      "heading": null,
+      "text": "Het koningschap wordt erfelijk vervuld door de wettige opvolgers van Koning Willem I, Prins van Oranje-Nassau."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel25",
+      "number": "25",
+      "heading": null,
+      "text": "Het koningschap gaat bij overlijden van de Koning krachtens erfopvolging over op zijn wettige nakomelingen, waarbij het oudste kind voorrang heeft, met plaatsvervulling volgens dezelfde regel. Bij gebreke van eigen nakomelingen gaat het koningschap op gelijke wijze over op de wettige nakomelingen eerst van zijn ouder, dan van zijn grootouder, in de lijn van erfopvolging, voor zover de overleden Koning niet verder bestaand dan in de derde graad van bloedverwantschap."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel26",
+      "number": "26",
+      "heading": null,
+      "text": "Het kind, waarvan een vrouw zwanger is op het ogenblik van het overlijden van de Koning, wordt voor de erfopvolging als reeds geboren aangemerkt. Komt het dood ter wereld, dan wordt het geacht nooit te hebben bestaan."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel27",
+      "number": "27",
+      "heading": null,
+      "text": "Afstand van het koningschap leidt tot erfopvolging overeenkomstig de regels in de voorgaande artikelen gesteld. Na de afstand geboren kinderen en hun nakomelingen zijn van de erfopvolging uitgesloten."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel28",
+      "number": "28",
+      "heading": null,
+      "text": "1 De Koning, een huwelijk aangaande buiten bij de wet verleende toestemming, doet daardoor afstand van het koningschap.\n2 Gaat iemand die het koningschap van de Koning kan beërven een zodanig huwelijk aan, dan is hij met de uit dit huwelijk geboren kinderen en hun nakomelingen van de erfopvolging uitgesloten.\n3 De Staten-Generaal beraadslagen en besluiten ter zake van een voorstel van wet, strekkende tot het verlenen van toestemming, in verenigde vergadering."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel29",
+      "number": "29",
+      "heading": null,
+      "text": "1 Wanneer uitzonderlijke omstandigheden daartoe nopen, kunnen bij een wet een of meer personen van de erfopvolging worden uitgesloten.\n2 Het voorstel daartoe wordt door of vanwege de Koning ingediend. De Staten-Generaal beraadslagen en besluiten ter zake in verenigde vergadering. Zij kunnen het voorstel alleen aannemen met ten minste twee derden van het aantal uitgebrachte stemmen."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel30",
+      "number": "30",
+      "heading": null,
+      "text": "1 Wanneer vooruitzicht bestaat dat een opvolger zal ontbreken, kan deze worden benoemd bij een wet. Het voorstel wordt door of vanwege de Koning ingediend. Na de indiening van het voorstel worden de kamers ontbonden. De nieuwe kamers beraadslagen en besluiten ter zake in verenigde vergadering. Zij kunnen het voorstel alleen aannemen met ten minste twee derden van het aantal uitgebrachte stemmen.\n2 Indien bij overlijden van de Koning of bij afstand van het koningschap een opvolger ontbreekt, worden de kamers ontbonden. De nieuwe kamers komen binnen vier maanden na het overlijden of de afstand in verenigde vergadering bijeen ten einde te besluiten omtrent de benoeming van een Koning. Zij kunnen een opvolger alleen benoemen met ten minste twee derden van het aantal uitgebrachte stemmen."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel31",
+      "number": "31",
+      "heading": null,
+      "text": "1 Een benoemde Koning kan krachtens erfopvolging alleen worden opgevolgd door zijn wettige nakomelingen.\n2 De bepalingen omtrent de erfopvolging en het eerste lid van dit artikel zijn van overeenkomstige toepassing op een benoemde opvolger, zolang deze nog geen Koning is."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel32",
+      "number": "32",
+      "heading": null,
+      "text": "Nadat de Koning de uitoefening van het koninklijk gezag heeft aangevangen, wordt hij zodra mogelijk beëdigd en ingehuldigd in de hoofdstad Amsterdam in een openbare verenigde vergadering van de Staten-Generaal. Hij zweert of belooft trouw aan de Grondwet en een getrouwe vervulling van zijn ambt. De wet stelt nadere regels vast."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel33",
+      "number": "33",
+      "heading": null,
+      "text": "De Koning oefent het koninklijk gezag eerst uit, nadat hij de leeftijd van achttien jaar heeft bereikt."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel34",
+      "number": "34",
+      "heading": null,
+      "text": "De wet regelt het ouderlijk gezag en de voogdij over de minderjarige Koning en het toezicht daarop. De Staten-Generaal beraadslagen en besluiten ter zake in verenigde vergadering."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel35",
+      "number": "35",
+      "heading": null,
+      "text": "1 Wanneer de ministerraad van oordeel is dat de Koning buiten staat is het koninklijk gezag uit te oefenen, bericht hij dit onder overlegging van het daartoe gevraagde advies van de Raad van State aan de Staten-Generaal, die daarop in verenigde vergadering bijeenkomen.\n2 Delen de Staten-Generaal dit oordeel, dan verklaren zij dat de Koning buiten staat is het koninklijk gezag uit te oefenen. Deze verklaring wordt bekend gemaakt op last van de voorzitter der vergadering en treedt terstond in werking.\n3 Zodra de Koning weer in staat is het koninklijk gezag uit te oefenen, wordt dit bij de wet verklaard. De Staten-Generaal beraadslagen en besluiten ter zake in verenigde vergadering. Terstond na de bekendmaking van deze wet hervat de Koning de uitoefening van het koninklijk gezag.\n4 De wet regelt zo nodig het toezicht over de persoon van de Koning indien hij buiten staat is verklaard het koninklijk gezag uit te oefenen. De Staten-Generaal beraadslagen en besluiten ter zake in verenigde vergadering."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel36",
+      "number": "36",
+      "heading": null,
+      "text": "De Koning kan de uitoefening van het koninklijk gezag tijdelijk neerleggen en die uitoefening hervatten krachtens een wet, waarvan het voorstel door of vanwege hem wordt ingediend. De Staten-Generaal beraadslagen en besluiten ter zake in verenigde vergadering."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel37",
+      "number": "37",
+      "heading": null,
+      "text": "1 Het koninklijk gezag wordt uitgeoefend door een regent:\na. zolang de Koning de leeftijd van achttien jaar niet heeft bereikt;\nb. indien een nog niet geboren kind tot het koningschap geroepen kan zijn;\nc. indien de Koning buiten staat is verklaard het koninklijk gezag uit te oefenen;\nd. indien de Koning de uitoefening van het koninklijk gezag tijdelijk heeft neergelegd;\ne. zolang na het overlijden van de Koning of na diens afstand van het koningschap een opvolger ontbreekt.\n2 De regent wordt benoemd bij de wet. De Staten-Generaal beraadslagen en besluiten ter zake in verenigde vergadering.\n3 In de gevallen, genoemd in het eerste lid onder c en d, is de nakomeling van de Koning die zijn vermoedelijke opvolger is, van rechtswege regent indien hij de leeftijd van achttien jaar heeft bereikt.\n4 De regent zweert of belooft trouw aan de Grondwet en een getrouwe vervulling van zijn ambt, in een verenigde vergadering van de Staten-Generaal. De wet geeft nadere regels omtrent het regentschap en kan voorzien in de opvolging en de vervanging daarin. De Staten-Generaal beraadslagen en besluiten ter zake in verenigde vergadering.\n5 Op de regent zijn de artikelen 35 en 36 van overeenkomstige toepassing."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel38",
+      "number": "38",
+      "heading": null,
+      "text": "Zolang niet in de uitoefening van het koninklijk gezag is voorzien, wordt dit uitgeoefend door de Raad van State."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel39",
+      "number": "39",
+      "heading": null,
+      "text": "De wet regelt, wie lid is van het koninklijk huis."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel40",
+      "number": "40",
+      "heading": null,
+      "text": "1 De Koning ontvangt jaarlijks ten laste van het Rijk uitkeringen naar regels bij de wet te stellen. Deze wet bepaalt aan welke andere leden van het koninklijk huis uitkeringen ten laste van het Rijk worden toegekend en regelt deze uitkeringen.\n2 De door hen ontvangen uitkeringen ten laste van het Rijk, alsmede de vermogensbestanddelen welke dienstbaar zijn aan de uitoefening van hun functie, zijn vrij van persoonlijke belastingen. Voorts is hetgeen de Koning of zijn vermoedelijke opvolger krachtens erfrecht of door schenking verkrijgt van een lid van het koninklijk huis vrij van de rechten van successie, overgang en schenking. Verdere vrijdom van belasting kan bij de wet worden verleend.\n3 De kamers der Staten-Generaal kunnen voorstellen van in de vorige leden bedoelde wetten alleen aannemen met ten minste twee derden van het aantal uitgebrachte stemmen."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf1/Artikel41",
+      "number": "41",
+      "heading": null,
+      "text": "De Koning richt, met inachtneming van het openbaar belang, zijn Huis in."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf2/Artikel42",
+      "number": "42",
+      "heading": null,
+      "text": "1 De regering wordt gevormd door de Koning en de ministers.\n2 De Koning is onschendbaar; de ministers zijn verantwoordelijk."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf2/Artikel43",
+      "number": "43",
+      "heading": null,
+      "text": "De minister-president en de overige ministers worden bij koninklijk besluit benoemd en ontslagen."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf2/Artikel44",
+      "number": "44",
+      "heading": null,
+      "text": "1 Bij koninklijk besluit worden ministeries ingesteld. Zij staan onder leiding van een minister.\n2 Ook kunnen ministers worden benoemd die niet belast zijn met de leiding van een ministerie."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf2/Artikel45",
+      "number": "45",
+      "heading": null,
+      "text": "1 De ministers vormen te zamen de ministerraad.\n2 De minister-president is voorzitter van de ministerraad.\n3 De ministerraad beraadslaagt en besluit over het algemeen regeringsbeleid en bevordert de eenheid van dat beleid."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf2/Artikel46",
+      "number": "46",
+      "heading": null,
+      "text": "1 Bij koninklijk besluit kunnen staatssecretarissen worden benoemd en ontslagen.\n2 Een staatssecretaris treedt in de gevallen waarin de minister het nodig acht en met inachtneming van diens aanwijzingen, in zijn plaats als minister op. De staatssecretaris is uit dien hoofde verantwoordelijk, onverminderd de verantwoordelijkheid van de minister."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf2/Artikel47",
+      "number": "47",
+      "heading": null,
+      "text": "Alle wetten en koninklijke besluiten worden door de Koning en door een of meer ministers of staatssecretarissen ondertekend."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf2/Artikel48",
+      "number": "48",
+      "heading": null,
+      "text": "Het koninklijk besluit waarbij de minister-president wordt benoemd, wordt mede door hem ondertekend. De koninklijke besluiten waarbij de overige ministers en de staatssecretarissen worden benoemd of ontslagen, worden mede door de minister-president ondertekend."
+    },
+    {
+      "path": "/Hoofdstuk2/Paragraaf2/Artikel49",
+      "number": "49",
+      "heading": null,
+      "text": "Op de wijze bij de wet voorgeschreven leggen de ministers en de staatssecretarissen bij de aanvaarding van hun ambt ten overstaan van de Koning een eed, dan wel verklaring en belofte, van zuivering af en zweren of beloven zij trouw aan de Grondwet en een getrouwe vervulling van hun ambt."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel50",
+      "number": "50",
+      "heading": null,
+      "text": "De Staten-Generaal vertegenwoordigen het gehele Nederlandse volk."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel51",
+      "number": "51",
+      "heading": null,
+      "text": "1 De Staten-Generaal bestaan uit de Tweede Kamer en de Eerste Kamer.\n2 De Tweede Kamer bestaat uit honderdvijftig leden.\n3 De Eerste Kamer bestaat uit vijfenzeventig leden.\n4 Bij een verenigde vergadering worden de kamers als één beschouwd."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel52",
+      "number": "52",
+      "heading": null,
+      "text": "1 De zittingsduur van beide kamers is vier jaren.\n2 Indien voor de provinciale staten bij de wet een andere zittingsduur dan vier jaren wordt vastgesteld, wordt daarbij de zittingsduur van de Eerste Kamer in overeenkomstige zin gewijzigd."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel53",
+      "number": "53",
+      "heading": null,
+      "text": "1 De leden van beide kamers worden gekozen op de grondslag van evenredige vertegenwoordiging binnen door de wet te stellen grenzen.\n2 De verkiezingen worden gehouden bij geheime stemming."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel54",
+      "number": "54",
+      "heading": null,
+      "text": "1 De leden van de Tweede Kamer worden rechtstreeks gekozen door de Nederlanders die de leeftijd van achttien jaar hebben bereikt, behoudens bij de wet te bepalen uitzonderingen ten aanzien van Nederlanders die geen ingezetenen zijn.\n2 Van het kiesrecht is uitgesloten hij die wegens het begaan van een daartoe bij de wet aangewezen delict bij onherroepelijke rechterlijke uitspraak is veroordeeld tot een vrijheidsstraf van ten minste een jaar en hierbij tevens is ontzet van het kiesrecht."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel55",
+      "number": "55",
+      "heading": null,
+      "text": "1 De leden van de Eerste Kamer worden gekozen door de leden van provinciale staten en de leden van de kiescolleges, bedoeld in het tweede lid en artikel 132a, derde lid. De verkiezing wordt, behoudens in geval van ontbinding der kamer, gehouden binnen drie maanden na de verkiezing van de leden van provinciale staten.\n2 Ten behoeve van Nederlanders die geen ingezetenen zijn en die voldoen aan de vereisten die gelden voor de verkiezing van de Tweede Kamer der Staten-Generaal, worden verkiezingen gehouden voor een kiescollege voor de Eerste Kamer. De leden van dit kiescollege worden rechtstreeks gekozen door deze Nederlanders. Voor het lidmaatschap gelden dezelfde vereisten. Artikel 129, tweede tot en met zesde lid, is van overeenkomstige toepassing."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel56",
+      "number": "56",
+      "heading": null,
+      "text": "Om lid van de Staten-Generaal te kunnen zijn is vereist dat men Nederlander is, de leeftijd van achttien jaar heeft bereikt en niet is uitgesloten van het kiesrecht."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel57",
+      "number": "57",
+      "heading": null,
+      "text": "1 Niemand kan lid van beide kamers zijn.\n2 Een lid van de Staten-Generaal kan niet tevens zijn minister, staatssecretaris, lid van de Raad van State, lid van de Algemene Rekenkamer, Nationale ombudsman of substituut-ombudsman, of lid van of procureur-generaal of advocaat-generaal bij de Hoge Raad.\n3 Niettemin kan een minister of staatssecretaris, die zijn ambt ter beschikking heeft gesteld, dit ambt verenigen met het lidmaatschap van de Staten-Generaal, totdat omtrent die beschikbaarstelling is beslist.\n4 De wet kan ten aanzien van andere openbare betrekkingen bepalen dat zij niet gelijktijdig met het lidmaatschap van de Staten-Generaal of van een der kamers kunnen worden uitgeoefend."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel57a",
+      "number": "57a",
+      "heading": null,
+      "text": "De wet regelt de tijdelijke vervanging van een lid van de Staten-Generaal wegens zwangerschap en bevalling, alsmede wegens ziekte."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel58",
+      "number": "58",
+      "heading": null,
+      "text": "Elke kamer onderzoekt de geloofsbrieven van haar nieuwbenoemde leden en beslist met inachtneming van bij de wet te stellen regels de geschillen welke met betrekking tot de geloofsbrieven of de verkiezing zelf rijzen."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel59",
+      "number": "59",
+      "heading": null,
+      "text": "Alles, wat verder het kiesrecht en de verkiezingen betreft, wordt bij de wet geregeld."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel60",
+      "number": "60",
+      "heading": null,
+      "text": "Op de wijze bij de wet voorgeschreven leggen de leden van de kamers bij de aanvaarding van hun ambt in de vergadering een eed, dan wel verklaring en belofte, van zuivering af en zweren of beloven zij trouw aan de Grondwet en een getrouwe vervulling van hun ambt."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel61",
+      "number": "61",
+      "heading": null,
+      "text": "1 Elk der kamers benoemt uit de leden een voorzitter.\n2 Elk der kamers benoemt een griffier. Deze en de overige ambtenaren van de kamers kunnen niet tevens lid van de Staten-Generaal zijn."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel62",
+      "number": "62",
+      "heading": null,
+      "text": "De voorzitter van de Eerste Kamer heeft de leiding van de verenigde vergadering."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel63",
+      "number": "63",
+      "heading": null,
+      "text": "Geldelijke voorzieningen ten behoeve van leden en gewezen leden van de Staten-Generaal en van hun nabestaanden worden bij de wet geregeld. De kamers kunnen een voorstel van wet ter zake alleen aannemen met ten minste twee derden van het aantal uitgebrachte stemmen."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf1/Artikel64",
+      "number": "64",
+      "heading": null,
+      "text": "1 Elk der kamers kan bij koninklijk besluit worden ontbonden.\n2 Het besluit tot ontbinding houdt tevens de last in tot een nieuwe verkiezing voor de ontbonden kamer en tot het samenkomen van de nieuw gekozen kamer binnen drie maanden.\n3 De ontbinding gaat in op de dag waarop de nieuw gekozen kamer samenkomt.\n4 De wet stelt de zittingsduur van een na ontbinding optredende Tweede Kamer vast; de termijn mag niet langer zijn dan vijf jaren. De zittingsduur van een na ontbinding optredende Eerste Kamer eindigt op het tijdstip waarop de zittingsduur van de ontbonden kamer zou zijn geëindigd."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf2/Artikel65",
+      "number": "65",
+      "heading": null,
+      "text": "Jaarlijks op de derde dinsdag van september of op een bij de wet te bepalen eerder tijdstip wordt door of namens de Koning in een verenigde vergadering van de Staten-Generaal een uiteenzetting van het door de regering te voeren beleid gegeven."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf2/Artikel66",
+      "number": "66",
+      "heading": null,
+      "text": "1 De vergaderingen van de Staten-Generaal zijn openbaar.\n2 De deuren worden gesloten, wanneer een tiende deel van het aantal aanwezige leden het vordert of de voorzitter het nodig oordeelt.\n3 Door de kamer, onderscheidenlijk de kamers in verenigde vergadering, wordt vervolgens beslist of met gesloten deuren zal worden beraadslaagd en besloten."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf2/Artikel67",
+      "number": "67",
+      "heading": null,
+      "text": "1 De kamers mogen elk afzonderlijk en in verenigde vergadering alleen beraadslagen of besluiten, indien meer dan de helft van het aantal zitting hebbende leden ter vergadering aanwezig is.\n2 Besluiten worden genomen bij meerderheid van stemmen.\n3 De leden stemmen zonder last.\n4 Over zaken wordt mondeling en bij hoofdelijke oproeping gestemd, wanneer één lid dit verlangt."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf2/Artikel68",
+      "number": "68",
+      "heading": null,
+      "text": "De ministers en de staatssecretarissen geven de kamers elk afzonderlijk en in verenigde vergadering mondeling of schriftelijk de door een of meer leden verlangde inlichtingen waarvan het verstrekken niet in strijd is met het belang van de staat."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf2/Artikel69",
+      "number": "69",
+      "heading": null,
+      "text": "1 De ministers en de staatssecretarissen hebben toegang tot de vergaderingen en kunnen aan de beraadslaging deelnemen.\n2 Zij kunnen door de kamers elk afzonderlijk en in verenigde vergadering worden uitgenodigd om ter vergadering aanwezig te zijn.\n3 Zij kunnen zich in de vergaderingen doen bijstaan door de personen, daartoe door hen aangewezen."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf2/Artikel70",
+      "number": "70",
+      "heading": null,
+      "text": "Beide kamers hebben, zowel ieder afzonderlijk als in verenigde vergadering, het recht van onderzoek (enquête), te regelen bij de wet."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf2/Artikel71",
+      "number": "71",
+      "heading": null,
+      "text": "De leden van de Staten-Generaal, de ministers, de staatssecretarissen en andere personen die deelnemen aan de beraadslaging, kunnen niet in rechte worden vervolgd of aangesproken voor hetgeen zij in de vergaderingen van de Staten-Generaal of van commissies daaruit hebben gezegd of aan deze schriftelijk hebben overgelegd."
+    },
+    {
+      "path": "/Hoofdstuk3/Paragraaf2/Artikel72",
+      "number": "72",
+      "heading": null,
+      "text": "De kamers stellen elk afzonderlijk en in verenigde vergadering een reglement van orde vast."
+    },
+    {
+      "path": "/Hoofdstuk4/Artikel73",
+      "number": "73",
+      "heading": null,
+      "text": "1 De Raad van State of een afdeling van de Raad wordt gehoord over voorstellen van wet en ontwerpen van algemene maatregelen van bestuur, alsmede over voorstellen tot goedkeuring van verdragen door de Staten-Generaal. In bij de wet te bepalen gevallen kan het horen achterwege blijven.\n2 De Raad of een afdeling van de Raad is belast met het onderzoek van de geschillen van bestuur die bij koninklijk besluit worden beslist en draagt de uitspraak voor.\n3 De wet kan aan de Raad of een afdeling van de Raad de uitspraak in geschillen van bestuur opdragen."
+    },
+    {
+      "path": "/Hoofdstuk4/Artikel74",
+      "number": "74",
+      "heading": null,
+      "text": "1 De Koning is voorzitter van de Raad van State. De vermoedelijke opvolger van de Koning heeft na het bereiken van de leeftijd van achttien jaar van rechtswege zitting in de Raad. Bij of krachtens de wet kan aan andere leden van het koninklijk huis zitting in de Raad worden verleend.\n2 De leden van de Raad worden bij koninklijk besluit voor het leven benoemd.\n3 Op eigen verzoek en wegens het bereiken van een bij de wet te bepalen leeftijd worden zij ontslagen.\n4 In de gevallen bij de wet aangewezen kunnen zij door de Raad worden geschorst of ontslagen.\n5 De wet regelt overigens hun rechtspositie."
+    },
+    {
+      "path": "/Hoofdstuk4/Artikel75",
+      "number": "75",
+      "heading": null,
+      "text": "1 De wet regelt de inrichting, samenstelling en bevoegdheid van de Raad van State.\n2 Bij de wet kunnen aan de Raad of een afdeling van de Raad ook andere taken worden opgedragen."
+    },
+    {
+      "path": "/Hoofdstuk4/Artikel76",
+      "number": "76",
+      "heading": null,
+      "text": "De Algemene Rekenkamer is belast met het onderzoek van de ontvangsten en uitgaven van het Rijk."
+    },
+    {
+      "path": "/Hoofdstuk4/Artikel77",
+      "number": "77",
+      "heading": null,
+      "text": "1 De leden van de Algemene Rekenkamer worden bij koninklijk besluit voor het leven benoemd uit een voordracht van drie personen, opgemaakt door de Tweede Kamer der Staten-Generaal.\n2 Op eigen verzoek en wegens het bereiken van een bij de wet te bepalen leeftijd worden zij ontslagen.\n3 In de gevallen bij de wet aangewezen kunnen zij door de Hoge Raad worden geschorst of ontslagen.\n4 De wet regelt overigens hun rechtspositie."
+    },
+    {
+      "path": "/Hoofdstuk4/Artikel78",
+      "number": "78",
+      "heading": null,
+      "text": "1 De wet regelt de inrichting, samenstelling en bevoegdheid van de Algemene Rekenkamer.\n2 Bij de wet kunnen aan de Algemene Rekenkamer ook andere taken worden opgedragen."
+    },
+    {
+      "path": "/Hoofdstuk4/Artikel78a",
+      "number": "78a",
+      "heading": null,
+      "text": "1 De Nationale ombudsman verricht op verzoek of uit eigen beweging onderzoek naar gedragingen van bestuursorganen van het Rijk en van andere bij of krachtens de wet aangewezen bestuursorganen.\n2 De Nationale ombudsman en een substituut-ombudsman worden voor een bij de wet te bepalen termijn benoemd door de Tweede Kamer der Staten-Generaal. Op eigen verzoek en wegens het bereiken van een bij de wet te bepalen leeftijd worden zij ontslagen. In de gevallen bij de wet aangewezen kunnen zij door de Tweede Kamer der Staten-Generaal worden geschorst of ontslagen. De wet regelt overigens hun rechtspositie.\n3 De wet regelt de bevoegdheid en werkwijze van de Nationale ombudsman.\n4 Bij of krachtens de wet kunnen aan de Nationale ombudsman ook andere taken worden opgedragen."
+    },
+    {
+      "path": "/Hoofdstuk4/Artikel79",
+      "number": "79",
+      "heading": null,
+      "text": "1 Vaste colleges van advies in zaken van wetgeving en bestuur van het Rijk worden ingesteld bij of krachtens de wet.\n2 De wet regelt de inrichting, samenstelling en bevoegdheid van deze colleges.\n3 Bij of krachtens de wet kunnen aan deze colleges ook andere dan adviserende taken worden opgedragen."
+    },
+    {
+      "path": "/Hoofdstuk4/Artikel80",
+      "number": "80",
+      "heading": null,
+      "text": "1 De adviezen van de in dit hoofdstuk bedoelde colleges worden openbaar gemaakt volgens regels bij de wet te stellen.\n2 Adviezen, uitgebracht ter zake van voorstellen van wet die door of vanwege de Koning worden ingediend, worden, behoudens bij de wet te bepalen uitzonderingen, aan de Staten-Generaal overgelegd."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf1/Artikel81",
+      "number": "81",
+      "heading": null,
+      "text": "De vaststelling van wetten geschiedt door de regering en de Staten-Generaal gezamenlijk."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf1/Artikel82",
+      "number": "82",
+      "heading": null,
+      "text": "1 Voorstellen van wet kunnen worden ingediend door of vanwege de Koning en door de Tweede Kamer der Staten-Generaal.\n2 Voorstellen van wet waarvoor behandeling door de Staten-Generaal in verenigde vergadering is voorgeschreven, kunnen worden ingediend door of vanwege de Koning en, voor zover de betreffende artikelen van hoofdstuk 2 dit toelaten, door de verenigde vergadering.\n3 Voorstellen van wet, in te dienen door de Tweede Kamer onderscheidenlijk de verenigde vergadering, worden bij haar door een of meer leden aanhangig gemaakt."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf1/Artikel83",
+      "number": "83",
+      "heading": null,
+      "text": "Voorstellen van wet, ingediend door of vanwege de Koning, worden gezonden aan de Tweede Kamer of, indien daarvoor behandeling door de Staten-Generaal in verenigde vergadering is voorgeschreven, aan deze vergadering."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf1/Artikel84",
+      "number": "84",
+      "heading": null,
+      "text": "1 Zolang een voorstel van wet, ingediend door of vanwege de Koning, niet door de Tweede Kamer onderscheidenlijk de verenigde vergadering is aangenomen, kan het door haar, op voorstel van een of meer leden, en vanwege de regering worden gewijzigd.\n2 Zolang de Tweede Kamer onderscheidenlijk de verenigde vergadering een door haar in te dienen voorstel van wet niet heeft aangenomen, kan het door haar, op voorstel van een of meer leden, en door het lid of de leden door wie het aanhangig is gemaakt, worden gewijzigd."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf1/Artikel85",
+      "number": "85",
+      "heading": null,
+      "text": "Zodra de Tweede Kamer een voorstel van wet heeft aangenomen of tot indiening van een voorstel heeft besloten, zendt zij het aan de Eerste Kamer, die het voorstel overweegt zoals het door de Tweede Kamer aan haar is gezonden. De Tweede Kamer kan een of meer van haar leden opdragen een door haar ingediend voorstel in de Eerste Kamer te verdedigen."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf1/Artikel86",
+      "number": "86",
+      "heading": null,
+      "text": "1 Zolang een voorstel van wet niet door de Staten-Generaal is aangenomen, kan het door of vanwege de indiener worden ingetrokken.\n2 Zolang de Tweede Kamer onderscheidenlijk de verenigde vergadering een door haar in te dienen voorstel van wet niet heeft aangenomen, kan het door het lid of de leden door wie het aanhangig is gemaakt, worden ingetrokken."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf1/Artikel87",
+      "number": "87",
+      "heading": null,
+      "text": "1 Een voorstel wordt wet, zodra het door de Staten-Generaal is aangenomen en door de Koning is bekrachtigd.\n2 De Koning en de Staten-Generaal geven elkaar kennis van hun besluit omtrent enig voorstel van wet."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf1/Artikel88",
+      "number": "88",
+      "heading": null,
+      "text": "De wet regelt de bekendmaking en de inwerkingtreding van de wetten. Zij treden niet in werking voordat zij zijn bekendgemaakt."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf1/Artikel89",
+      "number": "89",
+      "heading": null,
+      "text": "1 Algemene maatregelen van bestuur worden bij koninklijk besluit vastgesteld.\n2 Voorschriften, door straffen te handhaven, worden daarin alleen gegeven krachtens de wet. De wet bepaalt de op te leggen straffen.\n3 De wet regelt de bekendmaking en de inwerkingtreding van de algemene maatregelen van bestuur. Zij treden niet in werking voordat zij zijn bekendgemaakt.\n4 Het tweede en derde lid zijn van overeenkomstige toepassing op andere vanwege het Rijk vastgestelde algemeen verbindende voorschriften."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel90",
+      "number": "90",
+      "heading": null,
+      "text": "De regering bevordert de ontwikkeling van de internationale rechtsorde."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel91",
+      "number": "91",
+      "heading": null,
+      "text": "1 Het Koninkrijk wordt niet aan verdragen gebonden en deze worden niet opgezegd zonder voorafgaande goedkeuring van de Staten-Generaal. De wet bepaalt de gevallen waarin geen goedkeuring is vereist.\n2 De wet bepaalt de wijze waarop de goedkeuring wordt verleend en kan voorzien in stilzwijgende goedkeuring.\n3 Indien een verdrag bepalingen bevat welke afwijken van de Grondwet dan wel tot zodanig afwijken noodzaken, kunnen de kamers de goedkeuring alleen verlenen met ten minste twee derden van het aantal uitgebrachte stemmen."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel92",
+      "number": "92",
+      "heading": null,
+      "text": "Met inachtneming, zo nodig, van het bepaalde in artikel 91, derde lid, kunnen bij of krachtens verdrag aan volkenrechtelijke organisaties bevoegdheden tot wetgeving, bestuur en rechtspraak worden opgedragen."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel93",
+      "number": "93",
+      "heading": null,
+      "text": "Bepalingen van verdragen en van besluiten van volkenrechtelijke organisaties, die naar haar inhoud een ieder kunnen verbinden, hebben verbindende kracht nadat zij zijn bekendgemaakt."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel94",
+      "number": "94",
+      "heading": null,
+      "text": "Binnen het Koninkrijk geldende wettelijke voorschriften vinden geen toepassing, indien deze toepassing niet verenigbaar is met een ieder verbindende bepalingen van verdragen en van besluiten van volkenrechtelijke organisaties."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel95",
+      "number": "95",
+      "heading": null,
+      "text": "De wet geeft regels omtrent de bekendmaking van verdragen en besluiten van volkenrechtelijke organisaties."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel96",
+      "number": "96",
+      "heading": null,
+      "text": "1 Het Koninkrijk wordt niet in oorlog verklaard dan na voorafgaande toestemming van de Staten-Generaal.\n2 De toestemming is niet vereist, wanneer het overleg met de Staten-Generaal ten gevolge van een feitelijk bestaande oorlogstoestand niet mogelijk is gebleken.\n3 De Staten-Generaal beraadslagen en besluiten ter zake in verenigde vergadering.\n4 Het bepaalde in het eerste en het derde lid is van overeenkomstige toepassing voor een verklaring dat een oorlog beëindigd is."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel97",
+      "number": "97",
+      "heading": null,
+      "text": "1 Ten behoeve van de verdediging en ter bescherming van de belangen van het Koninkrijk, alsmede ten behoeve van de handhaving en de bevordering van de internationale rechtsorde, is er een krijgsmacht.\n2 De regering heeft het oppergezag over de krijgsmacht."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel98",
+      "number": "98",
+      "heading": null,
+      "text": "1 De krijgsmacht bestaat uit vrijwillig dienenden en kan mede bestaan uit dienstplichtigen.\n2 De wet regelt de verplichte militaire dienst en de bevoegdheid tot opschorting van de oproeping in werkelijke dienst."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel99",
+      "number": "99",
+      "heading": null,
+      "text": "De wet regelt vrijstelling van militaire dienst wegens ernstige gewetensbezwaren."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel99a",
+      "number": "99a",
+      "heading": null,
+      "text": "Volgens bij de wet te stellen regels kunnen plichten worden opgelegd ten behoeve van de civiele verdediging."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel100",
+      "number": "100",
+      "heading": null,
+      "text": "1 De regering verstrekt de Staten-Generaal vooraf inlichtingen over de inzet of het ter beschikking stellen van de krijgsmacht ter handhaving of bevordering van de internationale rechtsorde. Daaronder is begrepen het vooraf verstrekken van inlichtingen over de inzet of het ter beschikking stellen van de krijgsmacht voor humanitaire hulpverlening in geval van gewapend conflict.\n2 Het eerste lid geldt niet, indien dwingende redenen het vooraf verstrekken van inlichtingen verhinderen. In dat geval worden inlichtingen zo spoedig mogelijk verstrekt."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel101",
+      "number": "101",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel102",
+      "number": "102",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel103",
+      "number": "103",
+      "heading": null,
+      "text": "1 De wet bepaalt in welke gevallen ter handhaving van de uit- of inwendige veiligheid bij koninklijk besluit een door de wet als zodanig aan te wijzen uitzonderingstoestand kan worden afgekondigd; zij regelt de gevolgen.\n2 Daarbij kan worden afgeweken van de grondwetsbepalingen inzake de bevoegdheden van de besturen van provincies, gemeenten, openbare lichamen als bedoeld in artikel 132a en waterschappen, van de grondrechten geregeld in de artikelen 6, voor zover dit de uitoefening buiten gebouwen en besloten plaatsen van het in dit artikel omschreven recht betreft, 7, 8, 9, 12, tweede en derde lid, en 13, alsmede van artikel 113, eerste en derde lid.\n3 Terstond na de afkondiging van een uitzonderingstoestand en voorts, zolang deze niet bij koninklijk besluit is opgeheven, telkens wanneer zij zulks nodig oordelen beslissen de Staten-Generaal omtrent het voortduren daarvan; zij beraadslagen en besluiten ter zake in verenigde vergadering."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel104",
+      "number": "104",
+      "heading": null,
+      "text": "Belastingen van het Rijk worden geheven uit kracht van een wet. Andere heffingen van het Rijk worden bij de wet geregeld."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel105",
+      "number": "105",
+      "heading": null,
+      "text": "1 De begroting van de ontvangsten en de uitgaven van het Rijk wordt bij de wet vastgesteld.\n2 Jaarlijks worden voorstellen van algemene begrotingswetten door of vanwege de Koning ingediend op het in artikel 65 bedoelde tijdstip.\n3 De verantwoording van de ontvangsten en de uitgaven van het Rijk wordt aan de Staten-Generaal gedaan overeenkomstig de bepalingen van de wet. De door de Algemene Rekenkamer goedgekeurde rekening wordt aan de Staten-Generaal overgelegd.\n4 De wet stelt regels omtrent het beheer van de financiën van het Rijk."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel106",
+      "number": "106",
+      "heading": null,
+      "text": "De wet regelt het geldstelsel."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel107",
+      "number": "107",
+      "heading": null,
+      "text": "1 De wet regelt het burgerlijk recht, het strafrecht en het burgerlijk en strafprocesrecht in algemene wetboeken, behoudens de bevoegdheid tot regeling van bepaalde onderwerpen in afzonderlijke wetten.\n2 De wet stelt algemene regels van bestuursrecht vast."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel108",
+      "number": "108",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel109",
+      "number": "109",
+      "heading": null,
+      "text": "De wet regelt de rechtspositie van de ambtenaren. Zij stelt tevens regels omtrent hun bescherming bij de arbeid en omtrent medezeggenschap."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel110",
+      "number": "110",
+      "heading": null,
+      "text": "De overheid betracht bij de uitvoering van haar taak openbaarheid volgens regels bij de wet te stellen."
+    },
+    {
+      "path": "/Hoofdstuk5/Paragraaf2/Artikel111",
+      "number": "111",
+      "heading": null,
+      "text": "Ridderorden worden bij de wet ingesteld."
+    },
+    {
+      "path": "/Hoofdstuk6/Artikel112",
+      "number": "112",
+      "heading": null,
+      "text": "1 Aan de rechterlijke macht is opgedragen de berechting van geschillen over burgerlijke rechten en over schuldvorderingen.\n2 De wet kan de berechting van geschillen die niet uit burgerlijke rechtsbetrekkingen zijn ontstaan, opdragen hetzij aan de rechterlijke macht, hetzij aan gerechten die niet tot de rechterlijke macht behoren. De wet regelt de wijze van behandeling en de gevolgen van de beslissingen."
+    },
+    {
+      "path": "/Hoofdstuk6/Artikel113",
+      "number": "113",
+      "heading": null,
+      "text": "1 Aan de rechterlijke macht is voorts opgedragen de berechting van strafbare feiten.\n2 Tuchtrechtspraak door de overheid ingesteld wordt bij de wet geregeld.\n3 Een straf van vrijheidsontneming kan uitsluitend door de rechterlijke macht worden opgelegd.\n4 Voor berechting buiten Nederland en voor het oorlogsstrafrecht kan de wet afwijkende regels stellen."
+    },
+    {
+      "path": "/Hoofdstuk6/Artikel114",
+      "number": "114",
+      "heading": null,
+      "text": "De doodstraf kan niet worden opgelegd."
+    },
+    {
+      "path": "/Hoofdstuk6/Artikel115",
+      "number": "115",
+      "heading": null,
+      "text": "Ten aanzien van de in artikel 112, tweede lid, bedoelde geschillen kan administratief beroep worden opengesteld."
+    },
+    {
+      "path": "/Hoofdstuk6/Artikel116",
+      "number": "116",
+      "heading": null,
+      "text": "1 De wet wijst de gerechten aan die behoren tot de rechterlijke macht.\n2 De wet regelt de inrichting, samenstelling en bevoegdheid van de rechterlijke macht.\n3 De wet kan bepalen, dat aan rechtspraak door de rechterlijke macht mede wordt deelgenomen door personen die niet daartoe behoren.\n4 De wet regelt het toezicht door leden van de rechterlijke macht met rechtspraak belast uit te oefenen op de ambtsvervulling door zodanige leden en door de personen bedoeld in het vorige lid."
+    },
+    {
+      "path": "/Hoofdstuk6/Artikel117",
+      "number": "117",
+      "heading": null,
+      "text": "1 De leden van de rechterlijke macht met rechtspraak belast en de procureur-generaal bij de Hoge Raad worden bij koninklijk besluit voor het leven benoemd.\n2 Op eigen verzoek en wegens het bereiken van een bij de wet te bepalen leeftijd worden zij ontslagen.\n3 In de gevallen bij de wet bepaald kunnen zij door een bij de wet aangewezen, tot de rechterlijke macht behorend gerecht worden geschorst of ontslagen.\n4 De wet regelt overigens hun rechtspositie."
+    },
+    {
+      "path": "/Hoofdstuk6/Artikel118",
+      "number": "118",
+      "heading": null,
+      "text": "1 De leden van de Hoge Raad der Nederlanden worden benoemd uit een voordracht van drie personen, opgemaakt door de Tweede Kamer der Staten-Generaal.\n2 De Hoge Raad is in de gevallen en binnen de grenzen bij de wet bepaald, belast met de cassatie van rechterlijke uitspraken wegens schending van het recht.\n3 Bij de wet kunnen aan de Hoge Raad ook andere taken worden opgedragen."
+    },
+    {
+      "path": "/Hoofdstuk6/Artikel119",
+      "number": "119",
+      "heading": null,
+      "text": "De leden van de Staten-Generaal, de ministers en de staatssecretarissen staan wegens ambtsmisdrijven in die betrekkingen gepleegd, ook na hun aftreden terecht voor de Hoge Raad. De opdracht tot vervolging wordt gegeven bij koninklijk besluit of bij een besluit van de Tweede Kamer."
+    },
+    {
+      "path": "/Hoofdstuk6/Artikel120",
+      "number": "120",
+      "heading": null,
+      "text": "De rechter treedt niet in de beoordeling van de grondwettigheid van wetten en verdragen."
+    },
+    {
+      "path": "/Hoofdstuk6/Artikel121",
+      "number": "121",
+      "heading": null,
+      "text": "Met uitzondering van de gevallen bij de wet bepaald vinden de terechtzittingen in het openbaar plaats en houden de vonnissen de gronden in waarop zij rusten. De uitspraak geschiedt in het openbaar."
+    },
+    {
+      "path": "/Hoofdstuk6/Artikel122",
+      "number": "122",
+      "heading": null,
+      "text": "1 Gratie wordt verleend bij koninklijk besluit na advies van een bij de wet aangewezen gerecht en met inachtneming van bij of krachtens de wet te stellen voorschriften.\n2 Amnestie wordt bij of krachtens de wet verleend."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel123",
+      "number": "123",
+      "heading": null,
+      "text": "1 Bij de wet kunnen provincies en gemeenten worden opgeheven en nieuwe ingesteld.\n2 De wet regelt de wijziging van provinciale en gemeentelijke grenzen."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel124",
+      "number": "124",
+      "heading": null,
+      "text": "1 Voor provincies en gemeenten wordt de bevoegdheid tot regeling en bestuur inzake hun huishouding aan hun besturen overgelaten.\n2 Regeling en bestuur kunnen van de besturen van provincies en gemeenten worden gevorderd bij of krachtens de wet."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel125",
+      "number": "125",
+      "heading": null,
+      "text": "1 Aan het hoofd van de provincie en de gemeente staan provinciale staten onderscheidenlijk de gemeenteraad. Hun vergaderingen zijn openbaar, behoudens bij de wet te regelen uitzonderingen.\n2 Van het bestuur van de provincie maken ook deel uit gedeputeerde staten en de commissaris van de Koning, van het bestuur van de gemeente het college van burgemeester en wethouders en de burgemeester."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel126",
+      "number": "126",
+      "heading": null,
+      "text": "Bij de wet kan worden bepaald, dat de commissaris van de Koning wordt belast met de uitvoering van een door de regering te geven ambtsinstructie."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel127",
+      "number": "127",
+      "heading": null,
+      "text": "Provinciale staten en de gemeenteraad stellen, behoudens bij de wet of door hen krachtens de wet te bepalen uitzonderingen, de provinciale onderscheidenlijk de gemeentelijke verordeningen vast."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel128",
+      "number": "128",
+      "heading": null,
+      "text": "Behoudens in de gevallen bedoeld in artikel 123, kan de toekenning van bevoegdheden, als bedoeld in artikel 124, eerste lid, aan andere organen dan die, genoemd in artikel 125, alleen door provinciale staten onderscheidenlijk de gemeenteraad geschieden."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel129",
+      "number": "129",
+      "heading": null,
+      "text": "1 De leden van provinciale staten en van de gemeenteraad worden rechtstreeks gekozen door de Nederlanders, tevens ingezetenen van de provincie onderscheidenlijk de gemeente, die voldoen aan de vereisten die gelden voor de verkiezing van de Tweede Kamer der Staten-Generaal. Voor het lidmaatschap gelden dezelfde vereisten.\n2 De leden worden gekozen op de grondslag van evenredige vertegenwoordiging binnen door de wet te stellen grenzen.\n3 De artikelen 53, tweede lid, en 59 zijn van toepassing. Artikel 57a is van overeenkomstige toepassing.\n4 De zittingsduur van provinciale staten en de gemeenteraad is vier jaren, behoudens bij de wet te bepalen uitzonderingen.\n5 De wet bepaalt welke betrekkingen niet gelijktijdig met het lidmaatschap kunnen worden uitgeoefend. De wet kan bepalen, dat beletselen voor het lidmaatschap voortvloeien uit verwantschap of huwelijk en dat het verrichten van bij de wet aangewezen handelingen tot het verlies van het lidmaatschap kan leiden.\n6 De leden stemmen zonder last."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel130",
+      "number": "130",
+      "heading": null,
+      "text": "De wet kan het recht de leden van de gemeenteraad te kiezen en het recht lid van de gemeenteraad te zijn toekennen aan ingezetenen, die geen Nederlander zijn, mits zij tenminste voldoen aan de vereisten die gelden voor ingezetenen die tevens Nederlander zijn."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel131",
+      "number": "131",
+      "heading": null,
+      "text": "De commissaris van de Koning en de burgemeester worden aangesteld, geschorst en ontslagen op een bij de wet te bepalen wijze. Krachtens de wet kunnen nadere regels worden gesteld over de daarbij te volgen procedures."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel132",
+      "number": "132",
+      "heading": null,
+      "text": "1 De wet regelt de inrichting van provincies en gemeenten, alsmede de samenstelling en bevoegdheid van hun besturen.\n2 De wet regelt het toezicht op deze besturen.\n3 Besluiten van deze besturen kunnen slechts aan voorafgaand toezicht worden onderworpen in bij of krachtens de wet te bepalen gevallen.\n4 Vernietiging van besluiten van deze besturen kan alleen geschieden bij koninklijk besluit wegens strijd met het recht of het algemeen belang.\n5 De wet regelt de voorzieningen bij in gebreke blijven ten aanzien van regeling en bestuur, gevorderd krachtens artikel 124, tweede lid. Bij de wet kunnen met afwijking van de artikelen 125 en 127 voorzieningen worden getroffen voor het geval het bestuur van een provincie of een gemeente zijn taken grovelijk verwaarloost.\n6 De wet bepaalt welke belastingen door de besturen van provincies en gemeenten kunnen worden geheven en regelt hun financiële verhouding tot het Rijk."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel132a",
+      "number": "132a",
+      "heading": null,
+      "text": "1 Bij de wet kunnen in het Caribische deel van Nederland andere territoriale openbare lichamen dan provincies en gemeenten worden ingesteld en opgeheven.\n2 De artikelen 124, 125 en 127 tot en met 132 zijn ten aanzien van deze openbare lichamen van overeenkomstige toepassing.\n3 In deze openbare lichamen worden verkiezingen gehouden voor een kiescollege voor de Eerste Kamer. Artikel 129 is van overeenkomstige toepassing.\n4 Voor deze openbare lichamen kunnen regels worden gesteld en andere specifieke maatregelen worden getroffen met het oog op bijzondere omstandigheden waardoor deze openbare lichamen zich wezenlijk onderscheiden van het Europese deel van Nederland."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel133",
+      "number": "133",
+      "heading": null,
+      "text": "1 De opheffing en instelling van waterschappen, de regeling van hun taken en inrichting, alsmede de samenstelling van hun besturen, geschieden volgens bij de wet te stellen regels bij provinciale verordening, voor zover bij of krachtens de wet niet anders is bepaald.\n2 De wet regelt de verordenende en andere bevoegdheden van de besturen van de waterschappen, alsmede de openbaarheid van hun vergaderingen.\n3 De wet regelt het provinciale en overige toezicht op deze besturen. Vernietiging van besluiten van deze besturen kan alleen geschieden wegens strijd met het recht of het algemeen belang."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel134",
+      "number": "134",
+      "heading": null,
+      "text": "1 Bij of krachtens de wet kunnen openbare lichamen voor beroep en bedrijf en andere openbare lichamen worden ingesteld en opgeheven.\n2 De wet regelt de taken en de inrichting van deze openbare lichamen, de samenstelling en bevoegdheid van hun besturen, alsmede de openbaarheid van hun vergaderingen. Bij of krachtens de wet kan aan hun besturen verordenende bevoegdheid worden verleend.\n3 De wet regelt het toezicht op deze besturen. Vernietiging van besluiten van deze besturen kan alleen geschieden wegens strijd met het recht of het algemeen belang."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel135",
+      "number": "135",
+      "heading": null,
+      "text": "De wet geeft regels ter voorziening in zaken waarbij twee of meer openbare lichamen zijn betrokken. Daarbij kan in de instelling van een nieuw openbaar lichaam worden voorzien, in welk geval artikel 134, tweede en derde lid, van toepassing is."
+    },
+    {
+      "path": "/Hoofdstuk7/Artikel136",
+      "number": "136",
+      "heading": null,
+      "text": "De geschillen tussen openbare lichamen worden bij koninklijk besluit beslist, tenzij deze behoren tot de kennisneming van de rechterlijke macht of hun beslissing bij de wet aan anderen is opgedragen."
+    },
+    {
+      "path": "/Hoofdstuk8/Artikel137",
+      "number": "137",
+      "heading": null,
+      "text": "1 De wet verklaart, dat een verandering in de Grondwet, zoals zij die voorstelt, in overweging zal worden genomen.\n2 De Tweede Kamer kan, al dan niet op een daartoe door of vanwege de Koning ingediend voorstel, een voorstel voor zodanige wet splitsen.\n3 De Tweede Kamer die wordt gekozen na de bekendmaking van de wet, bedoeld in het eerste lid, overweegt in tweede lezing het voorstel tot verandering, bedoeld in het eerste lid. Indien deze Tweede Kamer geen besluit neemt over het voorstel, vervalt dit van rechtswege. Zodra zij het voorstel heeft aangenomen, overweegt de Eerste Kamer dit in tweede lezing. De beide kamers kunnen het voorstel tot verandering alleen aannemen met ten minste twee derden van het aantal uitgebrachte stemmen.\n4 De Tweede Kamer kan, al dan niet op een daartoe door of vanwege de Koning ingediend voorstel, met ten minste twee derden van het aantal uitgebrachte stemmen een voorstel tot verandering splitsen."
+    },
+    {
+      "path": "/Hoofdstuk8/Artikel138",
+      "number": "138",
+      "heading": null,
+      "text": "1 Voordat de in tweede lezing aangenomen voorstellen tot verandering in de Grondwet door de Koning worden bekrachtigd, kunnen bij de wet:\na. de aangenomen voorstellen en de ongewijzigd gebleven bepalingen van de Grondwet voor zoveel nodig aan elkaar worden aangepast;\nb. de indeling in en de plaats van hoofdstukken, paragrafen en artikelen, alsmede de opschriften worden gewijzigd.\n2 Een voorstel van wet, houdende voorzieningen als bedoeld in het eerste lid onder a, kunnen de kamers alleen aannemen met ten minste twee derden van het aantal uitgebrachte stemmen."
+    },
+    {
+      "path": "/Hoofdstuk8/Artikel139",
+      "number": "139",
+      "heading": null,
+      "text": "De veranderingen in de Grondwet, door de Staten-Generaal aangenomen en door de Koning bekrachtigd, treden terstond in werking, nadat zij zijn bekendgemaakt."
+    },
+    {
+      "path": "/Hoofdstuk8/Artikel140",
+      "number": "140",
+      "heading": null,
+      "text": "Bestaande wetten en andere regelingen en besluiten die in strijd zijn met een verandering in de Grondwet, blijven gehandhaafd, totdat daarvoor overeenkomstig de Grondwet een voorziening is getroffen."
+    },
+    {
+      "path": "/Hoofdstuk8/Artikel141",
+      "number": "141",
+      "heading": null,
+      "text": "De tekst van de herziene Grondwet wordt bij koninklijk besluit bekendgemaakt, waarbij hoofdstukken, paragrafen en artikelen kunnen worden vernummerd en verwijzingen dienovereenkomstig kunnen worden veranderd."
+    },
+    {
+      "path": "/Hoofdstuk8/Artikel142",
+      "number": "142",
+      "heading": null,
+      "text": "De Grondwet kan bij de wet met het Statuut voor het Koninkrijk der Nederlanden in overeenstemming worden gebracht. De artikelen 139, 140 en 141 zijn van overeenkomstige toepassing."
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelI",
+      "number": "I",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelII",
+      "number": "II",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelIII",
+      "number": "III",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelIV",
+      "number": "IV",
+      "heading": null,
+      "text": "Wijzigt het Statuut voor het Koninkrijk der Nederlanden."
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelV",
+      "number": "V",
+      "heading": null,
+      "text": "1 Artikel 137 van de Grondwet zoals dat luidde voor de inwerkingtreding van dit artikel, blijft van kracht ten aanzien van een voorstel tot verandering in de Grondwet waarvan de wet die verklaart dat zij in overweging zal worden genomen, is bekendgemaakt vóór de datum waarop de Tweede Kamer is gekozen die zitting heeft op de datum van inwerkingtreding van dit artikel.\n2 Indien een wijziging van artikel 137 van de Grondwet in werking is getreden die ertoe strekt dat de Staten-Generaal in verenigde vergadering een voorstel tot verandering in de Grondwet in tweede lezing overwegen, komt het derde lid van artikel 137 van de Grondwet te luiden:\n3. Nadat de Tweede Kamer die wordt gekozen na de bekendmaking van de wet, bedoeld in het eerste lid, is samengekomen, overwegen de Staten-Generaal in verenigde vergadering in tweede lezing het voorstel tot verandering, bedoeld in het eerste lid. Zij kunnen dit alleen aannemen met ten minste twee derden van het aantal uitgebrachte stemmen. Indien zij gedurende de zittingsduur van de in de eerste volzin bedoelde Tweede Kamer geen besluit nemen over het voorstel, vervalt dit van rechtswege.\n3 Dit additionele artikel vervalt op een bij wet te bepalen tijdstip, nadat de behandeling van voorstellen tot verandering in de Grondwet als bedoeld in het eerste en het tweede lid is afgerond."
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelVI",
+      "number": "VI",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelVII",
+      "number": "VII",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelVIII",
+      "number": "VIII",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelIX",
+      "number": "IX",
+      "heading": null,
+      "text": "Artikel 16 is niet van toepassing ten aanzien van feiten, strafbaar gesteld krachtens het Besluit Buitengewoon Strafrecht."
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelX",
+      "number": "X",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXI",
+      "number": "XI",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXII",
+      "number": "XII",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXIII",
+      "number": "XIII",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXIV",
+      "number": "XIV",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXV",
+      "number": "XV",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXVI",
+      "number": "XVI",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXVII",
+      "number": "XVII",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXVIII",
+      "number": "XVIII",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXIX",
+      "number": "XIX",
+      "heading": null,
+      "text": "Het formulier van afkondiging, vastgesteld bij artikel 81 en de formulieren van verzending en kennisgeving, vastgesteld bij de artikelen 123, 124, 127, 128 en 130 van de Grondwet naar de tekst van 1972, blijven van kracht totdat daarvoor een regeling is getroffen.\nArtikel 81\nHet formulier van afkondiging der wetten is het volgende:\n\"Wij\" enz. \"Koning der Nederlanden\", enz.\n\"Allen, die deze zullen zien of horen lezen, saluut! doen te weten:\n\"Alzo Wij in overweging genomen hebben, dat\" enz.\n(De beweegredenen der wet).\n\"Zo is het, dat Wij, de Raad van State gehoord, en met gemeen overleg der Staten-Generaal, hebben goedgevonden en verstaan, gelijk Wij goedvinden en verstaan bij deze\" enz.\n(De inhoud der wet).\n\"Gegeven\". enz.\nIngeval een Koningin regeert of het Koninklijk gezag door een Regent of door de Raad van State wordt waargenomen, wordt de daardoor nodige wijziging in dit formulier gebracht.\nArtikel 130\nDe Koning doet de Staten-Generaal zo spoedig mogelijk kennis dragen, of hij een voorstel van wet, door hen aangenomen, al dan niet goedkeurt. Die kennisgeving geschiedt met een der volgende formulieren:\n\"De Koning bewilligt in het voorstel.\"\nof:\n\"De Koning houdt het voorstel in overweging.\""
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXX",
+      "number": "XX",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXXI",
+      "number": "XXI",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXXII",
+      "number": "XXII",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXXIII",
+      "number": "XXIII",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXXIV",
+      "number": "XXIV",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXXV",
+      "number": "XXV",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXXVI",
+      "number": "XXVI",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXXVII",
+      "number": "XXVII",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXXVIII",
+      "number": "XXVIII",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXXIX",
+      "number": "XXIX",
+      "heading": null,
+      "text": "Vervallen"
+    },
+    {
+      "path": "/Hoofdstuk/ArtikelXXX",
+      "number": "XXX",
+      "heading": null,
+      "text": "Vervallen"
+    }
+  ]
+}

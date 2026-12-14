@@ -251,6 +251,106 @@ async def test_a_busy_source_exits_3(
     assert "already in progress" in capsys.readouterr().err
 
 
+# --- discover ------------------------------------------------------------------------ #
+
+
+@pytest.fixture
+def discover_api(toy_api: "ToyApi", monkeypatch: pytest.MonkeyPatch) -> "ToyApi":
+    """`lawc discover` talks to the toy API, and may not open Postgres or Garage."""
+
+    def no_environment(settings: Settings) -> RunEnvironment:
+        raise AssertionError("lawc discover must not open the database or the blob store")
+
+    monkeypatch.setattr(cli, "discovery_transport", toy_api.transport)
+    monkeypatch.setattr(cli, "open_environment", no_environment)
+    return toy_api
+
+
+async def test_discover_prints_each_reference_and_the_counts(
+    toy_registry: Registry, discover_api: "ToyApi", capsys: pytest.CaptureFixture[str]
+) -> None:
+    discover_api.add("A", version="A@1")
+    discover_api.add("B")
+    discover_api.withdraw("C")
+    code = await cli.main_async(["discover", "toy_source", "--date", "2026-12-01"])
+    assert code == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split() for line in lines[:3]] == [
+        ["document", "A", "A@1"],
+        ["document", "B", "-"],
+        ["withdrawn", "C", "-"],
+    ]
+    assert lines[3] == (
+        "3 references (2 documents, 1 withdrawal) for 3 works: toy_source, route changes, "
+        "since 2026-12-01T00:00:00+00:00"
+    )
+    assert lines[4] == "requests: ok 1"
+
+
+async def test_discover_downloads_no_document(
+    toy_registry: Registry, discover_api: "ToyApi"
+) -> None:
+    discover_api.add("A")
+    assert await cli.main_async(["discover", "toy_source", "--date", "2026-12-01"]) == 0
+    assert [request.url.path for request in discover_api.requests] == ["/changes"]
+    assert discover_api.requests[0].url.params["since"] == "2026-12-01T00:00:00+00:00"
+
+
+async def test_discover_takes_a_route(
+    toy_registry: Registry, discover_api: "ToyApi", capsys: pytest.CaptureFixture[str]
+) -> None:
+    discover_api.add("A")
+    code = await cli.main_async(
+        ["discover", "toy_source", "--date", "2026-12-01", "--route", "all"]
+    )
+    assert code == 0
+    assert [request.url.path for request in discover_api.requests] == ["/all"]
+    assert "route all" in capsys.readouterr().out
+
+
+async def test_discover_of_an_unknown_source_says_what_to_do(
+    toy_registry: Registry, discover_api: "ToyApi", capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await cli.main_async(["discover", "nope", "--date", "2026-12-01"]) == 2
+    err = capsys.readouterr().err
+    assert "lawc: can't discover nope: no source has that key" in err
+    assert "toy_source" in err
+    assert "lawc sources" in err
+    assert discover_api.requests == []
+
+
+async def test_discover_through_an_unknown_route_lists_the_routes(
+    toy_registry: Registry, discover_api: "ToyApi", capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = await cli.main_async(
+        ["discover", "toy_source", "--date", "2026-12-01", "--route", "scrape"]
+    )
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "can't discover toy_source through route 'scrape'" in err
+    assert "changes, all" in err
+    assert discover_api.requests == []
+
+
+async def test_discovery_that_breaks_off_exits_1_and_says_why(
+    toy_registry: Registry, discover_api: "ToyApi", capsys: pytest.CaptureFixture[str]
+) -> None:
+    discover_api.add("A")
+    discover_api.feed_status = 404  # not retried, so the test takes no time
+    assert await cli.main_async(["discover", "toy_source", "--date", "2026-12-01"]) == 1
+    err = capsys.readouterr().err
+    assert "discovery of toy_source broke off after 0 references" in err
+    assert "https://toy.example.test/changes" in err
+
+
+async def test_discover_needs_a_valid_date(toy_registry: Registry) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        await cli.main_async(["discover", "toy_source"])
+    assert excinfo.value.code == 2
+    with pytest.raises(SystemExit):
+        await cli.main_async(["discover", "toy_source", "--date", "11-12-2026"])
+
+
 # --- new-source and replay ---------------------------------------------------------- #
 
 

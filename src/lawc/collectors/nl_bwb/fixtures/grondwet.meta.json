@@ -1,0 +1,21 @@
+{
+  "ref": {
+    "native_id": "BWBR0001840",
+    "url": "https://repository.officiele-overheidspublicaties.nl/bwb/BWBR0001840/2023-02-22_0/xml/BWBR0001840_2023-02-22_0.xml",
+    "expression_native_id": "BWBR0001840_2023-02-22_0",
+    "language": "nl",
+    "route": "events",
+    "source_modified": "2025-07-18T07:41:26+02:00",
+    "hints": {
+      "label": "2023-02-22_0",
+      "inwerkingtreding": "2023-02-22",
+      "einddatum": "9999-12-31",
+      "zichtdatum_start": "2023-02-22",
+      "zichtdatum_eind": "9999-12-31"
+    },
+    "sha512": "3dcd2bdc13e171310fb8ccb25643c25da0cba84da163ca88a6b7bf72e5a2ecec6e32a902f78a048b85ee68af552a152ae4387a07a3c1704220d52ed08ce62884"
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/bwb/BWBR0001840/2023-02-22_0/xml/BWBR0001840_2023-02-22_0.xml",
+  "retrieved_at": "2026-12-14T15:24:36+00:00",
+  "media_type": "application/xml"
+}

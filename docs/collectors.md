@@ -285,6 +285,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc sources` | lists sources: key, enabled, cron, timezone, routes |
 | `lawc run <key> [--since T] [--route R] [--defer]` | runs a source now through the pipeline and prints the outcome, verdict and change summary as JSON; `--defer` queues it |
 | `lawc backfill <key> --from D --to D [--route R] [--defer]` | collects a date window (inclusive) |
+| `lawc discover <key> --date D [--route R]` | runs discovery alone, from the start of day D (UTC) to now, through the real fetch layer with the source's host policies: prints each reference (kind, native id, version id) and the counts; downloads no document and writes nothing to the database or the blob store |
 | `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)) |
 | `lawc replay <key> [--case C] [--update]` | replays golden fixtures (section 4) |
 | `lawc new-source <key> [--dest DIR]` | scaffolds a source package |
@@ -293,7 +294,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 also prints, on stderr, why it is held and the `lawc release <run_id>` that publishes
 it; a quarantined one why it is quarantined. Exit codes:
 `0` success (for `run`: the run was published or held); `1` a failed or quarantined
-run, a replay mismatch, or a release that could not publish; `2` a usage error, such
+run, a replay mismatch, a discovery that broke off, or a release that could not publish; `2` a usage error, such
 as an unknown source, or a run that `release` cannot release (the message says why
 and what to do); `3` the source is busy. In the image the entry point is
 `python -m lawc`, so `docker compose run --rm worker run nl_bwb` works too.

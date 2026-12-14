@@ -17,6 +17,9 @@
   and provenance.
 - [Onboarding a new source](sources/README.md): the checklist for assessing and
   building a collector for a new portal.
+- [NL consolidated legislation (BWB)](sources/nl-bwb.md): the `nl_bwb` collector:
+  BWB concepts, event files, SRU and manifests, routes and backfill, the toestand
+  parser, golden fixtures and health baselines.
 - [Fetch layer and raw snapshot store](fetch-layer.md): how collectors download
   documents, what each fetch outcome means, and how raw bytes are stored.
 - [Collector framework, runs and scheduling](collectors.md): the collector contract,

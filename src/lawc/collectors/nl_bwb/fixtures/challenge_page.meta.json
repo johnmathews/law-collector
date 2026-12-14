@@ -1,0 +1,20 @@
+{
+  "ref": {
+    "native_id": "BWBR0039792",
+    "url": "https://repository.officiele-overheidspublicaties.nl/bwb/BWBR0039792/2026-12-05_0/xml/BWBR0039792_2026-12-05_0.xml",
+    "expression_native_id": "BWBR0039792_2026-12-05_0",
+    "language": "nl",
+    "route": "events",
+    "source_modified": "2026-12-11T17:43:17+01:00",
+    "hints": {
+      "label": "2026-12-05_0",
+      "inwerkingtreding": "2026-12-05",
+      "einddatum": "9999-12-31",
+      "zichtdatum_start": "2026-12-05",
+      "zichtdatum_eind": "9999-12-31"
+    }
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/bwb/BWBR0039792/2026-12-05_0/xml/BWBR0039792_2026-12-05_0.xml",
+  "retrieved_at": "2026-12-14T15:24:43+00:00",
+  "media_type": "text/html"
+}

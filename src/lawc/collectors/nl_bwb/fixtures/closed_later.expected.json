@@ -1,0 +1,129 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "BWBR0051895",
+    "type": "zbo",
+    "aliases": [
+      {
+        "scheme": "bwb",
+        "value": "BWBR0051895"
+      },
+      {
+        "scheme": "juriconnect",
+        "value": "jci1.3:c:BWBR0051895"
+      }
+    ],
+    "metadata": {}
+  },
+  "expression": {
+    "native_id": "BWBR0051895_2025-12-05_0",
+    "language": "nl",
+    "title": "Beleidsregel toetsing erkenningen aan de Wet bevordering integriteitsbeoordelingen door het openbaar bestuur (Bibob) door de Dienst Wegverkeer",
+    "valid_from": "2025-12-05",
+    "valid_to": "2026-12-05",
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "source_declared": true,
+    "authoritative": false,
+    "authentic_url": null,
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/bwb/BWBR0051895/2025-12-05_0/xml/BWBR0051895_2025-12-05_0.xml",
+    "retrieved_at": "2026-12-14T15:21:43Z",
+    "raw_sha256": "6e13f6eaaec13e653fa6faec6c994ef732207b9ffd1db5d4f0e21ebdee53c40a",
+    "source_format": "bwb-toestand-xml",
+    "schema_version": "toestand_2016-1",
+    "metadata": {
+      "einddatum": "2026-12-04",
+      "xsd": "https://repository.officiele-overheidspublicaties.nl/Schema/BWB-toestand/2016-1/xsd/toestand_2016-1.xsd",
+      "zichtdatum_start": "2025-12-05",
+      "zichtdatum_eind": "9999-12-31",
+      "juriconnect": {
+        "/Hoofdstuk1/Artikel1": "jci1.3:c:BWBR0051895&artikel=1",
+        "/Hoofdstuk2/Artikel2": "jci1.3:c:BWBR0051895&artikel=2",
+        "/Hoofdstuk3/Artikel3": "jci1.3:c:BWBR0051895&artikel=3",
+        "/Hoofdstuk3/Artikel4": "jci1.3:c:BWBR0051895&artikel=4",
+        "/Hoofdstuk3/Artikel5": "jci1.3:c:BWBR0051895&artikel=5",
+        "/Hoofdstuk3/Artikel6": "jci1.3:c:BWBR0051895&artikel=6",
+        "/Hoofdstuk3/Artikel7": "jci1.3:c:BWBR0051895&artikel=7",
+        "/Hoofdstuk4/Artikel8": "jci1.3:c:BWBR0051895&artikel=8",
+        "/Hoofdstuk5/Artikel9": "jci1.3:c:BWBR0051895&artikel=9",
+        "/Hoofdstuk5/Artikel10": "jci1.3:c:BWBR0051895&artikel=10"
+      }
+    }
+  },
+  "provisions": [
+    {
+      "path": "/Aanhef",
+      "number": null,
+      "heading": null,
+      "text": "De directie van de Dienst Wegverkeer,\nGelet op artikel 4:81 van de Algemene wet bestuursrecht;\nBesluit:"
+    },
+    {
+      "path": "/Hoofdstuk1/Artikel1",
+      "number": "1",
+      "heading": "Begripsomschrijvingen",
+      "text": "1 De definities in artikel 1, eerste lid van de wet zijn van overeenkomstige toepassing op deze beleidsregel, voor zover niet anders gedefinieerd in deze beleidsregel.\n2 In deze beleidsregel wordt verstaan onder:\na. Minister: Minister van Infrastructuur en Waterstaat;\nb. wet: Wet bevordering integriteitsbeoordelingen door het openbaar bestuur;\nc. Bibob-toets: het onderzoek en de beoordeling door het bestuursorgaan en/of het Bureau of, en zo ja in hoeverre sprake is van de situatie als bedoeld in artikel 3, artikel 4 en artikel 9 van de wet.\nd. RDW: de Dienst Wegverkeer, als bedoeld in de Wegenverkeerswet;\ne. erkenning: basiserkenning of erkenning voor specifieke handelingen;\nf. basiserkenning: basiserkenning als bedoeld in artikel 4aua, eerste lid van de Wegenverkeerswet;\ng. erkenning voor specifieke handelingen: erkenning als bedoeld in artikel 4aud, eerste lid van de Wegenverkeerswet;\nh. erkenninghouder: een natuurlijk persoon of rechtspersoon waaraan een basiserkenning in combinatie met een of meer erkenningen voor specifieke handelingen is verleend (als bedoeld in artikel 1, eerste lid, onderdeel x van de Wegenverkeerswet).\ni. betrokkene: de erkenninghouder dan wel de aanvrager van een erkenning."
+    },
+    {
+      "path": "/Hoofdstuk2/Artikel2",
+      "number": "2",
+      "heading": "Toepassingsbereik bij aanvraag om een erkenning of reeds verleende erkenning",
+      "text": "1 De RDW kan uitvoering geven aan een Bibob-toets indien bij de aanvrager of erkenninghouder:\na. Sprake is van een nieuwe vestiging of van een inrichting van het bedrijf;\nb. Sprake is van een overname van een erkenning of toetreding van een bestuurder tot het bedrijf;\nc. Sprake is van de aanvraag van een extra erkenning door het bedrijf;\nd. Een voorafgaande aanvraag door de aanvrager is ingetrokken na aankondiging of uitvoering van een Bibob-toets;\ne. Een voorafgaande aanvraag na aankondiging of uitvoering van een Bibob-toets is geweigerd of buiten behandeling is gesteld;\nf. Op basis van gegevens uit open en/of gesloten bronnen;\ng. Op grond van:\n– informatie die bij de RDW bekend is;\n– informatie verkregen van het Bureau, zoals een tip als bedoeld in artikel 11a van de wet;\n– informatie verkregen op grond van artikel 26 van de wet;\n– overige signalen;\n– gedragingen van de aanvrager of houder van een erkenning;\n– betrokkenheid van de aanvrager of houder van een erkenning bij milieucriminaliteit, opiumwetfeiten, witwassen en/of mensenhandel.\n2 De RDW kan voorts uitvoering geven aan een Bibob-toets indien sprake is van de volgende kenmerken van de aanvrager of houder van een erkenning of de omgeving waarbinnen hij zijn activiteiten verricht:\na. onduidelijke eigendom van in gebruik genomen panden, gronden en bedrijfsmiddelen;\nb. samenwerking met bedrijven of personen met een vermoedelijk criminele achtergrond."
+    },
+    {
+      "path": "/Hoofdstuk3/Artikel3",
+      "number": "3",
+      "heading": "Beoordeling door de RDW",
+      "text": "1 Nieuw ingediende aanvragen om een beschikking worden eerst aan de reguliere eisen getoetst.\n2 Indien aan de reguliere eisen wordt voldaan en er bezwaren zijn, dan kan de RDW een Bibob-toets uitvoeren. Deze bezwaren kunnen betrekking hebben op de omstandigheden in de persoon van de aanvrager en/of met hem in verband te brengen personen zoals onder meer de personen die direct of indirect leiding geven en/of direct of indirect zeggenschap uitoefenen en/of direct of indirect vermogen verschaffen aan de betreffende activiteiten en/of onderneming of dat in het verleden hebben gedaan en/of over de organisatiestructuur en/of wijze van financiering.\n3 Indien de Bibob-toets hiertoe aanleiding geeft, doet de RDW een verzoek om informatie bij de Justitiële Informatiedienst of de politie.\n4 Indien de verkregen informatie niet de gewenste duidelijkheid verschaft om zelfstandig een beslissing te kunnen nemen, vraagt de RDW advies aan het Bureau als bedoeld in artikel 9 van de wet."
+    },
+    {
+      "path": "/Hoofdstuk3/Artikel4",
+      "number": "4",
+      "heading": "Eigen onderzoek",
+      "text": "1 De Bibob-toets start met een eigen onderzoek door de RDW.\n2 In het kader van het eigen onderzoek vult betrokkene het Bibob-vragenformulier volledig in en verstrekt de daarin verzochte gegevens en bescheiden aan de RDW binnen twee weken na dagtekening van het verzoek dit vragenformulier in te vullen.\n3 Het onderzoek naar de mate van gevaar als bedoeld in artikel 3 van de wet bestaat uit:\na. het beoordelen van de aanvraag tot het verlenen van een erkenning, dan wel het beoordelen van een reeds verleende erkenning en de daarbij overgelegde gegevens, mede aan de hand van de bij het bestuursorgaan bekende feiten en omstandigheden; en\nb. het verzamelen, bewerken en analyseren van informatie die, al dan niet door middel van gegevens zoals vermeld in het Bibob-vragenformulier en bijbehorende bijlagen, is verstrekt door de betrokkene, alsmede van gegevens die zijn verkregen uit andere bronnen die het bestuursorgaan volgens de wet kan raadplegen.\n4 De RDW kan naar aanleiding van de door de betrokkene verstrekte informatie nadere vragen stellen of stukken opvragen indien de RDW van oordeel is dat de reeds verstrekte informatie onvoldoende is om het Bibob-onderzoek volledig uit te kunnen voeren.\n5 Indien het eigen onderzoek onvoldoende uitsluitsel geeft over de mate van gevaar zoals bedoeld in artikel 3 van de wet, kan ingevolge artikel 9 van de wet advies worden ingewonnen bij het Bureau.\n6 Indien het advies van het Bureau aanleiding geeft tot aanvullende vragen, hervat de RDW het eigen onderzoek."
+    },
+    {
+      "path": "/Hoofdstuk3/Artikel5",
+      "number": "5",
+      "heading": "Informatieplicht",
+      "text": "1 De RDW informeert betrokkene schriftelijk over een adviesaanvraag aan het Bureau.\nBetrokkene wordt daarbij gewezen op de opschorting van de beslistermijn als bedoeld in artikel 15, tweede lid, van de wet.\n2 In geval een advies van het Bureau leidt tot het voornemen om een gevraagde erkenning te weigeren, een eerder verleende erkenning in te trekken, of aan een aangevraagde of reeds verstrekte erkenning aanvullende voorschriften te verbinden, wordt aan betrokkene de mogelijkheid geboden om over een kopie van het adviesrapport te beschikken.\n3 In aanvulling op het tweede lid wordt betrokkene door de RDW gewezen op zijn geheimhoudingsplicht als bedoeld in artikel 28 van de wet.\n4 In het geval een derde wordt genoemd in het advies, dan wordt deze derde de mogelijkheid geboden om over een kopie van het onderdeel van het adviesrapport te beschikken, voor zover dit betrekking heeft op deze derde.\n5 In aanvulling op het vierde lid wordt de betreffende derde door de RDW gewezen op zijn geheimhoudingsplicht als bedoeld in artikel 28 van de wet.\n6 Zowel de betrokkene als de in het advies genoemde derde dienen gewezen te worden op het feit dat beiden, onafhankelijk van elkaar, op grond van artikel 33 van de wet, het recht hebben op het indienen van een zienswijze."
+    },
+    {
+      "path": "/Hoofdstuk3/Artikel6",
+      "number": "6",
+      "heading": "Niet (volledig) invullen Bibob-vragenformulieren",
+      "text": "1 De RDW laat een aanvraag voor een erkenning buiten behandeling in geval van het niet of niet volledig invullen van het Bibob-vragenformulier dan wel het niet of niet verstrekken van de in het Bibob-vragenformulier verzochte gegevens en bescheiden, mits de betrokkene de gelegenheid heeft gehad dit gebrek te herstellen voor zover dat betrekking heeft op een relevante onderzoeksvraag die niet beantwoord kan worden.\n2 De RDW trekt een reeds verleende erkenning in voor de periode van maximaal een jaar, in geval van het niet of niet volledig invullen van het Bibob-vragenformulier dan wel het niet of niet verstrekken van de in het Bibob-vragenformulier verzochte gegevens en bescheiden, mits de betrokkene de gelegenheid heeft gehad dit gebrek te herstellen voor zover dat betrekking heeft op een relevante onderzoeksvraag die niet beantwoord kan worden. Deze intrekking wordt opgeheven indien en zodra de benodigde informatie alsnog wordt aangeleverd.\n3 De RDW weigert de aanvraag of trekt de erkenning in indien de aanvrager of erkenninghouder de informatie niet overeenkomstig de volledige waarheid verschaft voor zover deze (ontbrekende) gegevens kunnen worden betrokken bij de gevaarsbeoordeling."
+    },
+    {
+      "path": "/Hoofdstuk3/Artikel7",
+      "number": "7",
+      "heading": "Gesloten en open bronnen",
+      "text": "Onder de in artikel 1, onderdeel f, genoemde gegevens uit gesloten of open bronnen wordt onder meer verstaan:\na. berichten uit de media omtrent betrokkenheid bij criminaliteit;\nb. een strafblad;\nc. een strafrechtelijk onderzoek door het openbaar ministerie;\nd. de aanvaarding van een schikking of transactie;\ne. de aard van de gegevens uit formele aanvraagformulieren;\nf. informatie van opsporingsambtenaren, openbaar ministerie en toezichthouders van andere nationale dan wel internationale overheden\ng. onjuiste of onduidelijke gegevens uit de registers bij de Kamer van Koophandel;\nh. schikkingen, boetes en sepots in zaken waarbij toezichthouders van de Minister betrokken zijn geweest;\ni. opgelegde bestuursrechtelijke maatregelen in de laatste twee jaar afkomstig van andere bestuurs- c.q. opsporingsorganen, eventueel door tussenkomst van het Bureau;\nj. delicten blijkend uit handhavingsdocumenten;\nk. gebleken faillissementen in het verleden;\nl. gebleken ongebruikelijke wijze van financieren;\nm. ondoorzichtige bedrijfsconstructies of eigendom van inactieve rechtspersonen;\nn. verplichte bedrijfsdocumenten die gemanipuleerd of verouderd zijn; of\no. veelvuldige personeels- en bestuurswisselingen."
+    },
+    {
+      "path": "/Hoofdstuk4/Artikel8",
+      "number": "8",
+      "heading": "Conclusie naar aanleiding van Bibob-toets",
+      "text": "1 De conclusie van het Bibob-onderzoek heeft de volgende resultaten:\na. de erkenning wordt verleend of in stand gelaten;\nb. er worden voorschriften verbonden aan de erkenningen die erop gericht zijn de mate van gevaar weg te nemen of te beperken;\nc. de aanvraag voor een erkenning of een reeds verleende erkenning wordt ingetrokken.\n2 Ernstig gevaar wordt in ieder geval aangenomen indien sprake is van milieucriminaliteit, opiumwetfeiten witwassen en/of mensenhandel.\n3 In het geval een transactie in de zin van artikel 74 van het Wetboek van Strafrecht is aangegaan of een vaststellingsovereenkomst in de zin van artikel 7:900 BW met een overheidslichaam is gesloten, kan daarin aanleiding worden gezien om de onderliggende feiten anders te wegen dan wanneer die transactie of vaststellingsovereenkomst niet zou bestaan.\n4 De RDW kan in bijzondere omstandigheden van deze beleidsregel afwijken, met name wanneer deze beleidsregel in die bijzondere omstandigheid niet voorziet, voor zover dit, gelet op het achterhalen, voorkomen of tegengaan van misbruik van een erkenning niet zal leiden tot onevenredigheid."
+    },
+    {
+      "path": "/Hoofdstuk5/Artikel9",
+      "number": "9",
+      "heading": null,
+      "text": "Deze beleidsregel treedt in werking met ingang van de dag na de datum van uitgifte van de Staatscourant waarin zij wordt geplaatst."
+    },
+    {
+      "path": "/Hoofdstuk5/Artikel10",
+      "number": "10",
+      "heading": null,
+      "text": "Deze beleidsregel wordt aangehaald als: Beleidsregel toetsing erkenningen aan de Wet bevordering integriteitsbeoordelingen door het openbaar bestuur (Bibob) door de Dienst Wegverkeer."
+    },
+    {
+      "path": "/SlotformulierEnOndertekening",
+      "number": null,
+      "heading": null,
+      "text": "De directie van de RDW,\nJ. Woudstra\nAlgemeen Directeur"
+    }
+  ]
+}
