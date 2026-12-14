@@ -1,0 +1,14 @@
+# Keeps the SHA-pinned GitHub Actions (and the uv lockfile) up to date with weekly PRs.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly

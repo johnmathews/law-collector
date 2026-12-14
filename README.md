@@ -3,6 +3,71 @@
 A service that collects law documents from official public portals in several
 countries, monitors them for changes, and serves them through a paid API.
 
-Status: in design. The architecture and build plan are being written; no code
-exists yet. Design documents will live in `docs/`, and the development log in
-`journal/`.
+Status: early build (milestone M1: Dutch and EU legislation and gazettes). The project
+scaffold, local stack and CI exist; the collectors and the API are being built.
+Design documents live in `docs/`, and the development log in `journal/`.
+
+- [Documentation](docs/README.md): architecture, data model, ADRs (start at [decisions in force](docs/adr/in-force.md)), source onboarding and the docs CI gates.
+
+## Run it locally
+
+You need git, [uv](https://docs.astral.sh/uv/), Docker with Compose v2, and `make`.
+
+```sh
+git clone https://github.com/johnmathews/law-collector.git
+cd law-collector
+cp .env.example .env     # local-only values; `make up` does this if .env is missing
+make up                  # builds the image, starts the stack, waits until all are healthy
+```
+
+`make up` starts five services and returns once every one is healthy:
+
+| Service | What it is | On your machine |
+| --- | --- | --- |
+| `postgres` | Postgres 17 with pgvector | `localhost:15432`, user `lawc`, database `lawc` |
+| `garage` | Garage, the S3-compatible store for raw snapshots | S3 API at `http://localhost:3900` |
+| `garage-init` | one-shot job: lays out Garage, creates bucket `lawc-raw` and the access key | exits when done |
+| `api` | the HTTP API (a placeholder for now) | `http://localhost:8100` |
+| `worker` | the background worker (a placeholder for now) | metrics at `http://localhost:9101/metrics` |
+
+Check it is up:
+
+```sh
+docker compose ps                         # every service "healthy"; garage-init "Exited (0)"
+curl http://localhost:8100/healthz        # {"status":"ok","version":"0.1.0"}
+curl http://localhost:8100/metrics        # Prometheus metrics
+```
+
+Ports bind to `127.0.0.1` only. If a port is taken, change it in `.env`
+(`LAWC_POSTGRES_HOST_PORT`, `LAWC_GARAGE_S3_HOST_PORT`, `LAWC_API_HOST_PORT`,
+`LAWC_WORKER_METRICS_HOST_PORT`).
+
+Stop it with `make down`. The data stays in named Docker volumes (`law-collector_pgdata`,
+`law-collector_garage-meta`, `law-collector_garage-data`) and is there on the next
+`make up`, from any checkout.
+
+**Demo login:** `demo@example.com` / `demo-password` (username `demo`), local only. The
+accounts that use it arrive with the API keys and the subscriber web app.
+
+## Develop
+
+```sh
+make install    # uv sync: creates .venv with the locked dependencies
+make lint       # ruff (lint and format check) and mypy --strict
+make test       # pytest with coverage
+make format     # apply ruff fixes and formatting
+make help       # every target
+```
+
+Settings are environment variables with the `LAWC_` prefix, read from `.env`
+(see `.env.example` and `src/lawc/config.py`). The image runs one role per container:
+`python -m lawc api` or `python -m lawc worker`.
+
+## CI and releases
+
+- `.github/workflows/ci.yml` runs on every pull request and push to `main`: lint, types,
+  tests, a Docker build, and `ci-ok`, which passes only when all of them pass.
+- `.github/workflows/release.yml` builds the image on every push to `main` and pushes it
+  to `ghcr.io/johnmathews/law-collector` as `latest` and `sha-<short sha>`.
+
+Changes land by pull request; see `CLAUDE.md` for the project rules.

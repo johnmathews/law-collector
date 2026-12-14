@@ -1,0 +1,101 @@
+"""Typed settings, read from `LAWC_*` environment variables and a local `.env` file.
+
+Defaults point at the local Compose stack as seen from the host (`make up`), so tests and
+host-side commands work after `cp .env.example .env`. Inside Compose, `docker-compose.yml`
+overrides the host names (`postgres`, `garage`).
+"""
+
+from functools import lru_cache
+from typing import Literal, Self
+
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+Environment = Literal["local", "test", "production"]
+
+# Local-only values, public on purpose (they are also in `.env.example`). A production
+# process refuses to start with any of them, so a missing variable cannot fall back to them.
+LOCAL_DATABASE_URL = "postgresql+psycopg://lawc:lawc-local-password@localhost:15432/lawc"
+LOCAL_S3_ACCESS_KEY_ID = "GK0123456789abcdef01234567"
+LOCAL_S3_SECRET_ACCESS_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"  # noqa: S105
+
+
+class Settings(BaseSettings):
+    """Every runtime setting the service reads. One instance per process (`get_settings`)."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="LAWC_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        # `.env` also holds Compose-only keys (POSTGRES_*, GARAGE_*): skip them.
+        extra="ignore",
+    )
+
+    env: Environment = "local"
+    log_level: LogLevel = "INFO"
+
+    # Postgres, through SQLAlchemy on psycopg 3. Hidden from repr: it holds a password.
+    database_url: str = Field(
+        default=LOCAL_DATABASE_URL,
+        repr=False,
+    )
+
+    # Garage, through its S3 API.
+    s3_endpoint_url: str = "http://localhost:3900"
+    s3_region: str = "garage"
+    s3_bucket: str = "lawc-raw"
+    s3_access_key_id: str = LOCAL_S3_ACCESS_KEY_ID
+    s3_secret_access_key: SecretStr = SecretStr(LOCAL_S3_SECRET_ACCESS_KEY)
+
+    # Processes. The API serves /metrics on its own port; the worker on `metrics_port`.
+    api_host: str = "0.0.0.0"  # noqa: S104  (listens on all interfaces inside its container)
+    api_port: int = Field(default=8000, ge=0, le=65535)
+    metrics_port: int = Field(default=9100, ge=0, le=65535)
+    worker_interval_seconds: float = Field(default=30.0, gt=0)
+
+    # The standard local demo login (see CLAUDE.md). The account itself is seeded by the
+    # accounts work (W13/W17); every seed must check `demo_login_allowed` first.
+    demo_email: str = "demo@example.com"
+    demo_password: SecretStr = SecretStr("demo-password")
+    demo_username: str = "demo"
+
+    @field_validator("database_url")
+    @classmethod
+    def _must_be_postgres(cls, value: str) -> str:
+        if not value.startswith(("postgresql://", "postgresql+psycopg://")):
+            msg = "LAWC_DATABASE_URL must start with postgresql+psycopg:// (or postgresql://)"
+            raise ValueError(msg)
+        return value
+
+    @model_validator(mode="after")
+    def _production_needs_real_credentials(self) -> Self:
+        if self.env != "production":
+            return self
+        local = [
+            name
+            for name, used in (
+                ("LAWC_DATABASE_URL", self.database_url == LOCAL_DATABASE_URL),
+                ("LAWC_S3_ACCESS_KEY_ID", self.s3_access_key_id == LOCAL_S3_ACCESS_KEY_ID),
+                (
+                    "LAWC_S3_SECRET_ACCESS_KEY",
+                    self.s3_secret_access_key.get_secret_value() == LOCAL_S3_SECRET_ACCESS_KEY,
+                ),
+            )
+            if used
+        ]
+        if local:
+            msg = f"LAWC_ENV=production but these still hold local-only values: {', '.join(local)}"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def demo_login_allowed(self) -> bool:
+        """The demo account exists only on a local stack, never on a deployed one."""
+        return self.env == "local"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the process-wide settings, read once."""
+    return Settings()

@@ -1,0 +1,12 @@
+# Banana in Last updated
+
+**Status:** active. **Last updated:** banana. **Last verified:** not yet — a reason. **Supersedes:** none.
+
+
+> Purpose
+>
+> A fixture for the status-stamp gate.
+
+## 1. Body
+
+Text.

@@ -1,0 +1,115 @@
+# law-collector local stack: `make up`, `make down`. See README.md.
+# The project name is fixed so every checkout and worktree shares the same named volumes:
+# local data survives `make down`, rebuilds and worktree removal. Never `down -v`.
+# Ports bind to 127.0.0.1 only. Values come from .env (copied from .env.example).
+
+name: law-collector
+
+x-app: &app
+  image: law-collector:local
+  build: .
+  env_file: .env
+  environment:
+    # Container-to-container addresses replace the host-side ones in .env.
+    LAWC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    LAWC_S3_ENDPOINT_URL: http://garage:3900
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "127.0.0.1:${LAWC_POSTGRES_HOST_PORT:-15432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  garage:
+    image: dxflrs/garage:v2.6.0
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN}
+      GARAGE_METRICS_TOKEN: ${GARAGE_METRICS_TOKEN}
+    ports:
+      - "127.0.0.1:${LAWC_GARAGE_S3_HOST_PORT:-3900}:3900"
+    volumes:
+      - ./deploy/garage/garage.toml:/etc/garage.toml:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+    healthcheck:
+      # The image has no shell or curl; `garage status` asks the daemon over RPC.
+      test: ["CMD", "/garage", "status"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+
+  # One-shot: lays out the single node, imports the key and creates the bucket.
+  # Idempotent, so it runs on every `make up`. Uses the app image for its Python.
+  garage-init:
+    image: law-collector:local
+    build: .
+    entrypoint: ["python", "/opt/garage-init/init.py"]
+    command: []
+    environment:
+      GARAGE_ADMIN_URL: http://garage:3903
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN}
+      LAWC_S3_ACCESS_KEY_ID: ${LAWC_S3_ACCESS_KEY_ID}
+      LAWC_S3_SECRET_ACCESS_KEY: ${LAWC_S3_SECRET_ACCESS_KEY}
+      LAWC_S3_BUCKET: ${LAWC_S3_BUCKET}
+    volumes:
+      - ./deploy/garage/init.py:/opt/garage-init/init.py:ro
+    depends_on:
+      garage:
+        condition: service_healthy
+    restart: "no"
+
+  worker:
+    <<: *app
+    command: ["worker"]
+    ports:
+      - "127.0.0.1:${LAWC_WORKER_METRICS_HOST_PORT:-9101}:9100"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9100/metrics', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      garage-init:
+        condition: service_completed_successfully
+
+  api:
+    <<: *app
+    command: ["api"]
+    ports:
+      - "127.0.0.1:${LAWC_API_HOST_PORT:-8100}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      garage-init:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
+  garage-meta:
+  garage-data:

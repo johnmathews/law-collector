@@ -1,0 +1,11 @@
+# Link and anchor check for the Markdown docs, run by .github/workflows/docs.yml
+# (job docs-links). Local files only: links to other sites are not checked.
+offline = true
+
+# Anchors are checked with the --include-fragments flag on the command line. The
+# config key changed type in lychee 0.24 (bool to string), and the bare flag works
+# in old and new releases alike.
+
+# The known-bad fixtures exist to fail, and CI checks them separately.
+# Paths are regular expressions.
+exclude_path = ["tests/scripts/fixtures/", "(^|/)\\.venv/", "(^|/)node_modules/"]

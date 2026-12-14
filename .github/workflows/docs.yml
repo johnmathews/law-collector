@@ -1,0 +1,140 @@
+# Documentation gates: links and anchors, living-doc status stamps, and the ADR digest.
+# Unfiltered on purpose: a path filter would stop the required `docs-ok` check from
+# reporting on PRs that miss the filter. Require only `docs-ok` in branch protection.
+#
+# Each job runs its gate on the real tree, then on a known-bad fixture, and fails if
+# the fixture passes: a gate that cannot go red proves nothing.
+name: Docs
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.13.15"
+
+jobs:
+  docs-links:
+    name: docs-links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check links and anchors in every Markdown file
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          lycheeVersion: v0.24.2
+          args: --config lychee.toml --include-fragments --no-progress './**/*.md'
+          fail: true
+          jobSummary: true
+
+      - name: Run the check on a doc with a broken anchor
+        id: known-bad
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          lycheeVersion: v0.24.2
+          # Its own config: the repository's lychee.toml excludes the fixtures, and an
+          # excluded input passes with "No files found".
+          args: >-
+            --config tests/scripts/fixtures/lychee/lychee.toml --include-fragments
+            --no-progress tests/scripts/fixtures/lychee/broken-anchor.md
+          fail: false
+          jobSummary: false
+
+      - name: Require the broken anchor to fail the check
+        env:
+          EXIT_CODE: ${{ steps.known-bad.outputs.exit_code }}
+        run: |
+          # lychee exits 2 when it finds broken links. Any other code means the run
+          # did not check the fixture, so the gate's ability to go red is unproven.
+          if [ "$EXIT_CODE" != "2" ]; then
+            echo "::error::lychee exited '$EXIT_CODE' on the broken-anchor fixture; expected 2"
+            exit 1
+          fi
+          echo "lychee rejected the broken anchor, as it should"
+
+  docs-stamps:
+    name: docs-stamps
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The stamp gate reads git history to see whether covered paths changed.
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - name: Check the status stamp on every living doc
+        run: uv run --no-project --python 3.13 scripts/check_doc_stamps.py
+
+      - name: Require a living doc without a stamp to fail the check
+        run: |
+          set +e
+          uv run --no-project --python 3.13 scripts/check_doc_stamps.py \
+            --docs tests/scripts/fixtures/stamps/docs-no-stamp > out.txt 2>&1
+          code=$?
+          set -e
+          cat out.txt
+          if [ "$code" != "1" ] || ! grep -q "living.md: S1" out.txt; then
+            echo "::error::the stamp gate passed a living doc with no stamp (exit $code)"
+            exit 1
+          fi
+
+  docs-adr-digest:
+    name: docs-adr-digest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - name: Check that docs/adr/in-force.md accounts for every ADR
+        run: uv run --no-project --python 3.13 scripts/check_adr_digest.py
+
+      - name: Run the checker's own cases
+        run: uv run --no-project --python 3.13 scripts/check_adr_digest.py --selftest
+
+      - name: Require an ADR missing from the digest to fail the check
+        run: |
+          set +e
+          uv run --no-project --python 3.13 scripts/check_adr_digest.py \
+            tests/scripts/fixtures/adr_digest/bad > out.txt 2>&1
+          code=$?
+          set -e
+          cat out.txt
+          if [ "$code" != "1" ] || ! grep -q "D2 ADR-0002" out.txt; then
+            echo "::error::the digest gate passed a log with an unaccounted ADR (exit $code)"
+            exit 1
+          fi
+
+  docs-ok:
+    name: docs-ok
+    if: always()
+    needs: [docs-links, docs-stamps, docs-adr-digest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every docs job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "docs job results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != "success" ]; then
+              echo "::error::a docs job did not pass ($result)"
+              exit 1
+            fi
+          done
