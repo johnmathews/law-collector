@@ -1,6 +1,7 @@
 # Documentation gates: links and anchors, living-doc status stamps, and the ADR digest.
-# Unfiltered on purpose: a path filter would stop the required `docs-ok` check from
-# reporting on PRs that miss the filter. Require only `docs-ok` in branch protection.
+# Runs on every change, code included: a code change can make a living doc due (its
+# **Covers** paths). `docs-ok` reports on every PR but is not a required check, so a
+# docs problem shows red without blocking a merge (owner's decision, 2026-12-14).
 #
 # Each job runs its gate on the real tree, then on a known-bad fixture, and fails if
 # the fixture passes: a gate that cannot go red proves nothing.

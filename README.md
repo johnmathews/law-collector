@@ -53,8 +53,9 @@ accounts that use it arrive with the API keys and the subscriber web app.
 
 ```sh
 make install    # uv sync: creates .venv with the locked dependencies
+make check      # what CI runs for your change (docs-only: just the docs gates)
 make lint       # ruff (lint and format check) and mypy --strict
-make test       # pytest with coverage
+make test       # pytest with coverage, across every CPU
 make format     # apply ruff fixes and formatting
 make help       # every target
 ```
@@ -67,8 +68,13 @@ and replays sources (`uv run lawc --help`; [the collector framework](docs/collec
 ## CI and releases
 
 - `.github/workflows/ci.yml` runs on every pull request and push to `main`: lint, types,
-  tests, a Docker build, and `ci-ok`, which passes only when all of them pass.
-- `.github/workflows/release.yml` builds the image on every push to `main` and pushes it
-  to `ghcr.io/johnmathews/law-collector` as `latest` and `sha-<short sha>`.
+  tests and a Docker build in parallel, then `ci-ok`, which passes only when all of them
+  pass. `ci-ok` is the one check required to merge into `main`. A docs-only change skips
+  the four legs, and `ci-ok` passes.
+- `.github/workflows/docs.yml` checks links, doc status stamps and the ADR digest
+  (`docs-ok`). It reports on every change but does not block a merge.
+- `.github/workflows/release.yml` builds the image on every push to `main` that changes
+  more than docs, and pushes it to `ghcr.io/johnmathews/law-collector` as `latest` and
+  `sha-<short sha>`.
 
 Changes land by pull request; see `CLAUDE.md` for the project rules.

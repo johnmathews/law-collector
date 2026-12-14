@@ -28,6 +28,7 @@ dev = [
     "pytest>=9.2",
     "pytest-asyncio>=1.0",
     "pytest-cov>=7.1",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.17",
     "types-boto3[s3]>=1.44",
     "types-croniter>=6.2.4.20261122",

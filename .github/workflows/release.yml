@@ -6,6 +6,13 @@ name: Release
 on:
   push:
     branches: [main]
+    # A docs-only push changes nothing in the image. Same paths as scripts/change_scope.py.
+    # (A path filter is safe here: release is not a required check.)
+    paths-ignore:
+      - "docs/**"
+      - "journal/**"
+      - "*.md"
+      - "lychee.toml"
   workflow_dispatch:
 
 permissions:

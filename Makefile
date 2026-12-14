@@ -3,10 +3,12 @@
 
 COMPOSE ?= docker compose
 WAIT_TIMEOUT ?= 300
+# What `make check` compares your change with.
+BASE ?= origin/main
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install lint ruff typecheck format test up down ps logs migrate
+.PHONY: help install check lint ruff typecheck format test test-serial docs-check up down ps logs migrate
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -14,7 +16,16 @@ help: ## List the targets
 install: ## Create .venv and install locked dependencies
 	uv sync --frozen
 
-lint: ruff typecheck ## All static checks: ruff, then mypy
+check: ## What CI runs for your change: docs gates only if docs-only, else everything in parallel
+	@scope=$$(python3 scripts/change_scope.py --base $(BASE) --worktree) || exit $$?; \
+	echo "change scope against $(BASE): $$scope"; \
+	if [ "$$scope" = docs ]; then \
+		$(MAKE) --no-print-directory docs-check; \
+	else \
+		$(MAKE) --no-print-directory -j 4 --output-sync=target ruff typecheck test docs-check; \
+	fi
+
+lint: ruff typecheck ## All static checks: ruff and mypy (in parallel with make -j)
 
 ruff: ## Lint and check formatting with ruff
 	uv run ruff check .
@@ -27,8 +38,20 @@ format: ## Fix lint findings that ruff can fix, and format the code
 	uv run ruff check --fix .
 	uv run ruff format .
 
-test: ## Run the tests with coverage
+test: ## Run the tests with coverage, across every CPU (pytest-xdist)
+	uv run pytest -n auto
+
+test-serial: ## Run the tests in one process (easier to debug)
 	uv run pytest
+
+docs-check: ## The docs gates: links and anchors (needs lychee), status stamps, ADR digest
+	@if command -v lychee >/dev/null 2>&1; then \
+		lychee --config lychee.toml --include-fragments --no-progress './**/*.md'; \
+	else \
+		echo "docs-check: lychee is not installed, so links were not checked (brew install lychee)." >&2; \
+	fi
+	python3 scripts/check_doc_stamps.py
+	python3 scripts/check_adr_digest.py
 
 .env:
 	@cp .env.example .env
