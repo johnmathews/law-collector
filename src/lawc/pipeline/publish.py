@@ -1,0 +1,437 @@
+"""Judging and publishing a run: its staged items against the published state, once.
+
+`publish_run` runs one transaction:
+
+1. lock the run's row (`FOR UPDATE`), check it finished and has no verdict yet, and take
+   the source's publish lock (`pg_advisory_xact_lock(PUBLISH_LOCK_CLASS, source_id)`),
+   so two publishes of one source never interleave;
+2. in a savepoint, apply every staged item in staging order against the state current
+   now (`lawc.pipeline.apply`): works, aliases, expressions, provisions, versions,
+   tombstones. This yields the change set (`ChangeSummary`) and the change events it
+   would emit;
+3. ask the `VerdictProvider`, inside the savepoint (it may read the applied state). An
+   item that cannot be applied, or a provider that raises, makes the run `quarantined`;
+4. keep the savepoint only for `publishable`, else roll it back;
+5. write `run.verdict`, `verdict_reason`, `changed_count` and `stats["publish"]`, then,
+   for a publishable run only, append the change events, last, so the change-event
+   triggers (one writer at a time, publishable runs only) hold their lock briefly.
+
+`release_run` publishes a held run the same way, against the state current at release,
+without asking for a verdict again. `takedown` withdraws a work or an expression on
+request, outside any run. docs/pipeline.md §3, §6 and §7 give the rules.
+"""
+
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+from prometheus_client import Counter as PromCounter
+from sqlalchemy import func, insert, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from lawc.collectors.source_config import SourceConfig
+from lawc.db.models import (
+    ChangeEvent,
+    Expression,
+    Run,
+    RunKind,
+    RunStatus,
+    RunVerdict,
+    Source,
+    Tombstone,
+    TombstoneReason,
+    Work,
+)
+from lawc.db.repository import work_is_visible
+from lawc.pipeline.apply import Applier, ApplyError, PendingEvent, short_error, withdrawn_event
+from lawc.pipeline.errors import (
+    PublishFailedError,
+    ReleaseRefusedError,
+    RunAlreadyJudgedError,
+    RunNotFinishedError,
+    UnknownRunError,
+)
+from lawc.pipeline.staging import StagedItemError, load_staged
+from lawc.pipeline.verdicts import ChangeSummary, RunFacts, RunReview, Verdict, VerdictProvider
+
+log = logging.getLogger("lawc.pipeline")
+
+PUBLISH_LOCK_CLASS = 0x6C617770
+"""The first key of the per-source publish lock ("lawp"); the second is the source id."""
+
+CHANGE_EVENTS = PromCounter(
+    "lawc_pipeline_change_events", "Change events published by runs.", ["source", "kind"]
+)
+VERDICTS = PromCounter("lawc_pipeline_verdicts", "Verdicts given to runs.", ["source", "verdict"])
+
+# --- what publishing returns ------------------------------------------------------ #
+
+
+@dataclass(frozen=True, slots=True)
+class PublishOutcome:
+    """A run's verdict and what publishing it did (or would have done).
+
+    `changes` is the change set against the state at publish time; `events` is the
+    number of change events written (0 unless `published`).
+    """
+
+    run_id: int
+    source_key: str
+    verdict: RunVerdict
+    reason: str
+    published: bool
+    changes: ChangeSummary
+    events: int
+
+    def summary(self) -> dict[str, Any]:
+        """The outcome as JSON-ready values."""
+        return {
+            "run_id": self.run_id,
+            "source": self.source_key,
+            "verdict": self.verdict.value,
+            "verdict_reason": self.reason,
+            "published": self.published,
+            "events": self.events,
+            "changes": self.changes.as_json(),
+        }
+
+
+# --- the publish transaction ------------------------------------------------------ #
+
+
+@dataclass(frozen=True, slots=True)
+class _LockedRun:
+    facts: RunFacts
+    verdict: RunVerdict | None
+    verdict_reason: str | None
+
+
+async def _lock_run(session: AsyncSession, run_id: int) -> _LockedRun | None:
+    row = (
+        await session.execute(
+            select(
+                Run.id,
+                Run.source_id,
+                Source.key,
+                Run.kind,
+                Run.status,
+                Run.error,
+                Run.discovered_count,
+                Run.fetched_count,
+                Run.parsed_count,
+                Run.failed_count,
+                Run.stats,
+                Run.verdict,
+                Run.verdict_reason,
+            )
+            .join(Source, Source.id == Run.source_id)
+            .where(Run.id == run_id)
+            .with_for_update(of=Run)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    facts = RunFacts(
+        id=row.id,
+        source_id=row.source_id,
+        source_key=row.key,
+        kind=RunKind(row.kind),
+        status=RunStatus(row.status),
+        error=row.error,
+        discovered_count=row.discovered_count,
+        fetched_count=row.fetched_count,
+        parsed_count=row.parsed_count,
+        failed_count=row.failed_count,
+        stats=dict(row.stats),
+    )
+    verdict = RunVerdict(row.verdict) if row.verdict is not None else None
+    return _LockedRun(facts=facts, verdict=verdict, verdict_reason=row.verdict_reason)
+
+
+async def _source_lock(session: AsyncSession, source_id: int) -> None:
+    await session.execute(select(func.pg_advisory_xact_lock(PUBLISH_LOCK_CLASS, source_id)))
+
+
+async def _published_works(session: AsyncSession, source_id: int) -> int:
+    """The source's works visible now: the hold rule's denominator."""
+    count = await session.scalar(
+        select(func.count())
+        .select_from(Work)
+        .where(Work.source_id == source_id, work_is_visible(Work.id))
+    )
+    return int(count or 0)
+
+
+async def _apply_all(publisher: Applier, run_id: int) -> str | None:
+    """Apply a run's staged items; return why it failed, or None."""
+    try:
+        staged = await load_staged(publisher.session, run_id)
+        for entry in staged:
+            await publisher.apply(entry)
+        await publisher.session.flush()
+    except (StagedItemError, ApplyError) as error:
+        return f"could not compute the change set: {error}"
+    except Exception as error:  # the final flush: no single item to name
+        return f"could not compute the change set: {short_error(error)}"
+    return None
+
+
+async def _record(
+    session: AsyncSession,
+    run: RunFacts,
+    verdict: Verdict,
+    changes: ChangeSummary,
+    events: list[PendingEvent],
+) -> int:
+    """Write the verdict on the run; for a publishable run, append its events."""
+    stats = {**run.stats, "publish": changes.as_json()}
+    await session.execute(
+        update(Run)
+        .where(Run.id == run.id)
+        .values(
+            verdict=verdict.verdict,
+            verdict_reason=verdict.reason,
+            changed_count=changes.changed_items,
+            stats=stats,
+        )
+    )
+    if verdict.verdict is not RunVerdict.PUBLISHABLE or not events:
+        return 0
+    await session.flush()  # the verdict first: the trigger checks it at each insert
+    await session.execute(
+        insert(ChangeEvent),
+        [
+            {
+                "kind": event.kind,
+                "work_id": event.work_id,
+                "expression_id": event.expression_id,
+                "previous_expression_id": event.previous_expression_id,
+                "provision_id": event.provision_id,
+                "provision_version_id": event.provision_version_id,
+                "previous_provision_version_id": event.previous_provision_version_id,
+                "run_id": run.id,
+                "details": event.details,
+            }
+            for event in events
+        ],
+    )
+    return len(events)
+
+
+def _count(outcome: PublishOutcome) -> None:
+    VERDICTS.labels(outcome.source_key, outcome.verdict.value).inc()
+    if outcome.published:
+        for kind, count in outcome.changes.events.items():
+            CHANGE_EVENTS.labels(outcome.source_key, kind).inc(count)
+    log.info(
+        "run judged: %s",
+        outcome.verdict.value,
+        extra={
+            "source": outcome.source_key,
+            "run_id": outcome.run_id,
+            "verdict": outcome.verdict.value,
+            "verdict_reason": outcome.reason,
+            "events": outcome.events,
+        },
+    )
+
+
+async def publish_run(
+    session_factory: async_sessionmaker[AsyncSession],
+    run_id: int,
+    *,
+    config: SourceConfig,
+    provider: VerdictProvider,
+) -> PublishOutcome:
+    """Judge a finished run and publish its staged items if the verdict is publishable.
+
+    Raises `UnknownRunError`, `RunNotFinishedError` or `RunAlreadyJudgedError` (nothing
+    is written then). A staged item that cannot be applied, or a provider that raises,
+    gives the verdict `quarantined`.
+    """
+    async with session_factory() as session, session.begin():
+        locked = await _lock_run(session, run_id)
+        if locked is None:
+            raise UnknownRunError(run_id)
+        run = locked.facts
+        if run.status is RunStatus.RUNNING:
+            raise RunNotFinishedError(run_id)
+        if locked.verdict is not None:
+            raise RunAlreadyJudgedError(run_id, locked.verdict.value)
+        await _source_lock(session, run.source_id)
+
+        changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
+        publisher = Applier(session, run, changes)
+        savepoint = await session.begin_nested()
+        failure = await _apply_all(publisher, run_id)
+        if failure is not None:
+            verdict = Verdict(
+                RunVerdict.QUARANTINED,
+                f"{failure}; nothing was published and the raw data stays staged",
+            )
+        else:
+            try:
+                verdict = await provider.judge(
+                    RunReview(run=run, config=config, changes=changes, session=session)
+                )
+            except Exception as error:  # fail closed: no verdict, no publication
+                log.exception("the verdict provider failed", extra={"run_id": run_id})
+                verdict = Verdict(
+                    RunVerdict.QUARANTINED,
+                    f"the verdict provider failed ({short_error(error)}), so the run is "
+                    "quarantined; nothing was published",
+                )
+        if verdict.verdict is RunVerdict.PUBLISHABLE:
+            await savepoint.commit()
+        else:
+            await savepoint.rollback()
+        written = await _record(session, run, verdict, changes, publisher.events)
+
+    outcome = PublishOutcome(
+        run_id=run_id,
+        source_key=run.source_key,
+        verdict=verdict.verdict,
+        reason=verdict.reason,
+        published=verdict.verdict is RunVerdict.PUBLISHABLE,
+        changes=changes,
+        events=written,
+    )
+    _count(outcome)
+    return outcome
+
+
+def _refusal(locked: _LockedRun | None, run_id: int) -> str | None:
+    """Why `release_run` cannot release the run, or None for a held run."""
+    if locked is None:
+        return f"there is no run with id {run_id}; check the id (`lawc run` prints it as run_id)"
+    run, verdict, reason = locked.facts, locked.verdict, locked.verdict_reason
+    collect_again = f"`lawc run {run.source_key}`"
+    if verdict is RunVerdict.HELD:
+        return None
+    if verdict is RunVerdict.PUBLISHABLE:
+        return "it is already published; there is nothing to release"
+    if verdict is RunVerdict.QUARANTINED:
+        return (
+            f"it is quarantined ({reason}), and a quarantined run is never published; "
+            f"fix the cause, then collect again with {collect_again}"
+        )
+    if verdict is RunVerdict.BLOCKED:
+        return (
+            f"it is blocked ({reason}): the source refused our requests, so what it found "
+            f"is incomplete; once the source answers again, collect with {collect_again}"
+        )
+    if run.status is RunStatus.RUNNING:
+        return "it is still running; wait for it to finish, then release it if it is held"
+    return (
+        "it was never judged (it ended before the pipeline gave it a verdict), so only a "
+        f"held run can be released; collect again with {collect_again}"
+    )
+
+
+async def release_run(
+    session_factory: async_sessionmaker[AsyncSession],
+    run_id: int,
+    *,
+    reason: str | None = None,
+) -> PublishOutcome:
+    """Publish a held run against the state current now (`lawc release`).
+
+    The hold rule is not applied again: a person reviewed the run. Raises
+    `ReleaseRefusedError` for a run that is not held, and `PublishFailedError` when a
+    staged item cannot be applied (the run stays held, nothing is published).
+    """
+    async with session_factory() as session, session.begin():
+        locked = await _lock_run(session, run_id)
+        refusal = _refusal(locked, run_id)
+        if refusal is not None or locked is None:
+            raise ReleaseRefusedError(run_id, refusal or "")
+        run = locked.facts
+        await _source_lock(session, run.source_id)
+
+        changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
+        publisher = Applier(session, run, changes)
+        failure = await _apply_all(publisher, run_id)
+        if failure is not None:
+            raise PublishFailedError(run_id, failure)
+        released = f"released by hand: {reason}" if reason else "released by hand"
+        verdict = Verdict(
+            RunVerdict.PUBLISHABLE, f"{released}; it was held: {locked.verdict_reason}"
+        )
+        written = await _record(session, run, verdict, changes, publisher.events)
+
+    outcome = PublishOutcome(
+        run_id=run_id,
+        source_key=run.source_key,
+        verdict=verdict.verdict,
+        reason=verdict.reason,
+        published=True,
+        changes=changes,
+        events=written,
+    )
+    _count(outcome)
+    return outcome
+
+
+# --- takedowns -------------------------------------------------------------------- #
+
+
+async def takedown(
+    session: AsyncSession,
+    *,
+    work_id: int | None = None,
+    expression_id: int | None = None,
+    note: str | None = None,
+) -> bool:
+    """Withdraw a work or an expression on request: a tombstone and one `withdrawn` event.
+
+    Runs in the caller's transaction, outside any run (`run_id` NULL, reason
+    `takedown`). Returns False, and writes nothing, when it is withdrawn already.
+    Raises ValueError unless exactly one of `work_id` and `expression_id` is given, and
+    LookupError for an id that does not exist.
+    """
+    expression: Expression | None = None
+    if expression_id is not None and work_id is None:
+        expression = await session.get(Expression, expression_id)
+        if expression is None:
+            msg = f"there is no expression with id {expression_id}"
+            raise LookupError(msg)
+        target_work_id = expression.work_id
+    elif work_id is not None and expression_id is None:
+        target_work_id = work_id
+    else:
+        msg = "give exactly one of work_id and expression_id"
+        raise ValueError(msg)
+    work = await session.get(Work, target_work_id)
+    if work is None:
+        msg = f"there is no work with id {target_work_id}"
+        raise LookupError(msg)
+    await _source_lock(session, work.source_id)
+
+    targets = [Tombstone.work_id == target_work_id]
+    if expression_id is not None:
+        targets.append(Tombstone.expression_id == expression_id)
+    for target in targets:
+        if await session.scalar(select(Tombstone.id).where(target)) is not None:
+            return False
+
+    session.add(
+        Tombstone(
+            work_id=None if expression is not None else target_work_id,
+            expression_id=expression_id,
+            reason=TombstoneReason.TAKEDOWN,
+            note=note,
+        )
+    )
+    event = withdrawn_event(target_work_id, expression, TombstoneReason.TAKEDOWN, note)
+    await session.flush()
+    session.add(
+        ChangeEvent(
+            kind=event.kind,
+            work_id=event.work_id,
+            expression_id=event.expression_id,
+            run_id=None,
+            details=event.details,
+        )
+    )
+    await session.flush()
+    return True

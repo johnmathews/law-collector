@@ -16,7 +16,7 @@ from lawc import cli
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
 from lawc.config import Settings, get_settings
-from lawc.db.models import Run
+from lawc.db.models import ChangeEvent, Run, RunVerdict
 from lawc.db.session import create_session_factory
 from lawc.runs import worker as worker_module
 from lawc.runs.service import RunEnvironment
@@ -93,8 +93,12 @@ async def test_run_runs_inline_and_prints_the_outcome(
     assert printed["status"] == "succeeded"
     assert printed["parsed"] == 1
     assert printed["since"] == "2026-12-01T00:00:00+00:00"
+    # The run went through the pipeline: judged and published.
+    assert printed["verdict"] == "publishable"
+    assert printed["changes"]["new_works"] == 1
     [run] = await _runs(cli_env)
     assert run.kind == "manual"
+    assert run.verdict == "publishable"
 
 
 async def test_a_failed_run_exits_1(
@@ -102,6 +106,86 @@ async def test_a_failed_run_exits_1(
 ) -> None:
     toy_api.feed_status = 500
     assert await cli.main_async(["run", "toy_source"]) == 1
+
+
+async def _hold_a_run(cli_env: RunEnvironment, toy_api: "ToyApi") -> int:
+    """Publish A, then change it: one changed document of one is above the toy's 50%."""
+    toy_api.add("A", toy_api.document("A", text="Eerste tekst."))
+    assert await cli.main_async(["run", "toy_source"]) == 0
+    toy_api.items.clear()
+    toy_api.add("A", toy_api.document("A", text="Tweede tekst."))
+    assert await cli.main_async(["run", "toy_source"]) == 0
+    runs = await _runs(cli_env)
+    assert runs[-1].verdict == "held"
+    return runs[-1].id
+
+
+async def test_a_held_run_says_how_to_release_it(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run_id = await _hold_a_run(cli_env, toy_api)
+    err = capsys.readouterr().err
+    assert f"run {run_id} of toy_source is held for review" in err
+    assert f"lawc release {run_id}" in err
+
+
+async def test_release_publishes_a_held_run(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run_id = await _hold_a_run(cli_env, toy_api)
+    capsys.readouterr()
+    code = await cli.main_async(["release", str(run_id), "--reason", "reviewed the diff"])
+    assert code == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert (printed["run_id"], printed["verdict"], printed["published"]) == (
+        run_id,
+        "publishable",
+        True,
+    )
+    assert printed["changes"]["events"] == {"modified": 1}
+    async with cli_env.session_factory() as session:
+        run = await session.get(Run, run_id)
+        kinds = list((await session.scalars(select(ChangeEvent.kind))).all())
+    assert run is not None and run.verdict == RunVerdict.PUBLISHABLE
+    assert run.verdict_reason is not None and "reviewed the diff" in run.verdict_reason
+    assert kinds == ["added", "modified"]
+
+
+async def test_release_explains_why_it_cannot_release(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert await cli.main_async(["release", "424242"]) == 2
+    err = capsys.readouterr().err
+    assert "lawc: can't release run 424242: there is no run with id 424242" in err
+
+    toy_api.add("A")
+    assert await cli.main_async(["run", "toy_source"]) == 0
+    [run] = await _runs(cli_env)
+    capsys.readouterr()
+    assert await cli.main_async(["release", str(run.id)]) == 2
+    assert f"can't release run {run.id}: it is already published" in capsys.readouterr().err
+
+
+async def test_a_quarantined_run_exits_1(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    toy_api.add("A")
+    toy_api.items.append({"id": "broken", "action": "added"})  # a malformed feed
+    assert await cli.main_async(["run", "toy_source"]) == 1
+    printed = json.loads(capsys.readouterr().out)
+    assert (printed["status"], printed["verdict"]) == ("failed", "quarantined")
 
 
 async def test_backfill_runs_its_window(

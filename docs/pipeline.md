@@ -1,0 +1,302 @@
+# Pipeline: staging, verdicts, versions, change events and tombstones
+
+**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the pipeline tests](../tests/pipeline/test_pipeline_acceptance.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+
+> Purpose
+>
+> How a run's parsed documents become published versions, provisions and change
+> events, and what stops a broken run from publishing anything. Read it before
+> changing what counts as a change, writing a health evaluator (W10), or reading the
+> change feed (W14, W15). The tables are in [the data model](data-model.md); the runs
+> that feed the pipeline are in [the collector framework](collectors.md). Why changes
+> are decided by a hash: [ADR-0007](adr/0007-change-detection-content-hash.md).
+
+## 1. Stage, judge, publish
+
+A run never publishes while it runs. Every scheduled run, `lawc run` and `lawc
+backfill` goes through `lawc.pipeline.run_pipeline`:
+
+1. **Stage.** `run_source` hands each parsed document and each withdrawal to
+   `StagingSink`, which writes one `staged_item` row per item, in order, in its own
+   short transaction. Nothing else is written.
+2. **Judge.** When the run ends, `publish_run` opens one transaction, takes the run's
+   row (`FOR UPDATE`) and the source's publish lock, and applies every staged item, in
+   order, inside a savepoint. That computes the run's change set against the state
+   published at that moment. It then asks a **verdict provider** for the verdict.
+3. **Publish or discard.** For `publishable` it keeps the savepoint's writes, writes
+   the verdict, and only then appends the change events, at the end of the
+   transaction. For any other verdict it rolls the savepoint back and writes only the
+   verdict, its reason and the change summary. Either way the staged rows stay.
+
+Because the change set is computed at publish time, a held run released days later is
+compared with the state current then, never with a diff computed before another run
+published.
+
+**What staging keeps.** Each `staged_item` holds the `DocRef` as JSON, the raw
+snapshot's SHA-256 (a foreign key into `raw_snapshot`, so the bytes stay in Garage),
+and for documents the `NormalizedDocument` exactly as `parse` returned it. Its
+`created_at` is when the run staged it, stamped by `StagingSink` with the wall clock
+the fetch layer stamps `retrieved_at` with, so the two compare (section 7).
+
+- *Why the parsed document, not only the raw reference:* the verdict judges what this
+  run parsed. Publishing a re-parse with a newer parser would publish text nobody
+  judged, so publish reads the stored JSON and never calls the collector.
+- *Why the raw reference as well:* a quarantined run can be reprocessed after a parser
+  fix from the same bytes.
+- *Cost:* provision text is stored twice, once in staging and once in
+  `provision_version`. A daily run is small. A large backfill adds gigabytes, so
+  published staging rows will need a retention job (not built in M1).
+
+**The code.** `lawc.pipeline` holds `normalize` (section 4), `align` (section 5),
+`staging` (`StagingSink`, `load_staged`), `verdicts` (section 2), `apply` (the rules of
+section 3), `publish` (`publish_run`, `release_run`, `takedown`), `service`
+(`run_pipeline`, `published_since`) and `errors`. Scheduled and queued jobs
+(`lawc.runs.jobs`) and `lawc run` and `lawc backfill` call `run_pipeline`.
+
+## 2. Verdicts
+
+A verdict provider is anything with `async judge(review: RunReview) -> Verdict`
+(`lawc.pipeline.verdicts.VerdictProvider`). `RunReview` carries:
+
+| Field | Holds |
+| --- | --- |
+| `run` | the run's facts: id, source, kind, status, error, counts, `stats` |
+| `config` | the source's `SourceConfig` (`health.change_threshold` among it) |
+| `changes` | the `ChangeSummary` (section 6) the run would publish |
+| `session` | the publish transaction's session, for reads such as a 28-day baseline |
+
+The default, `DefaultVerdictProvider`, applies W6's two rules in order. The first rule
+that returns a verdict wins; if neither does, the run is `publishable`.
+
+| Rule | Function | Verdict |
+| --- | --- | --- |
+| The run did not succeed (status `failed` or `cancelled`) | `completion_rule` | `quarantined` |
+| The changed share is above `health.change_threshold` | `hold_rule` | `held` |
+
+**The changed share** is `works changed or withdrawn by the run / the source's works
+published before the run`, and 0 when nothing was published yet. It is measured
+against the whole collection because the sources discover only what changed: a share
+of the run's own documents would be near 100% on every normal day, and every run would
+be held. So the rule holds a run that touches an unusual part of the collection at once
+(a mass withdrawal, a mass rewrite), and leaves an ordinary day alone. A broken parser
+on an ordinary day is W10's to catch, with its null-rate and volume checks.
+
+A work counts once however many of its documents changed (several languages, several
+versions in one day). A work *changes* when the run changes text already published: a
+new version whose provisions differ from its predecessor's, or an in-place correction.
+A new work, or an expression with no predecessor (the first in a new language), is not
+a change, so a gazette's daily run of new publications holds nothing, and neither does
+a first backfill. Only works visible before the run count: a work the run creates is
+never a change, even when the same run brings a second version of it (a new law and a
+same-day amendment) or withdraws it, so the share never exceeds 100%. The share must be
+strictly above the threshold to hold.
+
+W10 replaces the default by returning its own provider from
+`lawc.pipeline.default_verdict_provider()`, and keeps W6's rule by calling
+`hold_rule(review)` (and `completion_rule`) from its own `judge`; `first_verdict(...)`
+composes rules. A provider that raises, or a staged item that cannot be applied, fails
+closed: the run is `quarantined` and the reason names the error.
+
+`run.verdict`, `run.verdict_reason`, `run.changed_count` (changed documents plus
+withdrawals applied) and
+`run.stats["publish"]` (the change summary) are written for every verdict, so a held
+run shows what it would change.
+
+## 3. Publishing a staged document
+
+The pipeline writes through the models, not `Repository`, so it sees tombstoned rows
+and never recreates them.
+
+| The document's expression... | Then |
+| --- | --- |
+| belongs to a withdrawn work, or is itself withdrawn | skipped (`skipped_withdrawn`) |
+| matches a stored one that was retrieved later than this copy | skipped (`stale`): an older observation never overwrites a newer one |
+| matches a stored one, same provisions and metadata | only `retrieved_at` and `run_id` move to this later observation (`unchanged`) |
+| matches a stored one, same provisions, other metadata or order | updated in place, no new expression, no events (`metadata_updates`) |
+| matches a stored one, different provisions | corrected in place: links rewritten, metadata updated, provision events with `correction: true` |
+| is new; its predecessor has the same `valid_from` and was retrieved after this copy | skipped (`stale`): a newer version with the same start superseded it |
+| is new; no predecessor, and the work has no visible expression in its language | inserted; one `added` event (scope `work` for a new work, else `expression`) |
+| is new; no predecessor, but the language has later visible versions | inserted as history, no event (`historical`) |
+| is new, and has a predecessor | inserted; one event per provision that differs from the predecessor's |
+
+A skipped document changes nothing at all, its work's fields and aliases included.
+
+- **Matching.** By `(work, language, native_id)`. An expression without a native id
+  is matched by `(work, language, valid_from)`, so collectors should set version ids.
+- **Predecessor.** The visible expression of the work in the same language with the
+  latest `valid_from` on or before the new one's, then the latest `observed_at`, then
+  the highest id: the version the new one replaces at its start. A backfilled 2018
+  version is compared with 2015, not with 2024. A backfilled version older than every
+  visible one (2010, when 2015 is the oldest) has none and is history: the feed reports
+  changes to current text, so it emits nothing. When the predecessor starts on the same
+  day and was retrieved later than the incoming copy (a held run released after a
+  newer version published), the incoming one is stale: diffing it would report the
+  newer text being reverted.
+- **Metadata in place.** Dates (a `valid_to` the source closed later, W7), title,
+  provenance and `run_id` are updated on the existing row. `observed_at` keeps the
+  first observation, and `retrieved_at` the latest: a byte-identical copy moves it on,
+  so a later stale check or withdrawal (section 7) knows the source still served the
+  text. Validity changes emit no event: an event means the text changed. So does a new
+  order of the same provisions (same paths, same text): the links are rewritten and no
+  provision changed.
+- **Provenance.** Every expression stores `source_url`, `retrieved_at`, `raw_sha256`
+  (the staged raw snapshot), `authoritative`, `authentic_url`, `source_format`,
+  `schema_version`, `run_id` and the source's extra fields in `source_metadata`. A new
+  expression's `observed_at` is its `retrieved_at`.
+- **Works and aliases.** A work's type, jurisdiction and metadata follow the latest
+  observation: they are updated in place only from a document applied (not skipped)
+  and retrieved no earlier than any stored version of the work, so an older held run
+  or an older backfilled version never rolls them back. New aliases are added; an
+  alias another work already holds is skipped, logged and counted (`alias_conflicts`).
+  Aliases are never removed.
+- **Provisions.** One `provision` per `(work, path)` and one `provision_version` per
+  distinct `(provision, language, hash)`, shared by every expression that contains
+  it. A new version's `predecessor_id` is the version it replaced: at the same path
+  for `modified` and for a renumbering in place, at the old path for `renumbered`.
+
+## 4. Normalisation and the hash
+
+`lawc.pipeline.normalize` turns each of number, heading and text into its stored form:
+Unicode NFC; zero-width characters, the byte-order mark and soft hyphens removed; any
+run of whitespace that contains a line break becomes one `\n`, any other run one space;
+leading and trailing whitespace stripped. An empty number or heading becomes NULL.
+Punctuation, quotes and case are kept: they can matter in law.
+
+The stored text is the normalised text, and `provision_version.text_sha256` is the
+SHA-256 of the JSON array `[number, heading, text]` of those normalised values (UTF-8,
+no spaces), so a row's hash covers every field it stores. Whitespace jitter and a
+re-ingest with a new source timestamp give the same hash and change nothing. Changing
+these rules changes every hash: that needs a migration that recomputes hashes without
+emitting events (ADR-0007).
+
+## 5. Aligning provisions
+
+`lawc.pipeline.align(old, new)` pairs the provisions of the previous text with the new
+ones. It is pure and deterministic, and each provision is used at most once. Content
+means the normalised heading and text, without the number. Four passes, in order:
+
+1. **Same path, same heading and text:** `unchanged`, or `renumbered` in place
+   (similarity 1.0, `text_changed: false`) if only the number differs, as when "1." is
+   renumbered "1a" under a path that does not follow the number.
+2. **Moved, content identical:** a provision whose content appears exactly once in the
+   old text and once in the new, at a different path: `renumbered`. This catches an
+   insertion that shifts every later article (old 3 → new 4, old 4 → new 5).
+3. **Same path, different content:** `modified`.
+4. **Fuzzy fallback:** among what is left, pairs whose word-level
+   `difflib.SequenceMatcher` ratio of content is at least **0.7**
+   (`SIMILARITY_THRESHOLD`) are taken greedily, best ratio first, ties by old then new
+   position: `renumbered` with `text_changed: true`. If more than 100,000 pairs would
+   need comparing (`MAX_FUZZY_PAIRS`), the pass is skipped and logged.
+
+Whatever is left is `removed` (old) or `added` (new). Uniqueness keeps boilerplate,
+such as several articles that read "Vervallen.", from being taken for moves. One case
+stays ambiguous: a lone boilerplate text that moves while both its paths get new text
+is reported as a renumbering plus an addition and a removal.
+
+## 6. Change events
+
+The feed (`change_event`) is append-only and ordered by `id`, the cursor. Each event
+belongs to a work, and `run_id` is the publishing run (NULL for an owner's takedown).
+
+| `kind` | Scope | `expression_id` / `previous_expression_id` | Provision columns |
+| --- | --- | --- | --- |
+| `added` | `work` or `expression`: a new work, or its first expression in a language (never a backfilled older version: section 3) | the new expression / NULL | NULL |
+| `added` | `provision` | the new expression / its predecessor | the new provision and version |
+| `modified` | `provision` | the new expression / its predecessor | the provision; new and previous version |
+| `renumbered` | `provision` | the new expression / its predecessor | the provision at the new path (the same one for a renumbering in place), its version, and the previous version at the old path |
+| `removed` | `provision` | the new expression / its predecessor | the old provision; previous version only |
+| `withdrawn` | `work` or `expression` | the withdrawn expression, or NULL for a work / NULL | NULL |
+
+In a correction, `previous_expression_id` equals `expression_id`. `details` (JSON)
+holds what the columns do not:
+
+| Key | In | Value |
+| --- | --- | --- |
+| `scope` | every event | `work`, `expression` or `provision` |
+| `language`, `valid_from` | all but `withdrawn` of a work | the expression's language and validity start (ISO date) |
+| `expression_native_id` | all but `withdrawn` | the source's version id of the new expression, or null |
+| `provisions` | `added` of scope work or expression | how many provisions the expression has |
+| `path`, `number` | provision events | the provision's path and number (the old ones for `removed`) |
+| `previous_path`, `previous_number` | `modified`, `renumbered` | the old path and number (`previous_path` equals `path` for a renumbering in place) |
+| `text_changed`, `similarity` | `renumbered` | whether heading or text changed too; the content ratio (1.0 for an exact move) |
+| `correction` | provision events | true when an expression's own text was corrected in place, else false |
+| `reason`, `note` | `withdrawn` | `source_withdrawn` or `takedown`, and the source's remark |
+
+Events are written in staged order: per document, the new text's provisions in document
+order, then the removed ones in old order. `lawc_pipeline_change_events_total{source,
+kind}` counts them and `lawc_pipeline_verdicts_total{source, verdict}` counts judged runs.
+
+## 7. Withdrawals and tombstones
+
+A staged withdrawal names a work (`native_id` alone), one version
+(`expression_native_id`, in every language unless `language` is given) or every
+expression in one language (`language` alone). Publishing it:
+
+- inserts one `tombstone` (`source_withdrawn`, the run, the source's note) and appends
+  exactly one `withdrawn` event per withdrawn work or expression;
+- does nothing for an item already withdrawn (`already_withdrawn`): a second withdrawal
+  emits no event;
+- does nothing for an item never collected (`unknown_withdrawals`);
+- does nothing when the source served the item again after withdrawing it
+  (`superseded_withdrawals`): when a targeted visible expression (for a work, any of
+  its visible expressions) was retrieved after the withdrawal was staged. This guards
+  a held run released late: its withdrawal does not undo what a newer run saw. The
+  withdrawal's time is its `staged_item.created_at`, stamped by the sink with the same
+  wall clock as `retrieved_at` (not the run's start, which can be hours earlier on a
+  long run). A byte-identical refetch moves `retrieved_at` on (section 3), so an
+  unchanged text served again counts too. Within one run, items apply in staged order.
+
+Every `Repository` read leaves the item out from then on. `lawc.pipeline.takedown()`
+withdraws a work or expression on the owner's request (`takedown`, no run), for the
+takedown policy in `source.toml`; it runs in the caller's transaction and takes the
+source's publish lock. A document for a withdrawn work or expression is skipped, so a
+withdrawal is not undone by a later run; restoring one is a manual operation.
+
+## 8. Held and quarantined runs
+
+- **Quarantined** (the run failed, W10's checks failed, or publishing failed): nothing
+  is published and `as_of` reads keep serving the last good data. The staged rows and
+  raw bytes stay. Quarantined runs are never released; fix the cause and run the
+  source again.
+- **Held** (too much changed): nothing is published until the owner looks.
+  `lawc release <run_id> [--reason TEXT]` applies the staged items against the state
+  current at release, sets the verdict to `publishable` with the reason, and appends
+  the events, in one transaction. The hold rule is not applied again. If an item
+  cannot be applied, nothing is published, the run stays held, and the error names the
+  staged item. Release refuses, and says why, a run that is unknown, still running,
+  already published, quarantined, blocked, or never judged.
+- **Never judged.** A run cancelled mid-way (the worker stopped) keeps verdict NULL and
+  its staged rows; nothing is published from it. The next run discovers its items again.
+- **Rediscovery.** `run_pipeline` starts discovery from the start of the source's last
+  *published* run, minus `overlap_hours` (or `initial_lookback_days` ago before the
+  first), not from the last run that merely succeeded. Items of a quarantined or held
+  run are therefore discovered again until a run publishes.
+
+**Concurrency.** Publishing takes `pg_advisory_xact_lock(PUBLISH_LOCK_CLASS,
+source_id)`, so two publishes of one source (a scheduled run and a release) take turns
+and each diffs against the other's result. The run lock (`lawc.runs.locking`) is
+released when collection ends, before publishing, so a second run of the source can
+collect meanwhile; whichever publishes second is compared with the first. The `stale`
+rules and superseded withdrawals (sections 3 and 7) keep an older observation from
+overwriting or withdrawing what a newer one published. Different sources
+publish in parallel; the change-feed trigger then orders their event writes.
+
+## 9. Verification
+
+Verified on 2026-12-14 against Postgres 17 in the local stack with `uv run pytest
+tests/pipeline`:
+
+- the four W6 acceptance criteria (`test_pipeline_acceptance.py`): a metadata-only
+  re-ingest emits no event; a renumbered article is `renumbered`; a quarantined run
+  emits nothing and leaves `as_of` reads unchanged; a tombstone hides the item and emits
+  one `withdrawn` event, and a second withdrawal none
+- property tests of alignment and normalisation with Hypothesis (`test_align.py`,
+  `test_normalize.py`)
+- staging, publishing rules, verdicts, release and rediscovery (`test_staging.py`,
+  `test_publish.py`, `test_verdicts.py`, `test_release.py`, `test_run_pipeline.py`)
+- an older observation never wins: stale copies, versions tied with a newer one,
+  superseded withdrawals and work fields under release; works a run creates never
+  count toward the hold; backfilled history emits nothing; a renumbering in place is
+  `renumbered` (`test_publish.py`, `test_release.py`, `test_align.py`)
+- the wiring: `lawc run`, `lawc release` and queued and scheduled jobs go through the
+  pipeline (`tests/runs/test_cli.py`, `tests/runs/test_run_jobs.py`)

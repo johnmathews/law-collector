@@ -9,9 +9,10 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migration `0001`. Migration `0002` adds the job queue's own tables
+> migrations `0001` and `0003`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
-> which are not models. Why the model looks like this:
+> which are not models; `0003` adds `staged_item`, where a run stages what it found
+> until [the pipeline](pipeline.md) judges and publishes it. Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -135,13 +136,15 @@ database.
 
 - **Change.** A provision has changed when the hash of its normalised text differs
   from its previous version's hash. Source timestamps never decide it. The pipeline
-  (W6) normalises and hashes; `provision_version.text_sha256` must cover every field
-  the row stores (number, heading, text), because two rows with one hash cannot both
-  exist.
+  normalises number, heading and text, stores the normalised values, and hashes all
+  three: `provision_version.text_sha256` covers every field the row stores, because two
+  rows with one hash cannot both exist ([the rules](pipeline.md#4-normalisation-and-the-hash)).
 - **Diff kinds.** Per provision: `added`, `removed`, `modified` or `renumbered`.
-  Provisions are aligned by path, with a fuzzy fallback. A renumbered article gets a
-  new provision under its new path, and its first version's `predecessor_id` points at
-  the old path's last version.
+  Provisions are aligned by path, then by unique identical content at another path,
+  then by a fuzzy fallback ([alignment](pipeline.md#5-aligning-provisions)). A
+  renumbered article gets a new provision under its new path, and its first version's
+  `predecessor_id` points at the old path's last version. A new number under the same
+  path (same heading and text) is `renumbered` too, as a new version of that provision.
 - **Change events** (`change_event`) are the feed clients page through. The database
   itself enforces three rules, by trigger:
   - **Append-only.** UPDATE, DELETE and TRUNCATE fail.
@@ -159,10 +162,13 @@ database.
   shared definition, and a test fails if a read method is added without a tombstone
   check. The change feed keeps one event of a tombstoned work: the `withdrawn` event,
   which clients need to delete their copies. On 2026-12-11 the Dutch gazettes withdrew
-  1,835 items in one day (F6).
-- **Quarantine.** A run whose verdict is not `publishable` writes no expressions and
-  no events, so `as_of` reads keep serving the last good data. Its raw files stay in
-  `raw_snapshot` and Garage.
+  1,835 items in one day (F6). The pipeline emits exactly one `withdrawn` event per
+  withdrawn item; withdrawing it again emits none.
+- **Staging and quarantine.** A run writes what it found to `staged_item`, not to the
+  tables above. A run whose verdict is not `publishable` writes no expressions and no
+  events, so `as_of` reads keep serving the last good data. Its staged rows and raw
+  files stay, and a `held` run can still be released ([held and quarantined
+  runs](pipeline.md#8-held-and-quarantined-runs)).
 - **Unapplied effects** (`unapplied_effect`). Amendments a source knows about but has
   not yet applied to its consolidated text (F9). The table exists from M1 and stays
   empty until UK sources arrive in M2. Every API response carries an
@@ -185,6 +191,7 @@ database.
 | `unapplied_effect` | Known, unapplied amendments | Empty in M1 |
 | `tombstone` | Withdrawn works and expressions | Exactly one of `work_id`, `expression_id`; at most one per target |
 | `change_event` | The change feed | Append-only; `id` is the cursor; a withdrawal carries no provision text; a modification changes the version |
+| `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; kept after publishing |
 
 Values held as text with a check constraint (not Postgres enum types, so a migration
 can add or remove one in a single transaction):
@@ -195,7 +202,8 @@ can add or remove one in a single transaction):
 | `run.status` | `running`, `succeeded`, `failed`, `cancelled` |
 | `run.verdict` | `publishable` (healthy: publish), `quarantined` (failed health checks: publish nothing), `held` (too many documents changed: wait for review), `blocked` (the source refused us); NULL until judged |
 | `fetch_state.last_outcome` | `ok`, `not_modified`, `blocked`, `not_found`, `gone`, `throttled`, `error` |
-| `change_event.kind` | `added`, `modified`, `removed`, `renumbered`, `withdrawn` |
+| `change_event.kind` | `added`, `modified`, `removed`, `renumbered`, `withdrawn` (payload: [change events](pipeline.md#6-change-events)) |
+| `staged_item.kind` | `document`, `withdrawal` |
 | `tombstone.reason` | `source_withdrawn`, `takedown` |
 
 `FetchStateRepository.record_fetch` upserts a URL's state. An `ok` replaces the
@@ -231,20 +239,22 @@ pgvector is installed by migration `0001` and unused until M1.1.
   every module in it, so Alembic sees them.
 - **Writing.** The models declare no ORM relationships, so one flush does not order
   rows by foreign key. Flush a parent before adding rows that reference it, and flush a
-  run's `publishable` verdict before adding its change events.
+  run's `publishable` verdict before adding its change events. Works, expressions,
+  provisions, tombstones and change events are written only by `lawc.pipeline`.
 - **Reading for clients.** Use `Repository`, or the shared `work_is_visible` and
   `expression_is_visible` filters in any new query.
 
 ## 10. Verification
 
 Verified on 2026-12-14 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
-`uv run pytest tests/db` (112 tests), which covers:
+`uv run pytest tests/db tests/pipeline`, which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
-  database (through `0002`, the queue tables), with nothing left after the downgrade,
+  database (through `0003`, the staging table), with nothing left after the downgrade,
   and the models and the migrations in agreement (`test_db_migrations.py`)
 - `as_of` before, at and after each boundary of a future-dated EU consolidation and of
   an NL version closed later, the overlap rule and efficacy (`test_db_as_of.py`)
 - a tombstoned work left out of every read path (`test_db_tombstones.py`)
 - the change-feed triggers, including two concurrent writers (`test_db_change_event.py`),
   and every constraint above (`test_db_constraints.py`, `test_db_fetch_state.py`)
+- staging, publishing, quarantine and tombstones end to end (`tests/pipeline`)
