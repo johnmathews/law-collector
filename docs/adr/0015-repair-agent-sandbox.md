@@ -1,6 +1,6 @@
 # ADR-0015: The repair agent's sandbox: a runner with no network, a proxy per session, and a stdio tool channel
 
-**Status:** Accepted. **Date:** 2026-12-14. **Deciders:** the lead engineer, building W11 within [ADR-0009](0009-repair-agent-agent-sdk-owned-container.md) and [ADR-0010](0010-agent-budget-cap.md), which stay in force.
+**Status:** Accepted. **Date:** 2026-12-14; revised the same day after a security review (the request-head checks and allowlists in §2.2, the in-flight spend in §2.4). **Deciders:** the lead engineer, building W11 within [ADR-0009](0009-repair-agent-agent-sdk-owned-container.md) and [ADR-0010](0010-agent-budget-cap.md), which stay in force.
 
 > Purpose
 >
@@ -68,13 +68,23 @@ the key. The proxy:
   checks. Nothing in a request can change the destination.
 - forwards only `POST /v1/messages` and `POST /v1/messages/count_tokens`. It refuses
   `CONNECT`, absolute URLs, a `Host` header naming any other host, and every other path.
-- reads each request body and refuses server-side tools, MCP servers, code-execution
-  containers, images and documents from URLs or uploaded files, fallbacks to other models,
+- refuses a request head with any control character (a bare CR or LF included), a
+  header name that is not an HTTP token, or a repeated header that must be single. A
+  bare CR or LF passed on would let a request end its head early on the upstream
+  connection and carry a second request, with the key and without the checks.
+- writes the upstream head itself, with only an allowlist of the client's headers
+  (`anthropic-version`, `anthropic-beta`, `accept`, `user-agent`, `x-stainless-*`), each
+  checked; an `anthropic-beta` value outside the list Claude Code is seen to send is
+  refused. The client's credentials and every other header are dropped, and the key added.
+- reads each request body and refuses any top-level field outside an allowlist (the
+  fields Claude Code is seen to send, plus `tool_choice`, `stop_sequences` and
+  `cache_control`), server-side tools, images and documents from URLs or uploaded files,
   and any model but the session's own, which must be one it has a price for.
-- strips the client's credentials and adds the key.
 - reads the token usage in each response, prices it, and refuses a request whose worst
   case would take the session past its cap.
-- logs every forwarded and refused request, with the session's spend so far, to stdout.
+- logs every request to stdout. Every line carries the amount committed: the spend so far
+  plus the worst case of every request in flight. A request is logged as admitted, at
+  its worst case, before any of it goes upstream.
 
 ### 2.3 The tool channel is the runner's standard input and output
 
@@ -91,9 +101,15 @@ the host. `replay` runs inside the runner, because it executes the code the agen
 
 A session reserves its whole per-session cap in the `agent_session` table before any
 container starts. It is refused, and the alert gauge `lawc_healer_agent_budget_exhausted`
-set to 1, when this month's spend plus that cap would exceed the monthly cap. When the
-session ends, the reservation is replaced by the spend the proxy metered. The proxy
+set to 1, when this month's spend plus that cap would exceed the monthly cap. The proxy
 enforces the per-session cap from outside the runner.
+
+When the session ends, however it ends, the host kills the proxy, reads the committed
+amount on the last line of its log, and only then removes the containers and the volume
+(the removal runs even if the read fails). The reservation is replaced by that amount:
+the metered spend after a clean end, plus the worst case of any request in flight when a
+session is stopped at its timeout, after an error or with a dead proxy. If the log cannot
+be read, the whole cap is charged. So the spend is never under-counted.
 
 ## 3. Consequences
 
@@ -113,6 +129,13 @@ enforces the per-session cap from outside the runner.
   the real cost is known.
 - Prices live in a table in the proxy. A new model needs an entry, and until it has one
   the proxy refuses it.
+- The betas and body fields are allowlists taken from the Agent SDK's real traffic. An
+  SDK upgrade that sends a new beta or field is refused until someone reviews it and adds
+  it; the end-to-end sandbox test fails until then, so it cannot slip in unnoticed.
+- A session stopped mid-request is charged that request's worst case, at least $0.32 at
+  Opus prices (its 16,000 tokens of output) plus $0.004 to $0.008 per kilobyte of
+  conversation, more than it probably cost. Over-charging a rare abnormal end is
+  the price of never under-counting.
 - The runner image carries the Claude Code program (about 150 MB) and law-collector's
   dependencies, so the replay can run inside the sandbox.
 - The kill criterion "the Agent SDK cannot run under a credential-injecting proxy" (plan
@@ -140,4 +163,13 @@ enforces the per-session cap from outside the runner.
 - **Running replay on the host**: it would run the agent's code outside the sandbox.
 - **The SDK's `max_budget_usd` as the per-session cap**: it is enforced inside the
   container the agent controls. It is still set, as a second, softer limit.
+- **A denylist of headers and body fields** (the first version of this decision): every
+  field or header Anthropic adds later would pass until someone noticed it. An allowlist
+  fails closed.
+- **The highest committed amount in the log**, instead of the last: it never
+  under-counts either, but it charges every session the peak of its in-flight worst
+  cases (at least one request's, $0.32 or more), even after a clean end. The last line is
+  the final state, because the proxy logs every change to the amounts at once.
+- **Charging the whole reservation whenever a session ends abnormally**: simple, but it
+  charges a timeout with nothing in flight $5 instead of what it spent.
 - **Claude Managed Agents**: rejected by ADR-0009.

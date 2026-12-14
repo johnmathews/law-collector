@@ -255,6 +255,7 @@ def sandbox_for(
     network: str,
     ca: Path | None = None,
     cap: str = "1",
+    timeout: float = 420,
 ) -> Sandbox:
     config = SandboxConfig(
         runner_image=images[0],
@@ -263,7 +264,7 @@ def sandbox_for(
         model=MODEL,
         session_cap_usd=Decimal(cap),
         max_turns=30,
-        timeout_seconds=420,
+        timeout_seconds=timeout,
         egress_network=network,
         upstream_ca_file=ca,
         name_prefix=resources.token,
@@ -477,6 +478,44 @@ def http(
     return "\r\n".join(lines) + "\r\n\r\n" + payload
 
 
+def inject(*lines: str) -> str:
+    """An otherwise allowed request with these header lines added."""
+    return http("/v1/messages", messages(), extra=lines)
+
+
+# What Claude Code 2.1.346 (Agent SDK 0.2.193) sends, captured by the stub model server.
+CLAUDE_CODE_BETAS = (
+    "claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,"
+    "per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,"
+    "thinking-token-count-2026-05-13,effort-2025-11-24,thinking-display-updates-2026-08-18"
+)
+CLAUDE_CODE_HEADERS = (
+    "accept: application/json",
+    f"anthropic-beta: {CLAUDE_CODE_BETAS}",
+    "anthropic-dangerous-direct-browser-access: true",
+    "anthropic-version: 2023-06-01",
+    "user-agent: claude-cli/2.1.346 (external, sdk-py, agent-sdk/0.2.193)",
+    "x-api-key: placeholder-not-a-key",
+    "x-app: cli",
+    "x-claude-code-session-id: bbb00163-3de6-48e9-8ec2-d7d54e033e64",
+    "x-stainless-os: Linux",
+    "x-stainless-retry-count: 0",
+)
+# The headers the stub may see: the proxy's own and the allowlist.
+UPSTREAM_HEADERS = {
+    "host",
+    "x-api-key",
+    "content-length",
+    "content-type",
+    "accept-encoding",
+    "connection",
+    "anthropic-version",
+    "anthropic-beta",
+    "accept",
+    "user-agent",
+}
+
+
 def messages(**changes: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": MODEL,
@@ -551,7 +590,30 @@ REFUSED = [
         "\r\n0\r\n\r\n",
         411,
     ),
+    # Header injection and request smuggling: what reaches the stub is checked below.
+    ("bare CR in a value", inject("anthropic-version: 2023-06-01\rx-injected: cr"), 400),
+    ("bare LF in a value", inject("anthropic-version: 2023-06-01\nx-injected: lf"), 400),
+    ("NUL in a value", inject("user-agent: a\x00x-injected: nul"), 400),
+    ("obs-fold", inject("user-agent: a", " x-injected: fold"), 400),
+    ("leading whitespace", inject("\tx-injected: tab"), 400),
+    ("non-token name", inject("x injected: space"), 400),
+    (
+        "smuggled second request",
+        inject(
+            "x-trace: 1\n\nPOST /v1/messages/batches HTTP/1.1\nhost: api.anthropic.com\n"
+            "x-smuggled: 1"
+        ),
+        400,
+    ),
+    ("two api keys", inject("x-api-key: a", "x-api-key: b"), 400),
+    ("two content lengths", inject("Content-Length: 2"), 400),
+    ("unlisted beta", inject("anthropic-beta: files-api-2025-04-14"), 403),
+    ("unlisted field", http("/v1/messages", messages(service_tier="priority")), 403),
 ]
+
+
+def stainless(event: dict[str, Any]) -> set[str]:
+    return {name for name in event.get("headers", {}) if name.startswith("x-stainless-")}
 
 
 def status_of(response: str) -> int:
@@ -578,22 +640,47 @@ def test_proxy_refuses_every_other_host(
             ],
         ),
         http("/v1/messages", messages(stream=True), host="api.anthropic.com"),
+        # Claude Code's own headers, plus two the proxy must drop.
+        http(
+            "/v1/messages?beta=true",
+            messages(),
+            extra=[*CLAUDE_CODE_HEADERS, "X-Injected: dropped", "Cookie: a=b"],
+        ),
     ]
     requests = [raw for _, raw, _ in REFUSED] + allowed
 
     args = sandbox.runner_args(names, tmp_path, command=[PYTHON, "-c", CLIENT])
     responses = json.loads(docker_ok(*args, input=json.dumps(requests).encode()).splitlines()[-1])
 
-    for (label, _, expected), response in zip(REFUSED, responses, strict=False):
-        assert status_of(response) == expected, (label, response[:300])
-    plain, streamed = responses[len(REFUSED) :]
+    seen = [e for e in json_lines(docker_ok("logs", stub)) if e.get("event") == "request"]
+    problems = [
+        f"{label}: expected {expected}, got {status_of(response)}"
+        for (label, _, expected), response in zip(REFUSED, responses[: len(REFUSED)], strict=True)
+        if status_of(response) != expected
+    ]
+    # No injected header, smuggled request or unlisted header ever reaches Anthropic.
+    for e in seen:
+        headers = e.get("headers", {})
+        unlisted = sorted(set(headers) - UPSTREAM_HEADERS - stainless(e))
+        injected = [k for k, v in headers.items() if "injected" in k + v or "smuggled" in k + v]
+        if e.get("path") != "/v1/messages" or unlisted or injected:
+            problems.append(
+                f"the stub saw {e.get('method')} {e.get('path')} (key_ok={e.get('key_ok')}),"
+                f" unlisted headers {unlisted}, injected {injected}"
+            )
+    if problems:
+        pytest.fail("\n".join(problems))
+    plain, streamed, claude_code = responses[len(REFUSED) :]
     assert status_of(plain) == 200, plain[:500]
     assert '"text": "ok"' in plain
     assert status_of(streamed) == 200, streamed[:500]
     assert "event: message_delta" in streamed
-    # Only the two allowed requests reached the stub, with the proxy's key and no other.
-    seen = [e for e in json_lines(docker_ok("logs", stub)) if e.get("event") == "request"]
-    assert len(seen) == 2
+    assert status_of(claude_code) == 200, claude_code[:500]
+    # Only the allowed requests reached the stub, with the proxy's key and no other.
+    assert len(seen) == 3
+    assert seen[2]["headers"]["anthropic-beta"] == CLAUDE_CODE_BETAS
+    assert seen[2]["headers"]["x-stainless-os"] == "Linux"
+    assert seen[2]["headers"]["user-agent"].startswith("claude-cli/2.1.346")
     for request in seen:
         assert request["host"] == "api.anthropic.com"
         assert request["key_ok"] is True
@@ -602,6 +689,7 @@ def test_proxy_refuses_every_other_host(
     # The proxy logged each refusal and metered both answers.
     logged = json_lines(docker_ok("logs", names.proxy))
     assert sum(1 for e in logged if e.get("event") == "refused") == len(REFUSED)
+    asyncio.run(sandbox.halt(names))
     spent = asyncio.run(sandbox.proxy_spend(names))
     # Each stub answer: 1000 input, 200 cache-write, 3000 cache-read, 50 output tokens.
     one = (
@@ -610,7 +698,7 @@ def test_proxy_refuses_every_other_host(
         + Decimal(3000) * Decimal("0.20")
         + Decimal(50) * 20
     ) / 10**6
-    assert spent == 2 * one
+    assert spent == 3 * one
 
 
 # --- 3. the key never enters the runner: a whole session, end to end ---------------- #
@@ -761,6 +849,45 @@ async def test_session_end_to_end_and_no_key_in_the_runner(
     assert docker("volume", "inspect", names.volume).returncode != 0
 
 
+# --- 4. a request in flight when a session is stopped is charged ------------------ #
+
+
+async def test_a_session_cut_off_mid_request_is_charged_its_worst_case(
+    images: tuple[str, str], resources: Resources, key_file: Path, test_ca: StubCA, tmp_path: Path
+) -> None:
+    """The stub never answers, the session times out: the spend covers the open request."""
+    network = await asyncio.to_thread(resources.network)
+    stub = await asyncio.to_thread(start_stub, resources, network, test_ca, key_file, "hang")
+    sandbox = sandbox_for(
+        images, resources, key_file, network=network, ca=test_ca.ca, cap="2", timeout=20
+    )
+    toy = load_source_package(TOY_DIR)
+    request = SessionRequest(
+        source_key="toy_source",
+        bundle_dir=bundle_dir(tmp_path),
+        prompt="The toy collector failed: find out why and propose a fix.",
+        hosts=tuple(toy.config.hosts),
+    )
+    track(resources, sandbox.names(request.session_key))
+    async with HostTools(
+        toy.key,
+        toy.config,
+        transport=httpx2.MockTransport(ToyApi()),
+        metrics=FetchMetrics(CollectorRegistry()),
+    ) as tools:
+        result = await sandbox.run(request, tools)
+
+    assert result.status is SessionStatus.TIMEOUT, result.detail
+    held = [e for e in json_lines(await adocker("logs", stub)) if e.get("event") == "request"]
+    assert held, "the runner never reached the model"
+    # The proxy prices a request at no less than this before it forwards it (section 4).
+    floor = sum(
+        (Decimal(e["size"] + 4096) * 4 + Decimal(e["max_tokens"]) * 20) / 10**6 for e in held
+    )
+    assert result.spent_usd is not None
+    assert result.spent_usd >= floor, f"charged {result.spent_usd}, in flight {floor}"
+
+
 # --- in-process: the proxy's checks and metering ------------------------------------ #
 
 
@@ -866,12 +993,41 @@ def test_malformed_bodies_are_refused() -> None:
     assert "max_tokens" in refused(messages(max_tokens="64"))
     assert "content block" in refused(messages(messages=[{"role": "user", "content": [3]}]))
     assert "tools must be a list" in refused(messages(tools={}))
-    assert "fast mode" in refused(messages(speed="fast"))
-    assert "fallbacks" in refused(messages(fallbacks="default"))
+    assert "'speed'" in refused(messages(speed="fast"))
+    assert "'fallbacks'" in refused(messages(fallbacks="default"))
     nested: Any = "x"
     for _ in range(80):
         nested = [{"type": "tool_result", "tool_use_id": "t", "content": nested}]
     assert "nested too deeply" in refused(messages(messages=[{"role": "user", "content": nested}]))
+
+
+# The top-level fields Claude Code sends, captured by the stub model server.
+CLAUDE_CODE_FIELDS = {
+    "context_management": {"edits": [{"type": "clear_thinking_20251015"}]},
+    "metadata": {"user_id": "u"},
+    "output_config": {"effort": "medium"},
+    "stream": True,
+    "system": [{"type": "text", "text": "s", "cache_control": {"type": "ephemeral"}}],
+    "thinking": {"type": "adaptive", "display": "updates"},
+    "tools": [{"name": "Read", "description": "r", "input_schema": {"type": "object"}}],
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("service_tier", "priority"),
+        ("speed", "fast"),
+        ("fallbacks", "default"),
+        ("mcp_servers", []),
+        ("container", "container_1"),
+        ("inference_geo", "us"),
+        ("betas", ["files-api-2025-04-14"]),
+    ],
+)
+def test_only_listed_request_fields_are_forwarded(name: str, value: Any) -> None:
+    assert check(messages(**CLAUDE_CODE_FIELDS)).worst_usd > 0
+    assert f"{name!r}" in refused(messages(**CLAUDE_CODE_FIELDS, **{name: value}))
 
 
 def test_the_worst_case_counts_every_byte_as_a_cache_write() -> None:
@@ -964,6 +1120,124 @@ async def test_the_request_reader_refuses_malformed_heads() -> None:
     ):
         with pytest.raises(proxy.Refused):
             await read(raw)
+
+
+async def read_head(raw: bytes) -> Any:
+    reader = asyncio.StreamReader(limit=proxy.MAX_HEADER_BYTES)
+    reader.feed_data(raw)
+    reader.feed_eof()
+    return await proxy.read_request(reader)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        b"anthropic-version: 2023-06-01\rx-injected: 1",
+        b"anthropic-version: 2023-06-01\nx-injected: 1",
+        b"x-trace: 1\n\nPOST /v1/messages/batches HTTP/1.1\nhost: api.anthropic.com",
+        b"user-agent: a\x00b",
+        b"user-agent: a\x1bb",
+        b"user-agent: a\x7fb",
+        b"user-agent: a\x85b",
+        b"user-agent: caf\xe9",
+        b"user-agent: a\r",
+        b" x-injected: 1",
+        b"\tx-injected: 1",
+        b"x injected: 1",
+        b"x@injected: 1",
+        b"x-injected : 1",
+        b"x(injected): 1",
+        b": 1",
+        b"x-injected",
+    ],
+)
+async def test_a_header_with_a_control_character_or_a_bad_name_is_refused(line: bytes) -> None:
+    with pytest.raises(proxy.Refused) as error:
+        await read_head(b"POST /v1/messages HTTP/1.1\r\nHost: localhost\r\n" + line + b"\r\n\r\n")
+    assert error.value.status == 400
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        b"POST /v1/messages\r HTTP/1.1",
+        b"POST /v1/messages\x00 HTTP/1.1",
+        b"POST  /v1/messages HTTP/1.1",
+        b"P\xd8ST /v1/messages HTTP/1.1",
+        b"POST /v1/messages HTTP/1.1\r",
+    ],
+)
+async def test_a_request_line_with_a_control_character_is_refused(line: bytes) -> None:
+    with pytest.raises(proxy.Refused) as error:
+        await read_head(line + b"\r\nHost: localhost\r\n\r\n")
+    assert error.value.status == 400
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "host",
+        "x-api-key",
+        "authorization",
+        "content-length",
+        "transfer-encoding",
+        "content-type",
+        "anthropic-version",
+        "anthropic-beta",
+        "accept",
+        "user-agent",
+    ],
+)
+async def test_a_repeated_header_is_refused(name: str) -> None:
+    raw = f"POST /v1/messages HTTP/1.1\r\n{name}: a\r\n{name.upper()}: b\r\n\r\n"
+    with pytest.raises(proxy.Refused, match="more than one") as error:
+        await read_head(raw.encode())
+    assert error.value.status == 400
+
+
+async def test_only_listed_headers_are_forwarded_upstream() -> None:
+    head = "\r\n".join(
+        [
+            "POST /v1/messages?beta=true HTTP/1.1",
+            "Host: 127.0.0.1:8080",
+            *CLAUDE_CODE_HEADERS,
+            "Authorization: Bearer client-junk",
+            "Content-Type: application/json",
+            "Cookie: a=b",
+            "Expect: 100-continue",
+            "X-Injected: 1",
+        ]
+    )
+    request = await read_head(head.encode() + b"\r\n\r\n")
+    assert proxy.forwarded_headers(request) == [
+        ("anthropic-version", "2023-06-01"),
+        ("anthropic-beta", CLAUDE_CODE_BETAS),
+        ("accept", "application/json"),
+        ("user-agent", "claude-cli/2.1.346 (external, sdk-py, agent-sdk/0.2.193)"),
+        ("x-stainless-os", "Linux"),
+        ("x-stainless-retry-count", "0"),
+    ]
+    spaced = proxy.Request("POST", "/v1/messages", [("anthropic-beta", " effort-2025-11-24 , ")])
+    assert proxy.forwarded_headers(spaced) == [("anthropic-beta", "effort-2025-11-24")]
+
+
+@pytest.mark.parametrize(
+    ("header", "status"),
+    [
+        (("anthropic-beta", "files-api-2025-04-14"), 403),
+        (("anthropic-beta", "effort-2025-11-24,mcp-client-2025-11-20"), 403),
+        (("anthropic-beta", "code-execution-2025-08-25"), 403),
+        (("anthropic-version", "2023-06-01; x"), 400),
+        (("user-agent", "a" * 600), 400),
+        (("x-stainless-lang", "b" * 300), 400),
+    ],
+)
+def test_an_unlisted_beta_or_an_odd_header_value_is_refused(
+    header: tuple[str, str], status: int
+) -> None:
+    with pytest.raises(proxy.Refused) as error:
+        proxy.forwarded_headers(proxy.Request("POST", "/v1/messages", [header]))
+    assert error.value.status == status
 
 
 def test_the_proxy_refuses_to_start_without_a_priced_model_or_a_valid_key(
@@ -1070,7 +1344,11 @@ def test_the_runner_refuses_symbolic_links_in_a_patch(tmp_path: Path) -> None:
 # --- in-process: the host's end of the channel, with a fake Docker ------------------- #
 
 
-PROXY_LOGS = b'{"event": "listening"}\n{"event": "forwarded", "spent_usd": "0.25"}\n'
+PROXY_LOGS = (
+    b'{"event": "listening", "spent_usd": "0", "committed_usd": "0"}\n'
+    b'{"event": "admitted", "spent_usd": "0", "committed_usd": "0.65"}\n'
+    b'{"event": "forwarded", "spent_usd": "0.25", "committed_usd": "0.25"}\n'
+)
 
 
 class FakeDocker(DockerCLI):
@@ -1083,12 +1361,15 @@ class FakeDocker(DockerCLI):
         proxy_logs: bytes = PROXY_LOGS,
         proxy_running: bytes = b"true",
         failing: Sequence[str] = (),
+        final_logs_error: Exception | None = None,
     ) -> None:
         super().__init__(executable=os.environ.get("PYTHON", "") or _python())
         self.runner = runner
         self.proxy_logs = proxy_logs
         self.proxy_running = proxy_running
         self.failing = failing
+        self.final_logs_error = final_logs_error
+        self.runner_started = False
         self.calls: list[list[str]] = []
 
     async def run(self, args: Sequence[str], *, timeout: float = 60, check: bool = True) -> Any:
@@ -1100,6 +1381,8 @@ class FakeDocker(DockerCLI):
                 raise SandboxError(f"docker {args[0]} failed (1): boom")
             return DockerResult(1, b"", b"boom")
         if args[0] == "logs":
+            if self.runner_started and self.final_logs_error is not None:
+                raise self.final_logs_error
             return DockerResult(0, self.proxy_logs, b"")
         if args[0] == "inspect":
             return DockerResult(0, self.proxy_running + b"\n", b"")
@@ -1107,7 +1390,12 @@ class FakeDocker(DockerCLI):
 
     async def start(self, args: Sequence[str]) -> asyncio.subprocess.Process:
         self.calls.append(list(args))
+        self.runner_started = True
         return await super().start(["-c", self.runner])
+
+
+def last(commands: list[str], command: str) -> int:
+    return len(commands) - 1 - commands[::-1].index(command)
 
 
 def _python() -> str:
@@ -1188,6 +1476,10 @@ async def test_a_session_runs_over_the_channel_and_cleans_up(tmp_path: Path) -> 
     assert event["text"].endswith(" [cut]") and len(event["text"]) < 2100
     commands = [call[0] for call in docker.calls]
     assert commands[:2] == ["volume", "run"]
+    names = sandbox.names(request.session_key)
+    # The proxy is killed before its log is read, so nothing can start after the count.
+    assert ["kill", names.runner, names.proxy] in docker.calls
+    assert last(commands, "kill") < last(commands, "logs") < last(commands, "rm")
     assert [
         "rm",
         "--force",
@@ -1271,23 +1563,48 @@ async def test_a_proxy_that_never_listens_fails_the_session(tmp_path: Path) -> N
     assert result.status is SessionStatus.FAILED and "docker volume failed" in result.detail
 
 
-async def test_the_spend_is_the_highest_value_the_proxy_logged(tmp_path: Path) -> None:
+async def test_the_spend_is_the_proxy_s_last_committed_amount(tmp_path: Path) -> None:
+    """Spent plus the worst case of every request still in flight when the proxy stopped."""
     logs = b"\n".join(
         [
-            b'{"event": "listening", "spent_usd": "0"}',
+            b'{"event": "listening", "spent_usd": "0", "committed_usd": "0"}',
             b"not json",
-            b'{"event": "forwarded", "spent_usd": "0.5"}',
-            b'{"event": "refused", "spent_usd": "NaN"}',
-            b'{"event": "refused", "spent_usd": "-3"}',
-            b'{"event": "forwarded", "spent_usd": "0.75"}',
+            b'{"event": "admitted", "id": 1, "spent_usd": "0", "committed_usd": "0.4"}',
+            b'{"event": "forwarded", "id": 1, "spent_usd": "0.01", "committed_usd": "0.01"}',
+            b'{"event": "admitted", "id": 2, "spent_usd": "0.01", "committed_usd": "0.41"}',
+            b'{"event": "refused", "spent_usd": "0.01", "committed_usd": "NaN"}',
+            b'{"event": "refused", "spent_usd": "0.01", "committed_usd": "-3"}',
             b'["a list"]',
         ]
     )
     sandbox = fake_sandbox(FakeDocker(HAPPY, proxy_logs=logs), tmp_path)
     names = sandbox.names("k")
-    assert await sandbox.proxy_spend(names) == Decimal("0.75")
+    # Request 2 never finished: it counts at its worst case.
+    assert await sandbox.proxy_spend(names) == Decimal("0.41")
+    nothing = fake_sandbox(FakeDocker(HAPPY, proxy_logs=b"Traceback: boom\n"), tmp_path)
+    assert await nothing.proxy_spend(names) is None
     unreadable = fake_sandbox(FakeDocker(HAPPY, failing=("logs",)), tmp_path)
     assert await unreadable.proxy_spend(names) is None
+
+
+@pytest.mark.parametrize(
+    "error", [SandboxError("docker logs timed out after 60 s"), RuntimeError("unexpected")]
+)
+async def test_the_proxy_and_its_volume_are_removed_even_if_the_spend_cannot_be_read(
+    tmp_path: Path, error: Exception
+) -> None:
+    docker = FakeDocker(HAPPY, final_logs_error=error)
+    sandbox = fake_sandbox(docker, tmp_path)
+    request = fake_request(tmp_path)
+    names = sandbox.names(request.session_key)
+    if isinstance(error, SandboxError):
+        result = await sandbox.run(request, FakeTools())
+        assert result.spent_usd is None  # unknown: the caller charges the whole reservation
+    else:
+        with pytest.raises(RuntimeError):
+            await sandbox.run(request, FakeTools())
+    assert ["rm", "--force", names.runner, names.proxy] in docker.calls
+    assert ["volume", "rm", "--force", names.volume] in docker.calls
 
 
 async def test_the_docker_cli_reports_failures_and_timeouts() -> None:

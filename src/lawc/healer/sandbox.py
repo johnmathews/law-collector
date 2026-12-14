@@ -481,19 +481,34 @@ class Sandbox:
             await asyncio.sleep(0.1)
 
     async def proxy_spend(self, names: SessionNames) -> Decimal | None:
-        """The session's metered spend, from the proxy's log; None if it cannot be read."""
-        logs = await self.docker.run(["logs", names.proxy], check=False)
+        """What the session may have cost, from the proxy's log; None if it cannot be read.
+
+        It is the `committed_usd` of the log's last line: the metered spend plus the worst
+        case of every request still in flight when the proxy stopped. The proxy logs each
+        request as admitted before it forwards it, so this never under-counts. Read it after
+        `halt`, so no request can start after it. None (unreadable, or a proxy that never
+        logged a line) makes the caller charge the whole reservation.
+        """
+        try:
+            logs = await self.docker.run(["logs", names.proxy], check=False)
+        except SandboxError:
+            return None
         if logs.returncode != 0:
             return None
-        spent: Decimal | None = None
+        committed: Decimal | None = None
         for event in _json_lines(logs.stdout):
             try:
-                value = Decimal(str(event["spent_usd"]))
+                value = Decimal(str(event["committed_usd"]))
             except (KeyError, InvalidOperation, ValueError):
                 continue
-            if value.is_finite() and value >= 0 and (spent is None or value > spent):
-                spent = value
-        return spent
+            if value.is_finite() and value >= 0:
+                committed = value
+        return committed
+
+    async def halt(self, names: SessionNames) -> None:
+        """Kill the session's containers, keeping the proxy's log. Never raises."""
+        with contextlib.suppress(SandboxError):
+            await self.docker.run(["kill", names.runner, names.proxy], check=False)
 
     async def stop(self, names: SessionNames) -> None:
         """Remove the session's containers and volume. Never raises."""
@@ -527,8 +542,14 @@ class Sandbox:
         except SandboxError as error:
             result = SessionResult(names.key, SessionStatus.FAILED, None, str(error))
         finally:
-            spent = await self.proxy_spend(names)
-            await self.stop(names)
+            spent: Decimal | None = None
+            try:
+                # Kill first: then no request can start after the log is read.
+                await self.halt(names)
+                spent = await self.proxy_spend(names)
+            finally:
+                # Always: the proxy holds the key, and the volume its socket.
+                await self.stop(names)
         result = SessionResult(
             session_key=result.session_key,
             status=result.status,

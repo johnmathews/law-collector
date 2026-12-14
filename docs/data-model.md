@@ -196,7 +196,7 @@ database.
 | `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; kept after publishing |
 | `api_key` | One API key: public `prefix`, `key_sha256` (the SHA-256 of the whole key, never the key), `owner`, `label`, `daily_quota` (NULL: the default), `created_at`, `revoked_at` | `prefix` unique, 12 of `a-z0-9`; `key_sha256` unique, lowercase hex; `owner` not empty; quota above 0; revoked no earlier than created; revoked, never deleted |
 | `api_usage` | A key's requests on one UTC day: `requests` (counted toward the quota) and `throttled` (refused with a 429) | Key (`api_key_id`, `day`); counts not negative; one atomic upsert per request ([API §4.3](api.md#43-the-usage-table)) |
-| `agent_session` | One repair-agent session, or one refused: `session_key`, `source_key`, `model`, `month` (the first day of the UTC month it counts against), the caps in force, `reserved_usd` (the session cap while running), `spent_usd` (the proxy's metered spend), `refusal_reason` | `session_key` unique; `month` the first of a month, indexed; money `NUMERIC(12,6)`, not negative; `finished_at` set exactly when the status is not `running`; `spent_usd` set exactly when it is `finished` or `failed`; a refusal has a reason and reserves nothing ([repair agent §7](repair-agent.md#7-budget)) |
+| `agent_session` | One repair-agent session, or one refused: `session_key`, `source_key`, `model`, `month` (the first day of the UTC month it counts against), the caps in force, `reserved_usd` (the session cap while running), `spent_usd` (the proxy's committed amount: the metered spend plus the worst case of any request in flight when the session stopped, or the whole cap when that is unknown), `refusal_reason` | `session_key` unique; `month` the first of a month, indexed; money `NUMERIC(12,6)`, not negative; `finished_at` set exactly when the status is not `running`; `spent_usd` set exactly when it is `finished` or `failed`; a refusal has a reason and reserves nothing ([repair agent §7](repair-agent.md#7-budget)) |
 
 Values held as text with a check constraint (not Postgres enum types, so a migration
 can add or remove one in a single transaction):
@@ -210,7 +210,7 @@ can add or remove one in a single transaction):
 | `change_event.kind` | `added`, `modified`, `removed`, `renumbered`, `withdrawn` (payload: [change events](pipeline.md#6-change-events)) |
 | `staged_item.kind` | `document`, `withdrawal` |
 | `tombstone.reason` | `source_withdrawn`, `takedown` |
-| `agent_session.status` | `running` (its cap reserved), `finished`, `failed` (both settled with the metered spend), `refused` (would have crossed the monthly cap; no container started) |
+| `agent_session.status` | `running` (its cap reserved), `finished`, `failed` (both settled with the proxy's committed amount), `refused` (would have crossed the monthly cap; no container started) |
 
 `FetchStateRepository.record_fetch` upserts a URL's state. An `ok` replaces the
 validators and body hash with what it was given, None included. Any other outcome keeps

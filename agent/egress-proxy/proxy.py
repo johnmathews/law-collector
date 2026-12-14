@@ -7,14 +7,22 @@ socket that only the session's runner can reach, and it:
   destination, `https://api.anthropic.com`, checking its certificate. Nothing in a request
   can change the destination. `CONNECT`, absolute URLs, any other `Host`, path or method
   are refused.
-- reads each request body and refuses server-side tools (web search and fetch run on
-  Anthropic's servers and could reach any URL), MCP servers, code-execution containers,
-  URL and file sources, PDFs, fallbacks to other models, and any model but its own.
-- strips the client's credentials and adds the key, read from a file at start.
+- refuses a request head with a control character (CR, LF, NUL, ...) anywhere in it, a
+  header name that is not an HTTP token, or a repeated header that must be single, so no
+  request can carry a second, smuggled one to Anthropic.
+- forwards only an allowlist of the client's headers (`anthropic-version`, listed
+  `anthropic-beta` values, `accept`, `user-agent`, `x-stainless-*`); the rest are dropped,
+  the client's credentials included, and the proxy adds the key, read from a file at start.
+- reads each request body and refuses any top-level field it does not list, server-side
+  tools (web search and fetch run on Anthropic's servers and could reach any URL), URL and
+  file sources, PDFs, and any model but its own.
 - meters each response's token usage, prices it, and refuses a request whose worst case
   would take the session past its cap. The worst case counts every byte of the body as a
   token written to the cache, plus `max_tokens` of output, so the cap holds.
-- logs every request, refused or forwarded, with the session's spend, as JSON on stdout.
+- logs every request, refused, admitted or forwarded, as JSON on stdout. Every line carries
+  `committed_usd`: the spend so far plus the worst case of every request in flight. A
+  request is logged as admitted before a byte of it goes upstream, so the last line's
+  `committed_usd` never under-counts, however the proxy is stopped.
 
 Standard library only, so there is no dependency to audit or keep up to date.
 """
@@ -24,6 +32,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import ssl
 import string
 import sys
@@ -70,24 +79,50 @@ PRICES: dict[str, Price] = {
 CACHE_WRITE_5M = Decimal("1.25")
 CACHE_WRITE_1H = Decimal(2)
 
-# Request headers never forwarded: credentials, hop-by-hop, and what the proxy sets itself.
-DROP_REQUEST_HEADERS = frozenset(
+# The request head (docs/repair-agent.md §4). An HTTP token (RFC 9110) for methods and
+# header names; header values of visible ASCII, space and tab only: no CR, LF, NUL or
+# other control character, and no byte above 0x7e, which no forwarded header needs.
+TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+FIELD_VALUE = re.compile(r"[\t\x20-\x7e]*")
+REQUEST_LINE = re.compile(r"([!#$%&'*+.^_`|~0-9A-Za-z-]+) ([\x21-\x7e]+) (HTTP/1\.[01])")
+# Headers a request may carry once at most: a repeat is how requests get smuggled.
+SINGLE_HEADERS = frozenset(
     {
         "host",
+        "content-length",
+        "transfer-encoding",
         "x-api-key",
         "authorization",
-        "proxy-authorization",
-        "cookie",
-        "connection",
-        "keep-alive",
-        "proxy-connection",
-        "te",
-        "trailer",
-        "transfer-encoding",
-        "upgrade",
-        "content-length",
-        "accept-encoding",
-        "expect",
+        "content-type",
+        "anthropic-version",
+        "anthropic-beta",
+        "accept",
+        "user-agent",
+    }
+)
+# The client headers that go upstream; every other is dropped. The proxy itself sets host,
+# x-api-key, content-type, content-length, accept-encoding and connection. Claude Code also
+# sends x-app, x-claude-code-session-id and anthropic-dangerous-direct-browser-access, which
+# the API does not need.
+FORWARDED_HEADERS = ("anthropic-version", "anthropic-beta", "accept", "user-agent")
+STAINLESS_PREFIX = "x-stainless-"  # the Anthropic SDK's client details
+MAX_STAINLESS_HEADERS = 16
+MAX_STAINLESS_VALUE = 256
+MAX_FORWARDED_VALUE = 512
+API_VERSION = re.compile(r"\d{4}-\d{2}-\d{2}")
+# The betas Claude Code 2.1.346 (Agent SDK 0.2.193) sends, for every priced model, captured
+# by the sandbox tests' stub model server. Any other is refused, so an SDK upgrade that
+# adds one fails the end-to-end test instead of passing unreviewed.
+ALLOWED_BETAS = frozenset(
+    {
+        "claude-code-20250219",
+        "interleaved-thinking-2025-05-14",
+        "context-management-2025-06-27",
+        "per-turn-control-2026-07-01",
+        "mid-conversation-tool-changes-2026-07-01",
+        "thinking-token-count-2026-05-13",
+        "effort-2025-11-24",
+        "thinking-display-updates-2026-08-18",
     }
 )
 DROP_RESPONSE_HEADERS = frozenset(
@@ -102,13 +137,26 @@ DROP_RESPONSE_HEADERS = frozenset(
         "set-cookie",
     }
 )
-# Top-level request fields that reach outside the conversation.
-REFUSED_FIELDS = {
-    "mcp_servers": "MCP servers run by Anthropic",
-    "container": "a code-execution container",
-    "fallbacks": "fallbacks to other models",
-    "speed": "fast mode",
-}
+# The top-level request fields that may go upstream: what Claude Code sends (captured by
+# the stub model server), plus tool_choice, stop_sequences and top-level cache_control.
+# Anything else is refused: mcp_servers, container, fallbacks, speed, service_tier, ...
+ALLOWED_FIELDS = frozenset(
+    {
+        "context_management",
+        "max_tokens",
+        "messages",
+        "metadata",
+        "model",
+        "output_config",
+        "stream",
+        "system",
+        "thinking",
+        "tools",
+        "tool_choice",
+        "stop_sequences",
+        "cache_control",
+    }
+)
 # Content blocks that only server-side tools produce or consume.
 REFUSED_BLOCKS = frozenset(
     {
@@ -276,9 +324,9 @@ def check_body(path: str, body: dict[str, Any], *, model: str, size: int) -> Che
     if body.get("model") != model:
         raise Refused(403, f"only the model {model} may be used in this session")
     price = PRICES[model]
-    for name, what in REFUSED_FIELDS.items():
-        if name in body:
-            raise Refused(403, f"{what} ({name}) are refused")
+    for name in body:
+        if name not in ALLOWED_FIELDS:
+            raise Refused(403, f"the request field {name[:60]!r} is not allowed through this proxy")
     write_rate = _write_rate(body, Decimal(1))
     tools = body.get("tools", [])
     if not isinstance(tools, list):
@@ -329,18 +377,21 @@ def log(event: str, **fields: Any) -> None:
 
 
 async def read_request(reader: asyncio.StreamReader) -> Request:
-    """Read one HTTP/1.1 request's head. Raises Refused for anything malformed."""
+    """Read one HTTP/1.1 request's head. Raises Refused for anything malformed.
+
+    Lines end at CRLF only, and a bare CR or LF (or any other control character) inside a
+    line is refused, not passed on: forwarded, it could end a header, or the whole head,
+    early on the upstream connection and start a second request there.
+    """
     try:
         line = await reader.readuntil(b"\r\n")
     except asyncio.LimitOverrunError as error:
         raise Refused(431, "the request line is too long") from error
     total = len(line)
-    try:
-        method, target, version = line.decode("ascii").rstrip("\r\n").split(" ")
-    except (UnicodeDecodeError, ValueError) as error:
-        raise Refused(400, "malformed request line") from error
-    if version not in {"HTTP/1.1", "HTTP/1.0"}:
-        raise Refused(400, "only HTTP/1.x is spoken here")
+    match = REQUEST_LINE.fullmatch(line[:-2].decode("latin-1"))
+    if match is None:
+        raise Refused(400, "malformed request line, or not HTTP/1.x")
+    method, target, _ = match.groups()
     headers: list[tuple[str, str]] = []
     while True:
         try:
@@ -352,15 +403,48 @@ async def read_request(reader: asyncio.StreamReader) -> Request:
             raise Refused(431, "the request head is too large")
         if raw == b"\r\n":
             break
-        try:
-            text = raw.decode("latin-1").rstrip("\r\n")
-        except UnicodeDecodeError as error:  # pragma: no cover - latin-1 decodes anything
-            raise Refused(400, "malformed header") from error
-        name, sep, value = text.partition(":")
-        if not sep or not name or name != name.strip() or text[0] in " \t":
-            raise Refused(400, "malformed header")
-        headers.append((name.lower(), value.strip()))
+        name, sep, value = raw[:-2].decode("latin-1").partition(":")
+        if not sep or not TOKEN.fullmatch(name):
+            raise Refused(400, "a header name must be an HTTP token, followed by a colon")
+        value = value.strip(" \t")
+        if not FIELD_VALUE.fullmatch(value):
+            raise Refused(400, "a header value may hold no control character (CR, LF, NUL, ...)")
+        headers.append((name.lower(), value))
+    names = [name for name, _ in headers]
+    for name in sorted(SINGLE_HEADERS):
+        if names.count(name) > 1:
+            raise Refused(400, f"more than one {name} header")
     return Request(method=method, target=target, headers=headers)
+
+
+def forwarded_headers(request: Request) -> list[tuple[str, str]]:
+    """The client's headers that go upstream: an allowlist, each value checked."""
+    forwarded: list[tuple[str, str]] = []
+    for name in FORWARDED_HEADERS:
+        for value in request.header(name):  # at most one: read_request refuses repeats
+            if len(value) > MAX_FORWARDED_VALUE:
+                raise Refused(400, f"the {name} header is too long")
+            if name == "anthropic-version" and not API_VERSION.fullmatch(value):
+                raise Refused(400, "anthropic-version must be a date such as 2023-06-01")
+            if name == "anthropic-beta":
+                betas = [beta.strip() for beta in value.split(",") if beta.strip()]
+                for beta in betas:
+                    if beta not in ALLOWED_BETAS:
+                        raise Refused(
+                            403, f"the beta {beta[:80]!r} is not allowed through this proxy"
+                        )
+                if not betas:
+                    continue
+                value = ",".join(betas)
+            forwarded.append((name, value))
+    stainless = [(n, v) for n, v in request.headers if n.startswith(STAINLESS_PREFIX)]
+    if len(stainless) > MAX_STAINLESS_HEADERS:
+        raise Refused(400, "too many x-stainless headers")
+    for name, value in stainless:
+        if len(value) > MAX_STAINLESS_VALUE:
+            raise Refused(400, f"the {name} header is too long")
+        forwarded.append((name, value))
+    return forwarded
 
 
 def _host_name(value: str) -> str:
@@ -382,7 +466,22 @@ class Proxy:
         self.spent_usd = Decimal(0)
         self.in_flight_usd = Decimal(0)
         self.in_flight = 0
+        self.last_id = 0
         self.lock = asyncio.Lock()
+
+    def record(self, event: str, **fields: Any) -> None:
+        """Log an event with the spend so far and the amount committed.
+
+        Committed is the spend plus the worst case of every request in flight. Each change
+        to either is followed at once, with no await between, by a line, so the last line
+        of the log is the proxy's final state, and the host charges it (section 4).
+        """
+        log(
+            event,
+            **fields,
+            spent_usd=str(self.spent_usd),
+            committed_usd=str(self.spent_usd + self.in_flight_usd),
+        )
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         request: Request | None = None
@@ -390,19 +489,18 @@ class Proxy:
             request = await read_request(reader)
             await self.route(request, reader, writer)
         except Refused as refusal:
-            log(
+            self.record(
                 "refused",
                 status=refusal.status,
                 reason=refusal.reason,
                 method=request.method[:16] if request else None,
                 target=request.target[:200] if request else None,
-                spent_usd=str(self.spent_usd),
             )
             await respond(writer, refusal.status, {"type": "error", "error": refusal.reason})
         except (ConnectionError, asyncio.IncompleteReadError, TimeoutError):
             pass
         except Exception as error:  # never die on a request; say what went wrong
-            log("error", reason=type(error).__name__, detail=str(error)[:300])
+            self.record("error", reason=type(error).__name__, detail=str(error)[:300])
             await respond(writer, 500, {"type": "error", "error": "the egress proxy failed"})
         finally:
             writer.close()
@@ -432,6 +530,7 @@ class Proxy:
             raise Refused(403, "only POST /v1/messages and /v1/messages/count_tokens are forwarded")
         if query not in ALLOWED_QUERIES:
             raise Refused(403, "query parameters other than beta=true are refused")
+        headers = forwarded_headers(request)
         if request.header("transfer-encoding"):
             raise Refused(411, "a request body needs a Content-Length")
         lengths = request.header("content-length")
@@ -459,26 +558,36 @@ class Proxy:
                 )
             self.in_flight += 1
             self.in_flight_usd += checked.worst_usd
-        cost = checked.worst_usd
+            self.last_id += 1
+            request_id = self.last_id
+            # Logged before a byte goes upstream: if the proxy is stopped from here on, the
+            # host still charges this request at its worst case.
+            self.record("admitted", id=request_id, path=path, worst_usd=str(checked.worst_usd))
+        # Until the answer is metered, the request costs its worst case.
+        cost, status, usage, metered = checked.worst_usd, 0, {}, False
         try:
-            cost, status, usage, metered = await self.forward(request, checked, writer)
+            cost, status, usage, metered = await self.forward(request, headers, checked, writer)
         finally:
             async with self.lock:
                 self.in_flight -= 1
                 self.in_flight_usd -= checked.worst_usd
                 self.spent_usd += cost
-        log(
-            "forwarded",
-            path=path,
-            status=status,
-            cost_usd=str(cost),
-            metered=metered,
-            usage=usage,
-            spent_usd=str(self.spent_usd),
-        )
+                self.record(
+                    "forwarded",
+                    id=request_id,
+                    path=path,
+                    status=status,
+                    cost_usd=str(cost),
+                    metered=metered,
+                    usage=usage,
+                )
 
     async def forward(
-        self, request: Request, checked: Checked, writer: asyncio.StreamWriter
+        self,
+        request: Request,
+        headers: list[tuple[str, str]],
+        checked: Checked,
+        writer: asyncio.StreamWriter,
     ) -> tuple[Decimal, int, dict[str, Any], bool]:
         """Send the request upstream and stream the answer back; return what it cost."""
         try:
@@ -493,13 +602,15 @@ class Proxy:
                 30,
             )
         except (OSError, TimeoutError, ssl.SSLError) as error:
-            log("upstream_unreachable", reason=type(error).__name__, detail=str(error)[:300])
+            self.record(
+                "upstream_unreachable", reason=type(error).__name__, detail=str(error)[:300]
+            )
             await respond(
                 writer, 502, {"type": "error", "error": "api.anthropic.com is unreachable"}
             )
             return Decimal(0), 502, {}, True
         try:
-            return await self._exchange(request, checked, writer, up_reader, up_writer)
+            return await self._exchange(request, headers, checked, writer, up_reader, up_writer)
         finally:
             up_writer.close()
             with contextlib.suppress(ConnectionError, OSError, ssl.SSLError):
@@ -508,22 +619,26 @@ class Proxy:
     async def _exchange(
         self,
         request: Request,
+        headers: list[tuple[str, str]],
         checked: Checked,
         writer: asyncio.StreamWriter,
         up_reader: asyncio.StreamReader,
         up_writer: asyncio.StreamWriter,
     ) -> tuple[Decimal, int, dict[str, Any], bool]:
         head = [f"POST {request.target} HTTP/1.1", f"host: {UPSTREAM_HOST}"]
-        head += [
-            f"{key}: {value}" for key, value in request.headers if key not in DROP_REQUEST_HEADERS
-        ]
+        head += [f"{key}: {value}" for key, value in headers]
         head += [
             f"x-api-key: {self.key}",
+            "content-type: application/json",
             f"content-length: {len(request.body)}",
             "accept-encoding: identity",
             "connection: close",
         ]
-        up_writer.write(("\r\n".join(head) + "\r\n\r\n").encode("latin-1") + request.body)
+        # read_request and read_key already refused control characters; check the head as
+        # sent all the same, since one CR or LF here would start a second request upstream.
+        if any(not FIELD_VALUE.fullmatch(line) for line in head):
+            raise Refused(400, "the request head holds a control character")
+        up_writer.write(("\r\n".join(head) + "\r\n\r\n").encode("ascii") + request.body)
         await up_writer.drain()
         is_count = request.target.startswith("/v1/messages/count_tokens")
         try:
@@ -531,7 +646,7 @@ class Proxy:
                 _response_head(up_reader), UPSTREAM_TIMEOUT
             )
         except (ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError):
-            log("upstream_error", reason="no valid response head")
+            self.record("upstream_error", reason="no valid response head")
             await respond(writer, 502, {"type": "error", "error": "bad upstream response"})
             return (Decimal(0) if is_count else checked.worst_usd), 502, {}, False
         content_type = next((v for k, v in headers if k == "content-type"), "")
@@ -652,12 +767,8 @@ async def serve(args: argparse.Namespace) -> None:
         os.unlink(args.socket)
     server = await asyncio.start_unix_server(proxy.handle, path=args.socket, limit=MAX_HEADER_BYTES)
     os.chmod(args.socket, 0o600)
-    log(
-        "listening",
-        socket=args.socket,
-        model=args.model,
-        session_cap_usd=args.session_cap_usd,
-        spent_usd="0",
+    proxy.record(
+        "listening", socket=args.socket, model=args.model, session_cap_usd=args.session_cap_usd
     )
     async with server:
         await server.serve_forever()

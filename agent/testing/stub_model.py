@@ -4,13 +4,17 @@
 (a Docker network alias) with a certificate from a throwaway test CA, so the egress
 proxy's checked TLS connection reaches it instead of Anthropic. It logs every request as
 one JSON line on stdout: path, Host, whether `x-api-key` held the fake key the test gave
-the proxy, and whether any client-side credential got through.
+the proxy, whether any client-side credential got through, the body's size, `max_tokens`
+and top-level fields, and every header it received (credentials redacted). The proxy's
+header, beta and field allowlists were taken from these lines.
 
 Modes:
 - `echo`: answers every Messages call with a short reply (streamed if asked).
 - `session`: plays a scripted repair session against the runner, one step per assistant
   turn, then holds before its last answer until `--release-file` exists, so the test can
   inspect the runner while the session is live.
+- `hang`: never answers a Messages call (until `--release-file` exists), so the session
+  is stopped with a request in flight.
 """
 
 import argparse
@@ -155,6 +159,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _hold(self) -> None:
+        log(event="holding")
+        deadline = time.monotonic() + 180
+        while not os.path.exists(self.server.release_file) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        log(event="released")
+
     def do_GET(self) -> None:
         log(event="request", method="GET", path=self.path)
         self._answer(404, b"{}", "application/json")
@@ -182,11 +193,22 @@ class Handler(BaseHTTPRequestHandler):
             stream=bool(body.get("stream")),
             step=step,
             tool_result=last_tool_result(body),
+            size=size,
+            max_tokens=body.get("max_tokens"),
+            fields=sorted(body),
+            # Every header the proxy forwarded, credentials redacted.
+            headers={
+                key: "<redacted>" if key in {"x-api-key", "authorization"} else value
+                for key, value in headers.items()
+            },
         )
         if path.endswith("/count_tokens"):
             self._answer(200, b'{"input_tokens": 100}', "application/json")
             return
         model = str(body.get("model"))
+        if self.server.mode == "hang":
+            # Never answer (until released): the session is stopped with this request open.
+            self._hold()
         if self.server.mode == "session" and body.get("tools"):
             if step < len(STEPS):
                 name, tool_input = STEPS[step]
@@ -195,11 +217,7 @@ class Handler(BaseHTTPRequestHandler):
                 ]
                 reply = message(model, content, "tool_use")
             else:
-                log(event="holding")
-                deadline = time.monotonic() + 180
-                while not os.path.exists(self.server.release_file) and time.monotonic() < deadline:
-                    time.sleep(0.2)
-                log(event="released")
+                self._hold()
                 reply = message(
                     model, [{"type": "text", "text": "Done: patch proposed."}], "end_turn"
                 )
@@ -220,7 +238,7 @@ class StubServer(ThreadingHTTPServer):
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["echo", "session"], default="echo")
+    parser.add_argument("--mode", choices=["echo", "session", "hang"], default="echo")
     parser.add_argument("--cert", required=True)
     parser.add_argument("--key", required=True)
     parser.add_argument("--expected-key-file", required=True)

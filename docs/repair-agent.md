@@ -41,9 +41,11 @@ approves.
    `/workspace/repo`, starts its relay to the proxy, and runs the agent.
 5. **Tools.** While the agent works, the runner sends tool calls on its standard output
    and the host answers each one (section 5).
-6. **End.** The runner sends its result and exits. The host reads the session's metered
-   spend from the proxy's log, removes both containers and the volume, and settles the
-   reservation with that spend.
+6. **End.** The runner sends its result and exits, or is killed at the timeout. The host
+   kills both containers, reads what the session may have cost from the proxy's log
+   (section 4), removes the containers and the volume, and settles the reservation with
+   that amount. The removal runs whatever happens before it, so the proxy that holds the
+   key never outlives its session.
 
 `Sandbox.run` does steps 3 to 6; the caller gets a `SessionResult` with the status
 (`finished`, `failed` or `timeout`), the metered spend (none if the proxy's log could not
@@ -95,19 +97,46 @@ time.
 | `GET /healthz` | `200`, from the proxy itself |
 | `POST /v1/messages` or `/v1/messages/count_tokens` (query `beta=true` allowed), `Host` naming `api.anthropic.com`, `127.0.0.1` or `localhost` | forwarded to `https://api.anthropic.com`, if the body passes the checks below |
 | `CONNECT` | `405` |
+| a request line or header with a control character (a bare CR or LF, NUL, ...) or a byte above `0x7e`; a header name that is not an HTTP token (RFC 9110), so no whitespace before the colon and no folded lines; a second `Host`, `Content-Length`, `x-api-key`, `authorization` or other single header | `400` |
 | an absolute URL (`GET http://other.example/`), another `Host`, another path or method, a query other than `beta=true` | `403` |
+| an `anthropic-beta` value the proxy does not list | `403` |
 | a body without one `Content-Length` (chunked included) | `411` |
 | a body that is not a JSON object, or over 32 MiB | `400` or `413` |
-| a body that declares a server-side tool (any tool with a `type` other than `custom`), `mcp_servers`, `container` or `fallbacks`, or asks for `speed`; a content block only server-side tools use; an image or document from a URL or an uploaded file, or a PDF; a model other than `LAWC_HEALER_MODEL`; `max_tokens` above 128,000 | `403` |
+| a body with a top-level field the proxy does not list (so `mcp_servers`, `container`, `fallbacks`, `speed`, `service_tier`, ...); a server-side tool (any tool with a `type` other than `custom`); a content block only server-side tools use; an image or document from a URL or an uploaded file, or a PDF; a model other than `LAWC_HEALER_MODEL`; `max_tokens` above 128,000 | `403` |
 | a fifth request while four are in flight | `429` |
 | a request whose worst case would take the session past its cap | `403`, "session budget exhausted" |
 
-It checks only the request's content blocks, in the system prompt, the messages and tool
-results; tool schemas and tool-call arguments are the model's own data and may use any
-field name. Before forwarding, the proxy removes the client's `x-api-key`, `authorization`,
-cookies, hop-by-hop headers and `accept-encoding` (so it can read the response), and adds
-the key. It connects to `api.anthropic.com:443` and checks the certificate; nothing in a
-request can change that destination.
+**The request head.** Lines end at CRLF only. A bare CR or LF inside a header, forwarded,
+would end that header (or the whole head) early on the upstream connection, and the rest
+could be a second request, with the key the proxy adds and none of its checks: a smuggled
+request. So the proxy refuses any control character in the head instead of passing it on,
+and repeats of headers that must be single.
+
+**What goes upstream.** The proxy writes the upstream head itself: `host`, the key as
+`x-api-key`, `content-type: application/json`, `content-length`, `accept-encoding:
+identity` (so it can read the response) and `connection: close`, then the client's
+headers from an allowlist, each checked again:
+
+| Client header | Forwarded when |
+| --- | --- |
+| `anthropic-version` | it is a date, such as `2023-06-01` |
+| `anthropic-beta` | every value is one of the 8 betas Claude Code 2.1.346 sends (`claude-code-20250219`, `interleaved-thinking-2025-05-14`, `context-management-2025-06-27`, `per-turn-control-2026-07-01`, `mid-conversation-tool-changes-2026-07-01`, `thinking-token-count-2026-05-13`, `effort-2025-11-24`, `thinking-display-updates-2026-08-18`); otherwise the request is refused |
+| `accept`, `user-agent` | up to 512 characters |
+| `x-stainless-*` (the SDK's client details) | up to 16 of them, 256 characters each |
+
+Every other header is dropped: the client's credentials, cookies, `x-app`,
+`x-claude-code-session-id`, `anthropic-dangerous-direct-browser-access` and anything
+else. The body's top-level fields are allowlisted the same way: those Claude Code sends
+(`context_management`, `max_tokens`, `messages`, `metadata`, `model`, `output_config`,
+`stream`, `system`, `thinking`, `tools`) and `tool_choice`, `stop_sequences` and
+`cache_control`. The betas and fields were captured from the Agent SDK's real traffic
+by the sandbox tests' stub model server, for each priced model. An SDK upgrade that adds
+one is refused until it is reviewed and listed, and the end-to-end test fails until then.
+
+Inside the body, the proxy checks only content blocks, in the system prompt, the messages
+and tool results; tool schemas and tool-call arguments are the model's own data and may
+use any field name. It connects to `api.anthropic.com:443` and checks the certificate;
+nothing in a request can change that destination.
 
 **Metering.** The proxy reads the `usage` of every response, streamed or not, and prices
 it: input, output and cache-read tokens at the model's prices, and cache writes at 1.25
@@ -138,11 +167,19 @@ session ends somewhat before it has spent all of it. The runner asks for at most
 output tokens per request, which keeps the worst case small: about $0.32 of output at
 Opus prices, plus $0.004 to $0.008 per kilobyte of conversation, by its cache marks.
 
-**Log.** One JSON object per line on stdout: `listening` at start, then `forwarded` or
-`refused` for each request, each with the session's `spent_usd` so far. The key is never
-logged. The host reads the
-highest `spent_usd` at the end of the session; if the log cannot be read, it records the
-whole cap as spent.
+**Log.** One JSON object per line on stdout: `listening` at start, then `refused`, or
+`admitted` and later `forwarded`, for each request. Every line carries `spent_usd`, the
+metered spend so far, and `committed_usd`: that spend plus the worst case of every
+request in flight. The proxy writes `admitted`, with the request's worst case, before a
+byte of the request goes upstream, and writes a line at once after every change to
+either amount, so the log's last line is its final state. The key is never logged.
+
+**What a session is charged.** At the end the host kills the proxy, so no request can
+start after it reads the log, and takes the last line's `committed_usd`. After a clean
+end that is the metered spend. A session stopped with a request in flight, at the
+timeout, after an error or because the proxy died, is charged that request's worst case,
+so the spend is never under-counted. If the log cannot be read, or holds no such line,
+the reservation's whole cap is charged.
 
 ## 5. The agent's tools
 
@@ -224,13 +261,13 @@ key); and the code that reaches `main`.
 | Boundary | Enforced by | What may cross | What is refused |
 | --- | --- | --- | --- |
 | Runner to the network | `--network none` | nothing | every host, every DNS lookup |
-| Runner to the proxy | the proxy's checks (section 4) | Messages API calls to `api.anthropic.com`, within the session cap | other hosts, paths and methods; server-side tools; other models; spend past the cap |
+| Runner to the proxy | the proxy's checks (section 4) | Messages API calls to `api.anthropic.com`, within the session cap, with listed headers, betas and fields | other hosts, paths and methods; a head with a control character, a non-token name or a repeated single header, so no smuggled second request; unlisted betas and fields; server-side tools; other models; spend past the cap |
 | Proxy to Anthropic | TLS to a fixed host | the forwarded calls | any other destination |
 | Runner to the host | the stdio channel and `HostTools` | `fetch_page` within the source's hosts; `propose_patch`, checked | everything else; a malformed line ends the session |
 | Runner to the host's files | mounts | reads of the bundle | writes: no host folder is writable |
 | Runner to the kernel | non-root user, no capabilities, `no-new-privileges`, Docker's default seccomp profile, limits | ordinary system calls | privilege changes, devices |
 | Patch to `main` | W12's pull request, CI's golden replay, the owner's review, branch protection | a reviewed patch | an unreviewed merge |
-| Spend | the proxy (session cap) and the reservation in Postgres (monthly cap) | one session's cap at a time | a session that would cross the monthly cap |
+| Spend | the proxy (session cap), its committed amount (section 4) and the reservation in Postgres (monthly cap) | one session's cap at a time | a session that would cross the monthly cap; an under-count when a session is stopped mid-request |
 
 **What an escape gives an attacker.**
 
@@ -240,11 +277,17 @@ key); and the code that reaches `main`.
   as URLs requested from a government API; and propose a bad patch, which CI and the owner
   review. It cannot get the key: the key is never in the runner.
 - **Code running in the runner** (the agent's code, run by replay) can do the same, send
-  its own requests to the proxy (still checked and capped), and forge the runner's
-  messages (the host checks each one).
+  its own requests to the proxy, and forge the runner's messages (the host checks each
+  one). Its requests are raw bytes, so it can try what Claude Code never sends: a bare CR
+  or LF in a header to smuggle a second request, to another path, onto the proxy's
+  connection to Anthropic with the key attached. The proxy refuses such a head before
+  reading the body, and writes the upstream head itself from checked values. It can also
+  hang a request, or crash the session mid-request, to dodge metering: the request was
+  logged at its worst case before it was sent, and the host charges that.
 - **A bug in the proxy** that a request can exploit gives the key and the proxy's network.
-  That is why the proxy is small, uses no dependencies, parses only what it must, and runs
-  read-only, as a non-root user with no capabilities. If it is suspected, rotate the key.
+  That is why the proxy is small, uses no dependencies, parses only what it must, accepts
+  only allowlisted headers, betas and fields, and runs read-only, as a non-root user with
+  no capabilities. If it is suspected, rotate the key.
 - **A bug in the host's handling of the channel** gives the worker's privileges: the
   database, the object store and the Docker daemon. The channel has size limits and every
   input is validated by a schema before use.
@@ -269,8 +312,10 @@ keeps the record in the `agent_session` table ([data model](data-model.md#7-tabl
   written and no container starts.
 - **The estimate is the cap.** A session is priced in advance at its whole per-session
   cap, because the proxy will not let it spend more.
-- **After a session**, `AgentBudget.settle` records the spend the proxy metered, whether
-  the session finished or failed.
+- **After a session**, `AgentBudget.settle` records the proxy's committed amount
+  (section 4): the metered spend, plus the worst case of any request still in flight
+  when the session was stopped, whether it finished or failed. When that cannot be read,
+  it records the whole session cap.
 - **A session left `running`** by a crash keeps its reservation. The next reservation
   marks such a row `failed` with its whole cap spent, once it is twice the session timeout
   old.
@@ -323,10 +368,12 @@ The container tests skip when Docker is unavailable, and fail instead under
 | Property | Test |
 | --- | --- |
 | From inside the runner, a request to any host but the proxy fails | `test_sandbox.py::test_runner_reaches_nothing_but_the_proxy` |
-| The proxy refuses any host but `api.anthropic.com` | `test_sandbox.py::test_proxy_refuses_every_other_host` |
+| The proxy refuses any host but `api.anthropic.com`, and any request head that could smuggle a header or a second request (bare CR, bare LF, NUL, folded lines, non-token names, repeated single headers), an unlisted beta or field; the stub sees no injected header or request | `test_sandbox.py::test_proxy_refuses_every_other_host` |
 | No environment variable or file in the runner holds the key | `test_sandbox.py::test_session_end_to_end_and_no_key_in_the_runner` |
 | `fetch_page` refuses a host outside the source's list | `test_tools.py::test_fetch_page_refuses_hosts_outside_the_source` |
 | A session past the monthly cap does not start, and raises the alert | `test_budget.py::test_a_session_past_the_monthly_cap_does_not_start` |
+| A session stopped with a request in flight is charged at least that request's worst case | `test_sandbox.py::test_a_session_cut_off_mid_request_is_charged_its_worst_case` |
+| The proxy and its volume are removed even when the spend cannot be read | `test_sandbox.py::test_the_proxy_and_its_volume_are_removed_even_if_the_spend_cannot_be_read` |
 
 The end-to-end test runs a real Agent SDK session in the runner, through the proxy, with a
 scripted stub model: it fetches an allowed page and is refused another host, is refused a
@@ -336,6 +383,7 @@ and no credential of the runner's. Mid-session it scans the runner's environment
 process's environment, its exported filesystem and every mount for the fake key, with a
 positive control that finds the key in the proxy.
 
-The same file checks, without Docker, the proxy's body checks, metering and worst case,
-the runner's file guard and diff, the container arguments, and the host's end of the
-channel against a runner that misbehaves in each way section 5 lists.
+The same file checks, without Docker, the proxy's request-head parsing, header and field
+allowlists, body checks, metering and worst case, the runner's file guard and diff, the
+container arguments, the order of the end of a session (kill, read, remove), and the
+host's end of the channel against a runner that misbehaves in each way section 5 lists.
