@@ -66,6 +66,16 @@ class _Linked:
     version_id: int
 
 
+@dataclass(frozen=True, slots=True)
+class _Fresh:
+    """An expression this run made current in its language, and what that counted: what
+    to undo when a version of the same date, new in the same run, turns out newer."""
+
+    base_id: int | None  # the predecessor it was diffed against; None for an `added`
+    new_work: bool  # its `added` event was the work's
+    changed: bool  # counted in `changed`
+
+
 class ApplyError(Exception):
     """A staged item that could not be applied; the message names it."""
 
@@ -109,6 +119,7 @@ class Applier:
         self.run = run
         self.changes = changes
         self.events: list[PendingEvent] = []
+        self._fresh: dict[int, _Fresh] = {}
 
     def _emit(self, event: PendingEvent) -> None:
         self.events.append(event)
@@ -173,12 +184,14 @@ class Applier:
             .limit(1)
         )
 
-    async def _has_visible_expression(self, work_id: int, language: str) -> bool:
+    async def _has_later_version(self, work_id: int, expression: NormalizedExpression) -> bool:
+        """Whether a visible expression in the language starts after this one."""
         found = await self.session.scalar(
             select(Expression.id)
             .where(
                 Expression.work_id == work_id,
-                Expression.language == language,
+                Expression.language == expression.language,
+                Expression.valid_from > expression.valid_from,
                 expression_not_tombstoned(Expression.id),
             )
             .limit(1)
@@ -292,21 +305,32 @@ class Applier:
     ) -> bool:
         """Insert a new expression; False when it is stale and was skipped."""
         normalized = entry.document.expression
+        # A version older than one already visible (a backfill, a mass re-ingestion) is
+        # history: the feed reports changes to current text, and a diff against the
+        # version before it would report changes a later version already superseded.
+        historical = not new_work and await self._has_later_version(work_id, normalized)
         predecessor = await self._predecessor(work_id, normalized)
         if (
-            predecessor is not None
+            not historical
+            and predecessor is not None
             and predecessor.valid_from == normalized.valid_from
-            and predecessor.retrieved_at > normalized.retrieved_at
         ):
-            # A version with the same start was seen after this copy was retrieved: this
-            # one is outdated, and diffing it against the newer one would run backwards.
-            self.changes.stale += 1
-            return False
-        historical = (
-            predecessor is None
-            and not new_work
-            and await self._has_visible_expression(work_id, normalized.language)
-        )
+            sibling = self._fresh.get(predecessor.id)
+            if sibling is not None:
+                # Two versions of one date, both new in this run. The newer (retrieved
+                # later; on a tie, staged later) is current and is diffed against what
+                # was current before the run; the older is history.
+                if normalized.retrieved_at < predecessor.retrieved_at:
+                    historical = True
+                else:
+                    predecessor = await self._demote(predecessor, sibling)
+                    new_work = new_work or (predecessor is None and sibling.new_work)
+            elif predecessor.retrieved_at > normalized.retrieved_at:
+                # A version with the same start was seen after this copy was retrieved:
+                # this one is outdated, and diffing it against the newer one would run
+                # backwards.
+                self.changes.stale += 1
+                return False
         expression = Expression(
             work_id=work_id,
             **_expression_fields(normalized, entry.raw_sha256),
@@ -322,13 +346,12 @@ class Applier:
         new_ids = await self._link(expression, items, ops, old)
 
         if historical:
-            # Older than every visible version in its language (a backfill): history,
-            # stored without an event. The feed reports changes to current text.
-            self.changes.historical += 1
+            self.changes.historical += 1  # stored, as-of reads serve it; no event
             return True
         if predecessor is None:
             if not new_work:
                 self.changes.new_expressions += 1
+            self._fresh[expression.id] = _Fresh(base_id=None, new_work=new_work, changed=False)
             self._emit(
                 PendingEvent(
                     kind=ChangeKind.ADDED,
@@ -345,11 +368,39 @@ class Applier:
             )
             return True
         self.changes.new_versions += 1
-        if any(op.op is not ChangeOp.UNCHANGED for op in ops):
+        changed = any(op.op is not ChangeOp.UNCHANGED for op in ops)
+        self._fresh[expression.id] = _Fresh(base_id=predecessor.id, new_work=False, changed=changed)
+        if changed:
             self.changes.changed += 1
             self.changes.mark_changed(work_id)
             self._provision_events(ops, old, new_ids, expression, predecessor.id, correction=False)
         return True
+
+    async def _demote(self, current: Expression, fresh: _Fresh) -> Expression | None:
+        """Make `current`, which this run made current, history: drop its pending events
+        and counts. Returns the expression it was diffed against (None for an `added`)."""
+        del self._fresh[current.id]
+        kept: list[PendingEvent] = []
+        for event in self.events:
+            if event.expression_id == current.id and event.kind is not ChangeKind.WITHDRAWN:
+                self.changes.events[event.kind.value] -= 1
+            else:
+                kept.append(event)
+        self.events = kept
+        self.changes.events = +self.changes.events  # drop the kinds now at zero
+        if fresh.base_id is None:
+            if not fresh.new_work:
+                self.changes.new_expressions -= 1
+        else:
+            self.changes.new_versions -= 1
+            if fresh.changed:
+                self.changes.changed -= 1
+        if not any(event.work_id == current.work_id for event in self.events):
+            self.changes.changed_work_ids.discard(current.work_id)
+        self.changes.historical += 1
+        if fresh.base_id is None:
+            return None
+        return await self.session.get(Expression, fresh.base_id)
 
     async def _existing_expression(
         self, entry: StagedDocument, existing: Expression, items: list[ProvisionItem]

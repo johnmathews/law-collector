@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the pipeline tests](../tests/pipeline/test_pipeline_acceptance.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the end-to-end tests](../tests/e2e/test_no_false_changes.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -124,9 +124,11 @@ and never recreates them.
 | matches a stored one, same provisions and metadata | only `retrieved_at` and `run_id` move to this later observation (`unchanged`) |
 | matches a stored one, same provisions, other metadata or order | updated in place, no new expression, no events (`metadata_updates`) |
 | matches a stored one, different provisions | corrected in place: links rewritten, metadata updated, provision events with `correction: true` |
+| is new; a visible expression in its language starts later | inserted as history, no event (`historical`) |
+| is new; its predecessor has the same `valid_from`, is new in this run too, and was retrieved after this copy | inserted as history, no event (`historical`) |
+| is new; its predecessor has the same `valid_from`, is new in this run too, and was retrieved no later | the predecessor becomes history (its pending events are dropped); this one takes its place, diffed against what the predecessor was diffed against |
 | is new; its predecessor has the same `valid_from` and was retrieved after this copy | skipped (`stale`): a newer version with the same start superseded it |
 | is new; no predecessor, and the work has no visible expression in its language | inserted; one `added` event (scope `work` for a new work, else `expression`) |
-| is new; no predecessor, but the language has later visible versions | inserted as history, no event (`historical`) |
 | is new, and has a predecessor | inserted; one event per provision that differs from the predecessor's |
 
 A skipped document changes nothing at all, its work's fields and aliases included.
@@ -135,13 +137,23 @@ A skipped document changes nothing at all, its work's fields and aliases include
   is matched by `(work, language, valid_from)`, so collectors should set version ids.
 - **Predecessor.** The visible expression of the work in the same language with the
   latest `valid_from` on or before the new one's, then the latest `observed_at`, then
-  the highest id: the version the new one replaces at its start. A backfilled 2018
-  version is compared with 2015, not with 2024. A backfilled version older than every
-  visible one (2010, when 2015 is the oldest) has none and is history: the feed reports
-  changes to current text, so it emits nothing. When the predecessor starts on the same
-  day and was retrieved later than the incoming copy (a held run released after a
-  newer version published), the incoming one is stale: diffing it would report the
-  newer text being reverted.
+  the highest id: the version the new one replaces at its start. When the predecessor
+  starts on the same day and was retrieved later than the incoming copy (a held run
+  released after a newer version published), the incoming one is stale: diffing it
+  would report the newer text being reverted.
+- **History.** The feed reports changes to the current text. A new version that starts
+  before a visible one in its language changes nothing current, so it is stored without
+  an event (`historical`) and as-of reads serve it for its dates: a backfilled 2018
+  version when 2015 and 2024 are stored, a 2010 version when 2015 is the oldest, or a
+  consolidation CELLAR re-ingests after a newer one. Diffing the 2018 version against
+  2015 would report changes that 2024 already superseded.
+- **Two versions of one date in one run** (BWB's `_0` and its correction `_1`): the
+  newer, retrieved later (on a tie, staged later), is the current one and is diffed
+  against the version current before the run; the older is history. Staged order does
+  not change the result: if the older comes second it is history at once; if it came
+  first, its pending events and counts are dropped when the newer one arrives, and the
+  newer one is diffed against what the older one was diffed against (or is the work's
+  `added`, for a new work).
 - **Metadata in place.** Dates (a `valid_to` the source closed later, W7), title,
   provenance and `run_id` are updated on the existing row. `observed_at` keeps the
   first observation, and `retrieved_at` the latest: a byte-identical copy moves it on,
@@ -293,8 +305,17 @@ publish in parallel; the change-feed trigger then orders their event writes.
 
 ## 9. Verification
 
-Verified on 2026-12-14 against Postgres 17 in the local stack with `uv run pytest
-tests/pipeline`:
+Verified on 2026-12-15 against Postgres 17 in the local stack with `uv run pytest
+tests/pipeline tests/e2e`:
+
+- end to end (W20, `tests/e2e/test_no_false_changes.py`): the real nl_bwb collector,
+  the health evaluator and this pipeline on seven recorded BWB files. A parser that
+  blanks every article, and half the documents missing against a baseline of earlier
+  runs, are both `quarantined`; a metadata-only re-ingest is `publishable` and changes
+  nothing. None of them writes a change event or defers a job. With the evaluator
+  replaced by one that always publishes, the blank-text run writes 1,077 events. Without
+  a baseline (a source's first three weeks) the partial outage publishes, and still
+  writes no event: a missing document is never a removal
 
 - the four W6 acceptance criteria (`test_pipeline_acceptance.py`): a metadata-only
   re-ingest emits no event; a renumbered article is `renumbered`; a quarantined run
@@ -308,5 +329,12 @@ tests/pipeline`:
   superseded withdrawals and work fields under release; works a run creates never
   count toward the hold; backfilled history emits nothing; a renumbering in place is
   `renumbered` (`test_publish.py`, `test_release.py`, `test_align.py`)
+- out-of-order versions (W20): a version between two stored ones is history, with no
+  event, and as-of reads serve each of the three for its dates; of two new versions of
+  one date in one run only the newest is diffed, in either staged order, and a new work
+  with two such versions has one `added` event (`test_apply_history.py`); end to end, a
+  backfilled middle version of a recorded BWB regulation (derived: its correction with
+  one phrase edited) writes no event, where before W20 it wrote a `modified` one
+  (`tests/e2e/test_no_false_changes.py`)
 - the wiring: `lawc run`, `lawc release` and queued and scheduled jobs go through the
   pipeline (`tests/runs/test_cli.py`, `tests/runs/test_run_jobs.py`)

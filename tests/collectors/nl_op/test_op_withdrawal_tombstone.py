@@ -8,9 +8,10 @@ default provider) and publishes (W6), twice.
 - **Run 1, 2026-12-10.** A synthesised event file publishes `stcrt-2026-29643` and 29
   other Staatscourant notices. The source withdrew 29643's text on 2026-12-11 and its XML
   now answers 404, so the mock serves a stand-in under its identifier: the Staatscourant
-  fixture's XML, and the fixture's recorded metadata with the identifier changed. Thirty
-  works make the one withdrawal 3% of the collection, under nl_op's change threshold of
-  5%, so the hold rule is exercised with its real setting.
+  fixture's XML, and the fixture's recorded metadata with the identifier changed. In run 2
+  it answers 404 again, as the source does: discovery confirms a withdrawal that way
+  (W20). Thirty works make the one withdrawal 3% of the collection, under nl_op's change
+  threshold of 5%, so the hold rule is exercised with its real setting.
 - **Run 2, 2026-12-11.** The recorded (trimmed) event file of 2026-12-11. It removes the
   XML of `stcrt-2026-29643` (and of `stcrt-2026-32012`, which run 1 never saw) and adds
   the five national publications that have golden fixtures, among 19 decentralised and
@@ -96,8 +97,10 @@ async def test_a_recorded_verwijderd_tombstones_the_publication_with_one_withdra
         assert victim is not None
         assert (await session.scalars(select(Tombstone))).all() == []
 
-    # Run 2: the recorded event file of 2026-12-11 withdraws it.
+    # Run 2: the recorded event file of 2026-12-11 withdraws it, and its XML is gone (404),
+    # which discovery checks before it withdraws (W20).
     pin_today(date(2026, 12, 11))
+    del api.files[VICTIM]
     api.events["2026-12-11"] = kit.recorded("events-2026-12-11.xml")
     second = await run_pipeline(env, nl_op, since=datetime(2026, 12, 11, tzinfo=UTC))
 

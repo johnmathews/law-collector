@@ -211,30 +211,6 @@ async def test_a_new_version_with_the_same_text_emits_nothing(harness: "Pipeline
     ]
 
 
-async def test_the_predecessor_is_the_version_before_by_validity(
-    harness: "PipelineHarness",
-) -> None:
-    await harness.publish_items(
-        harness.document("A", version="A@2015", valid_from="2015-01-01", articles=(ART1,))
-    )
-    await harness.publish_items(
-        harness.document(
-            "A", version="A@2024", valid_from="2024-01-01", articles=(("1", ART1[1], "Nieuw."),)
-        )
-    )
-    first = await harness.events()
-    # A backfill finds the 2018 version afterwards: it is compared with 2015, not 2024.
-    await harness.publish_items(
-        harness.document(
-            "A", version="A@2018", valid_from="2018-01-01", articles=(("1", ART1[1], "Tussen."),)
-        )
-    )
-    v2015, _, v2018 = await _expressions(harness)
-    [event] = await harness.events(after=first[-1].id)
-    assert event.kind is ChangeKind.MODIFIED
-    assert (event.expression_id, event.previous_expression_id) == (v2018.id, v2015.id)
-
-
 # --- existing expressions ------------------------------------------------------------- #
 
 

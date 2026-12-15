@@ -102,12 +102,18 @@ async def test_a_withdrawal_names_the_work_and_says_why(
     assert "2026-12-11" in withdrawal.note
 
 
-async def test_each_signal_is_asked_once_per_day_and_nothing_is_downloaded(
+async def test_each_signal_is_asked_once_per_day_and_only_withdrawals_are_checked(
     online: "MakeCollector", day_api: "OpApi", pin_today: Callable[[date], None]
 ) -> None:
     await discover(online, day_api)
     repo = day_api.paths("repository.officiele-overheidspublicaties.nl")
-    assert repo == ["/officielepublicaties/_events/2026-12-11.xml"]
+    # The event file, then each withdrawal's XML, to confirm it is gone (404 here). No
+    # document is downloaded: that is the run's job, not discovery's.
+    assert repo[0] == "/officielepublicaties/_events/2026-12-11.xml"
+    assert sorted(repo[1:]) == [
+        f"/officielepublicaties/stcrt/2026/{identifier}/1/xml/{identifier}.xml"
+        for identifier in sorted(WITHDRAWN)
+    ]
     # The recorded page says there is more from record 6; the mock has no more.
     assert day_api.sru_queries() == [("2026-12-11", None, 1, 1000), ("2026-12-11", None, 6, 1000)]
 

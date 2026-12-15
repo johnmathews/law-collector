@@ -146,7 +146,7 @@ def modified_query(start: datetime, end: datetime | None, *, after: str | None =
   UNION {{ ?work a cdm:resource_legal ; cdm:resource_legal_id_sector "3"^^xsd:string }}
   ?work cmr:lastModificationDate ?modified .
   FILTER({window}){key}
-}} ORDER BY ?work LIMIT {PAGE_SIZE}"""
+}} ORDER BY STR(?work) LIMIT {PAGE_SIZE}"""
 
 
 def parse_select(body: bytes) -> list[dict[str, str]]:

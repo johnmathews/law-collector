@@ -57,7 +57,7 @@ def test_the_sweep_query_covers_the_three_classes_and_a_half_open_window() -> No
     assert '?modified >= "2026-12-11T00:00:00+00:00"^^xsd:dateTime' in query
     assert '?modified < "2026-12-12T00:00:00+00:00"^^xsd:dateTime' in query
     assert f'FILTER(STR(?work) > "{CELLAR_URI}{NOTICE}")' in query
-    assert query.rstrip().endswith("ORDER BY ?work LIMIT 1000")
+    assert query.rstrip().endswith("ORDER BY STR(?work) LIMIT 1000")
     assert "OFFSET" not in query
 
 
