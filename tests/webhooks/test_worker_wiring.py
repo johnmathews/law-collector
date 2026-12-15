@@ -1,8 +1,8 @@
 """The real worker: a webhook runtime for its app, and one procrastinate worker per queue.
 
-Three workers in one process (runs, webhook deliveries, the webhook dispatcher), so a slow
-webhook receiver never holds up law collection or the dispatcher, and a long run never
-holds up webhooks; SIGTERM stops all three.
+One worker per queue in one process (the queue table is in docs/collectors.md §7), so a
+slow webhook receiver never holds up law collection or the dispatcher, and a long run
+never holds up webhooks; SIGTERM stops every worker.
 """
 
 import asyncio
@@ -17,7 +17,7 @@ import pytest
 from lawc.collectors.registry import Registry
 from lawc.config import Settings
 from lawc.runs import worker as worker_module
-from lawc.runs.jobs import QUEUE, conninfo_from_url
+from lawc.runs.jobs import HEAL_QUEUE, QUEUE, TRIAGE_QUEUE, conninfo_from_url
 from lawc.webhooks import jobs as webhook_jobs
 from lawc.webhooks.jobs import WEBHOOK_QUEUE
 from lawc.webhooks.runtime import WebhookRuntime
@@ -98,7 +98,10 @@ async def test_the_worker_runs_one_procrastinate_worker_per_queue(
 
     dispatch_queue = webhook_jobs.DISPATCH_QUEUE
     by_queue = {tuple(call["queues"]): call for call in app.calls}
-    assert set(by_queue) == {(QUEUE,), (WEBHOOK_QUEUE,), (dispatch_queue,)}, app.calls
+    healer_queues = {(TRIAGE_QUEUE,), (HEAL_QUEUE,)}  # W12's, one job at a time each
+    assert set(by_queue) == {(QUEUE,), (WEBHOOK_QUEUE,), (dispatch_queue,)} | healer_queues
+    assert all(by_queue[queue]["concurrency"] == 1 for queue in healer_queues)
+    assert len({call["name"] for call in app.calls}) == len(app.calls)
     runs, webhooks = by_queue[(QUEUE,)], by_queue[(WEBHOOK_QUEUE,)]
     dispatcher = by_queue[(dispatch_queue,)]
     assert runs["concurrency"] == 1
@@ -128,7 +131,8 @@ async def test_a_queue_worker_that_breaks_stops_the_other_and_the_process(
             ),
             timeout=10,
         )
-    assert sorted(app.cancelled) == sorted([QUEUE, webhook_jobs.DISPATCH_QUEUE])
+    others = [q for o in worker_module.queue_workers(settings) for q in o["queues"]]
+    assert sorted(app.cancelled) == sorted(q for q in others if q != WEBHOOK_QUEUE)
 
 
 @contextlib.contextmanager
@@ -156,7 +160,6 @@ async def test_sigterm_stops_every_queue_worker(fresh_database_url: str) -> None
     )
     conninfo = conninfo_from_url(fresh_database_url)
     workers = len(worker_module.queue_workers(settings))
-    assert workers == 3
     with _sigterm_recorded() as unhandled:
         running = asyncio.create_task(worker_module.run_worker(settings, Registry([])))
         try:

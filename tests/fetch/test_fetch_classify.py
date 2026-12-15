@@ -108,7 +108,7 @@ def test_403_is_blocked_not_gone() -> None:
         (401, FetchOutcome.ERROR),
         (201, FetchOutcome.ERROR),
         (202, FetchOutcome.ERROR),
-        (204, FetchOutcome.ERROR),
+        (204, FetchOutcome.NO_CONTENT),
         (301, FetchOutcome.ERROR),
     ],
 )
@@ -135,3 +135,22 @@ def test_ok_and_not_modified_are_the_only_successes() -> None:
 def test_an_ordinary_html_page_is_not_a_challenge(page: bytes) -> None:
     # Whether HTML is the right content for an API is the collector's question, not ours.
     assert _classify(200, {"content-type": "text/html"}, page) is FetchOutcome.OK
+
+
+# --- 204 No Content (plan §10: the BWB repository root on a day without an event file) --- #
+
+
+def test_204_is_no_content_not_an_error() -> None:
+    outcome, reason = classify(204, httpx2.Headers(), b"", POLICY, conditional=False)
+    assert outcome is FetchOutcome.NO_CONTENT
+    assert reason == "HTTP 204 No Content"
+    assert not outcome.is_success
+
+
+def test_204_is_ok_when_the_host_declares_it() -> None:
+    policy = HostPolicy(accept="application/xml", accept_statuses=frozenset({204}))
+    assert _classify(204, policy=policy) is FetchOutcome.OK
+
+
+def test_a_challenge_answered_with_204_is_still_blocked() -> None:
+    assert _classify(204, {"cf-mitigated": "challenge"}) is FetchOutcome.BLOCKED

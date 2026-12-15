@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the collector and run tests](../tests/runs/test_run_service.py), [the worker's webhook wiring](../tests/webhooks/test_worker_wiring.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the collector and run tests](../tests/runs/test_run_service.py), [the run, triage and heal jobs](../tests/runs/test_run_jobs.py), [the worker's queue wiring](../tests/webhooks/test_worker_wiring.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -251,23 +251,43 @@ two tasks on the `runs` queue:
   the source's `cron` and `timezone` (`periodic_id` is the source key). procrastinate
   defers a missed occurrence up to 10 minutes late, and no later.
 - `lawc.run_source`, for runs asked for by `lawc run --defer`, `lawc backfill
-  --defer`, or later the healer (with a fallback `route`).
+  --defer`, or the triage job (a retry on the run's route, or a fallback `route`),
+  due after a delay (`defer_run(..., delay=)`).
 
 Both run the source through `lawc.pipeline.run_pipeline`. The verdict provider is the
-`verdicts` argument of `create_app`, by default W6's rules
+`verdicts` argument of `create_app`, by default W10's health evaluator
 (`lawc.pipeline.default_verdict_provider()`).
+
+**The triage hook (W12).** `run_worker` passes `create_app` a `healer` factory. The app
+then gives the evaluator an `on_triage` hook that only queues `lawc.healer.triage` on
+the `healer-triage` queue, with the decision. The hook runs inside the publish
+transaction, and the job reads the run's stored verdict before it acts, so a publish
+that rolls back or fails closed never moves an incident or queues a run. Retries and
+fallbacks are bounded per source and window; heal jobs go to the `healer` queue, only
+with `LAWC_HEALER_ENABLED=true`
+([repair agent §9.1](repair-agent.md#91-how-the-worker-wires-it)). Before it acts, each
+triage and heal job moves any incident whose repair session was lost (`investigating`
+for longer than twice `LAWC_HEALER_SESSION_TIMEOUT_SECONDS`) to `unhealed`. Inline
+`lawc run` has no hook: only runs the worker runs are triaged.
 
 The same app also holds the webhook tasks, on two queues of their own: the dispatcher
 `lawc.webhooks.dispatch` (a periodic job, every minute) on `webhook-dispatch`, and
 `lawc.webhooks.deliver` (one attempt of one delivery; first attempts at priority 10,
 retries at 0) on `webhooks`. `run_worker` passes `create_app` a `webhooks` factory and
-runs three procrastinate workers in one process on that app: one on the `runs` queue,
-one job at a time; one on `webhooks`, `LAWC_WEBHOOK_CONCURRENCY` jobs at a time (4 by
-default); and one on `webhook-dispatch`, one at a time. So a slow webhook receiver never
-holds up a run or the dispatcher, nor a long run the webhooks
-([webhooks §3](webhooks.md#3-from-a-published-event-to-a-delivery)). The dispatcher does
-not share the runs worker because that worker's one slot can be taken by a run for an
-hour.
+runs five procrastinate workers in one process on that app (`queue_workers`):
+
+| Queue | Jobs at a time | Holds |
+| --- | --- | --- |
+| `runs` | 1 | run jobs (up to an hour each) |
+| `webhooks` | `LAWC_WEBHOOK_CONCURRENCY` (4) | webhook deliveries |
+| `webhook-dispatch` | 1 | the webhook dispatcher |
+| `healer-triage` | 1 | W12's triage jobs (short) |
+| `healer` | 1 | heal sessions (up to 30 minutes each) |
+
+So a slow webhook receiver never holds up a run or the dispatcher, nor a long run the
+webhooks ([webhooks §3](webhooks.md#3-from-a-published-event-to-a-delivery)), and
+neither a run nor a heal session holds up triage. The dispatcher and triage do not share
+the runs worker because that worker's one slot can be taken by a run for an hour.
 
 Two locks keep runs of one source apart:
 
@@ -282,8 +302,10 @@ Two locks keep runs of one source apart:
 
 The worker serves `/metrics` on `LAWC_METRICS_PORT` (9100). Started before the
 migrations (a fresh `make up`), it waits, logging `run make migrate`, until
-procrastinate's tables exist. On SIGTERM or SIGINT all three of its workers finish the jobs
-in hand and stop.
+procrastinate's tables exist, then moves any incident whose repair session was lost with
+the last worker (a deploy killed it mid-session) to `unhealed`, and sets the incident
+gauges from the `incident` table.
+On SIGTERM or SIGINT all five of its workers finish the jobs in hand and stop.
 
 **Upgrading procrastinate.** Migration 0002 applies procrastinate 3.12.0's
 `schema.sql`, vendored next to it in `migrations/versions/`, so the schema is part of

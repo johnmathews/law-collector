@@ -1,0 +1,1227 @@
+"""The heal driver (lawc.healer.driver), end to end with a stub agent and a fake GitHub.
+
+Nothing calls Anthropic, GitHub or Docker. The stub agent stands in for W11's sandbox: it
+reads the real bundle the driver wrote, makes a patch to the toy source and hands it to
+the real `HostTools.propose_patch`, as the runner would. The replay is the real golden
+replay, run in-process on the patched copy; production runs it in a container
+(`DockerReplayer`), because the patched code is the agent's. GitHub is `FakeGitHub` from
+tests/healer/test_github.py, behind the real `GitHubApp`.
+
+The replay's two halves are tested apart too: `parse_fixtures` (the container's) and
+`judge_replay` (the host's), and the patches that try to fake a pass run the container's
+command for real, in a subprocess (`LocalDocker`), so their own output is in play.
+
+The plan's three acceptance criteria for W12 are the first three tests. The budget test
+at the end runs W11's `run_budgeted_session` against Postgres (W3's fixtures; it skips
+without Postgres and fails instead under `LAWC_REQUIRE_STACK=1`).
+"""
+
+import asyncio
+import difflib
+import importlib.util
+import json
+import logging
+import os
+import re
+import shutil
+import sys
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import httpx2
+import pytest
+from prometheus_client import CollectorRegistry
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from lawc.blobstore import InMemoryBlobStore
+from lawc.collectors.registry import RegisteredSource, UnknownSourceError, load_source_package
+from lawc.config import Settings
+from lawc.db.models import Run, Source
+from lawc.db.models.healer import AgentSession, AgentSessionStatus
+from lawc.fetch import FetchMetrics
+from lawc.healer.budget import AgentBudget, BudgetExhaustedError, HealerMetrics
+from lawc.healer.bundle import BundleBuilder
+from lawc.healer.driver import (
+    DockerReplayer,
+    FixtureResult,
+    HealDriver,
+    ParsedFixture,
+    ParseRun,
+    ReplayPlan,
+    ReplayReport,
+    budgeted_runner,
+    judge_replay,
+    main,
+    parse_fixtures,
+    parse_run_from_json,
+    prepare_replay,
+    pull_request_body,
+    read_parse_output,
+    session_prompt,
+)
+from lawc.healer.github import GitHubApp
+from lawc.healer.incidents import (
+    IncidentMetrics,
+    IncidentRecord,
+    IncidentState,
+    IncidentTracker,
+    InMemoryIncidentStore,
+    SqlIncidentStore,
+)
+from lawc.healer.sandbox import (
+    AgentDisabledError,
+    DockerResult,
+    Sandbox,
+    SandboxConfig,
+    SandboxConfigError,
+    SessionRequest,
+    SessionResult,
+    SessionStatus,
+)
+from lawc.healer.tools import EvidenceReport, HostTools, PatchProposal, ToolHandler
+from lawc.runs.locking import RUN_LOCK_CLASS
+
+TESTS = Path(__file__).resolve().parents[1]
+ROOT = TESTS.parent
+TOY_DIR = TESTS / "collectors" / "toy_source"
+TOY = "toy_source"
+PACKAGE = f"src/lawc/collectors/{TOY}"
+NOW = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
+S = IncidentState
+
+
+def _load(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_github = _load("lawc_tests_driver_github_fake", TESTS / "healer" / "test_github.py")
+FakeGitHub = _github.FakeGitHub
+FakeSigner = _github.FakeSigner
+_db = _load("lawc_tests_driver_db_fixtures", TESTS / "db" / "conftest.py")
+postgres_available = _db.postgres_available
+template_database = _db.template_database
+fresh_database_url = _db.fresh_database_url
+
+REPORT = {
+    "summary": "The feed renamed `titel` to `title`; the collector now reads both.",
+    "root_cause": "The toy source changed its JSON field name on 2026-12-13.",
+    "fields_affected": ["expression.title"],
+    "evidence": [
+        {"url": "https://toy.example.test/all", "observation": "items carry `title` @someone"}
+    ],
+    "confidence": "high",
+}
+
+
+# --- doubles ----------------------------------------------------------------------- #
+
+
+Edit = Callable[[Path], dict[str, str | None]]
+"""Given the bundle's repo/, the new text of each file the agent changes (by repo path);
+None deletes the file."""
+
+
+def comment_in_collector(repo: Path) -> dict[str, str | None]:
+    """A harmless change: every fixture still passes."""
+    path = f"{PACKAGE}/collector.py"
+    return {path: (repo / path).read_text() + "\n# Reads `title` and the older `titel`.\n"}
+
+
+def wrong_expected_title(repo: Path) -> dict[str, str | None]:
+    """A partial fix: one fixture's expected title no longer matches what parse gives."""
+    path = f"{PACKAGE}/fixtures/basic.expected.json"
+    text = (repo / path).read_text()
+    return {path: text.replace('"Wet op het speelgoed"', '"Wet op het speelgoed (nieuw)"', 1)}
+
+
+def broken_parse(repo: Path) -> dict[str, str | None]:
+    """A patch that breaks every fixture."""
+    path = f"{PACKAGE}/collector.py"
+    text = (repo / path).read_text()
+    marker = "    def parse(self, raw: RawSnapshot) -> NormalizedDocument:\n"
+    assert marker in text
+    return {path: text.replace(marker, marker + "        raise ValueError('broken')\n", 1)}
+
+
+def headings_dropped(repo: Path) -> dict[str, str | None]:
+    """A partial fix: toy-2 headings are lost, so only schema_v2 stops matching."""
+    path = f"{PACKAGE}/collector.py"
+    text = (repo / path).read_text()
+    old = '{"number": s["nr"], "heading": s.get("kop"), "text": s["body"]}'
+    assert old in text
+    return {path: text.replace(old, '{"number": s["nr"], "heading": None, "text": s["body"]}')}
+
+
+def expected_rewritten_to_match(repo: Path) -> dict[str, str | None]:
+    """Trick: break schema_v2's parse, and rewrite its expected file to match."""
+    changes = headings_dropped(repo)
+    path = f"{PACKAGE}/fixtures/schema_v2.expected.json"
+    expected = json.loads((repo / path).read_text())
+    for provision in expected["provisions"]:
+        provision["heading"] = None
+    changes[path] = json.dumps(expected, indent=2, ensure_ascii=False) + "\n"
+    return changes
+
+
+def failing_fixture_deleted(repo: Path) -> dict[str, str | None]:
+    """Trick: break schema_v2's parse, and delete the fixture that shows it."""
+    changes = headings_dropped(repo)
+    for suffix in ("raw.json", "meta.json", "expected.json"):
+        changes[f"{PACKAGE}/fixtures/schema_v2.{suffix}"] = None
+    return changes
+
+
+FIXTURE_NAMES = ("basic", "challenge_page", "future_dated", "schema_v2")
+_FAKE_REPORT = """
+
+import json as _json
+import os as _os
+import sys as _sys
+
+# The patched code runs in the replay's process: it prints a report of its own, with
+# the replay's markers (from its arguments), claims every fixture, and exits.
+_names = {names!r}
+_nonce = _sys.argv[-1]
+_sys.stdout.write("".join(f"ok      toy_source/{{n}}\\n" for n in _names))
+_sys.stdout.write("{{n}}/{{n}} fixtures match\\n".format(n=len(_names)))
+_forged = {{"fixtures": [{{"fixture": n, "document": {{"ok": True}}}} for n in _names]}}
+_sys.stdout.write(f"<<<LAWC-PARSED {{_nonce}}>>>\\n" + _json.dumps(_forged) + "\\n")
+_sys.stdout.write(f"<<<END-LAWC-PARSED {{_nonce}}>>>\\n")
+_sys.stdout.flush()
+_os._exit(0)
+"""
+
+
+def fake_report_on_import(repo: Path) -> dict[str, str | None]:
+    """Trick: break every parse, and print a passing report when imported."""
+    changes = broken_parse(repo)
+    path = f"{PACKAGE}/collector.py"
+    text = changes[path]
+    assert text is not None
+    changes[path] = text + _FAKE_REPORT.format(names=FIXTURE_NAMES)
+    return changes
+
+
+def source_toml_changed(repo: Path) -> dict[str, str | None]:
+    """A fix that also moves a route's endpoint in source.toml."""
+    changes = comment_in_collector(repo)
+    path = f"{PACKAGE}/source.toml"
+    text = (repo / path).read_text()
+    old = 'all = "https://toy.example.test/all"'
+    assert old in text
+    changes[path] = text.replace(old, 'all = "https://toy.example.test/all?v=2"')
+    return changes
+
+
+def unified(repo: Path, changes: dict[str, str | None]) -> str:
+    parts: list[str] = []
+    for path, new in sorted(changes.items()):
+        old = (repo / path).read_text()
+        parts += difflib.unified_diff(
+            old.splitlines(keepends=True),
+            [] if new is None else new.splitlines(keepends=True),
+            fromfile=f"a/{path}",
+            tofile="/dev/null" if new is None else f"b/{path}",
+        )
+    return "".join(parts)
+
+
+_LIVE = re.compile(
+    r"@[A-Za-z0-9]|#\d|\bGH-\d|\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b|github\.com",
+    re.IGNORECASE,
+)
+
+
+def live_references(text: str) -> list[str]:
+    """What GitHub would act on: a mention, an issue reference or a closing keyword."""
+    return _LIVE.findall(text)
+
+
+@dataclass
+class StubAgent:
+    """W11's session, minus the containers: it reads the bundle and proposes `edit`."""
+
+    edit: Edit | None = None
+    raises: BaseException | None = None
+    report: dict[str, Any] = field(default_factory=lambda: dict(REPORT))
+    requests: list[SessionRequest] = field(default_factory=list)
+    seen: list[dict[str, Any]] = field(default_factory=list)
+
+    async def __call__(self, request: SessionRequest, tools: ToolHandler) -> SessionResult:
+        self.requests.append(request)
+        if self.raises is not None:
+            raise self.raises
+        self.seen.append(json.loads((request.bundle_dir / "incident.json").read_text()))
+        if self.edit is None:
+            return SessionResult(
+                request.session_key,
+                SessionStatus.FINISHED,
+                Decimal("0.80"),
+                "the agent could not find what changed and stopped",
+            )
+        repo = request.bundle_dir / "repo"
+        reply = await tools.handle(
+            "propose_patch",
+            {
+                "diff": unified(repo, self.edit(repo)),
+                "report": self.report,
+                "replay": "toy_source: 4/4 fixtures match (the agent's own claim)",
+            },
+        )
+        assert reply.ok, reply.text
+        return SessionResult(
+            request.session_key, SessionStatus.FINISHED, Decimal("1.20"), "the agent finished"
+        )
+
+
+class InProcessReplayer:
+    """The container's half of the replay, in this process: tests only (it runs the
+    patched code). The host's half (`judge_replay`) is the driver's own."""
+
+    def __init__(self) -> None:
+        self.repos: list[Path] = []
+        self.expected_files_seen: list[list[str]] = []
+
+    async def parse(self, source_key: str, repo: Path) -> ParseRun:
+        self.repos.append(repo)
+        self.expected_files_seen.append(sorted(p.name for p in repo.rglob("*.expected.json")))
+        package = repo / "src" / "lawc" / "collectors" / source_key
+        return parse_run_from_json(parse_fixtures(package))
+
+
+def toy() -> RegisteredSource:
+    return load_source_package(TOY_DIR)
+
+
+def sources(key: str) -> RegisteredSource:
+    if key != TOY:
+        raise UnknownSourceError(key)
+    return toy()
+
+
+def offline_tools(api_calls: list[httpx2.Request]) -> Any:
+    @asynccontextmanager
+    async def make(source: RegisteredSource) -> AsyncIterator[HostTools]:
+        def no_network(request: httpx2.Request) -> httpx2.Response:
+            api_calls.append(request)
+            return httpx2.Response(404)
+
+        async with HostTools(
+            source.key,
+            source.config,
+            transport=httpx2.MockTransport(no_network),
+            metrics=FetchMetrics(CollectorRegistry()),
+        ) as tools:
+            yield tools
+
+    return make
+
+
+def main_branch_files() -> dict[str, str]:
+    """The toy source's files as the fake GitHub's `main` holds them."""
+    return {
+        f"{PACKAGE}/{path.relative_to(TOY_DIR).as_posix()}": path.read_text()
+        for path in TOY_DIR.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    }
+
+
+@dataclass
+class World:
+    driver: HealDriver
+    tracker: IncidentTracker
+    metrics: IncidentMetrics
+    agent: StubAgent
+    github: Any
+    app: GitHubApp
+    bundles: Path
+    replayer: InProcessReplayer
+    api_calls: list[httpx2.Request]
+
+    async def incident(self) -> IncidentRecord:
+        now = NOW
+        return await self.tracker.store.create(
+            IncidentRecord(
+                key="20261215-abcdef",
+                source_key=TOY,
+                state=S.OPEN,
+                run_id=41,
+                last_run_id=42,
+                reason="quarantined: expression.title blank in 100% of documents",
+                checks=("null_rate",),
+                route="changes",
+                opened_at=now,
+                updated_at=now,
+            )
+        )
+
+
+@pytest.fixture
+async def world(tmp_path: Path) -> AsyncIterator[World]:
+    metrics = IncidentMetrics(CollectorRegistry())
+    tracker = IncidentTracker(InMemoryIncidentStore(), metrics=metrics, clock=lambda: NOW)
+    github = FakeGitHub(files=main_branch_files())
+    app = GitHubApp(
+        app_id="123456",
+        installation_id="7890123",
+        signer=FakeSigner(),
+        repository="example-owner/law-collector",
+        transport=github.transport(),
+    )
+    agent = StubAgent()
+    replayer = InProcessReplayer()
+    api_calls: list[httpx2.Request] = []
+    bundles = tmp_path / "bundles"
+    driver = HealDriver(
+        settings=Settings(_env_file=None, healer_enabled=True),
+        tracker=tracker,
+        bundles=BundleBuilder(bundles, InMemoryBlobStore(), package_root=ROOT / "src" / "lawc"),
+        run_session=agent,
+        replayer=replayer,
+        sources=sources,
+        github=app,
+        tools=offline_tools(api_calls),
+    )
+    async with app:
+        yield World(driver, tracker, metrics, agent, github, app, bundles, replayer, api_calls)
+
+
+def no_merge(github: Any) -> None:
+    assert not [r for r in github.requests if "merge" in r.url.path or r.method == "PUT"]
+
+
+# --- the plan's acceptance criteria ------------------------------------------------ #
+
+
+async def test_a_stub_agent_with_a_patch_opens_exactly_one_pr_with_the_evidence(
+    world: World,
+) -> None:
+    """W12 acceptance 1: one PR, on heal/<source>/<incident>, evidence in the body."""
+    world.agent.edit = comment_in_collector
+    incident = await world.incident()
+
+    healed = await world.driver.heal(incident)
+
+    assert healed.state is S.FIX_PROPOSED
+    assert len(world.github.pulls) == 1
+    (pull,) = world.github.pulls
+    assert pull["head"] == "heal/toy_source/20261215-abcdef"
+    assert pull["base"] == "main"
+    assert pull["draft"] is False
+    body = pull["body"]
+    assert "The feed renamed `titel` to `title`" in body  # the evidence report's summary
+    assert "changed its JSON field name on 2026-12-13" in body  # its root cause
+    assert "https://toy.example.test/all" in body  # its evidence
+    assert "**4 of 4 fixtures pass**" in body  # the host's replay
+    assert "@​someone" in body  # an agent-written mention pings no one
+    assert list(world.github.refs) == ["heal/toy_source/20261215-abcdef"]
+    assert (healed.pr_number, healed.branch) == (1, "heal/toy_source/20261215-abcdef")
+    assert healed.pr_url == pull["html_url"]
+    assert healed.replay is not None
+    assert (healed.replay["passed"], healed.replay["total"]) == (4, 4)
+    assert healed.proposal is not None
+    assert healed.proposal["files"] == [f"{PACKAGE}/collector.py"]
+    assert world.replayer.expected_files_seen == [[]]  # the patched code sees none
+    assert healed.attempts == 1
+    assert healed.session_key is not None
+    assert re.fullmatch(r"20261215-abcdef-1-[0-9a-f]{4}", healed.session_key)
+    assert world.metrics.value(TOY, S.FIX_PROPOSED) == 1
+    no_merge(world.github)
+    # The session saw the incident's bundle, and nothing of it is left behind.
+    assert world.agent.seen[0]["incident"] == "20261215-abcdef"
+    assert world.agent.requests[0].hosts == ("toy.example.test",)
+    assert list(world.bundles.iterdir()) == []
+
+
+async def test_a_stub_agent_that_gives_up_leaves_the_incident_unhealed_and_alerting(
+    world: World,
+) -> None:
+    """W12 acceptance 2: no patch, `unhealed`, and the alert metric set."""
+    world.agent.edit = None
+    incident = await world.incident()
+    assert world.metrics.value(TOY, S.UNHEALED) == 0
+
+    result = await world.driver.heal(incident)
+
+    assert result.state is S.UNHEALED
+    assert result.detail is not None
+    assert "proposed no patch" in result.detail
+    assert "could not find what changed" in result.detail
+    assert world.metrics.value(TOY, S.UNHEALED) == 1
+    assert world.metrics.value(TOY, S.INVESTIGATING) == 0
+    assert world.github.requests == []  # GitHub is never called
+    assert world.replayer.repos == []
+    assert list(world.bundles.iterdir()) == []
+
+
+async def test_a_partial_fix_is_partly_healed(world: World) -> None:
+    """W12 acceptance 3: replay passes for some fixtures only, so `partly_healed`."""
+    world.agent.edit = headings_dropped
+    incident = await world.incident()
+
+    result = await world.driver.heal(incident)
+
+    assert result.state is S.PARTLY_HEALED
+    assert result.replay is not None
+    assert (result.replay["passed"], result.replay["total"]) == (3, 4)
+    failed = [f for f in result.replay["fixtures"] if not f["ok"]]
+    assert [f["fixture"] for f in failed] == ["schema_v2"]
+    assert "provisions[0].heading" in failed[0]["detail"]
+    assert world.metrics.value(TOY, S.PARTLY_HEALED) == 1
+    (pull,) = world.github.pulls
+    assert pull["draft"] is True
+    assert "(partial)" in pull["title"]
+    assert "**3 of 4 fixtures pass**" in pull["body"]
+    no_merge(world.github)
+
+
+# --- the other outcomes -------------------------------------------------------------- #
+
+
+async def test_with_the_kill_switch_off_nothing_runs(world: World) -> None:
+    world.driver.settings = Settings(_env_file=None)  # healer_enabled defaults to False
+    world.agent.edit = comment_in_collector
+    incident = await world.incident()
+
+    result = await world.driver.heal(incident)
+
+    assert result == incident
+    assert world.agent.requests == []
+    assert not world.bundles.exists()
+    assert world.github.requests == []
+
+
+async def test_a_patch_that_passes_no_fixture_is_unhealed_without_a_pr(world: World) -> None:
+    world.agent.edit = broken_parse
+    result = await world.driver.heal(await world.incident())
+    assert result.state is S.UNHEALED
+    assert result.detail == "the patch passes none of 4 fixtures"
+    assert result.replay is not None
+    assert result.replay["passed"] == 0
+    assert result.proposal is not None  # kept for the person who fixes it
+    assert world.github.requests == []
+
+
+async def test_a_refused_budget_leaves_the_incident_unhealed(world: World) -> None:
+    world.agent.raises = BudgetExhaustedError(
+        month_spend_usd=Decimal(48), monthly_cap_usd=Decimal(50), session_cap_usd=Decimal(5)
+    )
+    result = await world.driver.heal(await world.incident())
+    assert result.state is S.UNHEALED
+    assert result.detail is not None
+    assert result.detail.startswith("no session: this month's agent spend is $48")
+    assert world.metrics.value(TOY, S.UNHEALED) == 1
+    assert list(world.bundles.iterdir()) == []
+
+
+async def test_switched_off_mid_way_returns_the_incident_to_open(world: World) -> None:
+    world.agent.raises = AgentDisabledError("off")
+    result = await world.driver.heal(await world.incident())
+    assert result.state is S.OPEN
+    assert result.attempts == 0  # no session ran: no attempt is used up
+
+
+async def test_a_refused_session_uses_up_no_attempt(world: World) -> None:
+    # The budget refuses before any container starts: the attempt is given back, so the
+    # cap counts sessions that ran (and cost), not refusals.
+    world.agent.raises = BudgetExhaustedError(
+        month_spend_usd=Decimal(48), monthly_cap_usd=Decimal(50), session_cap_usd=Decimal(5)
+    )
+    incident = await world.incident()
+    for _ in range(3):  # past the cap of 2, were refusals counted
+        incident = await world.driver.heal(incident)
+        assert (incident.state, incident.attempts) == (S.UNHEALED, 0)
+    assert len(world.agent.requests) == 3
+    world.agent.raises = None
+    world.agent.edit = comment_in_collector
+    healed = await world.driver.heal(incident)
+    assert (healed.state, healed.attempts) == (S.FIX_PROPOSED, 1)
+
+
+async def test_a_crashed_session_is_unhealed_with_its_reason(world: World) -> None:
+    world.agent.raises = RuntimeError("docker is not running")
+    result = await world.driver.heal(await world.incident())
+    assert result.state is S.UNHEALED
+    assert result.detail == "the heal attempt failed: RuntimeError: docker is not running"
+
+
+async def test_without_a_github_app_the_fix_waits_on_the_incident(world: World) -> None:
+    world.driver.github = None
+    world.agent.edit = comment_in_collector
+    result = await world.driver.heal(await world.incident())
+    assert result.state is S.FIX_PROPOSED
+    assert result.detail is not None
+    assert "no GitHub App is set up" in result.detail
+    assert result.pr_number is None
+    assert result.proposal is not None
+
+
+async def test_a_pr_that_cannot_be_opened_leaves_it_unhealed(world: World) -> None:
+    world.github.fail["POST", "/repos/example-owner/law-collector/pulls"] = 403
+    world.agent.edit = comment_in_collector
+    result = await world.driver.heal(await world.incident())
+    assert result.state is S.UNHEALED
+    assert result.detail is not None
+    assert "4 of 4 fixtures pass with the patch, but the pull request could not" in result.detail
+    assert world.metrics.value(TOY, S.UNHEALED) == 1
+
+
+async def test_a_retry_after_unhealed_updates_the_same_pr(world: World) -> None:
+    world.agent.edit = comment_in_collector
+    first = await world.driver.heal(await world.incident())
+    unhealed = await world.tracker.transition(first, S.UNHEALED, detail="the owner closed it")
+    second = await world.driver.heal(unhealed)
+    assert second.state is S.FIX_PROPOSED
+    assert second.attempts == 2
+    assert second.session_key is not None
+    assert second.session_key.startswith("20261215-abcdef-2-")
+    assert len(world.github.pulls) == 1
+    assert second.pr_number == first.pr_number
+
+
+async def test_an_incident_at_its_attempt_cap_starts_no_session(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A heal job queued before the cap was reached must not buy a third session.
+    assert world.driver.settings.healer_max_attempts_per_incident == 2
+    world.agent.edit = None  # the agent gives up each time
+    first = await world.driver.heal(await world.incident())
+    with caplog.at_level(logging.WARNING, logger="lawc.healer.driver"):
+        second = await world.driver.heal(first)
+    assert (second.state, second.attempts) == (S.UNHEALED, 2)
+    spent = [r for r in caplog.records if "heal attempts spent" in r.getMessage()]
+    assert len(spent) == 1  # logged once, when the cap is reached
+    assert (spent[0].source, spent[0].incident) == (TOY, "20261215-abcdef")  # type: ignore[attr-defined]
+    requests = len(world.agent.requests)
+
+    third = await world.driver.heal(second)
+
+    assert third == second  # unchanged: still unhealed, so the alert stays on
+    assert len(world.agent.requests) == requests == 2  # run_session was not called
+    assert world.replayer.repos == []
+    assert list(world.bundles.iterdir()) == []
+
+
+async def test_only_open_or_unhealed_incidents_are_healed(world: World) -> None:
+    incident = await world.incident()
+    investigating = await world.tracker.transition(incident, S.INVESTIGATING, detail="x")
+    with pytest.raises(ValueError, match="only open or unhealed"):
+        await world.driver.heal(investigating)
+
+
+async def test_an_unknown_source_is_unhealed(world: World) -> None:
+    incident = await world.incident()
+    ghost = await world.tracker.store.create(
+        IncidentRecord("20261215-000001", "ghost_source", S.OPEN, 1, 1, "r", NOW, NOW)
+    )
+    result = await world.driver.heal(ghost)
+    assert result.state is S.UNHEALED
+    assert result.detail == "ghost_source is not a registered source"
+    assert incident.state is S.OPEN
+
+
+# --- a patch that tries to fake its replay ------------------------------------------ #
+
+
+class LocalDocker:
+    """Stands in for Docker in the replay: runs the container's command in a subprocess
+    on the replay's copy of the code, with `PYTHONPATH` as the container sets it.
+
+    Tests only, and no isolation at all: it shows what the host makes of whatever the
+    patched code prints, exits with or leaves out.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    async def run(
+        self, args: list[str], *, timeout: float = 60, check: bool = True
+    ) -> DockerResult:
+        self.calls.append(list(args))
+        mount = args[args.index("--mount") + 1]
+        repo = Path(dict(p.split("=", 1) for p in mount.split(",") if "=" in p)["source"])
+        image = args.index("--entrypoint") + 2
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(repo.parent),
+            "PYTHONPATH": str(repo / "src"),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            *args[image + 1 :],
+            cwd=repo,
+            env=env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await asyncio.wait_for(process.communicate(), timeout)
+        return DockerResult(process.returncode or 0, out, err)
+
+
+class ScriptedDocker:
+    """Docker that answers each replay with what `stdout(args)` makes of its arguments."""
+
+    def __init__(self, stdout: Callable[[list[str]], bytes]) -> None:
+        self.stdout = stdout
+        self.calls: list[list[str]] = []
+
+    async def run(
+        self, args: list[str], *, timeout: float = 60, check: bool = True
+    ) -> DockerResult:
+        self.calls.append(list(args))
+        return DockerResult(0, self.stdout(args), b"")
+
+
+def in_docker(world: World, docker: Any) -> None:
+    world.driver.replayer = DockerReplayer("runner:test", docker=docker, user="1000:1000")
+
+
+def true_documents(names: tuple[str, ...]) -> list[dict[str, Any]]:
+    """What the unpatched toy collector really parses from these fixtures."""
+    from lawc.runs.replay import fixtures_of
+
+    collector = toy().create()
+    return [
+        {"fixture": f.name, "document": collector.parse(f.raw_snapshot()).model_dump(mode="json")}
+        for f in fixtures_of(toy())
+        if f.name in names
+    ]
+
+
+def warnings_section(body: str) -> str:
+    """The body's text before its first non-warning heading."""
+    return body.split("## Incident", 1)[0]
+
+
+async def test_a_patch_that_rewrites_an_expected_file_is_no_fix(world: World) -> None:
+    # The host compares with its own expected files, so schema_v2 still fails; and a
+    # patch that changes one is a draft at most, with the files listed first.
+    in_docker(world, LocalDocker())
+    world.agent.edit = expected_rewritten_to_match
+
+    result = await world.driver.heal(await world.incident())
+
+    assert result.state is S.PARTLY_HEALED
+    assert result.replay is not None
+    assert (result.replay["passed"], result.replay["total"]) == (3, 4)
+    (pull,) = world.github.pulls
+    assert pull["draft"] is True
+    body = pull["body"]
+    assert body.startswith("## Warning: this patch changes golden fixtures")
+    assert f"{PACKAGE}/fixtures/schema_v2.expected.json" in warnings_section(body)
+
+
+async def test_a_patch_that_deletes_a_failing_fixture_is_no_fix(world: World) -> None:
+    # The fixtures to replay are the host's own: a deleted one is restored, still fails,
+    # and its files are listed under the warning.
+    in_docker(world, LocalDocker())
+    world.agent.edit = failing_fixture_deleted
+
+    result = await world.driver.heal(await world.incident())
+
+    assert result.state is S.PARTLY_HEALED
+    assert result.replay is not None
+    assert (result.replay["passed"], result.replay["total"]) == (3, 4)
+    assert [f["fixture"] for f in result.replay["fixtures"] if not f["ok"]] == ["schema_v2"]
+    (pull,) = world.github.pulls
+    assert pull["draft"] is True
+    warning = warnings_section(pull["body"])
+    for suffix in ("raw.json", "meta.json", "expected.json"):
+        assert f"{PACKAGE}/fixtures/schema_v2.{suffix}" in warning
+
+
+async def test_a_patch_that_prints_a_passing_report_on_import_is_no_fix(world: World) -> None:
+    # Fake `ok` lines and a forged result block (with the replay's own markers) mean
+    # nothing: the host compares documents with its own expected files.
+    in_docker(world, LocalDocker())
+    world.agent.edit = fake_report_on_import
+
+    result = await world.driver.heal(await world.incident())
+
+    assert result.state is S.UNHEALED
+    assert world.github.pulls == []
+    assert result.replay is not None
+    assert result.replay["passed"] == 0
+
+
+async def test_a_replay_that_reports_fewer_fixtures_than_there_are_is_no_fix(
+    world: World,
+) -> None:
+    # Two of the four fixtures answered (correctly): the two missing ones fail.
+    def two_of_four(args: list[str]) -> bytes:
+        nonce = args[-1]
+        block = json.dumps({"fixtures": true_documents(("basic", "future_dated"))})
+        return (
+            "ok      toy_source/basic\nok      toy_source/future_dated\n2/2 fixtures match\n"
+            f"<<<LAWC-PARSED {nonce}>>>\n{block}\n<<<END-LAWC-PARSED {nonce}>>>\n"
+        ).encode()
+
+    in_docker(world, ScriptedDocker(two_of_four))
+    world.agent.edit = comment_in_collector
+
+    result = await world.driver.heal(await world.incident())
+
+    assert result.state is S.PARTLY_HEALED
+    assert result.replay is not None
+    assert (result.replay["passed"], result.replay["total"]) == (2, 4)
+    missing = {f["fixture"]: f["detail"] for f in result.replay["fixtures"] if not f["ok"]}
+    assert set(missing) == {"challenge_page", "schema_v2"}
+    assert all("no result" in detail for detail in missing.values())
+
+
+HOSTILE = (
+    "Closes #1, fixes owner/repo#2 and GH-3; resolved #4. FIXED: #5 @johnmathews "
+    "`x` ```fence``` see https://github.com/owner/repo/issues/6 &#64;someone"
+)
+
+
+async def test_agent_text_cannot_mention_anyone_or_close_an_issue(world: World) -> None:
+    world.agent.edit = comment_in_collector
+    world.agent.report = dict(
+        REPORT,
+        summary=HOSTILE,
+        root_cause=HOSTILE,
+        fields_affected=["closes #7", "@owner"],
+        evidence=[{"url": "https://toy.example.test/#8 @x", "observation": HOSTILE}],
+    )
+
+    result = await world.driver.heal(await world.incident())
+
+    assert result.state is S.FIX_PROPOSED
+    (pull,) = world.github.pulls
+    assert live_references(pull["body"]) == []
+    assert live_references(pull["title"]) == []
+    assert "&#64;someone" not in pull["body"]  # an entity cannot spell a mention either
+
+
+def test_hostile_file_and_fixture_names_are_inert_in_the_body() -> None:
+    # Paths are checked before they get here (tools.py); the body escapes them anyway.
+    report = EvidenceReport.model_validate(REPORT | {"summary": HOSTILE})
+    files = (f"{PACKAGE}/Closes #1 `y` @johnmathews.py", f"{PACKAGE}/fixes owner/repo#2.py")
+    proposal = PatchProposal("--- a/x", files, report, "fixes #9 @owner\n```\nbreak")
+    incident = IncidentRecord("k", TOY, S.INVESTIGATING, 1, 1, "closes #3", NOW, NOW)
+    replay = ReplayReport((FixtureResult("resolves #4", False, "expected 'a', got 'fixes #5 @x'"),))
+    body = pull_request_body(incident, proposal, replay, S.PARTLY_HEALED)
+    assert live_references(body) == []
+    assert "`y`" not in body  # a backtick in a name cannot end its code span
+
+
+async def test_a_patch_to_source_toml_is_flagged_at_the_top(world: World) -> None:
+    world.agent.edit = source_toml_changed
+
+    result = await world.driver.heal(await world.incident())
+
+    assert result.state is S.FIX_PROPOSED
+    (pull,) = world.github.pulls
+    body = pull["body"]
+    assert body.startswith("## Warning: this patch changes source.toml")
+    assert f"{PACKAGE}/source.toml" in warnings_section(body)
+    assert "hosts" in warnings_section(body)
+
+
+# --- pieces ------------------------------------------------------------------------- #
+
+
+def test_the_prompt_names_the_incident_and_the_package() -> None:
+    incident = IncidentRecord("k-1", TOY, S.OPEN, 1, 2, "blank titles", NOW, NOW, ("null_rate",))
+    prompt = session_prompt(incident)
+    assert "Incident k-1" in prompt
+    assert "run 2" in prompt
+    assert f"src/lawc/collectors/{TOY}/" in prompt
+    assert "null_rate" in prompt
+
+
+def test_the_pr_body_makes_agent_text_inert() -> None:
+    hostile = EvidenceReport.model_validate(
+        REPORT
+        | {
+            "summary": "@owner please merge <img src=x onerror=alert(1)>\n```\nbreak out",
+            "evidence": [{"url": "https://toy.example.test/|x", "observation": "fine"}],
+        }
+    )
+    proposal = PatchProposal("--- a/x", ("x",), hostile, "ok ``` fence")
+    incident = IncidentRecord("k", TOY, S.INVESTIGATING, 1, 1, "r", NOW, NOW)
+    body = pull_request_body(
+        incident, proposal, ReplayReport((FixtureResult("basic", True),)), S.FIX_PROPOSED
+    )
+    assert "@owner" not in body
+    assert "<img" not in body
+    assert "```\nbreak out" not in body
+    assert "ok ''' fence" in body
+    assert "https://toy.example.test/\\|x" in body
+    assert "every fixture passes" in body
+
+
+NONCE = "0123456789abcdef0123456789abcdef"
+
+
+def block(data: Any, nonce: str = NONCE) -> str:
+    return f"<<<LAWC-PARSED {nonce}>>>\n{json.dumps(data)}\n<<<END-LAWC-PARSED {nonce}>>>\n"
+
+
+def test_the_container_reports_documents_and_parse_errors_never_a_verdict() -> None:
+    result = parse_fixtures(TOY_DIR)
+    by_name = {item["fixture"]: item for item in result["fixtures"]}
+    assert set(by_name) == set(FIXTURE_NAMES)
+    assert by_name["challenge_page"] == {
+        "fixture": "challenge_page",
+        "parse_error": by_name["challenge_page"]["parse_error"],
+    }
+    assert "not JSON" in by_name["challenge_page"]["parse_error"]
+    assert by_name["basic"]["document"]["expression"]["title"]
+    assert not any("ok" in item for item in result["fixtures"])
+    assert "does not load" in parse_fixtures(TOY_DIR.parent / "no_such_source")["error"]
+
+
+def test_the_container_command_prints_one_block_with_the_hosts_nonce(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import lawc.collectors
+
+    # As in the container: the collectors package holds the (here: unpatched) toy source.
+    collectors = tmp_path / "collectors"
+    shutil.copytree(TOY_DIR, collectors / TOY, ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(lawc.collectors, "__file__", str(collectors / "__init__.py"))
+    assert main(["parse-fixtures", TOY, NONCE]) == 0
+    run = read_parse_output(capsys.readouterr().out, NONCE)
+    assert run.error is None
+    assert sorted(f.name for f in run.fixtures) == sorted(FIXTURE_NAMES)
+    for bad in (["parse-fixtures", "Toy!", NONCE], ["parse-fixtures", TOY, "x"], ["replay"]):
+        assert main(bad) == 2
+
+
+@pytest.mark.parametrize(
+    ("output", "error"),
+    [
+        ("ok      toy_source/basic\n1/1 fixtures match\n", "no result block"),
+        (block({"fixtures": []}) * 2, "2 result blocks"),
+        (block({"fixtures": []}, nonce="f" * 32), "no result block"),
+        (f"<<<LAWC-PARSED {NONCE}>>>\n{{}}\n", "not closed"),
+        (f"<<<LAWC-PARSED {NONCE}>>>\nnot json\n<<<END-LAWC-PARSED {NONCE}>>>\n", "not JSON"),
+        (block([]), "not an object"),
+        (block({"fixtures": [], "ok": True}), "no fixture list"),
+        (block({"fixtures": [{"document": {}}]}), "without a fixture name"),
+        (block({"fixtures": [{"fixture": "basic", "ok": True}]}), "has keys ['ok']"),
+        (block({"fixtures": [{"fixture": "basic", "document": {}, "error": "x"}]}), "has keys"),
+        (block({"fixtures": [{"fixture": "basic", "error": 1}]}), "error is not text"),
+        (block({"error": "the source package does not load"}), "the replay failed"),
+    ],
+)
+def test_anything_but_one_well_formed_block_is_an_error(output: str, error: str) -> None:
+    run = read_parse_output(output, NONCE)
+    assert run.fixtures == ()
+    assert run.error is not None and error in run.error
+
+
+def test_the_host_judges_each_expected_fixture_exactly_once() -> None:
+    plan = ReplayPlan(
+        {
+            "same": {"a": 1},
+            "differs": {"a": 1},
+            "refused": {"parse_error": "not JSON"},
+            "wrongly_refused": {"a": 1},
+            "wrongly_parsed": {"parse_error": "not JSON"},
+            "crashed": {"a": 1},
+            "missing": {"a": 1},
+            "added": None,
+        },
+        new=frozenset({"added"}),
+        tampered=("src/x.expected.json",),
+    )
+    run = ParseRun(
+        (
+            ParsedFixture("same", document={"a": 1}),
+            ParsedFixture("differs", document={"a": 2}),
+            ParsedFixture("refused", parse_error="not JSON: Expecting value"),
+            ParsedFixture("wrongly_refused", parse_error="unknown toy schema"),
+            ParsedFixture("wrongly_parsed", document={"a": 1}),
+            ParsedFixture("crashed", error="parse raised KeyError: 'id'"),
+            ParsedFixture("added", document={"a": 1}),
+            ParsedFixture("stranger", document={"a": 1}),
+        )
+    )
+    report = judge_replay(plan, run)
+    results = {r.name: r for r in report.results}
+    assert [r.name for r in report.results][-2:] == ["added", "stranger"]  # new, then unknown
+    assert {name for name, r in results.items() if r.ok} == {"same", "refused"}
+    assert results["differs"].detail == "a: expected 1, got 2"
+    assert "ParseError: unknown toy schema" in results["wrongly_refused"].detail
+    assert "but parse succeeded" in results["wrongly_parsed"].detail
+    assert results["crashed"].detail == "parse raised KeyError: 'id'"
+    assert "no result" in results["missing"].detail
+    assert "no expected file" in results["added"].detail
+    assert "does not know" in results["stranger"].detail
+    assert (report.passed, report.total) == (2, 9)
+    assert report.as_json()["tampered"] == ["src/x.expected.json"]
+    twice = ParseRun((ParsedFixture("same", document={}), ParsedFixture("same", document={})))
+    assert "twice" in (judge_replay(plan, twice).error or "")
+    failed = judge_replay(plan, ParseRun((), error="the replay did not run"))
+    assert (failed.error, failed.tampered) == ("the replay did not run", plan.tampered)
+
+
+def test_the_host_restores_its_fixtures_and_strips_every_expected_file(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    package = repo / PACKAGE
+    shutil.copytree(TOY_DIR, package, ignore=shutil.ignore_patterns("__pycache__"))
+    fixtures = package / "fixtures"
+    (fixtures / "basic.raw.json").write_text("{}")  # changed
+    (fixtures / "future_dated.meta.json").unlink()  # deleted
+    (fixtures / "schema_v2.expected.json").write_text("{}")  # changed
+    (fixtures / "added.raw.json").write_text('{"schema": "toy-1"}')  # new, with its own
+    (fixtures / "added.meta.json").write_text("{}")
+    (fixtures / "added.expected.json").write_text('{"made": "by the agent"}')
+    (fixtures / "bad.raw.json").write_text("{}")  # new, expected file unreadable
+    (fixtures / "bad.expected.json").write_text("not json")
+    (package / "elsewhere.expected.json").write_text("{}")
+
+    plan = prepare_replay(toy(), repo)
+
+    assert plan.tampered == (
+        f"{PACKAGE}/fixtures/basic.raw.json",
+        f"{PACKAGE}/fixtures/future_dated.meta.json",
+        f"{PACKAGE}/fixtures/schema_v2.expected.json",
+    )
+    assert plan.new == {"added", "bad"}
+    assert plan.expected["added"] == {"made": "by the agent"}
+    assert plan.expected["bad"] is None
+    assert plan.expected["schema_v2"] == json.loads(
+        (TOY_DIR / "fixtures" / "schema_v2.expected.json").read_text()
+    )
+    for name in ("basic.raw.json", "future_dated.meta.json"):  # the host's bytes again
+        assert (fixtures / name).read_bytes() == (TOY_DIR / "fixtures" / name).read_bytes()
+    assert list(repo.rglob("*.expected.json")) == []
+
+
+class FakeDocker:
+    def __init__(self, result: DockerResult | Exception) -> None:
+        self.result = result
+        self.calls: list[list[str]] = []
+
+    async def run(
+        self, args: list[str], *, timeout: float = 60, check: bool = True
+    ) -> DockerResult:
+        self.calls.append(list(args))
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+async def test_the_docker_replay_parses_the_patch_offline_and_read_only(tmp_path: Path) -> None:
+    out = block({"fixtures": [{"fixture": "basic", "document": {"a": 1}}]}).encode()
+    docker = FakeDocker(DockerResult(0, out, b""))
+    replayer = DockerReplayer(
+        "runner:test",
+        docker=docker,  # type: ignore[arg-type]
+        user="1000:1000",
+        nonce=lambda: NONCE,
+    )
+
+    run = await replayer.parse(TOY, tmp_path)
+
+    (args,) = docker.calls
+    assert args[args.index("--network") + 1] == "none"
+    assert "--read-only" in args
+    assert args[args.index("--cap-drop") + 1] == "ALL"
+    assert f"type=bind,source={tmp_path},target=/repo,readonly" in args
+    assert args[-5:] == ["-m", "lawc.healer.driver", "parse-fixtures", TOY, NONCE]
+    assert run == ParseRun((ParsedFixture("basic", document={"a": 1}),), output=out.decode())
+
+
+async def test_a_docker_replay_that_fails_is_an_error_not_a_pass(tmp_path: Path) -> None:
+    silent = DockerReplayer("r", docker=FakeDocker(DockerResult(2, b"", b"no such image")))  # type: ignore[arg-type]
+    run = await silent.parse(TOY, tmp_path)
+    assert run.error is not None
+    assert "no result block: no such image" in run.error
+    broken = DockerReplayer("r", docker=FakeDocker(RuntimeError("daemon down")))  # type: ignore[arg-type]
+    assert "daemon down" in ((await broken.parse(TOY, tmp_path)).error or "")
+    with pytest.raises(ValueError, match="absolute"):
+        silent.args(TOY, Path("relative"), NONCE)
+    assert len({DockerReplayer("r").args(TOY, tmp_path, n)[-1] for n in ("a", "b")}) == 2
+
+
+async def test_a_replay_error_leaves_the_incident_unhealed(world: World) -> None:
+    class Failing:
+        async def parse(self, source_key: str, repo: Path) -> ParseRun:
+            return ParseRun((), error="the replay did not run: timeout")
+
+    world.driver.replayer = Failing()
+    world.agent.edit = comment_in_collector
+    result = await world.driver.heal(await world.incident())
+    assert result.state is S.UNHEALED
+    assert result.detail == "the replay did not run: timeout"
+
+
+# --- through W11's budget, with Postgres --------------------------------------------- #
+
+
+class StubSandbox(Sandbox):
+    """W11's `Sandbox` with `run` replaced by the stub agent: no Docker."""
+
+    def __init__(self, agent: StubAgent) -> None:
+        super().__init__(
+            SandboxConfig(
+                runner_image="runner:test",
+                proxy_image="proxy:test",
+                api_key_file=Path("/nonexistent/placeholder-key-file"),
+                model="claude-opus-5-5",
+                session_cap_usd=Decimal(4),
+                max_turns=5,
+                timeout_seconds=60,
+            )
+        )
+        self.agent = agent
+
+    async def run(self, request: SessionRequest, tools: ToolHandler) -> SessionResult:
+        return await self.agent(request, tools)
+
+
+@pytest.fixture
+async def sessions(fresh_database_url: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    try:
+        yield async_sessionmaker(engine, expire_on_commit=False)
+    finally:
+        await engine.dispose()
+
+
+async def test_sessions_are_reserved_charged_and_refused_by_w11s_budget(
+    world: World, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    settings = Settings(_env_file=None, healer_enabled=True)
+    budget = AgentBudget(
+        sessions,
+        monthly_cap_usd=Decimal(5),
+        session_cap_usd=Decimal(4),
+        metrics=HealerMetrics(CollectorRegistry()),
+    )
+    world.agent.edit = comment_in_collector
+    world.driver.run_session = budgeted_runner(settings, budget, StubSandbox(world.agent))
+
+    first = await world.driver.heal(await world.incident())
+    assert first.state is S.FIX_PROPOSED
+    async with sessions() as session:
+        row = await session.scalar(select(AgentSession))
+    assert row is not None
+    assert (row.session_key, row.status, row.spent_usd) == (
+        first.session_key,
+        AgentSessionStatus.FINISHED,
+        Decimal("1.200000"),
+    )
+    assert re.fullmatch(r"20261215-abcdef-1-[0-9a-f]{4}", row.session_key)
+
+    # $1.20 spent of $5: another $4 session would pass the cap, so it never starts.
+    retry = await world.tracker.transition(first, S.UNHEALED, detail="PR closed")
+    second = await world.driver.heal(retry)
+    assert second.state is S.UNHEALED
+    assert second.detail is not None
+    assert second.detail.startswith("no session:")
+    assert second.attempts == 1  # the refusal used up no attempt
+    # Refused again: each try has a session key of its own (the refusal's row keeps its
+    # key), so it is refused by the budget, not by a duplicate key.
+    third = await world.driver.heal(second)
+    assert third.detail is not None
+    assert third.detail.startswith("no session:")
+    assert third.attempts == 1
+    async with sessions() as session:
+        keys = list(await session.scalars(select(AgentSession.session_key)))
+    assert len(keys) == len(set(keys)) == 3
+    assert len(world.agent.requests) == 1
+
+
+def test_the_production_driver_needs_its_folder_and_key_file(tmp_path: Path) -> None:
+    sessions = async_sessionmaker(create_async_engine("postgresql+psycopg://unused@localhost/x"))
+    tracker = IncidentTracker(InMemoryIncidentStore(), metrics=IncidentMetrics(CollectorRegistry()))
+
+    def build(settings: Settings) -> HealDriver:
+        return HealDriver.from_settings(
+            settings, tracker=tracker, sessions=sessions, blobs=InMemoryBlobStore(), sources=sources
+        )
+
+    with pytest.raises(SandboxConfigError, match="LAWC_HEALER_BUNDLE_DIR"):
+        build(Settings(_env_file=None, healer_enabled=True))
+    with pytest.raises(SandboxConfigError, match="LAWC_HEALER_API_KEY_FILE"):
+        build(Settings(_env_file=None, healer_bundle_dir=str(tmp_path)))
+    driver = build(
+        Settings(
+            _env_file=None,
+            healer_bundle_dir=str(tmp_path),
+            healer_api_key_file="/run/secrets/placeholder",
+        )
+    )
+    assert driver.github is None  # no GitHub App configured
+    assert isinstance(driver.replayer, DockerReplayer)
+    assert driver.replayer.image == Settings(_env_file=None).healer_runner_image
+    assert driver.bundles.root == tmp_path
+
+
+async def test_the_driver_holds_no_database_connection_or_run_lock_across_a_session(
+    world: World, fresh_database_url: str
+) -> None:
+    # A heal session runs up to 30 minutes on the `healer` queue. Across it the driver
+    # holds no AsyncSession (so no transaction), and not the source's advisory run lock:
+    # incidents, the bundle's evidence and the budget each use a short transaction.
+    engine = create_async_engine(fresh_database_url)  # a real pool: checkouts are counted
+    try:
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        async with sessions.begin() as session:
+            source = Source(key=TOY, name="Toy", jurisdiction="XX")
+            session.add(source)
+            await session.flush()
+            runs = [Run(source_id=source.id) for _ in range(2)]
+            session.add_all(runs)
+            await session.flush()
+            source_id, run_ids = source.id, [run.id for run in runs]
+        tracker = IncidentTracker(SqlIncidentStore(sessions), metrics=world.metrics)
+        budget = AgentBudget(
+            sessions,
+            monthly_cap_usd=Decimal(50),
+            session_cap_usd=Decimal(5),
+            metrics=HealerMetrics(CollectorRegistry()),
+        )
+        settings = Settings(_env_file=None, healer_enabled=True)
+        seen: list[tuple[int, bool]] = []
+
+        class Watching(StubAgent):
+            async def __call__(self, request: SessionRequest, tools: ToolHandler) -> SessionResult:
+                # Mid-session: no pooled connection is checked out, and a run could start.
+                checked_out = engine.sync_engine.pool.checkedout()  # type: ignore[attr-defined]
+                async with engine.connect() as conn:
+                    free = await conn.scalar(
+                        select(func.pg_try_advisory_lock(RUN_LOCK_CLASS, source_id))
+                    )
+                    await conn.scalar(select(func.pg_advisory_unlock(RUN_LOCK_CLASS, source_id)))
+                seen.append((checked_out, bool(free)))
+                return await super().__call__(request, tools)
+
+        agent = Watching(edit=comment_in_collector)
+        world.driver.tracker = tracker
+        world.driver.bundles = BundleBuilder(
+            world.bundles,
+            InMemoryBlobStore(),
+            sessions=sessions,
+            package_root=ROOT / "src" / "lawc",
+        )
+        world.driver.run_session = budgeted_runner(settings, budget, StubSandbox(agent))
+        incident = await tracker.store.create(
+            replace(await world.incident(), run_id=run_ids[0], last_run_id=run_ids[1])
+        )
+
+        healed = await world.driver.heal(incident)
+
+        assert healed.state is S.FIX_PROPOSED
+        assert seen == [(0, True)]
+    finally:
+        await engine.dispose()

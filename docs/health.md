@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14: the acceptance runs, and the gauges against the stored verdict after an apply failure, a raising provider, a raising hook, a failed transaction and a release ([the health tests](../tests/health/test_health_stored_verdict.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15: the acceptance runs, and the gauges against the stored verdict after an apply failure, a raising provider, a raising hook, a failed transaction and a release ([the health tests](../tests/health/test_health_stored_verdict.py)); §6's consumer and §7.3's gauges against W12's triage and worker tests ([the run and triage jobs](../tests/runs/test_run_jobs.py), [the worker](../tests/runs/test_worker.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -186,10 +186,24 @@ run by the fetch layer, and the next attempt is the next scheduled run a day lat
   the run used (`TriageDecision.route`).
 - `open_incident` is for W12's incident lifecycle.
 
-W12 consumes decisions by passing `on_triage=` to `HealthEvaluator`: an async callable
+W12 consumes decisions through `on_triage=` on `HealthEvaluator`: an async callable
 that receives each `TriageDecision`. It runs inside the publish transaction, before
 the verdict is written, so it must only queue work (a procrastinate job), never commit,
-and should not raise.
+and should not raise. The worker's app (`lawc.runs.jobs.create_app(healer=...)`) sets
+a hook that only queues `lawc.healer.triage` with the decision. That job runs after the
+publish, reads the run's stored verdict, and acts only when it matches the decision:
+
+- it waits while the verdict is still NULL, and drops the decision after about ten
+  minutes (the publish rolled back);
+- it drops a decision the stored verdict or reason contradicts (the publish failed
+  closed);
+- otherwise it opens, joins or heals the incident, queues a `retry` on the run's route
+  or a `try_fallback_route` run on the collector's next route (bounded per source and
+  window, with back-off), and, with the healer enabled, a heal job
+  ([repair agent §9.1](repair-agent.md#91-how-the-worker-wires-it)).
+
+A hook that cannot queue the job (the job queue's database fails) raises, and the run
+fails closed as below. Inline `lawc run` has no hook.
 
 **A hook that raises fails closed.** The pipeline stores the run as `quarantined`, with
 the hook's error as the reason, and publishes nothing, whatever the evaluator decided.
@@ -281,16 +295,25 @@ worker that is down altogether.
 
 ### 7.3 The healer's metrics: a contract for W11 and W12
 
-Two alert rules read metrics that W11 and W12 will emit. They carry the `lawc_healer_`
-prefix (the `lawc.healer` package), and must be exposed by the process that runs the
-healer, with exactly these names and labels:
+Alert rules here and in `alerts/healer.json` read metrics that W11 and W12 emit. They
+carry the `lawc_healer_` prefix (the `lawc.healer` package), and the worker, the process
+that runs the healer, exposes them with exactly these names and labels:
 
 | Metric | Type | Labels | Value | Emitted by |
 | --- | --- | --- | --- | --- |
 | `lawc_healer_incidents` | gauge | `source`, `state` | incidents now in each state (`open`, `investigating`, `fix_proposed`, `unhealed`, `partly_healed`, `healed`) | W12 |
+| `lawc_healer_investigating_since_timestamp_seconds` | gauge | `source` | when the source's current repair session started (Unix time), or 0 when none is `investigating` | W12 |
 | `lawc_healer_agent_budget_exhausted` | gauge | none | 1 when this month's agent spend has reached the cap, else 0 | W11 |
 
-Until they exist, the two rules see no data and stay quiet (`noDataState: OK`).
+The worker sets both incident gauges from the `incident` table at start, after the
+queue schema wait and the sweep of lost sessions, and after every incident change. The
+session start is a timestamp, not an age, so it stays right between those refreshes:
+the rule "law-collector: repair session lost" (`alerts/healer.json`) fires when
+`time()` minus it passes 3600 s, twice the default `LAWC_HEALER_SESSION_TIMEOUT_SECONDS`
+(change both together). The worker moves such an incident to `unhealed` itself
+([repair agent §9](repair-agent.md#9-incidents)), so this rule fires only when that
+cannot happen: a hung worker, or one that cannot reach Postgres. While no incident
+exists the rules see no data and stay quiet (`noDataState: OK`).
 
 ## 8. Grafana: dashboard and alert rules
 
@@ -346,8 +369,8 @@ rule's `datasourceUid`; the test checks that all rules use one uid.
   (and alert). The next run rediscovers its items.
 - **A required field that is blank in a tiny run** (one of two documents) quarantines
   it: there is no minimum count.
-- **Triage actions are not executed yet** (section 6): retries and fallback routes
-  wait for W12.
+- **Triage acts only on runs the worker runs** (section 6): an inline `lawc run` is
+  judged and published, but no retry, fallback or incident follows from it.
 
 ## 10. Verification
 

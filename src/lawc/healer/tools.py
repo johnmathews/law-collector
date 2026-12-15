@@ -38,6 +38,9 @@ MAX_DIFF_FILES = 100
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?$")
 _BINARY_SNIFF = 8192
+# A patched file's path, after its `a/` or `b/`: it reaches the pull request's body and
+# GitHub's tree, so nothing that could be markup, a mention or an issue reference.
+_SAFE_PATH = re.compile(r"[A-Za-z0-9_./-]+")
 
 
 @dataclass(frozen=True)
@@ -122,8 +125,15 @@ def _invalid(error: ValidationError) -> str:
     return f"invalid input: {problems}"
 
 
-def _check_path(raw: str, source_key: str) -> str | None:
-    """A diff header's path without its `a/` or `b/`, or None for /dev/null."""
+def _check_path(raw: str, source_key: str, prefix: str) -> str | None:
+    """A diff header's path without its `a/` (old side) or `b/` (new side), or None.
+
+    The prefix is required: a patch is applied with one folder stripped (`git apply`'s
+    default `-p1`, and `apply_file_patch`), so an unprefixed path would land one folder
+    away from the one checked here (W11's gate, plan §10). None is /dev/null. The rest
+    may hold only `[A-Za-z0-9_./-]`: no space, backtick, `@` or `#` that could become
+    markup, a mention or an issue reference in the pull request (W12's gate).
+    """
     if raw == "/dev/null":
         return None
     if "\\" in raw:
@@ -132,7 +142,18 @@ def _check_path(raw: str, source_key: str) -> str | None:
     if any(ord(char) < 32 or ord(char) == 127 for char in raw):
         msg = f"a path with a control character is refused: {raw!r}"
         raise PatchRefusedError(msg)
-    path = raw[2:] if raw.startswith(("a/", "b/")) else raw
+    if raw.startswith("/"):
+        msg = f"an absolute path is refused: {raw!r}"
+        raise PatchRefusedError(msg)
+    if not raw.startswith(prefix):
+        msg = f"the path {raw!r} must start with {prefix!r}: a git-style diff is needed"
+        raise PatchRefusedError(msg)
+    path = raw.removeprefix(prefix)
+    if not _SAFE_PATH.fullmatch(path):
+        msg = (
+            f"a path may hold only letters, digits, '_', '.', '/' and '-'; refused: {path[:120]!r}"
+        )
+        raise PatchRefusedError(msg)
     if path.startswith("/"):
         msg = f"an absolute path is refused: {raw!r}"
         raise PatchRefusedError(msg)
@@ -143,20 +164,48 @@ def _check_path(raw: str, source_key: str) -> str | None:
     if "" in parts or "." in parts:
         msg = f"the path is not normalised: {raw!r}"
         raise PatchRefusedError(msg)
-    prefix = f"src/lawc/collectors/{source_key}/"
-    if not path.startswith(prefix):
-        msg = f"{path!r} is outside {prefix}; a patch may change only the source's package"
+    package = f"src/lawc/collectors/{source_key}/"
+    if not path.startswith(package):
+        msg = f"{path!r} is outside {package}; a patch may change only the source's package"
         raise PatchRefusedError(msg)
     return path
 
 
-def parse_unified_diff(diff: str, source_key: str) -> tuple[str, ...]:
-    """Check a unified diff's structure and paths; return the files it touches.
+@dataclass(frozen=True)
+class Hunk:
+    """One `@@` hunk: where it starts in the old file, and its lines with their markers."""
 
-    Strict on purpose: a file header (`---`, `+++`) and its hunks, whose line counts must
-    match their `@@` headers, and nothing else: no binary patches, no `diff --git`
-    extended headers. A removed line that starts with `-- ` is read as a hunk line
-    because the counts say so, never as a header.
+    old_start: int
+    old_count: int
+    new_start: int
+    new_count: int
+    # Each line keeps its marker (' ', '-' or '+'); a `\ No newline` note sets the flag
+    # of the line before it.
+    lines: tuple[str, ...]
+    no_newline: tuple[bool, ...]
+
+
+@dataclass(frozen=True)
+class FilePatch:
+    """One file's part of a diff. `old_path` None creates the file; `new_path` None deletes it."""
+
+    old_path: str | None
+    new_path: str | None
+    hunks: tuple[Hunk, ...]
+
+    @property
+    def path(self) -> str:
+        return self.new_path or self.old_path or ""
+
+
+def parse_patch(diff: str, source_key: str) -> tuple[FilePatch, ...]:
+    """Check a unified diff's structure and paths; return it file by file.
+
+    Strict on purpose: a file header (`--- a/<path>`, `+++ b/<path>`, or `/dev/null` on
+    one side) and its hunks, whose line counts must match their `@@` headers, and nothing
+    else: no binary patches, no `diff --git` extended headers, no renames. A removed line
+    that starts with `-- ` is read as a hunk line because the counts say so, never as a
+    header. Every path must be inside `src/lawc/collectors/<source_key>/`.
     """
     if not diff:
         msg = "the diff is empty"
@@ -164,7 +213,7 @@ def parse_unified_diff(diff: str, source_key: str) -> tuple[str, ...]:
     lines = diff.split("\n")
     if lines[-1] == "":
         lines.pop()
-    headers: list[tuple[str, str]] = []
+    raw_files: list[tuple[str, str, tuple[Hunk, ...]]] = []
     i = 0
     while i < len(lines):
         if not lines[i].startswith("--- "):
@@ -177,36 +226,53 @@ def parse_unified_diff(diff: str, source_key: str) -> tuple[str, ...]:
             raise PatchRefusedError(msg)
         new = lines[i][4:]
         i += 1
-        hunks = 0
+        hunks: list[Hunk] = []
         while i < len(lines) and lines[i].startswith("@@"):
-            i = _read_hunk(lines, i)
-            hunks += 1
-        if hunks == 0:
+            hunk, i = _read_hunk(lines, i)
+            hunks.append(hunk)
+        if not hunks:
             msg = f"the file header at line {i - 1} has no hunks"
             raise PatchRefusedError(msg)
-        headers.append((old, new))
-    if len(headers) > MAX_DIFF_FILES:
+        raw_files.append((old, new, tuple(hunks)))
+    if len(raw_files) > MAX_DIFF_FILES:
         msg = f"the diff touches more than {MAX_DIFF_FILES} files"
         raise PatchRefusedError(msg)
-    files: list[str] = []
-    for old, new in headers:
-        old_path = _check_path(old, source_key)
-        new_path = _check_path(new, source_key)
+    patches: list[FilePatch] = []
+    seen: set[str] = set()
+    for old, new, hunks_of_file in raw_files:
+        old_path = _check_path(old, source_key, "a/")
+        new_path = _check_path(new, source_key, "b/")
         if old_path is None and new_path is None:
             msg = "both sides of a file header are /dev/null"
             raise PatchRefusedError(msg)
-        files.append(new_path or old_path or "")
-    return tuple(dict.fromkeys(files))
+        if old_path is not None and new_path is not None and old_path != new_path:
+            msg = f"a rename ({old_path} to {new_path}) is refused: delete and add instead"
+            raise PatchRefusedError(msg)
+        patch = FilePatch(old_path, new_path, hunks_of_file)
+        if patch.path in seen:
+            msg = f"{patch.path} appears twice in the diff"
+            raise PatchRefusedError(msg)
+        seen.add(patch.path)
+        patches.append(patch)
+    return tuple(patches)
 
 
-def _read_hunk(lines: list[str], start: int) -> int:
-    """Consume the hunk whose header is `lines[start]`; return the index after it."""
+def parse_unified_diff(diff: str, source_key: str) -> tuple[str, ...]:
+    """Check a unified diff (`parse_patch`); return the files it touches, in order."""
+    return tuple(patch.path for patch in parse_patch(diff, source_key))
+
+
+def _read_hunk(lines: list[str], start: int) -> tuple[Hunk, int]:
+    """Read the hunk whose header is `lines[start]`; return it and the index after it."""
     match = _HUNK.match(lines[start])
     if match is None:
         msg = f"line {start + 1} is not a valid hunk header: {lines[start][:80]!r}"
         raise PatchRefusedError(msg)
-    old_left = int(match[2]) if match[2] is not None else 1
-    new_left = int(match[4]) if match[4] is not None else 1
+    old_count = int(match[2]) if match[2] is not None else 1
+    new_count = int(match[4]) if match[4] is not None else 1
+    old_left, new_left = old_count, new_count
+    body: list[str] = []
+    no_newline: list[bool] = []
     i = start + 1
     while old_left > 0 or new_left > 0:
         if i >= len(lines):
@@ -220,16 +286,83 @@ def _read_hunk(lines: list[str], start: int) -> int:
             old_left -= 1
         elif line.startswith("+"):
             new_left -= 1
-        elif not line.startswith("\\"):
+        elif line.startswith("\\") and body:
+            no_newline[-1] = True
+            i += 1
+            continue
+        else:
             msg = f"unexpected line {i + 1} in the hunk at line {start + 1}: {line[:80]!r}"
             raise PatchRefusedError(msg)
         if old_left < 0 or new_left < 0:
             msg = f"the hunk at line {start + 1} has more lines than its header says"
             raise PatchRefusedError(msg)
+        body.append(line)
+        no_newline.append(False)
         i += 1
     while i < len(lines) and lines[i].startswith("\\"):
+        if body:
+            no_newline[-1] = True
         i += 1
-    return i
+    hunk = Hunk(
+        old_start=int(match[1]),
+        old_count=old_count,
+        new_start=int(match[3]),
+        new_count=new_count,
+        lines=tuple(body),
+        no_newline=tuple(no_newline),
+    )
+    return hunk, i
+
+
+def apply_file_patch(original: str | None, patch: FilePatch) -> str | None:
+    """The file after `patch`: `original` is its text before (None if it does not exist).
+
+    Every context and removed line must match `original` exactly, at the line the hunk
+    names, or PatchRefusedError says where it does not: no fuzz, no offset search. Returns
+    None when the patch deletes the file.
+    """
+    if patch.old_path is None and original is not None:
+        msg = f"{patch.path} already exists; the patch would create it"
+        raise PatchRefusedError(msg)
+    if patch.old_path is not None and original is None:
+        msg = f"{patch.path} does not exist; the patch changes it"
+        raise PatchRefusedError(msg)
+    # Split on "\n" only, as the diff is: splitlines() also splits on "\r", "\f" and more.
+    old_lines = re.findall(r"[^\n]*\n|[^\n]+$", original or "")
+    result: list[str] = []
+    cursor = 0  # index into old_lines of the next line not yet copied
+    for hunk in patch.hunks:
+        start = hunk.old_start - 1 if hunk.old_count else hunk.old_start
+        if start < cursor or start > len(old_lines):
+            msg = f"{patch.path}: a hunk starts at line {hunk.old_start}, which does not fit"
+            raise PatchRefusedError(msg)
+        result.extend(old_lines[cursor:start])
+        cursor = start
+        for line, no_newline in zip(hunk.lines, hunk.no_newline, strict=True):
+            marker, text = line[0], line[1:]
+            ending = "" if no_newline else "\n"
+            if marker in " -":
+                actual = old_lines[cursor] if cursor < len(old_lines) else None
+                if (
+                    actual is None
+                    or actual.rstrip("\n") != text
+                    or (actual.endswith("\n") != (not no_newline))
+                ):
+                    msg = (
+                        f"{patch.path}: line {cursor + 1} does not match the patch; it was "
+                        "made against another version of the file"
+                    )
+                    raise PatchRefusedError(msg)
+                cursor += 1
+            if marker in " +":
+                result.append(text + ending)
+    result.extend(old_lines[cursor:])
+    if patch.new_path is None:
+        if cursor != len(old_lines) or result:
+            msg = f"{patch.path}: the patch deletes the file but leaves lines in it"
+            raise PatchRefusedError(msg)
+        return None
+    return "".join(result)
 
 
 def _default_nonce() -> str:

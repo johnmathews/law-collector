@@ -234,6 +234,42 @@ async def test_410_is_gone_and_404_is_not_found() -> None:
         assert (await h.fetcher.fetch(SRU_URL)).outcome is FetchOutcome.NOT_FOUND
 
 
+# --- 204 No Content ---------------------------------------------------------------------
+
+
+async def test_a_204_is_no_content_not_retried_and_stores_nothing() -> None:
+    h = Harness(respond(204))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.NO_CONTENT
+    assert not result.ok
+    assert result.status == 204
+    assert result.blob is None
+    assert h.store.writes == 0
+    assert len(h.calls) == 1  # not retried
+    assert h.sample("lawc_fetch_results_total", host=SRU, outcome="no_content") == 1
+    assert h.sample("lawc_fetch_results_total", host=SRU, outcome="error") == 0
+
+
+async def test_a_redirect_to_an_empty_root_is_no_content_at_the_root() -> None:
+    # BWB's repository: a day without an event file answers 301 to the root, which
+    # answers 204 (lane a, 2026-12-14). The collector reads the root in final_url.
+    repo = "repository.officiele-overheidspublicaties.nl"
+    url = f"https://{repo}/bwb/_events/2026-12-12.xml"
+    h = Harness(
+        sequence(
+            httpx2.Response(301, headers={"location": f"https://{repo}/"}),
+            httpx2.Response(204),
+        ),
+        {repo: fast("application/xml")},
+    )
+    async with h.fetcher:
+        result = await h.fetcher.fetch(url)
+    assert result.outcome is FetchOutcome.NO_CONTENT
+    assert result.final_url == f"https://{repo}/"
+    assert h.store.writes == 0
+
+
 # --- conditional GET ------------------------------------------------------------------
 
 

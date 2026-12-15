@@ -1,0 +1,945 @@
+"""The heal driver: one agent session for an incident, and what follows from it (W12).
+
+`HealDriver.heal` takes an `open` (or `unhealed`, to retry) incident and:
+
+1. does nothing while the kill switch is off (`LAWC_HEALER_ENABLED=false`), or once the
+   incident has had `LAWC_HEALER_MAX_ATTEMPTS_PER_INCIDENT` sessions: no bundle, no
+   session, no money;
+2. moves it to `investigating`, writes its bundle (`lawc.healer.bundle`) and runs one
+   session through W11's sandbox, behind the budget (`run_budgeted_session`: the monthly
+   cap is checked and the spend charged in Postgres; a refused session leaves the
+   incident `unhealed`, and gives its attempt back);
+3. takes the agent's last accepted proposal (`HostTools.proposal`), applies its patch to
+   a copy of the bundle's code, and replays the source's golden fixtures on the host's
+   terms: the container (`DockerReplayer`, no network) parses each fixture with the
+   patched code, without any expected file, and reports documents; the host compares
+   them with the expected files of its own unpatched copy (`prepare_replay`,
+   `judge_replay`). The agent's own replay is only reported, never trusted;
+4. decides: every fixture passes and no existing fixture file changed, `fix_proposed`;
+   some pass, or the patch changes a fixture file, `partly_healed`; no patch, or none
+   pass, `unhealed`;
+5. for `fix_proposed` and `partly_healed` (as a draft), opens the pull request on
+   `heal/<source>/<incident>` through the GitHub App (`lawc.healer.github`), with the
+   evidence report and the replay results in its body, all agent text made inert.
+
+This module is also the replay container's entry point:
+`python -m lawc.healer.driver parse-fixtures <source> <nonce>` (`main`).
+
+The tracker sets `lawc_healer_incidents` at each move, and Grafana tells the owner about
+`fix_proposed`, `partly_healed` and `unhealed` (docs/repair-agent.md §9).
+"""
+
+import functools
+import json
+import logging
+import re
+import secrets
+import shutil
+import sys
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Protocol
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+import lawc.collectors
+from lawc.blobstore import BlobStore
+from lawc.collectors.base import BaseCollector, ParseError
+from lawc.collectors.registry import RegisteredSource, UnknownSourceError, load_source_package
+from lawc.config import Settings
+from lawc.healer.budget import AgentBudget, BudgetExhaustedError
+from lawc.healer.bundle import BundleBuilder
+from lawc.healer.github import (
+    GitHubApp,
+    GitHubError,
+    PullRequest,
+    PullRequestOpener,
+    branch_name,
+)
+from lawc.healer.incidents import (
+    IncidentRecord,
+    IncidentState,
+    IncidentTracker,
+    StaleIncidentError,
+)
+from lawc.healer.sandbox import (
+    AgentDisabledError,
+    DockerCLI,
+    Sandbox,
+    SandboxConfig,
+    SandboxConfigError,
+    SessionRequest,
+    SessionResult,
+    host_user,
+    run_budgeted_session,
+)
+from lawc.healer.tools import (
+    FilePatch,
+    HostTools,
+    PatchProposal,
+    PatchRefusedError,
+    apply_file_patch,
+    parse_patch,
+)
+from lawc.runs.replay import Fixture, compare, fixtures_of, parse_guarded
+
+log = logging.getLogger(__name__)
+
+REPLAY_TIMEOUT = 600.0
+_STARTABLE = (IncidentState.OPEN, IncidentState.UNHEALED)
+_SOURCE_KEY = re.compile(r"[a-z][a-z0-9_]*")
+_NONCE = re.compile(r"[0-9a-f]{32}")
+_BEGIN = "<<<LAWC-PARSED"
+_END = "<<<END-LAWC-PARSED"
+_EXPECTED = ".expected.json"
+_RAW_MARK = ".raw."
+_DETAIL = 2000
+
+
+# --- replay: the container's half --------------------------------------------- #
+#
+# The patched code is the agent's, so it runs only in the replay container, and there it
+# reports parsed documents, never a verdict. It never sees an expected file: the host
+# strips them from the tree it mounts, and compares the documents with its own copies.
+
+
+def _parse_one(source: RegisteredSource, collector: BaseCollector, fixture: Fixture) -> Any:
+    """One fixture's result: its document, the ParseError's text, or why neither."""
+    entry: dict[str, Any] = {"fixture": fixture.name}
+    try:
+        document = parse_guarded(collector, fixture.raw_snapshot())
+    except ParseError as error:
+        return entry | {"parse_error": str(error)[:_DETAIL]}
+    except Exception as error:  # the agent's code: anything it raises is a failure
+        return entry | {"error": f"parse raised {type(error).__name__}: {error}"[:_DETAIL]}
+    try:
+        again = collector.parse(fixture.raw_snapshot())
+        sniffed = collector.declared_schema_version(fixture.raw_snapshot())
+    except Exception as error:
+        return entry | {"error": f"a second parse raised {type(error).__name__}: {error}"[:_DETAIL]}
+    declared = document.expression.schema_version
+    if again != document:
+        return entry | {"error": "parse is not deterministic: two parses of the same bytes differ"}
+    if sniffed is not None and sniffed != declared:
+        return entry | {
+            "error": f"declared_schema_version says {sniffed!r} but parse gives {declared!r}"
+        }
+    if declared is not None and declared not in source.config.schema_versions:
+        return entry | {
+            "error": f"schema version {declared!r} is not in source.toml's schema_versions"
+        }
+    return entry | {"document": document.model_dump(mode="json")}
+
+
+def parse_fixtures(package: Path) -> dict[str, Any]:
+    """Parse every golden fixture's raw file with the source package at `package`.
+
+    The container's half of the replay (`python -m lawc.healer.driver parse-fixtures`):
+    `{"fixtures": [{"fixture", and one of "document", "parse_error", "error"}]}`, or
+    `{"error": ...}` when the package does not load. Guarded and twice, as `lawc replay`
+    parses (`lawc.runs.replay`); the comparison is the host's (`judge_replay`).
+    """
+    try:
+        source = load_source_package(package)
+        collector = source.create()
+        fixtures = fixtures_of(source)
+    except Exception as error:
+        return {"error": f"the source package does not load: {type(error).__name__}: {error}"}
+    return {"fixtures": [_parse_one(source, collector, fixture) for fixture in fixtures]}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """`python -m lawc.healer.driver parse-fixtures <source> <nonce>`, in the container.
+
+    Prints `parse_fixtures`'s result as one line of JSON between markers that carry the
+    host's nonce.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if (
+        len(args) != 3
+        or args[0] != "parse-fixtures"
+        or not _SOURCE_KEY.fullmatch(args[1])
+        or not _NONCE.fullmatch(args[2])
+    ):
+        print(
+            "usage: python -m lawc.healer.driver parse-fixtures <source> <nonce>",
+            file=sys.stderr,
+        )
+        return 2
+    # The collectors on PYTHONPATH: in the container, the patched copy.
+    package = Path(lawc.collectors.__file__).parent / args[1]
+    result = json.dumps(parse_fixtures(package), ensure_ascii=True)
+    sys.stdout.write(f"{_BEGIN} {args[2]}>>>\n{result}\n{_END} {args[2]}>>>\n")
+    sys.stdout.flush()
+    return 0
+
+
+# --- replay: the host's half ---------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class ParsedFixture:
+    """One fixture as the container reported it: a document, a ParseError, or an error."""
+
+    name: str
+    document: Any = None
+    parse_error: str | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class ParseRun:
+    """What the replay container reported, or why it reported nothing usable."""
+
+    fixtures: tuple[ParsedFixture, ...]
+    output: str = ""
+    error: str | None = None
+
+
+def parse_run_from_json(data: Any, output: str = "") -> ParseRun:
+    """Read `parse_fixtures`'s result strictly: anything else is an error, not a pass."""
+    output = output[-20_000:]
+
+    def bad(why: str) -> ParseRun:
+        return ParseRun((), output=output, error=f"the replay's result is malformed: {why}")
+
+    if not isinstance(data, dict):
+        return bad("not an object")
+    if set(data) == {"error"} and isinstance(data["error"], str):
+        return ParseRun((), output=output, error=f"the replay failed: {data['error'][:_DETAIL]}")
+    if set(data) != {"fixtures"} or not isinstance(data["fixtures"], list):
+        return bad("no fixture list")
+    parsed: list[ParsedFixture] = []
+    for item in data["fixtures"]:
+        if not isinstance(item, dict) or not isinstance(item.get("fixture"), str):
+            return bad("a result without a fixture name")
+        outcome = set(item) - {"fixture"}
+        if len(outcome) != 1 or not outcome <= {"document", "parse_error", "error"}:
+            return bad(f"result {item['fixture'][:80]!r} has keys {sorted(outcome)}")
+        (key,) = outcome
+        if key != "document" and not isinstance(item[key], str):
+            return bad(f"result {item['fixture'][:80]!r}: {key} is not text")
+        parsed.append(ParsedFixture(name=item["fixture"], **{key: item[key]}))
+    return ParseRun(tuple(parsed), output=output)
+
+
+def read_parse_output(output: str, nonce: str) -> ParseRun:
+    """Find the one result block with the host's `nonce` in the container's output.
+
+    None, or more than one, is an error: the patched code runs in the same process and
+    can print a block of its own. It cannot make one pass, though: a block holds parsed
+    documents, which the host compares with its own expected files.
+    """
+    begin, end = f"{_BEGIN} {nonce}>>>", f"{_END} {nonce}>>>"
+    lines = output.splitlines()
+    starts = [i for i, line in enumerate(lines) if line == begin]
+    tail = output[-20_000:]
+    if len(starts) != 1:
+        why = "no result block" if not starts else f"{len(starts)} result blocks"
+        return ParseRun((), output=tail, error=f"the replay printed {why}")
+    i = starts[0]
+    if i + 2 >= len(lines) or lines[i + 2] != end:
+        return ParseRun((), output=tail, error="the replay's result block is not closed")
+    try:
+        data = json.loads(lines[i + 1])
+    except ValueError:
+        return ParseRun((), output=tail, error="the replay's result block is not JSON")
+    return parse_run_from_json(data, output)
+
+
+@dataclass(frozen=True)
+class ReplayPlan:
+    """What the host expects of a replay, from its own unpatched copy of the source.
+
+    `expected` maps each fixture to its expected JSON: the host's own file for every
+    fixture the source has, and the patch's for a fixture the patch adds (`new`).
+    `tampered` lists the existing fixture files the patch changes or deletes.
+    """
+
+    expected: Mapping[str, Any]
+    new: frozenset[str] = frozenset()
+    tampered: tuple[str, ...] = ()
+
+
+def prepare_replay(source: RegisteredSource, repo: Path) -> ReplayPlan:
+    """Ready the patched copy `repo` for the container, and say what to expect of it.
+
+    `source` is the host's own, unpatched source package. Every existing fixture's raw
+    and meta files are put back as the host has them (a changed or deleted one is listed
+    in `tampered`, as is a changed or deleted expected file); a fixture the patch adds
+    is kept, with its expected file as the patch wrote it. Then every `*.expected.json`
+    under `repo` is removed, so the patched code cannot read the values it is judged by.
+    """
+    relative = source.fixtures_dir.relative_to(source.path).as_posix()
+    shown = f"src/lawc/collectors/{source.key}/{relative}"
+    patched = repo / shown
+    expected: dict[str, Any] = {}
+    tampered: list[str] = []
+    for fixture in fixtures_of(source):
+        expected[fixture.name] = fixture.expected()
+        for original in (fixture.raw_path, fixture.meta_path, fixture.expected_path):
+            if not original.is_file():
+                continue
+            target = patched / original.name
+            data = original.read_bytes()
+            if target.is_symlink() or not target.is_file() or target.read_bytes() != data:
+                tampered.append(f"{shown}/{original.name}")
+            if original != fixture.expected_path:
+                if target.is_symlink():
+                    target.unlink()
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+    new: set[str] = set()
+    if patched.is_dir():
+        for path in sorted(patched.iterdir()):
+            name = path.name.split(_RAW_MARK, 1)[0]
+            if _RAW_MARK not in path.name or name in expected:
+                continue
+            added = patched / f"{name}{_EXPECTED}"
+            try:
+                value = json.loads(added.read_text(encoding="utf-8")) if added.is_file() else None
+            except (ValueError, UnicodeDecodeError):
+                value = None
+            expected[name] = value
+            new.add(name)
+    for path in repo.rglob(f"*{_EXPECTED}"):
+        path.unlink()
+    return ReplayPlan(expected, frozenset(new), tuple(sorted(tampered)))
+
+
+@dataclass(frozen=True)
+class FixtureResult:
+    """One golden fixture replayed with the patch: ok, or why not."""
+
+    name: str
+    ok: bool
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class ReplayReport:
+    """The host's judgement of a patched source's replay, fixture by fixture.
+
+    `tampered` and `new` come from the `ReplayPlan`: existing fixture files the patch
+    changed or deleted, and fixtures it added.
+    """
+
+    results: tuple[FixtureResult, ...]
+    output: str = ""
+    error: str | None = None  # the replay itself failed (timeout, a crash, bad output)
+    tampered: tuple[str, ...] = ()
+    new: tuple[str, ...] = ()
+
+    @property
+    def passed(self) -> int:
+        return sum(result.ok for result in self.results)
+
+    @property
+    def total(self) -> int:
+        return len(self.results)
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "passed": self.passed,
+            "total": self.total,
+            "error": self.error,
+            "tampered": list(self.tampered),
+            "new": list(self.new),
+            "fixtures": [
+                {"fixture": r.name, "ok": r.ok, "detail": r.detail[:_DETAIL]} for r in self.results
+            ],
+        }
+
+
+def _judge_fixture(name: str, expected: Any, parsed: ParsedFixture) -> FixtureResult:
+    """Compare one reported result with the host's expected JSON (as `lawc replay` does)."""
+    wanted = (
+        str(expected["parse_error"])
+        if isinstance(expected, dict) and set(expected) == {"parse_error"}
+        else None
+    )
+    if parsed.error is not None:
+        return FixtureResult(name, False, parsed.error)
+    if parsed.parse_error is not None:
+        if wanted is not None and wanted in parsed.parse_error:
+            return FixtureResult(name, True)
+        return FixtureResult(name, False, f"parse raised ParseError: {parsed.parse_error}")
+    if wanted is not None:
+        return FixtureResult(
+            name, False, f"expected a ParseError containing {wanted!r}, but parse succeeded"
+        )
+    if expected is None:
+        return FixtureResult(name, False, "no expected file for this fixture")
+    mismatches = compare(expected, parsed.document)
+    return FixtureResult(name, not mismatches, "\n".join(m.describe() for m in mismatches))
+
+
+def judge_replay(plan: ReplayPlan, run: ParseRun) -> ReplayReport:
+    """The host's verdict on each fixture: every expected one must have exactly one
+    result, which must match; a missing, repeated or unknown result fails."""
+    if run.error is not None:
+        return ReplayReport((), output=run.output, error=run.error, tampered=plan.tampered)
+    reported: dict[str, ParsedFixture] = {}
+    for item in run.fixtures:
+        if item.name in reported:
+            why = f"the replay reported {item.name[:80]!r} twice"
+            return ReplayReport((), output=run.output, error=why, tampered=plan.tampered)
+        reported[item.name] = item
+    results: list[FixtureResult] = []
+    for name in sorted(plan.expected, key=lambda n: (n in plan.new, n)):
+        found = reported.get(name)
+        if found is None:
+            results.append(FixtureResult(name, False, "the replay reported no result for it"))
+        else:
+            results.append(_judge_fixture(name, plan.expected[name], found))
+    results += [
+        FixtureResult(name, False, "the replay reported a fixture the host does not know")
+        for name in sorted(set(reported) - set(plan.expected))
+    ]
+    return ReplayReport(
+        tuple(results),
+        output=run.output,
+        tampered=plan.tampered,
+        new=tuple(sorted(plan.new)),
+    )
+
+
+class Replayer(Protocol):
+    """Parses a source's golden fixtures with a patched copy of the code (`repo/src/...`).
+
+    It reports documents only (`ParseRun`); the host judges them (`judge_replay`).
+    """
+
+    async def parse(self, source_key: str, repo: Path) -> ParseRun: ...
+
+
+def _new_nonce() -> str:
+    return secrets.token_hex(16)
+
+
+class DockerReplayer:
+    """The fixtures parsed in the runner image, with no network, on the patched code.
+
+    The patched code is the agent's, so it never runs in the worker: the container has no
+    network, a read-only root and code, no capabilities and the worker's own user, as the
+    runner does (docs/repair-agent.md §3). `repo` must be a path on the Docker host. The
+    container runs `python -m lawc.healer.driver parse-fixtures <source> <nonce>`, from
+    the bundle's own (unpatched) copy of this module.
+    """
+
+    def __init__(
+        self,
+        image: str,
+        *,
+        docker: DockerCLI | None = None,
+        python: str = "/opt/lawc/bin/python",
+        timeout: float = REPLAY_TIMEOUT,
+        user: str | None = None,
+        nonce: Callable[[], str] = _new_nonce,
+    ) -> None:
+        self.image = image
+        self.docker = docker or DockerCLI()
+        self.python = python
+        self.timeout = timeout
+        self.user = user or host_user()
+        self._nonce = nonce
+
+    def args(self, source_key: str, repo: Path, nonce: str) -> list[str]:
+        if not repo.is_absolute() or "," in str(repo):
+            msg = f"the replay's code must be an absolute path without commas: {repo}"
+            raise ValueError(msg)
+        return [
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--read-only",
+            "--tmpfs",
+            "/tmp:rw,size=64m,mode=1777",  # noqa: S108 - a tmpfs inside the container
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--pids-limit",
+            "128",
+            "--memory",
+            "1g",
+            "--cpus",
+            "1",
+            "--user",
+            self.user,
+            "--env",
+            "HOME=/tmp",
+            "--env",
+            "PYTHONPATH=/repo/src",
+            "--env",
+            "PYTHONDONTWRITEBYTECODE=1",
+            "--workdir",
+            "/repo",
+            "--mount",
+            f"type=bind,source={repo},target=/repo,readonly",
+            "--entrypoint",
+            self.python,
+            self.image,
+            "-m",
+            "lawc.healer.driver",
+            "parse-fixtures",
+            source_key,
+            nonce,
+        ]
+
+    async def parse(self, source_key: str, repo: Path) -> ParseRun:
+        nonce = self._nonce()
+        try:
+            result = await self.docker.run(
+                self.args(source_key, repo, nonce), timeout=self.timeout, check=False
+            )
+        except Exception as error:  # the replay failed; the incident records why
+            return ParseRun((), error=f"the replay did not run: {error}"[:_DETAIL])
+        run = read_parse_output(result.stdout.decode("utf-8", errors="replace"), nonce)
+        if run.error is not None:
+            stderr = result.stderr.decode("utf-8", errors="replace").strip()[-1500:]
+            if stderr:
+                run = replace(run, error=f"{run.error}: {stderr}")
+        return run
+
+
+def apply_patches(repo: Path, patches: Sequence[FilePatch]) -> None:
+    """Apply `patches` to the files under `repo` in place (exact context, no fuzz)."""
+    root = repo.resolve()
+    for patch in patches:
+        target = (repo / patch.path).resolve()
+        if root not in target.parents:
+            msg = f"{patch.path} is outside the code"
+            raise PatchRefusedError(msg)
+        original = target.read_text(encoding="utf-8") if target.is_file() else None
+        new = apply_file_patch(original, patch)
+        if new is None:
+            target.unlink()
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(new, encoding="utf-8")
+
+
+# --- sessions -------------------------------------------------------------------- #
+
+
+class SessionRunner(Protocol):
+    """Runs one agent session (`run_budgeted_session`, or a stub agent in tests)."""
+
+    async def __call__(self, request: SessionRequest, tools: HostTools) -> SessionResult: ...
+
+
+def budgeted_runner(settings: Settings, budget: AgentBudget, sandbox: Sandbox) -> SessionRunner:
+    """W11's session behind the kill switch and the monthly budget."""
+
+    async def run(request: SessionRequest, tools: HostTools) -> SessionResult:
+        return await run_budgeted_session(
+            request, tools, settings=settings, budget=budget, sandbox=sandbox
+        )
+
+    return run
+
+
+ToolsFactory = Callable[[RegisteredSource], AbstractAsyncContextManager[HostTools]]
+
+
+@asynccontextmanager
+async def host_tools(source: RegisteredSource) -> AsyncIterator[HostTools]:
+    """The production tools for a session: `fetch_page` and `propose_patch` (W11)."""
+    async with HostTools(source.key, source.config) as tools:
+        yield tools
+
+
+def session_prompt(incident: IncidentRecord) -> str:
+    """The task for the agent. W11's runner adds the rules and the layout of the bundle."""
+    checks = ", ".join(incident.checks) or "none recorded"
+    return (
+        f"Incident {incident.key}: the `{incident.source_key}` collector's run "
+        f"{incident.last_run_id} was quarantined. Verdict reason: {incident.reason}. "
+        f"Failed checks: {checks}. Route: {incident.route or 'unknown'}.\n\n"
+        "Read /bundle/incident.json and the files under /bundle/evidence/: the failing raw "
+        "files and, when there are any, the last good ones from the source's latest "
+        "publishable run. Work out what changed at the source. Change the collector under "
+        f"src/lawc/collectors/{incident.source_key}/ as little as you can so it parses both "
+        "the old and the new form, and add a golden fixture made from a failing raw file "
+        "(its .raw, .meta.json and .expected.json). Replay until every fixture passes, then "
+        "call propose_patch once with your evidence report. If you cannot find a fix, say "
+        "why and stop without proposing one."
+    )
+
+
+# --- the pull request's text --------------------------------------------------- #
+
+
+_ZWSP = "​"  # a zero-width space: invisible, and it breaks GitHub's patterns
+_ISSUE_REF = re.compile(r"#(?=\d)")
+_GH_REF = re.compile(r"\bGH(?=-\d)", re.IGNORECASE)
+_KEYWORD = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b", re.IGNORECASE)
+_GITHUB_HOST = re.compile(r"github(?=\.com)", re.IGNORECASE)
+
+
+def _inert(text: str) -> str:
+    """Agent-written text that GitHub will not act on: a zero-width space after every
+    `@` (no mention) and inside `#12`, `GH-12`, `owner/repo#12` (no issue reference),
+    the closing keywords (close, fix, resolve and their forms) and `github.com` links."""
+    text = text.replace("@", f"@{_ZWSP}")
+    text = _ISSUE_REF.sub(f"#{_ZWSP}", text)
+    text = _GH_REF.sub(lambda m: f"{m[0]}{_ZWSP}", text)
+    text = _KEYWORD.sub(lambda m: f"{m[0][0]}{_ZWSP}{m[0][1:]}", text)
+    return _GITHUB_HOST.sub(lambda m: f"{m[0]}{_ZWSP}", text)
+
+
+def _untrusted(text: str, limit: int = 4000) -> str:
+    """Agent-written text, made inert for a pull request body: no mentions, issue
+    references or closing keywords, no HTML or entities, no code fences that could
+    close ours, on one line."""
+    text = text[:limit].replace("\r", " ").replace("\n", " ")
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return _inert(re.sub(r"`{3,}", "'''", text))
+
+
+def _cell(text: str) -> str:
+    """For a table cell or a code span: inert, and no `|` or backtick to break out."""
+    return _untrusted(text, 300).replace("|", "\\|").replace("`", "'")
+
+
+def _code(text: str) -> str:
+    """`_cell` in a code span."""
+    return f"`{_cell(text)}`"
+
+
+def _warnings(incident: IncidentRecord, proposal: PatchProposal, report: ReplayReport) -> list[str]:
+    """What a reviewer must see first: changed golden fixtures, then a changed source.toml."""
+    sections: list[str] = []
+    if report.tampered:
+        files = "\n".join(f"- {_code(path)}" for path in report.tampered)
+        sections.append(
+            "## Warning: this patch changes golden fixtures\n\n"
+            "It changes or deletes these existing fixture files. The host replayed against "
+            "its own unchanged copies of them, so this is at most a partial repair, opened "
+            "as a draft. Check each change by hand.\n\n"
+            f"{files}\n"
+        )
+    toml = f"src/lawc/collectors/{incident.source_key}/source.toml"
+    if toml in proposal.files:
+        sections.append(
+            "## Warning: this patch changes source.toml\n\n"
+            "`source.toml` sets the source's hosts (what the fetch layer, and the agent's "
+            "`fetch_page`, may reach), its routes' endpoints, its schedule and its health "
+            "thresholds. Check each change by hand.\n\n"
+            f"- {_code(toml)}\n"
+        )
+    return sections
+
+
+def pull_request_title(source_key: str, incident_key: str, state: IncidentState) -> str:
+    """`Heal <source>: incident <key>`, plus `(partial)` for a draft."""
+    partial = " (partial)" if state is IncidentState.PARTLY_HEALED else ""
+    return _inert(f"Heal {source_key}: incident {incident_key}{partial}")
+
+
+def pull_request_body(
+    incident: IncidentRecord, proposal: PatchProposal, report: ReplayReport, state: IncidentState
+) -> str:
+    """The PR's description: warnings first, then the incident, the host's replay and the
+    agent's evidence report. Every piece of agent-written text is made inert."""
+    verdict = (
+        "every fixture passes"
+        if state is IncidentState.FIX_PROPOSED
+        else "this is a partial repair, opened as a draft"
+    )
+    new = set(report.new)
+    rows = "\n".join(
+        f"| {_code(r.name)}{' (new)' if r.name in new else ''} | {'ok' if r.ok else 'FAIL'} | "
+        f"{_cell(r.detail.splitlines()[0]) if r.detail else ''} |"
+        for r in report.results
+    )
+    report_md = proposal.report
+    evidence = "\n".join(
+        f"- {_code(item.url)}: {_untrusted(item.observation, 1000)}" for item in report_md.evidence
+    )
+    fields = ", ".join(_code(name) for name in report_md.fields_affected) or "none listed"
+    agent_replay = _inert(re.sub(r"`{3,}", "'''", proposal.replay[-8000:])) or "(none sent)"
+    files = ", ".join(_code(path) for path in proposal.files)
+    checks = ", ".join(_code(c) for c in incident.checks) or "none recorded"
+    warnings = "".join(f"{section}\n" for section in _warnings(incident, proposal, report))
+    return f"""\
+{warnings}> Opened by law-collector's repair agent for incident `{incident.key}`. A person reviews
+> and merges it; the agent cannot. Its text below is the agent's own and unverified.
+
+## Incident
+
+| | |
+| --- | --- |
+| Source | `{incident.source_key}` |
+| Incident | `{incident.key}` (attempt {incident.attempts}) |
+| Runs | opened by run {incident.run_id}; latest failure run {incident.last_run_id} |
+| Verdict reason | {_cell(incident.reason)} |
+| Failed checks | {checks} |
+| Agent session | `{incident.session_key or ""}` |
+
+## Replay on the host
+
+**{report.passed} of {report.total} fixtures pass** with the patch applied: {verdict}. The
+host compared each document the patched code parsed with its own expected files.
+
+| Fixture | Result | First mismatch |
+| --- | --- | --- |
+{rows}
+
+## Evidence report (from the agent)
+
+- **Summary:** {_untrusted(report_md.summary)}
+- **Root cause:** {_untrusted(report_md.root_cause)}
+- **Fields affected:** {fields}
+- **Confidence:** {report_md.confidence}
+
+Evidence:
+
+{evidence}
+
+<details><summary>The agent's own replay, in its sandbox</summary>
+
+```text
+{agent_replay}
+```
+
+</details>
+
+Files changed: {files}. CI replays every fixture again; `lawc replay {incident.source_key}`
+does the same locally.
+"""
+
+
+# --- the driver ------------------------------------------------------------------ #
+
+
+class HealDriver:
+    """Heals incidents: a bundle, a session, a host-side replay and a pull request.
+
+    `sources` finds a source package by key (the registry). `github` is None until the
+    GitHub App is set up: a proposal then stays on its incident and no PR is opened.
+    """
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        tracker: IncidentTracker,
+        bundles: BundleBuilder,
+        run_session: SessionRunner,
+        replayer: Replayer,
+        sources: Callable[[str], RegisteredSource],
+        github: PullRequestOpener | None = None,
+        tools: ToolsFactory = host_tools,
+    ) -> None:
+        self.settings = settings
+        self.tracker = tracker
+        self.bundles = bundles
+        self.run_session = run_session
+        self.replayer = replayer
+        self.sources = sources
+        self.github = github
+        self.tools = tools
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: Settings,
+        *,
+        tracker: IncidentTracker,
+        sessions: async_sessionmaker[AsyncSession],
+        blobs: BlobStore,
+        sources: Callable[[str], RegisteredSource],
+    ) -> "HealDriver":
+        """The production driver: W11's sandbox and budget, Docker replay, the GitHub App.
+
+        Raises SandboxConfigError when a setting it needs is missing: the bundle folder
+        (`LAWC_HEALER_BUNDLE_DIR`) or the API key's file. The worker builds it only while
+        the healer is enabled.
+        """
+        if not settings.healer_bundle_dir:
+            msg = (
+                "LAWC_HEALER_BUNDLE_DIR is not set: bundles need a folder the worker and the "
+                "Docker host both see (docs/repair-agent.md §8)"
+            )
+            raise SandboxConfigError(msg)
+        sandbox = Sandbox(SandboxConfig.from_settings(settings))
+        budget = AgentBudget.from_settings(settings, sessions)
+        return cls(
+            settings=settings,
+            tracker=tracker,
+            bundles=BundleBuilder(Path(settings.healer_bundle_dir), blobs, sessions=sessions),
+            run_session=budgeted_runner(settings, budget, sandbox),
+            replayer=DockerReplayer(settings.healer_runner_image, docker=sandbox.docker),
+            sources=sources,
+            github=GitHubApp.from_settings(settings),
+        )
+
+    async def heal(self, incident: IncidentRecord, *, logs: Iterable[str] = ()) -> IncidentRecord:
+        """Run one heal attempt and return the incident as it ends up."""
+        if not self.settings.healer_enabled:
+            log.info(
+                "healer switched off: incident left %s",
+                incident.state.value,
+                extra={"source": incident.source_key, "incident": incident.key},
+            )
+            return incident
+        if incident.state not in _STARTABLE:
+            msg = f"incident {incident.key} is {incident.state.value}; only open or unhealed heal"
+            raise ValueError(msg)
+        limit = self.settings.healer_max_attempts_per_incident
+        extra = {"source": incident.source_key, "incident": incident.key, "limit": limit}
+        if incident.attempts >= limit:
+            log.info("heal refused: the incident's attempts are spent", extra=extra)
+            return incident
+        result = await self._attempt(incident, logs)
+        if result.state is IncidentState.UNHEALED and result.attempts >= limit:
+            # Once, when the last allowed session ends unhealed; the alert stays on.
+            log.warning("heal attempts spent: incident stays unhealed", extra=extra)
+        return result
+
+    async def _attempt(self, incident: IncidentRecord, logs: Iterable[str]) -> IncidentRecord:
+        unhealed = functools.partial(self.tracker.transition, to=IncidentState.UNHEALED)
+        try:
+            source = self.sources(incident.source_key)
+        except UnknownSourceError:
+            return await unhealed(
+                incident, detail=f"{incident.source_key} is not a registered source"
+            )
+        previous = incident.attempts
+        attempt = previous + 1
+        # Unique per try: a refused session's budget row keeps its key, and the attempt
+        # it would have used is given back, so the next try needs a key of its own.
+        session_key = f"{incident.key}-{attempt}-{secrets.token_hex(2)}"
+        incident = await self.tracker.transition(
+            incident,
+            IncidentState.INVESTIGATING,
+            detail=f"agent session {session_key} starting",
+            attempts=attempt,
+            session_key=session_key,
+        )
+        bundle: Path | None = None
+        try:
+            bundle = await self.bundles.build(incident, source, name=session_key, logs=logs)
+            async with self.tools(source) as tools:
+                request = SessionRequest(
+                    source_key=source.key,
+                    bundle_dir=bundle,
+                    prompt=session_prompt(incident),
+                    hosts=tools.hosts,
+                    session_key=session_key,
+                )
+                result = await self.run_session(request, tools)
+                proposal = tools.proposal
+            if proposal is None:
+                return await unhealed(
+                    incident,
+                    detail=f"the agent proposed no patch (session {result.status.value}: "
+                    f"{result.detail[:300]})",
+                )
+            return await self._judge(incident, source, bundle, proposal)
+        except AgentDisabledError:
+            # No session ran: the attempt is given back.
+            return await self.tracker.transition(
+                incident,
+                IncidentState.OPEN,
+                detail="the healer was switched off before the session started",
+                attempts=previous,
+            )
+        except BudgetExhaustedError as error:
+            # Refused before any container started: no attempt is used up.
+            return await unhealed(incident, detail=f"no session: {error}", attempts=previous)
+        except StaleIncidentError:
+            raise  # another process moved it (a sweep of a lost session): it wins
+        except Exception as error:
+            log.exception(
+                "heal attempt failed",
+                extra={"source": incident.source_key, "incident": incident.key},
+            )
+            return await unhealed(
+                incident,
+                detail=f"the heal attempt failed: {type(error).__name__}: {str(error)[:300]}",
+            )
+        finally:
+            if bundle is not None:
+                self.bundles.remove(bundle)
+
+    async def _judge(
+        self,
+        incident: IncidentRecord,
+        source: RegisteredSource,
+        bundle: Path,
+        proposal: PatchProposal,
+    ) -> IncidentRecord:
+        proposal_json: Mapping[str, Any] = json.loads(proposal.as_json())
+        unhealed = functools.partial(
+            self.tracker.transition, incident, IncidentState.UNHEALED, proposal=proposal_json
+        )
+        try:
+            patches = parse_patch(proposal.diff, source.key)
+        except PatchRefusedError as error:
+            return await unhealed(detail=f"the proposed patch is invalid: {error}")
+        replay_root = self.bundles.root / f"{incident.session_key}-replay"
+        try:
+            shutil.copytree(bundle / "repo", replay_root / "repo", symlinks=True)
+            try:
+                apply_patches(replay_root / "repo", patches)
+            except PatchRefusedError as error:
+                return await unhealed(detail=f"the patch does not apply to its bundle: {error}")
+            # The host's own copy of the source decides what is expected; the container
+            # sees the patched code without any expected file.
+            plan = prepare_replay(source, replay_root / "repo")
+            run = await self.replayer.parse(source.key, replay_root / "repo")
+        finally:
+            self.bundles.remove(replay_root)
+        report = judge_replay(plan, run)
+        replay_json = report.as_json()
+        if report.error is not None or report.passed == 0:
+            why = report.error or f"the patch passes none of {report.total} fixtures"
+            return await unhealed(detail=why[:500], replay=replay_json)
+        # A patch that changes the fixtures it is judged by is a draft at most.
+        full = report.passed == report.total and not report.tampered
+        state = IncidentState.FIX_PROPOSED if full else IncidentState.PARTLY_HEALED
+        summary = f"{report.passed} of {report.total} fixtures pass with the patch"
+        if report.tampered:
+            summary += f", which changes {len(report.tampered)} golden fixture files"
+        pull: PullRequest | None = None
+        if self.github is not None:
+            try:
+                pull = await self.github.open_pull_request(
+                    branch=branch_name(source.key, incident.key),
+                    patches=patches,
+                    title=pull_request_title(source.key, incident.key, state),
+                    body=pull_request_body(incident, proposal, report, state),
+                    commit_message=f"Heal {source.key} (incident {incident.key})\n\n"
+                    f"Proposed by the repair agent; {summary}.",
+                    draft=state is IncidentState.PARTLY_HEALED,
+                )
+            except (GitHubError, PatchRefusedError) as error:
+                return await unhealed(
+                    detail=f"{summary}, but the pull request could not be opened: {error}"[:500],
+                    replay=replay_json,
+                )
+        detail = (
+            f"{summary}; pull request {pull.url}"
+            if pull is not None
+            else f"{summary}; no GitHub App is set up, so the patch waits on the incident"
+        )
+        return await self.tracker.transition(
+            incident,
+            state,
+            detail=detail,
+            proposal=proposal_json,
+            replay=replay_json,
+            branch=pull.branch if pull else None,
+            pr_number=pull.number if pull else None,
+            pr_url=pull.url if pull else None,
+        )
+
+
+if __name__ == "__main__":  # the replay container: `python -m lawc.healer.driver ...`
+    raise SystemExit(main())

@@ -110,6 +110,33 @@ class Settings(BaseSettings):
     healer_session_timeout_seconds: int = Field(default=1800, ge=60)
     healer_max_turns: int = Field(default=60, ge=1)
 
+    # Incidents and pull requests (W12): docs/repair-agent.md §9 and §10. Bundles are
+    # written under `healer_bundle_dir`, a path the worker and the Docker host both see.
+    # The GitHub App opens the agent's pull requests; it is unset until the owner creates
+    # it (all three of id, installation and key file, or none). Its private key is only
+    # ever a file path: `openssl` signs with the file, and nothing here reads it.
+    healer_bundle_dir: str = ""
+    healer_github_app_id: str = ""
+    healer_github_installation_id: str = ""
+    healer_github_app_private_key_file: str = ""
+    healer_github_repository: str = Field(
+        default="johnmathews/law-collector", pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+    )
+    healer_github_base_branch: str = Field(default="main", min_length=1)
+    healer_github_api_url: str = Field(default="https://api.github.com", pattern=r"^https://")
+    # Triage's automatic runs (W12): docs/repair-agent.md §9.1. A quarantined run's retry
+    # or fallback-route run waits `healer_retry_delay_seconds`, doubled for each earlier
+    # quarantined run of the source in the window. Once the source has more than
+    # `healer_retry_limit` quarantined runs in `healer_retry_window_seconds` (counted since
+    # its last publishable run), no automatic run is queued; 0 turns them off.
+    healer_retry_limit: int = Field(default=3, ge=0)
+    healer_retry_window_seconds: int = Field(default=21600, ge=60)
+    healer_retry_delay_seconds: int = Field(default=300, ge=0)
+    # Agent sessions per incident (W12): docs/repair-agent.md §9.1. Once an incident has had
+    # this many, no heal job is queued for it and the driver starts no further session; it
+    # stays `unhealed`, so its alert stays on, until the owner fixes the source.
+    healer_max_attempts_per_incident: int = Field(default=2, ge=1)
+
     # Webhooks (W15): docs/webhooks.md. The ed25519 key that signs every delivery, as
     # `whsk_` plus the base64 of its 32-byte seed (`python -m lawc.webhooks keygen` makes
     # one). The default is the public local key, which a process signs with only when
@@ -172,6 +199,30 @@ class Settings(BaseSettings):
             )
             raise ValueError(msg)
         return self
+
+    @model_validator(mode="after")
+    def _github_app_complete(self) -> Self:
+        app = {
+            "LAWC_HEALER_GITHUB_APP_ID": self.healer_github_app_id,
+            "LAWC_HEALER_GITHUB_INSTALLATION_ID": self.healer_github_installation_id,
+            "LAWC_HEALER_GITHUB_APP_PRIVATE_KEY_FILE": self.healer_github_app_private_key_file,
+        }
+        missing = [name for name, value in app.items() if not value]
+        if missing and len(missing) < len(app):
+            msg = (
+                f"the GitHub App needs all three of {', '.join(app)}; missing: {', '.join(missing)}"
+            )
+            raise ValueError(msg)
+        for name in ("LAWC_HEALER_GITHUB_APP_ID", "LAWC_HEALER_GITHUB_INSTALLATION_ID"):
+            if app[name] and not app[name].isdigit():
+                msg = f"{name} must be a number, as GitHub shows it"
+                raise ValueError(msg)
+        return self
+
+    @property
+    def github_app_configured(self) -> bool:
+        """Whether the healer's GitHub App is set up (`_github_app_complete` checks all three)."""
+        return bool(self.healer_github_app_id)
 
     @property
     def demo_login_allowed(self) -> bool:

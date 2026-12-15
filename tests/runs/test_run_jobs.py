@@ -5,29 +5,68 @@ run jobs for one source share procrastinate's `lock`, so a second worker cannot 
 job while the first is running one, and a `queueing_lock` keeps at most one waiting.
 """
 
+import asyncio
+import importlib.util
+import json
 import shutil
 from collections.abc import AsyncIterator
-from datetime import date
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING
 
 import pytest
 from procrastinate import exceptions
-from procrastinate.jobs import Status
+from procrastinate.jobs import Job, Status
+from prometheus_client import CollectorRegistry
 from sqlalchemy import select
 
 from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
-from lawc.db.models import ChangeEvent, Run, RunKind, RunVerdict
+from lawc.config import Settings
+from lawc.db.models import ChangeEvent, FetchState, Run, RunKind, RunStatus, RunVerdict
+from lawc.healer.bundle import BundleBuilder
+from lawc.healer.driver import HealDriver
+from lawc.healer.github import GitHubApp
+from lawc.healer.incidents import (
+    IncidentMetrics,
+    IncidentRecord,
+    IncidentState,
+    IncidentTracker,
+    SqlIncidentStore,
+    StaleIncidentError,
+)
+from lawc.healer.sandbox import SandboxConfigError
+from lawc.health import HealthEvaluator
+from lawc.health.checks import Check
+from lawc.health.triage import DRIFT, TRANSIENT, TriageDecision
 from lawc.pipeline import Verdict
 from lawc.pipeline.verdicts import RunReview
+from lawc.runs import jobs as jobs_module
 from lawc.runs.jobs import (
+    HEAL_QUEUE,
+    HEAL_TASK,
     QUEUE,
     RUN_TASK,
     SCHEDULED_TASK,
+    TRIAGE_QUEUE,
+    TRIAGE_TASK,
+    VERDICT_CHECKS,
+    VERDICT_WAIT_SECONDS,
+    HealerRuntime,
     RunApp,
+    _automatic_run,
+    carry_out_triage,
     conninfo_from_url,
     create_app,
+    decision_from_json,
+    decision_to_json,
     defer_run,
+    defer_triage,
+    heal_incident,
+    heal_lock,
+    next_route,
+    rerun_delay,
     run_lock,
 )
 from lawc.runs.locking import source_lock
@@ -221,3 +260,753 @@ async def test_an_app_built_to_defer_cannot_run_jobs(
         await defer_run(app, "toy_source")
         await app.run_worker_async(wait=False, install_signal_handlers=False, listen_notify=False)
         assert [job.status for job in await app.job_manager.list_jobs_async()] == ["failed"]
+
+
+async def test_a_204_is_recorded_as_no_content_in_fetch_state_and_the_runs_stats(
+    app: RunApp, run_env: RunEnvironment, toy_api: "ToyApi"
+) -> None:
+    # Plan §10: a 204 the host does not declare is `no_content`, not `error`, both in the
+    # run's fetch outcomes (what W10 reads) and in fetch_state (migration 0007).
+    toy_api.add("A")
+    toy_api.add("B")
+    toy_api.statuses["B"] = 204
+    await defer_run(app, "toy_source", route="all")
+    await app.run_worker_async(wait=False, install_signal_handlers=False, listen_notify=False)
+
+    async with run_env.session_factory() as session:
+        [run] = list((await session.scalars(select(Run))).all())
+        states = {
+            state.url.rsplit("/", 1)[-1]: state.last_outcome
+            for state in (await session.scalars(select(FetchState))).all()
+        }
+    assert run.stats["fetch_outcomes"].get("no_content") == 1
+    assert "error" not in run.stats["fetch_outcomes"]
+    assert states["B.json"] == "no_content"
+    assert states["A.json"] == "ok"
+
+
+# --- W12: the triage job, automatic runs and heal jobs ------------------------------- #
+#
+# The healer's runtime here is the worker's, with the gauge on a registry of its own and
+# a stub heal driver (nothing calls Anthropic, GitHub or Docker). Triage decisions are
+# built by hand for runs stored with the matching verdict, except where a test runs the
+# real pipeline to show the hook and the job together.
+
+REASON = "quarantined: expression.title blank in 100% of documents"
+
+
+@dataclass
+class StubDriver:
+    """The heal driver, minus the session: it records the incident and moves it on."""
+
+    tracker: IncidentTracker
+    healed: list[str] = field(default_factory=list)
+    gate: asyncio.Event | None = None
+
+    async def heal(self, incident: IncidentRecord) -> IncidentRecord:
+        self.healed.append(incident.key)
+        moved = await self.tracker.transition(
+            incident, IncidentState.INVESTIGATING, detail="stub session"
+        )
+        if self.gate is not None:
+            await self.gate.wait()
+        return await self.tracker.transition(moved, IncidentState.UNHEALED, detail="stub")
+
+
+@pytest.fixture
+def healer(run_env: RunEnvironment) -> HealerRuntime:
+    """The healer's runtime, healer switched off (the default); a test may switch it on."""
+    tracker = IncidentTracker(
+        SqlIncidentStore(run_env.session_factory), metrics=IncidentMetrics(CollectorRegistry())
+    )
+    driver = StubDriver(tracker)
+    return HealerRuntime(
+        settings=Settings(_env_file=None),
+        sessions=run_env.session_factory,
+        tracker=tracker,
+        build_driver=lambda: driver,
+    )
+
+
+def switch_on(healer: HealerRuntime) -> None:
+    healer.settings = Settings(_env_file=None, healer_enabled=True)
+
+
+@pytest.fixture
+async def healer_app(
+    fresh_database_url: str,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+    healer: HealerRuntime,
+) -> AsyncIterator[RunApp]:
+    app = create_app(
+        conninfo=conninfo_from_url(fresh_database_url),
+        registry=Registry([enabled_toy]),
+        environment=lambda: run_env,
+        healer=lambda: healer,
+    )
+    async with app.open_async():
+        yield app
+
+
+async def stored_run(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    *,
+    verdict: RunVerdict | None = RunVerdict.QUARANTINED,
+    reason: str | None = REASON,
+    kind: RunKind = RunKind.SCHEDULED,
+    started_at: datetime | None = None,
+) -> int:
+    """A finished run of the source, stored with `verdict` (None: not judged yet)."""
+    source_id = await ensure_source(run_env, source)
+    now = datetime.now(UTC)
+    async with run_env.session_factory.begin() as session:
+        run = Run(
+            source_id=source_id,
+            kind=kind,
+            status=RunStatus.SUCCEEDED,
+            started_at=started_at or now,
+            finished_at=now,
+            verdict=verdict,
+            verdict_reason=reason,
+        )
+        session.add(run)
+        await session.flush()
+        return run.id
+
+
+def drift(run_id: int, *, route: str | None = "changes") -> TriageDecision:
+    return TriageDecision(
+        run_id=run_id,
+        source_key="toy_source",
+        verdict=RunVerdict.QUARANTINED,
+        reason=REASON,
+        actions=DRIFT,
+        checks=(Check.NULL_RATE,),
+        route=route,
+        transient=False,
+    )
+
+
+def transient(run_id: int, *, route: str | None = "changes") -> TriageDecision:
+    return replace(drift(run_id, route=route), actions=TRANSIENT, transient=True)
+
+
+async def jobs_of(app: RunApp, task: str) -> list[Job]:
+    return list(await app.job_manager.list_jobs_async(task=task))
+
+
+def test_a_decision_survives_the_job_queue() -> None:
+    decision = transient(7, route=None)
+    assert decision_from_json(json.loads(json.dumps(decision_to_json(decision)))) == decision
+    assert decision_from_json(decision_to_json(drift(8))) == drift(8)
+
+
+def test_the_fallback_is_the_next_route_in_the_collectors_order(
+    enabled_toy: RegisteredSource,
+) -> None:
+    assert [route.name for route in enabled_toy.create().routes()] == ["changes", "all"]
+    assert next_route(enabled_toy, "changes") == "all"
+    assert next_route(enabled_toy, None) == "all"  # no route recorded: it was the primary
+    assert next_route(enabled_toy, "all") is None  # none is left
+
+
+def test_automatic_runs_back_off_and_stop_at_the_limit() -> None:
+    settings = Settings(_env_file=None)
+    assert (settings.healer_retry_limit, settings.healer_retry_delay_seconds) == (3, 300)
+    assert [rerun_delay(n, settings) for n in (1, 2, 3, 4, 9)] == [300, 600, 1200, None, None]
+    capped = Settings(_env_file=None, healer_retry_limit=20, healer_retry_window_seconds=3600)
+    assert rerun_delay(10, capped) == 3600  # never later than the window
+    assert rerun_delay(1, Settings(_env_file=None, healer_retry_limit=0)) is None
+
+
+def test_the_healers_tasks_have_queues_of_their_own(enabled_toy: RegisteredSource) -> None:
+    app = create_app(
+        conninfo="postgresql://unused/x", registry=Registry([enabled_toy]), environment=None
+    )
+    assert app.tasks[TRIAGE_TASK].queue == TRIAGE_QUEUE
+    assert app.tasks[HEAL_TASK].queue == HEAL_QUEUE
+    assert len({QUEUE, TRIAGE_QUEUE, HEAL_QUEUE}) == 3
+
+
+def test_only_an_app_with_a_healer_gives_the_evaluator_its_hook(
+    enabled_toy: RegisteredSource,
+) -> None:
+    without = HealthEvaluator()
+    create_app(
+        conninfo="postgresql://unused/x",
+        registry=Registry([enabled_toy]),
+        environment=None,
+        verdicts=without,
+    )
+    assert without.on_triage is None
+    hooked = HealthEvaluator()
+    create_app(
+        conninfo="postgresql://unused/x",
+        registry=Registry([enabled_toy]),
+        environment=None,
+        verdicts=hooked,
+        healer=lambda: pytest.fail("the hook must not build the runtime"),
+    )
+    assert hooked.on_triage is not None
+
+
+async def test_the_hook_queues_triage_and_the_job_heals_after_the_publish(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An incident is open for the source; the next run publishes, through the real
+    # pipeline and W10's evaluator, so its triage job closes the incident.
+    monkeypatch.setattr(jobs_module, "FIRST_CHECK_SECONDS", 0)
+    failed = await stored_run(run_env, enabled_toy)
+    opened = await healer.tracker.on_triage(drift(failed))
+    assert opened is not None
+    toy_api.add("A")
+    await defer_run(healer_app, "toy_source", route="all")
+
+    await healer_app.run_worker_async(
+        wait=False, install_signal_handlers=False, listen_notify=False
+    )
+
+    [triage_job] = await jobs_of(healer_app, TRIAGE_TASK)
+    assert (triage_job.status, triage_job.queue) == ("succeeded", TRIAGE_QUEUE)
+    assert decision_from_json(triage_job.task_kwargs["decision"]).verdict == "publishable"  # type: ignore[arg-type]
+    closed = await healer.tracker.store.get(opened.key)
+    assert closed is not None and closed.state is IncidentState.HEALED
+    assert await jobs_of(healer_app, HEAL_TASK) == []
+
+
+async def test_a_publish_that_failed_closed_after_the_hook_changes_nothing(
+    fresh_database_url: str,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The hook queued a `publishable` decision, then the provider failed: the run is
+    # stored quarantined, so the triage job must not act on the decision.
+    monkeypatch.setattr(jobs_module, "FIRST_CHECK_SECONDS", 0)
+
+    class BreaksAfterTheHook(HealthEvaluator):
+        async def judge(self, review: RunReview) -> Verdict:
+            await super().judge(review)
+            msg = "the provider broke after the hook"
+            raise RuntimeError(msg)
+
+    switch_on(healer)
+    opened = await healer.tracker.on_triage(drift(await stored_run(run_env, enabled_toy)))
+    assert opened is not None
+    app = create_app(
+        conninfo=conninfo_from_url(fresh_database_url),
+        registry=Registry([enabled_toy]),
+        environment=lambda: run_env,
+        verdicts=BreaksAfterTheHook(),
+        healer=lambda: healer,
+    )
+    toy_api.add("A")
+    async with app.open_async():
+        await defer_run(app, "toy_source", route="all")
+        await app.run_worker_async(wait=False, install_signal_handlers=False, listen_notify=False)
+        [triage_job] = await jobs_of(app, TRIAGE_TASK)
+        runs = await jobs_of(app, RUN_TASK)
+        heals = await jobs_of(app, HEAL_TASK)
+    assert triage_job.status == "succeeded"
+    assert decision_from_json(triage_job.task_kwargs["decision"]).verdict == "publishable"  # type: ignore[arg-type]
+    async with run_env.session_factory() as session:
+        stored = (await session.scalars(select(Run).order_by(Run.id.desc()))).first()
+    assert stored is not None and stored.verdict == "quarantined"
+    # The incident is not healed, no run is queued, and no heal.
+    still = await healer.tracker.store.get(opened.key)
+    assert still is not None and still.state is IncidentState.OPEN
+    assert [job.status for job in runs] == ["succeeded"]  # the first run only
+    assert heals == []
+
+
+async def test_a_verdict_not_stored_yet_is_waited_for_then_dropped(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+) -> None:
+    run_id = await stored_run(run_env, enabled_toy, verdict=None, reason=None)
+    decision = drift(run_id)
+
+    waiting = await carry_out_triage(healer_app, healer, decision)
+
+    assert waiting["status"] == "verdict_pending"
+    [again] = await jobs_of(healer_app, TRIAGE_TASK)
+    assert again.task_kwargs["attempt"] == 1
+    assert again.queueing_lock == f"lawc.triage:{run_id}"
+    assert again.scheduled_at is not None
+    assert again.scheduled_at > datetime.now(UTC) + timedelta(seconds=VERDICT_WAIT_SECONDS - 5)
+    # The publish rolled back: the last look drops the decision, and nothing happened.
+    last = await carry_out_triage(healer_app, healer, decision, attempt=VERDICT_CHECKS - 1)
+    assert last["status"] == "no_verdict"
+    assert await healer.tracker.store.active_for("toy_source") is None
+    assert await jobs_of(healer_app, RUN_TASK) == []
+    assert len(await jobs_of(healer_app, TRIAGE_TASK)) == 1
+
+
+async def test_with_the_healer_off_triage_opens_the_incident_and_queues_the_fallback(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+) -> None:
+    # The kill switch gates heal jobs only: incidents and automatic runs go on.
+    assert healer.settings.healer_enabled is False
+    run_id = await stored_run(run_env, enabled_toy)
+
+    result = await carry_out_triage(healer_app, healer, drift(run_id, route="changes"))
+
+    incident = await healer.tracker.store.active_for("toy_source")
+    assert incident is not None and incident.state is IncidentState.OPEN
+    assert result["heal"] == "healer_off"
+    [rerun] = await jobs_of(healer_app, RUN_TASK)
+    assert rerun.task_kwargs == {"source": "toy_source", "kind": "scheduled", "route": "all"}
+    assert rerun.lock == rerun.queueing_lock == run_lock("toy_source")
+    assert rerun.scheduled_at is not None
+    assert rerun.scheduled_at > datetime.now(UTC) + timedelta(seconds=250)  # 300 s back-off
+    assert await jobs_of(healer_app, HEAL_TASK) == []
+
+
+async def test_with_the_healer_off_a_transient_failure_is_retried_on_its_route(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+) -> None:
+    run_id = await stored_run(run_env, enabled_toy)
+    decision = transient(run_id, route="all")
+    await carry_out_triage(healer_app, healer, decision)
+    [rerun] = await jobs_of(healer_app, RUN_TASK)
+    assert rerun.task_kwargs["route"] == "all"
+    assert await healer.tracker.store.active_for("toy_source") is None  # no incident
+    assert await jobs_of(healer_app, HEAL_TASK) == []
+
+
+async def test_with_the_healer_on_an_open_incident_gets_one_heal_job(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+) -> None:
+    switch_on(healer)
+    first = await carry_out_triage(
+        healer_app, healer, drift(await stored_run(run_env, enabled_toy))
+    )
+    second = await carry_out_triage(
+        healer_app, healer, drift(await stored_run(run_env, enabled_toy))
+    )
+    assert (first["heal"], second["heal"]) == ("queued", "already_waiting")
+    [heal] = await jobs_of(healer_app, HEAL_TASK)
+    assert heal.queue == HEAL_QUEUE
+    assert heal.task_kwargs == {"incident": first["incident"]}
+    assert heal.queueing_lock == heal_lock("toy_source")
+    assert heal.lock is None  # never a run's lock, nor any lock a dead worker could keep
+    # The second failure joined the first incident, and its run waits already.
+    assert second["incident"] == first["incident"]
+    assert second["rerun"]["status"] == "already_waiting"
+
+
+async def test_an_incident_at_its_attempt_cap_gets_no_heal_job(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+) -> None:
+    # Two sessions spent on the incident: a new failure joins it, but buys no third.
+    switch_on(healer)
+    assert healer.settings.healer_max_attempts_per_incident == 2
+    opened = await healer.tracker.on_triage(drift(await stored_run(run_env, enabled_toy)))
+    assert opened is not None
+    spent = await healer.tracker.store.save(
+        replace(opened, state=IncidentState.UNHEALED, attempts=2), expected=IncidentState.OPEN
+    )
+
+    result = await carry_out_triage(
+        healer_app, healer, drift(await stored_run(run_env, enabled_toy))
+    )
+
+    assert result["incident"] == spent.key
+    assert result["state"] == "unhealed"  # the alert stays on
+    assert result["heal"] == "attempts_spent"
+    assert await jobs_of(healer_app, HEAL_TASK) == []
+    # Below the cap it would have been queued.
+    await healer.tracker.store.save(replace(spent, attempts=1), expected=IncidentState.UNHEALED)
+    again = await carry_out_triage(
+        healer_app, healer, drift(await stored_run(run_env, enabled_toy))
+    )
+    assert again["heal"] == "queued"
+
+
+async def test_the_fallback_stops_when_no_route_is_left(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+) -> None:
+    result = await carry_out_triage(
+        healer_app, healer, drift(await stored_run(run_env, enabled_toy), route="all")
+    )
+    assert result["rerun"] == {"action": "try_fallback_route", "status": "no_route_left"}
+    assert await jobs_of(healer_app, RUN_TASK) == []
+
+
+async def test_automatic_runs_are_capped_per_source_and_window(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+) -> None:
+    now = datetime.now(UTC)
+    # Outside the window, or before the last publishable run: not counted.
+    await stored_run(run_env, enabled_toy, started_at=now - timedelta(hours=7))
+    await stored_run(run_env, enabled_toy, started_at=now - timedelta(hours=2))
+    await stored_run(
+        run_env,
+        enabled_toy,
+        verdict=RunVerdict.PUBLISHABLE,
+        reason="ok",
+        started_at=now - timedelta(hours=1),
+    )
+    runs = [
+        await stored_run(run_env, enabled_toy, started_at=now - timedelta(minutes=m))
+        for m in (30, 20, 10)
+    ]
+    third = await carry_out_triage(healer_app, healer, transient(runs[-1]))
+    assert third["rerun"]["status"] == "queued"
+    assert third["rerun"]["delay"] == 1200  # the third failure: 300 s doubled twice
+    for job in await jobs_of(healer_app, RUN_TASK):
+        await healer_app.job_manager.finish_job(job, status=Status.SUCCEEDED, delete_job=True)
+
+    fourth = await carry_out_triage(
+        healer_app, healer, transient(await stored_run(run_env, enabled_toy))
+    )
+    assert fourth["rerun"]["status"] == "spent"
+    assert await jobs_of(healer_app, RUN_TASK) == []
+
+
+async def test_a_backfill_is_not_run_again(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+) -> None:
+    run_id = await stored_run(run_env, enabled_toy, kind=RunKind.BACKFILL)
+    result = await carry_out_triage(healer_app, healer, transient(run_id))
+    assert result["rerun"]["status"] == "backfill"
+    assert await jobs_of(healer_app, RUN_TASK) == []
+
+
+async def test_the_heal_job_runs_the_driver_on_an_open_incident(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+) -> None:
+    switch_on(healer)
+    await carry_out_triage(healer_app, healer, drift(await stored_run(run_env, enabled_toy)))
+    await healer_app.run_worker_async(
+        queues=[HEAL_QUEUE], wait=False, install_signal_handlers=False, listen_notify=False
+    )
+    [heal] = await jobs_of(healer_app, HEAL_TASK)
+    assert heal.status == "succeeded"
+    incident = await healer.tracker.store.active_for("toy_source")
+    assert incident is not None and incident.state is IncidentState.UNHEALED
+    assert isinstance(healer.driver(), StubDriver)
+    assert healer.driver().healed == [incident.key]  # type: ignore[attr-defined]
+    # Done already: a second job for it does nothing.
+    switch_on(healer)
+    healed_again = await heal_incident(healer, "no-such-incident")
+    assert healed_again["status"] == "skipped"
+
+
+async def test_with_the_healer_off_the_heal_job_builds_nothing(
+    healer: HealerRuntime, run_env: RunEnvironment, enabled_toy: RegisteredSource
+) -> None:
+    def refuse() -> StubDriver:
+        pytest.fail("the driver must not be built while the healer is off")
+
+    healer.build_driver = refuse
+    assert (await heal_incident(healer, "20261215-abcdef"))["status"] == "healer_off"
+
+
+async def test_a_heal_job_without_a_bundle_folder_fails_with_the_reason(
+    run_env: RunEnvironment, enabled_toy: RegisteredSource, healer: HealerRuntime
+) -> None:
+    switch_on(healer)
+    production = HealerRuntime.from_settings(
+        healer.settings,
+        sessions=run_env.session_factory,
+        blobs=run_env.blobstore,
+        registry=Registry([enabled_toy]),
+    )
+    production.tracker = healer.tracker
+    incident = await healer.tracker.on_triage(drift(await stored_run(run_env, enabled_toy)))
+    assert incident is not None
+    with pytest.raises(SandboxConfigError, match="LAWC_HEALER_BUNDLE_DIR"):
+        await heal_incident(production, incident.key)
+
+
+async def test_a_heal_in_progress_does_not_block_a_run_of_the_source(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+    toy_api: "ToyApi",
+) -> None:
+    # A heal session holds neither the run's procrastinate lock nor its advisory lock:
+    # while one is in progress, the fallback run of the same source runs to the end.
+    healer.settings = Settings(_env_file=None, healer_enabled=True, healer_retry_delay_seconds=0)
+    driver = healer.driver()
+    assert isinstance(driver, StubDriver)
+    driver.gate = asyncio.Event()
+    await carry_out_triage(healer_app, healer, drift(await stored_run(run_env, enabled_toy)))
+    toy_api.add("A")
+
+    healing = asyncio.create_task(
+        healer_app.run_worker_async(
+            queues=[HEAL_QUEUE], wait=False, install_signal_handlers=False, listen_notify=False
+        )
+    )
+    try:
+        async with asyncio.timeout(10):
+            while not driver.healed:
+                await asyncio.sleep(0.05)
+        await healer_app.run_worker_async(
+            queues=[QUEUE], wait=False, install_signal_handlers=False, listen_notify=False
+        )
+        assert not healing.done()  # the session is still in progress
+        [run_job] = await jobs_of(healer_app, RUN_TASK)
+        assert run_job.status == "succeeded"
+        assert run_job.task_kwargs["route"] == "all"
+        async with run_env.session_factory() as session:
+            latest = (await session.scalars(select(Run).order_by(Run.id.desc()))).first()
+        assert latest is not None and latest.stats["route"] == "all"  # it ran, not "busy"
+    finally:
+        driver.gate.set()
+        await asyncio.wait_for(healing, timeout=10)
+    [heal_job] = await jobs_of(healer_app, HEAL_TASK)
+    assert heal_job.status == "succeeded"
+
+
+async def test_the_edges_of_triage_and_heal(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+    app: RunApp,
+) -> None:
+    run_id = await stored_run(run_env, enabled_toy)
+    # One triage job waits per run.
+    assert await defer_triage(healer_app, drift(run_id)) is not None
+    assert await defer_triage(healer_app, drift(run_id)) is None
+    # A fallback for a source the registry no longer knows queues nothing.
+    gone = replace(drift(run_id), source_key="gone_source")
+    assert (await _automatic_run(healer_app, healer, gone, RunKind.SCHEDULED)) == {
+        "action": "try_fallback_route",
+        "status": "unknown_source",
+    }
+
+    # Another worker moved the incident first: the heal job steps aside.
+    class Raced(StubDriver):
+        async def heal(self, incident: IncidentRecord) -> IncidentRecord:
+            msg = f"incident {incident.key} is no longer open"
+            raise StaleIncidentError(msg)
+
+    switch_on(healer)
+    healer.build_driver = lambda: Raced(healer.tracker)
+    incident = await healer.tracker.on_triage(drift(run_id))
+    assert incident is not None
+    assert (await heal_incident(healer, incident.key))["status"] == "skipped"
+    # An app built without a healer runtime cannot run the healer's jobs.
+    await defer_triage(app, drift(run_id))
+    await app.run_worker_async(
+        queues=[TRIAGE_QUEUE], wait=False, install_signal_handlers=False, listen_notify=False
+    )
+    assert [job.status for job in await jobs_of(app, TRIAGE_TASK)] == ["failed"]
+
+
+# --- sessions lost with their worker -------------------------------------------------- #
+
+
+async def investigating_since(
+    healer: HealerRuntime, run_env: RunEnvironment, source: RegisteredSource, ago: timedelta
+) -> IncidentRecord:
+    """The source's incident, `investigating` since `ago` (its session's worker died)."""
+    opened = await healer.tracker.on_triage(drift(await stored_run(run_env, source)))
+    assert opened is not None
+    started = datetime.now(UTC) - ago
+    return await healer.tracker.store.save(
+        replace(
+            opened,
+            state=IncidentState.INVESTIGATING,
+            attempts=1,
+            session_key=f"{opened.key}-1",
+            investigating_since=started,
+            opened_at=min(opened.opened_at, started),
+        ),
+        expected=IncidentState.OPEN,
+    )
+
+
+async def test_triage_sweeps_a_lost_session_and_queues_a_heal(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+) -> None:
+    switch_on(healer)
+    lost = await investigating_since(healer, run_env, enabled_toy, timedelta(hours=2))
+
+    result = await carry_out_triage(
+        healer_app, healer, drift(await stored_run(run_env, enabled_toy))
+    )
+
+    assert result["incident"] == lost.key
+    assert result["state"] == "unhealed"
+    assert result["heal"] == "queued"  # one session spent of two: it is healed again
+    stored = await healer.tracker.store.get(lost.key)
+    assert stored is not None
+    assert stored.detail is not None and stored.detail.startswith("session lost")
+
+
+async def test_triage_leaves_a_live_session_alone(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+) -> None:
+    switch_on(healer)
+    live = await investigating_since(healer, run_env, enabled_toy, timedelta(minutes=5))
+
+    result = await carry_out_triage(
+        healer_app, healer, drift(await stored_run(run_env, enabled_toy))
+    )
+
+    assert (result["incident"], result["state"], result["heal"]) == (
+        live.key,
+        "investigating",
+        None,
+    )
+
+
+async def test_the_heal_job_sweeps_a_lost_session_then_heals_it(
+    healer: HealerRuntime, run_env: RunEnvironment, enabled_toy: RegisteredSource
+) -> None:
+    switch_on(healer)
+    lost = await investigating_since(healer, run_env, enabled_toy, timedelta(hours=2))
+
+    result = await heal_incident(healer, lost.key)
+
+    assert result["status"] == "done"
+    assert healer.driver().healed == [lost.key]  # type: ignore[attr-defined]
+
+
+async def test_a_publishable_run_closes_an_incident_whose_session_was_lost(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+) -> None:
+    lost = await investigating_since(healer, run_env, enabled_toy, timedelta(hours=2))
+    ok = replace(
+        drift(
+            await stored_run(
+                run_env, enabled_toy, verdict=RunVerdict.PUBLISHABLE, reason="publishable"
+            )
+        ),
+        verdict=RunVerdict.PUBLISHABLE,
+        reason="publishable",
+        actions=(),
+    )
+    result = await carry_out_triage(healer_app, healer, ok)
+    assert (result["incident"], result["state"]) == (lost.key, "healed")
+
+
+# --- end to end: a failing run, its triage, its heal, one pull request ---------------- #
+
+TESTS = Path(__file__).resolve().parents[1]
+
+
+def _load(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+    tmp_path: Path,
+) -> None:
+    """W12 acceptance 1, from the start: a quarantined run (drift), the triage job, the
+    heal job with a stub agent that proposes a patch, then one PR with the evidence."""
+    doubles = _load("lawc_tests_jobs_driver_doubles", TESTS / "healer" / "test_driver.py")
+    switch_on(healer)
+    github = doubles.FakeGitHub(files=doubles.main_branch_files())
+    agent = doubles.StubAgent(edit=doubles.comment_in_collector)
+    async with GitHubApp(
+        app_id="123456",
+        installation_id="7890123",
+        signer=doubles.FakeSigner(),
+        repository="example-owner/law-collector",
+        transport=github.transport(),
+    ) as app:
+        healer.build_driver = lambda: HealDriver(
+            settings=healer.settings,
+            tracker=healer.tracker,
+            bundles=BundleBuilder(
+                tmp_path / "bundles",
+                run_env.blobstore,
+                sessions=run_env.session_factory,
+                package_root=TESTS.parent / "src" / "lawc",
+            ),
+            run_session=agent,
+            replayer=doubles.InProcessReplayer(),
+            sources=Registry([enabled_toy]).get,
+            github=app,
+            tools=doubles.offline_tools([]),
+        )
+        failed = await stored_run(run_env, enabled_toy)
+        assert await defer_triage(healer_app, drift(failed)) is not None
+
+        await healer_app.run_worker_async(
+            queues=[TRIAGE_QUEUE], wait=False, install_signal_handlers=False, listen_notify=False
+        )
+        [triage] = await jobs_of(healer_app, TRIAGE_TASK)
+        assert triage.status == "succeeded"
+        [heal] = await jobs_of(healer_app, HEAL_TASK)
+        assert heal.status == "todo"
+        await healer_app.run_worker_async(
+            queues=[HEAL_QUEUE], wait=False, install_signal_handlers=False, listen_notify=False
+        )
+
+    [heal] = await jobs_of(healer_app, HEAL_TASK)
+    assert heal.status == "succeeded"
+    incident = await healer.tracker.store.active_for("toy_source")
+    assert incident is not None
+    assert (incident.state, incident.run_id, incident.attempts) == (
+        IncidentState.FIX_PROPOSED,
+        failed,
+        1,
+    )
+    assert len(agent.requests) == 1
+    (pull,) = github.pulls
+    assert pull["head"] == f"heal/toy_source/{incident.key}"
+    assert pull["draft"] is False
+    assert "The feed renamed `titel` to `title`" in pull["body"]  # the evidence report
+    assert "**4 of 4 fixtures pass**" in pull["body"]
+    assert (incident.pr_number, incident.branch) == (1, pull["head"])
+    assert not [r for r in github.requests if "merge" in r.url.path or r.method == "PUT"]
