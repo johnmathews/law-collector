@@ -8,10 +8,11 @@ BASE ?= origin/main
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install check lint ruff typecheck format test test-serial docs-check up down ps logs migrate
+.PHONY: help install check lint ruff typecheck format test test-serial docs-check up down ps logs migrate \
+	web-install web-build web-check web-e2e
 
 help: ## List the targets
-	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 install: ## Create .venv and install locked dependencies
 	uv sync --frozen
@@ -22,7 +23,7 @@ check: ## What CI runs for your change: docs gates only if docs-only, else every
 	if [ "$$scope" = docs ]; then \
 		$(MAKE) --no-print-directory docs-check; \
 	else \
-		$(MAKE) --no-print-directory -j 4 --output-sync=target ruff typecheck test docs-check; \
+		$(MAKE) --no-print-directory -j 5 --output-sync=target ruff typecheck test web-check docs-check; \
 	fi
 
 lint: ruff typecheck ## All static checks: ruff and mypy (in parallel with make -j)
@@ -76,3 +77,25 @@ migrate: ## Apply database migrations (alembic upgrade head)
 		exit 1; \
 	fi
 	uv run alembic upgrade head
+
+# --- The subscriber web app (web/, docs/web-app.md §10) ---
+# The API serves the build from src/lawc/api/webapp/ at /app.
+
+WEB_NPM := npm --prefix web
+
+web-install: ## Install the web app's locked dependencies (npm ci)
+	$(WEB_NPM) ci --no-audit --no-fund
+
+web-build: ## Build the web app into src/lawc/api/webapp/
+	$(WEB_NPM) run build
+
+web-check: ## The design-system gate and the web app's checks: lint, types, tests, tokens copy, build
+	python3 scripts/check_design_system.py brand/design-system --complete --repo .
+	$(WEB_NPM) run lint
+	$(WEB_NPM) run type-check
+	$(WEB_NPM) run test
+	$(WEB_NPM) run tokens:check
+	$(WEB_NPM) run build
+
+web-e2e: web-build ## End-to-end and axe tests against a running API (web/README.md)
+	$(WEB_NPM) run test:e2e

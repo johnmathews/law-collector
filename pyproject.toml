@@ -7,6 +7,7 @@ requires-python = ">=3.13"
 license = "LicenseRef-Proprietary"
 dependencies = [
     "alembic>=1.16",
+    "argon2-cffi>=25.1.0",
     "boto3>=1.44",
     "croniter>=6.1",
     "cryptography>=51.0.1",
@@ -48,7 +49,9 @@ build-backend = "uv_build"
 [tool.ruff]
 target-version = "py313"
 line-length = 100
-extend-exclude = [".claude"]
+# The design-system gate and preview are vendored from the design-system skill and stay
+# byte-identical to it (each prints a note when its SCRIPT_VERSION differs): not linted here.
+extend-exclude = [".claude", "scripts/check_design_system.py", "scripts/design_preview.py"]
 
 [tool.ruff.lint]
 select = [
@@ -78,6 +81,8 @@ files = ["src", "tests", "scripts", "deploy", "migrations", "docs-site"]
 mypy_path = "src"
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
+# Vendored from the design-system skill; see [tool.ruff].
+exclude = ['^scripts/check_design_system\.py$', '^scripts/design_preview\.py$']
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

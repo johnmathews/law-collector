@@ -50,6 +50,15 @@
 - [Terms of service, draft](legal/terms-of-service-draft.md): a draft for legal review,
   not in force: no warranty, the liability cap, attribution duties, keys, quotas and
   acceptable use, with the open questions for the lawyer.
+- [Subscriber web app](web-app.md): accounts and the `lawc accounts` command, sign-in
+  and its throttling, sessions and their lifetimes, the cookie, the CSRF and `Origin`
+  checks, the local demo account, the `/app/api` endpoints for keys, usage and watches,
+  how the built app is served at `/app`, and the Vue app in `web/`: its screens, its two
+  languages, the design system's tokens, the build and its checks
+  ([ADR-0017](adr/0017-web-sign-in-server-side-sessions.md)).
+- [Brand and design system](brand.md): the subscriber web app's look and voice, where
+  the design system lives (`brand/design-system/`), its gate, and how a visual change
+  starts as a mockup.
 - [Watches and signed webhooks](webhooks.md): `/v1/watches`, how published change
   events become deliveries, Standard Webhooks `v2a` (ed25519) signing and verifying,
   retries over about three days, the per-watch bound and breaker that keep a failing

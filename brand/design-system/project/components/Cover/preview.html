@@ -1,0 +1,46 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cover</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--canvas); font-family: var(--font-sans); }
+  .cover { position: relative; width: 960px; height: 288px; overflow: hidden; }
+  .cover svg { position: absolute; inset: 0; }
+  .fill-ink { fill: var(--ink); }
+  .fill-second { fill: var(--ink-secondary); }
+  .fill-edge { fill: var(--control-border); }
+  .spine { rx: var(--radius-sm); }
+  .shelf { stroke: var(--line); stroke-width: 1px; }
+  .text { position: absolute; left: 40px; bottom: 32px; max-width: 440px; }
+  .name { margin: 0; font-size: 80px; line-height: .95; font-weight: 600; letter-spacing: -0.03em; color: var(--ink); }
+  .tag { margin: 16px 0 0; font-size: 14px; line-height: 20px; color: var(--ink-secondary); }
+</style>
+</head>
+<body>
+<div class="cover">
+  <svg width="960" height="288" viewBox="0 0 960 288" aria-hidden="true">
+    <!-- blocks: ink (48x176, 40x164, 52x152), ink-secondary (56x200, 36x184, 60x172), control-border (32x148, 64x216, 44x196); about a quarter of the cover. tile and line vanish on the dark canvas, so the relief is control-border, and changed-surface stays off the cover because it only ever means "this text changed"
+         arrangement: a row of spines of unequal width and height standing on one shelf from x = 512, the last bleeding off the right edge
+         pattern: "a literal motif built from radii": the direction is called Reading room, so the motif is a shelf of books, cut with radius-sm corners, over one hairline shelf in line
+         scales: widths and heights are multiples of space-1 (4px), gaps are space-1, corners radius-sm (4px), the shelf a 1px line -->
+    <line class="shelf" x1="496" y1="256.5" x2="960" y2="256.5"/>
+    <rect class="fill-ink spine" x="512" y="80" width="48" height="176"/>
+    <rect class="fill-edge spine" x="564" y="108" width="32" height="148"/>
+    <rect class="fill-second spine" x="600" y="56" width="56" height="200"/>
+    <rect class="fill-ink spine" x="660" y="92" width="40" height="164"/>
+    <rect class="fill-edge spine" x="704" y="40" width="64" height="216"/>
+    <rect class="fill-second spine" x="772" y="72" width="36" height="184"/>
+    <rect class="fill-ink spine" x="812" y="104" width="52" height="152"/>
+    <rect class="fill-edge spine" x="868" y="60" width="44" height="196"/>
+    <rect class="fill-second spine" x="916" y="84" width="60" height="172"/>
+  </svg>
+  <div class="text">
+    <p class="name">law-<br>collector</p>
+    <p class="tag">Dutch and EU law, collected every day and served as data.</p>
+  </div>
+</div>
+</body>
+</html>

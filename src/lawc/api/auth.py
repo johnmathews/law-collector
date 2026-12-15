@@ -197,11 +197,17 @@ class KeyListing:
 
 
 async def create_key(
-    session: AsyncSession, *, owner: str, label: str | None = None, daily_quota: int | None = None
+    session: AsyncSession,
+    *,
+    owner: str,
+    label: str | None = None,
+    daily_quota: int | None = None,
+    account_id: int | None = None,
 ) -> IssuedKey:
     """Create a key in the caller's transaction and return it, with the only copy of the key.
 
-    Raises ValueError for a blank owner or a quota below 1.
+    `account_id` is the account that manages it in the web app; None for a key the operator
+    issues. Raises ValueError for a blank owner or a quota below 1.
     """
     owner = owner.strip()
     if not owner:
@@ -225,6 +231,7 @@ async def create_key(
                 owner=owner,
                 label=label,
                 daily_quota=daily_quota,
+                account_id=account_id,
             )
             .on_conflict_do_nothing()
             .returning(ApiKey.id)
@@ -266,19 +273,26 @@ async def revoke_key(session: AsyncSession, prefix: str) -> Revocation | None:
     return Revocation(prefix=row.prefix, owner=row.owner, revoked_at=revoked_at, already=False)
 
 
-async def list_keys(session: AsyncSession) -> list[KeyListing]:
-    """Every key, oldest first, with the last UTC day it made a counted request."""
-    last_used = (
-        select(ApiUsage.api_key_id, func.max(ApiUsage.day).label("day"))
-        .where(ApiUsage.requests > 0)
-        .group_by(ApiUsage.api_key_id)
-        .subquery()
+async def list_keys(session: AsyncSession, *, account_id: int | None = None) -> list[KeyListing]:
+    """Every key, oldest first, with the last UTC day it made a counted request; only the
+    account's keys when `account_id` is given."""
+    usage = select(ApiUsage.api_key_id, func.max(ApiUsage.day).label("day")).where(
+        ApiUsage.requests > 0
     )
-    rows = await session.execute(
-        select(ApiKey, last_used.c.day)
+    keys = select(ApiKey)
+    if account_id is not None:
+        # Both sides are scoped, so one account's listing reads only its own keys' usage.
+        keys = keys.where(ApiKey.account_id == account_id)
+        usage = usage.join(ApiKey, ApiKey.id == ApiUsage.api_key_id).where(
+            ApiKey.account_id == account_id
+        )
+    last_used = usage.group_by(ApiUsage.api_key_id).subquery()
+    query = (
+        keys.add_columns(last_used.c.day)
         .outerjoin(last_used, last_used.c.api_key_id == ApiKey.id)
         .order_by(ApiKey.created_at, ApiKey.id)
     )
+    rows = await session.execute(query)
     return [
         KeyListing(
             prefix=key.prefix,

@@ -4,6 +4,19 @@
 #   docker run IMAGE worker   (the background worker)
 
 ARG PYTHON_IMAGE=python:3.13-slim-trixie
+# The web app's build: the same Node release as web/.nvmrc and package.json "engines".
+ARG NODE_IMAGE=node:22.24.0-trixie-slim
+
+# --- web: build the subscriber web app (web/, docs/web-app.md §10) into webapp/ ---
+# Static files again, so this stage also runs on the build machine's own platform.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --no-audit --no-fund
+COPY web ./
+# Vite writes to ../src/lawc/api/webapp, so the output lands in /src/src/lawc/api/webapp.
+RUN npm run build
 
 # --- site: build the API guides (docs-site/, ADR-0016) into /site/guides ---
 # The output is static files, the same on every platform, so this stage runs on the
@@ -47,8 +60,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 COPY README.md ./
 COPY src ./src
-# The built guides become package data (lawc/api/guides), served at /guides.
+# The built guides and web app become package data, served at /guides and /app.
 COPY --from=site /site/guides ./src/lawc/api/guides
+COPY --from=web /src/src/lawc/api/webapp ./src/lawc/api/webapp
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 

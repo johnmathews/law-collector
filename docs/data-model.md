@@ -9,7 +9,7 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migrations `0001` and `0003` to `0007`. Migration `0002` adds the job queue's own tables
+> migrations `0001` and `0003` to `0008`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
 > which are not models; `0003` adds `staged_item`, where a run stages what it found
 > until [the pipeline](pipeline.md) judges and publishes it; `0004` adds `api_key` and
@@ -19,7 +19,9 @@
 > watches and their signed deliveries ([webhooks](webhooks.md)), and an index on
 > `expression (published_on, id)` for `GET /v1/publications`; `0007` adds `incident`,
 > one broken source being healed ([repair agent §9](repair-agent.md#9-incidents)), and
-> lets `fetch_state.last_outcome` hold `no_content`. Why the model looks like this:
+> lets `fetch_state.last_outcome` hold `no_content`; `0008` adds `account`,
+> `account_session` and `login_attempt`, the web app's accounts, sessions and sign-in
+> attempts, and `api_key.account_id` ([web app](web-app.md)). Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -203,7 +205,10 @@ database.
 | `tombstone` | Withdrawn works and expressions | Exactly one of `work_id`, `expression_id`; at most one per target |
 | `change_event` | The change feed | Append-only; `id` is the cursor; a withdrawal carries no provision text; a modification changes the version |
 | `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; deleted 14 days after the run finished, unless the run is held, quarantined or its source's latest publishable run |
-| `api_key` | One API key: public `prefix`, `key_sha256` (the SHA-256 of the whole key, never the key), `owner`, `label`, `daily_quota` (NULL: the default), `created_at`, `revoked_at` | `prefix` unique, 12 of `a-z0-9`; `key_sha256` unique, lowercase hex; `owner` not empty; quota above 0; revoked no earlier than created; revoked, never deleted |
+| `api_key` | One API key: public `prefix`, `key_sha256` (the SHA-256 of the whole key, never the key), `owner`, `label`, `daily_quota` (NULL: the default), `created_at`, `revoked_at`, `account_id` (the account that manages it in the web app; NULL for an operator-issued key, which works on `/v1` all the same) | `prefix` unique, 12 of `a-z0-9`; `key_sha256` unique, lowercase hex; `owner` not empty; quota above 0; revoked no earlier than created; revoked, never deleted; `account_id` a foreign key to `account`, indexed |
+| `account` | A subscriber who signs in to the web app: `email`, `username`, `display_name`, `password_hash` (argon2id, a PHC string), `created_at`, `disabled_at` | `email` unique, lowercase and not empty; `username` unique or NULL, not empty; the hash starts `$argon2id$`; disabled, never deleted ([web app §2](web-app.md#2-accounts-and-the-operators-commands)) |
+| `account_session` | One signed-in browser: `account_id`, `token_sha256` (the SHA-256 of the cookie's token, never the token), `created_at`, `expires_at` (the absolute end), `last_seen_at` (written at most once a minute), `revoked_at`, `user_agent` | `token_sha256` unique, lowercase hex; ends after it starts; `user_agent` at most 200 characters; `account_id` indexed ([web app §4](web-app.md#4-sessions)) |
+| `login_attempt` | One sign-in attempt that checked a password: `email` (lowercased, as typed), `client_ip` (the throttling key: an IPv4 address or an IPv6 /64 network), `attempted_at`, `succeeded` (recorded false before the check, set true on a match) | indexes on (`email`, `attempted_at`) and (`client_ip`, `attempted_at`) for throttling; a throttled attempt is not recorded; rows past the window are pruned ([web app §6](web-app.md#6-sign-in-throttling)) |
 | `api_usage` | A key's requests on one UTC day: `requests` (counted toward the quota) and `throttled` (refused with a 429) | Key (`api_key_id`, `day`); counts not negative; one atomic upsert per request ([API §4.3](api.md#43-the-usage-table)) |
 | `agent_session` | One repair-agent session, or one refused: `session_key`, `source_key`, `model`, `month` (the first day of the UTC month it counts against), the caps in force, `reserved_usd` (the session cap while running), `spent_usd` (the proxy's committed amount: the metered spend plus the worst case of any request in flight when the session stopped, or the whole cap when that is unknown), `refusal_reason` | `session_key` unique; `month` the first of a month, indexed; money `NUMERIC(12,6)`, not negative; `finished_at` set exactly when the status is not `running`; `spent_usd` set exactly when it is `finished` or `failed`; a refusal has a reason and reserves nothing ([repair agent §7](repair-agent.md#7-budget)) |
 | `incident` | One broken source being healed: `key` (such as `20261215-3fa9c1`, in branch names), `source_key`, `state`, `run_id` (the run that opened it) and `last_run_id` (the latest failure that joined it), `reason` and `checks` (the triage's), `route`, `attempts` and `session_key` (the latest agent session), `detail` (why it is in its state), `proposal` and `replay` (the agent's accepted patch and the host's replay of it, JSON), `branch`, `pr_number`, `pr_url`, `opened_at`, `updated_at` (a joining run moves it too), `closed_at`, `investigating_since` (when the current agent session started) | `key` unique; a partial unique index on `source_key` where the state is not `healed` (`ix_incident_source_key_active`): at most one active incident per source; `closed_at` set exactly when `healed`; `investigating_since` set exactly when `investigating` (an incident past twice the session timeout has lost its session); `updated_at` no earlier than `opened_at`; `checks` a JSON array; `attempts` not negative; a pull request only with a branch; both runs are foreign keys to `run` ([repair agent §9](repair-agent.md#9-incidents)) |
@@ -270,12 +275,12 @@ pgvector is installed by migration `0001` and unused until M1.1.
 ## 10. Verification
 
 Verified on 2026-12-15 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
-`LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api tests/healer tests/webhooks tests/runs`, which covers:
+`LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api tests/healer tests/webhooks tests/runs tests/accounts`, which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
-  database (through `0007`, the incident table), with nothing left after the
-  downgrade; `0004` down to `0003`, `0005` down to `0004`, `0006` down to `0005` and
-  `0007` down to `0006`, and back, with the dispatcher's one row in place and the
+  database (through `0008`, the accounts), with nothing left after the
+  downgrade; `0004` down to `0003`, `0005` down to `0004`, `0006` down to `0005`,
+  `0007` down to `0006` and `0008` down to `0007` (keeping the keys), and back, with the dispatcher's one row in place and the
   incident table's partial unique index; `0007`'s downgrade turning a stored
   `no_content` into `error` before it narrows the check; each watch's fairness state
   (its lease, `consecutive_failures` and `paused_until`) and the partial index on a
@@ -301,3 +306,7 @@ Verified on 2026-12-15 against Postgres 17.12 (pgvector 1.0.0) in the local stac
   moving in the same transaction as the deliveries (a crash between them writes
   neither), attempts recorded per request, one request in flight per watch, and the
   breaker pausing a watch's deliveries without using their attempts (`tests/webhooks`)
+- the account tables: the checks on `account` and `account_session` (lowercase email,
+  argon2id hash, hex token hash, an end after the start), only the token's hash stored,
+  and sign-in attempts counted for throttling (`tests/db/test_db_migrations.py`,
+  `tests/accounts`)

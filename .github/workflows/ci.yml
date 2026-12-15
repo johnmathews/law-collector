@@ -2,7 +2,7 @@
 # `main`, so the workflow itself is unfiltered: a path filter would stop `ci-ok` from
 # reporting on PRs that miss the filter, and those PRs could never merge.
 # Instead the `changes` job asks scripts/change_scope.py what changed. A docs-only change
-# skips lint, types, test and docker-build, and `ci-ok` passes; the docs gates
+# skips lint, types, test, web and docker-build, and `ci-ok` passes; the docs gates
 # (docs.yml, `docs-ok`, not required) still check it. The legs run in parallel.
 name: CI
 
@@ -148,6 +148,27 @@ jobs:
         if: failure()
         run: docker compose logs --no-color postgres garage garage-init
 
+  # The subscriber web app (web/, docs/web-app.md §10): ESLint with the accessibility
+  # rules, the design-system colour check, vue-tsc, vitest, the tokens copy and the build.
+  # The end-to-end tests need a running API and stay local (`make web-e2e`).
+  web:
+    name: web
+    needs: changes
+    if: needs.changes.outputs.scope == 'code'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: web
+      - name: lint, types, tests, tokens and build
+        run: make web-check
+
   docker-build:
     name: docker-build
     needs: changes
@@ -184,17 +205,23 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          load: true
           push: false
           tags: law-collector:ci
           cache-from: type=gha
           # Exporting the cache takes ~20 s, so only pushes to main write it (release.yml
           # writes it too); pull requests read it.
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
+      # The image's own Node stage built the web app into the package (docs/web-app.md §10.5).
+      - name: The image ships the built web app
+        run: >-
+          docker run --rm --entrypoint python law-collector:ci -c
+          "from lawc.api.app import WEBAPP_DIR; assert (WEBAPP_DIR / 'index.html').is_file(), WEBAPP_DIR"
 
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, lint, types, test, docker-build]
+    needs: [changes, lint, types, test, web, docker-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -7,8 +7,9 @@
 > How law-collector's paid API works: API keys, daily quotas and usage, the error
 > format, provenance, the data endpoints (coverage, works as of a date, versions,
 > provisions, diffs, the change feed, publications and search), watches, the reference
-> page at `/docs` and the `lawc keys` command. Read it before adding an endpoint,
-> building the subscriber web app (W17) or deploying the API (W18). Why FastAPI and
+> page at `/docs` and the `lawc keys` command. Read it before adding an endpoint or
+> deploying the API (W18). The subscriber web app at `/app`, its sign-in and its own
+> endpoints under `/app/api` are in [web app](web-app.md). Why FastAPI and
 > Scalar: [ADR-0008](adr/0008-api-fastapi-scalar-standard-webhooks.md).
 
 ## 1. In one paragraph
@@ -49,6 +50,8 @@ and what to do.
 | `GET /docs` | no | no | the Scalar reference |
 | `GET /static/...` | no | no | the page's scripts (Scalar and `docs.js`) |
 | `GET /guides/...` | no | no | the API guides, a static site ([section 8.1](#81-the-guides-at-guides)) |
+| `/app/api/...` | no (a session) | no | the web app's own endpoints, behind a session cookie; not in the OpenAPI description ([web app §8](web-app.md#8-the-appapi-endpoints)) |
+| `GET /app/...` | no | no | the subscriber web app, a single-page app ([web app §9](web-app.md#9-serving-the-web-app-at-app)) |
 | `GET /problems/{type}` | no | no | a page describing one error type |
 | `GET /healthz`, `GET /metrics` | no | no | liveness for Compose, Prometheus metrics (on the metrics port; below) |
 
@@ -87,6 +90,10 @@ Every character is a letter, a digit or `_`, so a double-click selects the whole
 - **The key is shown once,** by `lawc keys create` (section 9). A lost key cannot be
   recovered: revoke it and create another.
 - **Revocation is immediate.** Every request reads the key's row, with no cache.
+- **A key may belong to an account** (`api_key.account_id`): the keys a subscriber
+  creates in the web app do ([web app §8](web-app.md#8-the-appapi-endpoints)). The
+  account changes nothing on `/v1`: a key is checked, counted and owns its watches the
+  same way with an account or without one, as every operator-issued key is.
 
 ### 3.2 Sending it
 
@@ -774,8 +781,11 @@ database in `LAWC_DATABASE_URL`):
 | `lawc keys revoke PREFIX` | revokes the key with that prefix, at once |
 | `lawc keys demo` | seeds the local demo key, once, and prints it; refused (exit 2) unless `LAWC_ENV=local` is set |
 
-`--owner` is a name or an email. W17 adds accounts: `api_key` then gains an
-`account_id`, filled from `owner`, and nothing else in this design changes.
+`--owner` is a name or an email. A key from `lawc keys create` has no account
+(`api_key.account_id` is NULL) and appears in no account's web app; the keys a
+subscriber creates at `/app` belong to their account, with its email as owner
+([web app](web-app.md)). `lawc accounts demo` seeds the demo key too, and links it to the
+demo account.
 
 **The local demo key.** The key
 `lawc_demo00000000_LocalDemoKeyNeverAcceptedInProduction000000` belongs to
@@ -827,11 +837,12 @@ never logged, and never reaches the database. A refused key, a 429 and every 500
   means today in the work's jurisdiction, every `*_to` date is exclusive, cursors are
   opaque, the feed's `start=latest`, and the redline fragment (section 7). A new
   endpoint that changes a concept belongs in the guide that explains it.
-- **W17:** keys gain `account_id` (section 9). Session-authenticated routes are not
-  `metered_router`s; the guard test lists them when they arrive. Seed and accept the
-  demo sign-in only when `Settings.demo_credentials_allowed` (section 9), not
-  `demo_login_allowed`, which says only that `env` is `local`. The web app
-  reads the law through the endpoints of section 7, with the subscriber's key.
+- **W17 (backend built):** keys have an optional `account_id` (section 3.1). The
+  session-authenticated routes are `lawc.api.routes.account`, mounted at `/app/api` as
+  an app of their own, so they are neither `/v1` routes nor in the OpenAPI
+  description, and the `/v1` guard test (the first item above) does not see them. The
+  demo sign-in is seeded and accepted only when `Settings.demo_credentials_allowed`
+  ([web app](web-app.md)).
 - **W18:** set `LAWC_API_ACCESS_CONTACT`; `/metrics` is off the public hostname (the
   app port answers 404 there, section 2); the API has no CORS headers and no
   per-minute burst limit, so Traefik's rate limiting is the burst guard.

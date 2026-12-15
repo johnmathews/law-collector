@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Name candidates</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600;700&amp;family=Figtree:wght@800&amp;family=Public+Sans:wght@700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width:100%;min-height:760px;box-sizing:border-box;background:#fbfaf7;color:#22211f;font-family:'Instrument Sans',system-ui,sans-serif;padding:40px 48px;display:flex;flex-direction:column;gap:24px">
+  <div>
+    <h1 style="margin:0;font-size:34px;line-height:1.1;font-weight:700">Name candidates</h1>
+    <p style="margin:8px 0 0;font-size:15px;color:#5d5a53;max-width:900px">Each shown in the three directions' type. A quick web search found no legal or law-data product using any of them. A proper trademark and domain check comes after you shortlist.</p>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+    <sc-for list="{{names}}" as="n" hint-placeholder-count="6">
+      <div style="background:#ffffff;border:1px solid #e8e4dc;border-radius:14px;padding:20px 22px;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;gap:16px;align-items:baseline;flex-wrap:wrap">
+          <span style="font-size:26px;font-weight:700;letter-spacing:-0.01em">{{n.name}}</span>
+          <span style="font-family:Figtree,sans-serif;font-weight:800;font-size:18px;color:#1f3fd1">{{n.name}}</span>
+          <span style="font-family:'Public Sans',sans-serif;font-weight:700;font-size:18px;color:#16171a">{{n.name}}</span>
+        </div>
+        <p style="margin:0;font-size:14px;line-height:1.5">{{n.why}}</p>
+        <p style="margin:0;font-size:13px;line-height:1.5;color:#5d5a53">{{n.risk}}</p>
+      </div>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      names: [
+        { name: 'Kenbaar', why: 'Dutch for "knowable". Kenbaarheid is the principle that people must be able to know the law. Warm, short, and honest about the job.', risk: 'Harder for English speakers to say. Common Dutch word, so the domain may be taken.' },
+        { name: 'Amendly', why: 'Amendments, made friendly. Says "we track changes" at once, and reads the same in English and Dutch.', risk: 'Sounds like many SaaS names ending in -ly. Leans English.' },
+        { name: 'Clausewell', why: 'Clauses, kept well, like a well you draw from. Calm, a little bookish, fits the Reading room direction.', risk: 'Two syllables too many for a wordmark. Says nothing about changes.' },
+        { name: 'Lawlight', why: 'Shines a light on what changed in the law. Easy in both languages, friendly, short.', risk: 'Could read as "law-lite", meaning less law. Test it out loud.' },
+        { name: 'Wetwijs', why: 'Dutch: wet (law) + wijs (wise, or "find your way", as in wegwijs). Playful and warm for Dutch users.', risk: 'English speakers read "wet" as damp. Best only if the market stays Dutch-first.' },
+        { name: 'law-collector', why: 'The working name: plain, says what it does, and the API, docs and repo already use it.', risk: 'Describes the machine, not the reader’s benefit. Feels technical, not warm.' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

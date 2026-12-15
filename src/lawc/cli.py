@@ -12,6 +12,20 @@ API keys and description (docs/api.md §9):
     lawc keys demo               seed the local demo key (only with LAWC_ENV=local set)
     lawc openapi [--output FILE] write the API's OpenAPI description
 
+Accounts for the web app (docs/web-app.md §2):
+    lawc accounts create --email E [--username U] [--display-name N] [--password-stdin]
+                                 create an account; the password is read from a prompt
+                                 (twice) or one line of stdin, never from an argument
+    lawc accounts set-password --email E [--password-stdin]
+                                 set a new password; the account's sessions end
+    lawc accounts disable --email E
+                                 refuse its sign-in and end its sessions
+    lawc accounts list           every account: email, name, created, disabled, keys
+    lawc accounts demo           seed the local demo account (only with LAWC_ENV=local set)
+    lawc accounts prune [--batch N]
+                                 delete sign-in attempts past the throttling window and
+                                 dead sessions, N rows a transaction (default 1000)
+
 Sources:
     lawc sources                 list the registered sources and their schedules
     lawc run <source>            run a source now, in this process (or --defer to queue it)
@@ -28,11 +42,14 @@ Exit codes: 0 success (for a run: published, or held for review); 1 a failed or
 quarantined run, a replay mismatch, a discovery that broke off, a release that could not
 publish, or an OpenAPI description that could not be built; 2 a usage error (an unknown
 source or key prefix, a bad argument, a run that is not held, `keys demo` without
-LAWC_ENV=local); 3 the source is busy (a run is in progress or already queued).
+LAWC_ENV=local, an account command refused: a taken email, an unknown one, a password
+too short or typed differently twice, `accounts demo` without LAWC_ENV=local); 3 the
+source is busy (a run is in progress or already queued).
 """
 
 import argparse
 import asyncio
+import getpass
 import json
 import sys
 from collections.abc import Sequence
@@ -44,6 +61,17 @@ from procrastinate.exceptions import AlreadyEnqueued
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc import __version__
+from lawc.accounts.demo import ensure_demo_account
+from lawc.accounts.service import (
+    PRUNE_BATCH,
+    AccountExistsError,
+    UnknownAccountError,
+    create_account,
+    disable_account,
+    list_accounts,
+    prune,
+    set_password,
+)
 from lawc.api.app import export_openapi
 from lawc.api.auth import (
     DEMO_API_KEY,
@@ -200,6 +228,42 @@ def _parser() -> argparse.ArgumentParser:
     revoke.add_argument("prefix", help="the key's prefix: the 12 characters after `lawc_`")
     key_commands.add_parser(
         "demo", help="seed the local demo key and print it (only with LAWC_ENV=local set)"
+    )
+
+    accounts = commands.add_parser("accounts", help="create and manage web app accounts")
+    account_commands = accounts.add_subparsers(dest="accounts_command", required=True)
+    create_account_ = account_commands.add_parser(
+        "create", help="create an account; the password is read from a prompt"
+    )
+    create_account_.add_argument("--email", required=True, help="the sign-in email")
+    create_account_.add_argument("--username", help="an optional unique short name")
+    create_account_.add_argument("--display-name", help="the name the web app shows")
+    create_account_.add_argument(
+        "--password-stdin", action="store_true", help="read the password from one line of stdin"
+    )
+    set_password_ = account_commands.add_parser(
+        "set-password", help="set a new password; the account's sessions end"
+    )
+    set_password_.add_argument("--email", required=True)
+    set_password_.add_argument(
+        "--password-stdin", action="store_true", help="read the password from one line of stdin"
+    )
+    disable = account_commands.add_parser(
+        "disable", help="refuse the account's sign-in and end its sessions"
+    )
+    disable.add_argument("--email", required=True)
+    account_commands.add_parser("list", help="list every account")
+    account_commands.add_parser(
+        "demo", help="seed the local demo account (only with LAWC_ENV=local set)"
+    )
+    prune_ = account_commands.add_parser(
+        "prune", help="delete old sign-in attempts and dead sessions"
+    )
+    prune_.add_argument(
+        "--batch",
+        type=int,
+        default=PRUNE_BATCH,
+        help=f"rows deleted per transaction (default {PRUNE_BATCH})",
     )
 
     openapi = commands.add_parser("openapi", help="write the API's OpenAPI description")
@@ -511,6 +575,162 @@ async def _keys_list(settings: Settings, sessions: async_sessionmaker[AsyncSessi
     return EXIT_OK
 
 
+def _read_password(args: argparse.Namespace) -> str | None:
+    """The new password: one line of stdin, or typed twice at a prompt. None (after saying
+    why) when the two prompts differ."""
+    if args.password_stdin:
+        return sys.stdin.readline().rstrip("\r\n")
+    first = getpass.getpass("New password: ")
+    if getpass.getpass("Type the password again: ") != first:
+        _error("the two passwords do not match; nothing was changed")
+        return None
+    return first
+
+
+async def _accounts(args: argparse.Namespace, settings: Settings) -> int:
+    command = args.accounts_command
+    if command == "demo":
+        # Refused before any connection, like `keys demo`.
+        reason = demo_key_refusal(settings)
+        if reason is not None:
+            _error(
+                f"won't seed the demo account: {reason}. The demo login is public, so it "
+                "exists only on a local stack that says so: set LAWC_ENV=local (the local "
+                "stack's .env, copied from .env.example, does) and run it again"
+            )
+            return EXIT_USAGE
+    password = None
+    if command in {"create", "set-password"}:
+        password = _read_password(args)
+        if password is None:
+            return EXIT_USAGE
+    engine = create_engine(settings)
+    sessions = create_session_factory(engine)
+    try:
+        if command == "list":
+            return await _accounts_list(sessions)
+        if command == "demo":
+            return await _accounts_demo(settings, sessions)
+        if command == "prune":
+            return await _accounts_prune(settings, sessions, max(1, args.batch))
+        return await _accounts_change(args, password, sessions)
+    finally:
+        await engine.dispose()
+
+
+async def _accounts_change(
+    args: argparse.Namespace, password: str | None, sessions: async_sessionmaker[AsyncSession]
+) -> int:
+    now = datetime.now(UTC)
+    try:
+        async with sessions.begin() as session:
+            if args.accounts_command == "create":
+                account = await create_account(
+                    session,
+                    email=args.email,
+                    password=password or "",
+                    username=args.username,
+                    display_name=args.display_name,
+                )
+                print(
+                    f"created the account {account.email}; it signs in to the web app at /app. "
+                    "Give its owner the password over a private channel"
+                )
+                return EXIT_OK
+            if args.accounts_command == "set-password":
+                account = await set_password(
+                    session, email=args.email, password=password or "", now=now
+                )
+                print(f"set a new password for {account.email}; its sessions have ended")
+                return EXIT_OK
+            disabled = await disable_account(session, email=args.email, now=now)
+    except (AccountExistsError, UnknownAccountError, ValueError) as error:
+        message = str(error.args[0]) if error.args else str(error)
+        _error(f"can't {args.accounts_command} the account: {message}")
+        return EXIT_USAGE
+    when = disabled.disabled_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    if disabled.already:
+        print(f"{disabled.email} was already disabled on {when}")
+    else:
+        print(f"disabled {disabled.email} at {when}; it can't sign in, and its sessions ended")
+    if disabled.active_keys:
+        prefixes = ", ".join(disabled.active_keys)
+        print(
+            f"its API keys still work on /v1 until revoked: {prefixes} "
+            "(`lawc keys revoke <prefix>`)"
+        )
+    return EXIT_OK
+
+
+async def _accounts_list(sessions: async_sessionmaker[AsyncSession]) -> int:
+    async with sessions() as session:
+        accounts = await list_accounts(session)
+    if not accounts:
+        print("no accounts yet; `lawc accounts create --email <email>` creates one")
+        return EXIT_OK
+    rows = [["email", "username", "name", "created", "disabled", "active keys"]]
+    rows.extend(
+        [
+            account.email,
+            account.username or "-",
+            account.display_name or "-",
+            account.created_at.astimezone(UTC).date().isoformat(),
+            account.disabled_at.astimezone(UTC).date().isoformat() if account.disabled_at else "-",
+            str(account.active_keys),
+        ]
+        for account in accounts
+    )
+    widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
+    for row in rows:
+        print(
+            "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()
+        )
+    return EXIT_OK
+
+
+async def _accounts_prune(
+    settings: Settings, sessions: async_sessionmaker[AsyncSession], batch: int
+) -> int:
+    attempts = dead = 0
+    while True:
+        # Short transactions, so a large backlog never holds locks for long.
+        async with sessions.begin() as session:
+            pruned = await prune(session, now=datetime.now(UTC), settings=settings, limit=batch)
+        attempts += pruned.attempts
+        dead += pruned.sessions
+        if pruned.attempts < batch and pruned.sessions < batch:
+            break
+    if attempts == dead == 0:
+        print("nothing to prune: no sign-in attempt is past the window and no session is dead")
+    else:
+        print(
+            f"deleted {_plural(attempts, 'sign-in attempt')} past the throttling window and "
+            f"{_plural(dead, 'session')} that had ended, expired or gone idle"
+        )
+    return EXIT_OK
+
+
+async def _accounts_demo(settings: Settings, sessions: async_sessionmaker[AsyncSession]) -> int:
+    async with sessions.begin() as session:
+        demo = await ensure_demo_account(session, settings)
+    # The login on stdout; everything else on stderr.
+    print(f"email: {demo.email}\npassword: {settings.demo_password.get_secret_value()}")
+    if demo.created:
+        said = f"Seeded the local demo account {demo.email}, owner of the demo API key."
+    else:
+        said = f"The local demo account {demo.email} already exists."
+        if demo.password_reset:
+            said += " Its password was set back to the demo password."
+    if demo.disabled_at is not None:
+        said += " It is disabled, so it can't sign in; this command does not undo that."
+    print(
+        f"{said}\nIt is public and signs in only where LAWC_ENV=local is set, at "
+        "http://localhost:8100/app/.",
+        file=sys.stderr,
+    )
+    return EXIT_OK
+
+
 def _openapi(args: argparse.Namespace) -> int:
     try:
         description = export_openapi()
@@ -567,6 +787,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await _release(args, settings)
     if args.command == "keys":
         return await _keys(args, settings)
+    if args.command == "accounts":
+        return await _accounts(args, settings)
     msg = f"{args.command} cannot run inside an event loop; use `lawc {args.command}`"
     raise RuntimeError(msg)
 

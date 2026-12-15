@@ -14,6 +14,12 @@ What it serves:
   `guides/` beside this module (the image builds it; a checkout needs a build first).
   The same origin-only policy applies; without a build, `/guides` is a 404 problem that
   says how to build it.
+- `/app/api/...`: the subscriber web app's own API, behind a session cookie
+  (`lawc.api.routes.account`, docs/web-app.md). It is an app of its own, mounted before
+  `/app`, so its routes always win, and it is not in the OpenAPI description.
+- `/app/...`: the subscriber web app, a single-page app that `web/` builds into `webapp/`
+  beside this module. A path under `/app` that is not a file gets `index.html`, so the
+  app's own routes load; without a build, `/app` is a 404 problem that says how to build.
 - `/healthz`, `/metrics`, `/problems/<slug>`: public, outside the OpenAPI description.
 
 `create_app` takes the engine, registry and clock as arguments so tests can supply
@@ -23,6 +29,7 @@ reads the system clock.
 
 import importlib
 import json
+import logging
 import pkgutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -33,7 +40,7 @@ from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.datastructures import Headers
@@ -54,6 +61,7 @@ from lawc.api.errors import (
     status_problem,
 )
 from lawc.api.metering import RateLimitHeaders
+from lawc.api.routes.account import NoStore, create_web_api
 from lawc.collectors.registry import Registry
 from lawc.config import Settings, get_settings
 from lawc.db.session import create_engine, create_session_factory
@@ -68,6 +76,16 @@ GUIDES_NOT_BUILT = (
     "The API guides are not built in this installation. Build them with "
     "`uv run python docs-site/build.py` from the repository root, then restart the API. "
     "The image builds them; the reference at /docs needs no build."
+)
+# The built web app (`web/`'s Vite build writes it here; served at /app).
+log = logging.getLogger("lawc.api")
+WEB_API_PREFIX = "/app/api"
+WEBAPP_DIR = Path(__file__).resolve().parent / "webapp"
+WEBAPP_NOT_BUILT = (
+    "The web app is not built in this installation. Build it with "
+    "`cd web && npm ci && npm run build` from the repository root (it writes "
+    "src/lawc/api/webapp/), then restart the API. The API itself, under /v1 and /app/api, "
+    "needs no build."
 )
 # The vendored @scalar/api-reference release (static/scalar/<version>/SOURCE records
 # where it came from and its digest; docs/api.md §8 says how to upgrade it).
@@ -137,6 +155,29 @@ GUIDES_HEADERS = {
     "Cache-Control": "no-cache",
 }
 
+# The web app loads only its own built files: no inline script or style, no other host.
+WEBAPP_CSP = "; ".join(
+    [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "img-src 'self' data:",
+        "font-src 'self'",
+        "connect-src 'self'",
+        "frame-ancestors 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+    ]
+)
+WEBAPP_HEADERS = {
+    "Content-Security-Policy": WEBAPP_CSP,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+# Vite names every file under assets/ by its content's hash, so it never changes.
+WEBAPP_ASSETS = "assets/"
+IMMUTABLE = "public, max-age=31536000, immutable"
+
 DOCS_HTML = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -198,6 +239,47 @@ class _GuideFiles(StaticFiles):
                 "/guides/, and the reference at /docs lists the endpoints.",
             ) from None
         response.headers.update(GUIDES_HEADERS)
+        return response
+
+
+class _WebAppFiles(StaticFiles):
+    """The built web app. A path that is not a file, outside `assets/` and with no file
+    extension, is one of the app's own routes: it gets `index.html`. A missing file is a
+    404 problem, and without a build every path is one that says how to build."""
+
+    def __init__(self, directory: Path) -> None:
+        super().__init__(directory=directory, html=True, check_dir=False)
+        self.index = directory / "index.html"
+        self.built = self.index.is_file()
+
+    async def check_config(self) -> None:
+        if self.built:
+            await super().check_config()
+
+    async def get_response(self, path: str, scope: Scope) -> StarletteResponse:
+        relative = "" if path in {"", "."} else path.replace("\\", "/")
+        if relative == "api":
+            # `/app/api` without its slash: an API path, never one of the app's routes.
+            raise ProblemError(
+                NOT_FOUND, "/app/api has no endpoint of its own; its paths start /app/api/."
+            )
+        if not self.built:
+            raise ProblemError(NOT_FOUND, WEBAPP_NOT_BUILT)
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as error:
+            if error.status_code != NOT_FOUND.status:
+                raise
+            if relative.startswith(WEBAPP_ASSETS) or "." in relative.rsplit("/", 1)[-1]:
+                raise StarletteHTTPException(
+                    NOT_FOUND.status, detail=f"The web app has no file at {scope['path']}."
+                ) from None
+            response = FileResponse(self.index, media_type="text/html")
+            relative = ""
+        response.headers.update(WEBAPP_HEADERS)
+        response.headers["Cache-Control"] = (
+            IMMUTABLE if relative.startswith(WEBAPP_ASSETS) else "no-cache"
+        )
         return response
 
 
@@ -304,6 +386,17 @@ class LawcApi(FastAPI):
         return self.openapi_schema
 
 
+def _warn_about_settings(settings: Settings) -> None:
+    """Log what a production API should have set and has not."""
+    if settings.env == "production" and not settings.web_client_ip_header:
+        log.warning(
+            "LAWC_WEB_CLIENT_IP_HEADER is not set in production: sign-in throttling counts "
+            "every client by the proxy's address. Behind the Cloudflare tunnel, set it to "
+            "CF-Connecting-IP.",
+            extra={"setting": "LAWC_WEB_CLIENT_IP_HEADER"},
+        )
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -311,12 +404,15 @@ def create_app(
     registry: Registry | None = None,
     clock: Clock | None = None,
     guides_dir: Path | None = None,
+    webapp_dir: Path | None = None,
 ) -> FastAPI:
     """The API app. Without `engine` it makes one from `settings` and disposes it at exit.
 
-    `guides_dir` is the built guides' folder, `GUIDES_DIR` by default.
+    `guides_dir` is the built guides' folder, `GUIDES_DIR` by default; `webapp_dir` the
+    built web app's, `WEBAPP_DIR` by default.
     """
     settings = settings or get_settings()
+    _warn_about_settings(settings)
     owned_engine = engine is None
     engine = engine or create_engine(settings)
 
@@ -338,17 +434,23 @@ def create_app(
         generate_unique_id_function=lambda route: route.name,
         lifespan=lifespan,
     )
-    app.state.lawc = ApiContext(
+    context = ApiContext(
         settings=settings,
         session_factory=create_session_factory(engine),
         registry=registry if registry is not None else Registry.discover(),
         clock=clock or _system_clock,
     )
+    app.state.lawc = context
     install_error_handlers(app)
     app.add_middleware(RateLimitHeaders)
     app.add_middleware(BodyLimit)
+    # Outermost, so the body limit's 413 on /app/api is not cached either.
+    app.add_middleware(NoStore, prefix=WEB_API_PREFIX)
     app.mount("/static", _StaticFiles(directory=STATIC_DIR), name="static")
     app.mount("/guides", _GuideFiles(guides_dir or GUIDES_DIR), name="guides")
+    # /app/api first: Starlette tries routes in order, so the API wins over the web app.
+    app.mount(WEB_API_PREFIX, create_web_api(context), name="app-api")
+    app.mount("/app", _WebAppFiles(webapp_dir or WEBAPP_DIR), name="app")
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

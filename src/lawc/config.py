@@ -28,6 +28,13 @@ LOCAL_S3_SECRET_ACCESS_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef01
 # LAWC_ENV=local set explicitly signs with it (`lawc.webhooks.signing.signing_key_refusal`).
 LOCAL_WEBHOOK_SIGNING_KEY = "whsk_xuVdLwDaAGNh9HOM53tDkGhlnN6Je857b1qQ4kw7bb4="
 _WEBHOOK_KEY_PATTERN = re.compile(r"^whsk_[A-Za-z0-9+/]{43}=$")
+# An origin as a browser sends it: scheme, host and an optional port, nothing else.
+_ORIGIN_PATTERN = re.compile(r"^https?://[a-z0-9.-]+(:[0-9]{1,5})?$")
+
+
+def _split(value: str) -> list[str]:
+    """The non-empty entries of a comma-separated setting."""
+    return [entry.strip() for entry in value.split(",") if entry.strip()]
 
 
 class Settings(BaseSettings):
@@ -98,11 +105,42 @@ class Settings(BaseSettings):
     api_access_contact: str = Field(default="the person who invited you to the beta", min_length=1)
 
     # The standard local demo login (see CLAUDE.md). `lawc keys demo` seeds the demo API
-    # key (docs/api.md §9), W17 the web sign-in; every seed, and the API before it accepts
-    # the demo key, checks `demo_credentials_allowed` first.
+    # key (docs/api.md §9), `lawc accounts demo` the demo account that signs in to the web
+    # app (docs/web-app.md §7); every seed, and the API before it accepts the demo key or
+    # the demo sign-in, checks `demo_credentials_allowed` first.
     demo_email: str = "demo@example.com"
     demo_password: SecretStr = SecretStr("demo-password")
     demo_username: str = "demo"
+
+    # The subscriber web app at /app (W17): docs/web-app.md. A session ends at its absolute
+    # lifetime however active it is, or sooner after `web_session_idle_hours` without a
+    # request. The session cookie is Secure unless `web_cookie_secure` is off, which only
+    # the local stack's plain http needs; production refuses it. Allowed origins:
+    # comma-separated `scheme://host[:port]` that may make unsafe calls to /app/api besides
+    # the API's own (a dev server, say); empty: only its own; production refuses http ones.
+    # The client IP header names the header a trusted proxy puts the caller's address in;
+    # empty: the connection's own address. Set it only where every request comes through
+    # that proxy, since anyone can send the header: production behind the Cloudflare tunnel
+    # sets `CF-Connecting-IP` (docs/operations.md §8), and warns at startup when it is unset.
+    web_session_max_age_hours: int = Field(default=336, ge=1, le=8784)
+    web_session_idle_hours: int = Field(default=24, ge=1)
+    web_cookie_secure: bool = True
+    web_allowed_origins: str = ""
+    web_client_ip_header: str = ""
+
+    # Accounts (W17): docs/web-app.md §6. Sign-in is refused, before the password is
+    # checked, once in the window there are `account_login_max_failures` failed attempts
+    # for one email from one client (since that pair's last success), or
+    # `account_login_email_max_failures` for the email from anywhere (since its last
+    # success), or `account_login_ip_max_failures` from the client. At most
+    # `account_password_hash_concurrency` password hashes run at once per process. An
+    # account may hold `account_max_keys` keys that are not revoked.
+    account_login_max_failures: int = Field(default=5, ge=1)
+    account_login_email_max_failures: int = Field(default=50, ge=1)
+    account_login_ip_max_failures: int = Field(default=20, ge=1)
+    account_password_hash_concurrency: int = Field(default=2, ge=1, le=64)
+    account_login_window_seconds: int = Field(default=900, ge=60)
+    account_max_keys: int = Field(default=10, ge=1, le=100)
 
     # The repair agent (W11): docs/repair-agent.md §8. Off until the owner switches it on.
     # The API key belongs to the egress proxy alone: `healer_api_key_file` is the path, on
@@ -200,6 +238,41 @@ class Settings(BaseSettings):
         parse_refused_hosts(value)  # a ValueError names the entry
         return value
 
+    @field_validator("web_allowed_origins")
+    @classmethod
+    def _must_be_origins(cls, value: str) -> str:
+        for entry in _split(value):
+            if not _ORIGIN_PATTERN.match(entry.lower()):
+                msg = (
+                    f"LAWC_WEB_ALLOWED_ORIGINS: {entry!r} is not an origin; give scheme and host "
+                    "only, such as https://app.example.com or http://localhost:5173"
+                )
+                raise ValueError(msg)
+        return value
+
+    @model_validator(mode="after")
+    def _web_session_limits(self) -> Self:
+        if self.web_session_idle_hours > self.web_session_max_age_hours:
+            msg = (
+                "LAWC_WEB_SESSION_IDLE_HOURS must not exceed LAWC_WEB_SESSION_MAX_AGE_HOURS "
+                f"({self.web_session_idle_hours} > {self.web_session_max_age_hours})"
+            )
+            raise ValueError(msg)
+        if self.env == "production" and not self.web_cookie_secure:
+            msg = (
+                "LAWC_ENV=production but LAWC_WEB_COOKIE_SECURE is off: the session cookie "
+                "must only travel over https"
+            )
+            raise ValueError(msg)
+        plain = sorted(o for o in self.web_allowed_origin_set if o.startswith("http://"))
+        if self.env == "production" and plain:
+            msg = (
+                f"LAWC_ENV=production but LAWC_WEB_ALLOWED_ORIGINS has plain http origins "
+                f"({', '.join(plain)}): production accepts only https origins"
+            )
+            raise ValueError(msg)
+        return self
+
     @model_validator(mode="after")
     def _production_needs_real_credentials(self) -> Self:
         if self.env != "production":
@@ -254,6 +327,11 @@ class Settings(BaseSettings):
     def github_app_configured(self) -> bool:
         """Whether the healer's GitHub App is set up (`_github_app_complete` checks all three)."""
         return bool(self.healer_github_app_id)
+
+    @property
+    def web_allowed_origin_set(self) -> frozenset[str]:
+        """`web_allowed_origins` as a set of lowercase origins."""
+        return frozenset(entry.lower() for entry in _split(self.web_allowed_origins))
 
     @property
     def demo_login_allowed(self) -> bool:

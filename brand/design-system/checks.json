@@ -1,0 +1,24 @@
+{
+  "required_components": [
+    "AppShell", "Card", "Button", "LanguageSwitch", "TextField", "SignIn",
+    "KeyList", "KeyReveal", "UsageChart", "WatchList", "WatchForm", "ChangeHighlight",
+    "Notice", "Dialog", "EmptyState",
+    "Cover"
+  ],
+  "extra_contrast_pairs": [
+    ["control-border", "tile", 3.0],
+    ["focus", "tile", 3.0],
+    ["error-ink", "tile", 4.5],
+    ["on-ink", "error-ink", 4.5],
+    ["link", "canvas", 4.5], ["link", "panel", 4.5], ["link", "tile", 4.5],
+    ["ink", "changed-surface", 4.5],
+    ["changed-edge", "panel", 3.0], ["changed-edge", "changed-surface", 3.0],
+    ["chart-bar", "panel", 3.0], ["chart-bar", "tile", 3.0]
+  ],
+  "forbidden_words": [
+    "seamless", "effortless", "powerful", "revolutionary", "cutting-edge", "real-time", "AI-powered",
+    "oops", "whoops", "uh-oh", "invalid input", "is invalid", "invalid email", "click here", "lorem",
+    "naadloos", "moeiteloos", "krachtig", "oeps", "ongeldig", "klik hier", "alstublieft", " uw "
+  ],
+  "group_order": ["Layout", "Actions", "Forms", "Keys and usage", "Watches and changes", "Messages"]
+}

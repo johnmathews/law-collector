@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>C · Plain and clear</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1d4ed8;text-underline-offset:3px}a:hover{color:#163a9e}
+th{text-align:left;font-weight:600;font-size:13px;color:#4b4d52;padding:10px 16px;border-bottom:1px solid #dcdcd6}
+td{padding:14px 16px;border-bottom:1px solid #ececE6;vertical-align:top}
+</style>
+</helmet>
+<div style="width:100%;min-height:1140px;box-sizing:border-box;background:#ffffff;color:#16171a;font-family:'Public Sans',system-ui,sans-serif;font-size:16px;line-height:1.5;display:flex;flex-direction:column">
+  <div style="padding:14px 32px;border-bottom:1px solid #dcdcd6;display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#4b4d52">
+    <span><b style="color:#16171a">C · Plain and clear.</b> Between the two: GOV.UK's plain words and bold yellow focus, Stripe's tidy tables, one warm orange for "this changed".</span>
+    <span>Public Sans · IBM Plex Mono</span>
+  </div>
+  <header style="background:#16171a;color:#ffffff;padding:14px 48px;display:flex;gap:28px;align-items:center;flex-wrap:wrap">
+    <div style="font-weight:700;font-size:18px">law-collector</div>
+    <nav style="display:flex;gap:22px;flex-wrap:wrap;font-size:15px">
+      <a href="#" style="color:#ffffff">Overview</a>
+      <a href="#" style="color:#ffffff;font-weight:700;text-decoration-thickness:3px">API keys</a>
+      <a href="#" style="color:#ffffff">Watches</a>
+      <a href="#" style="color:#ffffff">Guides</a>
+    </nav>
+    <div style="margin-left:auto;font-size:14px;color:#d6d6d0">demo@example.com · <a href="#" style="color:#ffffff">Sign out</a></div>
+  </header>
+  <main style="padding:36px 48px;display:flex;flex-direction:column;gap:28px;max-width:1184px">
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+      <div>
+        <h1 style="margin:0;font-size:38px;line-height:1.1;font-weight:700;letter-spacing:-0.01em">API keys</h1>
+        <p style="margin:8px 0 0;color:#4b4d52;max-width:620px">Your code sends a key with each request. Make one key for each app, so you can revoke one without stopping the others.</p>
+      </div>
+      <button style="font:inherit;font-weight:600;padding:10px 18px;border-radius:6px;border:0;background:#1d4ed8;color:#ffffff;min-height:44px;outline:3px solid #ffdd00;outline-offset:0;box-shadow:0 0 0 6px #16171a">Create a key</button>
+    </div>
+    <div style="border:1px solid #dcdcd6;border-radius:8px;overflow-x:auto">
+      <table style="width:100%;border-collapse:collapse;font-size:15px">
+        <thead><tr><th>Name</th><th>Key</th><th>Created</th><th>Last used</th><th>Today</th><th></th></tr></thead>
+        <tbody>
+          <sc-for list="{{keys}}" as="k" hint-placeholder-count="3">
+            <tr><td style="font-weight:600">{{k.label}}</td><td style="font-family:'IBM Plex Mono',monospace;font-size:13px;color:#4b4d52">{{k.prefix}}</td><td>{{k.created}}</td><td>{{k.used}}</td><td>{{k.today}}</td><td><a href="#">Revoke</a></td></tr>
+          </sc-for>
+        </tbody>
+      </table>
+    </div>
+    <div style="display:flex;gap:28px;flex-wrap:wrap">
+      <section style="flex:1 1 380px;border:1px solid #dcdcd6;border-radius:8px;padding:20px 22px">
+        <h2 style="margin:0;font-size:18px;font-weight:700">Requests per day</h2>
+        <p style="margin:2px 0 14px;font-size:14px;color:#4b4d52">Compliance dashboard · limit 1,000 a day · resets at midnight UTC</p>
+        <div style="position:relative;display:flex;align-items:flex-end;gap:5px;height:130px;border-bottom:1px solid #16171a">
+          <sc-for list="{{bars}}" as="b" hint-placeholder-count="14">
+            <div style="flex:1;background:#1d4ed8;height:{{b.h}}"></div>
+          </sc-for>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:13px;color:#4b4d52;margin-top:6px"><span>2 Dec</span><span>Today: 412</span></div>
+      </section>
+      <section style="flex:1 1 380px;border:1px solid #dcdcd6;border-radius:8px;padding:20px 22px">
+        <div style="display:flex;gap:10px;align-items:center"><span style="background:#b54708;color:#ffffff;font-size:13px;font-weight:600;padding:2px 8px;border-radius:4px">Changed</span><span style="font-size:14px;color:#4b4d52">Arbeidstijdenwet, article 5:7</span></div>
+        <p style="margin:12px 0 0;font-size:16px">De werkgever draagt er zorg voor dat de werknemer <span style="text-decoration:underline;text-decoration-color:#b54708;text-decoration-thickness:3px;text-underline-offset:4px;font-weight:600">ten minste 11 uren</span> onafgebroken rust geniet in elke periode van 24 uren.</p>
+        <p style="margin:10px 0 0;font-size:14px;color:#4b4d52">Was: "ten minste 10 uren". In force from 1 January 2027.</p>
+      </section>
+    </div>
+    <div style="display:flex;gap:28px;flex-wrap:wrap;align-items:stretch">
+      <div style="flex:1 1 380px;background:#121316;color:#f0f0ec;border-radius:8px;padding:26px">
+        <div style="font-size:12px;color:#a8a9a4;margin-bottom:12px">Dark theme</div>
+        <div style="font-weight:700;font-size:22px">Sign in</div>
+        <label style="display:block;margin-top:14px;font-size:14px;font-weight:600">Email address<input value="demo@example.com" style="display:block;width:100%;box-sizing:border-box;margin-top:4px;font:inherit;font-weight:400;font-size:16px;padding:10px 12px;border-radius:4px;border:2px solid #f0f0ec;background:#121316;color:#f0f0ec"></label>
+        <p style="margin:12px 0 0;font-size:15px;color:#ff9d7a;font-weight:600">The email address or password is wrong. Check both and try again. If you have forgotten your password, ask the person who invited you.</p>
+        <button style="margin-top:14px;font:inherit;font-weight:600;padding:10px 18px;border-radius:6px;border:0;background:#7ea3ff;color:#121316;min-height:44px">Sign in</button>
+      </div>
+      <div style="flex:1 1 380px;display:flex;flex-direction:column;gap:14px">
+        <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px">
+          <sc-for list="{{swatches}}" as="s" hint-placeholder-count="5">
+            <div><div style="height:56px;border-radius:6px;border:1px solid #dcdcd6;background:{{s.c}}"></div><div style="font-size:12px;color:#4b4d52;margin-top:4px">{{s.n}}<br>{{s.c}}</div></div>
+          </sc-for>
+        </div>
+        <p style="margin:0;font-size:14px;color:#4b4d52">Voice: plain and exact, no "we". Every error says what happened and what to do next. Old and new wording shown side by side.</p>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1140}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const v = [210, 260, 240, 90, 60, 300, 340, 320, 360, 120, 80, 390, 370, 412];
+    return {
+      keys: [
+        { label: 'Compliance dashboard', prefix: 'lawc_k3v9qz2m8h1t', created: '2 Dec 2026', used: 'Today', today: '412' },
+        { label: 'Staging', prefix: 'lawc_p0a7wd5ny4cx', created: '28 Nov 2026', used: '9 Dec 2026', today: '0' },
+        { label: 'Old laptop script', prefix: 'lawc_m2b8tq6rj0ke', created: '3 Nov 2026', used: 'Never', today: '0' }
+      ],
+      bars: v.map((n) => ({ h: Math.round(n / 412 * 100) + '%' })),
+      swatches: [
+        { n: 'Ink', c: '#16171a' }, { n: 'Action', c: '#1d4ed8' }, { n: 'Focus', c: '#ffdd00' },
+        { n: 'Changed', c: '#b54708' }, { n: 'Line', c: '#dcdcd6' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

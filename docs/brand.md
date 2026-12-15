@@ -1,0 +1,117 @@
+# Brand and design system
+
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the gate, renders at 375px and the published artifact](#5-verification)). **Covers:** `brand/**`, `scripts/check_design_system.py`, `scripts/design_preview.py`. **Supersedes:** none.
+
+> Purpose
+>
+> Where law-collector's brand lives, how its design system is kept and published, how
+> the web app uses it, and how to change it. Read it before designing any page, screen
+> or email.
+
+## 1. The direction
+
+The direction is called Reading room: warm and quiet, like Readwise and Notion. A paper
+canvas (`#fbfaf7`), near-black ink, Instrument Sans for the interface, Literata for law
+text, JetBrains Mono for keys, and one marker yellow that only ever means "this text
+changed". It takes clear key and usage screens from Stripe's dashboard, plain friendly
+copy from Monzo and Wise, and plain language and accessibility discipline from GOV.UK
+and overheid.nl. It avoids legal clichés (navy and gold, gavels, scales, columns) and
+the template look. The owner picked it on 2026-12-15 from three directions; the brief,
+the options and the decision are in the
+[mockup's record](../brand/design-system/mockups/261215-brand-direction/README.md).
+
+The product's name, law-collector, is a working name. It lives in one place in the
+system (`tokens.json` `meta.productName`) and in one i18n string in the web app, so a
+rename stays cheap.
+
+## 2. The design system
+
+The design system is a private claude.ai artifact:
+<https://claude.ai/artifact/FsVp9s4jZ9Xm49Lpnu482E>. It holds the brand book (README
+and Voice), the tokens in a light and a dark theme, 15 components with live previews in
+English and Dutch, and the three font families. Agents designing for law-collector read
+its README first.
+
+Its source lives in this repository, at the same paths the artifact uses:
+
+| Path | Contents |
+| --- | --- |
+| `brand/design-system/SYSTEM.md` | The artifact's URL and slug |
+| `brand/design-system/checks.json` | The gate's settings: required components, extra contrast pairs, banned words, group order |
+| `brand/design-system/tokens.css` | Generated from `tokens.json` for the web app: dark on `.dark`, fonts from `project/fonts/` |
+| `brand/design-system/project/design-system.json` | The artifact's index: title, namespace, last change |
+| `brand/design-system/project/tokens.json` | Every colour, type style, space, radius and shadow, each with a usage note |
+| `brand/design-system/project/README.md`, `voice.md` | The brand book and the voice (English and Dutch) |
+| `brand/design-system/project/components/<Name>/` | Each component's `README.md` and `preview.html` |
+| `brand/design-system/project/fonts/`, `licenses/` | The four woff2 files and their SIL Open Font License texts |
+| `brand/design-system/mockups/` | Design questions, each with its options and the decision |
+
+The components: AppShell, Card, Button, LanguageSwitch, TextField, SignIn, KeyList,
+KeyReveal, UsageChart, WatchList, WatchForm, ChangeHighlight, Notice, Dialog and
+EmptyState, plus the Cover.
+
+### 2.1 The calls the brand makes
+
+| Call | Decision | Why |
+| --- | --- | --- |
+| Themes | Light and dark, following the system setting; no switch in the MVP | The owner's brief |
+| Languages | English and Dutch; Dutch says "je", never "u" | Warm and approachable; the owner can veto it ([voice](../brand/design-system/project/voice.md)) |
+| The word for a watch in Dutch | "volgopdracht" | Not "abonnement" (billing) or "bewaking" (security); the owner can veto it |
+| The marker | `changed-surface` means only "this text changed", with a `changed-edge` underline | One meaning per colour; the underline makes it visible without colour |
+| Success | No green: a done notice is `tile` with a check icon | A second meaning colour would compete with the marker |
+| Fonts | Self-hosted, Latin subset, SIL OFL | The web app's CSP is `font-src 'self'`; the owner asked for open licences |
+
+### 2.2 Values that moved from the mockup
+
+The gate measures contrast in both themes. Direction A's values passed except these:
+
+| Token | Mockup | Now | Why |
+| --- | --- | --- | --- |
+| `chart-bar` light | `#d9d3c6` | `#8c7f6a` | The bars carry meaning and need 3:1 on `panel`; the mockup's was 1.5:1 |
+| `chart-bar` dark | none | `#a39a8a` | 5.7:1 on `panel` |
+| `control-border` dark | about `#77726a` | `#7d786f` | Clears 3:1 on `tile` too (3.2:1), not only on `canvas` and `panel` |
+| `changed-surface` dark | none | `#6b5512` | A dark marker that keeps `ink` at 5.9:1 |
+| `changed-edge` | none | `#9a7300` / `#d9b13f` | New: the marker's underline, 3:1 on `panel` and on the marker |
+| `link` dark | about `#9db4f5` | `#9db4f5` | Unchanged; 7.7:1 on `panel` |
+
+## 3. Changing it
+
+1. Edit the files under `brand/design-system/project/`. A visual change starts as a
+   mockup in `brand/design-system/mockups/` and waits for the owner's pick.
+2. Run the gate: `python3 scripts/check_design_system.py brand/design-system --complete`.
+3. When `tokens.json` changes, regenerate `tokens.css`:
+   `python3 scripts/design_preview.py brand/design-system --tokens-css brand/design-system/tokens.css --font-base project/fonts`,
+   and the web app's copy of it.
+4. Check phone width with the design-system skill's `render_previews.mjs` at 375px, and
+   look at the images. Only the cover may overflow.
+5. After the change merges, publish only the changed files to the artifact
+   (`publish_files`, mode `patch`, each file `as` its path under `brand/design-system/`).
+   Send `project/design-system.json` last, and only when its own keys change.
+
+Edits made on the artifact page are not in the repository. Read the changed files back
+before editing here.
+
+`scripts/check_design_system.py` and `scripts/design_preview.py` are copies of the
+design-system skill's scripts, kept byte-identical so their version check can say when a
+copy is behind. Fixes go to the skill, then are copied here.
+
+## 4. How the web app uses it
+
+- The app imports a copy of `tokens.css`, regenerated with `--font-base` pointing at
+  its own copy of the four font files, and sets `.dark` on `<html>` from
+  `prefers-color-scheme`. Every colour, space and radius in the app is a `var(--…)` of a
+  role in `tokens.json`; type uses the `.type-…` classes or the same values.
+- Components follow the cards of the same name. Behaviour (Dialog, Select) comes from
+  Reka UI, styled with the tokens.
+- The app's own section of [the web app document](web-app.md) describes the frontend.
+
+## 5. Verification
+
+On 2026-12-15:
+
+- The gate with `--complete` passes: token shapes, every contrast pair in
+  `checks.json` in both themes, banned words, all 15 components plus the cover.
+- `render_previews.mjs` at 375px and at 1,000px, in light and dark: no preview scrolls
+  sideways except the cover, which is a fixed 960px picture by design. Each image was
+  looked at.
+- The artifact was published from these files and opened.
