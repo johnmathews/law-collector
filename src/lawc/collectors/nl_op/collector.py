@@ -9,6 +9,10 @@ Discovery reads two signals (signals.py) and merges them per publication:
   miss and say whether a publication has an XML. Never deep offsets: a day too big for
   one slice is split into one query per collection.
 
+A `Verwijderd` becomes a withdrawal only once the fetch layer confirms the XML is gone
+(404 or 410): the repository replaces a publication by removing and re-adding it, and a
+run between the two events must not tombstone a live work.
+
 The routes: `events` (both signals, the primary), `sru` (SRU only, no withdrawals; also
 the backfill route) and `event-files` (event files only, 31 days back at most).
 """
@@ -68,6 +72,13 @@ SRU_PAGE_SIZE = 1000
 MAX_SLICE = 5000  # a day slice above this is split into one query per collection
 MAX_SRU_PAGES = 100  # per query: a guard against a paging loop, not a limit
 ALL_NAMES = tuple(collection.publication_name for collection in IN_SCOPE.values())
+# Why a `Verwijderd` was not withdrawn: the XML is still served (a replacement caught
+# half-way), or the check itself failed (5xx, 429, ...). A later run that reads the same
+# event file (the schedule's overlap rereads the days before) asks again.
+WITHDRAWAL_UNCONFIRMED = "withdrawal_unconfirmed"
+WITHDRAWAL_CHECK_FAILED = "withdrawal_check_failed"
+GONE = (FetchOutcome.NOT_FOUND, FetchOutcome.GONE)
+SERVED = (FetchOutcome.OK, FetchOutcome.NOT_MODIFIED)
 
 
 class NlOpCollector(BaseCollector):
@@ -111,6 +122,11 @@ class NlOpCollector(BaseCollector):
         if chosen in (EVENTS, SRU):
             records = [record async for record in self._sru_days(first, today)]
         for ref in self._merge(states, records, chosen, use_sru=chosen != EVENT_FILES):
+            if ref.kind is DocRefKind.WITHDRAWN:
+                confirmed = await self._confirmed_withdrawal(ref)
+                if confirmed is None:
+                    continue
+                ref = confirmed
             yield ref
 
     async def backfill(
@@ -228,6 +244,41 @@ class NlOpCollector(BaseCollector):
                 f"(event file {day}: xml Verwijderd)"
             ),
         )
+
+    async def _confirmed_withdrawal(self, ref: DocRef) -> DocRef | None:
+        """The withdrawal, once the publication's XML answers 404 or 410; else None, counted.
+
+        The request goes through the fetch layer (host policy, politeness, conditional
+        validators). A text still served (200, or 304) is a replacement in progress; any
+        other answer leaves the question open. Neither is withdrawn; a later run that reads
+        the same event file asks again.
+        """
+        collection, group, version = (
+            ref.hints.get(key) for key in ("collection", "group", "version")
+        )
+        if not (
+            isinstance(collection, str) and isinstance(group, str) and isinstance(version, str)
+        ):  # pragma: no cover - _withdrawal always sets them
+            msg = f"{ref.native_id}: the withdrawal's hints lack its collection and group"
+            raise CollectorError(msg)
+        url = self._xml_url(collection, group, ref.native_id, version)
+        result = (await self.http.get(url)).result
+        if result.outcome in GONE:
+            note = f"{ref.note}; its XML answers {result.status}"
+            return ref.model_copy(update={"note": note})
+        reason = WITHDRAWAL_UNCONFIRMED if result.outcome in SERVED else WITHDRAWAL_CHECK_FAILED
+        SKIPPED.labels(
+            source=self.config.key, reason=reason, collection=metric_label(collection)
+        ).inc()
+        log.warning(
+            "%s: the event files say Verwijderd, but its XML answers %s (%s); not withdrawn "
+            "in this run",
+            ref.native_id,
+            result.status if result.status is not None else result.outcome.value,
+            reason,
+            extra={"source": self.config.key, "native_id": ref.native_id, "url": url},
+        )
+        return None
 
     # --- signals --------------------------------------------------------------------- #
 

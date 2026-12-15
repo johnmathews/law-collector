@@ -71,8 +71,8 @@ accepts only the framework's keys.
 - **Takedown.** The publisher removes publications after the fact, mostly the
   machine-readable text of Staatscourant notices that name people, while the metadata
   and the PDF stay (F6). An event file reports it as the `xml` manifestation
-  `Verwijderd`. The collector turns that into a withdrawal of the work, and the pipeline
-  into a tombstone and one `withdrawn` event ([pipeline §7](../pipeline.md#7-withdrawals-and-tombstones)).
+  `Verwijderd`. Once the XML answers 404 or 410, the collector turns that into a
+  withdrawal of the work, and the pipeline into a tombstone and one `withdrawn` event ([pipeline §7](../pipeline.md#7-withdrawals-and-tombstones)).
 
 ## 3. Finding changes: event files and SRU
 
@@ -93,7 +93,7 @@ keeps each manifestation's last action. Then:
 
 | The `xml` manifestation... | Becomes |
 | --- | --- |
-| was last `Verwijderd` | a **withdrawal** of the work, whatever SRU says (the event file is newer than the index) |
+| was last `Verwijderd` | a **withdrawal** of the work once a request for its XML, through the fetch layer, answers 404 or 410. The event file wins over SRU, which is older. If the XML still answers 200 or 304 (a replacement caught between its `Verwijderd` and its `Toegevoegd`), the item is skipped as `withdrawal_unconfirmed`; any other answer skips it as `withdrawal_check_failed`. A skipped withdrawal is found again by the next run's overlap |
 | was last `Toegevoegd` (a new publication, or one removed and added again) | a **document** reference |
 | has no event, and SRU lists the publication with an XML | a **document** reference (a metadata-only change) |
 | has no event, and SRU lists none, or lists one without an XML | skipped as `no_xml` (an onopgemaakt paper, or a publication whose text was withdrawn earlier) |
@@ -104,7 +104,13 @@ publication is counted once per discovery in the Prometheus counter
 
 - `reason="decentralised_collection"` for `gmb`, `prb`, `wsb` and `bgr`;
 - `reason="out_of_scope_collection"` for the other national collections;
-- `reason="no_xml"` for an in-scope publication without an XML.
+- `reason="no_xml"` for an in-scope publication without an XML;
+- `reason="withdrawal_unconfirmed"` for a `Verwijderd` whose XML is still served;
+- `reason="withdrawal_check_failed"` for a `Verwijderd` whose XML check got neither a
+  404 or 410 nor a 200 or 304: a server error, a rate limit, a network error or timeout
+  after the fetch layer's retries, or a 403. A 403 is `blocked`, so the fetch layer asks
+  the host nothing more in that run and the withdrawals checked after it are counted
+  here too.
 
 `collection` is the collection's code for the codes listed in `collections.py`, and
 `other` for any code it does not know, so the label set stays small and fixed.
@@ -331,6 +337,10 @@ Verified on 2026-12-14, and the parser and replay again on 2026-12-15:
   publication with exactly one tombstone and one `withdrawn` event
   (`test_op_withdrawal_tombstone.py`); its second run ends `publishable`: "1 of 30
   published works changed or withdrawn (3%), within the change threshold of 5%".
+- The withdrawal check (`test_op_withdrawal_confirmed.py`, 2026-12-15): 404 and 410
+  withdraw; 200 and 304 count `withdrawal_unconfirmed`; 500, 503, 429, a refused
+  connection, a timeout and a 403 count `withdrawal_check_failed` and withdraw nothing,
+  and after a 403 the next withdrawal is counted without a request.
 - `lawc discover nl_op --date 2026-12-11` against the live source, on Monday 2026-12-14
   at 17:26 CET. It read four event files (2026-12-11 to 2026-12-14) and four SRU day
   slices, eight requests, each of them one page, and found:
