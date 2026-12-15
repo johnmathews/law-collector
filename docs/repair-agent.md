@@ -397,7 +397,9 @@ and `ghcr.io/johnmathews/law-collector-egress-proxy`. The runner's own dependenc
 locked in `agent/runner/uv.lock`; the proxy has none.
 
 **Deploying (W18).** The worker needs the Docker daemon, which is root-equivalent on the
-host; W18 decides how it gets it. Bundle paths and the key file path are paths on the
+host. The first deploy runs with the healer off, so it has no Docker access; choosing
+how the worker gets it (a narrow socket proxy or a rootless daemon) is a step in
+switching the healer on ([operations §7](operations.md#7-the-repair-agent)). Bundle paths and the key file path are paths on the
 Docker host, so a worker in a container must see the bundle at the same path.
 
 ## 9. Incidents
@@ -674,8 +676,10 @@ access token.
    **Applications**, **Installed GitHub Apps**, **Configure** shows the same address.)
 6. **Require review on `main`.** The repository's **Settings**, **Rules**, **Rulesets**
    (or **Branches**, **Branch protection rules**) for `main`: require a pull request
-   before merging with at least **1** approval, require the status check `ci-ok`, and
-   do not let anyone bypass it, admins included. Do not add the App to any bypass list.
+   before merging with at least **1** approval, and require the status check `ci-ok`.
+   GitHub applies a ruleset's bypass list to all its rules, so use two rulesets: one
+   requiring `ci-ok`, with no bypass, admins included; and one requiring the review,
+   which admins may bypass. Do not add the App to any bypass list.
 7. **Turn it on.** Set the three settings in the worker's environment and restart it.
    `LAWC_HEALER_ENABLED=true` is a separate decision (section 8). Settings refuses a
    partial App (one or two of the three).

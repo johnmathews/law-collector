@@ -1,0 +1,223 @@
+# law-collector on the home server (W18). The local stack is ../docker-compose.yml.
+#
+# The home server's `law_collector_vm` role puts this file, ./garage/ (garage.toml and
+# init.py, unchanged from the repository) and two env files in one directory on the VM,
+# then runs `docker compose -f compose.prod.yml up -d` there:
+#   .env      every ${...} below, secrets included. Compose reads it to fill this file in;
+#             no container gets it whole, so each sees only the values written for it.
+#   lawc.env  optional: other LAWC_* settings for the API and the worker (src/lawc/config.py).
+# Both come from the home server's secret store, mode 0600, and are never committed.
+# Their variables: deploy/README.md. The runbook: docs/operations.md.
+#
+# Data lives in named volumes; Proxmox Backup Server backs up the VM's disk with them.
+# Never `docker compose down -v` here.
+
+name: law-collector-prod
+
+x-app: &app
+  image: ghcr.io/johnmathews/law-collector:${LAWC_IMAGE_TAG:-latest}
+  # Other LAWC_* settings; the values below win over it.
+  env_file:
+    - path: lawc.env
+      required: false
+  environment:
+    # Never defaulted: production refuses the local stack's credentials.
+    LAWC_ENV: production
+    LAWC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
+    LAWC_S3_ENDPOINT_URL: http://garage:3900
+    LAWC_S3_BUCKET: ${LAWC_S3_BUCKET:-lawc-raw}
+    LAWC_S3_ACCESS_KEY_ID: ${LAWC_S3_ACCESS_KEY_ID:?set LAWC_S3_ACCESS_KEY_ID in .env}
+    LAWC_S3_SECRET_ACCESS_KEY: ${LAWC_S3_SECRET_ACCESS_KEY:?set LAWC_S3_SECRET_ACCESS_KEY in .env}
+    LAWC_WEBHOOK_SIGNING_KEY: ${LAWC_WEBHOOK_SIGNING_KEY:?set LAWC_WEBHOOK_SIGNING_KEY in .env (python -m lawc.webhooks keygen)}
+    # Never a webhook target (hairpin NAT, docs/webhooks.md section 6): the server's own
+    # public hostname, the home's public address when set, and every other name the
+    # tunnel and Traefik serve (Grafana's and the rest, or the zone apex, which covers
+    # them all). Empty parts leave empty entries, which the setting skips.
+    LAWC_WEBHOOK_REFUSED_HOSTS: ${LAWC_PUBLIC_HOSTNAME:?set LAWC_PUBLIC_HOSTNAME in .env},${LAWC_HOME_PUBLIC_IP:-},${LAWC_EXTRA_REFUSED_HOSTS:-}
+    LAWC_API_ACCESS_CONTACT: ${LAWC_API_ACCESS_CONTACT:?set LAWC_API_ACCESS_CONTACT in .env}
+    # The repair agent stays off: this file gives the worker no Docker access, and
+    # switching it on is a change to this file (docs/operations.md section 7).
+    LAWC_HEALER_ENABLED: "false"
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "5"
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    # Room for a checkpoint on SIGTERM's fast shutdown, instead of Docker's 10 s.
+    stop_grace_period: 1m
+    mem_limit: 1g
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    restart: unless-stopped
+
+  garage:
+    image: dxflrs/garage:v2.6.0
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?set GARAGE_RPC_SECRET in .env (openssl rand -hex 32)}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:?set GARAGE_ADMIN_TOKEN in .env}
+      GARAGE_METRICS_TOKEN: ${GARAGE_METRICS_TOKEN:?set GARAGE_METRICS_TOKEN in .env}
+    volumes:
+      # The local stack's single-node configuration: nothing in it is local-only.
+      - ./garage/garage.toml:/etc/garage.toml:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+    healthcheck:
+      # The image has no shell or curl; `garage status` asks the daemon over RPC.
+      test: ["CMD", "/garage", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    stop_grace_period: 30s
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    restart: unless-stopped
+
+  # One-shot, on every `up`: lays out the node, imports the S3 key, creates the bucket.
+  # Idempotent (deploy/garage/init.py); standard library only, so a stock Python runs it.
+  garage-init:
+    image: python:3.13-slim-trixie
+    entrypoint: ["python", "/opt/garage-init/init.py"]
+    command: []
+    environment:
+      GARAGE_ADMIN_URL: http://garage:3903
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:?set GARAGE_ADMIN_TOKEN in .env}
+      LAWC_S3_ACCESS_KEY_ID: ${LAWC_S3_ACCESS_KEY_ID:?set LAWC_S3_ACCESS_KEY_ID in .env}
+      LAWC_S3_SECRET_ACCESS_KEY: ${LAWC_S3_SECRET_ACCESS_KEY:?set LAWC_S3_SECRET_ACCESS_KEY in .env}
+      LAWC_S3_BUCKET: ${LAWC_S3_BUCKET:-lawc-raw}
+    volumes:
+      - ./garage/init.py:/opt/garage-init/init.py:ro
+    depends_on:
+      garage:
+        condition: service_healthy
+    restart: "no"
+
+  # One-shot, on every `up`: `alembic upgrade head` from the new image, before the API
+  # and the worker start on it (both wait for it to exit 0).
+  migrate:
+    <<: *app
+    entrypoint: ["alembic"]
+    command: ["upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  worker:
+    <<: *app
+    command: ["worker"]
+    ports:
+      # /metrics for Prometheus, on the VM's LAN address only; nothing routes it publicly.
+      - name: metrics
+        target: 9100
+        host_ip: ${LAWC_BIND_ADDRESS:?set LAWC_BIND_ADDRESS in .env to the VM's LAN address}
+        published: "${LAWC_WORKER_METRICS_HOST_PORT:-9100}"
+        protocol: tcp
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9100/metrics', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    # On SIGTERM the worker takes no new job and gives those in hand
+    # LAWC_WORKER_SHUTDOWN_GRACE_SECONDS (30 s: a webhook attempt takes 10 s by default).
+    # A run still going is then closed `cancelled` and queued again as a new job, which
+    # the next worker starts at once: a run is safe to rerun (it restarts from the last
+    # published run, and the publish is one transaction). So a deploy waits under a
+    # minute, not up to an hour of run with webhooks paused. 60 s leaves the worker time
+    # to do that and exit; only past it does Docker kill, and stalled-job recovery
+    # retries the run once, within 5-10 minutes (300 s with no heartbeat, then the next
+    # 5-minute tick). Long backfills: docs/operations.md section 2.
+    stop_grace_period: 60s
+    mem_limit: 1g
+    depends_on:
+      postgres:
+        condition: service_healthy
+      garage-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    <<: *app
+    command: ["api"]
+    ports:
+      # Traefik's upstream for the public hostname, on the VM's LAN address only. It
+      # answers 404 at /metrics (src/lawc/roles.py), so no public route reads metrics.
+      - name: http
+        target: 8000
+        host_ip: ${LAWC_BIND_ADDRESS:?set LAWC_BIND_ADDRESS in .env to the VM's LAN address}
+        published: "${LAWC_API_HOST_PORT:-8000}"
+        protocol: tcp
+      # The API's /metrics for Prometheus, on its own port (LAWC_API_METRICS_PORT), on the
+      # LAN address only, as the worker's; Traefik never routes to it.
+      - name: metrics
+        target: 9102
+        host_ip: ${LAWC_BIND_ADDRESS:?set LAWC_BIND_ADDRESS in .env to the VM's LAN address}
+        published: "${LAWC_API_METRICS_HOST_PORT:-9102}"
+        protocol: tcp
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: 30s
+    mem_limit: 512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      garage-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+
+  # The repair agent's images (docs/repair-agent.md section 3), as the settings name them
+  # by default. The worker starts one egress proxy and one runner per session with
+  # `docker run`, which pulls an image only when it is missing, never a newer `latest`;
+  # these two exist only so `docker compose --profile healer pull` keeps both current.
+  # The profile keeps them out of every `up` without it; they have no network and exit.
+  agent-egress-proxy:
+    profiles: [healer]
+    image: ghcr.io/johnmathews/law-collector-egress-proxy:latest
+    entrypoint: ["python", "-c", "pass"]
+    network_mode: none
+    restart: "no"
+
+  agent-runner:
+    profiles: [healer]
+    image: ghcr.io/johnmathews/law-collector-agent-runner:latest
+    entrypoint: ["python", "-c", "pass"]
+    network_mode: none
+    restart: "no"
+
+volumes:
+  pgdata:
+  garage-meta:
+  garage-data:

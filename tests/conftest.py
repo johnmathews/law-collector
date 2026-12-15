@@ -2,6 +2,12 @@
 
 Every test runs with the developer's own ``LAWC_*`` environment removed and the settings
 cache cleared, so a local ``.env`` or exported variable cannot change a test's outcome.
+
+``LAWC_ENV`` defaults to ``production``, which refuses the local stack's credentials
+(the settings defaults the tests connect with). So the test process runs with
+``LAWC_ENV=test``: set here at import, before any session fixture builds ``Settings``
+(each xdist worker imports this file in its own process), and again for each test after
+the clean-up. A test of the default itself removes it (``monkeypatch.delenv``).
 """
 
 import logging
@@ -9,6 +15,10 @@ import os
 from collections.abc import Iterator
 
 import pytest
+
+TEST_ENV = "test"
+
+os.environ["LAWC_ENV"] = TEST_ENV
 
 
 @pytest.fixture(autouse=True)
@@ -18,6 +28,7 @@ def _isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     for name in list(os.environ):
         if name.startswith("LAWC_"):
             monkeypatch.delenv(name)
+    monkeypatch.setenv("LAWC_ENV", TEST_ENV)
     # Ignore any `.env` file, so a developer's local values cannot leak into a test.
     monkeypatch.setitem(Settings.model_config, "env_file", None)
     get_settings.cache_clear()

@@ -406,8 +406,30 @@ client can fix its DNS or URL. For a demo against a receiver on the developer's 
 `LAWC_WEBHOOK_ALLOW_PRIVATE_TARGETS=true` lifts the address check, only where
 `LAWC_ENV=local` is set explicitly; anywhere else it is ignored.
 
-The deployment (W18) adds the network half the spec recommends: the worker's container
-reaches only the internet, not the home network.
+**Never law-collector itself.** Behind a home router, a request to the server's own
+public name or address can come back in through the router (hairpin NAT) and reach the
+API from inside. `LAWC_WEBHOOK_REFUSED_HOSTS` lists the server's own names and addresses,
+comma-separated: a name refuses itself and every name under it (`laws.example.org`
+also refuses `api.laws.example.org`), and an address or CIDR range refuses every address
+in it, also inside IPv6 as above. A URL naming one is refused when the watch is created
+and before its name is resolved; a name that resolves to a listed address is refused at
+each attempt, even where `LAWC_WEBHOOK_ALLOW_PRIVATE_TARGETS` is on. The production
+Compose file sets it from `LAWC_PUBLIC_HOSTNAME`, `LAWC_HOME_PUBLIC_IP` when set, and
+`LAWC_EXTRA_REFUSED_HOSTS` ([operations §8](operations.md#8-owner-steps)). That last one
+lists every other hostname the tunnel and Traefik serve (Grafana's and the rest), or
+the zone apex, which covers every name under it: a Cloudflare-proxied name resolves to
+Cloudflare's public addresses, so the address check lets it through, and the request
+comes back in through the tunnel. Empty entries (an unset part, a trailing comma) are
+skipped; an entry that is neither a name nor an address stops the settings from
+loading.
+
+A request that comes back in through the tunnel reaches Traefik from cloudflared's
+address, as all tunnel traffic does. So a Traefik IP allowlist must not trust that
+address: a hairpinned webhook, or anyone on the internet, would pass it.
+
+The network half the spec recommends, a worker that reaches only the internet and not
+the home network, belongs to the home server's firewall: the VM's rules
+([operations §8](operations.md#8-owner-steps)).
 
 ## 7. Tables, settings and metrics
 
@@ -426,6 +448,7 @@ Tables (migration `0006`; [data model §7](data-model.md#7-tables)):
 | `LAWC_WEBHOOK_TIMEOUT_SECONDS` | 10 | one attempt in all: DNS (at most 5), connecting (at most 5), TLS and the answer; above 0, at most 30 (section 4) |
 | `LAWC_WEBHOOK_ALLOW_PRIVATE_TARGETS` | false | local demos only (section 6) |
 | `LAWC_WEBHOOK_CONCURRENCY` | 4 | delivery jobs the worker runs at once, 1 to 50 (section 3) |
+| `LAWC_WEBHOOK_REFUSED_HOSTS` | empty | law-collector's own names, addresses and CIDR ranges, comma-separated: never a target (section 6) |
 
 Constants, in `lawc.webhooks.delivery`: the retry schedule (`RETRY_DELAYS`), the lease
 (`LEASE`, two minutes), the breaker's threshold (`BREAKER_THRESHOLD`, 5) and pauses
@@ -452,9 +475,11 @@ Logs name a watch and a delivery by id; never a payload, a key or a signature.
   (section 4).
 - **W17:** the web app lists and creates watches through these endpoints with the
   subscriber's key; a disabled watch's `disabled_reason` is written to be shown as is.
-- **W18:** generate the production key pair (`python -m lawc.webhooks keygen`), keep the
-  private half in the secret store, set `LAWC_WEBHOOK_SIGNING_KEY` on the worker and
-  the API, and keep the worker's network to the internet only.
+- **W18 (done):** the production Compose file requires `LAWC_WEBHOOK_SIGNING_KEY` on
+  the worker and the API, and sets `LAWC_WEBHOOK_REFUSED_HOSTS` (section 6). The owner
+  generates the key pair (`python -m lawc.webhooks keygen`) into the secret store, and
+  keeps the worker's network to the internet in the VM's firewall
+  ([operations §8](operations.md#8-owner-steps)).
 - **The worker's wiring:** `lawc.runs.jobs.create_app` registers the webhook tasks
   always, and schedules the dispatcher only when given a `webhooks` factory.
   `lawc.runs.worker.run_worker` passes
@@ -464,9 +489,11 @@ Logs name a watch and a delivery by id; never a payload, a key or a signature.
   procrastinate worker per queue (section 3).
 - **Why not procrastinate's job `lock` for the per-watch bound:** procrastinate leaves the
   job of a killed worker `doing`, holding its lock, until someone retries it, so one
-  crash mid-delivery would stop that watch for good; and an `ordered` lock lets a retry
-  due tomorrow hold back today's deliveries. The watch's lease ends on its own after two
-  minutes instead.
+  crash mid-delivery would stop that watch for good (W18's stalled-job recovery now
+  retries such a job within 5–10 minutes: 300 s with no heartbeat, then the next
+  5-minute tick, [collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue));
+  and an `ordered` lock lets a retry due tomorrow hold back today's deliveries. The
+  watch's lease ends on its own after two minutes instead.
 - **Later:** a way to re-enable a watch, notifying the owner of a disabled watch by
   email (the spec's advice), key rotation, and batching several events into one request
   if a client's volume asks for it.
@@ -523,3 +550,17 @@ each of these was first seen failing against the code before the fix:
 | The local key signs only where `LAWC_ENV=local` is set explicitly | `test_signing.py::test_the_local_key_is_refused_unless_local_is_set_explicitly`, `test_watches_api.py::test_the_local_key_refuses_every_watch_endpoint_unless_local_is_explicit`, `::test_the_local_key_serves_watches_where_local_is_explicit` | with `LAWC_ENV` unset or `test`, the local key signed and the API created watches |
 | The key is checked before the signing-key check | `test_watches_api.py::test_the_signing_key_check_needs_a_key_of_its_own`, `::test_a_caller_without_a_key_learns_nothing_about_the_signing_key` | on its own, the check answered a caller without a key with the 503 (on the watch routes the router's key check already ran first) |
 | The watch's breaker state is in the API and the schema | `test_watches_api.py::test_a_watch_is_created_with_its_endpoint_id_and_public_key`, `tests/db/test_db_migrations.py::test_0006_gives_each_watch_its_fairness_state` | the fields were missing |
+
+W18 (2026-12-15), first seen failing (`RefusedHosts` did not exist): the server's own
+names and addresses are never a target, in `test_targets.py`:
+`test_a_url_naming_the_servers_own_host_is_refused` and
+`test_other_hosts_pass_the_refused_list` (names, subdomains, case and a trailing dot,
+IPv4, an IPv6 range, an IPv4-mapped address),
+`test_a_name_resolving_to_the_servers_own_address_is_refused` (also with private targets
+allowed), `test_pin_refuses_the_servers_own_name_before_resolving`,
+`test_a_refused_host_that_is_neither_a_name_nor_an_address_is_an_error` and
+`test_without_a_list_the_guard_reads_the_process_settings`. After the gate review of
+2026-12-15, `test_empty_entries_and_trailing_commas_are_skipped` pins what the parser
+already did, and
+`tests/deploy/test_compose_prod.py::test_the_refused_hosts_compose_builds_parse_with_any_optional_part_empty`
+was first seen failing (the Compose file had no `LAWC_EXTRA_REFUSED_HOSTS`).

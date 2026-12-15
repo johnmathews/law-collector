@@ -45,7 +45,8 @@ the fetch layer stamps `retrieved_at` with, so the two compare (section 7).
   fix from the same bytes.
 - *Cost:* provision text is stored twice, once in staging and once in
   `provision_version`. A daily run is small. A large backfill adds gigabytes, so
-  published staging rows will need a retention job (not built in M1).
+  the worker's hourly retention job deletes staging rows of finished runs after
+  `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` ([operations](operations.md)).
 
 **The code.** `lawc.pipeline` holds `normalize` (section 4), `align` (section 5),
 `staging` (`StagingSink`, `load_staged`), `verdicts` (section 2), `apply` (the rules of

@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the collector and run tests](../tests/runs/test_run_service.py), [the run, triage and heal jobs](../tests/runs/test_run_jobs.py), [the worker's queue wiring](../tests/webhooks/test_worker_wiring.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the collector and run tests](../tests/runs/test_run_service.py), [the run, triage and heal jobs](../tests/runs/test_run_jobs.py), [the worker's queue wiring](../tests/webhooks/test_worker_wiring.py), [stalled jobs and shutdown](../tests/runs/test_stalled_jobs.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -281,13 +281,43 @@ runs five procrastinate workers in one process on that app (`queue_workers`):
 | `runs` | 1 | run jobs (up to an hour each) |
 | `webhooks` | `LAWC_WEBHOOK_CONCURRENCY` (4) | webhook deliveries |
 | `webhook-dispatch` | 1 | the webhook dispatcher |
-| `healer-triage` | 1 | W12's triage jobs (short) |
+| `healer-triage` | 1 | W12's triage jobs, and the worker's housekeeping (all short) |
 | `healer` | 1 | heal sessions (up to 30 minutes each) |
 
 So a slow webhook receiver never holds up a run or the dispatcher, nor a long run the
 webhooks ([webhooks §3](webhooks.md#3-from-a-published-event-to-a-delivery)), and
 neither a run nor a heal session holds up triage. The dispatcher and triage do not share
 the runs worker because that worker's one slot can be taken by a run for an hour.
+
+**Housekeeping (W18).** `create_app` registers two periodic tasks on `healer-triage`,
+when given `maintenance` (`run_worker` passes it). Not on `runs`: its one slot can hold
+a run for an hour, and recovery must not wait behind the very run it is there to
+recover. Both are short, so triage waits seconds behind them at most.
+
+- `lawc.recover_stalled_jobs`, every five minutes and once at the worker's start. A job
+  left `doing` by a worker that died (an OOM kill, the VM lost, Docker's kill past the
+  stop grace period) keeps its procrastinate `lock`, so no other run of that source would
+  start. A `doing` job whose worker has sent no heartbeat for
+  `LAWC_WORKER_STALLED_AFTER_SECONDS` (300; procrastinate beats every 10 s), or whose
+  worker row is gone, is retried once and failed the second time, which releases the
+  lock. How long a job has run does not matter: a live worker's job is never touched.
+  The retried run closes the dead run's `running` row as abandoned (section 6) and
+  starts from the last published run; the publish is one transaction, so a run killed
+  mid-publish published nothing, and a rerun of documents already published adds
+  nothing. A killed worker's job is recovered within 5–10 minutes (300 s with no
+  heartbeat, then the next 5-minute tick). The pass at start catches only a worker that
+  went silent more than 300 s before, as after a restore from a backup: right after a
+  deploy the old worker's last heartbeat is seconds old. (procrastinate deletes the row
+  of a worker silent for 30 s when a new worker starts; its jobs then count as stalled
+  at once, and the next tick, within 5 minutes, recovers them.)
+- `lawc.prune_staged_items`, every hour at minute 17. It deletes the staged items of
+  runs that finished more than `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` (14) ago, a
+  thousand per transaction and at most twenty transactions per job, then logs how many
+  are left for the next job: a backfill's backlog is worked off over a few hours. It
+  keeps those of a run still `running`, `held` (`lawc release` publishes them) or
+  `quarantined` (they are reprocessed), and of each source's latest publishable run (the
+  repair agent's evidence, [repair agent §9](repair-agent.md#9-incidents)). The run rows
+  stay.
 
 Two locks keep runs of one source apart:
 
@@ -303,9 +333,19 @@ Two locks keep runs of one source apart:
 The worker serves `/metrics` on `LAWC_METRICS_PORT` (9100). Started before the
 migrations (a fresh `make up`), it waits, logging `run make migrate`, until
 procrastinate's tables exist, then moves any incident whose repair session was lost with
-the last worker (a deploy killed it mid-session) to `unhealed`, and sets the incident
-gauges from the `incident` table.
-On SIGTERM or SIGINT all five of its workers finish the jobs in hand and stop.
+the last worker (a deploy killed it mid-session) to `unhealed`, sets the incident
+gauges from the `incident` table, restores each enabled source's last-good gauge from
+the database ([health §7.1](health.md#71-the-health-evaluators-metrics)), and recovers
+stalled jobs. A step that fails logs a warning and the worker starts anyway.
+On SIGTERM or SIGINT all five of its workers take no new job and give the jobs in hand
+`LAWC_WORKER_SHUTDOWN_GRACE_SECONDS` (30) to finish. Then procrastinate cancels the
+rest: a run is closed `cancelled`, and its job queues the same run again as a new job
+before it ends `aborted`, so the next worker reruns it at once and a deploy never counts
+as a stall. A run already waiting covers it instead. An abort someone asked for is not
+queued again. The production Compose file gives the worker 60 seconds in all
+([operations §2](operations.md#2-deploying-and-upgrading)). A queue's worker that
+breaks, or stops when no stop was asked for, stops the others and the process, so
+Docker restarts the worker instead of leaving that queue unserved.
 
 **Upgrading procrastinate.** Migration 0002 applies procrastinate 3.12.0's
 `schema.sql`, vendored next to it in `migrations/versions/`, so the schema is part of
@@ -321,7 +361,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 
 | Command | Does |
 | --- | --- |
-| `lawc api` | serves the HTTP API: the `/v1` endpoints, the reference at `/docs`, `/healthz` and `/metrics` ([the API](api.md)) |
+| `lawc api` | serves the HTTP API: the `/v1` endpoints, the reference at `/docs` and `/healthz`, and its `/metrics` on `LAWC_API_METRICS_PORT` (9102; [the API](api.md)) |
 | `lawc worker` | runs scheduled and queued jobs until stopped |
 | `lawc sources` | lists sources: key, enabled, cron, timezone, routes |
 | `lawc run <key> [--since T] [--route R] [--defer]` | runs a source now through the pipeline and prints the outcome, verdict and change summary as JSON; `--defer` queues it |

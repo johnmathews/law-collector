@@ -185,7 +185,9 @@ async def test_demo_refuses_unless_lawc_env_local_is_set_explicitly(
 ) -> None:
     if env is not None:
         lawc_env.setenv("LAWC_ENV", env)
-    if env == "production":  # the database is already the test's own, not the local one
+    else:  # tests/conftest.py sets LAWC_ENV=test; this case is a process without it
+        lawc_env.delenv("LAWC_ENV")
+    if env in {"production", None}:  # the database is already the test's own
         lawc_env.setenv("LAWC_S3_ACCESS_KEY_ID", "GKaaaaaaaaaaaaaaaaaaaaaaaa")
         lawc_env.setenv("LAWC_S3_SECRET_ACCESS_KEY", "a-real-secret")
     get_settings.cache_clear()

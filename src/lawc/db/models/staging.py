@@ -3,8 +3,10 @@
 A run writes nothing a client reads. `lawc.pipeline.StagingSink` turns each parsed
 document and each withdrawal into one row here, in order (`id` order is staging order).
 After the run, the pipeline applies the rows against the published state, asks for the
-run's verdict, and publishes only a `publishable` run. The rows stay afterwards: a held
-run is released from them, and a quarantined run's raw snapshots can be reparsed.
+run's verdict, and publishes only a `publishable` run. The rows stay afterwards, until
+the worker's hourly retention job (`LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS`) deletes those
+of finished runs: it keeps the rows of running, held and quarantined runs (a held run is
+released from them) and of each source's latest publishable run.
 
 docs/pipeline.md explains the design; migration `0003` creates the table.
 """

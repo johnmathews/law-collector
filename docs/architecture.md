@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15: §5 against the healer and triage code ([incident lifecycle](../src/lawc/healer/incidents.py), [triage](../src/lawc/health/triage.py), [heal-status alerts](../deploy/grafana/alerts/healer.json)); the rest describes the M1 design and was not re-verified, and the deployment (§6, W18) is not built yet. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15: §5 against the healer and triage code ([incident lifecycle](../src/lawc/healer/incidents.py), [triage](../src/lawc/health/triage.py), [heal-status alerts](../deploy/grafana/alerts/healer.json)); §6 against [its Compose file's tests](../tests/deploy/test_compose_prod.py); the rest describes the M1 design and was not re-verified. **Supersedes:** none.
 
 > Purpose
 >
@@ -164,11 +164,17 @@ is a patch. The budget cap is $50 a month ([ADR-0010](adr/0010-agent-budget-cap.
 
 ## 6. Deployment and cloud portability
 
-M1 runs on the owner's Proxmox home server under Docker Compose: Postgres, Garage,
-the worker, the API and the agent's egress proxy (W18). The API is reached through a
-Cloudflare Tunnel into Traefik. Prometheus scrapes the metrics, Alloy ships the logs
-to Loki, and Grafana routes alerts to Pushover. What's Up Docker pulls new images
-from `ghcr.io`, and Proxmox Backup Server backs up the Postgres and Garage volumes.
+M1 runs on the owner's Proxmox home server, in a VM of its own, under Docker Compose
+(W18): Postgres, Garage, a one-shot migration, the worker and the API, from
+[`deploy/compose.prod.yml`](../deploy/compose.prod.yml). The repair agent is off at
+first: the worker has no Docker access, so it cannot start the runner and egress proxy
+until the owner switches it on ([operations §7](operations.md#7-the-repair-agent)).
+The API is reached through a Cloudflare Tunnel into Traefik. Prometheus scrapes the
+metrics on the VM's LAN address, on ports of their own (the API's port answers 404 at
+`/metrics`), Alloy ships the logs to Loki, and Grafana routes
+alerts to Pushover. What's Up Docker pulls new images from `ghcr.io`, and Proxmox
+Backup Server backs up the VM with its Postgres and Garage volumes. The runbook is
+[operations](operations.md).
 
 These choices keep a later move to a cloud cheap:
 

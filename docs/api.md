@@ -50,7 +50,7 @@ and what to do.
 | `GET /static/...` | no | no | the page's scripts (Scalar and `docs.js`) |
 | `GET /guides/...` | no | no | the API guides, a static site ([section 8.1](#81-the-guides-at-guides)) |
 | `GET /problems/{type}` | no | no | a page describing one error type |
-| `GET /healthz`, `GET /metrics` | no | no | liveness for Compose, Prometheus metrics |
+| `GET /healthz`, `GET /metrics` | no | no | liveness for Compose, Prometheus metrics (on the metrics port; below) |
 
 - **Every `/v1` data endpoint needs a key.** Coverage (`/v1/jurisdictions`,
   `/v1/sources`) is data too: keying it keeps one rule for clients and meters every
@@ -58,7 +58,10 @@ and what to do.
 - **The reference and the OpenAPI file are public,** so a prospect can read the
   contract before asking for a key.
 - **`/healthz` and `/metrics` stay at the root, outside `/v1`.** The Compose
-  healthcheck calls `/healthz`. W18 must not route `/metrics` to the public hostname.
+  healthcheck calls `/healthz`. `lawc api` ([`src/lawc/roles.py`](../src/lawc/roles.py))
+  answers 404 at `/metrics` on the app port, which the public hostname reaches, and
+  serves the metrics on `LAWC_API_METRICS_PORT` (9102) instead (W18). Only the local
+  stack (`LAWC_ENV=local`, published on 127.0.0.1) keeps them on the app port too.
 - **`/v1/usage` is not counted,** so a client can check its usage at any time, even
   after its quota is used up.
 
@@ -781,7 +784,7 @@ like the demo login in `CLAUDE.md`, so it fails closed:
 
 - **It works only where `LAWC_ENV=local` is set explicitly:** in the environment, or in
   `.env` (the local stack's `.env`, copied from `.env.example`, sets it). A missing
-  `LAWC_ENV` counts as not local, although the setting's default is `local`: a
+  `LAWC_ENV` counts as not local (the setting's default is `production`): a
   deployment that forgets `LAWC_ENV` refuses the key. The rule is
   `Settings.demo_credentials_allowed`.
 - **`lawc keys demo` seeds it,** once; running it again changes nothing. A request
@@ -827,11 +830,11 @@ never logged, and never reaches the database. A refused key, a 429 and every 500
 - **W17:** keys gain `account_id` (section 9). Session-authenticated routes are not
   `metered_router`s; the guard test lists them when they arrive. Seed and accept the
   demo sign-in only when `Settings.demo_credentials_allowed` (section 9), not
-  `demo_login_allowed`, which is also true when `LAWC_ENV` is missing. The web app
+  `demo_login_allowed`, which says only that `env` is `local`. The web app
   reads the law through the endpoints of section 7, with the subscriber's key.
-- **W18:** set `LAWC_API_ACCESS_CONTACT`; keep `/metrics` off the public hostname; the
-  API has no CORS headers and no per-minute burst limit, so Traefik's rate limiting
-  is the burst guard.
+- **W18:** set `LAWC_API_ACCESS_CONTACT`; `/metrics` is off the public hostname (the
+  app port answers 404 there, section 2); the API has no CORS headers and no
+  per-minute burst limit, so Traefik's rate limiting is the burst guard.
 - **Later, when it gets slow:** `GET /v1/works?q=` matches title substrings with no
   index (`ILIKE` over `expression.title`). A `pg_trgm` GIN index on that column (a
   migration) makes it indexed without changing the API.
