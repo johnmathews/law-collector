@@ -81,6 +81,10 @@ jobs:
       # Builds the API's OpenAPI description (docs/api.md §8); a route or model that
       # cannot be described fails here. No database or network is needed.
       - name: OpenAPI description builds
+        env:
+          # LAWC_ENV defaults to production, which refuses the default (local-only)
+          # credentials; this job has no .env, so it declares itself a test process.
+          LAWC_ENV: test
         run: uv run lawc openapi --output openapi.json
 
   test:
@@ -156,6 +160,25 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config --quiet
+      # The home server's file (docs/operations.md): every variable it requires, with dummy
+      # values, so a missing or misspelt one fails here. The healer profile is checked too.
+      - name: Production Compose file is valid
+        run: |
+          cat > deploy/.env <<'EOF'
+          POSTGRES_USER=ci
+          POSTGRES_PASSWORD=ci-dummy
+          POSTGRES_DB=ci
+          GARAGE_RPC_SECRET=ci-dummy
+          GARAGE_ADMIN_TOKEN=ci-dummy
+          GARAGE_METRICS_TOKEN=ci-dummy
+          LAWC_S3_ACCESS_KEY_ID=ci-dummy
+          LAWC_S3_SECRET_ACCESS_KEY=ci-dummy
+          LAWC_WEBHOOK_SIGNING_KEY=ci-dummy
+          LAWC_PUBLIC_HOSTNAME=laws.example.org
+          LAWC_API_ACCESS_CONTACT=ci-dummy
+          LAWC_BIND_ADDRESS=192.0.2.10
+          EOF
+          docker compose -f deploy/compose.prod.yml --profile healer config --quiet
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the image (no push)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

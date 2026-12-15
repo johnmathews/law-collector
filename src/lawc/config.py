@@ -3,6 +3,8 @@
 Defaults point at the local Compose stack as seen from the host (`make up`), so tests and
 host-side commands work after `cp .env.example .env`. Inside Compose, `docker-compose.yml`
 overrides the host names (`postgres`, `garage`).
+LAWC_ENV itself defaults to `production`, which refuses those local credentials, so the
+local stack's `.env` sets `LAWC_ENV=local` and a deployment that forgets it cannot start.
 """
 
 import re
@@ -39,11 +41,12 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # The default keeps tests and host-side tools on the local stack. It is not a
-    # declaration: anything that opens a demo credential needs `LAWC_ENV=local` set
-    # explicitly (`demo_credentials_allowed`), so a deployment that forgets LAWC_ENV
-    # does not get them.
-    env: Environment = "local"
+    # The default is production (W18), so a deployment that forgets LAWC_ENV still
+    # refuses the local-only credentials below (`_production_needs_real_credentials`).
+    # The local stack declares `LAWC_ENV=local` in `.env` (from `.env.example`); the tests
+    # run with `LAWC_ENV=test` (tests/conftest.py). Anything that opens a demo credential
+    # needs `LAWC_ENV=local` set explicitly (`demo_credentials_allowed`).
+    env: Environment = "production"
     log_level: LogLevel = "INFO"
 
     # Postgres, through SQLAlchemy on psycopg 3. Hidden from repr: it holds a password.
@@ -63,7 +66,21 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"  # noqa: S104  (listens on all interfaces inside its container)
     api_port: int = Field(default=8000, ge=0, le=65535)
     metrics_port: int = Field(default=9100, ge=0, le=65535)
+    # The API's /metrics, on a port of their own (W18): the app port is the public one,
+    # so it answers 404 there outside the local stack (lawc.roles, docs/operations.md).
+    api_metrics_port: int = Field(default=9102, ge=0, le=65535)
     worker_interval_seconds: float = Field(default=30.0, gt=0)
+    # The worker's housekeeping (W18): docs/collectors.md §7. A `doing` job whose worker
+    # has sent no heartbeat for this long (procrastinate beats every 10 s) is retried
+    # once, then failed, so its run lock is released. Staged items of finished runs older
+    # than the retention are deleted, except a held or quarantined run's and each
+    # source's latest published run's.
+    worker_stalled_after_seconds: int = Field(default=300, ge=60)
+    worker_staged_item_retention_days: int = Field(default=14, ge=1)
+    # On SIGTERM the worker waits this long for the jobs in hand, then cuts them short: a
+    # run is closed `cancelled` and queued again as a new job, which is not a stall.
+    # Compose's stop_grace_period stays above it (deploy/compose.prod.yml).
+    worker_shutdown_grace_seconds: int = Field(default=30, ge=1, le=600)
 
     # Health checks (W10): what makes a run quarantined. docs/health.md §4 and §5 explain each.
     health_baseline_days: int = Field(default=28, ge=1)
@@ -148,6 +165,11 @@ class Settings(BaseSettings):
     webhook_timeout_seconds: float = Field(default=10.0, gt=0, le=30)
     webhook_allow_private_targets: bool = False
     webhook_concurrency: int = Field(default=4, ge=1, le=50)
+    # The deployment's own hosts (W18, docs/webhooks.md §6): its public hostname and the
+    # home's public address pass the public-address check, but a webhook to them would
+    # loop back through the tunnel (hairpin NAT). Comma-separated host names (each also
+    # covers the names under it) and IP addresses or CIDR networks; empty: none.
+    webhook_refused_hosts: str = ""
 
     @field_validator("database_url")
     @classmethod
@@ -167,6 +189,15 @@ class Settings(BaseSettings):
                 "base64 (python -m lawc.webhooks keygen makes one)"
             )
             raise ValueError(msg)
+        return value
+
+    @field_validator("webhook_refused_hosts")
+    @classmethod
+    def _must_be_hosts(cls, value: str) -> str:
+        # Imported here: lawc.webhooks.targets reads these settings.
+        from lawc.webhooks.targets import parse_refused_hosts
+
+        parse_refused_hosts(value)  # a ValueError names the entry
         return value
 
     @model_validator(mode="after")
@@ -226,10 +257,11 @@ class Settings(BaseSettings):
 
     @property
     def demo_login_allowed(self) -> bool:
-        """Whether `env` is `local`, which is also the default.
+        """Whether `env` is `local`. The default is `production`, so only a LAWC_ENV=local
+        that was given makes it true.
 
-        Not enough on its own to seed or accept a demo credential: those check
-        `demo_credentials_allowed`, which also needs LAWC_ENV set explicitly.
+        A seed or a check of a demo credential uses `demo_credentials_allowed`, which
+        says so explicitly (LAWC_ENV set, and `local`).
         """
         return self.env == "local"
 

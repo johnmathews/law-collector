@@ -19,13 +19,21 @@ network. Two checks (docs/webhooks.md §6):
 Both work on the host's ASCII form (`ascii_host`): an internationalised name is checked,
 resolved and sent (`Host`, TLS server name) as `xn--...`, so the check and the request
 never see two different names, and nothing non-ASCII reaches a header.
+
+Both also refuse the deployment's own hosts (`RefusedHosts`, W18): its public hostname
+and the home's public address are global, so they pass the address check, but a request
+to them goes out and comes back in through the tunnel to law-collector itself (hairpin
+NAT). `LAWC_WEBHOOK_REFUSED_HOSTS` lists them: names (a name covers the names under it)
+and IP addresses or CIDR networks. A caller that passes no list gets the process's.
 """
 
 import asyncio
 import ipaddress
+import re
 import socket
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import lru_cache
 
 import httpx2
 
@@ -44,6 +52,10 @@ _IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")
 Resolver = Callable[[str, int], Awaitable[list[str]]]
 
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+# A refused name, in ASCII: labels of letters, digits and hyphens (underscores too, as
+# some real names have them), separated by dots.
+_REFUSED_NAME = re.compile(r"^[a-z0-9_-]+(\.[a-z0-9_-]+)*$")
 
 
 class TargetRefusedError(Exception):
@@ -113,8 +125,89 @@ def _dns_name_problem(name: str) -> str | None:
     return None
 
 
-def check_url(url: str, *, allow_http: bool) -> str:
-    """`url` unchanged when a webhook may be sent to it; TargetRefusedError saying why not."""
+@dataclass(frozen=True, slots=True)
+class RefusedHosts:
+    """Hosts a webhook is never sent to: the deployment's own (`LAWC_WEBHOOK_REFUSED_HOSTS`).
+
+    `names` are lowercase ASCII names without a trailing dot; each also covers the names
+    under it (`hooks.laws.example.org` is under `laws.example.org`). `networks` hold the
+    addresses: an address as a one-address network.
+    """
+
+    names: frozenset[str] = frozenset()
+    networks: tuple[Network, ...] = ()
+
+    def covers_name(self, host: str) -> bool:
+        """Whether `host` (ASCII form) is a listed name or under one."""
+        name = host.lower().rstrip(".")
+        return any(name == listed or name.endswith(f".{listed}") for listed in self.names)
+
+    def covers_address(self, text: str) -> bool:
+        """Whether the address `text`, or the IPv4 address inside it, is in a listed network."""
+        try:
+            address: Address = ipaddress.ip_address(text.strip("[]"))
+        except ValueError:
+            return False
+        candidates: list[Address] = [address]
+        inner = _embedded_ipv4(address)
+        if inner is not None:
+            candidates.append(inner)
+        return any(
+            candidate.version == network.version and candidate in network
+            for candidate in candidates
+            for network in self.networks
+        )
+
+
+@lru_cache(maxsize=16)
+def parse_refused_hosts(value: str) -> RefusedHosts:
+    """`LAWC_WEBHOOK_REFUSED_HOSTS`: names and IP addresses or CIDR networks, separated by
+    commas; blanks are skipped. ValueError names an entry that is neither."""
+    names: set[str] = set()
+    networks: list[Network] = []
+    for raw in value.split(","):
+        entry = raw.strip()
+        if not entry:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(entry.strip("[]"), strict=False))
+            continue
+        except ValueError:
+            pass
+        name = entry.lower().rstrip(".")
+        if "/" in entry or not _REFUSED_NAME.match(name) or _dns_name_problem(name):
+            msg = (
+                f"LAWC_WEBHOOK_REFUSED_HOSTS: {entry!r} is neither a host name (ASCII, such "
+                "as laws.example.org; a name covers the names under it) nor an IP address "
+                "or CIDR network"
+            )
+            raise ValueError(msg)
+        names.add(name)
+    return RefusedHosts(names=frozenset(names), networks=tuple(networks))
+
+
+def _process_refused_hosts() -> RefusedHosts:
+    """The process's list, from its settings (`LAWC_WEBHOOK_REFUSED_HOSTS`)."""
+    # Imported here: lawc.config checks the setting with `parse_refused_hosts`.
+    from lawc.config import get_settings
+
+    return parse_refused_hosts(get_settings().webhook_refused_hosts)
+
+
+def _own_host_refusal(host: str) -> TargetRefusedError:
+    msg = (
+        f"The webhook URL's host {host!r} is law-collector's own: a webhook to it would loop "
+        "back to this server. Use a receiver on another host."
+    )
+    return TargetRefusedError(msg)
+
+
+def check_url(url: str, *, allow_http: bool, refused: RefusedHosts | None = None) -> str:
+    """`url` unchanged when a webhook may be sent to it; TargetRefusedError saying why not.
+
+    `refused`: the deployment's own hosts; None reads them from the process's settings.
+    """
+    own = _process_refused_hosts() if refused is None else refused
     if "\x00" in url:
         msg = "The webhook URL contains a NUL character. Send the URL as plain text."
         raise TargetRefusedError(msg)
@@ -160,6 +253,8 @@ def check_url(url: str, *, allow_http: bool) -> str:
                 "to the public internet."
             )
             raise TargetRefusedError(msg)
+        if own.covers_address(str(literal)):
+            raise _own_host_refusal(str(literal))
         return url
     problem = _dns_name_problem(host)
     if problem is not None:
@@ -173,6 +268,8 @@ def check_url(url: str, *, allow_http: bool) -> str:
             "only sends webhooks to the public internet; use a public host name."
         )
         raise TargetRefusedError(msg)
+    if own.covers_name(host):
+        raise _own_host_refusal(host)
     return url
 
 
@@ -204,15 +301,22 @@ def _host_header(url: httpx2.URL) -> str:
     return host if url.port in (None, default) else f"{host}:{url.port}"
 
 
-async def pin(url: str, *, resolver: Resolver, allow_private: bool) -> PinnedTarget:
+async def pin(
+    url: str, *, resolver: Resolver, allow_private: bool, refused: RefusedHosts | None = None
+) -> PinnedTarget:
     """Resolve `url`'s host and pin the request to an address the guard accepts.
 
     Every address the name resolves to must be public (unless `allow_private`): a name
     with one internal address among public ones is refused, so an attacker cannot mix
-    them. TargetRefusedError says which address or name was refused.
+    them. None may be one of the deployment's own (`refused`; None reads them from the
+    process's settings), whatever `allow_private` says. TargetRefusedError says which
+    address or name was refused.
     """
+    own = _process_refused_hosts() if refused is None else refused
     parsed = httpx2.URL(url)
     host = ascii_host(parsed)
+    if own.covers_name(host):
+        raise _own_host_refusal(host)
     literal = _address_literal(host)
     if literal is not None:
         addresses = [str(literal)]
@@ -240,6 +344,14 @@ async def pin(url: str, *, resolver: Resolver, allow_private: bool) -> PinnedTar
                     "internet."
                 )
                 raise TargetRefusedError(msg)
+    for address in addresses:
+        if own.covers_address(address):
+            msg = (
+                f"law-collector refused to send to {host}: it resolves to {address}, which is "
+                "law-collector's own address, so the request would loop back to this server. "
+                "Use a receiver on another host."
+            )
+            raise TargetRefusedError(msg)
     address = addresses[0]
     return PinnedTarget(
         url=parsed.copy_with(host=address),

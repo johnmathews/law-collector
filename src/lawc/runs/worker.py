@@ -9,15 +9,26 @@ until SIGTERM or SIGINT. It runs one procrastinate worker per queue on that app
 time. So a slow webhook receiver never holds up law collection or the dispatcher, a long
 run never holds up webhooks or triage, and a heal session of up to 30 minutes holds up
 nothing but the next heal: the dispatcher and triage have workers of their own because
-the runs worker's one slot can be taken by a run for an hour. A signal stops them all,
-each finishing the jobs in hand; one that breaks stops the others. The metrics server
-answers the Compose healthcheck and Prometheus.
+the runs worker's one slot can be taken by a run for an hour. A signal stops them all:
+each takes no new job and waits `LAWC_WORKER_SHUTDOWN_GRACE_SECONDS` for the jobs in
+hand, then cuts them short, and a run cut short is closed `cancelled` and queued again
+as a new job (`lawc.runs.jobs`), so a deploy waits seconds, not an hour, and is never
+taken for a stall. One worker that breaks, or stops on its own, stops the others and the
+process, so Docker restarts it. The metrics server answers the Compose healthcheck and
+Prometheus.
 
 At start, once the queue's tables exist, it moves any incident whose repair session
 was lost with the last worker (`investigating` past twice the session timeout: a deploy
 killed it mid-session) to `unhealed` (`IncidentTracker.sweep_stale`), then sets the
-incident gauges from the `incident` table (`IncidentTracker.refresh_metrics`), so they
-are right after a restart.
+incident gauges from the `incident` table (`IncidentTracker.refresh_metrics`) and the
+last-good gauge of each enabled source from its runs (`restore_last_good`), so they are
+right after a restart and the stale alert can fire. Before it takes jobs it retries, or
+fails, the `doing` jobs whose worker has sent no heartbeat for
+`LAWC_WORKER_STALLED_AFTER_SECONDS` (`recover_stalled_jobs`, W18), and the same pass
+runs every five minutes. Right after a deploy the old worker's last heartbeat is seconds
+old, so the pass at start rarely finds anything: a job a killed worker left `doing` is
+recovered within 5-10 minutes (300 s with no heartbeat, then the next 5-minute tick).
+The staged-item retention runs every hour (`lawc.runs.jobs`).
 
 `make up` starts the worker before anyone runs `make migrate` on a fresh volume. The
 worker then serves /metrics and waits for migration 0002 (procrastinate's tables),
@@ -28,25 +39,29 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import psycopg
 from procrastinate import signals
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc import __version__
 from lawc.collectors.registry import Registry
 from lawc.config import Settings
 from lawc.healer.incidents import IncidentTracker
+from lawc.health.metrics import restore_last_good
 from lawc.metrics import start_metrics_server
 from lawc.runs.jobs import (
     HEAL_QUEUE,
     QUEUE,
     TRIAGE_QUEUE,
     HealerRuntime,
+    Maintenance,
     RunApp,
     conninfo_from_url,
     create_app,
+    recover_stalled_jobs,
 )
 from lawc.runs.service import RunEnvironment
 from lawc.webhooks.jobs import DISPATCH_QUEUE, WEBHOOK_QUEUE
@@ -91,7 +106,7 @@ async def wait_for_queue_schema(
 
 def queue_workers(settings: Settings) -> list[dict[str, Any]]:
     """procrastinate's worker options, one worker per queue."""
-    return [
+    workers: list[dict[str, Any]] = [
         {"name": "runs", "queues": [QUEUE], "concurrency": 1},
         {
             "name": "webhooks",
@@ -102,6 +117,10 @@ def queue_workers(settings: Settings) -> list[dict[str, Any]]:
         {"name": "healer-triage", "queues": [TRIAGE_QUEUE], "concurrency": 1},
         {"name": "healer", "queues": [HEAL_QUEUE], "concurrency": 1},
     ]
+    for options in workers:
+        # After this, procrastinate cancels the jobs still in hand (reason: shutdown).
+        options["shutdown_graceful_timeout"] = settings.worker_shutdown_grace_seconds
+    return workers
 
 
 async def sweep_lost_sessions(tracker: IncidentTracker) -> None:
@@ -126,6 +145,28 @@ async def refresh_incident_metrics(tracker: IncidentTracker) -> None:
         log.warning("incident gauge not refreshed: %s", error)
 
 
+async def restore_last_good_gauges(
+    sessions: async_sessionmaker[AsyncSession], sources: Iterable[str]
+) -> None:
+    """Set `lawc_health_last_good_run_timestamp_seconds` from the database for `sources`,
+    so the stale alert works after a restart; a failure is logged, not raised."""
+    try:
+        restored = await restore_last_good(sessions, sources)
+    except Exception as error:  # the worker still collects; each judgement sets it again
+        log.warning("last-good gauge not restored: %s", error)
+        return
+    log.info("last-good gauge restored", extra={"sources": sorted(restored)})
+
+
+async def recover_stalled_jobs_at_start(app: RunApp, settings: Settings) -> None:
+    """Retry or fail the jobs a dead worker left `doing`; a failure is logged, not raised
+    (the periodic job tries again)."""
+    try:
+        await recover_stalled_jobs(app, stalled_after=settings.worker_stalled_after_seconds)
+    except Exception as error:  # the worker still collects; the 5-minute pass tries again
+        log.warning("stalled jobs not recovered: %s", error)
+
+
 async def _run_queue_workers(
     app: RunApp, settings: Settings, *, wait: bool, install_signal_handlers: bool
 ) -> None:
@@ -133,8 +174,12 @@ async def _run_queue_workers(
 
     The signal handlers are this process's, once for all workers: SIGTERM or SIGINT
     cancels each worker's task, which procrastinate takes as a graceful stop (the jobs in
-    hand finish first); a second signal then gets the default action. A worker that
-    breaks stops the others, and its error is raised.
+    hand get `LAWC_WORKER_SHUTDOWN_GRACE_SECONDS` to finish, then are cut short); a second
+    signal then gets the default action. A worker that breaks stops the others, and its
+    error is raised. So does one that stops on its own while `wait` is set (procrastinate
+    re-raises the cancellation of a stop, so a worker that returns was not asked to):
+    its queue would go unserved while the process looked healthy, so the process exits
+    and Docker restarts it. Without `wait`, each returns once its queue is empty.
     """
     tasks = [
         asyncio.create_task(
@@ -143,26 +188,44 @@ async def _run_queue_workers(
         )
         for options in queue_workers(settings)
     ]
+    stopping = False
+    asked: set[asyncio.Task[None]] = set()
+
+    def cancel_each_once() -> None:
+        # procrastinate's graceful stop awaits its loop after the first cancellation; a
+        # second one would cut that short, and the worker would not unregister.
+        for task in tasks:
+            if task not in asked:
+                asked.add(task)
+                task.cancel()
 
     def stop() -> None:
-        log.info("worker stopping: finishing the jobs in hand")
-        for task in tasks:
-            task.cancel()
+        nonlocal stopping
+        stopping = True
+        log.info(
+            "worker stopping: finishing the jobs in hand for up to %s s",
+            settings.worker_shutdown_grace_seconds,
+        )
+        cancel_each_once()
 
     handlers = signals.on_stop(stop) if install_signal_handlers else contextlib.nullcontext()
+    until = asyncio.FIRST_COMPLETED if wait else asyncio.FIRST_EXCEPTION
     try:
         with handlers:
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+            await asyncio.wait(tasks, return_when=until)
     finally:
-        # What still runs (a sibling broke, or this coroutine was cancelled) stops too,
-        # and is waited for while it finishes its jobs.
-        for task in tasks:
-            task.cancel()
+        # What still runs (a sibling broke or stopped, or this coroutine was cancelled)
+        # stops too, and is waited for while it finishes its jobs.
+        cancel_each_once()
         await asyncio.gather(*tasks, return_exceptions=True)
     for task in tasks:
         error = None if task.cancelled() else task.exception()
         if error is not None:
             raise error
+    returned = [task.get_name() for task in tasks if not task.cancelled()]
+    if wait and not stopping and returned:
+        msg = f"{', '.join(returned)} stopped on its own; the worker exits to be restarted"
+        raise RuntimeError(msg)
 
 
 async def run_worker(
@@ -195,6 +258,7 @@ async def run_worker(
             settings, session_factory=environment.session_factory, registry=registry
         ),
         healer=lambda: healer,
+        maintenance=Maintenance(settings=settings, sessions=environment.session_factory),
     )
     server = start_metrics_server(settings.metrics_port)
     try:
@@ -215,7 +279,11 @@ async def run_worker(
         await wait_for_queue_schema(conninfo_from_url(settings.database_url))
         await sweep_lost_sessions(healer.tracker)
         await refresh_incident_metrics(healer.tracker)
+        await restore_last_good_gauges(
+            environment.session_factory, [source.key for source in registry.enabled()]
+        )
         async with app.open_async():
+            await recover_stalled_jobs_at_start(app, settings)
             await _run_queue_workers(
                 app, settings, wait=wait, install_signal_handlers=install_signal_handlers
             )

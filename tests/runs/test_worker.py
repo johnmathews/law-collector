@@ -7,15 +7,18 @@ It serves /metrics (so the healthcheck passes) and waits for procrastinate's tab
 import asyncio
 import contextlib
 import logging
+import shutil
 import uuid
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 from alembic import command
 from alembic.config import Config
-from prometheus_client import CollectorRegistry
+from procrastinate.jobs import Status
+from prometheus_client import REGISTRY, CollectorRegistry
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -24,9 +27,9 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
-from lawc.collectors.registry import Registry
+from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
 from lawc.config import Settings
-from lawc.db.models import Run, Source
+from lawc.db.models import Run, RunStatus, RunVerdict, Source
 from lawc.healer.incidents import (
     INCIDENT_METRICS,
     IncidentMetrics,
@@ -36,9 +39,10 @@ from lawc.healer.incidents import (
     InMemoryIncidentStore,
     SqlIncidentStore,
 )
+from lawc.health.metrics import LAST_GOOD
 from lawc.runs import worker as worker_module
-from lawc.runs.jobs import conninfo_from_url
-from lawc.runs.worker import QueueSchemaMissingError, wait_for_queue_schema
+from lawc.runs.jobs import STALLED_TASK, conninfo_from_url, create_app
+from lawc.runs.worker import QueueSchemaMissingError, queue_workers, wait_for_queue_schema
 
 
 async def test_a_migrated_database_is_ready_at_once(fresh_database_url: str) -> None:
@@ -132,16 +136,24 @@ async def test_the_worker_sets_the_incident_gauge_after_the_schema_wait(
         order.append("sweep")
         await sweep(tracker)
 
+    async def restored(*args: Any) -> None:
+        order.append("last_good")
+
+    async def recovered(*args: Any) -> None:
+        order.append("stalled")
+
     monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: _NoWorkers())
     monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
     monkeypatch.setattr(worker_module, "refresh_incident_metrics", refreshed)
     monkeypatch.setattr(worker_module, "sweep_lost_sessions", swept)
+    monkeypatch.setattr(worker_module, "restore_last_good_gauges", restored)
+    monkeypatch.setattr(worker_module, "recover_stalled_jobs_at_start", recovered)
     settings = Settings(
         _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
     )
     await worker_module.run_worker(settings, Registry([]), wait=False)
 
-    assert order == ["schema", "sweep", "gauge"]
+    assert order == ["schema", "sweep", "gauge", "last_good", "stalled"]
     assert INCIDENT_METRICS.value(source_key, IncidentState.UNHEALED) == 1
     assert INCIDENT_METRICS.value(source_key, IncidentState.OPEN) == 0
 
@@ -238,3 +250,225 @@ async def test_a_gauge_that_cannot_be_read_does_not_stop_the_worker(
     with caplog.at_level(logging.WARNING, logger="lawc.worker"):
         await worker_module.refresh_incident_metrics(tracker)
     assert "incident gauge not refreshed" in caplog.text
+
+
+# --- W18: the last-good gauge at start --------------------------------------------- #
+
+
+def _toy_copy(toy_dir: Path, target: Path, key: str, *, enabled: bool) -> RegisteredSource:
+    """The toy source under another key, enabled or not."""
+    shutil.copytree(toy_dir, target, ignore=shutil.ignore_patterns("__pycache__"))
+    toml = target / "source.toml"
+    text = toml.read_text(encoding="utf-8").replace('key = "toy_source"', f'key = "{key}"')
+    if enabled:
+        text = text.replace("enabled = false", "enabled = true")
+    toml.write_text(text, encoding="utf-8")
+    return load_source_package(target)
+
+
+async def _published_run(database_url: str, key: str, finished_at: datetime) -> None:
+    engine = create_async_engine(database_url, poolclass=NullPool)
+    try:
+        async with async_sessionmaker(engine).begin() as session:
+            source = Source(key=key, name=key, jurisdiction="XX")
+            session.add(source)
+            await session.flush()
+            session.add(
+                Run(
+                    source_id=source.id,
+                    status=RunStatus.SUCCEEDED,
+                    verdict=RunVerdict.PUBLISHABLE,
+                    started_at=finished_at - timedelta(minutes=10),
+                    finished_at=finished_at,
+                )
+            )
+    finally:
+        await engine.dispose()
+
+
+async def test_the_worker_restores_the_last_good_gauge_of_its_enabled_sources(
+    fresh_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    toy: RegisteredSource,
+) -> None:
+    # The stale alert (36 h since the last good run) reads this gauge. Without it, a
+    # restarted worker shows nothing until a source is judged again, so a source that
+    # never runs again after a restart would never alert.
+    key = f"lastgood_{uuid.uuid4().hex[:8]}"  # this process's gauge is shared
+    enabled = _toy_copy(toy.path, tmp_path / key, key, enabled=True)
+    off = _toy_copy(toy.path, tmp_path / f"{key}_off", f"{key}_off", enabled=False)
+    finished = datetime(2026, 12, 14, 4, 40, 7, tzinfo=UTC)
+    await _published_run(fresh_database_url, key, finished)
+    await _published_run(fresh_database_url, f"{key}_off", finished)
+
+    async def schema_ready(conninfo: str) -> None:
+        return None
+
+    monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: _NoWorkers())
+    monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
+    settings = Settings(
+        _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
+    )
+    await worker_module.run_worker(settings, Registry([enabled, off]), wait=False)
+
+    assert REGISTRY.get_sample_value(LAST_GOOD, {"source": key}) == finished.timestamp()
+    # A disabled source is not scheduled: a gauge for it would only grow stale and alert.
+    assert REGISTRY.get_sample_value(LAST_GOOD, {"source": f"{key}_off"}) is None
+
+
+async def test_a_last_good_gauge_that_cannot_be_read_does_not_stop_the_worker(
+    caplog: pytest.LogCaptureFixture, empty_database_url: str
+) -> None:
+    engine = create_async_engine(empty_database_url, poolclass=NullPool)
+    try:
+        with caplog.at_level(logging.WARNING, logger="lawc.worker"):
+            await worker_module.restore_last_good_gauges(async_sessionmaker(engine), ["toy"])
+    finally:
+        await engine.dispose()
+    assert "last-good gauge not restored" in caplog.text
+
+
+# --- W18: stalled jobs at start ----------------------------------------------------- #
+
+
+async def test_a_restarted_worker_recovers_a_job_its_predecessor_left_doing(
+    fresh_database_url: str,
+) -> None:
+    # The last worker died mid-job (SIGKILL after the deploy's grace period): its job is
+    # `doing` and its heartbeat old. The new worker retries it before it takes jobs, and
+    # runs it. (The job here is the recovery job itself: it needs no source.)
+    conninfo = conninfo_from_url(fresh_database_url)
+    app = create_app(conninfo=conninfo, registry=Registry([]), environment=None)
+    async with app.open_async():
+        await app.tasks[STALLED_TASK].defer_async(timestamp=1_800_000_000)
+        dead_worker = await app.job_manager.register_worker()
+        job = await app.job_manager.fetch_job(queues=None, worker_id=dead_worker)
+        assert job is not None and job.id is not None
+        await app.connector.execute_query_async(
+            "UPDATE procrastinate_workers SET last_heartbeat = now() - interval '1 hour'"
+        )
+    settings = Settings(
+        _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
+    )
+    await worker_module.run_worker(settings, Registry([]), wait=False)
+
+    async with app.open_async():
+        assert await app.job_manager.get_job_status_async(job.id) == Status.SUCCEEDED
+
+
+async def test_a_recovery_that_fails_at_start_does_not_stop_the_worker(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    settings = Settings(_env_file=None, metrics_port=0)
+    with caplog.at_level(logging.WARNING, logger="lawc.worker"):
+        await worker_module.recover_stalled_jobs_at_start(_NoWorkers(), settings)  # type: ignore[arg-type]
+    assert "stalled jobs not recovered" in caplog.text
+
+
+def test_each_queue_worker_cuts_its_jobs_short_after_the_shutdown_grace() -> None:
+    # On SIGTERM every queue's worker waits this long for its jobs, then cuts them short
+    # (a run is closed and queued again: tests/runs/test_stalled_jobs.py), well inside
+    # the Compose file's stop_grace_period (tests/deploy/test_compose_prod.py).
+    settings = Settings(_env_file=None, worker_shutdown_grace_seconds=12)
+    grace = {
+        options["name"]: options["shutdown_graceful_timeout"] for options in queue_workers(settings)
+    }
+    assert grace == dict.fromkeys(
+        ("runs", "webhooks", "webhook-dispatch", "healer-triage", "healer"), 12
+    )
+    assert Settings(_env_file=None).worker_shutdown_grace_seconds == 30
+
+
+class _QueueWorkers:
+    """Stands in for the procrastinate app in `_run_queue_workers`.
+
+    A worker for a queue in `returns` returns at once, as procrastinate's does when its
+    loop ends without a stop asked for. The others run until cancelled, then, as
+    procrastinate's do, finish their jobs (a moment, longer for each later worker) and
+    re-raise the cancellation; a second cancellation meanwhile cuts that short, which
+    in procrastinate leaves the worker registered.
+    """
+
+    def __init__(self, returns: frozenset[str] = frozenset()) -> None:
+        self.returns = returns
+        self.started: list[str] = []
+        self.cancelled: list[str] = []
+        self.cut_short: list[str] = []
+
+    async def run_worker_async(self, **options: Any) -> None:
+        name = str(options["name"])
+        self.started.append(name)
+        if name in self.returns or not options["wait"]:
+            return
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled.append(name)
+            try:
+                await asyncio.sleep(0.02 * len(self.cancelled))
+            except asyncio.CancelledError:
+                self.cut_short.append(name)
+            raise
+
+
+async def test_a_queue_worker_that_stops_on_its_own_stops_the_worker() -> None:
+    # Its queue would otherwise go unserved while the process looked healthy; exiting
+    # lets Docker restart the whole worker.
+    app = _QueueWorkers(returns=frozenset({"webhook-dispatch"}))
+    settings = Settings(_env_file=None)
+    with pytest.raises(RuntimeError, match=r"webhook-dispatch.*stopped on its own"):
+        await asyncio.wait_for(
+            worker_module._run_queue_workers(
+                app,  # type: ignore[arg-type]
+                settings,
+                wait=True,
+                install_signal_handlers=False,
+            ),
+            timeout=10,
+        )
+    names = [options["name"] for options in queue_workers(settings)]
+    assert sorted(app.cancelled) == sorted(name for name in names if name != "webhook-dispatch")
+    assert app.cut_short == []
+
+
+async def test_without_waiting_each_queue_worker_returns_once_its_queue_is_empty() -> None:
+    # `wait=False` (the tests' drain) is not a stop on its own: every worker runs to the end.
+    app = _QueueWorkers()
+    settings = Settings(_env_file=None)
+    await worker_module._run_queue_workers(
+        app,  # type: ignore[arg-type]
+        settings,
+        wait=False,
+        install_signal_handlers=False,
+    )
+    assert sorted(app.started) == sorted(options["name"] for options in queue_workers(settings))
+    assert app.cancelled == []
+
+
+async def test_a_stop_asked_for_is_not_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    # SIGTERM cancels every worker; procrastinate's re-raise the cancellation.
+    stops: list[Callable[[], None]] = []
+
+    @contextlib.contextmanager
+    def on_stop(callback: Callable[[], None]) -> Any:
+        stops.append(callback)
+        yield
+
+    monkeypatch.setattr("procrastinate.signals.on_stop", on_stop)  # the worker calls it
+    app = _QueueWorkers()
+    settings = Settings(_env_file=None)
+    running = asyncio.create_task(
+        worker_module._run_queue_workers(
+            app,  # type: ignore[arg-type]
+            settings,
+            wait=True,
+            install_signal_handlers=True,
+        )
+    )
+    while len(app.started) < len(queue_workers(settings)):
+        await asyncio.sleep(0.01)
+    stops[0]()
+    await asyncio.wait_for(running, timeout=10)
+    assert sorted(app.cancelled) == sorted(app.started)
+    assert app.cut_short == []  # each worker was asked to stop once, and finished

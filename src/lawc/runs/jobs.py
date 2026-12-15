@@ -11,6 +11,9 @@
   job and an inline `lawc run` apart.
 - Every job goes through the pipeline (`lawc.pipeline.run_pipeline`): the run is
   staged, judged by the app's `VerdictProvider` and published only if `publishable`.
+- A run cut short by a stopping worker (SIGTERM, then
+  `LAWC_WORKER_SHUTDOWN_GRACE_SECONDS`) is closed `cancelled`, and the job queues the
+  same run again as a new job before it ends `aborted`: a deploy is not a stall.
 - The webhook tasks (`lawc.webhooks.jobs`: deliveries on queue `webhooks`, the
   dispatcher on `webhook-dispatch`) are registered too; the dispatcher runs every minute
   when the app is given a webhook runtime (docs/webhooks.md).
@@ -23,26 +26,37 @@
   moves the incident, queues a bounded retry or fallback-route run, and, with the healer
   enabled, queues `lawc.healer.heal` (queue `healer`) for an `open` or `unhealed`
   incident. Neither healer task takes a run's lock.
+- The worker's housekeeping (W18), on the `healer-triage` queue, scheduled when the app
+  is given a `Maintenance`: `lawc.recover_stalled_jobs` every five minutes retries once,
+  then fails, a job whose worker died with it `doing` (`recover_stalled_jobs`), so a run
+  job's lock is released; `lawc.prune_staged_items` every hour deletes a bounded number
+  of the staged items of finished runs past the retention (`prune_staged_items`). Not on
+  `runs`: its one slot can hold a run for an hour, and recovery must not wait behind the
+  run it is there to recover.
 
 procrastinate keeps its jobs in Postgres (ADR-0003); migration 0002 creates its tables.
 """
 
+import asyncio
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple, Protocol
 
-from procrastinate import App, PsycopgConnector
-from procrastinate.exceptions import AlreadyEnqueued
-from sqlalchemy import func, select
+from procrastinate import App, JobContext, PsycopgConnector
+from procrastinate.exceptions import AlreadyEnqueued, ConnectorException
+from procrastinate.job_context import AbortReason
+from procrastinate.jobs import Status
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.blobstore import BlobStore
 from lawc.collectors.registry import RegisteredSource, Registry, UnknownSourceError
 from lawc.config import Settings
-from lawc.db.models import Run, RunKind, RunVerdict, Source
+from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
+from lawc.db.models.staging import StagedItem
 from lawc.healer.incidents import (
     IncidentRecord,
     IncidentState,
@@ -76,6 +90,22 @@ VERDICT_WAIT_SECONDS = 30
 VERDICT_CHECKS = 20
 """How often it looks (about ten minutes) before it takes the publish as rolled back."""
 HEALABLE = (IncidentState.OPEN, IncidentState.UNHEALED)
+
+# The worker's housekeeping (W18). Both run on the triage queue: short jobs, and a worker
+# that a run (up to an hour) or a heal session never holds up. Not `runs`: its one slot
+# can hold a run for an hour, and recovery must not wait behind the run it recovers.
+MAINTENANCE_QUEUE = TRIAGE_QUEUE
+STALLED_TASK = "lawc.recover_stalled_jobs"
+STALLED_CRON = "*/5 * * * *"
+STALLED_RETRIES = 1
+"""A stalled job goes back to `todo` this many times; one that stalls again is failed."""
+RETENTION_TASK = "lawc.prune_staged_items"
+RETENTION_CRON = "17 * * * *"
+"""Every hour: a backlog (a backfill's) is worked off a bounded slice at a time."""
+RETENTION_BATCH = 1000
+"""Staged items deleted per transaction, so no delete holds its locks for long."""
+RETENTION_MAX_BATCHES = 20
+"""Batches per job: at most 20,000 items, so one job holds the triage queue for seconds."""
 
 
 def run_lock(source_key: str) -> str:
@@ -259,6 +289,153 @@ async def quarantined_runs(
     return int(count or 0)
 
 
+@dataclass(frozen=True)
+class Maintenance:
+    """What the housekeeping jobs use: the worker's settings and its database sessions."""
+
+    settings: Settings
+    sessions: async_sessionmaker[AsyncSession]
+
+
+@dataclass(frozen=True)
+class RecoveredJob:
+    """A stalled job and where recovery left it: `todo` (retried) or `failed`."""
+
+    id: int
+    task: str
+    queue: str
+    lock: str | None
+    attempts: int
+    status: Status
+
+
+async def recover_stalled_jobs(app: App, *, stalled_after: float) -> list[RecoveredJob]:
+    """Retry once, then fail, each `doing` job whose worker has stopped; return them.
+
+    procrastinate leaves a job `doing` when its worker dies without finishing it (SIGKILL
+    after a deploy's grace period, an OOM kill, a host reboot), and a run job holds its
+    source's lock `lawc.run:<key>` until then, so the source would never run again. A job
+    is stalled when its worker has sent no heartbeat for `stalled_after` seconds
+    (procrastinate's workers beat every 10 s), or its worker row is gone (a starting
+    worker prunes those silent for 30 s).
+
+    The first time, the job goes back to `todo` and runs again: a run reruns the source
+    (it closes the dead run's `running` row as abandoned), a delivery makes its attempt,
+    triage and heal jobs look at the state first. A job that stalls again is failed, so
+    one that kills its worker cannot loop. procrastinate fails, instead of retrying, a
+    job whose twin already waits under the same queueing lock. A job that moved on
+    meanwhile (another worker recovered it, or it finished late) is skipped.
+    """
+    recovered: list[RecoveredJob] = []
+    manager = app.job_manager
+    for job in await manager.get_stalled_jobs(seconds_since_heartbeat=stalled_after):
+        if job.id is None:  # pragma: no cover  (rows from the database always have one)
+            continue
+        extra = {"job_id": job.id, "task": job.task_name, "queue": job.queue, "lock": job.lock}
+        try:
+            if job.attempts < STALLED_RETRIES:
+                await manager.retry_job(job)
+            else:
+                await manager.finish_job(job, status=Status.FAILED, delete_job=False)
+        except ConnectorException as error:
+            log.info("stalled job moved on before recovery: %s", error, extra=extra)
+            continue
+        status = await manager.get_job_status_async(job.id)
+        log.warning(
+            "stalled job %s: its worker stopped while it ran",
+            "retried" if status is Status.TODO else "failed",
+            extra={**extra, "attempts": job.attempts, "status": status.value},
+        )
+        recovered.append(
+            RecoveredJob(
+                id=job.id,
+                task=job.task_name,
+                queue=job.queue,
+                lock=job.lock,
+                attempts=job.attempts,
+                status=status,
+            )
+        )
+    return recovered
+
+
+@dataclass(frozen=True)
+class Pruned:
+    """What one retention job did: items deleted, and items past the retention it left
+    for the next job (counted only when it stopped at its cap, else 0)."""
+
+    deleted: int
+    remaining: int
+
+
+async def prune_staged_items(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    older_than: timedelta,
+    now: datetime | None = None,
+    batch: int = RETENTION_BATCH,
+    max_batches: int = RETENTION_MAX_BATCHES,
+) -> Pruned:
+    """Delete the staged items of runs that finished more than `older_than` ago, `batch`
+    at a time, each batch in its own transaction, for at most `max_batches` batches.
+
+    The cap keeps one job short: it shares the triage queue (one job at a time) with
+    triage and stalled-job recovery. The job runs every hour, so a large backlog is
+    worked off over several; what it left is counted and logged.
+
+    Kept whatever their age: the items of a run still `running`, of a `held` run (it may
+    yet be released from them) and of a `quarantined` run (they may be reprocessed after
+    a fix), and of each source's latest published run (the healer's last-good evidence,
+    `lawc.healer.bundle.find_evidence`). Published, blocked and never-judged runs need
+    theirs no more: a published run's text is in the published tables, and the others
+    are discovered again by later runs. The run rows themselves stay.
+    """
+    cutoff = (now or _utcnow()) - older_than
+    latest_published = (
+        select(func.max(Run.id))
+        .where(Run.verdict == RunVerdict.PUBLISHABLE)
+        .group_by(Run.source_id)
+    )
+    expired_runs = select(Run.id).where(
+        Run.status != RunStatus.RUNNING,
+        Run.finished_at < cutoff,
+        or_(Run.verdict.is_(None), Run.verdict.not_in([RunVerdict.HELD, RunVerdict.QUARANTINED])),
+        Run.id.not_in(latest_published),
+    )
+    expired_items = StagedItem.run_id.in_(expired_runs)
+    total, capped = 0, True
+    for _ in range(max_batches):
+        async with sessions.begin() as session:
+            chosen = select(StagedItem.id).where(expired_items).limit(batch)
+            deleted = len(
+                (
+                    await session.execute(
+                        delete(StagedItem).where(StagedItem.id.in_(chosen)).returning(StagedItem.id)
+                    )
+                ).all()
+            )
+        total += deleted
+        if deleted < batch:
+            capped = False
+            break
+    remaining = 0
+    if capped:
+        async with sessions() as session:
+            counted = select(func.count()).select_from(StagedItem).where(expired_items)
+            remaining = await session.scalar(counted) or 0
+    log.info(
+        "staged items pruned: %s deleted, %s left for the next job",
+        total,
+        remaining,
+        extra={
+            "deleted": total,
+            "remaining": remaining,
+            "older_than_days": older_than / timedelta(days=1),
+        },
+    )
+    return Pruned(deleted=total, remaining=remaining)
+
+
 class RunApp(App):
     """procrastinate's App, knowing the registry its tasks and periodic jobs come from."""
 
@@ -275,6 +452,7 @@ def create_app(
     verdicts: VerdictProvider | None = None,
     webhooks: RuntimeFactory | None = None,
     healer: HealerFactory | None = None,
+    maintenance: Maintenance | None = None,
 ) -> RunApp:
     """The app with its tasks and one periodic job per enabled source.
 
@@ -285,6 +463,8 @@ def create_app(
     webhook tasks are registered but nothing schedules them. `healer` gives the healer's
     tasks their runtime, and gives a `HealthEvaluator` without a hook the one that queues
     the triage job; without it the healer's tasks are registered but nothing queues them.
+    `maintenance` gives the housekeeping tasks what they use and schedules them; without
+    it they are registered but nothing schedules them.
     """
     app = RunApp(connector=PsycopgConnector(conninfo=conninfo), registry=registry)
     provider = verdicts if verdicts is not None else default_verdict_provider()
@@ -297,6 +477,7 @@ def create_app(
         provider.on_triage = queue_triage
 
     async def _run(
+        context: JobContext,
         source: str,
         kind: RunKind,
         route: str | None = None,
@@ -308,13 +489,14 @@ def create_app(
             msg = "this app was built without a run environment; it can only defer jobs"
             raise RuntimeError(msg)
         window = (date.fromisoformat(start), date.fromisoformat(end)) if start and end else None
+        since_at = datetime.fromisoformat(since) if since else None
         try:
             outcome = await run_pipeline(
                 environment(),
                 registry.get(source),
                 kind=kind,
                 route=route,
-                since=datetime.fromisoformat(since) if since else None,
+                since=since_at,
                 window=window,
                 verdicts=provider,
             )
@@ -323,10 +505,19 @@ def create_app(
             # request is covered by it, so the job ends without a second run.
             log.warning("%s", busy, extra={"source": source})
             return {"source": source, "status": "busy"}
+        except asyncio.CancelledError:
+            # The worker is stopping and its grace ran out (a deploy): the run is closed
+            # `cancelled` (run_source), and the same run waits for the next worker as a
+            # new job, so a deploy never counts as a stall. An abort someone asked for
+            # stands.
+            if context.abort_reason() is AbortReason.SHUTDOWN:
+                await _queue_again(app, source, kind, route=route, since=since_at, window=window)
+            raise
         return outcome.summary()
 
-    @app.task(name=RUN_TASK, queue=QUEUE)
+    @app.task(name=RUN_TASK, queue=QUEUE, pass_context=True)
     async def run_source_task(
+        context: JobContext,
         source: str,
         kind: str = RunKind.MANUAL.value,
         route: str | None = None,
@@ -334,12 +525,12 @@ def create_app(
         start: str | None = None,
         end: str | None = None,
     ) -> dict[str, Any]:
-        return await _run(source, RunKind(kind), route, since, start, end)
+        return await _run(context, source, RunKind(kind), route, since, start, end)
 
-    @app.task(name=SCHEDULED_TASK, queue=QUEUE)
-    async def scheduled_run(timestamp: int, source: str) -> dict[str, Any]:
+    @app.task(name=SCHEDULED_TASK, queue=QUEUE, pass_context=True)
+    async def scheduled_run(context: JobContext, timestamp: int, source: str) -> dict[str, Any]:
         log.info("scheduled run due", extra={"source": source, "timestamp": timestamp})
-        return await _run(source, RunKind.SCHEDULED)
+        return await _run(context, source, RunKind.SCHEDULED)
 
     for registered in registry.enabled():
         schedule = registered.config.schedule
@@ -353,7 +544,37 @@ def create_app(
         )(scheduled_run)
     register_webhooks(app, webhooks)
     _register_healer(app, healer)
+    _register_maintenance(app, maintenance)
     return app
+
+
+def _register_maintenance(app: RunApp, maintenance: Maintenance | None) -> None:
+    def needed() -> Maintenance:
+        if maintenance is None:
+            msg = "this app was built without maintenance settings; it can only defer jobs"
+            raise RuntimeError(msg)
+        return maintenance
+
+    @app.task(name=STALLED_TASK, queue=MAINTENANCE_QUEUE)
+    async def recover_task(timestamp: int) -> dict[str, Any]:
+        stalled_after = needed().settings.worker_stalled_after_seconds
+        recovered = await recover_stalled_jobs(app, stalled_after=stalled_after)
+        return {"recovered": [{"id": job.id, "status": job.status.value} for job in recovered]}
+
+    @app.task(name=RETENTION_TASK, queue=MAINTENANCE_QUEUE)
+    async def retention_task(timestamp: int) -> dict[str, Any]:
+        runtime = needed()
+        days = runtime.settings.worker_staged_item_retention_days
+        pruned = await prune_staged_items(runtime.sessions, older_than=timedelta(days=days))
+        return {"deleted": pruned.deleted, "remaining": pruned.remaining, "older_than_days": days}
+
+    if maintenance is not None:
+        app.periodic(cron=STALLED_CRON, periodic_id="stalled-jobs", queueing_lock=STALLED_TASK)(
+            recover_task
+        )
+        app.periodic(
+            cron=RETENTION_CRON, periodic_id="staged-item-retention", queueing_lock=RETENTION_TASK
+        )(retention_task)
 
 
 def _register_healer(app: RunApp, healer: HealerFactory | None) -> None:
@@ -403,6 +624,38 @@ async def defer_run(
         task_kwargs=task_kwargs,
     ).defer_async()
     return job_id
+
+
+async def _queue_again(
+    app: RunApp,
+    source: str,
+    kind: RunKind,
+    *,
+    route: str | None,
+    since: datetime | None,
+    window: tuple[date, date] | None,
+) -> None:
+    """Queue a run a stopping worker cut short again, as a new job (attempts 0)."""
+    extra: dict[str, Any] = {"source": source, "kind": kind.value, "route": route}
+    if window is not None:
+        extra["window"] = [day.isoformat() for day in window]
+    try:
+        job_id = await defer_run(app, source, kind=kind, route=route, since=since, window=window)
+    except AlreadyEnqueued:
+        # A waiting run of the source starts from the last published run too, so it
+        # covers this one; a backfill's window is in the log, to ask for again.
+        log.warning(
+            "run cut short by the stopping worker; a run of the source already waits,"
+            " so it is not queued again",
+            extra=extra,
+        )
+        return
+    except Exception as error:  # the database went away: the source's next run covers it
+        log.error("run cut short by the stopping worker, not queued again: %s", error, extra=extra)
+        return
+    log.warning(
+        "run cut short by the stopping worker: queued again", extra={**extra, "job_id": job_id}
+    )
 
 
 # --- the healer's jobs --------------------------------------------------------------- #

@@ -107,5 +107,8 @@ to them.
   - image: every push to `main` builds and pushes `ghcr.io/johnmathews/law-collector`
     (`latest` and `sha-<short sha>`) through `.github/workflows/release.yml`.
     Check: `gh run list --workflow release.yml --branch main --limit 1`
-  - home server: not live yet; W18 deploys it with Compose and What's Up Docker.
-    Check: none
+  - home server: `deploy/compose.prod.yml` on the home server's `law_collector_vm`,
+    once the owner's steps are done (`docs/operations.md` §8); What's Up Docker then
+    deploys each new `latest`. Not live yet.
+    Check: `uv run pytest tests/deploy --no-cov -q` checks the file anywhere; on the VM,
+    `docker compose -f compose.prod.yml ps --all`

@@ -1,10 +1,11 @@
 """The local demo key (docs/api.md §9): public on purpose, so it must fail closed.
 
 `lawc keys demo` seeds it, and only where `LAWC_ENV=local` was set explicitly. A request
-never creates it. A deployment that forgets `LAWC_ENV` gets the default, `local`, and
-that default must not open a key published in this repository. So each test says where
+never creates it. A deployment that forgets `LAWC_ENV` gets the default, `production`,
+and must not open a key published in this repository. So each test says where
 `LAWC_ENV` came from: nowhere (the default), an argument, the environment, or a `.env`
-file.
+file. The test process runs with `LAWC_ENV=test` (tests/conftest.py); "nowhere" and
+"a `.env` file" remove it first.
 """
 
 import shutil
@@ -50,6 +51,7 @@ def explicit_local(
     if source == "environment":
         patch.setenv("LAWC_ENV", "local")
         return Settings(_env_file=None, **values)
+    patch.delenv("LAWC_ENV")  # an environment variable outranks `.env`
     env_file = tmp_path / ".env"
     env_file.write_text("LAWC_ENV=local\n", encoding="utf-8")
     return Settings(_env_file=env_file, **values)
@@ -77,10 +79,16 @@ def _refused_like_an_unknown_key(client: TestClient, response: Response) -> None
 # --- the settings ---------------------------------------------------------------------- #
 
 
-def test_lawc_env_left_to_its_default_does_not_allow_demo_credentials() -> None:
+def test_lawc_env_left_to_its_default_does_not_allow_demo_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("LAWC_ENV")
+    monkeypatch.setenv("LAWC_DATABASE_URL", "postgresql+psycopg://lawc:real@db:5432/lawc")
+    for name, value in REAL_S3.items():
+        monkeypatch.setenv(name, value)
     settings = Settings(_env_file=None)
-    assert settings.env == "local"  # the default is still local, for tests and tools ...
-    assert settings.demo_credentials_allowed is False  # ... but it opens no demo credential
+    assert settings.env == "production"  # the default (W18) ...
+    assert settings.demo_credentials_allowed is False  # ... opens no demo credential
 
 
 @pytest.mark.parametrize("source", SOURCES)
@@ -115,15 +123,15 @@ def test_any_other_lawc_env_does_not_allow_demo_credentials(
 # --- a request never seeds it ------------------------------------------------------------ #
 
 
-async def test_without_lawc_env_the_demo_key_is_refused_like_an_unknown_key(
+async def test_outside_an_explicit_local_the_demo_key_is_refused_like_an_unknown_key(
     make_client: "MakeClient", sessions: async_sessionmaker[AsyncSession]
 ) -> None:
-    client = make_client()  # LAWC_ENV nowhere: the default
+    client = make_client()  # the test process's LAWC_ENV=test (tests/conftest.py)
     _refused_like_an_unknown_key(client, client.get("/v1/sources", headers=bearer(DEMO_API_KEY)))
     assert await _api_keys(sessions) == []
 
-    # Its row in the database (a local dump restored on a deployment that forgot
-    # LAWC_ENV) does not change that: the prefix is refused before the lookup.
+    # Its row in the database (a local dump restored on a deployment that is not
+    # LAWC_ENV=local) does not change that: the prefix is refused before the lookup.
     await _seed(sessions, Settings(_env_file=None, env="local"))
     _refused_like_an_unknown_key(client, client.get("/v1/sources", headers=bearer(DEMO_API_KEY)))
 
@@ -211,11 +219,18 @@ async def test_the_demo_key_cannot_be_seeded_unless_lawc_env_local_is_explicit(
     reason: str,
     production_settings: "Callable[..., Settings]",
     sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     if env == "production":
         settings = production_settings()
     elif env is None:
-        settings = Settings(_env_file=None)
+        # The default, production, with real credentials. Only while the settings are
+        # built: the database fixture's teardown reads the settings after the test.
+        with monkeypatch.context() as patch:
+            patch.delenv("LAWC_ENV")
+            for name, value in REAL_S3.items():
+                patch.setenv(name, value)
+            settings = Settings(_env_file=None, database_url=production_settings().database_url)
     else:
         settings = Settings(_env_file=None, env=env)
     with pytest.raises(PermissionError, match=reason):
@@ -240,6 +255,7 @@ async def test_a_stack_configured_from_env_example_seeds_and_admits_the_demo_key
     env_file = tmp_path / ".env"
     shutil.copyfile(REPO / ".env.example", env_file)
     lawc_env.setitem(Settings.model_config, "env_file", env_file)
+    lawc_env.delenv("LAWC_ENV")  # tests/conftest.py's LAWC_ENV=test would outrank .env
     lawc_env.setenv("LAWC_DATABASE_URL", fresh_database_url)
     get_settings.cache_clear()
 

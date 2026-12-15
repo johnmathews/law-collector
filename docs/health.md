@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15: the acceptance runs, and the gauges against the stored verdict after an apply failure, a raising provider, a raising hook, a failed transaction and a release ([the health tests](../tests/health/test_health_stored_verdict.py)); §6's consumer and §7.3's gauges against W12's triage and worker tests ([the run and triage jobs](../tests/runs/test_run_jobs.py), [the worker](../tests/runs/test_worker.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15: the acceptance runs, and the gauges against the stored verdict after an apply failure, a raising provider, a raising hook, a failed transaction and a release ([the health tests](../tests/health/test_health_stored_verdict.py)); §6's consumer, §7.1's restore at start and §7.3's gauges against the triage and worker tests ([the run and triage jobs](../tests/runs/test_run_jobs.py), [the worker](../tests/runs/test_worker.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -280,10 +280,12 @@ whichever path stored it:
 
 **After a restart** the gauges are empty until each source is judged again: the
 values live in the process. `lawc.health.restore_last_good(session_factory, sources)`
-sets the last-good gauge from the database; the worker should call it at start for its
-enabled sources (W18 wires it). Until then, the stale alert cannot fire for a source
-that is never judged after a restart; the home server's scrape-target alert covers a
-worker that is down altogether.
+sets the last-good gauge from the database, and the worker calls it at start for its
+enabled sources (W18, `lawc.runs.worker.restore_last_good_gauges`), so the stale alert
+still fires for a source that is never judged after a restart. A source with no
+publishable run yet keeps no gauge. If the database cannot be read then, the worker
+logs `last-good gauge not restored` and starts anyway. The home server's scrape-target
+alert covers a worker that is down altogether.
 
 ### 7.2 Metrics from other parts, on the dashboard
 
@@ -319,8 +321,8 @@ exists the rules see no data and stay quiet (`noDataState: OK`).
 
 ## 8. Grafana: dashboard and alert rules
 
-`deploy/grafana/` holds files in Grafana's file-provisioning format; W18 loads them
-into the home server's Grafana:
+`deploy/grafana/` holds files in Grafana's file-provisioning format; the owner loads
+them into the home server's Grafana ([operations §8](operations.md#8-owner-steps)):
 
 - `dashboards/law-collector-health.json`: one row per question. Is each source fresh
   (hours since its last good run), what was each source's latest verdict, documents per
@@ -366,6 +368,12 @@ listed in section 7.
 **The data source.** The rules name Prometheus by uid (`cethp6u3gnwg0b`, the home
 server's, from its reference export). If Grafana's uid differs, change it in every
 rule's `datasourceUid`; the test checks that all rules use one uid.
+
+**Testing the stale rule.** Waiting 36 hours to see it fire is slow. For an acceptance
+test, duplicate the rule in Grafana's UI under another title, set the copy's threshold
+`T` to a few minutes (`0.1` hours), wait for its Pushover message for a source whose last
+good run is older than that, then delete the copy. The rule in `alerts/health.json` stays
+at 36 hours: never commit a shorter threshold.
 
 ## 9. Known limits
 

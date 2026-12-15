@@ -175,7 +175,11 @@ database.
   tables above. A run whose verdict is not `publishable` writes no expressions and no
   events, so `as_of` reads keep serving the last good data. Its staged rows and raw
   files stay, and a `held` run can still be released ([held and quarantined
-  runs](pipeline.md#8-held-and-quarantined-runs)).
+  runs](pipeline.md#8-held-and-quarantined-runs)). The worker deletes the staged rows of
+  runs that finished more than 14 days ago, except a held or quarantined run's and each
+  source's latest publishable run's
+  ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)); raw files and
+  run rows stay.
 - **Unapplied effects** (`unapplied_effect`). Amendments a source knows about but has
   not yet applied to its consolidated text (F9). The table exists from M1 and stays
   empty until UK sources arrive in M2. Every API response carries an
@@ -198,7 +202,7 @@ database.
 | `unapplied_effect` | Known, unapplied amendments | Empty in M1 |
 | `tombstone` | Withdrawn works and expressions | Exactly one of `work_id`, `expression_id`; at most one per target |
 | `change_event` | The change feed | Append-only; `id` is the cursor; a withdrawal carries no provision text; a modification changes the version |
-| `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; kept after publishing |
+| `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; deleted 14 days after the run finished, unless the run is held, quarantined or its source's latest publishable run |
 | `api_key` | One API key: public `prefix`, `key_sha256` (the SHA-256 of the whole key, never the key), `owner`, `label`, `daily_quota` (NULL: the default), `created_at`, `revoked_at` | `prefix` unique, 12 of `a-z0-9`; `key_sha256` unique, lowercase hex; `owner` not empty; quota above 0; revoked no earlier than created; revoked, never deleted |
 | `api_usage` | A key's requests on one UTC day: `requests` (counted toward the quota) and `throttled` (refused with a 429) | Key (`api_key_id`, `day`); counts not negative; one atomic upsert per request ([API §4.3](api.md#43-the-usage-table)) |
 | `agent_session` | One repair-agent session, or one refused: `session_key`, `source_key`, `model`, `month` (the first day of the UTC month it counts against), the caps in force, `reserved_usd` (the session cap while running), `spent_usd` (the proxy's committed amount: the metered spend plus the worst case of any request in flight when the session stopped, or the whole cap when that is unknown), `refusal_reason` | `session_key` unique; `month` the first of a month, indexed; money `NUMERIC(12,6)`, not negative; `finished_at` set exactly when the status is not `running`; `spent_usd` set exactly when it is `finished` or `failed`; a refusal has a reason and reserves nothing ([repair agent §7](repair-agent.md#7-budget)) |

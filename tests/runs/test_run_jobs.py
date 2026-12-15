@@ -8,6 +8,7 @@ job while the first is running one, and a `queueing_lock` keeps at most one wait
 import asyncio
 import importlib.util
 import json
+import logging
 import shutil
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
@@ -20,11 +21,12 @@ import pytest
 from procrastinate import exceptions
 from procrastinate.jobs import Job, Status
 from prometheus_client import CollectorRegistry
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
 from lawc.config import Settings
-from lawc.db.models import ChangeEvent, FetchState, Run, RunKind, RunStatus, RunVerdict
+from lawc.db.models import ChangeEvent, FetchState, Run, RunKind, RunStatus, RunVerdict, Source
+from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.healer.bundle import BundleBuilder
 from lawc.healer.driver import HealDriver
 from lawc.healer.github import GitHubApp
@@ -47,6 +49,10 @@ from lawc.runs.jobs import (
     HEAL_QUEUE,
     HEAL_TASK,
     QUEUE,
+    RETENTION_BATCH,
+    RETENTION_CRON,
+    RETENTION_MAX_BATCHES,
+    RETENTION_TASK,
     RUN_TASK,
     SCHEDULED_TASK,
     TRIAGE_QUEUE,
@@ -54,6 +60,7 @@ from lawc.runs.jobs import (
     VERDICT_CHECKS,
     VERDICT_WAIT_SECONDS,
     HealerRuntime,
+    Maintenance,
     RunApp,
     _automatic_run,
     carry_out_triage,
@@ -66,6 +73,7 @@ from lawc.runs.jobs import (
     heal_incident,
     heal_lock,
     next_route,
+    prune_staged_items,
     rerun_delay,
     run_lock,
 )
@@ -1010,3 +1018,211 @@ async def test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr(
     assert "**4 of 4 fixtures pass**" in pull["body"]
     assert (incident.pr_number, incident.branch) == (1, pull["head"])
     assert not [r for r in github.requests if "merge" in r.url.path or r.method == "PUT"]
+
+
+# --- W18: staged-item retention ------------------------------------------------------ #
+
+NOW = datetime(2026, 12, 15, 3, 0, tzinfo=UTC)
+
+
+async def _run_with_items(
+    run_env: RunEnvironment,
+    source_id: int,
+    *,
+    status: RunStatus,
+    verdict: RunVerdict | None,
+    days_ago: float | None,
+    now: datetime = NOW,
+    items: int = 3,
+) -> int:
+    """A run of the source, finished `days_ago` before `now` (None: still running), with
+    `items` staged withdrawals."""
+    finished = None if days_ago is None else now - timedelta(days=days_ago)
+    started = (finished or now - timedelta(days=30)) - timedelta(minutes=10)
+    async with run_env.session_factory.begin() as session:
+        run = Run(
+            source_id=source_id,
+            status=status,
+            verdict=verdict,
+            started_at=started,
+            finished_at=finished,
+        )
+        session.add(run)
+        await session.flush()
+        session.add_all(
+            StagedItem(
+                run_id=run.id,
+                kind=StagedItemKind.WITHDRAWAL,
+                native_id=f"item-{run.id}-{n}",
+                ref={"native_id": f"item-{run.id}-{n}"},
+            )
+            for n in range(items)
+        )
+        return run.id
+
+
+async def _staged_runs(run_env: RunEnvironment) -> dict[int, int]:
+    async with run_env.session_factory() as session:
+        rows = await session.execute(
+            select(StagedItem.run_id, func.count()).group_by(StagedItem.run_id)
+        )
+        return {run_id: count for run_id, count in rows}
+
+
+async def _source(run_env: RunEnvironment, key: str) -> int:
+    async with run_env.session_factory.begin() as session:
+        source = Source(key=key, name=key, jurisdiction="XX")
+        session.add(source)
+        await session.flush()
+        return source.id
+
+
+async def test_staged_items_of_old_finished_runs_are_deleted_in_batches(
+    run_env: RunEnvironment,
+) -> None:
+    toy = await _source(run_env, "toy_source")
+    done, failed, ok = RunStatus.SUCCEEDED, RunStatus.FAILED, RunVerdict.PUBLISHABLE
+    old_published = await _run_with_items(run_env, toy, status=done, verdict=ok, days_ago=30)
+    old_blocked = await _run_with_items(
+        run_env, toy, status=failed, verdict=RunVerdict.BLOCKED, days_ago=30
+    )
+    never_judged = await _run_with_items(
+        run_env, toy, status=RunStatus.CANCELLED, verdict=None, days_ago=30
+    )
+    kept = {
+        # A held run may still be released, from its staged items (pipeline.md §8).
+        await _run_with_items(run_env, toy, status=done, verdict=RunVerdict.HELD, days_ago=30),
+        # A quarantined run's items may be reprocessed after a parser fix.
+        await _run_with_items(
+            run_env, toy, status=done, verdict=RunVerdict.QUARANTINED, days_ago=30
+        ),
+        # Still running (its worker may have died: the next run closes it).
+        await _run_with_items(run_env, toy, status=RunStatus.RUNNING, verdict=None, days_ago=None),
+        # Inside the retention window.
+        await _run_with_items(run_env, toy, status=done, verdict=ok, days_ago=13),
+    }
+    # Another source's only published run is old, but it is the latest: the healer's
+    # last-good evidence (docs/repair-agent.md) for that source.
+    other = await _source(run_env, "other_source")
+    kept.add(await _run_with_items(run_env, other, status=done, verdict=ok, days_ago=60))
+
+    pruned = await prune_staged_items(
+        run_env.session_factory, older_than=timedelta(days=14), now=NOW, batch=2
+    )
+
+    assert (pruned.deleted, pruned.remaining) == (9, 0)  # three runs of three, two at a time
+    remaining = await _staged_runs(run_env)
+    assert set(remaining) == kept
+    assert all(count == 3 for count in remaining.values())
+    assert not {old_published, old_blocked, never_judged} & set(remaining)
+    async with run_env.session_factory() as session:  # the runs themselves stay
+        assert await session.scalar(select(func.count()).select_from(Run)) == 8
+    # Nothing left to do: a second pass deletes nothing.
+    again = await prune_staged_items(
+        run_env.session_factory, older_than=timedelta(days=14), now=NOW
+    )
+    assert (again.deleted, again.remaining) == (0, 0)
+
+
+async def test_retention_keeps_held_quarantined_running_and_each_sources_latest_published_run(
+    run_env: RunEnvironment,
+) -> None:
+    # Every run here finished long before the retention window: only the keep rules keep
+    # them. The source's newest publishable run is old too, and kept as the latest.
+    done, ok = RunStatus.SUCCEEDED, RunVerdict.PUBLISHABLE
+    toy = await _source(run_env, "toy_source")
+    older_published = await _run_with_items(run_env, toy, status=done, verdict=ok, days_ago=40)
+    latest_published = await _run_with_items(run_env, toy, status=done, verdict=ok, days_ago=20)
+    held = await _run_with_items(run_env, toy, status=done, verdict=RunVerdict.HELD, days_ago=50)
+    quarantined = await _run_with_items(
+        run_env, toy, status=done, verdict=RunVerdict.QUARANTINED, days_ago=50
+    )
+    running = await _run_with_items(
+        run_env, toy, status=RunStatus.RUNNING, verdict=None, days_ago=None
+    )
+    other = await _source(run_env, "other_source")
+    others_latest = await _run_with_items(run_env, other, status=done, verdict=ok, days_ago=60)
+
+    pruned = await prune_staged_items(
+        run_env.session_factory, older_than=timedelta(days=14), now=NOW
+    )
+
+    assert pruned.deleted == 3
+    assert set(await _staged_runs(run_env)) == {
+        latest_published,
+        held,
+        quarantined,
+        running,
+        others_latest,
+    }
+    assert older_published not in await _staged_runs(run_env)
+
+
+async def test_a_retention_job_stops_at_its_batch_cap_and_logs_what_remains(
+    run_env: RunEnvironment, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A backfill can leave a large backlog; one job must not hold the triage queue while
+    # it deletes all of it. It stops after `max_batches`; the next hourly job goes on.
+    toy = await _source(run_env, "toy_source")
+    done, ok = RunStatus.SUCCEEDED, RunVerdict.PUBLISHABLE
+    await _run_with_items(run_env, toy, status=done, verdict=ok, days_ago=30, items=7)
+    await _run_with_items(run_env, toy, status=done, verdict=ok, days_ago=1)  # the latest
+
+    with caplog.at_level(logging.INFO, logger="lawc.runs.jobs"):
+        first = await prune_staged_items(
+            run_env.session_factory,
+            older_than=timedelta(days=14),
+            now=NOW,
+            batch=2,
+            max_batches=2,
+        )
+    assert (first.deleted, first.remaining) == (4, 3)
+    [record] = [r for r in caplog.records if r.getMessage().startswith("staged items pruned")]
+    assert (record.deleted, record.remaining) == (4, 3)  # type: ignore[attr-defined]
+
+    second = await prune_staged_items(
+        run_env.session_factory, older_than=timedelta(days=14), now=NOW, batch=2, max_batches=2
+    )
+    assert (second.deleted, second.remaining) == (3, 0)
+
+
+def test_a_retention_job_deletes_at_most_twenty_thousand_items() -> None:
+    assert (RETENTION_BATCH, RETENTION_MAX_BATCHES) == (1000, 20)
+
+
+async def test_retention_is_an_hourly_job_on_the_triage_queue_using_the_setting(
+    fresh_database_url: str, run_env: RunEnvironment, enabled_toy: RegisteredSource
+) -> None:
+    toy = await _source(run_env, "toy_source")
+    now, done, ok = datetime.now(UTC), RunStatus.SUCCEEDED, RunVerdict.PUBLISHABLE
+    await _run_with_items(run_env, toy, status=done, verdict=ok, days_ago=8, now=now)
+    latest = await _run_with_items(run_env, toy, status=done, verdict=ok, days_ago=0, now=now)
+    settings = Settings(_env_file=None, worker_staged_item_retention_days=7)
+    app = create_app(
+        conninfo=conninfo_from_url(fresh_database_url),
+        registry=Registry([enabled_toy]),
+        environment=lambda: run_env,
+        maintenance=Maintenance(settings=settings, sessions=run_env.session_factory),
+    )
+    task = app.periodic_registry.periodic_tasks[(RETENTION_TASK, "staged-item-retention")]
+    assert task.cron == RETENTION_CRON == "17 * * * *"
+    assert task.configure_kwargs["queueing_lock"] == RETENTION_TASK
+    assert app.tasks[RETENTION_TASK].queue == TRIAGE_QUEUE
+    async with app.open_async():
+        await app.tasks[RETENTION_TASK].defer_async(timestamp=1_800_000_000)
+        await app.run_worker_async(
+            queues=[TRIAGE_QUEUE], wait=False, install_signal_handlers=False, listen_notify=False
+        )
+        # Between :17 and :27 past each hour the periodic deferrer also queues that hour's
+        # job (procrastinate defers ticks up to 10 minutes late): look at ours alone.
+        [job] = [
+            job
+            for job in await jobs_of(app, RETENTION_TASK)
+            if job.task_kwargs.get("timestamp") == 1_800_000_000
+        ]
+        assert job.status == "succeeded"
+    assert set(await _staged_runs(run_env)) == {latest}
+
+
+def test_staged_items_are_kept_two_weeks_by_default() -> None:
+    assert Settings(_env_file=None).worker_staged_item_retention_days == 14

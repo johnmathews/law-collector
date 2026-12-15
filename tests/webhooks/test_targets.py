@@ -3,12 +3,16 @@
 from typing import TYPE_CHECKING
 
 import pytest
+from pydantic import ValidationError
 
+from lawc.config import Settings, get_settings
 from lawc.webhooks.targets import (
     MAX_URL_LENGTH,
+    RefusedHosts,
     TargetRefusedError,
     check_url,
     is_public_address,
+    parse_refused_hosts,
     pin,
 )
 
@@ -189,3 +193,111 @@ async def test_a_name_that_resolves_to_6to4_or_ipv4_compatible_is_refused(
     resolver.answers["tunnel.example.com"] = [address]
     with pytest.raises(TargetRefusedError, match="not a public internet address"):
         await pin("https://tunnel.example.com/x", resolver=resolver, allow_private=False)
+
+
+# --- W18: the deployment's own hosts (hairpin NAT) ----------------------------------- #
+#
+# The server's public hostname and the home's public address are global, so they pass
+# the public-address check; a webhook to them would go out and come back in through the
+# tunnel to law-collector itself. LAWC_WEBHOOK_REFUSED_HOSTS lists them. The addresses
+# below stand in for "the home's public address": any global address does.
+
+OWN = parse_refused_hosts("Laws.Example.org., 8.8.4.4, 2001:4860:4860::/48")
+
+
+def test_refused_hosts_are_parsed_from_a_comma_separated_list() -> None:
+    assert OWN.names == frozenset({"laws.example.org"})
+    assert [str(network) for network in OWN.networks] == ["8.8.4.4/32", "2001:4860:4860::/48"]
+    assert parse_refused_hosts("") == RefusedHosts()
+    assert parse_refused_hosts(" , ") == RefusedHosts()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # Compose joins optional parts that may be empty (deploy/compose.prod.yml).
+        "laws.example.org,,",
+        "laws.example.org,8.8.4.4,",
+        ",laws.example.org",
+        "laws.example.org,, ,8.8.4.4",
+        "laws.example.org,8.8.4.4,,,",
+    ],
+)
+def test_empty_entries_and_trailing_commas_are_skipped(value: str) -> None:
+    refused = parse_refused_hosts(value)
+    assert refused.names == frozenset({"laws.example.org"})
+    assert [str(network) for network in refused.networks] in ([], ["8.8.4.4/32"])
+    assert Settings(_env_file=None, webhook_refused_hosts=value).webhook_refused_hosts == value
+
+
+@pytest.mark.parametrize(
+    "entry", ["https://laws.example.org", "laws example.org", "10.0.0.0/33", "*.example.org"]
+)
+def test_a_refused_host_that_is_neither_a_name_nor_an_address_is_an_error(entry: str) -> None:
+    with pytest.raises(ValueError, match="LAWC_WEBHOOK_REFUSED_HOSTS"):
+        parse_refused_hosts(f"laws.example.org,{entry}")
+    with pytest.raises(ValidationError, match="LAWC_WEBHOOK_REFUSED_HOSTS"):
+        Settings(_env_file=None, webhook_refused_hosts=entry)
+
+
+def test_the_setting_defaults_to_no_refused_host() -> None:
+    assert Settings(_env_file=None).webhook_refused_hosts == ""
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://laws.example.org/hook",
+        "https://LAWS.example.ORG./hook",
+        "https://hooks.laws.example.org:8443/hook",  # under the name: the same tunnel
+        "https://8.8.4.4/hook",
+        "https://[2001:4860:4860::8888]/hook",
+        "https://[::ffff:8.8.4.4]/hook",  # the refused IPv4 address inside IPv6
+    ],
+)
+def test_a_url_naming_the_servers_own_host_is_refused(url: str) -> None:
+    with pytest.raises(TargetRefusedError, match="law-collector's own"):
+        check_url(url, allow_http=False, refused=OWN)
+
+
+@pytest.mark.parametrize(
+    "url", ["https://notlaws.example.org/hook", "https://example.org/hook", "https://8.8.8.8/x"]
+)
+def test_other_hosts_pass_the_refused_list(url: str) -> None:
+    assert check_url(url, allow_http=False, refused=OWN) == url
+
+
+async def test_a_name_resolving_to_the_servers_own_address_is_refused(
+    resolver: "FakeResolver",
+) -> None:
+    # A client's own name pointed at the home's public address: it passes check_url.
+    resolver.answers["loop.example.com"] = ["93.184.215.14", "8.8.4.4"]
+    assert check_url("https://loop.example.com/x", allow_http=False, refused=OWN)
+    with pytest.raises(TargetRefusedError, match=r"8\.8\.4\.4.*law-collector's own"):
+        await pin("https://loop.example.com/x", resolver=resolver, allow_private=False, refused=OWN)
+    resolver.answers["loop6.example.com"] = ["2001:4860:4860::8844"]
+    with pytest.raises(TargetRefusedError, match="law-collector's own"):
+        await pin("https://loop6.example.com/x", resolver=resolver, allow_private=True, refused=OWN)
+
+
+async def test_pin_refuses_the_servers_own_name_before_resolving(resolver: "FakeResolver") -> None:
+    resolver.answers["laws.example.org"] = ["93.184.215.14"]
+    with pytest.raises(TargetRefusedError, match="law-collector's own"):
+        await pin("https://laws.example.org/x", resolver=resolver, allow_private=False, refused=OWN)
+    assert resolver.asked == []
+
+
+async def test_without_a_list_the_guard_reads_the_process_settings(
+    monkeypatch: pytest.MonkeyPatch, resolver: "FakeResolver"
+) -> None:
+    # The callers (the watches route, each delivery attempt) pass no list: the guard
+    # reads LAWC_WEBHOOK_REFUSED_HOSTS from the process's settings.
+    resolver.answers["laws.example.org"] = ["93.184.215.14"]
+    assert check_url("https://laws.example.org/x", allow_http=False)
+    monkeypatch.setenv("LAWC_WEBHOOK_REFUSED_HOSTS", "laws.example.org,93.184.215.14")
+    get_settings.cache_clear()
+    with pytest.raises(TargetRefusedError, match="law-collector's own"):
+        check_url("https://laws.example.org/x", allow_http=False)
+    resolver.answers["other.example.com"] = ["93.184.215.14"]
+    with pytest.raises(TargetRefusedError, match="law-collector's own"):
+        await pin("https://other.example.com/x", resolver=resolver, allow_private=False)
