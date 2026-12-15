@@ -184,9 +184,11 @@ that writes it, because any client can send the header. Production, behind the
 Cloudflare tunnel, must set `CF-Connecting-IP` in the home-server role's `lawc`
 environment ([operations §8](operations.md)): without it every request has the tunnel's
 address, and 20 failures from anyone pause sign-in for everyone. So with
-`LAWC_ENV=production` the settings refuse to load without the header, and the API, the
-worker and every `lawc` command stop with a message that names it. The local stack leaves
-it unset.
+`LAWC_ENV=production` the settings refuse to load without the header. The API, the
+worker and every `lawc` command that reads the settings (`run`, `backfill`, `release`,
+`keys`, `accounts`, and `migrate` through Alembic) stop with a message that names it;
+`replay`, `new-source`, `sources`, `discover` and `openapi` read none and still run. The
+local stack leaves it unset.
 
 **Pruning.** A sign-in deletes that email's and that client's attempts older than the
 window, and, on success, the account's dead sessions (revoked, expired or idle). After a

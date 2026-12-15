@@ -18,8 +18,9 @@ follow-ups the W17 gate logged (#35–#39) and #32.
    timeout) is still to be seen on the first PR run.
 2. **Production refuses to start without `LAWC_WEB_CLIENT_IP_HEADER` (#36).** The check
    is a settings validator, like the cookie and http-origin refusals. So the API, the
-   worker, `migrate` and every `lawc` command stop with a message that names the setting
-   and says to put `CF-Connecting-IP` in `lawc.env`. The startup warning W17 added is
+   worker, `migrate` and every `lawc` command that reads the settings (`run`, `backfill`,
+   `release`, `keys`, `accounts`) stop with a message that names the setting and says to
+   put `CF-Connecting-IP` in `lawc.env`. The startup warning W17 added is
    gone. Confirmed by hand: `lawc worker` in production without the header exits 1
    with that message, and with it the worker starts.
    - Sequencing: the coordinator merges only once the home server's `lawc.env`
@@ -65,5 +66,7 @@ The coordinator granted these SURPRISEs:
   run code, and both the theme and Scalar inject styles at run time.
 - **No refusal limited to the API role.** The plan asked for a settings refusal, and
   every process reads the same `lawc.env`, so the worker refusing too is consistent and
-  fails closed. The coordinator accepted it: the deploy script migrates first, so a
-  missing header stops the deploy before it touches the running API.
+  fails closed. The home server's deploy script runs `migrate` on its own before `up`,
+  so there a missing header stops the deploy before it touches the running API. A plain
+  `up` would recreate the API first and leave it down, so `docs/operations.md` §2 now
+  says to run `migrate` first by hand too.

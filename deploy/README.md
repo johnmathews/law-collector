@@ -48,9 +48,11 @@ Optional:
 **`lawc.env`** holds the other `LAWC_*` settings for the API and the worker. One is
 required: `LAWC_WEB_CLIENT_IP_HEADER=CF-Connecting-IP`, the header that carries the
 client's address behind the Cloudflare tunnel. Without it (or without `lawc.env` at
-all) `migrate` refuses to start, so the API and the worker, which wait for it, never
-start either; `docker compose logs migrate` names the missing setting
-([web app §6](../docs/web-app.md#6-sign-in-throttling)). The rest are optional,
+all) `migrate` refuses to start, and `docker compose logs migrate` names the missing
+setting ([web app §6](../docs/web-app.md#6-sign-in-throttling)). The home server's
+deploy script runs `migrate` on its own first, so an upgrade stops there and the old API
+keeps serving. A plain `up` recreates the API and the worker before `migrate`, and they
+stay `Created`, with the API down ([operations §2](../docs/operations.md#2-deploying-and-upgrading)). The rest are optional,
 such as `LAWC_WEBHOOK_CONCURRENCY` or `LAWC_WORKER_STALLED_AFTER_SECONDS`
 ([`src/lawc/config.py`](../src/lawc/config.py); `.env.example` lists them with their
 defaults). The values the Compose file sets win over it: `LAWC_ENV` (`production`), the
