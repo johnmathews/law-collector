@@ -77,6 +77,15 @@ def test_the_app_runs_in_production_from_the_published_image(
     assert app["env_file"] == [{"path": "lawc.env", "required": False}]
 
 
+def test_the_api_gets_its_client_ip_header_from_lawc_env(compose: dict[str, Any]) -> None:
+    # Production settings refuse to start without LAWC_WEB_CLIENT_IP_HEADER (#36), and the
+    # operator's lawc.env is how it reaches the API: the file must be loaded, and the
+    # `environment` block, which wins over it, must not set the header (even to empty).
+    api = _services(compose)["api"]
+    assert {"path": "lawc.env", "required": False} in api["env_file"]
+    assert "LAWC_WEB_CLIENT_IP_HEADER" not in api["environment"]
+
+
 @pytest.mark.parametrize("service", APP)
 def test_the_healer_is_off(compose: dict[str, Any], service: str) -> None:
     assert _services(compose)[service]["environment"]["LAWC_HEALER_ENABLED"] == "false"
@@ -148,6 +157,7 @@ def test_the_api_port_traefik_reaches_serves_no_metrics(compose: dict[str, Any])
         database_url="postgresql+psycopg://lawc:unused@db.invalid:5432/lawc",
         s3_access_key_id="GKaaaaaaaaaaaaaaaaaaaaaaaa",
         s3_secret_access_key="unused",
+        web_client_ip_header="CF-Connecting-IP",
     )
     client = TestClient(serve_app(settings))
     assert client.get("/healthz").status_code == 200

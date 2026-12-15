@@ -168,6 +168,7 @@ async def test_demo_is_refused_unless_lawc_env_local_is_explicit(
         lawc_env.delenv("LAWC_ENV")
         lawc_env.setenv("LAWC_S3_ACCESS_KEY_ID", "GKaaaaaaaaaaaaaaaaaaaaaaaa")
         lawc_env.setenv("LAWC_S3_SECRET_ACCESS_KEY", "x")
+        lawc_env.setenv("LAWC_WEB_CLIENT_IP_HEADER", "CF-Connecting-IP")
     get_settings.cache_clear()
     assert await cli.main_async(["accounts", "demo"]) == 2
     err = capsys.readouterr().err

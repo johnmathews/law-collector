@@ -80,7 +80,15 @@ npm run test:e2e
 
 The tests name their keys `e2e <time>` and, even when a step fails, revoke every active
 `e2e` key and delete its watches afterwards, so repeated runs stay under the limit of
-10 keys. They run locally only: CI has no API with a demo account to run them against.
+10 keys.
+
+**In CI.** The `e2e` job in `.github/workflows/ci.yml` runs them on every code change
+against a fresh stack, with the demo account seeded under `LAWC_ENV=local`, and `ci-ok`
+needs it. Its screenshots and HTML report are in the run's `e2e-report` artifact (open
+the report with `npx playwright show-report <folder>`). With `CI` set, Playwright refuses
+a stray `test.only` (`forbidOnly`) and reports through the `list`, `github` and `html`
+reporters. It never retries a test, locally or in CI: an axe failure repeats, and a
+retry would hide a flaky step.
 
 ## 5. Screenshots
 

@@ -87,6 +87,7 @@ def production_settings(fresh_database_url: str) -> Callable[..., Settings]:
             "database_url": fresh_database_url,
             "s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
             "s3_secret_access_key": "a-real-secret",
+            "web_client_ip_header": "CF-Connecting-IP",
         }
         return Settings(_env_file=None, **(values | overrides))
 
@@ -142,7 +143,7 @@ def make_client(
 
 @pytest.fixture
 def client(make_client: MakeClient) -> TestClient:
-    """The app with the default local settings, on this test's database."""
+    """The app with the test settings (`LAWC_ENV=test`), on this test's database."""
     return make_client()
 
 

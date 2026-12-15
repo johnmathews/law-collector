@@ -5,6 +5,9 @@ COMPOSE ?= docker compose
 WAIT_TIMEOUT ?= 300
 # What `make check` compares your change with.
 BASE ?= origin/main
+# Keep each parallel leg's output together (GNU make 4.0+). macOS ships GNU make 3.81,
+# which has no --output-sync: there the legs' output interleaves, and the result is the same.
+OUTPUT_SYNC := $(if $(filter 3.%,$(MAKE_VERSION)),,--output-sync=target)
 
 .DEFAULT_GOAL := help
 
@@ -23,7 +26,7 @@ check: ## What CI runs for your change: docs gates only if docs-only, else every
 	if [ "$$scope" = docs ]; then \
 		$(MAKE) --no-print-directory docs-check; \
 	else \
-		$(MAKE) --no-print-directory -j 5 --output-sync=target ruff typecheck test web-check docs-check; \
+		$(MAKE) --no-print-directory -j 5 $(OUTPUT_SYNC) ruff typecheck test web-check docs-check; \
 	fi
 
 lint: ruff typecheck ## All static checks: ruff and mypy (in parallel with make -j)

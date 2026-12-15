@@ -8,6 +8,7 @@ scaffold, local stack and CI exist; the collectors and the API are being built.
 Design documents live in `docs/`, and the development log in `journal/`.
 
 - [Documentation](docs/README.md): architecture, data model, ADRs (start at [decisions in force](docs/adr/in-force.md)), source onboarding and the docs CI gates.
+- [The subscriber web app](docs/web-app.md) at `/app`: sign-in, API keys, usage and watches (`web/`).
 
 ## Run it locally
 
@@ -46,8 +47,10 @@ Stop it with `make down`. The data stays in named Docker volumes (`law-collector
 `law-collector_garage-meta`, `law-collector_garage-data`) and is there on the next
 `make up`, from any checkout.
 
-**Demo login:** `demo@example.com` / `demo-password` (username `demo`), local only. The
-accounts that use it arrive with the API keys and the subscriber web app.
+**Demo login:** `demo@example.com` / `demo-password` (username `demo`), local only.
+`LAWC_ENV=local uv run --env-file .env.example lawc accounts demo` seeds it, and it signs
+in to the subscriber web app at `http://localhost:8100/app/` once `make web-build` has
+built it ([web app](docs/web-app.md)). `lawc keys demo` seeds the demo API key.
 
 ## Develop
 
@@ -68,9 +71,10 @@ and replays sources (`uv run lawc --help`; [the collector framework](docs/collec
 ## CI and releases
 
 - `.github/workflows/ci.yml` runs on every pull request and push to `main`: lint, types,
-  tests and a Docker build in parallel, then `ci-ok`, which passes only when all of them
-  pass. `ci-ok` is the one check required to merge into `main`. A docs-only change skips
-  the four legs, and `ci-ok` passes.
+  tests, the web app's checks, its end-to-end and accessibility tests, and a Docker build
+  in parallel, then `ci-ok`, which passes only when all of them pass. `ci-ok` is the one
+  check required to merge into `main`. A docs-only change skips those six legs, and
+  `ci-ok` passes.
 - `.github/workflows/docs.yml` checks links, doc status stamps and the ADR digest
   (`docs-ok`). It reports on every change but does not block a merge.
 - `.github/workflows/release.yml` builds the image on every push to `main` that changes

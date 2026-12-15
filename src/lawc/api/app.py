@@ -12,8 +12,8 @@ What it serves:
   from another host; its Content-Security-Policy makes the browser enforce that.
 - `/guides/...`: the API guides, a static site that `docs-site/build.py` builds into
   `guides/` beside this module (the image builds it; a checkout needs a build first).
-  The same origin-only policy applies; without a build, `/guides` is a 404 problem that
-  says how to build it.
+  The same origin-only policy applies, and no script runs inline; without a build,
+  `/guides` is a 404 problem that says how to build it.
 - `/app/api/...`: the subscriber web app's own API, behind a session cookie
   (`lawc.api.routes.account`, docs/web-app.md). It is an app of its own, mounted before
   `/app`, so its routes always win, and it is not in the OpenAPI description.
@@ -29,7 +29,6 @@ reads the system clock.
 
 import importlib
 import json
-import logging
 import pkgutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -78,7 +77,6 @@ GUIDES_NOT_BUILT = (
     "The image builds them; the reference at /docs needs no build."
 )
 # The built web app (`web/`'s Vite build writes it here; served at /app).
-log = logging.getLogger("lawc.api")
 WEB_API_PREFIX = "/app/api"
 WEBAPP_DIR = Path(__file__).resolve().parent / "webapp"
 WEBAPP_NOT_BUILT = (
@@ -132,12 +130,14 @@ DOCS_CSP = "; ".join(
     ]
 )
 
-# The guides' pages carry small inline scripts (theme and navigation state), so scripts
-# may be inline; every file still comes from this origin only.
+# The guides share an origin with the web app, whose API at /app/api answers to a session
+# cookie, so no script on a guide page may run inline (issue #37): the build moves the
+# theme's inline scripts into files and fails on any it cannot move (docs-site/build.py).
+# The theme sets styles inline, so styles may be; every file comes from this origin only.
 GUIDES_CSP = "; ".join(
     [
         "default-src 'self'",
-        "script-src 'self' 'unsafe-inline'",
+        "script-src 'self'",
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data:",
         "font-src 'self' data:",
@@ -386,17 +386,6 @@ class LawcApi(FastAPI):
         return self.openapi_schema
 
 
-def _warn_about_settings(settings: Settings) -> None:
-    """Log what a production API should have set and has not."""
-    if settings.env == "production" and not settings.web_client_ip_header:
-        log.warning(
-            "LAWC_WEB_CLIENT_IP_HEADER is not set in production: sign-in throttling counts "
-            "every client by the proxy's address. Behind the Cloudflare tunnel, set it to "
-            "CF-Connecting-IP.",
-            extra={"setting": "LAWC_WEB_CLIENT_IP_HEADER"},
-        )
-
-
 def create_app(
     settings: Settings | None = None,
     *,
@@ -412,7 +401,6 @@ def create_app(
     built web app's, `WEBAPP_DIR` by default.
     """
     settings = settings or get_settings()
-    _warn_about_settings(settings)
     owned_engine = engine is None
     engine = engine or create_engine(settings)
 

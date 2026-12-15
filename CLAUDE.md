@@ -36,6 +36,8 @@ to them.
 | `uv run lawc run <key>` / `backfill <key> --from D --to D` | run a source now (`--defer` queues it for the worker) |
 | `uv run lawc replay <key> [--update]` | re-parse a source's golden fixtures and compare every field |
 | `uv run lawc new-source <key>` | scaffold a source package from `collectors/_template` |
+| `uv run lawc accounts create\|set-password\|disable\|list\|demo\|prune` | subscriber accounts for the web app (`docs/web-app.md` §2) |
+| `uv run lawc keys create\|list\|revoke\|demo` | API keys from the command line (`docs/api.md` §9) |
 
 ## Layout
 
@@ -64,8 +66,8 @@ to them.
   JSON routes are `/app/api` (`docs/web-app.md`). `brand/design-system/`: the design system
   it is built from (`docs/brand.md`).
 - `docs/` (architecture, ADRs) and `journal/` (dated `yymmdd-name.md` entries).
-- `.github/workflows/`: `ci.yml` (changes, then lint, types, test and docker-build in
-  parallel, then `ci-ok`), `docs.yml` (docs gates, `docs-ok`), `release.yml`.
+- `.github/workflows/`: `ci.yml` (changes, then lint, types, test, web, e2e and
+  docker-build in parallel, then `ci-ok`), `docs.yml` (docs gates, `docs-ok`), `release.yml`.
 
 ## Rules
 
@@ -94,12 +96,14 @@ to them.
   by skipping.
 - **Actions are pinned to commit SHAs**, with the release in a comment
   (`uses: owner/action@<40-char sha> # v1.2.3`). Tags can move; a SHA cannot. Dependabot
-  (`.github/dependabot.yml`) opens weekly PRs to bump the pins and `uv.lock`.
+  (`.github/dependabot.yml`) opens weekly PRs to bump the pins, `uv.lock` and
+  `web/package-lock.json`.
 - **Local demo login:** `demo@example.com` / `demo-password` / username `demo`, from
   `LAWC_DEMO_*`. Local stacks only: a seed, and any check that accepts a demo credential,
   must use `Settings.demo_credentials_allowed`, which is true only when `LAWC_ENV=local`
   is set explicitly (a missing `LAWC_ENV` counts as not local). The demo API key is seeded
-  by `lawc keys demo`, never by a request (`docs/api.md` §9); W17 seeds the web sign-in.
+  by `lawc keys demo`, never by a request (`docs/api.md` §9); `lawc accounts demo` seeds the
+  web sign-in and links the demo key to it (`docs/web-app.md` §7).
 - **Local data survives.** The stack's data lives in named volumes of the fixed Compose
   project `law-collector`, shared by every checkout and worktree. Never run
   `docker compose down -v` or delete the volumes unless the owner asks.

@@ -100,6 +100,7 @@ def test_production_refuses_the_local_only_credentials(monkeypatch: pytest.Monke
     monkeypatch.setenv("LAWC_DATABASE_URL", "postgresql+psycopg://lawc:real@db:5432/lawc")
     monkeypatch.setenv("LAWC_S3_ACCESS_KEY_ID", "GKaaaaaaaaaaaaaaaaaaaaaaaa")
     monkeypatch.setenv("LAWC_S3_SECRET_ACCESS_KEY", "a-real-secret")
+    monkeypatch.setenv("LAWC_WEB_CLIENT_IP_HEADER", "CF-Connecting-IP")
     assert Settings(_env_file=None).env == "production"
 
 
@@ -148,6 +149,7 @@ def test_without_lawc_env_the_settings_are_production(monkeypatch: pytest.Monkey
     monkeypatch.setenv("LAWC_DATABASE_URL", "postgresql+psycopg://lawc:real@db:5432/lawc")
     monkeypatch.setenv("LAWC_S3_ACCESS_KEY_ID", "GKaaaaaaaaaaaaaaaaaaaaaaaa")
     monkeypatch.setenv("LAWC_S3_SECRET_ACCESS_KEY", "a-real-secret")
+    monkeypatch.setenv("LAWC_WEB_CLIENT_IP_HEADER", "CF-Connecting-IP")
     settings = Settings(_env_file=None)
     assert settings.env == "production"
     assert settings.env_declared is False
@@ -220,6 +222,7 @@ def test_production_refuses_a_session_cookie_without_secure() -> None:
         "database_url": "postgresql+psycopg://lawc:real@db:5432/lawc",
         "s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
         "s3_secret_access_key": "a-real-secret",
+        "web_client_ip_header": "CF-Connecting-IP",
     }
     with pytest.raises(ValidationError, match="LAWC_WEB_COOKIE_SECURE"):
         Settings(_env_file=None, env="production", web_cookie_secure=False, **real)
@@ -253,6 +256,7 @@ def test_production_refuses_plain_http_allowed_origins() -> None:
         "database_url": "postgresql+psycopg://lawc:real@db:5432/lawc",
         "s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
         "s3_secret_access_key": "a-real-secret",
+        "web_client_ip_header": "CF-Connecting-IP",
     }
     with pytest.raises(ValidationError, match="LAWC_WEB_ALLOWED_ORIGINS"):
         Settings(_env_file=None, web_allowed_origins="https://a.example, http://b.example", **real)
@@ -265,3 +269,81 @@ def test_sign_in_hashing_and_the_per_email_limit_have_defaults() -> None:
     settings = Settings(_env_file=None)
     assert settings.account_password_hash_concurrency == 2
     assert settings.account_login_email_max_failures == 50
+
+
+# --- #36: production needs the trusted proxy's client-IP header -------------------------- #
+
+REAL_PRODUCTION: dict[str, Any] = {
+    "env": "production",
+    "database_url": "postgresql+psycopg://lawc:real@db:5432/lawc",
+    "s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
+    "s3_secret_access_key": "a-real-secret",
+}
+
+
+def test_production_refuses_to_start_without_the_client_ip_header() -> None:
+    # Unset, sign-in throttling would count every caller as the proxy's one address.
+    with pytest.raises(ValidationError) as refused:
+        Settings(_env_file=None, **REAL_PRODUCTION)
+    message = str(refused.value)
+    assert "LAWC_WEB_CLIENT_IP_HEADER" in message
+    assert "proxy's address" in message
+    assert "CF-Connecting-IP" in message
+    assert "lawc.env" in message  # where the operator puts it
+
+
+def test_production_refuses_a_client_ip_header_of_only_spaces() -> None:
+    with pytest.raises(ValidationError, match="LAWC_WEB_CLIENT_IP_HEADER"):
+        Settings(_env_file=None, web_client_ip_header="   ", **REAL_PRODUCTION)
+
+
+def test_production_starts_with_the_client_ip_header() -> None:
+    settings = Settings(_env_file=None, web_client_ip_header="CF-Connecting-IP", **REAL_PRODUCTION)
+    assert (settings.env, settings.web_client_ip_header) == ("production", "CF-Connecting-IP")
+
+
+@pytest.mark.parametrize("env", ["local", "test"])
+def test_local_and_test_start_without_the_client_ip_header(env: str) -> None:
+    assert Settings(_env_file=None, env=env).web_client_ip_header == ""
+
+
+PRODUCTION_ENVIRONMENT = {
+    "LAWC_ENV": "production",
+    "LAWC_DATABASE_URL": "postgresql+psycopg://lawc:real@db:5432/lawc",
+    "LAWC_S3_ACCESS_KEY_ID": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
+    "LAWC_S3_SECRET_ACCESS_KEY": "a-real-secret",
+}
+
+
+@pytest.mark.parametrize("header", ["CF-Connecting-IP", None])
+def test_the_worker_role_starts_in_production_only_with_the_client_ip_header(
+    monkeypatch: pytest.MonkeyPatch, header: str | None
+) -> None:
+    # The refusal is in the settings, so every role stops on it, not only the API: the
+    # container's `lawc worker`, here with the real worker loop replaced.
+    import lawc.cli
+
+    started: list[Settings] = []
+
+    async def fake_worker(settings: Settings) -> None:
+        started.append(settings)
+
+    monkeypatch.setattr(lawc.cli, "run_worker", fake_worker)
+    monkeypatch.setattr(Settings, "model_config", {**Settings.model_config, "env_file": None})
+    for name, value in PRODUCTION_ENVIRONMENT.items():
+        monkeypatch.setenv(name, value)
+    if header is None:
+        monkeypatch.delenv("LAWC_WEB_CLIENT_IP_HEADER", raising=False)
+    else:
+        monkeypatch.setenv("LAWC_WEB_CLIENT_IP_HEADER", header)
+    get_settings.cache_clear()
+    try:
+        if header is None:
+            with pytest.raises(ValidationError, match="LAWC_WEB_CLIENT_IP_HEADER"):
+                lawc.cli.main(["worker"])
+            assert started == []
+        else:
+            assert lawc.cli.main(["worker"]) == 0
+            assert [s.web_client_ip_header for s in started] == [header]
+    finally:
+        get_settings.cache_clear()

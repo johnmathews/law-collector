@@ -227,9 +227,13 @@ Only the owner can do these; nothing in this repository does them.
   not trust that address as local: it would let the internet in.
 - **The web app's client address.** Set `LAWC_WEB_CLIENT_IP_HEADER=CF-Connecting-IP` in
   the home-server role's `lawc` environment (`lawc.env`), and only there, behind the
-  tunnel, where every request carries that header from Cloudflare. Without it, sign-in
-  throttling counts every client as the tunnel's one address, and the API logs a
-  warning at startup ([web app §6](web-app.md#6-sign-in-throttling)).
+  tunnel, where every request carries that header from Cloudflare. Without it, every
+  process that reads the settings refuses to start in production, because sign-in
+  throttling would count every client as the tunnel's one address
+  ([web app §6](web-app.md#6-sign-in-throttling)). `migrate` is the first: it stops,
+  the API and the worker wait for it and never start, and the reason is in `migrate`'s
+  log (`docker compose -f compose.prod.yml logs migrate`). A deploy without the header
+  therefore stops before it touches a running API.
 - **Cloudflare Access.** In Cloudflare Zero Trust, give the API hostname's Access
   application a **Bypass** policy for everyone, by hand: API clients send a key, not a
   browser login.

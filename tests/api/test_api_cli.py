@@ -190,6 +190,7 @@ async def test_demo_refuses_unless_lawc_env_local_is_set_explicitly(
     if env in {"production", None}:  # the database is already the test's own
         lawc_env.setenv("LAWC_S3_ACCESS_KEY_ID", "GKaaaaaaaaaaaaaaaaaaaaaaaa")
         lawc_env.setenv("LAWC_S3_SECRET_ACCESS_KEY", "a-real-secret")
+        lawc_env.setenv("LAWC_WEB_CLIENT_IP_HEADER", "CF-Connecting-IP")
     get_settings.cache_clear()
     assert await cli.main_async(["keys", "demo"]) == 2
     out, err = capsys.readouterr()

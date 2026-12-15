@@ -227,8 +227,10 @@ def client_ip(request: Request, settings: Settings) -> str:
 def check_origin(request: Request, settings: Settings) -> None:
     """Refuse a request a browser sent from another origin (403 `csrf-check-failed`).
 
-    The API's own origin is its host over https (TLS may end at a proxy in front of it) or
-    over the scheme the request arrived with.
+    The API's own origin is its host over https, also when the request arrived over http
+    (TLS may end at a proxy in front of it, as the Cloudflare tunnel does). Its host over
+    plain http counts only with `LAWC_ENV=local`, whose stack serves http; elsewhere an
+    http origin passes only if `web_allowed_origins` names it (production refuses those).
     """
     origin = request.headers.get("origin")
     if origin is None:
@@ -241,7 +243,9 @@ def check_origin(request: Request, settings: Settings) -> None:
         return
     origin = origin.lower()
     host = request.url.netloc.lower()
-    own = {f"https://{host}", f"{request.url.scheme}://{host}"}
+    own = {f"https://{host}"}
+    if settings.env == "local":
+        own.add(f"http://{host}")
     if origin in own or origin in settings.web_allowed_origin_set:
         return
     raise ProblemError(

@@ -239,6 +239,7 @@ def test_the_runtime_from_production_settings_refuses_the_local_key(
         "database_url": "postgresql+psycopg://lawc:real@db:5432/lawc",
         "s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
         "s3_secret_access_key": "x",
+        "web_client_ip_header": "CF-Connecting-IP",
     }
     registry = Registry(sources.values())
     with pytest.raises(SigningKeyRefusedError):
