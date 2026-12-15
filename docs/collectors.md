@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the collector and run tests](../tests/runs/test_run_service.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the collector and run tests](../tests/runs/test_run_service.py), [the worker's webhook wiring](../tests/webhooks/test_worker_wiring.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -257,6 +257,18 @@ Both run the source through `lawc.pipeline.run_pipeline`. The verdict provider i
 `verdicts` argument of `create_app`, by default W6's rules
 (`lawc.pipeline.default_verdict_provider()`).
 
+The same app also holds the webhook tasks, on two queues of their own: the dispatcher
+`lawc.webhooks.dispatch` (a periodic job, every minute) on `webhook-dispatch`, and
+`lawc.webhooks.deliver` (one attempt of one delivery; first attempts at priority 10,
+retries at 0) on `webhooks`. `run_worker` passes `create_app` a `webhooks` factory and
+runs three procrastinate workers in one process on that app: one on the `runs` queue,
+one job at a time; one on `webhooks`, `LAWC_WEBHOOK_CONCURRENCY` jobs at a time (4 by
+default); and one on `webhook-dispatch`, one at a time. So a slow webhook receiver never
+holds up a run or the dispatcher, nor a long run the webhooks
+([webhooks §3](webhooks.md#3-from-a-published-event-to-a-delivery)). The dispatcher does
+not share the runs worker because that worker's one slot can be taken by a run for an
+hour.
+
 Two locks keep runs of one source apart:
 
 1. **The job lock.** Every run job of a source carries procrastinate's `lock` and
@@ -270,7 +282,8 @@ Two locks keep runs of one source apart:
 
 The worker serves `/metrics` on `LAWC_METRICS_PORT` (9100). Started before the
 migrations (a fresh `make up`), it waits, logging `run make migrate`, until
-procrastinate's tables exist. On SIGTERM it finishes the job in hand and stops.
+procrastinate's tables exist. On SIGTERM or SIGINT all three of its workers finish the jobs
+in hand and stop.
 
 **Upgrading procrastinate.** Migration 0002 applies procrastinate 3.12.0's
 `schema.sql`, vendored next to it in `migrations/versions/`, so the schema is part of

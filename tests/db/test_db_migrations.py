@@ -38,6 +38,8 @@ STAGING_TABLES = {"staged_item"}
 API_TABLES = {"api_key", "api_usage"}
 # Migration 0005 adds the repair agent's budget record (W11).
 HEALER_TABLES = {"agent_session"}
+# Migration 0006 adds watches and webhook deliveries (W15).
+WEBHOOK_TABLES = {"watch", "webhook_delivery", "webhook_attempt", "webhook_dispatch_state"}
 M1_FUNCTIONS = {
     "lawc_append_only",
     "lawc_change_event_serialize",
@@ -101,7 +103,7 @@ def test_offline_sql_creates_the_extension_and_every_table(
     command.upgrade(config, "head", sql=True)
     sql = config.output_buffer.getvalue()
     assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
-    for table in M1_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES:
+    for table in M1_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES | WEBHOOK_TABLES:
         assert f"CREATE TABLE {table} " in sql, table
 
 
@@ -113,9 +115,16 @@ def test_upgrade_downgrade_upgrade(
     command.upgrade(config, "head")
     upgraded = _schema(empty_database_url)
     # Migration 0002 adds procrastinate's queue tables (W5), 0003 the staging table (W6),
-    # 0004 the API's keys and usage (W13), 0005 the agent's budget record (W11).
+    # 0004 the API's keys and usage (W13), 0005 the agent's budget record (W11), 0006
+    # watches and webhook deliveries (W15).
     assert upgraded["tables"] == (
-        M1_TABLES | QUEUE_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES | {"alembic_version"}
+        M1_TABLES
+        | QUEUE_TABLES
+        | STAGING_TABLES
+        | API_TABLES
+        | HEALER_TABLES
+        | WEBHOOK_TABLES
+        | {"alembic_version"}
     )
     assert "vector" in upgraded["extensions"]
     assert upgraded["functions"] == M1_FUNCTIONS
@@ -155,6 +164,92 @@ def test_0005_downgrades_to_0004_and_back(
     assert tables >= API_TABLES
     command.upgrade(config, "0005")
     assert _schema(empty_database_url)["tables"] >= HEALER_TABLES
+
+
+def test_0006_downgrades_to_0005_and_back(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+    command.downgrade(config, "0005")
+    tables = _schema(empty_database_url)["tables"]
+    assert not tables & WEBHOOK_TABLES
+    assert tables >= HEALER_TABLES
+    command.upgrade(config, "0006")
+    assert _schema(empty_database_url)["tables"] >= WEBHOOK_TABLES
+    # The dispatcher's one cursor row is there from the start.
+    engine = create_engine(_sync_url(empty_database_url), poolclass=NullPool)
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT id, last_event_id FROM webhook_dispatch_state")).all()
+    finally:
+        engine.dispose()
+    assert [tuple(row) for row in rows] == [(1, 0)]
+
+
+def _index_names(url: str, table: str) -> set[str]:
+    engine = create_engine(_sync_url(url), poolclass=NullPool)
+    try:
+        with engine.connect() as conn:
+            return set(
+                conn.scalars(
+                    text("SELECT indexname FROM pg_indexes WHERE tablename = :t"), {"t": table}
+                )
+            )
+    finally:
+        engine.dispose()
+
+
+def test_0006_indexes_expressions_by_publication_date(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    """`/v1/publications?date=` reads expressions by `published_on`, then by id."""
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+    index = "ix_expression_published_on_id"
+    assert index in _index_names(empty_database_url, "expression")
+    command.downgrade(config, "0005")
+    assert index not in _index_names(empty_database_url, "expression")
+
+
+def test_0006_gives_each_watch_its_fairness_state(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    """docs/webhooks.md §4: the lease of a watch's one request in flight, its breaker, and
+    the index that finds its oldest pending delivery."""
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+    engine = create_engine(_sync_url(empty_database_url), poolclass=NullPool)
+    try:
+        with engine.connect() as conn:
+            columns = {
+                row.column_name: (row.data_type, row.is_nullable, row.column_default)
+                for row in conn.execute(
+                    text(
+                        "SELECT column_name, data_type, is_nullable, column_default "
+                        "FROM information_schema.columns WHERE table_name = 'watch' "
+                        "AND column_name IN "
+                        "('sending_until', 'consecutive_failures', 'paused_until')"
+                    )
+                )
+            }
+            index = conn.scalar(
+                text(
+                    "SELECT indexdef FROM pg_indexes "
+                    "WHERE indexname = 'ix_webhook_delivery_pending_watch_id_id'"
+                )
+            )
+    finally:
+        engine.dispose()
+    assert columns == {
+        "sending_until": ("timestamp with time zone", "YES", None),
+        "consecutive_failures": ("bigint", "NO", "'0'::bigint"),
+        "paused_until": ("timestamp with time zone", "YES", None),
+    }
+    assert index is not None
+    assert "(watch_id, id)" in index and "WHERE" in index and "'pending'" in index
+    command.downgrade(config, "0005")
+    assert not _schema(empty_database_url)["tables"] & WEBHOOK_TABLES
 
 
 def _diff(connection: Connection, metadata: MetaData) -> list[object]:

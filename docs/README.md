@@ -1,6 +1,6 @@
 # law-collector documentation
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the docs gates](../.github/workflows/docs.yml)). **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the docs gates](../.github/workflows/docs.yml)). **Supersedes:** none.
 
 > Purpose
 >
@@ -44,6 +44,11 @@
   (coverage, works as of a date, versions, provisions, diffs with a redline, the change
   feed and its cursor, publications, search), the Scalar reference at `/docs`, and the
   `lawc keys` command.
+- [Watches and signed webhooks](webhooks.md): `/v1/watches`, how published change
+  events become deliveries, Standard Webhooks `v2a` (ed25519) signing and verifying,
+  retries over about three days, the per-watch bound and breaker that keep a failing
+  receiver from holding up others, disabling, and the guard that keeps requests on the
+  public internet.
 - [The repair agent and its sandbox](repair-agent.md): how a repair session runs, the
   runner with no network and the egress proxy that alone holds the API key, the agent's
   tools and the tool channel, the budget and its alert, and the threat model.
