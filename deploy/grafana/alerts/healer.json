@@ -1,0 +1,253 @@
+{
+  "apiVersion": 1,
+  "groups": [
+    {
+      "orgId": 1,
+      "name": "law-collector healer",
+      "folder": "law-collector",
+      "interval": "1m",
+      "rules": [
+        {
+          "uid": "lawc-healer-fix-proposed",
+          "title": "law-collector: fix proposed",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "sum by (source) (lawc_healer_incidents{state=\"fix_proposed\"})",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: the repair agent proposed a fix that passes every golden fixture; review its pull request (heal/{{ $labels.source }}/...) and merge it if it is right",
+            "description": "lawc_healer_incidents counts the source's incidents in each state (law-collector docs/health.md section 7.3). Fires while any is fix_proposed: the agent's patch passed every fixture in the host's replay and a pull request waits for review. Branch protection requires a review, so nothing merges until the owner does it. Resolves when the source publishes again (the incident is healed). No data (the healer is not running yet) is OK. law-collector docs/repair-agent.md section 9."
+          },
+          "notification_settings": {
+            "receiver": "Pushover"
+          }
+        },
+        {
+          "uid": "lawc-healer-partly-healed",
+          "title": "law-collector: incident partly healed",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "sum by (source) (lawc_healer_incidents{state=\"partly_healed\"})",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: the repair agent's fix passes only some golden fixtures; finish the draft pull request (heal/{{ $labels.source }}/...) by hand",
+            "description": "lawc_healer_incidents counts the source's incidents in each state (law-collector docs/health.md section 7.3). Fires while any is partly_healed: with the agent's patch, some fixtures still fail in the host's replay. The patch is on a draft pull request with each fixture's result in its description. No data (the healer is not running yet) is OK. law-collector docs/repair-agent.md section 9."
+          },
+          "notification_settings": {
+            "receiver": "Pushover"
+          }
+        },
+        {
+          "uid": "lawc-healer-investigating-too-long",
+          "title": "law-collector: repair session lost",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (time() - lawc_healer_investigating_since_timestamp_seconds and lawc_healer_investigating_since_timestamp_seconds > 0)",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        3600
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: an incident has been investigating for over an hour, twice the repair session's timeout; its session is lost or the worker hangs",
+            "description": "lawc_healer_investigating_since_timestamp_seconds is when the source's current repair session started, 0 when none runs (law-collector docs/health.md section 7.3). Fires when that start is more than 3600 s ago: twice the default LAWC_HEALER_SESSION_TIMEOUT_SECONDS (1800), so change both together. The worker moves such an incident to unhealed (\"session lost\") at start and in each triage and heal job, so this fires only when that sweep cannot run: the worker hangs or cannot reach Postgres. Check the worker's logs and restart it. No data (the healer is not running yet) is OK. law-collector docs/repair-agent.md section 9."
+          },
+          "notification_settings": {
+            "receiver": "Pushover"
+          }
+        }
+      ]
+    }
+  ]
+}

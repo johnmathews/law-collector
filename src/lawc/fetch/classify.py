@@ -2,7 +2,9 @@
 
 The order matters. A bot challenge is `blocked` whatever its status code, because a WAF
 can answer 200, 202 or 403 (F1, F2). Then only 200, or a status the host declares, is
-success; a valid-looking body under any other status is not (the BWB SRU 406, F13).
+success; a valid-looking body under any other status is not (the BWB SRU 406, F13). A
+204 the host does not declare is `no_content`: an empty answer, neither a success nor
+an error to retry (plan §10).
 """
 
 import re
@@ -55,6 +57,8 @@ def classify(
         return FetchOutcome.BLOCKED, f"HTTP {status}: {challenge}"
     if status == 200 or status in policy.accept_statuses:
         return FetchOutcome.OK, ""
+    if status == 204:
+        return FetchOutcome.NO_CONTENT, "HTTP 204 No Content"
     if status == 304:
         if conditional:
             return FetchOutcome.NOT_MODIFIED, ""

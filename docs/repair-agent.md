@@ -1,16 +1,17 @@
-# The repair agent and its sandbox
+# The repair agent: its sandbox, incidents and pull requests
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the sandbox tests](../tests/healer/test_sandbox.py)). **Covers:** `agent/**`, `src/lawc/healer/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
 
 > Purpose
 >
 > How the repair agent runs: the two containers of a session, what the agent can and
-> cannot do, the tools it has, the budget, and the threat model behind each choice. Read
-> it before changing anything under `agent/` or `src/lawc/healer/`, or before giving the
-> agent a new tool. The decisions are [ADR-0009](adr/0009-repair-agent-agent-sdk-owned-container.md),
+> cannot do, the tools it has, the budget, and the threat model behind each choice; then
+> the incidents it works on, the pull requests it leads to, and how to set up the GitHub
+> App that opens them. Read it before changing anything under `agent/` or
+> `src/lawc/healer/`, or before giving the agent a new tool. The decisions are [ADR-0009](adr/0009-repair-agent-agent-sdk-owned-container.md),
 > [ADR-0010](adr/0010-agent-budget-cap.md) and [ADR-0015](adr/0015-repair-agent-sandbox.md).
-> W11 built the sandbox; W12 builds the incidents, the bundles and the pull requests
-> around it.
+> W11 built the sandbox (sections 2 to 8); W12 built the incidents, the bundles, the
+> worker's triage and heal jobs and the pull requests around it (sections 3.1, 9 and 10).
 
 ## 1. In one paragraph
 
@@ -74,14 +75,33 @@ would have nowhere to go anyway.
 
 ### 3.1 The bundle and the workspace
 
-W12 builds the bundle; the sandbox needs this layout, on a path of the Docker host:
+`lawc.healer.bundle.BundleBuilder` writes one bundle per session under
+`LAWC_HEALER_BUNDLE_DIR/<session key>` (`<incident>-<attempt>-<4 hex digits>`), a path of
+the Docker host, and deletes it
+when the session ends:
 
 ```text
 bundle/
-  incident.json    what broke: the source key, the run, the failing fields (W12)
-  repo/            the repository files the agent reads and patches; at least src/lawc/
-  evidence/        the failing raw file, the last good one, the run's logs (W12)
+  incident.json        what broke: the incident, its runs, reason, checks and route, and
+                       a list of the evidence (with a note for anything left out)
+  repo/src/lawc/       the package as the worker runs it; the incident source's own
+                       package whole, fixtures included
+  evidence/failing/    up to 5 raw files of the failing run: its failed documents first
+                       (`run.stats.failed_documents`), then what it staged
+  evidence/last_good/  up to 5 raw files of the source's latest publishable run before
+                       it, the failing documents' own earlier versions first
+  evidence/run.json    the failing run's row: status, verdict, reason, error, counts, stats
+  evidence/logs.txt    log lines the caller passes, newest first kept, secrets redacted
 ```
+
+Raw files come from the blob store (Garage); which ones, from Postgres (`staged_item`,
+`raw_snapshot`). **What never goes in:** files named like secrets (`.env*`, `*.pem`,
+`*.key`, `*token*`, `*secret*`, `*credential*` and the like), symbolic links, caches and
+compiled files, other sources' golden fixtures and the API's static assets (no session
+needs them). A log value whose name says it is a secret (`api_key=`, `Authorization:`,
+`"password": ...`) becomes `[redacted]`. Caps: 64 MiB a bundle, 16 MiB an evidence file,
+2 MiB a code file outside the source's package, 1 MiB of logs; evidence past the cap is
+left out with a note, the code never is.
 
 The runner copies `repo/` to `/workspace/repo`, an in-memory folder, and the agent edits
 that copy. No folder of the host is writable from inside.
@@ -243,6 +263,15 @@ non-empty unified diff, under 512 KiB and at most 100 files, whose every path is
 normalised and under `src/lawc/collectors/<source>/`. At most five proposals a session; the last accepted one
 is the session's. W12 opens the pull request from it.
 
+**Paths need their `a/` and `b/`.** Every path in a file header must start with `a/` (the
+old side) or `b/` (the new side), or be `/dev/null`, as `git diff` writes them and the
+runner's own diff does. The host applies a patch with that one folder stripped (as
+`git apply` does by default), so an unprefixed path would land one folder away from the
+one checked: `src/lawc/collectors/x/a.py` would become `lawc/collectors/x/a.py`. Renames
+and a file named twice are refused too. `lawc.healer.tools.apply_file_patch` applies a
+file's hunks with no fuzz: every context and removed line must match, at the line the hunk
+names.
+
 ## 6. Threat model
 
 **What is untrusted.** Every page a source serves, and everything made from one: the
@@ -266,7 +295,9 @@ key); and the code that reaches `main`.
 | Runner to the host | the stdio channel and `HostTools` | `fetch_page` within the source's hosts; `propose_patch`, checked | everything else; a malformed line ends the session |
 | Runner to the host's files | mounts | reads of the bundle | writes: no host folder is writable |
 | Runner to the kernel | non-root user, no capabilities, `no-new-privileges`, Docker's default seccomp profile, limits | ordinary system calls | privilege changes, devices |
-| Patch to `main` | W12's pull request, CI's golden replay, the owner's review, branch protection | a reviewed patch | an unreviewed merge |
+| Patch to `main` | W12's pull request, the host's replay in a container with no network (the container reports parsed documents; the host compares them with its own expected files), CI's golden replay, the owner's review, branch protection | a reviewed patch | an unreviewed merge; a path outside the source's package or outside `[A-Za-z0-9_./-]`; a patch made against other code (no fuzz); a pass faked by rewriting or deleting fixtures or by printing a report |
+| Agent text to GitHub | the PR body's escaping (section 10.1) | text a reviewer reads | a mention, an issue reference or a closing keyword that GitHub acts on; HTML; a broken code block |
+| Host to GitHub | the GitHub App's installation token, limited to this repository and to contents and pull requests (section 10.3) | a commit on a `heal/<source>/<incident>` branch, its pull request, and that pull request's draft state | any other branch, a merge (no code path calls one; `_request` refuses `PUT`, merge paths and any GraphQL but the two draft-state mutations) |
 | Spend | the proxy (session cap), its committed amount (section 4) and the reservation in Postgres (monthly cap) | one session's cap at a time | a session that would cross the monthly cap; an under-count when a session is stopped mid-request |
 
 **What an escape gives an attacker.**
@@ -330,7 +361,7 @@ keeps the record in the `agent_session` table ([data model](data-model.md#7-tabl
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `LAWC_HEALER_ENABLED` | `False` | the kill switch: no session starts while false |
+| `LAWC_HEALER_ENABLED` | `False` | the kill switch: no heal job is queued and no session starts while false (triage still runs, section 9.1) |
 | `LAWC_HEALER_MONTHLY_CAP_USD` | `50` | the month's cap (ADR-0010) |
 | `LAWC_HEALER_SESSION_CAP_USD` | `5` | one session's cap, enforced by the proxy; at most the monthly cap |
 | `LAWC_HEALER_MODEL` | `claude-opus-5-5` | the one model the proxy lets the session use |
@@ -338,8 +369,19 @@ keeps the record in the `agent_session` table ([data model](data-model.md#7-tabl
 | `LAWC_HEALER_PROXY_IMAGE` | `ghcr.io/johnmathews/law-collector-egress-proxy:latest` | the proxy image |
 | `LAWC_HEALER_API_KEY_FILE` | empty | the key file's path on the Docker host; a session refuses to start without it |
 | `LAWC_HEALER_EGRESS_NETWORK` | `bridge` | the Docker network the proxy reaches the internet on |
-| `LAWC_HEALER_SESSION_TIMEOUT_SECONDS` | `1800` | a session still running after this is killed |
+| `LAWC_HEALER_SESSION_TIMEOUT_SECONDS` | `1800` | a session still running after this is killed; an incident `investigating` for twice this has lost its session and is swept to `unhealed` (section 9; the "repair session lost" alert's 3600 s assumes the default) |
 | `LAWC_HEALER_MAX_TURNS` | `60` | the agent's turn limit |
+| `LAWC_HEALER_BUNDLE_DIR` | empty | where bundles are written: a path the worker and the Docker host both see at the same place |
+| `LAWC_HEALER_GITHUB_APP_ID` | empty | the GitHub App's id (section 10.3); set all three App settings or none |
+| `LAWC_HEALER_GITHUB_INSTALLATION_ID` | empty | the App's installation on this repository |
+| `LAWC_HEALER_GITHUB_APP_PRIVATE_KEY_FILE` | empty | the path of the App's private key file on the worker's host; never the key itself |
+| `LAWC_HEALER_GITHUB_REPOSITORY` | `johnmathews/law-collector` | the repository the pull requests go to |
+| `LAWC_HEALER_GITHUB_BASE_BRANCH` | `main` | the branch they start from and target |
+| `LAWC_HEALER_GITHUB_API_URL` | `https://api.github.com` | GitHub's REST API |
+| `LAWC_HEALER_RETRY_LIMIT` | `3` | the most quarantined runs of a source in the window that still get an automatic retry or fallback run; `0` turns them off (section 9.1) |
+| `LAWC_HEALER_RETRY_WINDOW_SECONDS` | `21600` | the window those runs are counted in (6 hours), from the source's last publishable run at most |
+| `LAWC_HEALER_RETRY_DELAY_SECONDS` | `300` | the first automatic run's delay, doubled per counted failure |
+| `LAWC_HEALER_MAX_ATTEMPTS_PER_INCIDENT` | `2` | agent sessions one incident may have; past it no heal is queued or started, and the incident stays `unhealed` (section 9.1) |
 
 **The API key belongs to the proxy only.** The owner keeps the Anthropic API key in the
 home server's secret store, which deploys it as a file readable by the worker's user, and
@@ -358,9 +400,294 @@ locked in `agent/runner/uv.lock`; the proxy has none.
 host; W18 decides how it gets it. Bundle paths and the key file path are paths on the
 Docker host, so a worker in a container must see the bundle at the same path.
 
-## 9. Verification
+## 9. Incidents
 
-`tests/healer/` checks the five properties the plan asks for, plus the session end to end.
+An **incident** is one broken source being healed (`lawc.healer.incidents`, the
+`incident` table, migration `0007`). It opens when W10's triage asks for one
+(`open_incident`: drift that quarantined a run; [health checks §6](health.md)), and a
+source has at most one incident that is not `healed`: a later failure of the same source
+joins it (its `last_run_id` moves on). `IncidentTracker.on_triage` takes each
+`HealthEvaluator` decision whose verdict was stored, from the worker's triage job
+(section 9.1).
+
+| State | Means | The owner hears |
+| --- | --- | --- |
+| `open` | a run failed the way the healer should look at; nothing tried yet | the run's quarantine alert |
+| `investigating` | an agent session is running on it | nothing; past twice the session timeout, "law-collector: repair session lost" |
+| `fix_proposed` | with the agent's patch, every golden fixture passes on the host; a pull request waits for review | "law-collector: fix proposed" |
+| `partly_healed` | some fixtures pass, some still fail; a draft pull request holds the patch | "law-collector: incident partly healed" |
+| `unhealed` | the agent proposed nothing, or its patch passes no fixture, or no session could run (budget, an error), or the pull request could not be opened, or the session was lost with its worker | "law-collector: incident unhealed" |
+| `healed` | the source published again, whoever fixed it; final | the alert resolves |
+
+```text
+open ──> investigating ──> fix_proposed ──> healed
+  │           │  │  └────> partly_healed ─┘   ^
+  │           │  └───────> unhealed ──────────┘
+  │           │            (also when the session was lost)
+  │           └──> open (switched off before the session started)
+  └──> unhealed
+```
+
+`TRANSITIONS` in the code is the full table: `fix_proposed`, `partly_healed` and `unhealed`
+can also go back to `investigating` (a retry), and any state but `investigating` and
+`healed` can heal. A run that publishes while a live session is `investigating` leaves
+the incident to the session's outcome; the next publishable run closes it. Every
+move is a compare-and-set on the stored state, so two workers cannot both move one
+incident.
+
+**A lost session.** A worker killed mid-session (every deploy) never ends its session,
+and nothing else would move its incident. So an incident `investigating` for longer
+than twice `LAWC_HEALER_SESSION_TIMEOUT_SECONDS` (an hour by default; measured from
+`investigating_since`, which a joining run does not move) has lost its session:
+`IncidentTracker.sweep_stale` moves it to `unhealed` with the detail "session lost: ...".
+The worker sweeps at start, and the triage and heal jobs before they act, so the next
+failing run queues a heal for it again (the lost session still counts as an attempt: it
+may have cost money). A publishable run heals a stale incident the same way. The move
+`investigating` to `unhealed` was in `TRANSITIONS` already (a session that gives up
+takes it); `investigating` to `healed` stays out, so a stale incident passes through
+`unhealed`. The sweep is a compare-and-set too: a session that ends first wins, and the
+sweep skips its incident. The incident keeps why it is in its state (`detail`), the agent's accepted
+proposal, the host's replay of it, and the pull request.
+
+**A heal attempt** (`lawc.healer.driver.HealDriver.heal`, on an `open` or `unhealed`
+incident):
+
+1. With `LAWC_HEALER_ENABLED=false`, or once the incident has had
+   `LAWC_HEALER_MAX_ATTEMPTS_PER_INCIDENT` sessions, it does nothing at all: no bundle,
+   no session.
+2. It moves the incident to `investigating` (counting the attempt), writes the bundle
+   (section 3.1) and runs one session through `run_budgeted_session` (sections 2 and 7):
+   the budget is reserved and charged in Postgres. A session past the monthly cap leaves
+   the incident `unhealed`, and one refused by the kill switch returns it to `open`; in
+   both cases no container started, so the attempt is given back. Each try has a session
+   key of its own (`<incident>-<attempt>-<4 hex digits>`), since a refusal's budget row
+   keeps the key it was given.
+3. It takes the session's last accepted proposal, applies the patch to a copy of the
+   bundle's code and replays the source's golden fixtures **on the host's terms**
+   (below). The agent's own replay is only quoted, never trusted, and the patched code
+   never runs in the worker.
+4. Every fixture passes and no existing fixture file changed: `fix_proposed`. Some pass,
+   or all pass but the patch changes or deletes an existing fixture file:
+   `partly_healed`. None, or no proposal, or the replay failed: `unhealed`.
+5. For `fix_proposed`, and for `partly_healed` as a draft, it opens the pull request
+   (section 10). Without a GitHub App the proposal stays on the incident.
+
+**The host's replay.** The patched code runs only in the runner image, with no network,
+a read-only root and code, no capabilities (`DockerReplayer`), and there it reports
+parsed documents, never a verdict. The host decides what passes:
+
+- **The expected set is the host's.** `prepare_replay` lists the fixtures from the
+  host's own, unpatched copy of the source package (the registry's). It puts each
+  existing fixture's raw and meta files back as the host has them, and lists every
+  existing fixture file the patch changed or deleted (raw, meta or expected). A fixture
+  the patch adds is replayed too, against the expected file the patch wrote, and marked
+  "(new)" in the pull request.
+- **The container never sees an expected file.** Every `*.expected.json` is removed from
+  the copy it mounts, so the patched code cannot read or echo the values it is judged
+  by. It runs `python -m lawc.healer.driver parse-fixtures <source> <nonce>` (the
+  bundle's own, unpatched copy of that module), which parses each raw file as `lawc
+  replay` does (guarded, twice, the schema version checked) and prints one JSON line
+  per run, `{"fixtures": [{"fixture", "document" | "parse_error" | "error"}]}`, between
+  markers that carry a nonce the host chose.
+- **The host compares.** `read_parse_output` takes exactly one well-formed result block
+  (none, two, or a malformed one is an error), and `judge_replay` compares each document
+  field by field with the host's expected file (`lawc.runs.replay.compare`). Every
+  expected fixture needs exactly one result: a missing, repeated or unknown one fails.
+- **What is left.** The patched code runs in the same process as the parse step, so it
+  can print a block of its own, even with the right nonce. That block is judged the same
+  way, so it passes only by holding the right documents: a patch that hard-codes the
+  expected output, which the reviewer sees in the diff.
+
+**The metrics.** `lawc_healer_incidents{source,state}` is a gauge: the number of the
+source's incidents now in each state, every state set (zeros too) so an alert resolves
+([health checks §7.3](health.md#73-the-healers-metrics-a-contract-for-w11-and-w12)).
+`lawc_healer_investigating_since_timestamp_seconds{source}` is when the source's current
+session started (Unix time), 0 when none is `investigating`. The tracker sets both after
+every change, and `IncidentTracker.refresh_metrics` rebuilds them from the table at
+worker start. Grafana pages the owner through Pushover on `fix_proposed` and
+`partly_healed` (`deploy/grafana/alerts/healer.json`) and on `unhealed`
+(`deploy/grafana/alerts/health.json`), one rule each, and on an incident
+`investigating` for more than 3600 s, twice the default session timeout ("law-collector:
+repair session lost", `healer.json`; change it with
+`LAWC_HEALER_SESSION_TIMEOUT_SECONDS`). The worker sweeps such an incident to
+`unhealed` itself, so that rule fires only when the sweep cannot run: a hung worker, or
+one that cannot reach Postgres.
+
+### 9.1 How the worker wires it
+
+**Triage always runs.** Incidents, bounded retries and fallback routes work whether or
+not the agent is on. The kill switch `LAWC_HEALER_ENABLED` gates heal jobs only: while
+it is off (the default), nothing queues a heal job at all.
+
+`lawc.runs.jobs` holds the jobs; `lawc.runs.worker.run_worker` builds a
+`HealerRuntime` (the incident tracker on Postgres, and the heal driver built on first
+use) and passes it to `create_app(healer=...)`.
+
+1. **The hook queues, nothing more.** The app gives W10's evaluator an `on_triage` hook
+   that queues `lawc.healer.triage` with the decision, about 5 seconds out. The hook
+   runs inside the publish transaction, before the verdict is written; procrastinate's
+   insert commits on its own connection. So the job cannot trust the decision alone.
+2. **The triage job reads the stored verdict.** On the `healer-triage` queue (one job at
+   a time, its own worker, so it never waits behind a run or a heal session). First it
+   sweeps lost sessions to `unhealed` (section 9). Then:
+   - while the run's verdict is NULL (the publish has not committed), it looks again in
+     30 seconds, up to 20 times, then drops the decision: the publish rolled back;
+   - if the stored verdict or reason differs from the decision's (the pipeline failed
+     closed), it drops the decision;
+   - so a publish that rolled back or failed closed never heals, opens or joins an
+     incident, and never queues a run or a heal.
+3. **It moves the incident** (`IncidentTracker.on_triage`): a `publishable` run heals
+   the active incident; drift (`open_incident`) opens or joins one.
+4. **It queues at most one automatic run.** `retry` re-runs the source on the run's
+   route; `try_fallback_route` runs it on the collector's next route after the run's,
+   in `routes()` order, and nothing once none is left. The run keeps the failed run's
+   kind; a backfill is not run again. Both are bounded:
+   - the source's quarantined runs since the later of its last publishable run and the
+     window's start (`LAWC_HEALER_RETRY_WINDOW_SECONDS`, 6 hours) are counted, this one
+     included;
+   - past `LAWC_HEALER_RETRY_LIMIT` (3) no run is queued ("automatic runs spent");
+   - otherwise the run is due in `LAWC_HEALER_RETRY_DELAY_SECONDS` (300), doubled per
+     counted failure, never later than the window;
+   - a run already waiting (`AlreadyEnqueued` on `lawc.run:<key>`) is logged and kept.
+5. **It queues a heal job** for an `open` or `unhealed` incident, only with the healer
+   enabled, and only while the incident has had fewer than
+   `LAWC_HEALER_MAX_ATTEMPTS_PER_INCIDENT` sessions (2). The job's queueing lock is
+   `lawc.heal:<source>`, so at most one heal per source waits.
+6. **The heal job** (`lawc.healer.heal`) runs `HealDriver.heal` on the `healer` queue,
+   one at a time, so a 30-minute session holds up nothing but the next heal: not the
+   `runs` queue, triage, or W15's `webhooks` and `webhook-dispatch` queues. It skips an
+   incident no longer `open` or `unhealed`, after sweeping lost sessions first, so a heal
+   queued for an incident whose session was lost heals it again. The driver refuses an
+   incident at its
+   attempt cap too, so a heal job queued before the cap was reached starts no further
+   session. The driver is built on the first heal job;
+   without `LAWC_HEALER_BUNDLE_DIR` or the API key's file that job fails with the
+   reason, and the worker still collects.
+
+**What a heal never holds.** The heal job takes no procrastinate `lock` (a worker killed
+mid-session would keep it for good) and never the run lock `lawc.run:<key>` or the
+source's advisory run lock: a run of the source goes ahead during a session. Nor does
+the driver hold a database session across the agent session: the incident store, the
+bundle's evidence and the budget each use a short transaction.
+
+**At start** the worker waits for the queue's tables, sweeps the sessions the last worker
+lost to `unhealed` (a deploy killed it mid-session; `lawc.runs.worker.sweep_lost_sessions`),
+then sets the incident gauges from the `incident` table
+(`IncidentTracker.refresh_metrics`); a failure in either is logged, and the worker
+carries on.
+
+| Queue | Jobs at a time | Holds |
+| --- | --- | --- |
+| `runs` | 1 | run jobs, scheduled or queued |
+| `webhooks` | `LAWC_WEBHOOK_CONCURRENCY` | webhook deliveries (W15) |
+| `webhook-dispatch` | 1 | the webhook dispatcher (W15) |
+| `healer-triage` | 1 | triage jobs |
+| `healer` | 1 | heal jobs |
+
+**The attempt cap.** A source broken for a week would otherwise buy an agent session
+per failing run, limited only by the monthly budget (section 7). With the cap, an
+incident has at most `LAWC_HEALER_MAX_ATTEMPTS_PER_INCIDENT` sessions:
+
+- an attempt counts once a session may have run: a refusal (budget or kill switch)
+  gives it back, a lost session keeps it;
+- when the last allowed session ends `unhealed`, the driver logs one warning, "heal
+  attempts spent", with the source and the incident key;
+- later failures still join the incident, which stays `unhealed`, so the "incident
+  unhealed" alert stays on until the owner fixes the source; the triage job logs each
+  heal it does not queue at info;
+- a source that publishes again heals the incident, and its next failure opens a new
+  one with its own attempts.
+
+**Limits.** Only runs the worker runs are triaged: an inline `lawc run` has no hook.
+
+## 10. Pull requests and the GitHub App
+
+### 10.1 What the pull request holds
+
+The host, never the agent, opens it (`lawc.healer.github.GitHubApp`):
+
+- **Branch** `heal/<source>/<incident>`, from the current `main`. The patch is applied to
+  `main`'s own copy of each file, with no fuzz, so a patch made against older code fails
+  instead of landing wrong. A retry moves the same branch and updates the same pull
+  request: an incident has at most one. The updated pull request follows the retry's
+  result: a draft for `partly_healed`, ready for review for `fix_proposed`. REST cannot
+  change that, so it goes through GitHub's GraphQL mutations `convertPullRequestToDraft`
+  and `markPullRequestReadyForReview`, the only GraphQL the App sends.
+- **Title** `Heal <source>: incident <key>`, plus `(partial)` for a draft.
+- **Warnings first.** A patch that changes or deletes an existing golden fixture file
+  starts the body with "Warning: this patch changes golden fixtures" and lists those
+  files; one that changes the source's `source.toml` (its hosts, routes' endpoints,
+  schedule) with "Warning: this patch changes source.toml".
+- **Body**: the incident (source, runs, verdict reason, checks, session), the host's
+  replay (how many fixtures pass, each fixture's result and first mismatch), the agent's
+  evidence report (summary, root cause, fields affected, confidence, each piece of
+  evidence) and, folded away, the agent's own replay.
+- **The agent's text is made inert** (`_untrusted`, `_cell`): a zero-width space goes
+  after every `@` (no mention pings anyone), inside `#12`, `GH-12` and `owner/repo#12`
+  (no issue reference), inside the closing keywords (close, closes, closed, fix, fixes,
+  fixed, resolve, resolves, resolved, any case) and inside `github.com` (no
+  cross-reference). HTML and entities are escaped, and it cannot close a code block or
+  a code span. Patched file paths are limited to `[A-Za-z0-9_./-]` before they get here
+  (`lawc.healer.tools`), and are escaped anyway.
+
+### 10.2 It never merges
+
+Three things keep an agent's patch from reaching `main` unreviewed:
+
+1. No code path calls a merge endpoint, and `GitHubApp._request` refuses any `PUT`, any
+   path naming a merge, and any GraphQL request but the two fixed draft-state mutations.
+2. The App's token can write contents and pull requests on this repository only.
+3. Branch protection on `main` requires a pull request review, for admins too, and `ci-ok`
+   must pass, which replays every fixture again (section 10.3, step 6).
+
+### 10.3 Setting up the GitHub App (the owner, once)
+
+A **GitHub App** is an identity of its own that GitHub lets act on chosen repositories,
+with only the permissions it is given. The worker signs in as the App with a private key
+and gets a token that lasts an hour. Nothing here uses your personal account or a personal
+access token.
+
+1. **Create the App.** On GitHub: your profile picture, **Settings**, **Developer
+   settings**, **GitHub Apps**, **New GitHub App**.
+   - **GitHub App name**: for example `law-collector-healer` (it must be unique on
+     GitHub).
+   - **Homepage URL**: the repository's URL.
+   - **Webhook**: clear **Active**. The healer needs no webhooks.
+   - **Repository permissions**: **Contents**: *Read and write*; **Pull requests**:
+     *Read and write*. Leave every other permission at *No access* (**Metadata** stays
+     *Read-only*; GitHub requires it).
+   - **Where can this GitHub App be installed?**: **Only on this account**.
+   - **Create GitHub App**.
+2. **Note the App ID.** The App's page (**General**) shows **App ID**, a number. That is
+   `LAWC_HEALER_GITHUB_APP_ID`.
+3. **Make a private key.** On the same page, under **Private keys**, **Generate a private
+   key**. GitHub downloads a `.pem` file once; it cannot show it again. Put it in the home
+   server's secret store, which deploys it as a file readable only by the worker's user,
+   and set `LAWC_HEALER_GITHUB_APP_PRIVATE_KEY_FILE` to that file's path. Never put the
+   key in `.env`, an environment variable, an image or the repository. The worker signs
+   with it through `openssl` (in the image) and never reads it into its own memory.
+4. **Install it on this repository only.** **Install App** (left menu), your account,
+   **Only select repositories**, `law-collector`, **Install**.
+5. **Note the installation ID.** After installing, the browser is on a page whose address
+   ends in `/settings/installations/<number>`. That number is
+   `LAWC_HEALER_GITHUB_INSTALLATION_ID`. (Later: your account's **Settings**,
+   **Applications**, **Installed GitHub Apps**, **Configure** shows the same address.)
+6. **Require review on `main`.** The repository's **Settings**, **Rules**, **Rulesets**
+   (or **Branches**, **Branch protection rules**) for `main`: require a pull request
+   before merging with at least **1** approval, require the status check `ci-ok`, and
+   do not let anyone bypass it, admins included. Do not add the App to any bypass list.
+7. **Turn it on.** Set the three settings in the worker's environment and restart it.
+   `LAWC_HEALER_ENABLED=true` is a separate decision (section 8). Settings refuses a
+   partial App (one or two of the three).
+
+To revoke it: **Suspend** or uninstall the App on the installation's page, or delete its
+private key on the App's page; the next token request fails and incidents go `unhealed`
+with the reason.
+
+## 11. Verification
+
+`tests/healer/` checks the five properties W11's plan asks for, plus the session end to
+end, and W12's three (below).
 The container tests skip when Docker is unavailable, and fail instead under
 `LAWC_REQUIRE_STACK=1`, as CI runs them. They use a stub model server that answers as
 `api.anthropic.com` with a test certificate, and a fake key; nothing calls Anthropic.
@@ -387,3 +714,54 @@ The same file checks, without Docker, the proxy's request-head parsing, header a
 allowlists, body checks, metering and worst case, the runner's file guard and diff, the
 container arguments, the order of the end of a session (kill, read, remove), and the
 host's end of the channel against a runner that misbehaves in each way section 5 lists.
+
+**W12's acceptance criteria** run with a stub agent (it reads the real bundle and calls
+the real `HostTools.propose_patch`), the real golden replay and a fake GitHub behind the
+real `GitHubApp`; nothing calls Anthropic or GitHub:
+
+| Criterion | Test |
+| --- | --- |
+| A stub agent with a patch opens exactly one pull request, on `heal/<source>/<incident>`, with the evidence report in its body | `test_driver.py::test_a_stub_agent_with_a_patch_opens_exactly_one_pr_with_the_evidence` |
+| A stub agent that gives up leaves the incident `unhealed` and sets the alert metric | `test_driver.py::test_a_stub_agent_that_gives_up_leaves_the_incident_unhealed_and_alerting` |
+| A patch that passes some fixtures only gives `partly_healed` | `test_driver.py::test_a_partial_fix_is_partly_healed` |
+| The same from a failing run: triage job, heal job, one pull request | `tests/runs/test_run_jobs.py::test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr` |
+
+W12's gate (attempt 2) added a test per way a patch could fake its replay, and for the
+pull request's text. The tricks run the container's command for real, in a subprocess:
+
+| Property | Test (`test_driver.py`) |
+| --- | --- |
+| A patch that rewrites an expected file to match its broken parse is `partly_healed`, a draft, the file listed first | `test_a_patch_that_rewrites_an_expected_file_is_no_fix` |
+| A patch that deletes a failing fixture is `partly_healed`; the host's copy is replayed | `test_a_patch_that_deletes_a_failing_fixture_is_no_fix` |
+| A patch that prints a passing report (and a forged result block) on import is `unhealed` | `test_a_patch_that_prints_a_passing_report_on_import_is_no_fix` |
+| A replay that reports fewer fixtures than there are is no full fix | `test_a_replay_that_reports_fewer_fixtures_than_there_are_is_no_fix` |
+| Agent text cannot mention anyone, reference or close an issue (body and title) | `test_agent_text_cannot_mention_anyone_or_close_an_issue`, `test_hostile_file_and_fixture_names_are_inert_in_the_body` |
+| A patch to `source.toml` is flagged at the top | `test_a_patch_to_source_toml_is_flagged_at_the_top` |
+| A refused session uses up no attempt | `test_a_refused_session_uses_up_no_attempt` |
+
+The worker's wiring (`tests/runs/test_run_jobs.py`, with a stub driver):
+
+| Property | Test |
+| --- | --- |
+| The hook queues triage, and the job heals the incident after the publish | `test_the_hook_queues_triage_and_the_job_heals_after_the_publish` |
+| A publish that failed closed after the hook changes nothing | `test_a_publish_that_failed_closed_after_the_hook_changes_nothing` |
+| A verdict still NULL is waited for, then the decision is dropped | `test_a_verdict_not_stored_yet_is_waited_for_then_dropped` |
+| With the healer off, triage opens the incident and queues the fallback, and no heal job | `test_with_the_healer_off_triage_opens_the_incident_and_queues_the_fallback` |
+| Automatic runs back off and stop at the limit per source and window | `test_automatic_runs_are_capped_per_source_and_window` |
+| One heal job waits per source; it holds no lock | `test_with_the_healer_on_an_open_incident_gets_one_heal_job` |
+| An incident at its attempt cap gets no heal job | `test_an_incident_at_its_attempt_cap_gets_no_heal_job` |
+| The driver starts no session for an incident at its cap, and warns once when the cap is reached | `tests/healer/test_driver.py::test_an_incident_at_its_attempt_cap_starts_no_session` |
+| A heal in progress does not block a run of the same source | `test_a_heal_in_progress_does_not_block_a_run_of_the_source` |
+| The driver holds no connection or run lock across a session | `tests/healer/test_driver.py::test_the_driver_holds_no_database_connection_or_run_lock_across_a_session` |
+| The worker sets the gauge after the schema wait | `tests/runs/test_worker.py::test_the_worker_sets_the_incident_gauge_after_the_schema_wait` |
+| The worker sweeps a lost session to `unhealed` at start, and leaves a live one | `tests/runs/test_worker.py::test_the_worker_sweeps_a_session_lost_in_the_last_deploy_at_start` |
+| Triage and heal jobs sweep a lost session; triage leaves a live one | `test_triage_sweeps_a_lost_session_and_queues_a_heal`, `test_the_heal_job_sweeps_a_lost_session_then_heals_it`, `test_triage_leaves_a_live_session_alone` |
+| A publishable run closes an incident whose session was lost | `test_a_publishable_run_closes_an_incident_whose_session_was_lost`; `tests/healer/test_incidents.py::test_a_publishable_run_heals_a_stale_investigating_incident` |
+
+Around them: `test_driver.py` also runs a session through W11's budget in Postgres;
+`test_incidents.py` the state machine on both stores, the sweep of lost sessions (and
+its race with a session), both gauges and the alert rules;
+`test_bundle.py` what goes into a bundle and what never does; `test_github.py` the App's
+JWT (signed by `openssl` with a throwaway key), the token's scope, one PR per branch and
+the refusal to merge, and an updated pull request's draft state through GraphQL;
+`test_tools.py` the diff paths' `a/` and `b/` and their allowed characters.

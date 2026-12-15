@@ -163,16 +163,18 @@ procrastinate priority 10, a retry with 0, and procrastinate starts the highest
 priority first, then the oldest job. So a new event for a healthy watch never waits
 behind the retries of failing ones.
 
-**The worker runs three queues apart.** `lawc worker` runs three procrastinate workers in
-one process on the same app: `runs`, one job at a time as before; `webhooks`, the
-delivery jobs, `LAWC_WEBHOOK_CONCURRENCY` at a time (4 by default); and
-`webhook-dispatch`, the dispatcher alone, one at a time. So a slow receiver never holds up
-law collection or the dispatcher, and a long run never holds up webhooks. The dispatcher
-has a worker of its own rather than a place on the runs worker, because that one takes
-one job at a time and a run can take an hour: every new delivery would wait as long. An
-attempt holds a delivery slot for at most `LAWC_WEBHOOK_TIMEOUT_SECONDS` (10 seconds) in
-all, DNS included. SIGTERM or SIGINT stops all three: each finishes the jobs in hand,
-then the process exits.
+**The worker runs one procrastinate worker per queue.** `lawc worker` runs them in one
+process on the same app; the queue table in
+[collectors.md §7](collectors.md#7-scheduling-locking-and-the-job-queue) lists every
+queue. The webhook tasks have two: `webhooks`, the delivery jobs,
+`LAWC_WEBHOOK_CONCURRENCY` at a time (4 by default); and `webhook-dispatch`, the
+dispatcher alone, one at a time. So a slow receiver never holds up law collection or the
+dispatcher, and a long run never holds up webhooks. The dispatcher has a worker of its
+own rather than a place on the `runs` worker, because that one takes one job at a time
+and a run can take an hour: every new delivery would wait as long. An attempt holds a
+delivery slot for at most `LAWC_WEBHOOK_TIMEOUT_SECONDS` (10 seconds) in all, DNS
+included. SIGTERM or SIGINT stops every worker: each finishes the jobs in hand, then the
+process exits.
 
 ## 4. Delivery, retries and disabling
 

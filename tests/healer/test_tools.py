@@ -4,6 +4,7 @@ No network: the toy source's API is an `httpx2.MockTransport`, and every request
 fetch layer makes is recorded, so a refused URL can be shown never to have left.
 """
 
+import difflib
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -19,6 +20,8 @@ from lawc.healer.tools import (
     HostTools,
     PatchRefusedError,
     ToolReply,
+    apply_file_patch,
+    parse_patch,
     parse_unified_diff,
 )
 
@@ -283,6 +286,61 @@ async def test_propose_patch_refuses_bad_diffs(tools: HostTools, diff: str, reas
     assert tools.proposal is None
 
 
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        # No prefix: `git apply` strips one folder by default (-p1), so this patch would
+        # land in lawc/collectors/toy_source/, outside src/ (W11's gate, plan §10).
+        (COLLECTOR, COLLECTOR, "must start with 'a/'"),
+        (f"a/{COLLECTOR}", COLLECTOR, "must start with 'b/'"),
+        (f"b/{COLLECTOR}", f"b/{COLLECTOR}", "must start with 'a/'"),
+        (f"a/{COLLECTOR}", f"a/{COLLECTOR}", "must start with 'b/'"),
+        # Prefixed twice: -p1 would leave a/src/..., which is not the path checked.
+        (f"a/a/{COLLECTOR}", f"b/b/{COLLECTOR}", "outside"),
+    ],
+)
+async def test_diff_paths_need_their_a_and_b_prefixes(old: str, new: str, reason: str) -> None:
+    diff = f"--- {old}\n+++ {new}\n@@ -1,3 +1,3 @@\n first\n-a\n+b\n last\n"
+    with pytest.raises(PatchRefusedError, match=reason):
+        parse_unified_diff(diff, TOY)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "fix me.py",  # a space
+        "x`y`.py",  # backticks would close the PR body's code span
+        "@johnmathews.py",  # a mention
+        "closes#1.py",  # an issue reference
+        "fixes owner/repo#2.py",
+        "tab\there.py",
+        "café.py",  # anything outside [A-Za-z0-9_./-]
+        "a|b.py",
+    ],
+)
+async def test_a_path_outside_the_safe_characters_is_refused(name: str) -> None:
+    # Paths reach the pull request's body and GitHub's tree: only [A-Za-z0-9_./-].
+    path = f"src/lawc/collectors/{TOY}/{name}"
+    with pytest.raises(PatchRefusedError, match=r"refused|control character"):
+        parse_unified_diff(diff_for(path), TOY)
+
+
+async def test_a_hostile_path_is_refused_by_propose_patch(tools: HostTools) -> None:
+    reply = await tools.handle(
+        "propose_patch", proposal(diff_for(f"src/lawc/collectors/{TOY}/Closes #1 @x.py"))
+    )
+    assert reply.ok is False
+    assert "only letters, digits" in reply.text
+    assert tools.proposal is None
+
+
+async def test_a_rename_is_refused() -> None:
+    other = f"src/lawc/collectors/{TOY}/other.py"
+    diff = f"--- a/{COLLECTOR}\n+++ b/{other}\n@@ -1,1 +1,1 @@\n-a\n+b\n"
+    with pytest.raises(PatchRefusedError, match="rename"):
+        parse_unified_diff(diff, TOY)
+
+
 async def test_a_removed_line_that_looks_like_a_header_is_still_a_hunk_line() -> None:
     diff = diff_for(old="-- a comment", new="++ b comment")
     assert "--- a comment" in diff
@@ -298,6 +356,65 @@ async def test_new_and_deleted_files_are_allowed_inside_the_source() -> None:
     assert parse_unified_diff(diff + deleted, TOY) == (new_file, COLLECTOR)
     with pytest.raises(PatchRefusedError, match="/dev/null"):
         parse_unified_diff("--- /dev/null\n+++ /dev/null\n@@ -0,0 +0,0 @@\n", TOY)
+
+
+# --- applying a patch ------------------------------------------------------------ #
+
+
+def _diff(old: str | None, new: str | None, path: str = COLLECTOR) -> str:
+    lines = difflib.unified_diff(
+        (old or "").splitlines(keepends=True),
+        (new or "").splitlines(keepends=True),
+        fromfile=f"a/{path}" if old is not None else "/dev/null",
+        tofile=f"b/{path}" if new is not None else "/dev/null",
+    )
+    return "".join(
+        line if line.endswith("\n") else line + "\n\\ No newline at end of file\n" for line in lines
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("one\ntwo\nthree\n", "one\nTWO\nthree\n"),
+        ("a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n", "A\nb\nc\nd\ne\nf\ng\nh\ni\nJ\nk\n"),
+        ("no newline", "still none"),
+        ("x\n", "x\ny"),
+        ("x", "x\n"),
+        (None, "new file\n"),
+        ("going\naway\n", None),
+        ("", "now some text\n"),
+    ],
+)
+def test_apply_file_patch_reproduces_the_new_file(old: str | None, new: str | None) -> None:
+    (patch,) = parse_patch(_diff(old, new), TOY)
+    assert apply_file_patch(old, patch) == new
+
+
+@pytest.mark.parametrize(
+    ("actual", "reason"),
+    [
+        ("one\nchanged\nthree\n", "does not match"),
+        ("one\n", "does not match"),
+        (None, "does not exist"),
+    ],
+)
+def test_apply_file_patch_refuses_a_file_that_differs(actual: str | None, reason: str) -> None:
+    (patch,) = parse_patch(_diff("one\ntwo\nthree\n", "one\n2\nthree\n"), TOY)
+    with pytest.raises(PatchRefusedError, match=reason):
+        apply_file_patch(actual, patch)
+
+
+def test_apply_file_patch_refuses_to_create_a_file_that_exists() -> None:
+    (patch,) = parse_patch(_diff(None, "x\n"), TOY)
+    with pytest.raises(PatchRefusedError, match="already exists"):
+        apply_file_patch("x\n", patch)
+
+
+def test_a_file_may_appear_only_once() -> None:
+    once = _diff("a\n", "b\n")
+    with pytest.raises(PatchRefusedError, match="twice"):
+        parse_patch(once + once, TOY)
 
 
 @pytest.mark.parametrize(

@@ -4,13 +4,15 @@ import io
 import re
 from collections.abc import Callable
 
+import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import Column, Connection, MetaData, Text, create_engine, text
+from sqlalchemy import Column, Connection, Enum, MetaData, Text, create_engine, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.pool import NullPool
 
@@ -40,6 +42,8 @@ API_TABLES = {"api_key", "api_usage"}
 HEALER_TABLES = {"agent_session"}
 # Migration 0006 adds watches and webhook deliveries (W15).
 WEBHOOK_TABLES = {"watch", "webhook_delivery", "webhook_attempt", "webhook_dispatch_state"}
+# Migration 0007 adds the healer's incidents (W12).
+INCIDENT_TABLES = {"incident"}
 M1_FUNCTIONS = {
     "lawc_append_only",
     "lawc_change_event_serialize",
@@ -116,7 +120,7 @@ def test_upgrade_downgrade_upgrade(
     upgraded = _schema(empty_database_url)
     # Migration 0002 adds procrastinate's queue tables (W5), 0003 the staging table (W6),
     # 0004 the API's keys and usage (W13), 0005 the agent's budget record (W11), 0006
-    # watches and webhook deliveries (W15).
+    # watches and webhook deliveries (W15), 0007 the healer's incidents (W12).
     assert upgraded["tables"] == (
         M1_TABLES
         | QUEUE_TABLES
@@ -124,6 +128,7 @@ def test_upgrade_downgrade_upgrade(
         | API_TABLES
         | HEALER_TABLES
         | WEBHOOK_TABLES
+        | INCIDENT_TABLES
         | {"alembic_version"}
     )
     assert "vector" in upgraded["extensions"]
@@ -185,6 +190,92 @@ def test_0006_downgrades_to_0005_and_back(
     finally:
         engine.dispose()
     assert [tuple(row) for row in rows] == [(1, 0)]
+
+
+def test_0007_downgrades_to_0006_and_back(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+    command.downgrade(config, "0006")
+    tables = _schema(empty_database_url)["tables"]
+    assert not tables & INCIDENT_TABLES
+    assert tables >= WEBHOOK_TABLES | HEALER_TABLES
+    command.upgrade(config, "0007")
+    assert _schema(empty_database_url)["tables"] >= INCIDENT_TABLES
+    # One incident per source that is not healed: a partial unique index.
+    engine = create_engine(_sync_url(empty_database_url), poolclass=NullPool)
+    try:
+        with engine.connect() as conn:
+            index = conn.scalar(
+                text("SELECT indexdef FROM pg_indexes WHERE indexname = :name"),
+                {"name": "ix_incident_source_key_active"},
+            )
+    finally:
+        engine.dispose()
+    assert index is not None
+    assert "UNIQUE" in index
+    assert "WHERE" in index and "healed" in index
+
+
+def test_0007_downgrade_turns_no_content_into_error_first(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    # 0007 also lets fetch_state record a 204 as `no_content` (plan §10). Its downgrade
+    # maps those rows to `error` before it narrows the CHECK, so it works with data.
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+    engine = create_engine(_sync_url(empty_database_url), poolclass=NullPool)
+    insert = text(
+        "INSERT INTO fetch_state (source_id, url, last_outcome, last_status) "
+        "VALUES (1, :url, 'no_content', 204)"
+    )
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO source (key, name, jurisdiction) VALUES ('s', 'S', 'NL')")
+            )
+            conn.execute(insert, {"url": "https://example.test/"})
+        command.downgrade(config, "0006")
+        with engine.connect() as conn:
+            outcome = conn.scalar(text("SELECT last_outcome FROM fetch_state"))
+        assert outcome == "error"
+        with (
+            pytest.raises(IntegrityError, match="ck_fetch_state_last_outcome"),
+            engine.begin() as conn,
+        ):
+            conn.execute(insert, {"url": "https://example.test/other"})
+        command.upgrade(config, "0007")
+        with engine.begin() as conn:
+            conn.execute(insert, {"url": "https://example.test/other"})
+    finally:
+        engine.dispose()
+
+
+def _enum_checks(connection: Connection) -> dict[str, set[str]]:
+    rows = connection.execute(
+        text(
+            "SELECT conname, pg_get_constraintdef(c.oid) FROM pg_constraint c "
+            "JOIN pg_namespace n ON n.oid = c.connamespace "
+            "WHERE n.nspname = 'public' AND c.contype = 'c'"
+        )
+    )
+    return {name: set(re.findall(r"'([a-z_]+)'::", definition)) for name, definition in rows}
+
+
+async def test_every_enum_check_allows_exactly_the_models_values(engine: AsyncEngine) -> None:
+    # compare_metadata does not compare CHECK constraints, so a text_enum's values are
+    # checked here: the database must allow each model enum's values, no more, no fewer.
+    async with engine.connect() as conn:
+        checks = await conn.run_sync(_enum_checks)
+    expected = {
+        f"ck_{table.name}_{column.type.name}": set(column.type.enums)
+        for table in Base.metadata.sorted_tables
+        for column in table.columns
+        if isinstance(column.type, Enum)
+    }
+    assert expected["ck_fetch_state_last_outcome"] >= {"no_content"}
+    assert {name: checks.get(name) for name in expected} == expected
 
 
 def _index_names(url: str, table: str) -> set[str]:

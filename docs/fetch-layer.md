@@ -1,6 +1,6 @@
 # Fetch layer and raw snapshot store
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the fetch tests](../tests/fetch/test_fetcher.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -86,9 +86,11 @@ Every request carries the same honest User-Agent:
 | `blocked` | a WAF or bot challenge (`x-amzn-waf-action`, `cf-mitigated: challenge`, the "Even geduld" page), whatever its status; or a 403 | no |
 | `not_found`, `gone` | 404, 410 | no |
 | `throttled` | 429 once the retries are spent, or a Retry-After longer than the cap | no |
+| `no_content` | 204 from a host that does not list `204` in `accept_statuses`; not retried | no |
 | `error` | anything else: another status (such as a 406 the host does not declare), a network error, an oversize body, a redirect to a host without a policy, too many redirects | no |
 
-Two rules come from the sources' behaviour:
+Only `ok` and `not_modified` are successes (`FetchOutcome.is_success`). Three rules come
+from the sources' behaviour:
 
 - **A valid-looking body under a non-success status is not success.** The BWB SRU
   `406` carries a valid SRU body. It counts as success only if the host's policy lists
@@ -97,6 +99,11 @@ Two rules come from the sources' behaviour:
   response is never retried. The Fetcher also stops contacting that host for the rest
   of its life (one run), so it never hammers a WAF. W10 turns `blocked` into a back-off
   and an alert. Getting past a challenge is never an option.
+- **An empty answer is not an error.** A day without a BWB event file answers 301 to
+  the repository root, which answers 204 (plan §10). `no_content` says so: W10's triage
+  does not read it as a transient failure, and nothing is retried or stored. The nl_bwb
+  collector still recognises the empty day by the redirect to the root (`final_url`).
+  Run stats and `fetch_state.last_outcome` record it as `no_content`.
 
 For failures, `result.body` keeps what the server sent, as evidence for an incident
 bundle. Only `ok` bodies go into the blob store.

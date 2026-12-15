@@ -92,6 +92,7 @@ class FetchOutcome(StrEnum):
     NOT_FOUND = "not_found"
     GONE = "gone"
     THROTTLED = "throttled"  # 429 or 503 with Retry-After
+    NO_CONTENT = "no_content"  # 204 the host does not declare: an empty answer (W12)
     ERROR = "error"  # anything else, including no response at all
 
 
