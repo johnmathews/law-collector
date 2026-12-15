@@ -109,6 +109,27 @@ def test_a_kamerstuk_is_one_work_with_one_expression_keyed_on_its_identifier(
     assert expression.source_format == "op-xml"
 
 
+@pytest.mark.parametrize(
+    ("identifier", "authoritative"),
+    [
+        # The gazettes: since 1 July 2009 their electronic edition is the authentic one.
+        ("stb-2026-454", True),
+        ("stcrt-2026-24909-n1", True),
+        ("trb-2026-134", True),
+        # The parliamentary papers: an official record, but they promulgate nothing.
+        ("kst-21501-02-3517", False),
+        ("h-tk-20262027-13-1", False),
+        ("ah-tk-20262027-621", False),
+        ("kv-tk-2026Z27218", False),
+    ],
+)
+def test_the_gazettes_are_authoritative_and_the_parliamentary_papers_are_not(
+    kit: "type[Kit]", identifier: str, authoritative: bool
+) -> None:
+    """docs/sources/nl-op.md §5: `authoritative` means legal force (docs/api.md §6)."""
+    assert parse(kit, identifier).expression.authoritative is authoritative
+
+
 def test_shared_numbers_are_metadata_not_aliases(kit: "type[Kit]") -> None:
     answer = parse(kit, "ah-tk-20262027-621").work
     assert [(a.scheme, a.value) for a in answer.aliases] == [("op", "ah-tk-20262027-621")]

@@ -13,6 +13,10 @@ One publication is one work with one expression. Provisions (§5 of the doc):
   provision, `<tag>-<number>` or `<tag>@<position>`;
 - the text around the units becomes numbered blocks `tekst-1`, `tekst-2`, ... in order,
   so a publication without units (a motion, a notice) is one provision, `tekst-1`.
+
+`authoritative` is true for the three gazettes, whose electronic edition has been the
+authentic, legally binding one since 1 July 2009, and false for the parliamentary papers,
+which promulgate nothing (`AUTHORITATIVE_COLLECTIONS`, docs/sources/nl-op.md §5).
 """
 
 import re
@@ -48,6 +52,10 @@ AUTHENTIC_URL = "https://zoek.officielebekendmakingen.nl/{}.html"  # a link; nev
 XSI_LOCATION = "{http://www.w3.org/2001/XMLSchema-instance}noNamespaceSchemaLocation"
 _SCHEMA_BYTES = re.compile(rb'noNamespaceSchemaLocation="([^"]+)"')
 _SNIFF_BYTES = 4096
+AUTHORITATIVE_COLLECTIONS = frozenset({"stb", "stcrt", "trb"})
+"""The Staatsblad, Staatscourant and Tractatenblad: promulgation gazettes, authentic in
+their electronic edition since 1 July 2009 (Bekendmakingswet as amended by the Wet
+elektronische bekendmaking). Kamerstukken, Handelingen and Kamervragen are not."""
 
 # Units: each outermost one is a provision of its own.
 UNITS = frozenset({"artikel", "divisie", "vraag", "antwoord", "spreekbeurt"})
@@ -453,7 +461,7 @@ def parse_publication(raw: RawSnapshot, *, schema_versions: Names[str]) -> Norma
             published_on=published_on,
             gazette_ref=identifier,
             source_declared=False,
-            authoritative=False,
+            authoritative=collection.code in AUTHORITATIVE_COLLECTIONS,
             authentic_url=AUTHENTIC_URL.format(identifier),
             source_url=raw.source_url,
             retrieved_at=raw.retrieved_at,

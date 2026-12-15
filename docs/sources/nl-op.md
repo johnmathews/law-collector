@@ -1,6 +1,6 @@
 # NL national gazettes and parliamentary papers (officiële publicaties)
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -194,10 +194,36 @@ and a treaty number are shared by several publications, and an alias names one w
 | `valid_to` | none: a publication is never superseded, only withdrawn |
 | `gazette_ref` | the identifier |
 | `source_declared` | false: the source states a publication date, not a validity period |
-| `authoritative` | false: the authentic publication is the one on officielebekendmakingen.nl |
+| `authoritative` | true for the three gazettes, the Staatsblad, the Staatscourant and the Tractatenblad; false for the parliamentary papers, the Kamerstukken, Handelingen, Aanhangsel and Kamervragen (below) |
 | `authentic_url` | `https://zoek.officielebekendmakingen.nl/<identifier>.html` (a link, never requested) |
 | `schema_version` | the XSD the file declares: `op-consolidated/op-consolidated_2014-05-15` or `OP/2020-10-12` |
 | `metadata` | `issued`, `available`, `group`, `version`, `document_status` (`Onopgemaakt`, `Opgemaakt na onopgemaakt`), and `record`: every metadata entry as `[name, scheme, content]` |
+
+**Which publications are authoritative.** The API's `authoritative` says whether the
+source states that the text has legal force ([API §6](../api.md#6-provenance)), so it
+follows what the publication is, not where it appears:
+
+- **The gazettes: true.** Under the Constitution an act and an order in council bind
+  only once promulgated (Grondwet art. 88 and 89), and the Bekendmakingswet names the
+  Staatsblad and the Staatscourant as where that happens. Since 1 July 2009, when the
+  Wet elektronische bekendmaking amended the Bekendmakingswet, both are issued
+  electronically, and the electronic edition on officielebekendmakingen.nl is the
+  authentic, legally binding one; paper is no longer the official edition. The
+  Tractatenblad, where treaties are published under the Rijkswet goedkeuring en
+  bekendmaking verdragen, went electronic on the same terms on the same date.
+- **The parliamentary papers: false.** Kamerstukken, Handelingen, the Aanhangsel and
+  Kamervragen are the States General's own record of their work: bills as introduced,
+  explanatory memoranda, motions, the verbatim debates and written questions. They are
+  published on the same site, but the Bekendmakingswet does not make them a means of
+  promulgation, and they promulgate nothing: a bill in a Kamerstuk becomes law only when
+  the act is published in the Staatsblad. The record is official, but it has no legal
+  force of its own.
+
+These sources were cited from the statutes' names and their 2009 amendment, not
+re-read for this change; check the article numbers on wetten.overheid.nl (the
+Bekendmakingswet is `BWBR0004287`) before quoting them to a customer. The rule is
+`AUTHORITATIVE_COLLECTIONS` in `publication.py`. Either way, the API's copy is the XML
+rendering; `authentic_url` names the publication on officielebekendmakingen.nl.
 
 **Provisions.** Gazette publications have no articles in the BWB sense, so the parser
 uses the structure each one has:
@@ -237,7 +263,7 @@ reference's `hints`, as `fetch` builds them), plus cases that must fail:
 
 | Case | What it covers |
 | --- | --- |
-| `stb_decree` | `stb-2026-454`, a royal decree setting an entry-into-force date: preamble, the single article ("Enig artikel"), closing formula with signatures, explanatory note |
+| `stb_decree` | `stb-2026-454`, a royal decree setting an entry-into-force date: preamble, the single article ("Enig artikel"), closing formula with signatures, explanatory note, `authoritative` true (as the Staatscourant and Tractatenblad cases; the four parliamentary cases are false) |
 | `stcrt_rectification` | `stcrt-2026-24909-n1`, a rectification (`-n1`) of an earlier notice: one block, a table with an empty cell, lists with symbols as numbers |
 | `trb_treaty` | `trb-2026-134`, a treaty notice in lettered sections (`divisie` A and G) |
 | `kst_motion` | `kst-21501-02-3517`, a motion in dossier 21501-02: one block, the `kamerstuk` alias |
@@ -295,9 +321,10 @@ hundred works make one day's replacements a large share.
 
 ## 8. Verification
 
-Verified on 2026-12-14:
+Verified on 2026-12-14, and the parser and replay again on 2026-12-15:
 
-- `uv run lawc replay nl_op`: every golden fixture matches.
+- `uv run lawc replay nl_op`: every golden fixture matches, re-verified on 2026-12-15
+  after `authoritative` became true for the three gazettes.
 - `uv run pytest tests/collectors/nl_op`: event-file and SRU readers, discovery on every
   route, the skipped-items counter, `fetch` with its metadata, the parser, the backfill,
   and the stack-backed test that a recorded `Verwijderd` withdraws a published

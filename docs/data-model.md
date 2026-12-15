@@ -1,6 +1,6 @@
 # Data model
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([tests against Postgres 17](#10-verification)). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([tests against Postgres 17](#10-verification)). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -45,7 +45,7 @@ that names it.
 | --- | --- | --- |
 | NL consolidated legislation | BWB id, such as `BWBR0001886` | Juriconnect references |
 | NL gazettes and parliamentary papers | the publication id, such as `stcrt-2026-29643` | |
-| EU (CELLAR) | the CELLAR UUID | CELEX, ELI, OJ id |
+| EU (CELLAR) | the CELLAR UUID; `consolidated:<base CELEX>` for a consolidation series | CELEX, ELI, OJ id |
 
 - `work.native_id` is unique per source. An alias (`identifier_alias`) is a scheme
   plus a value, unique per scheme: one CELEX value names one work. Schemes are free

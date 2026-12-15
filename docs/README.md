@@ -24,6 +24,10 @@
   collector: the seven national collections, event files and SRU day slices,
   withdrawals, how a publication becomes provisions, golden fixtures and health
   baselines.
+- [EU legislation and the Official Journal (CELLAR)](sources/eu-cellar.md): the
+  `eu_cellar` collector: FRBR, CELEX, ELI, OJ L and C and consolidations, the
+  ingestion feed and SPARQL sweep, Formex and XHTML to provisions, golden fixtures and
+  health baselines.
 - [Fetch layer and raw snapshot store](fetch-layer.md): how collectors download
   documents, what each fetch outcome means, and how raw bytes are stored.
 - [Collector framework, runs and scheduling](collectors.md): the collector contract,

@@ -30,7 +30,7 @@
     "published_on": "2026-12-11",
     "gazette_ref": "trb-2026-134",
     "source_declared": false,
-    "authoritative": false,
+    "authoritative": true,
     "authentic_url": "https://zoek.officielebekendmakingen.nl/trb-2026-134.html",
     "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/trb/2026/trb-2026-134/1/xml/trb-2026-134.xml",
     "retrieved_at": "2026-12-14T16:07:51.975681Z",

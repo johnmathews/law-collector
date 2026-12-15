@@ -1,0 +1,97 @@
+{
+  "ref": {
+    "native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1",
+    "kind": "document",
+    "url": "https://publications.europa.eu/resource/cellar/642e787c-f503-11f1-a9c0-01aa75ed71a1",
+    "expression_native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.nl",
+    "language": "nl",
+    "route": "feed",
+    "accept": "application/zip;mtype=fmx4",
+    "hints": {
+      "cellar_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1",
+      "class": "official-journal-act",
+      "language_code": "NLD",
+      "format": "fmx4",
+      "formats": [
+        "fmx4",
+        "xhtml"
+      ],
+      "metadata": {
+        "celex": [
+          "52026M12631(01)"
+        ],
+        "date_document": [
+          "2026-12-08"
+        ],
+        "date_publication": [
+          "2026-12-11"
+        ],
+        "eli": [
+          "http://data.europa.eu/eli/C/2026/6591/oj"
+        ],
+        "format": [
+          "DEU|fmx4",
+          "DEU|xhtml",
+          "ENG|fmx4",
+          "ENG|xhtml",
+          "FRA|fmx4",
+          "FRA|xhtml",
+          "NLD|fmx4",
+          "NLD|xhtml"
+        ],
+        "id_document": [
+          "celex:52026M12631(01)",
+          "eli:C/2026/6591/oj",
+          "immc:C(2026)9225/5244973",
+          "oj:C_202606591"
+        ],
+        "modified": [
+          "2026-12-11T19:24:17.153+01:00"
+        ],
+        "oj_collection": [
+          "http://publications.europa.eu/resource/authority/document-collection/OJ-C"
+        ],
+        "oj_reference": [
+          "C/2026/6591"
+        ],
+        "sector": [
+          "5"
+        ],
+        "title": [
+          "BUL|Непротивопоставяне на концентрация, за която е постъпило уведомление (Дело M.12631 — SLB / KELVION)",
+          "CES|Bez námitek k navrhovanému spojení (Věc M.12631 – SLB / KELVION)",
+          "DAN|Beslutning om ikke at gøre indsigelse mod en anmeldt fusion (Sag M.12631 — SLB / KELVION)",
+          "DEU|Keine Einwände gegen einen angemeldeten Zusammenschluss (Sache M.12631 — SLB / KELVION)",
+          "ELL|Μη διατύπωση αντιρρήσεων σε κοινοποιηθείσα συγκέντρωση (Υπόθεση M.12631 — SLB / KELVION)",
+          "ENG|Non-opposition to a notified concentration (Case M.12631 – SLB / KELVION)",
+          "EST|Vastuväidete esitamisest loobumine teatatud koondumise kohta (Juhtum M.12631 – SLB / KELVION)",
+          "FIN|Ilmoitetun keskittymän vastustamatta jättäminen (Asia M.12631 – SLB / KELVION)",
+          "FRA|Non-opposition à une concentration notifiée (Affaire M.12631 — SLB / KELVION)",
+          "GLE|Gan cur i gcoinne comhchruinniú ar tugadh fógra faoi (Cás M.12631 – SLB / KELVION)",
+          "HRV|Neprotivljenje prijavljenoj koncentraciji (Predmet M.12631 – SLB / KELVION)",
+          "HUN|Bejelentett összefonódás engedélyezése (Ügyszám M.12631 – SLB / KELVION)",
+          "ITA|Non opposizione ad un’operazione di concentrazione notificata (Caso M.12631 — SLB / KELVION)",
+          "LAV|Iebildumu necelšana pret paziņoto koncentrāciju (Lieta M.12631 – SLB / KELVION)",
+          "LIT|Neprieštaravimas koncentracijai, apie kurią pranešta (Byla M.12631 – SLB / KELVION)",
+          "MLT|Ebda oppożizzjoni għal konċentrazzjoni notifikata (Il-Każ M.12631 — SLB / KELVION)",
+          "NLD|Besluit om geen bezwaar aan te tekenen tegen een aangemelde concentratie (Zaak M.12631 — SLB / KELVION)",
+          "POL|Brak sprzeciwu wobec zgłoszonej koncentracji (Sprawa M.12631 – SLB / KELVION)",
+          "POR|Não oposição a uma concentração notificada (Processo M.12631 — SLB/KELVION)",
+          "RON|Nonopoziție la o concentrare notificată (Cazul M.12631 – SLB/KELVION)",
+          "SLK|Nevznesenie námietky voči oznámenej koncentrácii (Vec M.12631 – SLB / KELVION)",
+          "SLV|Nenasprotovanje priglašeni koncentraciji (Zadeva M.12631 – SLB / KELVION)",
+          "SPA|No oposición a una concentración notificada (Asunto M.12631 — SLB / KELVION)",
+          "SWE|Beslut om att inte göra invändningar mot en anmäld koncentration (Ärende M.12631 – SLB / KELVION)"
+        ],
+        "type": [
+          "http://publications.europa.eu/ontology/cdm#official-journal-act",
+          "http://publications.europa.eu/ontology/cdm#resource_legal",
+          "http://publications.europa.eu/ontology/cdm#work"
+        ]
+      }
+    }
+  },
+  "source_url": "http://publications.europa.eu/resource/cellar/642e787c-f503-11f1-a9c0-01aa75ed71a1.0018.02/zip",
+  "retrieved_at": "2026-12-14T20:57:13+00:00",
+  "media_type": "application/zip;charset=UTF-8"
+}

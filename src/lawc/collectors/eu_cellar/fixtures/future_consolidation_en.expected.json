@@ -1,0 +1,173 @@
+{
+  "work": {
+    "jurisdiction": "EU",
+    "native_id": "consolidated:32022D1954",
+    "type": "act_consolidated",
+    "aliases": [
+      {
+        "scheme": "cellar",
+        "value": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1"
+      },
+      {
+        "scheme": "celex",
+        "value": "02022D1954-20270813"
+      },
+      {
+        "scheme": "eli",
+        "value": "http://data.europa.eu/eli/dec_impl/2022/1954/2027-08-13"
+      },
+      {
+        "scheme": "consolidation",
+        "value": "2022D1954/20270813"
+      }
+    ],
+    "metadata": {
+      "class": "act_consolidated",
+      "cdm_types": [
+        "act_consolidated"
+      ],
+      "titles": {
+        "BUL": "Решение за изпълнение (ЕС) 2022/1954 на Комисията от 12 октомври 2022 година относно хармонизираните стандарти за плавателните съдове за отдих и плавателните съдове за лично ползване в подкрепа на Директива 2013/53/ЕС на Европейския парламент и на Съвета (текст от значение за ЕИП)",
+        "CES": "Prováděcí rozhodnutí Komise (EU) 2022/1954 ze dne 12. října 2022 o harmonizovaných normách pro rekreační plavidla a vodní skútry vypracovaných na podporu směrnice Evropského parlamentu a Rady 2013/53/EU (Text s významem pro EHP)",
+        "DAN": "Kommissionens gennemførelsesafgørelse (EU) 2022/1954 af 12. oktober 2022 om harmoniserede standarder for fritidsfartøjer og personlige fartøjer, der er udarbejdet til støtte for Europa-Parlamentets og Rådets direktiv 2013/53/EU (EØS-relevant tekst)",
+        "DEU": "Durchführungsbeschluss (EU) 2022/1954 der Kommission vom 12. Oktober 2022 über harmonisierte Normen für Sportboote und Wassermotorräder zur Unterstützung der Richtlinie 2013/53/EU des Europäischen Parlaments und des Rates (Text von Bedeutung für den EWR)",
+        "ELL": "Εκτελεστική απόφαση (ΕΕ) 2022/1954 της Επιτροπής, της 12ης Οκτωβρίου 2022, σχετικά με τα εναρμονισμένα πρότυπα που εκπονήθηκαν για τα σκάφη αναψυχής και τα ατομικά σκάφη προς υποστήριξη της οδηγίας 2013/53/ΕΕ του Ευρωπαϊκού Κοινοβουλίου και του Συμβουλίου (Κείμενο που παρουσιάζει ενδιαφέρον για τον ΕΟΧ)",
+        "ENG": "Commission Implementing Decision (EU) 2022/1954 of 12 October 2022 on harmonised standards for recreational craft and personal watercraft drafted in support of Directive 2013/53/EU of the European Parliament and of the Council (Text with EEA relevance)",
+        "EST": "Komisjoni rakendusotsus (EL) 2022/1954, 12. oktoober 2022, Euroopa Parlamendi ja nõukogu direktiivi 2013/53/EL toetuseks koostatud väikelaevu ja jette käsitlevate harmoneeritud standardite kohta (EMPs kohaldatav tekst)",
+        "FIN": "Komission täytäntöönpanopäätös (EU) 2022/1954, annettu 12 päivänä lokakuuta 2022, Euroopan parlamentin ja neuvoston direktiivin 2013/53/EU tueksi laadituista huviveneitä ja vesiskoottereita koskevista yhdenmukaistetuista standardeista (ETA:n kannalta merkityksellinen teksti)",
+        "FRA": "Décision d’exécution (UE) 2022/1954 de la Commission du 12 octobre 2022 concernant les normes harmonisées relatives aux bateaux de plaisance et aux véhicules nautiques à moteur élaborées à l’appui de la directive 2013/53/UE du Parlement européen et du Conseil (Texte présentant de l’intérêt pour l’EEE)",
+        "GLE": "Cinneadh Cur Chun Feidhme (AE) 2022/1954 ón gCoimisiún an 12 Deireadh Fómhair 2022 maidir le caighdeáin chomhchuibhithe i dtaca le hárthaí áineasa agus báid phearsanta, caighdeáin a dréachtaíodh chun tacú le Treoir 2013/53/AE ó Pharlaimint na hEorpa agus ón gComhairle (Téacs atá ábhartha maidir le LEE)",
+        "HRV": "Provedbena odluka Komisije (EU) 2022/1954 оd 12. listopada 2022. o usklađenim normama za rekreacijska plovila i osobna plovila na vodomlazni pogon izrađenima za potrebe Direktive 2013/53/EU Europskog parlamenta i Vijeća (Tekst značajan za EGP)",
+        "HUN": "A Bizottság (EU) 2022/1954 végrehajtási határozata (2022. október 12.) a 2013/53/EU európai parlamenti és tanácsi irányelv támogatása céljából a kedvtelési célú vízi járművekre és motoros vízi sporteszközökre vonatkozóan kidolgozott harmonizált szabványokról (EGT-vonatkozású szöveg)",
+        "ITA": "Decisione di esecuzione (UE) 2022/1954 della Commissione, del 12 ottobre 2022, relativa alle norme armonizzate per le imbarcazioni da diporto e le moto d’acqua elaborate a sostegno della direttiva 2013/53/UE del Parlamento europeo e del Consiglio (Testo rilevante ai fini del SEE)",
+        "LAV": "Komisijas Īstenošanas lēmums (ES) 2022/1954 (2022. gada 12. oktobris) par atpūtas kuģu un ūdens motociklu saskaņotajiem standartiem, kas izstrādāti Eiropas Parlamenta un Padomes Direktīvas 2013/53/ES īstenošanas vajadzībām (Dokuments attiecas uz EEZ)",
+        "LIT": "2022 m. spalio 12 d. Komisijos įgyvendinimo sprendimas (ES) 2022/1954 dėl pramoginiams ir asmeniniams laivams taikomų darniųjų standartų, parengtų įgyvendinant Europos Parlamento ir Tarybos direktyvą 2013/53/ES (Tekstas svarbus EEE)",
+        "MLT": "Deċiżjoni ta’ Implimentazzjoni tal-Kummissjoni (UE) 2022/1954 tal-12 ta’ Ottubru 2022 dwar standards armonizzati għall-inġenji li jintużaw għar-rikreazzjoni u għall-inġenji tal-ilma personali abbozzati b’appoġġ għad-Direttiva 2013/53/UE tal-Parlament Ewropew u tal-Kunsill (Test b’rilevanza għaż-ŻEE)",
+        "NLD": "Uitvoeringsbesluit (EU) 2022/1954 van de Commissie van 12 oktober 2022 inzake de ter ondersteuning van Richtlijn 2013/53/EU van het Europees Parlement en de Raad opgestelde geharmoniseerde normen voor pleziervaartuigen en waterscooters (Voor de EER relevante tekst)",
+        "POL": "Decyzja wykonawcza Komisji (UE) 2022/1954 z dnia 12 października 2022 r. w sprawie norm zharmonizowanych dotyczących rekreacyjnych jednostek pływających i skuterów wodnych, opracowanych na potrzeby dyrektywy Parlamentu Europejskiego i Rady 2013/53/UE (Tekst mający znaczenie dla EOG)",
+        "POR": "Decisão de Execução (UE) 2022/1954 da Comissão, de 12 de outubro de 2022, relativa a normas harmonizadas aplicáveis às embarcações de recreio e às motos de água, elaboradas em apoio da Diretiva 2013/53/UE do Parlamento Europeu e do Conselho (Texto relevante para efeitos do EEE)",
+        "RON": "Decizia de punere în aplicare (UE) 2022/1954 a Comisiei din 12 octombrie 2022 privind standardele armonizate pentru ambarcațiunile de agrement și motovehiculele nautice elaborate în sprijinul Directivei 2013/53/UE a Parlamentului European și a Consiliului (Text cu relevanță pentru SEE)",
+        "SLK": "Vykonávacie rozhodnutie Komisie (EÚ) 2022/1954 zo 12. októbra 2022 o harmonizovaných normách pre rekreačné plavidlá a vodné skútre vypracovaných na podporu smernice Európskeho parlamentu a Rady 2013/53/EÚ (Text s významom pre EHP)",
+        "SLV": "Izvedbeni sklep Komisije (EU) 2022/1954 z dne 12. oktobra 2022 o harmoniziranih standardih za plovila za rekreacijo in osebna plovila, pripravljenih v podporo Direktivi 2013/53/EU Evropskega parlamenta in Sveta (Besedilo velja za EGP)",
+        "SPA": "Decisión de Ejecución (UE) 2022/1954 de la Comisión, de 12 de octubre de 2022, relativa a las normas armonizadas aplicables a las embarcaciones de recreo y a las motos acuáticas elaboradas en apoyo de la Directiva 2013/53/UE del Parlamento Europeo y del Consejo (Texto pertinente a efectos del EEE)",
+        "SWE": "Kommissionens genomförandebeslut (EU) 2022/1954 av den 12 oktober 2022 om harmoniserade standarder för fritidsbåtar och vattenskotrar till stöd för Europaparlamentets och rådets direktiv 2013/53/EU (Text av betydelse för EES)"
+      },
+      "languages": [
+        "BUL",
+        "CES",
+        "DAN",
+        "DEU",
+        "ELL",
+        "ENG",
+        "EST",
+        "FIN",
+        "FRA",
+        "GLE",
+        "HRV",
+        "HUN",
+        "ITA",
+        "LAV",
+        "LIT",
+        "MLT",
+        "NLD",
+        "POL",
+        "POR",
+        "RON",
+        "SLK",
+        "SLV",
+        "SPA",
+        "SWE"
+      ],
+      "sector": "0",
+      "base_act": {
+        "cellar": "19f48596-4db8-11ed-92ed-01aa75ed71a1",
+        "celex": "32022D1954",
+        "eli": "http://data.europa.eu/eli/dec_impl/2022/1954/oj"
+      },
+      "legal_value": "none: a consolidated text is a documentation tool with no legal effect; the authentic acts are those published in the Official Journal"
+    }
+  },
+  "expression": {
+    "native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en",
+    "language": "en",
+    "title": "Commission Implementing Decision (EU) 2022/1954 of 12 October 2022 on harmonised standards for recreational craft and personal watercraft drafted in support of Directive 2013/53/EU of the European Parliament and of the Council (Text with EEA relevance)",
+    "valid_from": "2027-08-13",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "source_declared": true,
+    "authoritative": false,
+    "authentic_url": "http://data.europa.eu/eli/dec_impl/2022/1954/oj/eng/pdf",
+    "source_url": "http://publications.europa.eu/resource/cellar/2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.0006.01/zip",
+    "retrieved_at": "2026-12-14T20:57:10Z",
+    "raw_sha256": "08d65232509c4b33a2298b16e11630d673fe5c8753fce98cf2b26383195c5838",
+    "source_format": "formex",
+    "schema_version": "formex-06",
+    "metadata": {
+      "format": "fmx4",
+      "cellar": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1",
+      "celex": "02022D1954-20270813",
+      "date_document": "2027-08-13",
+      "dates_entry_into_force": [
+        "2027-08-13"
+      ],
+      "eli": "http://data.europa.eu/eli/dec_impl/2022/1954/2027-08-13",
+      "consolidation_number": "2022D1954/20270813",
+      "consolidation_date": "2027-08-13",
+      "amending_acts": [
+        "32026D0550"
+      ],
+      "schema_file": "formex-06.02.4-20260721",
+      "consolidation_period": {
+        "start": "20270813",
+        "end": "99999999"
+      }
+    }
+  },
+  "provisions": [
+    {
+      "path": "txt",
+      "number": null,
+      "heading": null,
+      "text": "Commission Implementing Decision (EU) 2022/1954\nof 12 October 2022\non harmonised standards for recreational craft and personal watercraft drafted in support of Directive 2013/53/EU of the European Parliament and of the Council\n(Text with EEA relevance)"
+    },
+    {
+      "path": "art_1",
+      "number": "1",
+      "heading": null,
+      "text": "The references of harmonised standards for recreational craft and personal watercraft drafted in support of Directive 2013/53/EU, listed in Annex I to this Decision, are hereby published in the Official Journal of the European Union."
+    },
+    {
+      "path": "art_2",
+      "number": "2",
+      "heading": null,
+      "text": "Implementing Decision (EU) 2019/919 is repealed."
+    },
+    {
+      "path": "art_3",
+      "number": "3",
+      "heading": null,
+      "text": "Communication 2018/C 209/05 is repealed.\nHowever, it shall continue to apply in respect of the references of harmonised standards listed in Annex II to this Decision until the dates of withdrawal of those references set out in that Annex."
+    },
+    {
+      "path": "art_4",
+      "number": "4",
+      "heading": null,
+      "text": "This Decision shall enter into force on the day of its publication in the Official Journal of the European Union."
+    },
+    {
+      "path": "anx_I",
+      "number": "I",
+      "heading": "ANNEX I",
+      "text": "No | Reference of the standard\n1. | EN ISO 6185-1:2018 Inflatable boats – Part 1: Boats with a maximum motor power rating of 4,5 kW (ISO 6185-1:2001)\n2. | EN ISO 6185-2:2018 Inflatable boats – Part 2: Boats with a maximum motor power rating of 4,5 kW to 15 kW inclusive (ISO 6185-2:2001)\n3. | EN ISO 6185-3:2018 Inflatable boats – Part 3: Boats with a hull length less than 8 m with a motor rating of 15 kW and greater (ISO 6185-3:2014)\n4. | EN ISO 6185-4:2018 Inflatable boats – Part 4: Boats with a hull length of between 8 m and 24 m with a motor power rating of 15 kW and greater (ISO 6185-4:2011, Corrected version 2014-08-01)\n5. | EN ISO 7840:2021 Small craft – Fire-resistant fuel hoses (ISO 7840:2021)\n6. | EN ISO 8099-1:2018 Small craft – Waste systems – Part 1: Waste water retention (ISO 8099-1:2018)\n7. | EN ISO 8099-2:2021 Small craft – Waste systems – Part 2: Sewage treatment systems (ISO 8099-2:2020)\n8. | EN ISO 8469:2021 Small craft – Non-fire-resistant fuel hoses (ISO 8469:2021)\n9. | EN ISO 8665:2017 Small craft – Marine propulsion reciprocating internal combustion engines – Power measurements and declarations (ISO 8665:2006)\n9a. | EN ISO 8665-2:2024 Small craft – Power measurements and declarations-Part 2: Electric marine propulsion (ISO 8665-2:2024)\n10. | EN ISO 8666:2020 Small craft – Principal data (ISO 8666:2020) EN ISO 8666:2020/A11:2021\n11. | EN ISO 8846:2017 Small craft – Electrical devices – Protection against ignition of surrounding flammable gases (ISO 8846:1990)\n12. | EN ISO 8847:2021 Small craft – Steering gear – Cable over pulley systems (ISO 8847:2021)\n13. | EN ISO 8848:2017 Small craft – Remote steering systems (ISO 8848:1990)\n13a. | EN ISO 8848:2022 Small craft – Remote mechanical steering systems\n14. | EN ISO 8849:2021 Small craft – Electrically operated bilge pumps (ISO 8849:2020)\n15. | EN ISO 9093:2021 Small craft – Seacocks and through-hull fittings (ISO 9093:2020)\n16. | EN ISO 9094:2017 Small craft – Fire protection (ISO 9094:2015)\n17. | EN ISO 10087:2022 Small craft – Craft identification – Coding system (ISO 10087:2022)\n18. | EN ISO 10088:2017 Small craft – Permanently installed fuel systems (ISO 10088:2013)\n18a. | EN ISO 10088:2023 Small craft – Permanently installed fuel systems\n19. | EN ISO 10133:2017 Small craft – Electrical systems – Extra-low-voltage d.c. installations (ISO 10133:2012)\n20. | EN ISO 10239:2017 Small craft – Liquefied petroleum gas (LPG) systems (ISO 10239:2014)\n21. | EN ISO 10592:2017 Small craft – Hydraulic steering systems (ISO 10592:1994)\n21a. | EN ISO 10592:2022 Small craft – Remote hydraulic steering systems\n22. | EN ISO 11105:2020 Small craft – Ventilation of petrol engine and/or petrol tank compartments (ISO 11105:2020)\n23. | EN ISO 11192:2018 Small craft – Graphical symbols (ISO 11192:2005)\n24. | EN ISO 11547:2018 Small craft – Start-in-gear protection (ISO 11547:1994)\n25. | EN ISO 11592-1:2016 Small craft – Determination of maximum propulsion power rating using manoeuvring speed – Part 1: Craft with a length of hull less than 8 m (ISO 11592-1:2016)\n26. | EN ISO 11592-2:2021 Small craft – Determination of maximum propulsion power rating using manoeuvring speed – Part 2: Craft with a length of hull between 8 m and 24 m (ISO 11592-2:2021)\n27. | EN ISO 11812:2018 Small craft – Watertight cockpits and quick-draining cockpits (ISO 11812:2001)\n28. | EN ISO 12215-1:2018 Small craft – Hull construction and scantlings – Part 1: Materials: Thermosetting resins, glass-fibre reinforcement, reference laminate (ISO 12215-1:2000)\n29. | EN ISO 12215-2:2018 Small craft – Hull construction and scantlings – Part 2: Materials: Core materials for sandwich construction, embedded materials (ISO 12215-2:2002)\n30. | EN ISO 12215-3:2018 Small craft – Hull construction and scantlings – Part 3: Materials: Steel, aluminium alloys, wood, other materials (ISO 12215-3:2002)\n31. | EN ISO 12215-4:2018 Small craft – Hull construction and scantlings – Part 4: Workshop and manufacturing (ISO 12215-4:2002)\n32. | EN ISO 12215-5:2019 Small craft – Hull construction and scantlings – Part 5: Design pressures for monohulls, design stresses, scantlings determination (ISO 12215-5:2019)\n33. | EN ISO 12215-6:2018 Small craft – Hull construction and scantlings – Part 6: Structural arrangements and details (ISO 12215-6:2008)\n34. | EN ISO 12215-8:2018 Small craft – Hull construction and scantlings – Part 8: Rudders (ISO 12215-8:2009, including Cor 1:2010)\n35. | EN ISO 12215-9:2018 Small craft – Hull construction and scantlings – Part 9: Sailing craft appendages (ISO 12215-9:2012)\n36. | EN ISO 12216:2018 Small craft – Windows, portlights, hatches, deadlights and doors – Strength and watertightness requirements (ISO 12216:2002)\n37. | EN ISO 12217-1:2017 Small craft – Stability and buoyancy assessment and categorization – Part 1: Non-sailing boats of hull length greater than or equal to 6 m (ISO 12217-1:2015)\n38. | EN ISO 12217-2:2017 Small craft – Stability and buoyancy assessment and categorization – Part 2: Sailing boats of hull length greater than or equal to 6 m (ISO 12217-2:2015)\n39. | EN ISO 12217-3:2017 Small craft – Stability and buoyancy assessment and categorization – Part 3: Boats of hull length less than 6 m (ISO 12217-3:2015)\n40. | EN ISO 13297:2018 Small craft – Electrical systems – Alternating current installations (ISO 13297:2014)\n40a. | EN ISO 13297:2021\nSmall craft - Electrical systems - Alternating and direct current installations (ISO 13297:2020) EN ISO 13297:2021/A1:2022 EN ISO 13297:2021/A11:2023\n41. | EN ISO 13590:2018 Small craft – Personal watercraft – Construction and system installation requirements (ISO 13590:2003)\n42. | EN ISO 13929:2017 Small craft – Steering gear – Geared link systems (ISO 13929:2001)\n43. | EN ISO 14509-1:2018 Small craft – Airborne sound emitted by powered recreational craft – Part 1: Pass-by measurement procedures (ISO 14509-1:2008)\n44. | EN ISO 14509-3:2018 Small craft – Airborne sound emitted by powered recreational craft – Part 3: Sound assessment using calculation and measurement procedures (ISO 14509-3:2009)\n45. | EN ISO 14895:2016 Small craft – Liquid-fuelled galley stoves and heating appliances (ISO 14895:2016)\n46. | EN ISO 14945:2021 Small craft – Builder’s plate (ISO 14945:2021)\n47. | EN ISO 14946:2021 Small craft – Maximum load capacity (ISO 14946:2021)\n48. | EN ISO 15083:2018 Small craft – Bilge-pumping systems (ISO 15083:2003)\n48a. | EN ISO 15083:2020\nSmall craft - Bilge-pumping systems (ISO 15083:2020) EN ISO 15083:2020/A1:2022 EN ISO 15083:2020/A11:2023\n49. | EN ISO 15084:2018 Small craft – Anchoring, mooring and towing – Strong points (ISO 15084:2003)\n50. | EN ISO 15085:2003 Small craft – Man-overboard prevention and recovery (ISO 15085:2003) EN ISO 15085:2003/A1:2009 EN ISO 15085:2003/A2:2018\n50a. | EN ISO 15085:2024 Small craft – Protection from falling overboard and means of reboarding (ISO 15085:2024)\n51. | EN ISO 15584:2017 Small craft – Inboard petrol engines – Engine-mounted fuel and electrical components (ISO 15584:2001)\n52. | EN 15609:2021 LPG equipment and accessories – LPG propulsion systems for boats, yachts and other watercraft – Installation requirements\n53. | EN ISO 16147:2021 Small craft – Inboard diesel engines – Engine-mounted fuel, oil and electrical components (ISO 16147:2020)\n54. | EN ISO 16180:2018 Small craft – Navigation lights – Installation, placement and visibility (ISO 16180:2013)\n55. | EN ISO 16315:2016 Small craft – Electric propulsion system (ISO 16315:2016)\n56. | EN ISO 18854:2015 Small craft – Reciprocating internal combustion engines exhaust emission measurement – Test-bed measurement of gaseous and particulate exhaust emissions (ISO 18854:2015)\n57. | EN ISO 19009:2015 Small craft – Electric navigation lights – Performance of LED lights (ISO 19009:2015)\n58. | EN ISO 21487:2018 Small craft – Permanently installed petrol and diesel fuel tanks (ISO 21487:2012, including Amd 1:2014 and Amd 2:2015)\n59. | EN ISO 23411:2021 Small craft – Steering wheels (ISO 23411:2020)\n60. | EN ISO 25197:2018 Small craft – Electrical/electronic control systems for steering, shift and throttle (ISO 25197:2012, including Amd 1:2014)\n61. | EN 60092-507:2015 Electrical installations in ships – Part 507 – Small vessels (IEC 60092-507:2014)"
+    },
+    {
+      "path": "anx_II",
+      "number": "II",
+      "heading": "ANNEX II",
+      "text": "No | Reference of the standard | Date of withdrawal\n1. | EN ISO 7840:2018 Small craft – Fire-resistant fuel hoses (ISO 7840:2013) | 27 February 2023\n2. | EN ISO 8469:2018 Small craft – Non-fire-resistant fuel hoses (ISO 8469:2013) | 27 February 2023\n3. | EN ISO 8666:2018 Small craft – Principal data (ISO 8666:2016) | 29 December 2023\n4. | EN ISO 8847:2017 Small craft – Steering gear – Cable and pulley systems (ISO 8847:2004) | 10 September 2023\n5. | EN ISO 9093-1:2018 Small craft – Seacocks and through-hull fittings – Part 1: Metallic (ISO 9093-1:1994) | 27 February 2023\n6. | EN ISO 9093-2:2018 Small craft – Seacocks and through-hull fittings – Part 2: Non-metallic (ISO 9093-2:2002) | 27 February 2023\n7. | EN ISO 9775:2017 Small craft – Remote steering systems for single outboard motors of 15 kW to 40 kW power (ISO 9775:1990) | 27 February 2023\n8. | EN ISO 10087:2019 Craft identification and coding system for small craft | 17 April 2024\n9. | EN 15609:2012 LPG equipment and accessories – LPG propulsion systems for boats, yachts and other craft | 29 December 2023\n10. | EN ISO 15652:2017 Small craft – Remote steering systems for inboard mini jet boats (ISO 15652:2003) | 27 February 2023\n11. | EN ISO 16147:2017 Small craft – Inboard diesel engines – Engine-mounted fuel and electrical components (ISO 16147:2002, including Amd 1:2013) | 27 February 2023"
+    }
+  ]
+}

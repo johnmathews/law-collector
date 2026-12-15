@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the collector and run tests](../tests/runs/test_run_service.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the collector and run tests](../tests/runs/test_run_service.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -235,6 +235,12 @@ run's items are discovered again.
 the `lawc_run_schema_drift_total{source,schema_version}` counter and
 `RunOutcome.schema_drift`. It does not stop the run: the health checks and the healer
 (W12) act on it. Finished runs also count in `lawc_runs_total{source,kind,status}`.
+
+**Skipped items.** Items a source's discovery sees and deliberately leaves out, such as an
+out-of-scope collection or class, or an item with no text in a collected language, count in
+`lawc_collector_skipped_items_total{source,reason,collection}`. The counter lives in
+`lawc.collectors.metrics` so every source shares one registration; `nl_op` and
+`eu_cellar` count into it. Skips are not failures and do not appear in `run.stats`.
 
 ## 7. Scheduling, locking and the job queue
 

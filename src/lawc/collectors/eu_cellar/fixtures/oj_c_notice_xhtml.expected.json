@@ -1,0 +1,122 @@
+{
+  "work": {
+    "jurisdiction": "EU",
+    "native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1",
+    "type": "official-journal-act",
+    "aliases": [
+      {
+        "scheme": "cellar",
+        "value": "642e787c-f503-11f1-a9c0-01aa75ed71a1"
+      },
+      {
+        "scheme": "celex",
+        "value": "52026M12631(01)"
+      },
+      {
+        "scheme": "eli",
+        "value": "http://data.europa.eu/eli/C/2026/6591/oj"
+      },
+      {
+        "scheme": "oj",
+        "value": "C_202606591"
+      },
+      {
+        "scheme": "oj",
+        "value": "C/2026/6591"
+      }
+    ],
+    "metadata": {
+      "class": "official-journal-act",
+      "cdm_types": [
+        "official-journal-act",
+        "resource_legal"
+      ],
+      "titles": {
+        "BUL": "Непротивопоставяне на концентрация, за която е постъпило уведомление (Дело M.12631 — SLB / KELVION)",
+        "CES": "Bez námitek k navrhovanému spojení (Věc M.12631 – SLB / KELVION)",
+        "DAN": "Beslutning om ikke at gøre indsigelse mod en anmeldt fusion (Sag M.12631 — SLB / KELVION)",
+        "DEU": "Keine Einwände gegen einen angemeldeten Zusammenschluss (Sache M.12631 — SLB / KELVION)",
+        "ELL": "Μη διατύπωση αντιρρήσεων σε κοινοποιηθείσα συγκέντρωση (Υπόθεση M.12631 — SLB / KELVION)",
+        "ENG": "Non-opposition to a notified concentration (Case M.12631 – SLB / KELVION)",
+        "EST": "Vastuväidete esitamisest loobumine teatatud koondumise kohta (Juhtum M.12631 – SLB / KELVION)",
+        "FIN": "Ilmoitetun keskittymän vastustamatta jättäminen (Asia M.12631 – SLB / KELVION)",
+        "FRA": "Non-opposition à une concentration notifiée (Affaire M.12631 — SLB / KELVION)",
+        "GLE": "Gan cur i gcoinne comhchruinniú ar tugadh fógra faoi (Cás M.12631 – SLB / KELVION)",
+        "HRV": "Neprotivljenje prijavljenoj koncentraciji (Predmet M.12631 – SLB / KELVION)",
+        "HUN": "Bejelentett összefonódás engedélyezése (Ügyszám M.12631 – SLB / KELVION)",
+        "ITA": "Non opposizione ad un’operazione di concentrazione notificata (Caso M.12631 — SLB / KELVION)",
+        "LAV": "Iebildumu necelšana pret paziņoto koncentrāciju (Lieta M.12631 – SLB / KELVION)",
+        "LIT": "Neprieštaravimas koncentracijai, apie kurią pranešta (Byla M.12631 – SLB / KELVION)",
+        "MLT": "Ebda oppożizzjoni għal konċentrazzjoni notifikata (Il-Każ M.12631 — SLB / KELVION)",
+        "NLD": "Besluit om geen bezwaar aan te tekenen tegen een aangemelde concentratie (Zaak M.12631 — SLB / KELVION)",
+        "POL": "Brak sprzeciwu wobec zgłoszonej koncentracji (Sprawa M.12631 – SLB / KELVION)",
+        "POR": "Não oposição a uma concentração notificada (Processo M.12631 — SLB/KELVION)",
+        "RON": "Nonopoziție la o concentrare notificată (Cazul M.12631 – SLB/KELVION)",
+        "SLK": "Nevznesenie námietky voči oznámenej koncentrácii (Vec M.12631 – SLB / KELVION)",
+        "SLV": "Nenasprotovanje priglašeni koncentraciji (Zadeva M.12631 – SLB / KELVION)",
+        "SPA": "No oposición a una concentración notificada (Asunto M.12631 — SLB / KELVION)",
+        "SWE": "Beslut om att inte göra invändningar mot en anmäld koncentration (Ärende M.12631 – SLB / KELVION)"
+      },
+      "languages": [
+        "BUL",
+        "CES",
+        "DAN",
+        "DEU",
+        "ELL",
+        "ENG",
+        "EST",
+        "FIN",
+        "FRA",
+        "GLE",
+        "HRV",
+        "HUN",
+        "ITA",
+        "LAV",
+        "LIT",
+        "MLT",
+        "NLD",
+        "POL",
+        "POR",
+        "RON",
+        "SLK",
+        "SLV",
+        "SPA",
+        "SWE"
+      ],
+      "sector": "5",
+      "celex": "52026M12631(01)",
+      "date_document": "2026-12-08",
+      "oj_collection": "OJ-C"
+    }
+  },
+  "expression": {
+    "native_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1.en",
+    "language": "en",
+    "title": "Non-opposition to a notified concentration (Case M.12631 – SLB / KELVION)",
+    "valid_from": "2026-12-11",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-11",
+    "gazette_ref": "C/2026/6591",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "http://data.europa.eu/eli/C/2026/6591/oj/eng/pdf",
+    "source_url": "http://publications.europa.eu/resource/cellar/642e787c-f503-11f1-a9c0-01aa75ed71a1.0006.03/DOC_1",
+    "retrieved_at": "2026-12-14T20:57:15Z",
+    "raw_sha256": "4e9954b7eb747794034d583f90e8ff5963f6614b6af94f273b93ecd65f320c57",
+    "source_format": "xhtml",
+    "schema_version": "xhtml",
+    "metadata": {
+      "format": "xhtml"
+    }
+  },
+  "provisions": [
+    {
+      "path": "txt",
+      "number": null,
+      "heading": null,
+      "text": "Non-opposition to a notified concentration\n(Case M.12631 – SLB / KELVION)\n(Text with EEA relevance)\n(C/2026/6591)\nOn 8 December 2026, the Commission decided not to oppose the above notified concentration and to declare it compatible with the internal market. This decision is based on Article 6(1)(b) of Council Regulation (EC) No 139/2004 of 20 January 2004 on the control of concentrations between undertakings (the EC Merger Regulation) (1). The full text of the decision is available only in English and will be made public after it is cleared of any business secrets it may contain. It will be available:\n— | in the merger section of the ‘Competition policy’ website of the Commission (https://competition-cases.ec.europa.eu/search). This website provides various facilities to help locate individual merger decisions, including company name, case number, date and sectoral indexes,\n— | in electronic form on the EUR-Lex website (http://eur-lex.europa.eu/homepage.html?locale=en) under document number 32026M12631. EUR-Lex is the online point of access to European Union law.\n(1) OJ L 24, 29.1.2004, p. 1, ELI: http://data.europa.eu/eli/reg/2004/139/oj."
+    }
+  ]
+}
