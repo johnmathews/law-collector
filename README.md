@@ -27,8 +27,8 @@ make up                  # builds the image, starts the stack, waits until all a
 | `postgres` | Postgres 17 with pgvector | `localhost:15432`, user `lawc`, database `lawc` |
 | `garage` | Garage, the S3-compatible store for raw snapshots | S3 API at `http://localhost:3900` |
 | `garage-init` | one-shot job: lays out Garage, creates bucket `lawc-raw` and the access key | exits when done |
-| `api` | the HTTP API (a placeholder for now) | `http://localhost:8100` |
-| `worker` | the background worker (a placeholder for now) | metrics at `http://localhost:9101/metrics` |
+| `api` | the HTTP API, with its reference at `/docs` | `http://localhost:8100` |
+| `worker` | the background worker: scheduled runs, webhooks, triage and repair jobs | metrics at `http://localhost:9101/metrics` |
 
 Check it is up:
 

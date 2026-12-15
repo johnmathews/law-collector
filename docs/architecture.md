@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** not yet — describes the M1 design, and no component is built to verify against. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15: §5 against the healer and triage code ([incident lifecycle](../src/lawc/healer/incidents.py), [triage](../src/lawc/health/triage.py), [heal-status alerts](../deploy/grafana/alerts/healer.json)); the rest describes the M1 design and was not re-verified, and the deployment (§6, W18) is not built yet. **Supersedes:** none.
 
 > Purpose
 >
@@ -129,12 +129,15 @@ it, and tells the owner what it could not fix.
 2. **Detection.** Rules plus a robust z-score (median and MAD) against a 28-day
    baseline flag a run that is off trend.
 3. **Triage.** Transient errors are retried. A `blocked` source backs off and alerts.
-   Drift quarantines the run.
+   Drift quarantines the run, and triage asks for a fallback run and an incident
+   together.
 4. **Fallback.** The collector tries its next API route, for example SRU only when
    the NL event files fail. It never falls back to scraping.
-5. **Investigation.** If the fallback does not heal the run, an incident opens and
-   the repair agent receives a bundle: the failing raw file, the last good one, the
-   collector code, its fixtures and the logs.
+5. **Investigation.** The incident opens on the first drift, alongside the fallback
+   run, and the repair agent receives a bundle: the failing raw file, the last good
+   one, the collector code, its fixtures and the logs. If the source publishes again
+   first (the fallback worked, or the owner fixed it), the incident closes as `healed`
+   with no fix.
 6. **Patch.** The agent replays the fixtures offline and proposes a patch with an
    evidence report. Host code opens a pull request on `heal/<source>/<incident>`.
 7. **Gates.** CI replays the golden fixtures, comparing field values. The owner
@@ -143,14 +146,15 @@ it, and tells the owner what it could not fix.
 
 | Incident state | Meaning | Alert |
 | --- | --- | --- |
-| `open`, `investigating` | The healer is working on it | none |
+| `open` | Waiting for a repair session | none |
+| `investigating` | A repair session is running | only if it lasts over an hour (the session was lost) |
 | `fix_proposed` | A fix pull request waits for review | yes |
 | `partly_healed` | The fix passes for some fixtures and fields only | yes |
 | `unhealed` | The agent gave up, or its budget is spent | yes |
-| `healed` | The fix merged and the next run is publishable | none |
+| `healed` | The source published again, whoever fixed it (final) | none |
 
 Grafana also alerts on a source with no good run for 36 hours, a blocked source, a
-quarantined or held run and an exhausted agent budget
+quarantined or held run, an exhausted agent budget and a lost repair session
 ([health checks §8](health.md#8-grafana-dashboard-and-alert-rules)).
 
 The repair agent runs with no secrets. Its only network route is a proxy that

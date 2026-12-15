@@ -37,15 +37,20 @@ to them.
 ## Layout
 
 - `src/lawc/`: the package. `cli.py` is the `lawc` command and the image's entry point;
-  `roles.py` holds the placeholder API until W13 (`lawc/api/`) replaces it.
+  `roles.py` serves the API (`lawc/api/`, `docs/api.md`) with uvicorn.
   - `db/`: SQLAlchemy models, the async session and the `Repository` read and write paths;
     every read excludes tombstoned works and expressions. Schema: `docs/data-model.md`.
   - `blobstore/`: content-addressed raw snapshots in Garage. `fetch/`: the only way to make
     an HTTP request to a source (`docs/fetch-layer.md`).
   - `collectors/`: the collector contract, `source.toml` models, the registry and the
     contract checks; one package per source, plus `_template/`. `runs/`: `run_source`,
-    the per-source run lock, golden replay, the procrastinate app and the worker
-    (`docs/collectors.md`).
+    the per-source run lock, golden replay, the procrastinate app and the worker, which
+    runs one procrastinate worker per queue (`runs`, `webhooks`, `webhook-dispatch`,
+    `healer-triage`, `healer`; `docs/collectors.md` §7).
+  - `health/`: verdicts, triage, the `lawc_health_` metrics (`docs/health.md`).
+    `healer/`: the repair agent's sandbox and budget, incidents, the heal driver and the
+    GitHub App pull requests (`docs/repair-agent.md`). `webhooks/`: watches and signed
+    deliveries (`docs/webhooks.md`).
 - `migrations/`: Alembic, one linear chain. A new revision takes the next number
   (`alembic revision --rev-id 0003 ...`) and must pass the up/down/up and model-drift tests.
   `0002` vendors procrastinate's schema; upgrading procrastinate needs a migration
