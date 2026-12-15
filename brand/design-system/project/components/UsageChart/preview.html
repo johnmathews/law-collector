@@ -1,0 +1,153 @@
+<!-- @dsCard group="Keys and usage" height=1180 subtitle="Daily bars, the quota line, and the same figures as a table" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UsageChart</title>
+<style>
+/* base:start (the same in every preview) */
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-sans); font-size: 15px; line-height: 24px; -webkit-font-smoothing: antialiased; }
+.lc-pad { padding: var(--space-5); display: grid; gap: var(--space-6); align-content: start; }
+.lc-langs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--space-6); align-items: start; }
+.lc-lang { margin: 0 0 var(--space-2); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lc-stack { display: grid; gap: var(--space-4); align-content: start; }
+.lc-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.lc-i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.lc-code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
+.lc-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.lc-caption { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+a, .lc-link { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover, .lc-link:hover { text-decoration-thickness: 2px; }
+:focus-visible, .is-focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+.lc-btn { font: 600 15px/20px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 0 18px; border-radius: var(--radius-md); border: 1px solid transparent; background: transparent; color: var(--ink); cursor: pointer; white-space: nowrap; text-decoration: none; }
+.lc-btn.primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.lc-btn.primary:hover, .lc-btn.primary.is-hover { background: var(--ink-secondary); border-color: var(--ink-secondary); }
+.lc-btn.secondary { background: var(--panel); border-color: var(--control-border); }
+.lc-btn.secondary:hover, .lc-btn.secondary.is-hover, .lc-btn.quiet:hover, .lc-btn.quiet.is-hover { background: var(--tile); }
+.lc-btn.danger { background: var(--error-ink); border-color: var(--error-ink); color: var(--on-ink); }
+.lc-btn.compact { min-height: 36px; padding: 0 12px; font-size: 14px; }
+.lc-btn[aria-disabled="true"] { opacity: .4; cursor: not-allowed; }
+.lc-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+@media (prefers-reduced-motion: no-preference) { .lc-btn, a { transition: background-color .12s, text-decoration-thickness .12s; } }
+/* base:end */
+.lc-usage { padding: var(--space-6); display: grid; gap: var(--space-4); }
+.lc-usage h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.lc-usage header p { margin: 2px 0 0; }
+.lc-plot { position: relative; height: 168px; margin-top: 20px; border-bottom: 1px solid var(--control-border); }
+.lc-bars { position: absolute; inset: 0; display: flex; align-items: flex-end; gap: 4px; }
+.lc-bar { flex: 1 1 0; min-width: 0; background: var(--chart-bar); border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+.lc-quota { position: absolute; left: 0; right: 0; top: 0; border-top: 2px dashed var(--ink); }
+.lc-quota span { position: absolute; right: 0; bottom: 4px; font-size: 13px; line-height: 16px; font-weight: 600; background: var(--panel); padding-left: var(--space-1); }
+.lc-axis { display: flex; justify-content: space-between; font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lc-usage details summary { cursor: pointer; color: var(--link); text-decoration: underline; text-underline-offset: 3px; width: fit-content; }
+.lc-usage table { width: 100%; margin-top: var(--space-3); border-collapse: collapse; font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.lc-usage caption { text-align: left; font-size: 13px; color: var(--ink-secondary); padding-bottom: var(--space-2); }
+.lc-usage th, .lc-usage td { padding: 8px 0; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; }
+.lc-usage th[scope="row"], .lc-usage thead th:first-child { text-align: left; }
+.lc-usage thead th { font-weight: 600; color: var(--ink-secondary); font-size: 13px; }
+@media (max-width: 640px) { .lc-usage { padding: var(--space-5); } .lc-bars { gap: 3px; } }
+</style>
+</head>
+<body>
+<div class="lc-pad">
+  <section class="lc-card lc-usage" lang="en" aria-labelledby="en-h">
+    <header><h2 id="en-h">Requests, last 14 days</h2><p class="lc-caption">Compliance dashboard · 412 of 1,000 today</p></header>
+    <figure style="margin:0">
+      <div class="lc-plot" role="img" aria-label="Requests per day from 2 to 15 December 2026. The most was 1,000 on 11 December, the daily quota. Today so far: 412.">
+        <div class="lc-bars">
+          <div class="lc-bar" style="height:21%"></div>
+          <div class="lc-bar" style="height:26%"></div>
+          <div class="lc-bar" style="height:24%"></div>
+          <div class="lc-bar" style="height:9%"></div>
+          <div class="lc-bar" style="height:6%"></div>
+          <div class="lc-bar" style="height:30%"></div>
+          <div class="lc-bar" style="height:34%"></div>
+          <div class="lc-bar" style="height:32%"></div>
+          <div class="lc-bar" style="height:36%"></div>
+          <div class="lc-bar" style="height:100%"></div>
+          <div class="lc-bar" style="height:8%"></div>
+          <div class="lc-bar" style="height:7%"></div>
+          <div class="lc-bar" style="height:39%"></div>
+          <div class="lc-bar" style="height:41.2%"></div>
+        </div>
+        <div class="lc-quota"><span>Quota 1,000</span></div>
+      </div>
+      <div class="lc-axis" aria-hidden="true"><span>2 Dec</span><span>Today</span></div>
+    </figure>
+    <details open>
+      <summary>Show as a table</summary>
+      <table>
+        <caption>Requests per UTC day. Refused requests were over the quota and are not counted.</caption>
+        <thead><tr><th scope="col">Day</th><th scope="col">Requests</th><th scope="col">Refused</th></tr></thead>
+        <tbody>
+            <tr><th scope="row">2 December 2026</th><td>210</td><td>0</td></tr>
+            <tr><th scope="row">3 December 2026</th><td>260</td><td>0</td></tr>
+            <tr><th scope="row">4 December 2026</th><td>240</td><td>0</td></tr>
+            <tr><th scope="row">5 December 2026</th><td>90</td><td>0</td></tr>
+            <tr><th scope="row">6 December 2026</th><td>60</td><td>0</td></tr>
+            <tr><th scope="row">7 December 2026</th><td>300</td><td>0</td></tr>
+            <tr><th scope="row">8 December 2026</th><td>340</td><td>0</td></tr>
+            <tr><th scope="row">9 December 2026</th><td>320</td><td>0</td></tr>
+            <tr><th scope="row">10 December 2026</th><td>360</td><td>0</td></tr>
+            <tr><th scope="row">11 December 2026</th><td>1,000</td><td>37</td></tr>
+            <tr><th scope="row">12 December 2026</th><td>80</td><td>0</td></tr>
+            <tr><th scope="row">13 December 2026</th><td>70</td><td>0</td></tr>
+            <tr><th scope="row">14 December 2026</th><td>390</td><td>0</td></tr>
+            <tr><th scope="row">15 December 2026</th><td>412</td><td>0</td></tr>
+        </tbody>
+      </table>
+    </details>
+  </section>
+  <section class="lc-card lc-usage" lang="nl" aria-labelledby="nl-h">
+    <header><h2 id="nl-h">Verzoeken, afgelopen 14 dagen</h2><p class="lc-caption">Compliance-dashboard · 412 van 1.000 vandaag</p></header>
+    <figure style="margin:0">
+      <div class="lc-plot" role="img" aria-label="Verzoeken per dag van 2 tot en met 15 december 2026. Het meeste was 1.000 op 11 december, de daglimiet. Vandaag tot nu toe: 412.">
+        <div class="lc-bars">
+          <div class="lc-bar" style="height:21%"></div>
+          <div class="lc-bar" style="height:26%"></div>
+          <div class="lc-bar" style="height:24%"></div>
+          <div class="lc-bar" style="height:9%"></div>
+          <div class="lc-bar" style="height:6%"></div>
+          <div class="lc-bar" style="height:30%"></div>
+          <div class="lc-bar" style="height:34%"></div>
+          <div class="lc-bar" style="height:32%"></div>
+          <div class="lc-bar" style="height:36%"></div>
+          <div class="lc-bar" style="height:100%"></div>
+          <div class="lc-bar" style="height:8%"></div>
+          <div class="lc-bar" style="height:7%"></div>
+          <div class="lc-bar" style="height:39%"></div>
+          <div class="lc-bar" style="height:41.2%"></div>
+        </div>
+        <div class="lc-quota"><span>Limiet 1.000</span></div>
+      </div>
+      <div class="lc-axis" aria-hidden="true"><span>2 dec</span><span>Vandaag</span></div>
+    </figure>
+    <details>
+      <summary>Als tabel tonen</summary>
+      <table>
+        <caption>Verzoeken per UTC-dag. Geweigerde verzoeken gingen over de limiet en tellen niet mee.</caption>
+        <thead><tr><th scope="col">Dag</th><th scope="col">Verzoeken</th><th scope="col">Geweigerd</th></tr></thead>
+        <tbody>
+            <tr><th scope="row">2 december 2026</th><td>210</td><td>0</td></tr>
+            <tr><th scope="row">3 december 2026</th><td>260</td><td>0</td></tr>
+            <tr><th scope="row">4 december 2026</th><td>240</td><td>0</td></tr>
+            <tr><th scope="row">5 december 2026</th><td>90</td><td>0</td></tr>
+            <tr><th scope="row">6 december 2026</th><td>60</td><td>0</td></tr>
+            <tr><th scope="row">7 december 2026</th><td>300</td><td>0</td></tr>
+            <tr><th scope="row">8 december 2026</th><td>340</td><td>0</td></tr>
+            <tr><th scope="row">9 december 2026</th><td>320</td><td>0</td></tr>
+            <tr><th scope="row">10 december 2026</th><td>360</td><td>0</td></tr>
+            <tr><th scope="row">11 december 2026</th><td>1.000</td><td>37</td></tr>
+            <tr><th scope="row">12 december 2026</th><td>80</td><td>0</td></tr>
+            <tr><th scope="row">13 december 2026</th><td>70</td><td>0</td></tr>
+            <tr><th scope="row">14 december 2026</th><td>390</td><td>0</td></tr>
+            <tr><th scope="row">15 december 2026</th><td>412</td><td>0</td></tr>
+        </tbody>
+      </table>
+    </details>
+  </section>
+</div>
+</body>
+</html>

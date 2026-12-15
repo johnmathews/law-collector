@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>B · Friendly and bold</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1f3fd1}a:hover{color:#142a95}
+</style>
+</helmet>
+<div style="width:100%;min-height:1240px;box-sizing:border-box;background:#ffffff;color:#14161f;font-family:Figtree,system-ui,sans-serif;font-size:16px;line-height:1.5;display:flex;flex-direction:column">
+  <div style="padding:14px 32px;border-bottom:1px solid #e6e8f0;display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#4c5163">
+    <span><b style="color:#14161f">B · Friendly and bold.</b> Like Monzo and Wise: a confident blue field, big rounded shapes, warm apricot for "this changed", and copy that talks to you.</span>
+    <span>Figtree · JetBrains Mono</span>
+  </div>
+  <div style="background:#1f3fd1;color:#ffffff;padding:28px 48px 88px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
+      <div style="font-weight:800;font-size:20px">law-collector</div>
+      <nav style="display:flex;gap:6px;flex-wrap:wrap">
+        <a href="#" style="color:#ffffff;text-decoration:none;padding:9px 16px;border-radius:999px">Overview</a>
+        <a href="#" style="color:#1f3fd1;background:#ffffff;text-decoration:none;padding:9px 16px;border-radius:999px;font-weight:600">Keys</a>
+        <a href="#" style="color:#ffffff;text-decoration:none;padding:9px 16px;border-radius:999px">Watches</a>
+        <a href="#" style="color:#ffffff;text-decoration:none;padding:9px 16px;border-radius:999px">Guides</a>
+      </nav>
+    </div>
+    <h1 style="margin:40px 0 0;font-size:46px;line-height:1.05;font-weight:800;letter-spacing:-0.02em">Your keys to Dutch and EU law</h1>
+    <p style="margin:12px 0 0;font-size:18px;max-width:620px;color:#dfe5ff">Each key lets one app read the law from us. Give every app its own, so you can switch one off without breaking the rest.</p>
+  </div>
+  <main style="padding:0 48px 40px;margin-top:-56px;display:flex;flex-direction:column;gap:24px">
+    <div style="background:#ffffff;border-radius:24px;box-shadow:0 2px 0 #e6e8f0,0 12px 32px rgba(20,22,31,0.10);padding:8px 8px 8px">
+      <sc-for list="{{keys}}" as="k" hint-placeholder-count="3">
+        <div style="display:flex;gap:16px;align-items:center;padding:16px 20px;border-radius:18px;flex-wrap:wrap">
+          <div style="width:44px;height:44px;border-radius:14px;background:#eef1ff;display:flex;align-items:center;justify-content:center;flex:0 0 44px">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1f3fd1" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="15" r="4"></circle><path d="M11 12l9-9M17 6l3 3M15 8l2 2"></path></svg>
+          </div>
+          <div style="flex:1 1 220px">
+            <div style="font-weight:600;font-size:17px">{{k.label}}</div>
+            <div style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#4c5163">{{k.prefix}}</div>
+          </div>
+          <div style="flex:0 0 170px;font-size:14px;color:#4c5163">{{k.used}}</div>
+          <button style="font:inherit;font-size:14px;font-weight:600;padding:9px 16px;border-radius:999px;border:2px solid #d5d9e8;background:#ffffff;color:#14161f;min-height:44px">Switch off</button>
+        </div>
+      </sc-for>
+      <div style="padding:8px 20px 14px"><button style="font:inherit;font-weight:700;padding:12px 22px;border-radius:999px;border:0;background:#1f3fd1;color:#ffffff;min-height:44px">Make a new key</button></div>
+    </div>
+    <div style="display:flex;gap:24px;flex-wrap:wrap">
+      <section style="flex:1 1 380px;background:#f4f6fc;border-radius:24px;padding:24px">
+        <div style="font-size:14px;color:#4c5163">Compliance dashboard used today</div>
+        <div style="font-size:40px;font-weight:800;line-height:1.1;margin:2px 0 14px">412 <span style="font-size:18px;font-weight:500;color:#4c5163">of 1,000 requests</span></div>
+        <div style="display:flex;align-items:flex-end;gap:6px;height:110px">
+          <sc-for list="{{bars}}" as="b" hint-placeholder-count="14">
+            <div style="flex:1;background:#8ea0f2;border-radius:8px;height:{{b.h}}"></div>
+          </sc-for>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:13px;color:#4c5163;margin-top:6px"><span>2 Dec</span><span>Today</span></div>
+      </section>
+      <section style="flex:1 1 380px;background:#fff4ec;border-radius:24px;padding:24px">
+        <div style="font-size:14px;color:#7a3e12;font-weight:600">Something you watch changed</div>
+        <div style="font-size:22px;font-weight:800;line-height:1.2;margin:6px 0 10px">Working Hours Act, article 5:7</div>
+        <p style="margin:0;font-size:16px">De werkgever draagt er zorg voor dat de werknemer <span style="background:#ffc9a3;padding:2px 4px;border-radius:6px">ten minste 11 uren</span> onafgebroken rust geniet in elke periode van 24 uren.</p>
+        <p style="margin:12px 0 0;font-size:14px;color:#4c5163">In force from 1 January 2027 · we sent it to your webhook 2 minutes ago</p>
+      </section>
+    </div>
+    <div style="display:flex;gap:24px;flex-wrap:wrap;align-items:stretch">
+      <div style="flex:1 1 380px;background:#0f1430;color:#eef1ff;border-radius:24px;padding:28px">
+        <div style="font-size:12px;color:#aab3dd;margin-bottom:14px">Dark theme</div>
+        <div style="font-weight:800;font-size:24px">Welcome back</div>
+        <label style="display:block;margin-top:14px;font-size:14px;color:#c8cff0">Email<input value="demo@example.com" style="display:block;width:100%;box-sizing:border-box;margin-top:4px;font:inherit;font-size:16px;padding:12px 14px;border-radius:14px;border:2px solid #3a4580;background:#182050;color:#eef1ff"></label>
+        <p style="margin:12px 0 0;font-size:15px;color:#ffb8a0">That didn't work. Check your email and password and try again, or ask whoever invited you for a hand.</p>
+        <button style="margin-top:14px;font:inherit;font-weight:700;padding:12px 22px;border-radius:999px;border:0;background:#8ea0f2;color:#0f1430;min-height:44px">Sign in</button>
+      </div>
+      <div style="flex:1 1 380px;display:flex;flex-direction:column;gap:14px">
+        <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px">
+          <sc-for list="{{swatches}}" as="s" hint-placeholder-count="5">
+            <div><div style="height:56px;border-radius:16px;border:1px solid #e6e8f0;background:{{s.c}}"></div><div style="font-size:12px;color:#4c5163;margin-top:4px">{{s.n}}<br>{{s.c}}</div></div>
+          </sc-for>
+        </div>
+        <p style="margin:0;font-size:14px;color:#4c5163">Voice: warm and direct, "we" and "you", contractions, short sentences. Law named in plain English first, the official title second.</p>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1240}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const v = [210, 260, 240, 90, 60, 300, 340, 320, 360, 120, 80, 390, 370, 412];
+    return {
+      keys: [
+        { label: 'Compliance dashboard', prefix: 'lawc_k3v9qz2m8h1t_••••', used: 'Used today' },
+        { label: 'Staging', prefix: 'lawc_p0a7wd5ny4cx_••••', used: 'Last used 9 Dec' },
+        { label: 'Old laptop script', prefix: 'lawc_m2b8tq6rj0ke_••••', used: 'Never used' }
+      ],
+      bars: v.map((n) => ({ h: Math.round(n / 412 * 100) + '%' })),
+      swatches: [
+        { n: 'Field', c: '#1f3fd1' }, { n: 'Ink', c: '#14161f' }, { n: 'Tile', c: '#f4f6fc' },
+        { n: 'Changed', c: '#ffc9a3' }, { n: 'Night', c: '#0f1430' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

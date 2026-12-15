@@ -1,6 +1,7 @@
 """Tests for lawc.config: typed settings read from LAWC_* variables and `.env`."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -110,6 +111,11 @@ COMPOSE_ONLY_KEYS = {
     "LAWC_WORKER_METRICS_HOST_PORT",
 }
 
+# LAWC_* keys .env.example sets to a local value on purpose, unlike the default:
+# LAWC_ENV (the default is production) and the web cookie's Secure flag (the local stack
+# serves plain http; production refuses it off).
+LOCAL_ONLY_VALUES = {"LAWC_ENV": "local", "LAWC_WEB_COOKIE_SECURE": "False"}
+
 
 def test_env_example_matches_the_settings_defaults() -> None:
     env_example = Path(__file__).resolve().parents[1] / ".env.example"
@@ -122,7 +128,7 @@ def test_env_example_matches_the_settings_defaults() -> None:
     for key, value in pairs:
         if key in COMPOSE_ONLY_KEYS:
             continue
-        if key == "LAWC_ENV":  # declared local on purpose; the default is production (below)
+        if key in LOCAL_ONLY_VALUES:  # declared for the local stack on purpose (below)
             continue
         field = key.removeprefix("LAWC_").lower()
         assert field in Settings.model_fields, f"{key} in .env.example is not a setting"
@@ -182,3 +188,80 @@ def test_the_test_process_is_not_local_so_no_demo_credential_opens() -> None:
     assert demo_key_refusal(settings) == "LAWC_ENV=test"
     local = Settings(_env_file=None, env="local")
     assert (local.demo_credentials_allowed, demo_key_refusal(local)) == (True, None)
+
+
+def test_env_example_sets_the_local_only_values() -> None:
+    env_example = Path(__file__).resolve().parents[1] / ".env.example"
+    lines = env_example.read_text(encoding="utf-8").splitlines()
+    for key, value in LOCAL_ONLY_VALUES.items():
+        assert f"{key}={value}" in lines, key
+    assert Settings.model_fields["web_cookie_secure"].default is True
+
+
+# --- W17: accounts and the web app ----------------------------------------------------- #
+
+
+def test_web_and_account_defaults() -> None:
+    settings = Settings(_env_file=None)
+    assert settings.web_session_max_age_hours == 336
+    assert settings.web_session_idle_hours == 24
+    assert settings.web_cookie_secure is True
+    assert settings.web_allowed_origins == ""
+    assert settings.web_allowed_origin_set == frozenset()
+    assert settings.web_client_ip_header == ""
+    assert settings.account_login_max_failures == 5
+    assert settings.account_login_ip_max_failures == 20
+    assert settings.account_login_window_seconds == 900
+    assert settings.account_max_keys == 10
+
+
+def test_production_refuses_a_session_cookie_without_secure() -> None:
+    real: dict[str, Any] = {
+        "database_url": "postgresql+psycopg://lawc:real@db:5432/lawc",
+        "s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
+        "s3_secret_access_key": "a-real-secret",
+    }
+    with pytest.raises(ValidationError, match="LAWC_WEB_COOKIE_SECURE"):
+        Settings(_env_file=None, env="production", web_cookie_secure=False, **real)
+    assert Settings(_env_file=None, env="production", **real).web_cookie_secure is True
+    for env in ("local", "test"):
+        assert Settings(_env_file=None, env=env, web_cookie_secure=False).web_cookie_secure is False
+
+
+def test_the_idle_timeout_may_not_exceed_the_session_lifetime() -> None:
+    with pytest.raises(ValidationError, match="LAWC_WEB_SESSION_IDLE_HOURS"):
+        Settings(_env_file=None, web_session_max_age_hours=12, web_session_idle_hours=13)
+    settings = Settings(_env_file=None, web_session_max_age_hours=12, web_session_idle_hours=12)
+    assert settings.web_session_idle_hours == 12
+
+
+def test_allowed_origins_are_scheme_and_host_only() -> None:
+    settings = Settings(
+        _env_file=None, web_allowed_origins=" http://localhost:5173 , https://App.Example.com "
+    )
+    assert settings.web_allowed_origin_set == frozenset(
+        {"http://localhost:5173", "https://app.example.com"}
+    )
+    for bad in ("localhost:5173", "https://a.example/path", "ftp://a.example", "https://"):
+        with pytest.raises(ValidationError, match="LAWC_WEB_ALLOWED_ORIGINS"):
+            Settings(_env_file=None, web_allowed_origins=bad)
+
+
+def test_production_refuses_plain_http_allowed_origins() -> None:
+    real: dict[str, Any] = {
+        "env": "production",
+        "database_url": "postgresql+psycopg://lawc:real@db:5432/lawc",
+        "s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
+        "s3_secret_access_key": "a-real-secret",
+    }
+    with pytest.raises(ValidationError, match="LAWC_WEB_ALLOWED_ORIGINS"):
+        Settings(_env_file=None, web_allowed_origins="https://a.example, http://b.example", **real)
+    allowed = Settings(_env_file=None, web_allowed_origins="https://a.example", **real)
+    assert allowed.web_allowed_origin_set == frozenset({"https://a.example"})
+    assert Settings(_env_file=None, web_allowed_origins="http://localhost:5173").env == "test"
+
+
+def test_sign_in_hashing_and_the_per_email_limit_have_defaults() -> None:
+    settings = Settings(_env_file=None)
+    assert settings.account_password_hash_concurrency == 2
+    assert settings.account_login_email_max_failures == 50

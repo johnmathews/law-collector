@@ -5,7 +5,12 @@ is public and finds the row. `api_usage` has one row per key per UTC day, increm
 one atomic upsert per counted request (`lawc.api.metering`). Keys are revoked, never
 deleted, so a key's usage stays the record billing will read.
 
-docs/api.md explains the design; migration `0004` creates both tables.
+A key may belong to an account (`account_id`, W17): an account's keys are the ones it
+creates in the web app, or the demo key. Keys issued by `lawc keys create`, and every key
+from before W17, have none, and work on /v1 exactly as before.
+
+docs/api.md explains the design; migration `0004` creates both tables, `0008` adds
+`account_id`.
 """
 
 from datetime import date, datetime
@@ -28,8 +33,10 @@ class ApiKey(Base):
     prefix: Mapped[str] = mapped_column(unique=True)
     # SHA-256 (lowercase hex) of the whole key, `lawc_<prefix>_<secret>`.
     key_sha256: Mapped[str] = mapped_column(unique=True)
-    # A name or an email during the invite-only beta. W17's accounts add an account id.
+    # A name or an email during the invite-only beta; an account's email for its keys.
     owner: Mapped[str]
+    # The account that manages the key in the web app; NULL for an operator-issued key.
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("account.id"), index=True)
     label: Mapped[str | None]
     # Counted requests per UTC day; NULL means LAWC_API_DEFAULT_DAILY_QUOTA.
     daily_quota: Mapped[int | None]

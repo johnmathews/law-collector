@@ -1,8 +1,11 @@
 """Watches in the database: create, read and delete a key's watches, and read deliveries.
 
-The routes (`lawc.api.routes.watches`) check the request and call these. Every read is
-scoped to the caller's key: another key's watch, a deleted one and one that never
-existed are all None, so the API answers them alike.
+Both routes that create watches, `/v1/watches` (`lawc.api.routes.watches`) and the web
+app's `/app/api/watches` (`lawc.api.routes.account`), check the request with
+`checked_spec` and `check_watch_works`, which raise `WatchRequestError` naming the field
+at fault; each route answers it as a 422. Every read is scoped to the caller's key:
+another key's watch, a deleted one and one that never existed are all None, so the API
+answers them alike.
 
 Creating a watch takes the dispatcher's cursor with `FOR SHARE` and starts the watch
 after it (docs/webhooks.md §3): a running dispatcher holds the cursor `FOR UPDATE`, so the
@@ -17,6 +20,8 @@ from datetime import datetime
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from lawc.collectors.registry import Registry, UnknownSourceError
+from lawc.config import Settings
 from lawc.db import models as db
 from lawc.db.models.api import ApiKey
 from lawc.db.models.webhooks import (
@@ -28,6 +33,9 @@ from lawc.db.models.webhooks import (
 from lawc.webhooks.dispatch import cursor_for_share
 from lawc.webhooks.ids import new_endpoint_id
 from lawc.webhooks.metrics import DELIVERIES_FINISHED
+from lawc.webhooks.runtime import local_allowed
+from lawc.webhooks.schemas import WatchCreate
+from lawc.webhooks.targets import TargetRefusedError, check_url
 
 MAX_WATCHES_PER_KEY = 25
 
@@ -67,6 +75,99 @@ async def check_work_ids(session: AsyncSession, work_ids: Sequence[int]) -> Work
         unknown=[i for i in ids if i not in found],
         withdrawn=[i for i in ids if i in withdrawn],
     )
+
+
+class WatchRequestError(ValueError):
+    """A watch request that is not accepted: where (`body.url`), what, and what to do."""
+
+    def __init__(self, location: str, message: str, detail: str) -> None:
+        super().__init__(detail)
+        self.location = location
+        self.message = message
+        self.detail = detail
+
+
+def _no_nul(location: str, name: str, value: str | None) -> None:
+    if value is not None and "\x00" in value:
+        raise WatchRequestError(
+            location,
+            "contains a NUL character",
+            f"The field `{name}` contains a NUL character (\\u0000), which no URL, law or "
+            "identifier holds. Remove it and send the request again.",
+        )
+
+
+def checked_spec(body: WatchCreate, *, settings: Settings, registry: Registry) -> WatchSpec:
+    """The checked watch, or WatchRequestError naming the field at fault.
+
+    The URL goes through the guard deliveries use (`lawc.webhooks.targets`); the
+    jurisdiction and source must be ones the registry has. Work ids are checked against
+    the database by `check_watch_works`.
+    """
+    _no_nul("body.url", "url", body.url)
+    _no_nul("body.description", "description", body.description)
+    _no_nul("body.jurisdiction", "jurisdiction", body.jurisdiction)
+    _no_nul("body.source", "source", body.source)
+    _no_nul("body.type", "type", body.type)
+    try:
+        url = check_url(body.url, allow_http=local_allowed(settings))
+    except TargetRefusedError as refused:
+        raise WatchRequestError(
+            "body.url", "is not a URL law-collector sends webhooks to", str(refused)
+        ) from None
+
+    jurisdiction = body.jurisdiction.strip().upper() if body.jurisdiction is not None else None
+    known = sorted({source.config.jurisdiction for source in registry})
+    if jurisdiction is not None and jurisdiction not in known:
+        raise WatchRequestError(
+            "body.jurisdiction",
+            "is not a jurisdiction law-collector covers",
+            f"law-collector has no source for the jurisdiction {body.jurisdiction!r}. Send "
+            f"one of {', '.join(known)} (GET /v1/jurisdictions lists them), or leave it out.",
+        )
+    if body.source is not None:
+        try:
+            registry.get(body.source)
+        except UnknownSourceError:
+            keys = sorted(source.key for source in registry)
+            raise WatchRequestError(
+                "body.source",
+                "is not a source law-collector has",
+                f"law-collector has no source {body.source!r}. Send one of {', '.join(keys)} "
+                "(GET /v1/sources lists them), or leave it out.",
+            ) from None
+    return WatchSpec(
+        url=url,
+        description=body.description,
+        jurisdiction=jurisdiction,
+        source_key=body.source,
+        work_type=body.type,
+        work_ids=tuple(dict.fromkeys(body.work_ids)) if body.work_ids is not None else None,
+    )
+
+
+async def check_watch_works(session: AsyncSession, spec: WatchSpec) -> None:
+    """Raise WatchRequestError when the spec names a work that does not exist or was
+    withdrawn."""
+    if spec.work_ids is None:
+        return
+    check = await check_work_ids(session, spec.work_ids)
+    if check.unknown:
+        missing = ", ".join(str(i) for i in check.unknown)
+        raise WatchRequestError(
+            "body.work_ids",
+            "names works law-collector does not have",
+            f"law-collector has no work with the id {missing}. GET /v1/resolve finds a "
+            "work's id from a source's identifier.",
+        )
+    if check.withdrawn:
+        gone = ", ".join(str(i) for i in check.withdrawn)
+        raise WatchRequestError(
+            "body.work_ids",
+            "names withdrawn works",
+            f"The work {gone} was withdrawn, so it will not change again. Remove it "
+            "from `work_ids`.",
+        )
 
 
 async def create_watch(session: AsyncSession, *, api_key_id: int, spec: WatchSpec) -> Watch:

@@ -44,6 +44,8 @@ HEALER_TABLES = {"agent_session"}
 WEBHOOK_TABLES = {"watch", "webhook_delivery", "webhook_attempt", "webhook_dispatch_state"}
 # Migration 0007 adds the healer's incidents (W12).
 INCIDENT_TABLES = {"incident"}
+# Migration 0008 adds accounts, their web sessions and sign-in attempts (W17).
+ACCOUNT_TABLES = {"account", "account_session", "login_attempt"}
 M1_FUNCTIONS = {
     "lawc_append_only",
     "lawc_change_event_serialize",
@@ -107,7 +109,8 @@ def test_offline_sql_creates_the_extension_and_every_table(
     command.upgrade(config, "head", sql=True)
     sql = config.output_buffer.getvalue()
     assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
-    for table in M1_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES | WEBHOOK_TABLES:
+    tables = M1_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES | WEBHOOK_TABLES
+    for table in tables | INCIDENT_TABLES | ACCOUNT_TABLES:
         assert f"CREATE TABLE {table} " in sql, table
 
 
@@ -120,7 +123,8 @@ def test_upgrade_downgrade_upgrade(
     upgraded = _schema(empty_database_url)
     # Migration 0002 adds procrastinate's queue tables (W5), 0003 the staging table (W6),
     # 0004 the API's keys and usage (W13), 0005 the agent's budget record (W11), 0006
-    # watches and webhook deliveries (W15), 0007 the healer's incidents (W12).
+    # watches and webhook deliveries (W15), 0007 the healer's incidents (W12), 0008
+    # accounts (W17).
     assert upgraded["tables"] == (
         M1_TABLES
         | QUEUE_TABLES
@@ -129,6 +133,7 @@ def test_upgrade_downgrade_upgrade(
         | HEALER_TABLES
         | WEBHOOK_TABLES
         | INCIDENT_TABLES
+        | ACCOUNT_TABLES
         | {"alembic_version"}
     )
     assert "vector" in upgraded["extensions"]
@@ -248,6 +253,106 @@ def test_0007_downgrade_turns_no_content_into_error_first(
         command.upgrade(config, "0007")
         with engine.begin() as conn:
             conn.execute(insert, {"url": "https://example.test/other"})
+    finally:
+        engine.dispose()
+
+
+def _api_key_columns(url: str) -> set[str]:
+    engine = create_engine(_sync_url(url), poolclass=NullPool)
+    try:
+        with engine.connect() as conn:
+            return set(
+                conn.scalars(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_name = 'api_key'"
+                    )
+                )
+            )
+    finally:
+        engine.dispose()
+
+
+def test_0008_downgrades_to_0007_and_back_keeping_the_keys(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+    engine = create_engine(_sync_url(empty_database_url), poolclass=NullPool)
+    key = (
+        "INSERT INTO api_key (prefix, key_sha256, owner) "
+        "VALUES ('abcdefabcdef', repeat('a', 64), 'ana@example.com')"
+    )
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(key))
+            account = conn.scalar(
+                text(
+                    "INSERT INTO account (email, password_hash) "
+                    "VALUES ('ana@example.com', '$argon2id$v=19$x') RETURNING id"
+                )
+            )
+            conn.execute(text("UPDATE api_key SET account_id = :id"), {"id": account})
+        command.downgrade(config, "0007")
+        tables = _schema(empty_database_url)["tables"]
+        assert not tables & ACCOUNT_TABLES
+        assert "account_id" not in _api_key_columns(empty_database_url)
+        with engine.connect() as conn:
+            assert conn.scalar(text("SELECT count(*) FROM api_key")) == 1
+        command.upgrade(config, "0008")
+        assert _schema(empty_database_url)["tables"] >= ACCOUNT_TABLES
+        assert "account_id" in _api_key_columns(empty_database_url)
+        with engine.connect() as conn:
+            assert conn.scalar(text("SELECT account_id FROM api_key")) is None
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("statement", "constraint"),
+    [
+        (
+            "INSERT INTO account (email, password_hash) VALUES ('Ana@example.com', '$argon2id$x')",
+            "ck_account_email_lowercase",
+        ),
+        (
+            "INSERT INTO account (email, password_hash) VALUES ('', '$argon2id$x')",
+            "ck_account_email_not_empty",
+        ),
+        (
+            "INSERT INTO account (email, password_hash) VALUES ('a@b.nl', 'plain')",
+            "ck_account_password_hash_argon2id",
+        ),
+        (
+            "INSERT INTO account_session (account_id, token_sha256, expires_at, last_seen_at) "
+            "VALUES (1, 'not-hex', now() + interval '1 day', now())",
+            "ck_account_session_token_sha256_hex",
+        ),
+        (
+            "INSERT INTO account_session (account_id, token_sha256, created_at, expires_at, "
+            "last_seen_at) VALUES (1, repeat('b', 64), now(), now() - interval '1 day', now())",
+            "ck_account_session_expires_after_created",
+        ),
+    ],
+)
+def test_0008_constraints_guard_accounts_and_sessions(
+    empty_database_url: str,
+    make_alembic_config: Callable[[str], Config],
+    statement: str,
+    constraint: str,
+) -> None:
+    command.upgrade(make_alembic_config(empty_database_url), "head")
+    engine = create_engine(_sync_url(empty_database_url), poolclass=NullPool)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO account (email, password_hash) "
+                    "VALUES ('ana@example.com', '$argon2id$x')"
+                )
+            )
+        with pytest.raises(IntegrityError, match=constraint), engine.begin() as conn:
+            conn.execute(text(statement))
     finally:
         engine.dispose()
 

@@ -1,5 +1,6 @@
 # Keep the build context to what the image needs: pyproject.toml, uv.lock, README.md, src/,
-# the Alembic migrations (alembic.ini, migrations/) and the guides' sources (docs-site/).
+# the Alembic migrations (alembic.ini, migrations/), the guides' sources (docs-site/) and
+# the web app's sources (web/).
 *
 !pyproject.toml
 !uv.lock
@@ -8,8 +9,16 @@
 !alembic.ini
 !migrations/
 !docs-site/
-# A local build of the guides: the image builds its own.
+!web/
+# Local builds of the guides and the web app: the image builds its own.
 src/lawc/api/guides/
+src/lawc/api/webapp/
 docs-site/site/
+# The web app's local installs and test output.
+web/node_modules/
+web/coverage/
+web/test-results/
+web/playwright-report/
+web/*.tsbuildinfo
 **/__pycache__
 **/*.py[cod]

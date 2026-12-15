@@ -1,0 +1,129 @@
+<!-- @dsCard group="Layout" height=1120 subtitle="Side nav with sign-out and language, stacking above the page on a phone" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AppShell</title>
+<style>
+/* base:start (the same in every preview) */
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-sans); font-size: 15px; line-height: 24px; -webkit-font-smoothing: antialiased; }
+.lc-pad { padding: var(--space-5); display: grid; gap: var(--space-6); align-content: start; }
+.lc-langs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--space-6); align-items: start; }
+.lc-lang { margin: 0 0 var(--space-2); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lc-stack { display: grid; gap: var(--space-4); align-content: start; }
+.lc-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.lc-i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.lc-code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
+.lc-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.lc-caption { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+a, .lc-link { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover, .lc-link:hover { text-decoration-thickness: 2px; }
+:focus-visible, .is-focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+.lc-btn { font: 600 15px/20px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 0 18px; border-radius: var(--radius-md); border: 1px solid transparent; background: transparent; color: var(--ink); cursor: pointer; white-space: nowrap; text-decoration: none; }
+.lc-btn.primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.lc-btn.primary:hover, .lc-btn.primary.is-hover { background: var(--ink-secondary); border-color: var(--ink-secondary); }
+.lc-btn.secondary { background: var(--panel); border-color: var(--control-border); }
+.lc-btn.secondary:hover, .lc-btn.secondary.is-hover, .lc-btn.quiet:hover, .lc-btn.quiet.is-hover { background: var(--tile); }
+.lc-btn.danger { background: var(--error-ink); border-color: var(--error-ink); color: var(--on-ink); }
+.lc-btn.compact { min-height: 36px; padding: 0 12px; font-size: 14px; }
+.lc-btn[aria-disabled="true"] { opacity: .4; cursor: not-allowed; }
+.lc-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+@media (prefers-reduced-motion: no-preference) { .lc-btn, a { transition: background-color .12s, text-decoration-thickness .12s; } }
+/* base:end */
+.lc-shell { display: flex; min-height: 500px; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
+.lc-nav { flex: 0 0 232px; padding: var(--space-6) var(--space-4); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--space-6); }
+.lc-name { margin: 0 0 0 10px; font-size: 17px; line-height: 24px; font-weight: 700; letter-spacing: -0.01em; }
+.lc-nav ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.lc-nav li a { display: flex; align-items: center; gap: var(--space-2); min-height: 40px; padding: 8px 10px; border-radius: var(--radius-md); color: var(--ink-secondary); text-decoration: none; }
+.lc-nav li a:hover { background: var(--tile); color: var(--ink); }
+.lc-nav li a[aria-current="page"] { background: var(--tile); color: var(--ink); font-weight: 600; }
+.lc-nav li a .lc-i { width: 16px; height: 16px; }
+.lc-nav .lc-more { padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.lc-foot { margin-top: auto; display: grid; gap: var(--space-3); padding: 0 10px; }
+.lc-who { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-secondary); overflow-wrap: anywhere; }
+.lc-foot .lc-row { gap: var(--space-3); }
+.lc-foot .lc-btn { margin-left: -12px; }
+.lc-switch { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--control-border); border-radius: var(--radius-full); background: var(--panel); }
+.lc-switch button { font: 600 13px/18px var(--font-sans); min-width: 44px; min-height: 32px; padding: 0 12px; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--ink-secondary); }
+.lc-switch button[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
+.lc-main { flex: 1 1 0; min-width: 0; padding: var(--space-10) var(--space-12); display: grid; gap: var(--space-8); align-content: start; }
+.lc-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: var(--space-4); }
+.lc-head > div { flex: 1 1 320px; }
+.lc-head h1 { margin: 0; font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.02em; }
+.lc-head p { margin: var(--space-2) 0 0; max-width: 52ch; font-size: 17px; line-height: 27px; color: var(--ink-secondary); }
+.lc-slot { min-height: 120px; display: grid; place-items: center; color: var(--ink-secondary); font-size: 13px; }
+@media (max-width: 640px) {
+  .lc-shell { flex-direction: column; }
+  .lc-nav { flex: none; padding: var(--space-4); border-right: 0; border-bottom: 1px solid var(--line); gap: var(--space-3); }
+  .lc-nav ul { display: flex; flex-wrap: wrap; gap: 2px var(--space-1); }
+  .lc-nav .lc-more { padding-top: 0; border-top: 0; }
+  .lc-foot { margin-top: 0; padding: var(--space-3) 0 0; border-top: 1px solid var(--line); gap: var(--space-2); }
+  .lc-foot .lc-btn { margin-left: auto; margin-right: -12px; }
+  .lc-main { padding: var(--space-6) var(--space-4); gap: var(--space-6); }
+  .lc-head h1 { font-size: 26px; line-height: 32px; }
+}
+</style>
+</head>
+<body>
+<div class="lc-pad">
+  <div class="lc-shell" lang="en">
+    <nav class="lc-nav" aria-label="Main">
+      <p class="lc-name">law-collector</p>
+      <ul>
+        <li><a href="#" aria-current="page">API keys</a></li>
+        <li><a href="#">Usage</a></li>
+        <li><a href="#">Watches</a></li>
+      </ul>
+      <ul class="lc-more">
+        <li><a href="#">Guides<svg class="lc-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M17 14v5H5V7h5"/></svg></a></li>
+        <li><a href="#">API reference<svg class="lc-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M17 14v5H5V7h5"/></svg></a></li>
+      </ul>
+      <div class="lc-foot">
+        <p class="lc-who">Signed in as demo@example.com</p>
+        <div class="lc-row">
+          <div class="lc-switch" role="group" aria-label="Language"><button type="button" lang="en" aria-pressed="true"><span aria-hidden="true">EN</span><span class="lc-sr">English</span></button><button type="button" lang="nl" aria-pressed="false"><span aria-hidden="true">NL</span><span class="lc-sr">Nederlands</span></button></div>
+          <button class="lc-btn quiet compact" type="button">Sign out</button>
+        </div>
+      </div>
+    </nav>
+    <main class="lc-main">
+      <div class="lc-head">
+        <div><h1>Your API keys</h1><p>A key lets your code read Dutch and EU law from law-collector. Keep it secret, like a password.</p></div>
+        <button class="lc-btn primary" type="button">Create a key</button>
+      </div>
+      <div class="lc-card lc-slot">The page's cards go here</div>
+    </main>
+  </div>
+  <div class="lc-shell" lang="nl">
+    <nav class="lc-nav" aria-label="Hoofdmenu">
+      <p class="lc-name">law-collector</p>
+      <ul>
+        <li><a href="#">API-sleutels</a></li>
+        <li><a href="#">Gebruik</a></li>
+        <li><a href="#" aria-current="page">Volgopdrachten</a></li>
+      </ul>
+      <ul class="lc-more">
+        <li><a href="#">Handleidingen (Engels)<svg class="lc-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M17 14v5H5V7h5"/></svg></a></li>
+        <li><a href="#">API-referentie (Engels)<svg class="lc-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M17 14v5H5V7h5"/></svg></a></li>
+      </ul>
+      <div class="lc-foot">
+        <p class="lc-who">Ingelogd als demo@example.com</p>
+        <div class="lc-row">
+          <div class="lc-switch" role="group" aria-label="Taal"><button type="button" lang="en" aria-pressed="false"><span aria-hidden="true">EN</span><span class="lc-sr">English</span></button><button type="button" lang="nl" aria-pressed="true"><span aria-hidden="true">NL</span><span class="lc-sr">Nederlands</span></button></div>
+          <button class="lc-btn quiet compact" type="button">Uitloggen</button>
+        </div>
+      </div>
+    </nav>
+    <main class="lc-main">
+      <div class="lc-head">
+        <div><h1>Je volgopdrachten</h1><p>Een volgopdracht stuurt elke wijziging in de wetten die je kiest naar je eigen URL.</p></div>
+        <button class="lc-btn primary" type="button">Volgopdracht maken</button>
+      </div>
+      <div class="lc-card lc-slot">Hier komen de kaarten van de pagina</div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

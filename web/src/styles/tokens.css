@@ -1,0 +1,68 @@
+/* Copied from brand/design-system/tokens.css by `npm run tokens`; do not edit. */
+/* law-collector — generated from tokens.json */
+:root, [data-theme="light"] {
+  --canvas: #fbfaf7;
+  --panel: #ffffff;
+  --tile: #f3f0e9;
+  --line: #e8e4dc;
+  --control-border: #8f8a80;
+  --ink: #22211f;
+  --on-ink: #fbfaf7;
+  --ink-secondary: #5d5a53;
+  --error-ink: #b3261e;
+  --focus: #2b4fb3;
+  --link: #2b4fb3;
+  --changed-surface: #fbe58a;
+  --changed-edge: #9a7300;
+  --chart-bar: #8c7f6a;
+  --shadow-pop: 0 12px 32px rgba(34, 33, 31, 0.14), 0 2px 6px rgba(34, 33, 31, 0.06);
+}
+.dark {
+  --canvas: #1c1b19;
+  --panel: #242320;
+  --tile: #2d2b28;
+  --line: #3a3834;
+  --control-border: #7d786f;
+  --ink: #ece8df;
+  --on-ink: #1c1b19;
+  --ink-secondary: #b4ada0;
+  --error-ink: #f2a596;
+  --focus: #8eaaf5;
+  --link: #9db4f5;
+  --changed-surface: #6b5512;
+  --changed-edge: #d9b13f;
+  --chart-bar: #a39a8a;
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --radius-sm: 4px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-full: 999px;
+  --font-sans: "Instrument Sans Variable", "Instrument Sans", system-ui, sans-serif;
+  --font-serif: "Literata Variable", Literata, Georgia, serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+.type-display { font-family: var(--font-sans); font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.025em; }
+.type-title-1 { font-family: var(--font-sans); font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.02em; }
+.type-title-2 { font-family: var(--font-sans); font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.type-title-3 { font-family: var(--font-sans); font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: 0; }
+.type-body-large { font-family: var(--font-sans); font-size: 17px; line-height: 27px; font-weight: 400; letter-spacing: 0; }
+.type-body { font-family: var(--font-sans); font-size: 15px; line-height: 24px; font-weight: 400; letter-spacing: 0; }
+.type-label { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: 0; }
+.type-caption { font-family: var(--font-sans); font-size: 13px; line-height: 20px; font-weight: 400; letter-spacing: 0; }
+.type-code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; font-weight: 400; letter-spacing: 0; }
+.type-law-text { font-family: var(--font-serif); font-size: 17px; line-height: 28px; font-weight: 400; letter-spacing: 0; }
+@font-face { font-family: "Instrument Sans Variable"; src: url("./fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 400 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Literata Variable"; src: url("./fonts/literata-latin-wght-normal.woff2") format("woff2"); font-weight: 200 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Literata Variable"; src: url("./fonts/literata-latin-wght-italic.woff2") format("woff2"); font-weight: 200 900; font-style: italic; font-display: swap; }
+@font-face { font-family: "JetBrains Mono Variable"; src: url("./fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 800; font-style: normal; font-display: swap; }

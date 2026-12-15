@@ -20,10 +20,9 @@ from lawc.api.auth import ApiCaller, ApiContext, api_context
 from lawc.api.errors import PROBLEM_MEDIA_TYPE, ProblemError, problem_type
 from lawc.api.metering import admit, metered_router
 from lawc.api.schemas.common import CHANGES_CURSOR, encode_cursor, invalid, refuse_nul
-from lawc.collectors.registry import UnknownSourceError
+from lawc.config import Settings
 from lawc.db.models.webhooks import DeliveryStatus
 from lawc.db.models.webhooks import Watch as WatchRow
-from lawc.webhooks.runtime import local_allowed
 from lawc.webhooks.schemas import (
     Attempt,
     Delivery,
@@ -34,12 +33,13 @@ from lawc.webhooks.schemas import (
     WatchList,
 )
 from lawc.webhooks.signing import SigningKey, signing_key_refusal
-from lawc.webhooks.targets import TargetRefusedError, check_url
 from lawc.webhooks.watches import (
     MAX_WATCHES_PER_KEY,
     WatchLimitError,
+    WatchRequestError,
     WatchSpec,
-    check_work_ids,
+    check_watch_works,
+    checked_spec,
     create_watch,
     deliveries_of,
     watch_of,
@@ -91,6 +91,18 @@ def _public_key(secret: str) -> str:
     return SigningKey.from_secret(secret).public_key
 
 
+def signing_public_key(settings: Settings) -> str:
+    """The server's public key; `503 webhooks-unavailable` while it may not sign."""
+    if signing_key_refusal(settings) is not None:
+        raise ProblemError(
+            WEBHOOKS_UNAVAILABLE,
+            "This server has no webhook signing key of its own (its operator must set one), "
+            "so it cannot sign deliveries and does not create or serve watches. The change "
+            "feed (GET /v1/changes) still works.",
+        )
+    return _public_key(settings.webhook_signing_key.get_secret_value())
+
+
 def webhooks_ready(context: Context, _caller: Caller) -> str:
     """The server's public key; `503 webhooks-unavailable` while it may not sign.
 
@@ -98,14 +110,7 @@ def webhooks_ready(context: Context, _caller: Caller) -> str:
     caller without a valid key gets the 401 and learns nothing about the server's set-up,
     whatever order the route's dependencies run in.
     """
-    if signing_key_refusal(context.settings) is not None:
-        raise ProblemError(
-            WEBHOOKS_UNAVAILABLE,
-            "This server has no webhook signing key of its own (its operator must set one), "
-            "so it cannot sign deliveries and does not create or serve watches. The change "
-            "feed (GET /v1/changes) still works.",
-        )
-    return _public_key(context.settings.webhook_signing_key.get_secret_value())
+    return signing_public_key(context.settings)
 
 
 PublicKey = Annotated[str, Depends(webhooks_ready)]
@@ -134,7 +139,7 @@ def _unknown(watch_id: int) -> ProblemError:
     )
 
 
-def _watch_out(watch: WatchRow, public_key: str) -> Watch:
+def watch_out(watch: WatchRow, public_key: str) -> Watch:
     return Watch(
         id=watch.id,
         url=watch.url,
@@ -158,56 +163,17 @@ def _watch_out(watch: WatchRow, public_key: str) -> Watch:
     )
 
 
-def _no_nul(location: str, name: str, value: str | None) -> None:
-    if value is not None and "\x00" in value:
-        invalid(
-            location,
-            "contains a NUL character",
-            f"The field `{name}` contains a NUL character (\\u0000), which no URL, law or "
-            "identifier holds. Remove it and send the request again.",
-        )
+def refuse_watch_request(error: WatchRequestError) -> NoReturn:
+    """Answer a watch request the checks refused with `422 invalid-request`."""
+    invalid(error.location, error.message, error.detail)
 
 
 def _spec(body: WatchCreate, context: ApiContext) -> WatchSpec:
     """The checked watch, or a 422 naming the field at fault."""
-    _no_nul("body.url", "url", body.url)
-    _no_nul("body.description", "description", body.description)
-    _no_nul("body.jurisdiction", "jurisdiction", body.jurisdiction)
-    _no_nul("body.source", "source", body.source)
-    _no_nul("body.type", "type", body.type)
     try:
-        url = check_url(body.url, allow_http=local_allowed(context.settings))
-    except TargetRefusedError as refused:
-        invalid("body.url", "is not a URL law-collector sends webhooks to", str(refused))
-
-    jurisdiction = body.jurisdiction.strip().upper() if body.jurisdiction is not None else None
-    known = sorted({source.config.jurisdiction for source in context.registry})
-    if jurisdiction is not None and jurisdiction not in known:
-        invalid(
-            "body.jurisdiction",
-            "is not a jurisdiction law-collector covers",
-            f"law-collector has no source for the jurisdiction {body.jurisdiction!r}. Send "
-            f"one of {', '.join(known)} (GET /v1/jurisdictions lists them), or leave it out.",
-        )
-    if body.source is not None:
-        try:
-            context.registry.get(body.source)
-        except UnknownSourceError:
-            keys = sorted(source.key for source in context.registry)
-            invalid(
-                "body.source",
-                "is not a source law-collector has",
-                f"law-collector has no source {body.source!r}. Send one of {', '.join(keys)} "
-                "(GET /v1/sources lists them), or leave it out.",
-            )
-    return WatchSpec(
-        url=url,
-        description=body.description,
-        jurisdiction=jurisdiction,
-        source_key=body.source,
-        work_type=body.type,
-        work_ids=tuple(dict.fromkeys(body.work_ids)) if body.work_ids is not None else None,
-    )
+        return checked_spec(body, settings=context.settings, registry=context.registry)
+    except WatchRequestError as error:
+        refuse_watch_request(error)
 
 
 @router.post(
@@ -231,24 +197,10 @@ async def post_watch(
     (`v2a`, ed25519). Verify it with the `endpoint_id` and `public_key` in the answer."""
     spec = _spec(body, context)
     async with context.session_factory.begin() as session:
-        if spec.work_ids is not None:
-            check = await check_work_ids(session, spec.work_ids)
-            if check.unknown:
-                missing = ", ".join(str(i) for i in check.unknown)
-                invalid(
-                    "body.work_ids",
-                    "names works law-collector does not have",
-                    f"law-collector has no work with the id {missing}. GET /v1/resolve finds a "
-                    "work's id from a source's identifier.",
-                )
-            if check.withdrawn:
-                gone = ", ".join(str(i) for i in check.withdrawn)
-                invalid(
-                    "body.work_ids",
-                    "names withdrawn works",
-                    f"The work {gone} was withdrawn, so it will not change again. Remove it "
-                    "from `work_ids`.",
-                )
+        try:
+            await check_watch_works(session, spec)
+        except WatchRequestError as error:
+            refuse_watch_request(error)
         try:
             watch = await create_watch(session, api_key_id=caller.key_id, spec=spec)
         except WatchLimitError:
@@ -257,7 +209,7 @@ async def post_watch(
                 f"This API key already has {MAX_WATCHES_PER_KEY} watches, the most a key may "
                 "have. Delete one you no longer need (DELETE /v1/watches/{id}) and try again.",
             ) from None
-        out = _watch_out(watch, public_key)
+        out = watch_out(watch, public_key)
     response.headers["Location"] = f"/v1/watches/{out.id}"
     return out
 
@@ -267,7 +219,7 @@ async def list_watches(caller: Caller, context: Context, public_key: PublicKey) 
     """Your key's watches, oldest first. Deleted watches are not listed."""
     async with context.session_factory() as session:
         rows = await watches_of(session, caller.key_id)
-    return WatchList(data=[_watch_out(row, public_key) for row in rows])
+    return WatchList(data=[watch_out(row, public_key) for row in rows])
 
 
 @router.get("/watches/{id}", summary="Get a watch", responses=NOT_FOUND)
@@ -282,7 +234,7 @@ async def get_watch(
         row = await watch_of(session, caller.key_id, watch_id)
     if row is None:
         raise _unknown(watch_id)
-    return _watch_out(row, public_key)
+    return watch_out(row, public_key)
 
 
 @router.delete(

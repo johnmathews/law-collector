@@ -21,7 +21,7 @@ to them.
 | Command | What it does |
 | --- | --- |
 | `make install` | `uv sync --frozen` |
-| `make check` | what CI runs for your change: the docs gates only for a docs-only change, else ruff, mypy, tests and docs gates in parallel |
+| `make check` | what CI runs for your change: the docs gates only for a docs-only change, else ruff, mypy, tests, the web checks and docs gates in parallel |
 | `make lint` | ruff check, ruff format check, mypy |
 | `make test` | pytest with coverage across every CPU (`make test-serial` for one process) |
 | `make docs-check` | the docs gates: links (needs `lychee`), status stamps, ADR digest |
@@ -29,6 +29,9 @@ to them.
 | `make up` / `make down` | start the local stack and wait for healthy / stop it, keeping data |
 | `make ps`, `make logs` | the stack's status and logs |
 | `make migrate` | `alembic upgrade head` against the local stack (in the image: `--entrypoint alembic`) |
+| `make web-install` | `npm ci` for the web app in `web/` (once, before `make check`) |
+| `make web-check` | the design-system gate, then the web app's lint, types, unit tests, tokens copy and build |
+| `make web-e2e` | the web app's end-to-end and axe tests against a running API (`web/README.md`) |
 | `uv run lawc sources` | the registered sources and their schedules |
 | `uv run lawc run <key>` / `backfill <key> --from D --to D` | run a source now (`--defer` queues it for the worker) |
 | `uv run lawc replay <key> [--update]` | re-parse a source's golden fixtures and compare every field |
@@ -57,12 +60,19 @@ to them.
   (`docs/collectors.md` §7; a test pins the version).
 - `tests/`: pytest. `tests/collectors/toy_source` is a test-only source the framework's
   tests run against. `deploy/garage/`: Garage config and the idempotent `garage-init` job.
+- `web/`: the Vue subscriber app, built into `src/lawc/api/webapp/` and served at `/app`; its
+  JSON routes are `/app/api` (`docs/web-app.md`). `brand/design-system/`: the design system
+  it is built from (`docs/brand.md`).
 - `docs/` (architecture, ADRs) and `journal/` (dated `yymmdd-name.md` entries).
 - `.github/workflows/`: `ci.yml` (changes, then lint, types, test and docker-build in
   parallel, then `ci-ok`), `docs.yml` (docs gates, `docs-ok`), `release.yml`.
 
 ## Rules
 
+- **UI work follows the design system** in `brand/design-system` (see `docs/brand.md`); use
+  the design-system skill.
+- **A visual change starts as a mockup** in `brand/design-system/mockups/` and waits for the
+  owner's pick before any code.
 - **Collectors keep `parse` pure** (no network, database, clock or randomness) and every
   source passes the contract suite (`tests/collectors`) with golden fixtures that compare
   field values. A parser change updates the expected files with `lawc replay --update`,

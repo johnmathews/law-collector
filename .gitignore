@@ -32,3 +32,6 @@ credentials.json
 # The built API guides (docs-site/build.py writes them; the image builds its own)
 src/lawc/api/guides/
 docs-site/site/
+
+# The built web app (`cd web && npm ci && npm run build` writes it; served at /app)
+src/lawc/api/webapp/

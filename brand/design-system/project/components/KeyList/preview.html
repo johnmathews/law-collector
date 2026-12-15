@@ -1,0 +1,94 @@
+<!-- @dsCard group="Keys and usage" height=640 subtitle="One row per key: name, prefix, created, last used, revoke" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KeyList</title>
+<style>
+/* base:start (the same in every preview) */
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-sans); font-size: 15px; line-height: 24px; -webkit-font-smoothing: antialiased; }
+.lc-pad { padding: var(--space-5); display: grid; gap: var(--space-6); align-content: start; }
+.lc-langs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--space-6); align-items: start; }
+.lc-lang { margin: 0 0 var(--space-2); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lc-stack { display: grid; gap: var(--space-4); align-content: start; }
+.lc-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.lc-i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.lc-code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
+.lc-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.lc-caption { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+a, .lc-link { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover, .lc-link:hover { text-decoration-thickness: 2px; }
+:focus-visible, .is-focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+.lc-btn { font: 600 15px/20px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 0 18px; border-radius: var(--radius-md); border: 1px solid transparent; background: transparent; color: var(--ink); cursor: pointer; white-space: nowrap; text-decoration: none; }
+.lc-btn.primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.lc-btn.primary:hover, .lc-btn.primary.is-hover { background: var(--ink-secondary); border-color: var(--ink-secondary); }
+.lc-btn.secondary { background: var(--panel); border-color: var(--control-border); }
+.lc-btn.secondary:hover, .lc-btn.secondary.is-hover, .lc-btn.quiet:hover, .lc-btn.quiet.is-hover { background: var(--tile); }
+.lc-btn.danger { background: var(--error-ink); border-color: var(--error-ink); color: var(--on-ink); }
+.lc-btn.compact { min-height: 36px; padding: 0 12px; font-size: 14px; }
+.lc-btn[aria-disabled="true"] { opacity: .4; cursor: not-allowed; }
+.lc-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+@media (prefers-reduced-motion: no-preference) { .lc-btn, a { transition: background-color .12s, text-decoration-thickness .12s; } }
+/* base:end */
+.lc-keys { list-style: none; margin: 0; padding: 0; }
+.lc-key { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); padding: var(--space-4) var(--space-5); border-top: 1px solid var(--line); }
+.lc-key:first-child { border-top: 0; }
+.lc-key-name { flex: 1 1 220px; min-width: 0; }
+.lc-key-name h3 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; }
+.lc-key-name .lc-code { color: var(--ink-secondary); }
+.lc-key-facts { flex: 1 1 200px; margin: 0; display: grid; gap: 0; font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lc-key-facts dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.lc-key-facts dd { margin: 0; }
+.lc-key-action { flex: none; margin-left: auto; }
+@media (min-width: 641px) { .lc-key-action { min-width: 240px; display: flex; justify-content: flex-end; } }
+.lc-key.revoked h3 { color: var(--ink-secondary); font-weight: 500; }
+.lc-pill { display: inline-block; padding: 0 8px; border: 1px solid var(--control-border); border-radius: var(--radius-full); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+@media (max-width: 640px) { .lc-key { padding: var(--space-4); } .lc-key-action { margin-left: -12px; } }
+</style>
+</head>
+<body>
+<div class="lc-pad">
+  <section class="lc-stack" lang="en">
+    <p class="lc-lang">English</p>
+    <div class="lc-card">
+      <ul class="lc-keys" aria-label="Your API keys">
+        <li class="lc-key">
+          <div class="lc-key-name"><h3>Compliance dashboard</h3><span class="lc-code">lawc_k3v9qz2m8h1t_…</span></div>
+          <dl class="lc-key-facts"><dt>Created</dt><dd>Created 2 December 2026</dd><dt>Last used</dt><dd>Used today</dd></dl>
+          <div class="lc-key-action"><button class="lc-btn quiet compact" type="button" aria-label="Revoke key Compliance dashboard">Revoke</button></div>
+        </li>
+        <li class="lc-key">
+          <div class="lc-key-name"><h3>Staging</h3><span class="lc-code">lawc_p0a7wd5ny4cx_…</span></div>
+          <dl class="lc-key-facts"><dt>Created</dt><dd>Created 28 November 2026</dd><dt>Last used</dt><dd>Last used 9 December 2026</dd></dl>
+          <div class="lc-key-action"><button class="lc-btn quiet compact" type="button" aria-label="Revoke key Staging">Revoke</button></div>
+        </li>
+        <li class="lc-key revoked">
+          <div class="lc-key-name"><h3>Old laptop script</h3><span class="lc-code">lawc_m2b8tq6rj0ke_…</span></div>
+          <dl class="lc-key-facts"><dt>Created</dt><dd>Created 3 November 2026</dd><dt>Status</dt><dd>Never used</dd></dl>
+          <div class="lc-key-action"><span class="lc-pill">Revoked 4 December 2026</span></div>
+        </li>
+      </ul>
+    </div>
+  </section>
+  <section class="lc-stack" lang="nl">
+    <p class="lc-lang">Nederlands</p>
+    <div class="lc-card">
+      <ul class="lc-keys" aria-label="Je API-sleutels">
+        <li class="lc-key">
+          <div class="lc-key-name"><h3>Compliance-dashboard</h3><span class="lc-code">lawc_k3v9qz2m8h1t_…</span></div>
+          <dl class="lc-key-facts"><dt>Gemaakt</dt><dd>Gemaakt op 2 december 2026</dd><dt>Laatst gebruikt</dt><dd>Vandaag gebruikt</dd></dl>
+          <div class="lc-key-action"><button class="lc-btn quiet compact" type="button" aria-label="Sleutel Compliance-dashboard intrekken">Intrekken</button></div>
+        </li>
+        <li class="lc-key revoked">
+          <div class="lc-key-name"><h3>Script op oude laptop</h3><span class="lc-code">lawc_m2b8tq6rj0ke_…</span></div>
+          <dl class="lc-key-facts"><dt>Gemaakt</dt><dd>Gemaakt op 3 november 2026</dd><dt>Status</dt><dd>Nooit gebruikt</dd></dl>
+          <div class="lc-key-action"><span class="lc-pill">Ingetrokken op 4 december 2026</span></div>
+        </li>
+      </ul>
+    </div>
+  </section>
+</div>
+</body>
+</html>

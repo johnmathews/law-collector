@@ -12,7 +12,7 @@
 > CI fails if one is missing (`scripts/check_adr_digest.py`). A new ADR updates
 > this file in the same pull request.
 
-Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016.
+Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016 and 0017.
 
 ## 1. Toolchain and code
 
@@ -51,7 +51,9 @@ Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016.
 - **FastAPI under `/v1`, Scalar reference at `/docs` with self-hosted assets, Standard Webhooks signed with ed25519.** ([0008](0008-api-fastapi-scalar-standard-webhooks.md))
 - **The API guides are built with Zensical (pinned exactly) and served by the API under `/guides`,** with one coverage page per registered source generated at build time and nothing loaded from another host. ([0016](0016-guides-site.md))
 
-- **In force:** 0008, 0016
+- **Subscriber web sign-in uses server-side sessions on the API's origin.** A random token in an `HttpOnly`, `SameSite=Strict`, `Path=/app` cookie, only its SHA-256 in Postgres; argon2id passwords; a CSRF header and an `Origin` check on every change; the web app's endpoints under `/app/api`, outside the `/v1` contract. ([0017](0017-web-sign-in-server-side-sessions.md))
+
+- **In force:** 0008, 0016, 0017
 
 ## 6. Repair agent
 

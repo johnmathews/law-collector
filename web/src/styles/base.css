@@ -1,0 +1,360 @@
+/* The app's shared styles, built from brand/design-system (Reading room). Colours, type,
+   space, radii and shadows come only from tokens.css: no raw colour here or in any
+   component (scripts/check-styles.mjs fails the lint on one). */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: light;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd,
+figure {
+  margin: 0;
+}
+
+ul.plain,
+ol.plain {
+  list-style: none;
+  padding: 0;
+}
+
+a {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+/* Focus: a solid 2px ring at a 2px offset on every focusable thing. */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Headings and landmarks that take focus from script show no ring. */
+[tabindex='-1']:focus {
+  outline: none;
+}
+
+code,
+kbd,
+samp,
+pre {
+  font-family: var(--font-mono);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: absolute;
+  left: var(--space-4);
+  top: var(--space-4);
+  z-index: 10;
+  padding: var(--space-2) var(--space-4);
+  background: var(--ink);
+  color: var(--on-ink);
+  border-radius: var(--radius-md);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+.secondary {
+  color: var(--ink-secondary);
+}
+
+/* --- buttons (Button) ------------------------------------------------------------- */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: var(--space-2) var(--space-5);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.button--primary {
+  background: var(--ink);
+  color: var(--on-ink);
+}
+
+.button--primary:hover {
+  background: var(--ink-secondary);
+}
+
+.button--secondary {
+  background: var(--panel);
+  color: var(--ink);
+  border-color: var(--control-border);
+}
+
+.button--quiet {
+  background: transparent;
+  color: var(--ink);
+}
+
+.button--secondary:hover,
+.button--quiet:hover {
+  background: var(--tile);
+}
+
+.button--danger {
+  background: var(--error-ink);
+  color: var(--on-ink);
+}
+
+/* Row actions (Revoke, Delete) are compact: 36px. */
+.button--compact {
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+  font-size: 14px;
+}
+
+/* Unavailable: faded, still focusable, with the reason in words nearby. */
+.button[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Working keeps full colour; aria-busy and the label say so. */
+.button[aria-busy='true'] {
+  cursor: progress;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+/* --- page and card (AppShell, Card) ----------------------------------------------- */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-width: 960px;
+}
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+}
+
+/* A list card has no padding of its own: its rows carry it. */
+.card--list {
+  padding: 0;
+}
+
+.card__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-5);
+}
+
+@media (max-width: 639px) {
+  .card {
+    padding: var(--space-5);
+  }
+
+  .card--list {
+    padding: 0;
+  }
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-3);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-full);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* --- forms (TextField) ------------------------------------------------------------ */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.field__optional {
+  margin-left: 0.3em;
+  color: var(--ink-secondary);
+  font-weight: 400;
+}
+
+.field__error {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  color: var(--error-ink);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.input {
+  width: 100%;
+  min-height: 44px;
+  margin-top: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  /* 16px on every screen: iOS zooms into anything smaller. */
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.input--mono {
+  font-family: var(--font-mono);
+  font-size: 15px;
+}
+
+.input::placeholder {
+  color: var(--ink-secondary);
+}
+
+.input[aria-invalid='true'] {
+  border: 2px solid var(--error-ink);
+  padding: calc(var(--space-2) - 1px) calc(var(--space-3) - 1px);
+}
+
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+legend {
+  padding: 0;
+}
+
+/* --- dialogs (Dialog: Reka UI AlertDialog, teleported to <body>) ------------------ */
+
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  /* The design system's scrim: the dark canvas at 45% in both themes; a colour token
+     can't carry alpha here (brand/design-system/project/README.md, Colour). */
+  background: rgba(28, 27, 25, 0.45); /* design-system: scrim */
+}
+
+.dialog {
+  position: fixed;
+  z-index: 21;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(480px, calc(100vw - 2 * var(--space-4)));
+  max-height: calc(100vh - 2 * var(--space-4));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  background: var(--panel);
+  color: var(--ink);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+}
+
+.dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: flex-end;
+  margin-top: var(--space-2);
+}
+
+@media (max-width: 639px) {
+  .dialog {
+    padding: var(--space-5);
+  }
+
+  /* Stacked full width, the danger button on top. */
+  .dialog__actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

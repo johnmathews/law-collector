@@ -225,6 +225,11 @@ Only the owner can do these; nothing in this repository does them.
   hostname to the metrics ports. Everything the tunnel carries, a hairpinned webhook
   included, reaches Traefik from cloudflared's address, so a Traefik IP allowlist must
   not trust that address as local: it would let the internet in.
+- **The web app's client address.** Set `LAWC_WEB_CLIENT_IP_HEADER=CF-Connecting-IP` in
+  the home-server role's `lawc` environment (`lawc.env`), and only there, behind the
+  tunnel, where every request carries that header from Cloudflare. Without it, sign-in
+  throttling counts every client as the tunnel's one address, and the API logs a
+  warning at startup ([web app §6](web-app.md#6-sign-in-throttling)).
 - **Cloudflare Access.** In Cloudflare Zero Trust, give the API hostname's Access
   application a **Bypass** policy for everyone, by hand: API clients send a key, not a
   browser login.

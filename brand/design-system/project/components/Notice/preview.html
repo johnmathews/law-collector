@@ -1,0 +1,86 @@
+<!-- @dsCard group="Messages" height=560 subtitle="Info, error and done: an icon and words, never colour alone" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notice</title>
+<style>
+/* base:start (the same in every preview) */
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-sans); font-size: 15px; line-height: 24px; -webkit-font-smoothing: antialiased; }
+.lc-pad { padding: var(--space-5); display: grid; gap: var(--space-6); align-content: start; }
+.lc-langs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--space-6); align-items: start; }
+.lc-lang { margin: 0 0 var(--space-2); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lc-stack { display: grid; gap: var(--space-4); align-content: start; }
+.lc-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.lc-i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.lc-code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
+.lc-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.lc-caption { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+a, .lc-link { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover, .lc-link:hover { text-decoration-thickness: 2px; }
+:focus-visible, .is-focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+.lc-btn { font: 600 15px/20px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 0 18px; border-radius: var(--radius-md); border: 1px solid transparent; background: transparent; color: var(--ink); cursor: pointer; white-space: nowrap; text-decoration: none; }
+.lc-btn.primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.lc-btn.primary:hover, .lc-btn.primary.is-hover { background: var(--ink-secondary); border-color: var(--ink-secondary); }
+.lc-btn.secondary { background: var(--panel); border-color: var(--control-border); }
+.lc-btn.secondary:hover, .lc-btn.secondary.is-hover, .lc-btn.quiet:hover, .lc-btn.quiet.is-hover { background: var(--tile); }
+.lc-btn.danger { background: var(--error-ink); border-color: var(--error-ink); color: var(--on-ink); }
+.lc-btn.compact { min-height: 36px; padding: 0 12px; font-size: 14px; }
+.lc-btn[aria-disabled="true"] { opacity: .4; cursor: not-allowed; }
+.lc-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+@media (prefers-reduced-motion: no-preference) { .lc-btn, a { transition: background-color .12s, text-decoration-thickness .12s; } }
+/* base:end */
+.lc-notice { display: grid; grid-template-columns: auto 1fr; gap: var(--space-1) var(--space-3); padding: var(--space-4); border-radius: var(--radius-md); background: var(--tile); color: var(--ink); }
+.lc-notice .lc-i { width: 20px; height: 20px; margin-top: 2px; }
+.lc-notice h3 { margin: 0; font-size: 15px; line-height: 24px; font-weight: 600; }
+.lc-notice p { margin: 0; grid-column: 2; }
+.lc-notice.error { background: var(--panel); border: 2px solid var(--error-ink); }
+.lc-notice.error .lc-i, .lc-notice.error h3 { color: var(--error-ink); }
+.lc-notice ul { margin: 0; padding-left: 18px; grid-column: 2; }
+</style>
+</head>
+<body>
+<div class="lc-pad">
+  <div class="lc-langs">
+    <section class="lc-stack" lang="en">
+      <p class="lc-lang">English</p>
+      <div class="lc-notice" role="status">
+        <svg class="lc-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.01"/></svg>
+        <h3>Your daily quota resets at 00:00 UTC</h3>
+        <p>Each key may make 1,000 requests a day. Requests over the quota are refused and not counted.</p>
+      </div>
+      <div class="lc-notice error" role="alert" tabindex="-1">
+        <svg class="lc-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>
+        <h3>Check these fields</h3>
+        <ul><li><a href="#">Enter a web address that starts with https://</a></li></ul>
+      </div>
+      <div class="lc-notice" role="status">
+        <svg class="lc-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/></svg>
+        <h3>Watch created</h3>
+        <p>We send the next matching change to hooks.example.com. The first one may take a day or more.</p>
+      </div>
+    </section>
+    <section class="lc-stack" lang="nl">
+      <p class="lc-lang">Nederlands</p>
+      <div class="lc-notice" role="status">
+        <svg class="lc-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.01"/></svg>
+        <h3>Je daglimiet begint om 00:00 UTC opnieuw</h3>
+        <p>Elke sleutel mag 1.000 verzoeken per dag doen. Verzoeken boven de limiet worden geweigerd en tellen niet mee.</p>
+      </div>
+      <div class="lc-notice error" role="alert" tabindex="-1">
+        <svg class="lc-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>
+        <h3>Controleer deze velden</h3>
+        <ul><li><a href="#">Vul een webadres in dat begint met https://</a></li></ul>
+      </div>
+      <div class="lc-notice" role="status">
+        <svg class="lc-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/></svg>
+        <h3>Volgopdracht gemaakt</h3>
+        <p>We sturen de volgende wijziging die past naar hooks.example.com. De eerste kan een dag of langer duren.</p>
+      </div>
+    </section>
+  </div>
+</div>
+</body>
+</html>
