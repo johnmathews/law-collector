@@ -43,7 +43,7 @@ const describedBy = computed(
 
 <template>
   <div class="field">
-    <label class="type-label" :for="id">
+    <label class="type-label">
       {{ label }}<span v-if="optional" class="field__optional"> {{ t('keys.form.optional') }}</span>
     </label>
     <p v-if="hint" :id="`${id}-hint`" class="type-caption secondary">{{ hint }}</p>
