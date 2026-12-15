@@ -11,6 +11,9 @@
   job and an inline `lawc run` apart.
 - Every job goes through the pipeline (`lawc.pipeline.run_pipeline`): the run is
   staged, judged by the app's `VerdictProvider` and published only if `publishable`.
+- The webhook tasks (`lawc.webhooks.jobs`: deliveries on queue `webhooks`, the
+  dispatcher on `webhook-dispatch`) are registered too; the dispatcher runs every minute
+  when the app is given a webhook runtime (docs/webhooks.md).
 
 procrastinate keeps its jobs in Postgres (ADR-0003); migration 0002 creates its tables.
 """
@@ -28,6 +31,8 @@ from lawc.db.models import RunKind
 from lawc.pipeline import VerdictProvider, default_verdict_provider, run_pipeline
 from lawc.runs.locking import SourceBusyError
 from lawc.runs.service import RunEnvironment
+from lawc.webhooks.jobs import RuntimeFactory
+from lawc.webhooks.jobs import register as register_webhooks
 
 log = logging.getLogger("lawc.runs.jobs")
 
@@ -61,12 +66,15 @@ def create_app(
     registry: Registry,
     environment: Callable[[], RunEnvironment] | None,
     verdicts: VerdictProvider | None = None,
+    webhooks: RuntimeFactory | None = None,
 ) -> RunApp:
     """The app with its tasks and one periodic job per enabled source.
 
     `environment` gives the tasks their `RunEnvironment` when a job runs; the worker
     builds one at start. Code that only defers jobs may pass None. `verdicts` judges
-    each run (default `lawc.pipeline.default_verdict_provider()`).
+    each run (default `lawc.pipeline.default_verdict_provider()`). `webhooks` gives the
+    webhook tasks their runtime, and schedules the webhook dispatcher; without it the
+    webhook tasks are registered but nothing schedules them.
     """
     app = RunApp(connector=PsycopgConnector(conninfo=conninfo), registry=registry)
     provider = verdicts if verdicts is not None else default_verdict_provider()
@@ -126,6 +134,7 @@ def create_app(
             queueing_lock=run_lock(registered.key),
             task_kwargs={"source": registered.key},
         )(scheduled_run)
+    register_webhooks(app, webhooks)
     return app
 
 

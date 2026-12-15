@@ -1,13 +1,13 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the API and read-endpoint tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
 > How law-collector's paid API works: API keys, daily quotas and usage, the error
 > format, provenance, the data endpoints (coverage, works as of a date, versions,
-> provisions, diffs, the change feed, publications and search), the reference page at
-> `/docs` and the `lawc keys` command. Read it before adding an endpoint (W15),
+> provisions, diffs, the change feed, publications and search), watches, the reference
+> page at `/docs` and the `lawc keys` command. Read it before adding an endpoint,
 > building the subscriber web app (W17) or deploying the API (W18). Why FastAPI and
 > Scalar: [ADR-0008](adr/0008-api-fastapi-scalar-standard-webhooks.md).
 
@@ -40,6 +40,10 @@ and what to do.
 | `GET /v1/changes?cursor=` | yes | yes | the change feed, in order, withdrawals included |
 | `GET /v1/publications?date=` | yes | yes | what an official gazette published on a date |
 | `GET /v1/search?q=` | yes | yes | full-text search of the provisions valid on a date |
+| `POST /v1/watches` | yes | yes | creates a watch: changes matching its filters are POSTed, signed, to its URL ([webhooks](webhooks.md)) |
+| `GET /v1/watches` | yes | yes | the key's watches |
+| `GET /v1/watches/{id}`, `DELETE /v1/watches/{id}` | yes | yes | one of the key's watches; deleting it stops its deliveries (204) |
+| `GET /v1/watches/{id}/deliveries` | yes | yes | the watch's deliveries, newest first, with every attempt |
 | `GET /v1/usage?days=30` | yes | no | the caller's quota and requests per day |
 | `GET /v1/openapi.json` | no | no | the OpenAPI 3.1 description |
 | `GET /docs` | no | no | the Scalar reference |
@@ -248,6 +252,9 @@ URL is the same on every host and resolves to that host's `GET /problems/{type}`
 | `unknown-source` | 404 | `/v1/sources/{key}/status` with a key no source has |
 | `unknown-work`, `no-version-on-date`, `unknown-provision` | 404 | no work has that id or identifier; the work has no version valid on the date in the language; the version has no provision at the path (section 7.2) |
 | `work-withdrawn` | 410 | the work was withdrawn by its source or taken down (section 7.2) |
+| `unknown-watch` | 404 | the key has no watch with that id: none, deleted, or another key's ([webhooks §2](webhooks.md#2-watches)) |
+| `watch-limit-reached` | 409 | the key already has 25 watches |
+| `webhooks-unavailable` | 503 | the server has no signing key of its own (the public local key, anywhere `LAWC_ENV=local` is not set explicitly), so the watch endpoints are off; a request without a valid key gets its 401 first |
 | `method-not-allowed` | 405 | the endpoint exists but not for that method (an `Allow` header lists the right ones) |
 | `invalid-request` | 422 | a parameter is missing or invalid; `errors` lists each one |
 | `service-unavailable` | 503 | the database cannot be reached; `Retry-After: 30` |
@@ -786,14 +793,10 @@ never logged, and never reaches the database. A refused key, a 429 and every 500
   module-name order, so `app.py` needs no edit; within a module, declare a fixed path
   before a parameterised one. A test fails if a `/v1` route lacks the key check, or if
   one other than `/v1/usage` is not counted. Response models go in `lawc.api.schemas`.
-- **W15:** the same for `routes/watches.py`. A body larger than 1 MiB gets a 413
-  problem (`lawc.api.app.BodyLimit`), whether or not it declares its length.
-  - A webhook's payload is the feed's event: build it with
-    `lawc.api.schemas.changes.ChangeEvent` (through `lawc.api.routes.changes.events_out`),
-    so a delivery and the feed never disagree. Its `cursor` lets a receiver that missed
-    deliveries resume the feed right after the last event it got.
-  - A watch's filters are the feed's (`jurisdiction`, `source`, `type`, `work` ids):
-    `lawc.api.routes.changes.ChangeFilters` holds them.
+- **Watches (W15, built):** `routes/watches.py`; their response models are in
+  `lawc.webhooks.schemas`, beside the delivery code they describe. A delivery's payload
+  is the feed's `ChangeEvent`, built through `lawc.api.routes.changes.events_out`, so a
+  delivery and the feed never disagree. [Webhooks](webhooks.md) describes them.
 - **W16:** the guides explain what a client trips over: `as_of` means today in the
   work's jurisdiction, every `*_to` date is exclusive, cursors are opaque, the feed's
   `start=latest`, and the redline fragment (section 7).
@@ -811,8 +814,8 @@ never logged, and never reaches the database. A refused key, a 429 and every 500
 
 ## 12. Verification
 
-Verified on 2026-12-14 against Postgres 17.12 in the local stack with
-`LAWC_REQUIRE_STACK=1 uv run pytest tests/api tests/db tests/test_roles.py`.
+Verified on 2026-12-15 against Postgres 17.12 in the local stack with
+`LAWC_REQUIRE_STACK=1 uv run pytest tests/api tests/db tests/test_roles.py tests/webhooks`.
 
 The law endpoints (W14) are tested in `tests/api/routes/`, on data published through
 the real pipeline from the golden fixtures of `nl_bwb` and `nl_op`, plus small
@@ -843,6 +846,15 @@ failing before its fix:
 
 `test_read_openapi.py` checks that every law endpoint has a response model and its
 problem responses in the OpenAPI description.
+
+The watch endpoints (W15) are tested in `tests/webhooks/test_watches_api.py`: one key
+never sees another's watch (its id answers like one that does not exist), every
+rejected field is a 422 naming it and saying what to send, the 26th watch gets a 409,
+`http://` is accepted only with `LAWC_ENV=local` set, the local signing key answers 503
+on every watch endpoint unless `LAWC_ENV=local` is set explicitly (after the key check:
+without a key, 401), a watch shows its breaker (`consecutive_failures`, `paused_until`),
+and the OpenAPI description documents each field and problem. Delivery, signing and
+its acceptance criteria are in [webhooks §9](webhooks.md#9-verification).
 
 W13's tests cover each of its acceptance criteria: a
 missing key's 401 body says how to get a key, a revoked key gets its own 401, a key

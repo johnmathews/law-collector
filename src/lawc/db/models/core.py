@@ -272,6 +272,8 @@ class Expression(Base):
         # The target of expression_provision's composite key.
         UniqueConstraint("id", "work_id", "language"),
         Index(None, "work_id", "language", "valid_from"),
+        # /v1/publications?date= (W15's migration 0006).
+        Index(None, "published_on", "id"),
         CheckConstraint(f"language {_LANGUAGE_CODE}", name="language_code"),
         CheckConstraint(
             "valid_to IS NULL OR valid_to > valid_from", name="validity_ends_after_start"

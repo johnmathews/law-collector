@@ -5,6 +5,7 @@ host-side commands work after `cp .env.example .env`. Inside Compose, `docker-co
 overrides the host names (`postgres`, `garage`).
 """
 
+import re
 from decimal import Decimal
 from functools import lru_cache
 from typing import Literal, Self
@@ -20,6 +21,11 @@ Environment = Literal["local", "test", "production"]
 LOCAL_DATABASE_URL = "postgresql+psycopg://lawc:lawc-local-password@localhost:15432/lawc"
 LOCAL_S3_ACCESS_KEY_ID = "GK0123456789abcdef01234567"
 LOCAL_S3_SECRET_ACCESS_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"  # noqa: S105
+# The local stack's webhook signing key (an ed25519 private key, Standard Webhooks
+# `whsk_` form). Public, so anything signed with it proves nothing: only a process with
+# LAWC_ENV=local set explicitly signs with it (`lawc.webhooks.signing.signing_key_refusal`).
+LOCAL_WEBHOOK_SIGNING_KEY = "whsk_xuVdLwDaAGNh9HOM53tDkGhlnN6Je857b1qQ4kw7bb4="
+_WEBHOOK_KEY_PATTERN = re.compile(r"^whsk_[A-Za-z0-9+/]{43}=$")
 
 
 class Settings(BaseSettings):
@@ -104,11 +110,35 @@ class Settings(BaseSettings):
     healer_session_timeout_seconds: int = Field(default=1800, ge=60)
     healer_max_turns: int = Field(default=60, ge=1)
 
+    # Webhooks (W15): docs/webhooks.md. The ed25519 key that signs every delivery, as
+    # `whsk_` plus the base64 of its 32-byte seed (`python -m lawc.webhooks keygen` makes
+    # one). The default is the public local key, which a process signs with only when
+    # LAWC_ENV=local is set explicitly. Timeout: all of one attempt (resolving the name,
+    # connecting, TLS, the answer), so a slot is never held longer (§4). Private targets
+    # are for local demos and need LAWC_ENV=local set explicitly. Concurrency: delivery
+    # jobs the worker runs at once, beside the runs queue's one and the dispatcher's one.
+    webhook_signing_key: SecretStr = SecretStr(LOCAL_WEBHOOK_SIGNING_KEY)
+    webhook_timeout_seconds: float = Field(default=10.0, gt=0, le=30)
+    webhook_allow_private_targets: bool = False
+    webhook_concurrency: int = Field(default=4, ge=1, le=50)
+
     @field_validator("database_url")
     @classmethod
     def _must_be_postgres(cls, value: str) -> str:
         if not value.startswith(("postgresql://", "postgresql+psycopg://")):
             msg = "LAWC_DATABASE_URL must start with postgresql+psycopg:// (or postgresql://)"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("webhook_signing_key")
+    @classmethod
+    def _must_be_a_signing_key(cls, value: SecretStr) -> SecretStr:
+        # The key itself never goes into the message.
+        if not _WEBHOOK_KEY_PATTERN.match(value.get_secret_value()):
+            msg = (
+                "LAWC_WEBHOOK_SIGNING_KEY must be an ed25519 key as whsk_ plus 44 characters of "
+                "base64 (python -m lawc.webhooks keygen makes one)"
+            )
             raise ValueError(msg)
         return value
 

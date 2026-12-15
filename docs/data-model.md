@@ -9,12 +9,15 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migrations `0001`, `0003`, `0004` and `0005`. Migration `0002` adds the job queue's own tables
+> migrations `0001` and `0003` to `0006`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
 > which are not models; `0003` adds `staged_item`, where a run stages what it found
 > until [the pipeline](pipeline.md) judges and publishes it; `0004` adds `api_key` and
 > `api_usage`, the API's keys and their daily counts ([API](api.md)); `0005` adds
-> `agent_session`, the repair agent's budget record ([repair agent](repair-agent.md#7-budget)). Why the model looks like this:
+> `agent_session`, the repair agent's budget record ([repair agent](repair-agent.md#7-budget)); `0006`
+> adds `watch`, `webhook_delivery`, `webhook_attempt` and `webhook_dispatch_state`, the
+> watches and their signed deliveries ([webhooks](webhooks.md)), and an index on
+> `expression (published_on, id)` for `GET /v1/publications`. Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -197,6 +200,10 @@ database.
 | `api_key` | One API key: public `prefix`, `key_sha256` (the SHA-256 of the whole key, never the key), `owner`, `label`, `daily_quota` (NULL: the default), `created_at`, `revoked_at` | `prefix` unique, 12 of `a-z0-9`; `key_sha256` unique, lowercase hex; `owner` not empty; quota above 0; revoked no earlier than created; revoked, never deleted |
 | `api_usage` | A key's requests on one UTC day: `requests` (counted toward the quota) and `throttled` (refused with a 429) | Key (`api_key_id`, `day`); counts not negative; one atomic upsert per request ([API §4.3](api.md#43-the-usage-table)) |
 | `agent_session` | One repair-agent session, or one refused: `session_key`, `source_key`, `model`, `month` (the first day of the UTC month it counts against), the caps in force, `reserved_usd` (the session cap while running), `spent_usd` (the proxy's committed amount: the metered spend plus the worst case of any request in flight when the session stopped, or the whole cap when that is unknown), `refusal_reason` | `session_key` unique; `month` the first of a month, indexed; money `NUMERIC(12,6)`, not negative; `finished_at` set exactly when the status is not `running`; `spent_usd` set exactly when it is `finished` or `failed`; a refusal has a reason and reserves nothing ([repair agent §7](repair-agent.md#7-budget)) |
+| `watch` | A client's subscription: the `api_key_id` that owns it, `endpoint_id` (signed into every delivery), `url`, `description`, the filters `jurisdiction`, `source_key`, `work_type` and `work_ids` (each NULL: any), `starts_after_event_id` (the dispatcher's cursor when it was created), `status`, `disabled_at` and `disabled_reason`, `last_delivered_at`, `created_at`, `deleted_at`; `sending_until` (the lease of its one request in flight), `consecutive_failures` and `paused_until` (its breaker: failed requests since the last success, and the end of its pause) | `endpoint_id` unique, `ep_` and 26 of `a-z2-7`; `url` 1 to 2,048 characters; `work_ids` 1 to 100 ids or NULL; disabled exactly when it has a time and a reason; `consecutive_failures` not negative; deleted by setting `deleted_at`, never removed ([webhooks §2](webhooks.md#2-watches), [§4](webhooks.md#4-delivery-retries-and-disabling)) |
+| `webhook_delivery` | One change event for one watch: `message_id` (the `webhook-id`, the same on every attempt), `payload` (the exact body), `status`, `attempts`, `next_attempt_at` (moved to the end of its watch's pause while the watch is paused), `created_at`, `finished_at`, `reason` | (`watch_id`, `change_event_id`) unique, so an event reaches a watch at most once; `message_id` unique, `msg_` and 26 of `a-z2-7`; `next_attempt_at` set when pending; `finished_at` set exactly when not pending; a partial index on (`watch_id`, `id`) of the pending ones finds a watch's oldest due delivery; `change_event_id` has no foreign key (change events are append-only, so it always resolves, and a key would stop `TRUNCATE change_event` before the append-only trigger can say why) |
+| `webhook_attempt` | One request of a delivery: `number`, `attempted_at`, `webhook_timestamp`, `status_code` (NULL: no answer), `error`, `duration_ms`, `succeeded` | (`delivery_id`, `number`) unique; number from 1; status 100–599; succeeded only with a 2xx |
+| `webhook_dispatch_state` | The dispatcher's cursor: `last_event_id`, the last change event it matched to watches | One row (`id` = 1), created by `0006` at the newest event then; moved in the transaction that writes the deliveries ([webhooks §3](webhooks.md#3-from-a-published-event-to-a-delivery)) |
 
 Values held as text with a check constraint (not Postgres enum types, so a migration
 can add or remove one in a single transaction):
@@ -210,6 +217,8 @@ can add or remove one in a single transaction):
 | `change_event.kind` | `added`, `modified`, `removed`, `renumbered`, `withdrawn` (payload: [change events](pipeline.md#6-change-events)) |
 | `staged_item.kind` | `document`, `withdrawal` |
 | `tombstone.reason` | `source_withdrawn`, `takedown` |
+| `watch.status` | `active`, `disabled` (after a 410 or about three days of failures; stays disabled) |
+| `webhook_delivery.status` | `pending`, `succeeded`, `failed` (out of attempts, or a 410), `cancelled` (the watch was disabled or deleted, its key revoked, or the event's work or version withdrawn since) |
 | `agent_session.status` | `running` (its cap reserved), `finished`, `failed` (both settled with the proxy's committed amount), `refused` (would have crossed the monthly cap; no container started) |
 
 `FetchStateRepository.record_fetch` upserts a URL's state. An `ok` replaces the
@@ -236,7 +245,7 @@ pgvector is installed by migration `0001` and unused until M1.1.
 ## 9. Working with the schema
 
 - **Migrations.** `make migrate` runs `alembic upgrade head` on `LAWC_DATABASE_URL`.
-  Name new revisions in sequence (`alembic revision --autogenerate --rev-id 0005 -m
+  Name new revisions in sequence (`alembic revision --autogenerate --rev-id 0007 -m
   "..."`); there is one linear chain, and a test fails on a second head. Constraint
   names come from the naming convention in `lawc/db/models/base.py`, so autogenerate is
   stable. A test fails when the models and the migrations disagree; it and
@@ -252,13 +261,15 @@ pgvector is installed by migration `0001` and unused until M1.1.
 
 ## 10. Verification
 
-Verified on 2026-12-14 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
-`LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api tests/healer`, which covers:
+Verified on 2026-12-15 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
+`LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api tests/healer tests/webhooks`, which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
-  database (through `0005`, the agent's budget table), with nothing left after the
-  downgrade; `0004` down to `0003` and `0005` down to `0004`, and back; and the models
-  and the migrations in agreement (`test_db_migrations.py`)
+  database (through `0006`, the webhook tables), with nothing left after the
+  downgrade; `0004` down to `0003`, `0005` down to `0004` and `0006` down to `0005`, and
+  back, with the dispatcher's one row in place; each watch's fairness state (its lease,
+  `consecutive_failures` and `paused_until`) and the partial index on a watch's pending
+  deliveries; and the models and the migrations in agreement (`test_db_migrations.py`)
 - `as_of` before, at and after each boundary of a future-dated EU consolidation and of
   an NL version closed later, the overlap rule and efficacy (`test_db_as_of.py`)
 - a tombstoned work left out of every read path (`test_db_tombstones.py`)
@@ -270,3 +281,7 @@ Verified on 2026-12-14 against Postgres 17.12 (pgvector 1.0.0) in the local stac
 - `agent_session`: reservations, refusals at the monthly cap, settlement, concurrent
   reservations of which only those that fit are admitted, and its constraints
   (`tests/healer/test_budget.py`)
+- the webhook tables: an event reaching a watch at most once, the dispatcher's cursor
+  moving in the same transaction as the deliveries (a crash between them writes
+  neither), attempts recorded per request, one request in flight per watch, and the
+  breaker pausing a watch's deliveries without using their attempts (`tests/webhooks`)
