@@ -8,6 +8,7 @@
     "route": "feed",
     "accept": "application/zip;mtype=fmx4",
     "hints": {
+      "cellar_id": "642e787c-f503-11f1-a9c0-01aa75ed71a1",
       "class": "official-journal-act",
       "language_code": "NLD",
       "format": "fmx4",

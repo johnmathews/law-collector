@@ -1,7 +1,7 @@
 {
   "work": {
     "jurisdiction": "EU",
-    "native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1",
+    "native_id": "consolidated:32022D1954",
     "type": "act_consolidated",
     "aliases": [
       {
@@ -79,20 +79,11 @@
         "SWE"
       ],
       "sector": "0",
-      "celex": "02022D1954-20270813",
-      "date_document": "2027-08-13",
-      "dates_entry_into_force": [
-        "2027-08-13"
-      ],
-      "consolidation_date": "2027-08-13",
       "base_act": {
         "cellar": "19f48596-4db8-11ed-92ed-01aa75ed71a1",
         "celex": "32022D1954",
         "eli": "http://data.europa.eu/eli/dec_impl/2022/1954/oj"
       },
-      "amending_acts": [
-        "32026D0550"
-      ],
       "legal_value": "none: a consolidated text is a documentation tool with no legal effect; the authentic acts are those published in the Official Journal"
     }
   },
@@ -116,6 +107,18 @@
     "schema_version": "formex-06",
     "metadata": {
       "format": "fmx4",
+      "cellar": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1",
+      "celex": "02022D1954-20270813",
+      "date_document": "2027-08-13",
+      "dates_entry_into_force": [
+        "2027-08-13"
+      ],
+      "eli": "http://data.europa.eu/eli/dec_impl/2022/1954/2027-08-13",
+      "consolidation_number": "2022D1954/20270813",
+      "consolidation_date": "2027-08-13",
+      "amending_acts": [
+        "32026D0550"
+      ],
       "schema_file": "formex-06.02.4-20260721",
       "consolidation_period": {
         "start": "20270813",

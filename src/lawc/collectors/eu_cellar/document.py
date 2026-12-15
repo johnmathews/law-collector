@@ -1,13 +1,18 @@
 """One CELLAR expression to a `NormalizedDocument` (docs/sources/eu-cellar.md §5).
 
 `parse_document` is pure: it reads the raw bytes (a Formex ZIP or XHTML) and the
-reference's hints, where discovery put the work's SPARQL metadata as `{key: [values]}`.
+reference's hints, where discovery put the CELLAR UUID and the work's SPARQL metadata as
+`{key: [values]}`.
 
-- Work: the CELLAR UUID, the class as its type, the aliases (`cellar`, `celex`, `eli`,
-  `oj`, `consolidation`; never checked against a shape, F23) and the metadata for all
-  24 languages (titles).
-- Expression: `<uuid>.<language>`, the dates by class, `authoritative` false (F17) with
-  the OJ PDF through ELI as `authentic_url`.
+- Work: the CELLAR UUID, or for a consolidation its base act's series,
+  `consolidated:<base CELEX>` (`classify.work_native_id`), so successive consolidations
+  are versions of one work; the class as its type; the aliases (`cellar`, `celex`,
+  `eli`, `oj`, `consolidation`; never checked against a shape, F23); the metadata for all
+  24 languages (titles) and, for a series, its base act.
+- Expression: `<uuid>.<language>`, the dates by class, and `authoritative`: true for an
+  OJ act and a sector-3 act (the Official Journal has legal force), false for a
+  consolidation, which has none (F17). `authentic_url` is the OJ PDF through ELI. A
+  consolidation's own identifiers and amending acts are expression metadata.
 - Provisions: from `formex.read_formex` or `xhtml.read_xhtml`.
 """
 
@@ -31,9 +36,10 @@ from lawc.collectors.eu_cellar.classify import (
     LANGUAGES,
     OJ_ACT,
     types_of,
+    work_native_id,
 )
 from lawc.collectors.eu_cellar.formex import ZIP_MAGIC, declared_family, read_formex
-from lawc.collectors.eu_cellar.sparql import cellar_id
+from lawc.collectors.eu_cellar.sparql import CELLAR_URI, cellar_id
 from lawc.collectors.eu_cellar.xhtml import read_xhtml
 
 JURISDICTION = "EU"
@@ -86,26 +92,30 @@ def _compact(value: str | None) -> date | None:
         return None
 
 
-def _hints(raw: RawSnapshot) -> tuple[str, str, str, Metadata]:
+def _hints(raw: RawSnapshot) -> tuple[str, str, str, str, Metadata]:
+    """The reference's CELLAR UUID, class, language code, format and SPARQL metadata."""
     hints: Mapping[str, Any] = raw.ref.hints
-    cls, code, fmt, metadata = (
+    uuid, cls, code, fmt, metadata = (
+        hints.get("cellar_id"),
         hints.get("class"),
         hints.get("language_code"),
         hints.get("format"),
         hints.get("metadata"),
     )
     if not (
-        cls in CLASSES
+        isinstance(uuid, str)
+        and cellar_id(CELLAR_URI + uuid) == uuid
+        and cls in CLASSES
         and isinstance(code, str)
         and isinstance(fmt, str)
         and isinstance(metadata, dict)
     ):
         msg = (
-            f"{raw.ref.native_id}: the reference's hints lack its class, language code, "
-            "format or SPARQL metadata (discovery puts them there)"
+            f"{raw.ref.native_id}: the reference's hints lack its CELLAR id, class, language "
+            "code, format or SPARQL metadata (discovery puts them there)"
         )
         raise ParseError(msg)
-    return str(cls), code, fmt, metadata
+    return uuid, str(cls), code, fmt, metadata
 
 
 def _aliases(uuid: str, metadata: Metadata) -> tuple[Alias, ...]:
@@ -140,7 +150,20 @@ def _json(values: Sequence[str]) -> list[JsonValue]:
     return list(values)
 
 
+def _dated(metadata: Metadata) -> dict[str, JsonValue]:
+    """The CELEX, document date and entry-into-force dates: one act's, or one version's."""
+    out: dict[str, JsonValue] = {}
+    for key in ("celex", "date_document"):
+        if value := _first(metadata, key):
+            out[key] = value
+    if entry := list(metadata.get("date_entry_into_force", ())):
+        out["dates_entry_into_force"] = _json(entry)
+    return out
+
+
 def _work_metadata(cls: str, metadata: Metadata) -> dict[str, JsonValue]:
+    """What every version of the work shares. For a consolidation series that is the base
+    act; which consolidation an expression is goes in `_version_metadata`."""
     titles = _titles(metadata)
     out: dict[str, JsonValue] = {
         "class": cls,
@@ -148,34 +171,40 @@ def _work_metadata(cls: str, metadata: Metadata) -> dict[str, JsonValue]:
         "titles": dict(sorted(titles.items())),
         "languages": _json(sorted(titles)),
     }
-    for key, name in (
-        ("sector", "sector"),
-        ("celex", "celex"),
-        ("date_document", "date_document"),
-    ):
-        if value := _first(metadata, key):
-            out[name] = value
-    if entry := list(metadata.get("date_entry_into_force", ())):
-        out["dates_entry_into_force"] = _json(entry)
-    if collection := _collection(metadata):
-        out["oj_collection"] = collection
-    if cls == ACT_CONSOLIDATED:
-        if value := _first(metadata, "date_consolidated"):
-            out["consolidation_date"] = value
-        base: dict[str, JsonValue] = {}
-        if (uri := _first(metadata, "based_on")) and (base_id := cellar_id(uri)):
-            base["cellar"] = base_id
-        if value := _first(metadata, "based_on_celex"):
-            base["celex"] = value
-        if value := _first(metadata, "based_on_eli"):
-            base["eli"] = value
-        if base:
-            out["base_act"] = base
-        base_celex = set(metadata.get("based_on_celex", ()))
-        out["amending_acts"] = _json(
-            sorted(set(metadata.get("consolidates_celex", ())) - base_celex)
-        )
-        out["legal_value"] = LEGAL_VALUE
+    if value := _first(metadata, "sector"):
+        out["sector"] = value
+    if cls != ACT_CONSOLIDATED:
+        out.update(_dated(metadata))
+        if collection := _collection(metadata):
+            out["oj_collection"] = collection
+        return out
+    base: dict[str, JsonValue] = {}
+    if (uri := _first(metadata, "based_on")) and (base_id := cellar_id(uri)):
+        base["cellar"] = base_id
+    if value := _first(metadata, "based_on_celex"):
+        base["celex"] = value
+    if value := _first(metadata, "based_on_eli"):
+        base["eli"] = value
+    if base:
+        out["base_act"] = base
+    out["legal_value"] = LEGAL_VALUE
+    return out
+
+
+def _version_metadata(uuid: str, metadata: Metadata) -> dict[str, JsonValue]:
+    """Which consolidation an expression of a series is: its own identifiers and acts."""
+    out: dict[str, JsonValue] = {"cellar": uuid, **_dated(metadata)}
+    if value := _first(metadata, "eli"):
+        out["eli"] = value
+    for value in metadata.get("id_document", ()):
+        scheme, _, rest = value.partition(":")
+        if scheme == "consolidation" and rest:
+            out["consolidation_number"] = rest
+            break
+    if value := _first(metadata, "date_consolidated"):
+        out["consolidation_date"] = value
+    base_celex = set(metadata.get("based_on_celex", ()))
+    out["amending_acts"] = _json(sorted(set(metadata.get("consolidates_celex", ())) - base_celex))
     return out
 
 
@@ -220,13 +249,19 @@ def _gazette_ref(cls: str, metadata: Metadata) -> str | None:
 
 def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> NormalizedDocument:
     """Parse one expression. ParseError for a file or reference it cannot read."""
-    cls, code, fmt, metadata = _hints(raw)
+    uuid, cls, code, fmt, metadata = _hints(raw)
+    native_id = work_native_id(cls, uuid, metadata)
+    if native_id is None:
+        msg = f"{uuid}: a consolidation whose metadata names no single base act CELEX"
+        raise ParseError(msg)
     language = raw.ref.language
     if language not in LANGUAGES or LANGUAGES[language] != code:
         msg = f"{raw.ref.native_id}: the reference's language {language!r} is not collected"
         raise ParseError(msg)
     consolidation: dict[str, str] = {}
     expression_metadata: dict[str, JsonValue] = {"format": fmt}
+    if cls == ACT_CONSOLIDATED:
+        expression_metadata.update(_version_metadata(uuid, metadata))
     if raw.body.startswith(ZIP_MAGIC):
         formex = read_formex(raw.body)
         declared, title, units = formex.family, formex.title, formex.units
@@ -257,7 +292,6 @@ def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> Norma
         msg = f"{raw.ref.native_id}: the file has no text"
         raise ParseError(msg)
 
-    uuid = raw.ref.native_id
     valid_from, declared_dates = _valid_from(cls, metadata, consolidation)
     end = _date(_first(metadata, "date_end_of_validity"))
     valid_to = None
@@ -268,7 +302,7 @@ def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> Norma
         published_on = _date(_first(metadata, "date_publication") or _first(metadata, "issue_date"))
     work = NormalizedWork(
         jurisdiction=JURISDICTION,
-        native_id=uuid,
+        native_id=native_id,
         type=cls,
         aliases=_aliases(uuid, metadata),
         metadata=_work_metadata(cls, metadata),
@@ -282,7 +316,7 @@ def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> Norma
         published_on=published_on,
         gazette_ref=_gazette_ref(cls, metadata),
         source_declared=declared_dates,
-        authoritative=False,
+        authoritative=cls != ACT_CONSOLIDATED,
         authentic_url=_authentic_url(cls, metadata, code),
         source_url=raw.source_url,
         retrieved_at=raw.retrieved_at,

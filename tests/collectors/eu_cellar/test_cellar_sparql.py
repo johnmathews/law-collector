@@ -7,6 +7,8 @@ import pytest
 
 from lawc.collectors.base import ParseError
 from lawc.collectors.eu_cellar.sparql import (
+    CELLAR_URI,
+    METADATA_ROW_CAP,
     group_metadata,
     metadata_query,
     modified_query,
@@ -32,6 +34,14 @@ def test_the_metadata_query_names_each_work_by_its_cellar_uri() -> None:
         assert f'"{key}"' in query
 
 
+def test_the_metadata_query_is_distinct_and_capped() -> None:
+    """Fold-in: no duplicate rows, and a row cap the collector checks the answer against."""
+    query = metadata_query([GDPR, NOTICE])
+    assert "SELECT DISTINCT ?work ?k ?v WHERE" in query
+    assert query.rstrip().endswith(f"LIMIT {METADATA_ROW_CAP}")
+    assert metadata_query([GDPR], limit=7).rstrip().endswith("LIMIT 7")
+
+
 def test_the_metadata_query_refuses_anything_but_a_cellar_uuid() -> None:
     with pytest.raises(ValueError, match="CELLAR id"):
         metadata_query(["x> } DROP ALL { <y"])
@@ -39,21 +49,28 @@ def test_the_metadata_query_refuses_anything_but_a_cellar_uuid() -> None:
 
 def test_the_sweep_query_covers_the_three_classes_and_a_half_open_window() -> None:
     query = modified_query(
-        datetime(2026, 12, 11, tzinfo=UTC), datetime(2026, 12, 12, tzinfo=UTC), offset=2000
+        datetime(2026, 12, 11, tzinfo=UTC), datetime(2026, 12, 12, tzinfo=UTC), after=NOTICE
     )
     assert "cdm:act_consolidated" in query
     assert "cdm:official-journal-act" in query
     assert 'cdm:resource_legal_id_sector "3"' in query
     assert '?modified >= "2026-12-11T00:00:00+00:00"^^xsd:dateTime' in query
     assert '?modified < "2026-12-12T00:00:00+00:00"^^xsd:dateTime' in query
-    assert "ORDER BY ?work" in query
-    assert "LIMIT 1000 OFFSET 2000" in query
+    assert f'FILTER(STR(?work) > "{CELLAR_URI}{NOTICE}")' in query
+    assert query.rstrip().endswith("ORDER BY ?work LIMIT 1000")
+    assert "OFFSET" not in query
 
 
-def test_the_sweep_query_without_an_end_is_open() -> None:
+def test_the_sweep_query_without_an_end_or_a_key_is_open() -> None:
     query = modified_query(datetime(2026, 12, 11, tzinfo=UTC), None)
     assert "?modified <" not in query
-    assert "OFFSET 0" in query
+    assert "STR(?work) >" not in query
+    assert "OFFSET" not in query
+
+
+def test_the_sweep_key_must_be_a_cellar_uuid() -> None:
+    with pytest.raises(ValueError, match="CELLAR id"):
+        modified_query(datetime(2026, 12, 11, tzinfo=UTC), None, after='x") } DROP ALL { ("')
 
 
 def test_metadata_rows_group_by_work_and_key_sorted_and_unique() -> None:

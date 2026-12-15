@@ -1,6 +1,6 @@
 {
   "ref": {
-    "native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1",
+    "native_id": "consolidated:32022D1954",
     "kind": "document",
     "url": "https://publications.europa.eu/resource/cellar/2cc3afed-e2c6-11f1-aefc-01aa75ed71a1",
     "expression_native_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en",
@@ -8,6 +8,7 @@
     "route": "feed",
     "accept": "application/zip;mtype=fmx4",
     "hints": {
+      "cellar_id": "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1",
       "class": "act_consolidated",
       "language_code": "ENG",
       "format": "fmx4",

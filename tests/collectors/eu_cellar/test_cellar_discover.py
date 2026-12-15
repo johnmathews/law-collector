@@ -2,6 +2,8 @@
 
 The recorded day (conftest) is page 1 of the feed for 2026-12-11 (14 works), its
 metadata, and the sweep of 2026-12-11, which adds two works the page does not list.
+A consolidation's references carry its series, `consolidated:<base CELEX>`, as their
+native id, the base CELEX taken from the recorded metadata (`based_on_celex`).
 The skipped-items counter is process-global, so tests compare it before and after
 (xdist runs each worker in its own process; within one, tests run one at a time).
 """
@@ -23,14 +25,15 @@ if TYPE_CHECKING:
 
 SINCE = datetime(2026, 12, 11, tzinfo=UTC)
 FOUR = ["nl", "en", "de", "fr"]
+CONSOLIDATION = "7218f8a8-f40c-11f1-a9c0-01aa75ed71a1"  # of Regulation 833/2014
 # work -> the languages discovered for it, on the primary route
 RECORDED_DAY: dict[str, list[str]] = {
     "006550d7-f504-11f1-a9c0-01aa75ed71a1": FOUR,  # OJ C, found by the sweep only
     "642e787c-f503-11f1-a9c0-01aa75ed71a1": FOUR,  # OJ C, C/2026/6591
     "64dfc71d-f503-11f1-a9c0-01aa75ed71a1": FOUR,  # OJ C, C/2026/6536
     "7091b475-f503-11f1-a9c0-01aa75ed71a1": ["de"],  # OJ L corrigendum, German only
-    "7218f8a8-f40c-11f1-a9c0-01aa75ed71a1": FOUR,  # consolidation, notified 17 times
-    "ba6f5a80-40a0-11f0-b9f2-01aa75ed71a1": FOUR,  # consolidation valid from 2030
+    "consolidated:32014R0833": FOUR,  # consolidation 7218f8a8-..., notified 17 times
+    "consolidated:32011L0016": FOUR,  # consolidation ba6f5a80-..., valid from 2030
 }
 SKIPPED_DAY = {
     ("out_of_scope_class", "procurement"): 3,
@@ -84,6 +87,47 @@ async def test_the_recorded_day_gives_one_reference_per_work_and_language(
     metadata = notice.hints["metadata"]
     assert isinstance(metadata, dict)
     assert metadata["oj_reference"] == ["C/2026/6591"]
+    assert notice.hints["cellar_id"] == "642e787c-f503-11f1-a9c0-01aa75ed71a1"
+
+
+async def test_a_consolidation_is_discovered_as_a_version_of_its_series(
+    online: "MakeCollector", day_api: "CellarApi", pin_now: Callable[[datetime], None]
+) -> None:
+    """Blocking 2: the work is the base act's series; the version is the CELLAR work."""
+    async with online(day_api) as collector:
+        refs = [ref async for ref in collector.discover(SINCE)]
+    found = [r for r in refs if r.native_id == "consolidated:32014R0833"]
+    assert [r.expression_native_id for r in found] == [
+        f"{CONSOLIDATION}.{language}" for language in FOUR
+    ]
+    assert {r.url for r in found} == {
+        f"https://publications.europa.eu/resource/cellar/{CONSOLIDATION}"
+    }
+    assert {r.hints["cellar_id"] for r in found} == {CONSOLIDATION}
+    assert {r.hints["class"] for r in found} == {"act_consolidated"}
+
+
+async def test_a_consolidation_without_one_base_act_is_skipped_and_counted(
+    online: "MakeCollector", kit: "type[Kit]", pin_now: Callable[[datetime], None]
+) -> None:
+    rows = [
+        row
+        for row in kit.recorded_rows()
+        if not (
+            row["work"]["value"].endswith(CONSOLIDATION) and row["k"]["value"] == "based_on_celex"
+        )
+    ]
+    page = kit.feed_page(
+        [(CONSOLIDATION, "2026-12-11T10:00:00.000+01:00", "update", ["act_consolidated"])],
+        page=1,
+        more=False,
+    )
+    api = kit.Api(feed={1: page}, rows=rows)
+    with deltas([("no_base_act", "act_consolidated")]) as counted:
+        async with online(api) as collector:
+            refs = [ref async for ref in collector.discover(SINCE)]
+    assert refs == []
+    assert counted == {("no_base_act", "act_consolidated"): 1}
 
 
 async def test_skips_are_counted_once_per_work_in_the_shared_counter(
@@ -126,7 +170,7 @@ async def test_metadata_is_asked_in_batches_of_forty(
     with deltas([("no_metadata", "resource_legal")]) as counted:
         async with online(api) as collector:
             assert [ref async for ref in collector.discover(SINCE)] == []
-    batches = api.queries("SELECT ?work ?k ?v")
+    batches = api.queries("SELECT DISTINCT ?work ?k ?v")
     assert [len(set(q.split("cellar:")[2:])) for q in batches] == [40, 40, 5]
     assert counted == {("no_metadata", "resource_legal"): 85}
 
@@ -147,7 +191,7 @@ async def test_a_delete_notification_never_becomes_a_withdrawal(
     api = kit.Api(
         feed={1: page},
         rows=kit.recorded_rows(),
-        sweeps={("2026-12-11T00:00:00+00:00", 0): kit.sweep_rows([notice])},
+        sweeps={("2026-12-11T00:00:00+00:00", kit.first): kit.sweep_rows([notice])},
     )
     with deltas([("delete_notification", "resource_legal")]) as counted:
         async with online(api) as collector:
@@ -194,22 +238,62 @@ async def test_a_failing_feed_is_a_fetch_failure(
             _ = [ref async for ref in collector.discover(SINCE)]
 
 
-async def test_the_sweep_pages_by_offset_while_pages_are_full(
+async def test_the_sweep_pages_by_key_while_pages_are_full(
     online: "MakeCollector", kit: "type[Kit]", pin_now: Callable[[datetime], None]
 ) -> None:
-    full = kit.sweep_rows([f"00000000-0000-0000-0000-{n:012d}" for n in range(1000)])
+    """Fold-in: each page starts after the last work of the one before, never at an offset."""
+    ids = [f"00000000-0000-0000-0000-{n:012d}" for n in range(1000)]
+    last = ids[-1]
     api = kit.Api(
         sweeps={
-            ("2026-12-11T00:00:00+00:00", 0): full,
-            ("2026-12-11T00:00:00+00:00", 1000): kit.sweep_rows(
+            ("2026-12-11T00:00:00+00:00", kit.first): kit.sweep_rows(ids),
+            ("2026-12-11T00:00:00+00:00", kit.cellar + last): kit.sweep_rows(
                 ["00000000-0000-0000-0000-999999999999"]
             ),
+        },
+        rows=[],
+    )
+    with deltas([("no_metadata", "other")]) as counted:
+        async with online(api) as collector:
+            _ = [ref async for ref in collector.discover(SINCE, route=SPARQL)]
+    sweeps = api.queries("SELECT DISTINCT ?work ?modified")
+    assert len(sweeps) == 2
+    assert "STR(?work) >" not in sweeps[0]
+    assert f'FILTER(STR(?work) > "{kit.cellar}{last}")' in sweeps[1]
+    assert not [q for q in sweeps if "OFFSET" in q]
+    assert counted == {("no_metadata", "other"): 1001}  # every work read once
+
+
+async def test_a_sweep_page_that_does_not_move_forward_is_an_error(
+    online: "MakeCollector", kit: "type[Kit]", pin_now: Callable[[datetime], None]
+) -> None:
+    """A server that ignores the key would loop on the same page; that is refused."""
+    ids = [f"00000000-0000-0000-0000-{n:012d}" for n in range(1000)]
+    full = kit.sweep_rows(ids)
+    api = kit.Api(
+        sweeps={
+            ("2026-12-11T00:00:00+00:00", kit.first): full,
+            ("2026-12-11T00:00:00+00:00", kit.cellar + ids[-1]): full,
         }
     )
     async with online(api) as collector:
-        _ = [ref async for ref in collector.discover(SINCE, route=SPARQL)]
-    offsets = [q.rsplit("OFFSET ", 1)[1] for q in api.queries("SELECT DISTINCT ?work ?modified")]
-    assert offsets == ["0", "1000"]
+        with pytest.raises(CollectorError, match="did not move past"):
+            _ = [ref async for ref in collector.discover(SINCE, route=SPARQL)]
+
+
+async def test_a_metadata_answer_at_the_row_cap_fails_loudly(
+    online: "MakeCollector",
+    day_api: "CellarApi",
+    pin_now: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fold-in: an answer that reaches the cap may be cut short; never use it."""
+    monkeypatch.setattr(collector_module, "METADATA_ROW_CAP", 50)
+    async with online(day_api) as collector:
+        with pytest.raises(CollectorError, match="50 rows"):
+            _ = [ref async for ref in collector.discover(SINCE)]
+    [first, *_] = day_api.queries("SELECT DISTINCT ?work ?k ?v")
+    assert first.rstrip().endswith("LIMIT 50")
 
 
 async def test_backfill_queries_one_day_slice_per_day(

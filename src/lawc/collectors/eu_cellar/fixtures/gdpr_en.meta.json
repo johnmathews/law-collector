@@ -8,6 +8,7 @@
     "route": "feed",
     "accept": "application/zip;mtype=fmx4",
     "hints": {
+      "cellar_id": "3e485e15-11bd-11e6-ba9a-01aa75ed71a1",
       "class": "resource_legal",
       "language_code": "ENG",
       "format": "fmx4",

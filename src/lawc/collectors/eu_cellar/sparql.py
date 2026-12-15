@@ -3,14 +3,16 @@
 Three queries, all SELECT, all answered as `application/sparql-results+json`:
 
 - `metadata_query(ids)`: everything `parse` needs about a batch of works, in long form,
-  one row per `(work, key, value)`: CDM types, identifiers, dates, the base act and
-  amending acts of a consolidation, the title in every language, and which of the four
-  full-text languages has a Formex or XHTML manifestation. `group_metadata` turns the
-  rows into `{uuid: {key: [values]}}`, sorted, which discovery hands to `parse` in the
-  reference's hints.
-- `modified_query(start, end)`: works of the three collected classes whose
-  `cmr:lastModificationDate` is in `[start, end)`, ordered by URI and paged: the sweep
-  that covers gaps in the feed, and the backfill's day slices (F12).
+  one distinct row per `(work, key, value)`: CDM types, identifiers, dates, the base act
+  and amending acts of a consolidation, the title in every language, and which of the
+  four full-text languages has a Formex or XHTML manifestation. It asks for at most
+  `METADATA_ROW_CAP` rows; an answer that reaches the cap may be cut short, and the
+  collector refuses it. `group_metadata` turns the rows into `{uuid: {key: [values]}}`,
+  sorted, which discovery hands to `parse` in the reference's hints.
+- `modified_query(start, end, after=)`: works of the three collected classes whose
+  `cmr:lastModificationDate` is in `[start, end)`, ordered by URI and paged by key (the
+  works after the last one of the page before): the sweep that covers gaps in the feed,
+  and the backfill's day slices (F12).
 
 The CELLAR ids in a query are checked against a strict pattern first, so nothing from a
 feed or an earlier answer can change a query's meaning.
@@ -27,6 +29,10 @@ from lawc.collectors.base import ParseError
 
 CELLAR_URI = "http://publications.europa.eu/resource/cellar/"
 PAGE_SIZE = 1000
+METADATA_ROW_CAP = 10_000
+"""The most rows the metadata query asks for. A batch of 40 works needs a few thousand
+(24 titles, identifiers, dates and formats each, plus one row per amending act of a
+consolidation); an answer with this many may have been cut by the endpoint."""
 FULL_TEXT_LANGUAGES = ("NLD", "ENG", "DEU", "FRA")  # CELLAR's codes for nl, en, de, fr
 TEXT_FORMATS = ("fmx4", "xhtml")
 _CELLAR_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -85,8 +91,9 @@ def _check_ids(cellar_ids: Iterable[str]) -> list[str]:
     return ids
 
 
-def metadata_query(cellar_ids: Sequence[str]) -> str:
-    """The metadata of a batch of works, one `(work, k, v)` row per value."""
+def metadata_query(cellar_ids: Sequence[str], *, limit: int = METADATA_ROW_CAP) -> str:
+    """The metadata of a batch of works, one distinct `(work, k, v)` row per value, at
+    most `limit` rows."""
     values = " ".join(f"cellar:{value}" for value in _check_ids(cellar_ids))
     direct = " ".join(f'({prop} "{key}")' for prop, key in DIRECT)
     linked = "\n  } UNION {\n".join(
@@ -94,7 +101,7 @@ def metadata_query(cellar_ids: Sequence[str]) -> str:
     )
     languages = ", ".join(f'"{code}"' for code in FULL_TEXT_LANGUAGES)
     formats = ", ".join(f'"{name}"' for name in TEXT_FORMATS)
-    return f"""{PREFIXES}SELECT ?work ?k ?v WHERE {{
+    return f"""{PREFIXES}SELECT DISTINCT ?work ?k ?v WHERE {{
   VALUES ?work {{ {values} }}
   {{
     VALUES (?p ?k) {{ {direct} }}
@@ -112,25 +119,34 @@ def metadata_query(cellar_ids: Sequence[str]) -> str:
     FILTER(?code IN ({languages}) && STR(?mt) IN ({formats}))
     BIND("format" AS ?k) BIND(CONCAT(?code, "|", STR(?mt)) AS ?v)
   }}
-}}"""
+}} LIMIT {limit}"""
 
 
 def _datetime(value: datetime) -> str:
     return f'"{value.astimezone(UTC).isoformat()}"^^xsd:dateTime'
 
 
-def modified_query(start: datetime, end: datetime | None, *, offset: int = 0) -> str:
-    """Works of the three collected classes last modified in `[start, end)`, one page."""
+def modified_query(start: datetime, end: datetime | None, *, after: str | None = None) -> str:
+    """Works of the three collected classes last modified in `[start, end)`, one page:
+    the first `PAGE_SIZE` by URI, or those after the work `after` (a CELLAR UUID).
+
+    Keyset paging: unlike an offset, the key does not shift when a work enters or
+    leaves the window between two pages, so no work is skipped or read twice.
+    """
     window = f"?modified >= {_datetime(start)}"
     if end is not None:
         window += f" && ?modified < {_datetime(end)}"
+    key = ""
+    if after is not None:
+        [last] = _check_ids([after])
+        key = f'\n  FILTER(STR(?work) > "{CELLAR_URI}{last}")'
     return f"""{PREFIXES}SELECT DISTINCT ?work ?modified WHERE {{
   {{ ?work a cdm:act_consolidated }}
   UNION {{ ?work a cdm:official-journal-act }}
   UNION {{ ?work a cdm:resource_legal ; cdm:resource_legal_id_sector "3"^^xsd:string }}
   ?work cmr:lastModificationDate ?modified .
-  FILTER({window})
-}} ORDER BY ?work LIMIT {PAGE_SIZE} OFFSET {offset}"""
+  FILTER({window}){key}
+}} ORDER BY ?work LIMIT {PAGE_SIZE}"""
 
 
 def parse_select(body: bytes) -> list[dict[str, str]]:

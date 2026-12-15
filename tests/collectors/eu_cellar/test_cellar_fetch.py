@@ -30,6 +30,7 @@ def ref(
         expression_native_id=f"{NOTICE}.{language}",
         accept=FMX if formats[0] == "fmx4" else "application/xhtml+xml",
         hints={
+            "cellar_id": NOTICE,
             "class": "official-journal-act",
             "language_code": code,
             "format": formats[0],

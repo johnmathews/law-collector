@@ -100,7 +100,7 @@
     "published_on": "2026-12-11",
     "gazette_ref": "C/2026/6591",
     "source_declared": false,
-    "authoritative": false,
+    "authoritative": true,
     "authentic_url": "http://data.europa.eu/eli/C/2026/6591/oj/eng/pdf",
     "source_url": "http://publications.europa.eu/resource/cellar/642e787c-f503-11f1-a9c0-01aa75ed71a1.0006.03/DOC_1",
     "retrieved_at": "2026-12-14T20:57:15Z",

@@ -7,13 +7,19 @@ Discovery merges two signals per work, keyed on the CELLAR UUID:
   which is template text (F22). An entry whose classes are clearly out of scope is
   skipped; a `delete` notification is skipped and counted, never withdrawn (F4).
 - a **SPARQL sweep** of the three collected classes by `cmr:lastModificationDate`,
-  which covers a gap in the feed.
+  which covers a gap in the feed. It pages by key (the last work URI of the page
+  before), never by offset.
 
-The candidates' metadata comes from SPARQL in batches; `classify.py` decides the class
-and the languages, and each (work, language) becomes one reference whose hints carry
-the metadata, so `parse` needs nothing else. Routes: `feed` (both signals, the primary)
-and `sparql` (the sweep only; also the backfill route, F12). Both need SPARQL for the
-metadata. Every request goes to publications.europa.eu; no policy exists for EUR-Lex.
+The candidates' metadata comes from SPARQL in batches (an answer that reaches the row
+cap is refused, not used); `classify.py` decides the class and the languages, and each
+(CELLAR work, language) becomes one reference whose hints carry the UUID and the
+metadata, so `parse` needs nothing else. The reference's `native_id` is the work it
+belongs to: the UUID, or for a consolidation its base act's series,
+`consolidated:<base CELEX>`; its `expression_native_id` is `<uuid>.<language>`.
+
+Routes: `feed` (both signals, the primary) and `sparql` (the sweep only; also the
+backfill route, F12). Both need SPARQL for the metadata. Every request goes to
+publications.europa.eu; no policy exists for EUR-Lex.
 """
 
 import logging
@@ -38,15 +44,18 @@ from lawc.collectors.base import (
 from lawc.collectors.eu_cellar.classify import (
     DELETE_NOTIFICATION,
     LANGUAGES,
+    NO_BASE_ACT,
     NO_METADATA,
     OUT_OF_SCOPE,
     SCOPE_HINTS,
     bucket,
     classify,
+    work_native_id,
 )
 from lawc.collectors.eu_cellar.document import declared_schema, parse_document
 from lawc.collectors.eu_cellar.feed import FeedEntry, latest_by_work, parse_feed_page
 from lawc.collectors.eu_cellar.sparql import (
+    METADATA_ROW_CAP,
     PAGE_SIZE,
     group_metadata,
     metadata_query,
@@ -54,6 +63,7 @@ from lawc.collectors.eu_cellar.sparql import (
     parse_select,
     parse_work_list,
 )
+from lawc.collectors.eu_cellar.sparql import cellar_id as cellar_id_of
 from lawc.collectors.metrics import SKIPPED
 
 log = logging.getLogger("lawc.collectors.eu_cellar")
@@ -61,7 +71,6 @@ log = logging.getLogger("lawc.collectors.eu_cellar")
 BRUSSELS = ZoneInfo("Europe/Brussels")
 HOST = "publications.europa.eu"
 FEED, SPARQL = "feed", "sparql"
-FEED_HISTORY_DAYS = 390  # the feed keeps about 13 months (F12)
 MAX_FEED_PAGES = 500  # 500,000 notifications: a guard against a paging loop
 SWEEP_WARN_PAGES = 100
 MAX_SWEEP_PAGES = 2000
@@ -170,8 +179,13 @@ class EuCellarCollector(BaseCollector):
                 if decision.cls is None:
                     skipped[str(decision.skip_reason), decision.bucket] += 1
                     continue
+                native_id = work_native_id(decision.cls, cellar_id, found)
+                if native_id is None:  # pragma: no cover - classify skips it as no_base_act
+                    skipped[NO_BASE_ACT, decision.bucket] += 1
+                    continue
                 for language, fmt in decision.languages.items():
                     hints: dict[str, JsonValue] = {
+                        "cellar_id": cellar_id,
                         "class": decision.cls,
                         "language_code": LANGUAGES[language],
                         "format": fmt,
@@ -180,7 +194,7 @@ class EuCellarCollector(BaseCollector):
                     }
                     refs.append(
                         DocRef(
-                            native_id=cellar_id,
+                            native_id=native_id,
                             url=f"{self.config.endpoint('cellar').rstrip('/')}/{cellar_id}",
                             expression_native_id=f"{cellar_id}.{language}",
                             language=language,
@@ -227,14 +241,24 @@ class EuCellarCollector(BaseCollector):
     async def _sweep(
         self, start: datetime, end: datetime | None
     ) -> AsyncIterator[tuple[str, datetime | None]]:
-        """Works of the three classes last modified in `[start, end)`, page by page."""
-        offset = 0
+        """Works of the three classes last modified in `[start, end)`, page by page.
+
+        Keyset paging: each page asks for the works after the last one of the page before.
+        """
+        after: str | None = None
         for page in range(1, MAX_SWEEP_PAGES + 1):
-            rows = await self._sparql(modified_query(start, end, offset=offset))
+            rows = await self._sparql(modified_query(start, end, after=after))
             for item in parse_work_list(rows):
                 yield item
             if len(rows) < PAGE_SIZE:
                 return
+            last = cellar_id_of(rows[-1].get("work", ""))
+            if last is None or (after is not None and last <= after):
+                msg = (
+                    f"the SPARQL sweep from {start} did not move past {after or 'its start'} "
+                    f"on page {page} (last work {rows[-1].get('work')!r})"
+                )
+                raise CollectorError(msg)
             if page == SWEEP_WARN_PAGES:
                 log.warning(
                     "the SPARQL sweep from %s holds more than %d pages; paging on",
@@ -242,12 +266,20 @@ class EuCellarCollector(BaseCollector):
                     SWEEP_WARN_PAGES,
                     extra={"source": self.config.key},
                 )
-            offset += PAGE_SIZE
+            after = last
         msg = f"the SPARQL sweep from {start} has more than {MAX_SWEEP_PAGES} pages"
         raise CollectorError(msg)
 
     async def _metadata(self, batch: Iterable[str]) -> dict[str, dict[str, list[str]]]:
-        return group_metadata(await self._sparql(metadata_query(list(batch))))
+        ids = list(batch)
+        rows = await self._sparql(metadata_query(ids, limit=METADATA_ROW_CAP))
+        if len(rows) >= METADATA_ROW_CAP:
+            msg = (
+                f"the SPARQL metadata of {len(ids)} works ({ids[0]} to {ids[-1]}) reached the "
+                f"cap of {METADATA_ROW_CAP} rows and may be cut short; refusing to use it"
+            )
+            raise CollectorError(msg)
+        return group_metadata(rows)
 
     # --- fetch and parse ------------------------------------------------------------- #
 

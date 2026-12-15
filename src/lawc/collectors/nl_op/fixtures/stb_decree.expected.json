@@ -29,7 +29,7 @@
     "published_on": "2026-12-11",
     "gazette_ref": "stb-2026-454",
     "source_declared": false,
-    "authoritative": false,
+    "authoritative": true,
     "authentic_url": "https://zoek.officielebekendmakingen.nl/stb-2026-454.html",
     "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stb/2026/stb-2026-454/1/xml/stb-2026-454.xml",
     "retrieved_at": "2026-12-14T16:06:52.646492Z",

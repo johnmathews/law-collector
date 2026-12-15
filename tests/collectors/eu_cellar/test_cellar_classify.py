@@ -75,6 +75,19 @@ def test_works_out_of_scope_are_skipped_with_a_reason(
     assert result.languages == {}
 
 
+@pytest.mark.parametrize("base", [[], ["32014R0833", "32014R0960"]])
+def test_a_consolidation_without_exactly_one_base_act_is_skipped(base: list[str]) -> None:
+    """Its series is named after its base act; without one (or with two) it has none."""
+    meta = dict(META["7218f8a8-f40c-11f1-a9c0-01aa75ed71a1"])
+    meta["based_on_celex"] = base
+    result = classify("7218f8a8-f40c-11f1-a9c0-01aa75ed71a1", meta)
+    assert (result.cls, result.skip_reason, result.bucket) == (
+        None,
+        "no_base_act",
+        ACT_CONSOLIDATED,
+    )
+
+
 def test_a_work_without_text_in_the_four_languages_is_skipped() -> None:
     meta = dict(META["642e787c-f503-11f1-a9c0-01aa75ed71a1"])
     meta["format"] = []

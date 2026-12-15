@@ -17,10 +17,17 @@ project's User-Agent:
 
 `CellarApi` serves them through an `httpx2.MockTransport`, so no test touches the
 network. It answers like CELLAR: the metadata query gets the recorded rows of the works
-it names; content negotiation answers 303 to the manifestation (on the same host, over
-http, as CELLAR does), or 406 when the language or format does not exist.
+it names; the sweep pages by key (the last work URI of the page before); content
+negotiation answers 303 to the manifestation (on the same host, over http, as CELLAR
+does), or 406 when the language or format does not exist.
+
+Postgres follows the stack convention (plan §10): the fixtures are W3's, loaded by path
+through `tests/runs/conftest.py`, so each stack-backed test gets a private migrated
+database, skipped when Postgres is down and failing instead under
+`LAWC_REQUIRE_STACK=1`. Nothing is shared between tests (xdist-safe).
 """
 
+import importlib.util
 import json
 import re
 from collections.abc import AsyncIterator, Callable
@@ -28,6 +35,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -46,13 +54,30 @@ RECORDED = HERE / "recorded"
 PACKAGE = TESTS.parent / "src" / "lawc" / "collectors" / "eu_cellar"
 FIXTURES = PACKAGE / "fixtures"
 HOST = "publications.europa.eu"
+CELLAR = f"http://{HOST}/resource/cellar/"
 NOW = datetime(2026, 12, 11, 22, 0, tzinfo=UTC)
+FIRST = ""  # the sweep key of a first page: no work before it
 _IDS = re.compile(r"cellar:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 _MIME = {"application/zip;mtype=fmx4": "fmx4", "application/xhtml+xml": "xhtml"}
 NOT_FOUND = (
     b"None of the requests returned successfully a redirection. The following exception was "
     b"thrown: [Not found work ['cellar:7091b475-f503-11f1-a9c0-01aa75ed71a1'] + language(s) [eng]]"
 )
+
+
+def _load_runs_conftest() -> ModuleType:
+    path = TESTS / "runs" / "conftest.py"
+    spec = importlib.util.spec_from_file_location("lawc_tests_eu_cellar_run_fixtures", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_runs = _load_runs_conftest()
+postgres_available = _runs.postgres_available
+template_database = _runs.template_database
+fresh_database_url = _runs.fresh_database_url
 
 
 def recorded(name: str) -> bytes:
@@ -122,15 +147,16 @@ class CellarApi:
 
     - `feed`: page number -> body (any start date); an unscripted page is an empty last page.
     - `rows`: the metadata rows the metadata query can answer from.
-    - `sweeps`: `(start, offset)` -> body for the sweep query, `start` as in the query
-      (`2026-12-11T00:00:00+00:00`); unscripted sweeps answer no rows.
+    - `sweeps`: `(start, after)` -> body for the sweep query, `start` as in the query
+      (`2026-12-11T00:00:00+00:00`), `after` the work URI the page starts after (`FIRST`,
+      empty, for the first page); unscripted sweeps answer no rows.
     - `files`: `(uuid, language code, format)` -> body, served after a 303.
     - `redirects`: path -> absolute URL to redirect to (a hostile or moved resource).
     """
 
     feed: dict[int, bytes] = field(default_factory=dict)
     rows: list[dict[str, Any]] = field(default_factory=list)
-    sweeps: dict[tuple[str, int], bytes] = field(default_factory=dict)
+    sweeps: dict[tuple[str, str], bytes] = field(default_factory=dict)
     files: dict[tuple[str, str, str], bytes] = field(default_factory=dict)
     redirects: dict[str, str] = field(default_factory=dict)
     feed_status: int = 200
@@ -157,15 +183,15 @@ class CellarApi:
     def _sparql(self, request: httpx2.Request) -> httpx2.Response:
         assert request.headers.get("accept") == "application/sparql-results+json"
         query = _params(request)["query"][0]
-        if "SELECT ?work ?k ?v" in query:
+        if "?work ?k ?v WHERE" in query:  # the metadata query
             wanted = set(_IDS.findall(query))
             rows = [r for r in self.rows if r["work"]["value"].rsplit("/", 1)[1] in wanted]
             return httpx2.Response(200, content=sparql_answer(rows))
         start = re.search(r'\?modified >= "([^"]+)"', query)
-        offset = re.search(r"OFFSET (\d+)", query)
-        assert start is not None and offset is not None, query
-        body = self.sweeps.get((start.group(1), int(offset.group(1))), EMPTY_SWEEP)
-        return httpx2.Response(200, content=body)
+        after = re.search(r'FILTER\(STR\(\?work\) > "([^"]+)"\)', query)
+        assert start is not None, query
+        key = (start.group(1), after.group(1) if after else FIRST)
+        return httpx2.Response(200, content=self.sweeps.get(key, EMPTY_SWEEP))
 
     def _content(self, request: httpx2.Request, rest: str) -> httpx2.Response:
         if "." in rest:  # a manifestation, reached through the 303
@@ -210,7 +236,7 @@ def recorded_day_api() -> CellarApi:
     return CellarApi(
         feed={1: recorded("feed-2026-12-11-p1.xml")},
         rows=recorded_rows(),
-        sweeps={("2026-12-11T00:00:00+00:00", 0): recorded("sparql-sweep-2026-12-11.json")},
+        sweeps={("2026-12-11T00:00:00+00:00", FIRST): recorded("sparql-sweep-2026-12-11.json")},
     )
 
 
@@ -269,6 +295,8 @@ class Kit:
     Api = CellarApi
     fixtures = FIXTURES
     host = HOST
+    cellar = CELLAR
+    first = FIRST
 
 
 @pytest.fixture

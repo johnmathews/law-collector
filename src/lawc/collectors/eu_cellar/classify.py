@@ -12,6 +12,11 @@ A work is in scope when its CDM types (from SPARQL) make it one of three classes
 It is collected in each full-text language (nl, en, de, fr) that has a Formex or XHTML
 manifestation, Formex first. Skipped works get a reason and a label from a small fixed
 set (`bucket`), for the shared skipped-items counter.
+
+`work_native_id` names the law-collector work a CELLAR work belongs to: its own UUID,
+or for a consolidation the series of its base act, `consolidated:<base CELEX>`
+(docs/sources/eu-cellar.md §5). Discovery and `parse` both call it, on the same
+metadata, so they agree.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -27,6 +32,8 @@ OUT_OF_SCOPE = "out_of_scope_class"
 NO_CELEX = "no_celex"
 NO_TEXT = "no_text_language"
 NO_METADATA = "no_metadata"
+NO_BASE_ACT = "no_base_act"
+SERIES_PREFIX = "consolidated:"
 DELETE_NOTIFICATION = "delete_notification"
 
 # CELLAR's language codes for the four full-text languages, in collection order.
@@ -73,6 +80,21 @@ class Classified:
     formats: dict[str, tuple[str, ...]] = field(default_factory=dict)  # "en" -> available
 
 
+def base_celex(metadata: Mapping[str, Sequence[str]]) -> str | None:
+    """The CELEX of a consolidation's base act, when the metadata names exactly one."""
+    values = {value.strip() for value in metadata.get("based_on_celex", ()) if value.strip()}
+    return values.pop() if len(values) == 1 else None
+
+
+def work_native_id(cls: str, cellar_id: str, metadata: Mapping[str, Sequence[str]]) -> str | None:
+    """The native id of the work a CELLAR work is part of: its UUID, or for a
+    consolidation its base act's series. None for a consolidation without one base act."""
+    if cls != ACT_CONSOLIDATED:
+        return cellar_id
+    base = base_celex(metadata)
+    return f"{SERIES_PREFIX}{base}" if base is not None else None
+
+
 def _class(types: frozenset[str], metadata: Mapping[str, Sequence[str]]) -> str | None:
     if ACT_CONSOLIDATED in types:
         return ACT_CONSOLIDATED
@@ -102,6 +124,8 @@ def classify(cellar_id: str, metadata: Mapping[str, Sequence[str]]) -> Classifie
         return Classified(cellar_id, None, bucket(types), OUT_OF_SCOPE)
     if cls == ACT_CONSOLIDATED and not metadata.get("celex"):
         return Classified(cellar_id, None, cls, NO_CELEX)
+    if cls == ACT_CONSOLIDATED and base_celex(metadata) is None:
+        return Classified(cellar_id, None, cls, NO_BASE_ACT)
     formats = text_formats(metadata)
     if not formats:
         return Classified(cellar_id, None, cls, NO_TEXT)

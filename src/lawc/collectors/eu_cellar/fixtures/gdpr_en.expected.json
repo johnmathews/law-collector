@@ -100,7 +100,7 @@
     "published_on": "2016-05-04",
     "gazette_ref": "JOL_2016_119_R_0001",
     "source_declared": false,
-    "authoritative": false,
+    "authoritative": true,
     "authentic_url": "http://data.europa.eu/eli/reg/2016/679/oj/eng/pdf",
     "source_url": "http://publications.europa.eu/resource/cellar/3e485e15-11bd-11e6-ba9a-01aa75ed71a1.0006.02/zip",
     "retrieved_at": "2026-12-14T20:56:02Z",

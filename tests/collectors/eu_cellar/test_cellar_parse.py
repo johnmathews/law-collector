@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from pydantic import JsonValue
 
 from lawc.collectors.base import DocRef, NormalizedDocument, ParseError, RawSnapshot
 from lawc.collectors.eu_cellar.document import declared_schema, parse_document
@@ -20,6 +21,7 @@ from lawc.runs.replay import FixtureMeta
 FIXTURES = Path(__file__).resolve().parents[3] / "src/lawc/collectors/eu_cellar/fixtures"
 SCHEMAS = ("formex-05", "formex-06", "xhtml")
 NOTICE = "642e787c-f503-11f1-a9c0-01aa75ed71a1"
+GDPR_CONSOLIDATION = "5f2552c2-cc45-11e6-ad7c-01aa75ed71a1"
 
 
 def snapshot(case: str, body: bytes | None = None, **ref_update: object) -> RawSnapshot:
@@ -74,9 +76,27 @@ def test_the_gdpr_keys_on_its_cellar_uuid_with_celex_eli_and_oj_aliases() -> Non
     assert expression.published_on == date(2016, 5, 4)
     assert expression.gazette_ref == "JOL_2016_119_R_0001"
     assert expression.source_declared is False
-    assert expression.authoritative is False
+    assert expression.authoritative is True
     assert expression.authentic_url == "http://data.europa.eu/eli/reg/2016/679/oj/eng/pdf"
     assert (expression.source_format, expression.schema_version) == ("formex", "formex-05")
+
+
+@pytest.mark.parametrize(
+    ("case", "authoritative"),
+    [
+        ("gdpr_en", True),  # sector 3, published in the OJ
+        ("oj_c_notice_en", True),  # an OJ C act
+        ("oj_c_notice_nl", True),
+        ("oj_c_notice_xhtml", True),  # the format does not change what the act is
+        ("gdpr_consolidated_en", False),  # a consolidation has no legal value (F17)
+        ("future_consolidation_en", False),
+    ],
+)
+def test_the_official_journal_is_authoritative_and_a_consolidation_is_not(
+    case: str, authoritative: bool
+) -> None:
+    """Blocking 1: docs/api.md §6, the OJ has legal force; consolidations inform."""
+    assert parse(case).expression.authoritative is authoritative
 
 
 def test_metadata_for_all_24_languages_lives_on_the_work() -> None:
@@ -98,10 +118,9 @@ def test_the_gdpr_consolidation_has_no_legal_value_and_names_its_acts() -> None:
     document = parse("gdpr_consolidated_en")
     work, expression = document.work, document.expression
     assert work.type == "act_consolidated"
-    assert ("celex", "02016R0679-20160504") in aliases(document)
-    assert ("consolidation", "2016R0679/20160504") in aliases(document)
     assert expression.authoritative is False
     assert expression.valid_from == date(2016, 5, 4)
+    assert expression.valid_to is None
     assert expression.source_declared is True
     assert expression.published_on is None
     assert expression.authentic_url == "http://data.europa.eu/eli/reg/2016/679/oj/eng/pdf"
@@ -110,7 +129,7 @@ def test_the_gdpr_consolidation_has_no_legal_value_and_names_its_acts() -> None:
         "celex": "32016R0679",
         "eli": "http://data.europa.eu/eli/reg/2016/679/oj",
     }
-    amending = work.metadata["amending_acts"]
+    amending = expression.metadata["amending_acts"]
     assert isinstance(amending, list)
     assert amending and "32016R0679" not in amending
     assert str(work.metadata["legal_value"]).startswith("none")
@@ -118,9 +137,69 @@ def test_the_gdpr_consolidation_has_no_legal_value_and_names_its_acts() -> None:
     assert paths(document, "art_") == [f"art_{n}" for n in range(1, 100)]
 
 
+def test_a_consolidation_is_a_dated_version_of_its_base_acts_series() -> None:
+    """Blocking 2: one work per base act's consolidations, one expression per version."""
+    document = parse("gdpr_consolidated_en")
+    work, expression = document.work, document.expression
+    assert work.native_id == "consolidated:32016R0679"
+    assert expression.native_id == f"{GDPR_CONSOLIDATION}.en"
+    # The version's own identifiers name the series (and nothing else does) ...
+    assert aliases(document) == {
+        ("cellar", GDPR_CONSOLIDATION),
+        ("celex", "02016R0679-20160504"),
+        ("eli", "http://data.europa.eu/eli/reg/2016/679/2016-05-04"),
+        ("consolidation", "2016R0679/20160504"),
+    }
+    # ... the base act's belong to the act as published, its own work.
+    assert ("celex", "32016R0679") not in aliases(document)
+    # Which version this is lives on the expression; the work holds what every version shares.
+    assert {
+        key: expression.metadata[key]
+        for key in ("cellar", "celex", "eli", "consolidation_number", "consolidation_date")
+    } == {
+        "cellar": GDPR_CONSOLIDATION,
+        "celex": "02016R0679-20160504",
+        "eli": "http://data.europa.eu/eli/reg/2016/679/2016-05-04",
+        "consolidation_number": "2016R0679/20160504",
+        "consolidation_date": "2016-05-04",
+    }
+    for key in ("celex", "consolidation_date", "amending_acts", "date_document"):
+        assert key not in work.metadata, key
+
+
+def test_the_series_key_comes_from_the_metadata_not_the_reference() -> None:
+    """`parse` is pure: the same hints give the same series whatever the ref's native id."""
+    document = parse("gdpr_consolidated_en", native_id="anything")
+    assert document.work.native_id == "consolidated:32016R0679"
+    assert document.expression.native_id == f"{GDPR_CONSOLIDATION}.en"
+
+
+@pytest.mark.parametrize("base", [[], ["32016R0679", "32016R0680"]])
+def test_a_consolidation_without_exactly_one_base_act_is_refused(base: list[str]) -> None:
+    meta = FixtureMeta.model_validate_json(
+        (FIXTURES / "gdpr_consolidated_en.meta.json").read_bytes()
+    )
+    hints = dict(meta.ref.hints)
+    recorded = hints["metadata"]
+    assert isinstance(recorded, dict)
+    hints["metadata"] = {**recorded, "based_on_celex": list[JsonValue](base)}
+    with pytest.raises(ParseError, match="base act"):
+        parse("gdpr_consolidated_en", hints=hints)
+
+
+def test_a_reference_without_its_cellar_id_is_refused() -> None:
+    meta = FixtureMeta.model_validate_json((FIXTURES / "oj_c_notice_en.meta.json").read_bytes())
+    hints = {key: value for key, value in meta.ref.hints.items() if key != "cellar_id"}
+    with pytest.raises(ParseError, match="hints"):
+        parse("oj_c_notice_en", hints=hints)
+
+
 def test_a_future_dated_consolidation_is_valid_from_its_date() -> None:
     document = parse("future_consolidation_en")
+    assert document.work.native_id == "consolidated:32022D1954"
+    assert document.expression.native_id == "2cc3afed-e2c6-11f1-aefc-01aa75ed71a1.en"
     assert document.expression.valid_from == date(2027, 8, 13)
+    assert document.expression.valid_to is None
     assert document.expression.schema_version == "formex-06"
     assert ("celex", "02022D1954-20270813") in aliases(document)
 

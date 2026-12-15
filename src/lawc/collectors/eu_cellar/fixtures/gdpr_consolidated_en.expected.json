@@ -1,7 +1,7 @@
 {
   "work": {
     "jurisdiction": "EU",
-    "native_id": "5f2552c2-cc45-11e6-ad7c-01aa75ed71a1",
+    "native_id": "consolidated:32016R0679",
     "type": "act_consolidated",
     "aliases": [
       {
@@ -80,22 +80,11 @@
         "SWE"
       ],
       "sector": "0",
-      "celex": "02016R0679-20160504",
-      "date_document": "2016-05-04",
-      "dates_entry_into_force": [
-        "2016-05-04"
-      ],
-      "consolidation_date": "2016-05-04",
       "base_act": {
         "cellar": "3e485e15-11bd-11e6-ba9a-01aa75ed71a1",
         "celex": "32016R0679",
         "eli": "http://data.europa.eu/eli/reg/2016/679/oj"
       },
-      "amending_acts": [
-        "32016R0679R(01)",
-        "32016R0679R(02)",
-        "32016R0679R(03)"
-      ],
       "legal_value": "none: a consolidated text is a documentation tool with no legal effect; the authentic acts are those published in the Official Journal"
     }
   },
@@ -119,6 +108,20 @@
     "schema_version": "formex-05",
     "metadata": {
       "format": "fmx4",
+      "cellar": "5f2552c2-cc45-11e6-ad7c-01aa75ed71a1",
+      "celex": "02016R0679-20160504",
+      "date_document": "2016-05-04",
+      "dates_entry_into_force": [
+        "2016-05-04"
+      ],
+      "eli": "http://data.europa.eu/eli/reg/2016/679/2016-05-04",
+      "consolidation_number": "2016R0679/20160504",
+      "consolidation_date": "2016-05-04",
+      "amending_acts": [
+        "32016R0679R(01)",
+        "32016R0679R(02)",
+        "32016R0679R(03)"
+      ],
       "schema_file": "formex-05.56-20160701",
       "consolidation_period": {
         "start": "20160504",
