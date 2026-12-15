@@ -25,3 +25,7 @@ dist/
 
 # Claude Code worktrees
 .claude/worktrees/
+
+# The built API guides (docs-site/build.py writes them; the image builds its own)
+src/lawc/api/guides/
+docs-site/site/

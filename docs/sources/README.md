@@ -1,6 +1,6 @@
 # Onboarding a new source
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the scaffold test](../../tests/collectors/test_scaffold.py)); the first collectors (W7 to W9) are not built. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-14 ([the scaffold test](../../tests/collectors/test_scaffold.py)); the M1 collectors (W7 to W9) are built and each passes the contract suite. **Supersedes:** none.
 
 > Purpose
 >
@@ -102,8 +102,9 @@ The 28-day baseline takes over once the source has history.
 
 1. Run the source once by hand (`uv run lawc run <key>`), then set `enabled = true` in
    `source.toml`: the worker schedules it with its `[schedule]` cron from then on.
-2. Add a coverage page to the API guides, naming the licence and the attribution
-   text.
+2. Check the source's coverage page in the API guides: `docs-site/build.py`
+   generates it from the `[licence]` table of `source.toml`, and the build fails if the
+   licence or the attribution text is missing (`uv run python docs-site/build.py`).
 3. Add the source to the table below.
 4. Watch the first seven daily runs against an independent count from the source.
 

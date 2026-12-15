@@ -1,5 +1,5 @@
 # Keep the build context to what the image needs: pyproject.toml, uv.lock, README.md, src/,
-# and the Alembic migrations (alembic.ini, migrations/).
+# the Alembic migrations (alembic.ini, migrations/) and the guides' sources (docs-site/).
 *
 !pyproject.toml
 !uv.lock
@@ -7,5 +7,9 @@
 !src/
 !alembic.ini
 !migrations/
+!docs-site/
+# A local build of the guides: the image builds its own.
+src/lawc/api/guides/
+docs-site/site/
 **/__pycache__
 **/*.py[cod]

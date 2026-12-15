@@ -1,0 +1,105 @@
+# Changes and cursors
+
+`GET /v1/changes` is the change feed: every change law-collector published, in the
+order it published them. Read it with a cursor and you get each event exactly once,
+even while new ones are being published.
+
+## 1. What an event is
+
+law-collector compares each new version of a law with the one before, provision by
+provision, and records each difference as an event:
+
+| `kind` | Means |
+| --- | --- |
+| `added` | a new work, a new version or language, or a new provision (`scope` says which) |
+| `modified` | a provision's text changed |
+| `renumbered` | a provision moved to another number or path. `similarity` is 1.0 when only its place changed, and lower when its text changed too |
+| `removed` | a provision is gone from the new version |
+| `withdrawn` | the source withdrew a work or a version, or law-collector took it down |
+
+An event a source caused by correcting a version's text in place has `correction: true`,
+and its `previous_version_id` equals its `version.id`.
+
+```json
+{
+  "id": 42, "cursor": "YzE6NDI", "kind": "renumbered", "scope": "provision",
+  "recorded_at": "2026-12-14T05:02:11Z",
+  "work": {"id": 7, "source": "nl_bwb", "jurisdiction": "NL", "type": "wet",
+           "native_id": "BWBR0001886", "url": "/v1/works/7"},
+  "version": {"id": 19, "native_id": "BWBR0001886_2027-01-01_0", "language": "nl",
+              "valid_from": "2027-01-01"},
+  "previous_version_id": 12,
+  "provision": {"path": "/Artikel4", "number": "4", "previous_path": "/Artikel3",
+                "previous_number": "3", "text_changed": false, "similarity": 1.0},
+  "correction": false,
+  "withdrawal": null,
+  "provenance": {"...": "..."}
+}
+```
+
+**Only healthy runs publish.** law-collector checks each day's collection before it
+publishes anything. A run that looks broken, such as one with blank texts or half the
+usual documents, is quarantined, and one that would change an unusual share of a
+source's documents is held for review. Neither reaches the feed, so a parser fault does
+not show up as a false change.
+
+## 2. Reading the feed with a cursor
+
+1. Start at the beginning, or at the end if you only want new changes:
+
+    ```bash
+    curl -s -H "Authorization: Bearer $LAWC_KEY" "$LAWC_API/v1/changes?start=latest"
+    ```
+
+2. Each page answers `{"data": [...], "has_more": ..., "next_cursor": "..."}`. Store
+   `next_cursor` once you have processed the page.
+
+3. Ask for the next page with it:
+
+    ```bash
+    curl -s -H "Authorization: Bearer $LAWC_KEY" "$LAWC_API/v1/changes?cursor=<next-cursor>"
+    ```
+
+4. When `has_more` is false you are at the end. Keep the `next_cursor` and poll with it
+   later. Sources publish once a day, so polling more often than hourly gains nothing.
+
+`next_cursor` is always set, even on an empty page. `limit` sets the page size (1 to
+1,000, default 100).
+
+## 3. What a cursor promises
+
+- **Never a repeat, never a gap.** law-collector makes event ids visible in increasing
+  order and reads each page in one snapshot, so an event published while you read a
+  page appears on a later page.
+- **Opaque.** Send a cursor back unchanged. Never build or parse one: what it holds may
+  change without notice.
+- **Durable.** A cursor does not expire.
+- **One endpoint.** A cursor from `/v1/changes` works only on `/v1/changes`. Any other
+  endpoint answers `422`.
+- **A position in the whole feed.** The same cursor works with any filters
+  (`jurisdiction`, `source`, `type`, `work`), and an event's own `cursor` resumes the
+  feed right after that event. A filtered page that matches nothing still moves your
+  cursor past the events it skipped.
+
+To catch up after an outage, keep reading from your last stored cursor until `has_more`
+is false.
+
+## 4. Withdrawals
+
+A `withdrawn` event tells you to delete your copy, or stop showing it. A source can
+withdraw a document, where it signals withdrawals, and law-collector can take one down. The event's `withdrawal.reason` is `source_withdrawn` or
+`takedown`, and its `provenance` is null because the text is no longer served.
+
+Once a work is withdrawn, the feed keeps only its `withdrawn` events: one for the work,
+and one for each version withdrawn before it. Its earlier events are no longer served,
+so a client that reads past them later sees only the withdrawal.
+
+## 5. Other ways to see changes
+
+- **One law between two dates:** `GET /v1/works/<work-id>/diff?from=&to=` gives the
+  structured diff with a redline. It uses the same comparison as the feed, with one
+  exception: a very large diff does a bounded amount of work, and then a provision that
+  both moved and changed shows as `removed` plus `added` where the feed says
+  `renumbered`.
+- **Pushed to you:** a [watch](webhooks.md) sends each matching event to your URL
+  within about a minute of its publication.
