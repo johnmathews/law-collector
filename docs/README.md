@@ -40,8 +40,10 @@
   the 28-day baseline, the order of the rules), triage, the `lawc_health_` metrics, and
   the Grafana dashboard and alert rules that page the owner.
 - [API](api.md): API keys and how they are checked, daily quotas, `api_usage` and the
-  rate-limit headers, the problem-details errors, provenance, the coverage endpoints,
-  the Scalar reference at `/docs`, and the `lawc keys` command.
+  rate-limit headers, the problem-details errors, provenance, the data endpoints
+  (coverage, works as of a date, versions, provisions, diffs with a redline, the change
+  feed and its cursor, publications, search), the Scalar reference at `/docs`, and the
+  `lawc keys` command.
 - [The repair agent and its sandbox](repair-agent.md): how a repair session runs, the
   runner with no network and the egress proxy that alone holds the API key, the agent's
   tools and the tool channel, the budget and its alert, and the threat model.

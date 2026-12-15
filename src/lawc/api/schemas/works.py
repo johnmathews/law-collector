@@ -1,0 +1,55 @@
+"""A work as of a date, its versions, and one provision (docs/api.md §7.4)."""
+
+from datetime import date
+
+from pydantic import BaseModel, Field
+
+from lawc.api.schemas.common import UNAPPLIED_EFFECTS, UnappliedEffect, Version, Work
+
+
+class Provision(BaseModel):
+    """One provision of a version: an article, a paragraph, a preamble."""
+
+    path: str = Field(
+        description="Where it sits in the work, the same in every version: `/Artikel1`, "
+        "`/Hoofdstuk1/Artikel1`."
+    )
+    number: str | None = Field(description="Its number as the text shows it, if it has one.")
+    heading: str | None = Field(description="Its heading, if it has one.")
+    text: str = Field(description="Its text, normalised; paragraphs are separated by `\\n`.")
+    sha256: str = Field(
+        description="SHA-256 of its normalised number, heading and text: equal hashes mean "
+        "equal provisions."
+    )
+
+
+class WorkDocument(BaseModel):
+    """A work's text as of a date, in one language."""
+
+    work: Work = Field(description="The work.")
+    as_of: date = Field(description="The date the text is valid on.")
+    language: str = Field(description="The language of the text, ISO 639-1.")
+    version: Version = Field(description="The version valid on `as_of`.")
+    provisions: list[Provision] = Field(description="Its provisions, in document order.")
+    unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+
+
+class VersionList(BaseModel):
+    """Every version of a work still served."""
+
+    work: Work = Field(description="The work.")
+    data: list[Version] = Field(
+        description="Its versions, by language, then validity start, then observation."
+    )
+    unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+
+
+class ProvisionDocument(BaseModel):
+    """One provision of the version valid on a date."""
+
+    work: Work = Field(description="The work.")
+    as_of: date = Field(description="The date the text is valid on.")
+    language: str = Field(description="The language of the text, ISO 639-1.")
+    version: Version = Field(description="The version valid on `as_of`.")
+    provision: Provision = Field(description="The provision.")
+    unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
