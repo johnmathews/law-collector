@@ -5,6 +5,30 @@
 
 ARG PYTHON_IMAGE=python:3.13-slim-trixie
 
+# --- site: build the API guides (docs-site/, ADR-0016) into /site/guides ---
+# The output is static files, the same on every platform, so this stage runs on the
+# build machine's own platform, never under emulation in a multi-platform release.
+FROM --platform=$BUILDPLATFORM ${PYTHON_IMAGE} AS site
+COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /usr/local/bin/uv
+
+ENV UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/site/.venv
+
+WORKDIR /src
+
+# The runtime dependencies (build.py reads the source registry) and the docs group.
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-default-groups --group docs --no-install-project
+
+COPY README.md ./
+COPY src ./src
+COPY docs-site ./docs-site
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-default-groups --group docs \
+    && /site/.venv/bin/python docs-site/build.py --out /site/guides
+
 # --- build: install the locked dependencies and the package into /app/.venv ---
 FROM ${PYTHON_IMAGE} AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /usr/local/bin/uv
@@ -23,6 +47,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 COPY README.md ./
 COPY src ./src
+# The built guides become package data (lawc/api/guides), served at /guides.
+COPY --from=site /site/guides ./src/lawc/api/guides
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 

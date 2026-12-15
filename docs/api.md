@@ -48,6 +48,7 @@ and what to do.
 | `GET /v1/openapi.json` | no | no | the OpenAPI 3.1 description |
 | `GET /docs` | no | no | the Scalar reference |
 | `GET /static/...` | no | no | the page's scripts (Scalar and `docs.js`) |
+| `GET /guides/...` | no | no | the API guides, a static site ([section 8.1](#81-the-guides-at-guides)) |
 | `GET /problems/{type}` | no | no | a page describing one error type |
 | `GET /healthz`, `GET /metrics` | no | no | liveness for Compose, Prometheus metrics |
 
@@ -736,6 +737,28 @@ that. Errors are described as `application/problem+json` with the `Problem` sche
 FastAPI's own validation-error schema is replaced, and each operation lists the
 `apiKey` bearer scheme.
 
+### 8.1 The guides at `/guides`
+
+The API guides are a static site built by Zensical from `docs-site/`
+([ADR-0016](adr/0016-guides-site.md)): getting started, keys and quotas, versions and
+`as_of`, changes and cursors, webhooks, provenance, and one coverage page per source.
+
+- **Build:** `uv run python docs-site/build.py` writes the site to
+  `src/lawc/api/guides/` (git-ignored). It generates each source's coverage page from
+  its `source.toml`, runs `zensical build --strict`, and fails (exit 1) if a registered
+  source lacks its page, licence or attribution, or a page loads a file from another
+  host. The image builds the site in its `site` stage and ships it in the package.
+- **Serving:** `app.py` mounts the folder at `/guides` (`/guides` redirects to
+  `/guides/`). Every file gets a Content-Security-Policy that allows only this origin,
+  with inline scripts allowed for the theme's small page scripts, plus `nosniff` and
+  `Cache-Control: no-cache`. A missing page is a `404 not-found` problem.
+- **Without a build** (a fresh checkout), the API still starts, and every `/guides`
+  path answers `404 not-found` with a detail that says how to build the guides.
+- **Tests:** `tests/api/test_api_guides.py` builds the real site and checks the
+  coverage pages, the absence of external requests, the mount, and the webhooks
+  sample (`docs-site/examples/verify_webhook.py`) against the spec's worked example.
+  `.github/workflows/docs-site.yml` also checks every link and anchor of the built site.
+
 ## 9. Keys from the command line
 
 During the invite-only beta, the operator issues keys with `lawc` (against the
@@ -797,9 +820,10 @@ never logged, and never reaches the database. A refused key, a 429 and every 500
   `lawc.webhooks.schemas`, beside the delivery code they describe. A delivery's payload
   is the feed's `ChangeEvent`, built through `lawc.api.routes.changes.events_out`, so a
   delivery and the feed never disagree. [Webhooks](webhooks.md) describes them.
-- **W16:** the guides explain what a client trips over: `as_of` means today in the
-  work's jurisdiction, every `*_to` date is exclusive, cursors are opaque, the feed's
-  `start=latest`, and the redline fragment (section 7).
+- **W16 (built):** the guides (section 8.1) explain what a client trips over: `as_of`
+  means today in the work's jurisdiction, every `*_to` date is exclusive, cursors are
+  opaque, the feed's `start=latest`, and the redline fragment (section 7). A new
+  endpoint that changes a concept belongs in the guide that explains it.
 - **W17:** keys gain `account_id` (section 9). Session-authenticated routes are not
   `metered_router`s; the guard test lists them when they arrive. Seed and accept the
   demo sign-in only when `Settings.demo_credentials_allowed` (section 9), not
@@ -864,3 +888,6 @@ upgrade, downgrade and model agreement are in `tests/db/test_db_migrations.py`.
 `tests/api/test_api_demo_key.py` proves the demo key fails closed: without `LAWC_ENV`
 it is refused like an unknown key, even with its row; no request creates its row; and
 a `.env` copied from `.env.example` lets `lawc keys demo` seed it and the API admit it.
+
+The guides' mount (W16) is tested in `tests/api/test_api_guides.py`, against a site the
+test builds (section 8.1).

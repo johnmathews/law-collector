@@ -12,7 +12,7 @@
 > CI fails if one is missing (`scripts/check_adr_digest.py`). A new ADR updates
 > this file in the same pull request.
 
-Written 2026-12-14 against ADRs 0001 to 0015.
+Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016.
 
 ## 1. Toolchain and code
 
@@ -49,8 +49,9 @@ Written 2026-12-14 against ADRs 0001 to 0015.
 ## 5. API
 
 - **FastAPI under `/v1`, Scalar reference at `/docs` with self-hosted assets, Standard Webhooks signed with ed25519.** ([0008](0008-api-fastapi-scalar-standard-webhooks.md))
+- **The API guides are built with Zensical (pinned exactly) and served by the API under `/guides`,** with one coverage page per registered source generated at build time and nothing loaded from another host. ([0016](0016-guides-site.md))
 
-- **In force:** 0008
+- **In force:** 0008, 0016
 
 ## 6. Repair agent
 

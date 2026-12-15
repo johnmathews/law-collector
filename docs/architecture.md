@@ -48,7 +48,7 @@ worker or API.
 | Healer | Opens incidents, runs the repair agent in its sandbox, and opens fix pull requests. | W11, W12 |
 | API | FastAPI under `/v1` ([API](api.md)). Built: API keys (bearer tokens, stored as SHA-256 only), daily quotas counted in `api_usage`, RFC 9457 problem errors, the provenance schema, the coverage and usage endpoints, and the Scalar reference at `/docs`, served from the image; works and identifiers, `as_of` reads, versions, provisions, diffs with a redline, the change feed, publications and full-text search. | W13, W14 |
 | Webhooks | Watches (`/v1/watches`) and signed deliveries of published change events to client URLs: Standard Webhooks `v2a` (ed25519), retries with jitter over about three days, one request at a time per watch and a breaker that pauses a failing one, so a dead receiver never holds up other clients, disabling after persistent failure, and a guard that sends only to public addresses ([webhooks](webhooks.md)). | W15 |
-| Guides site | Static guides served under `/guides`. | W16 |
+| Guides site | Built: the API guides, a static site built by Zensical from `docs-site/` with a coverage page per source generated from its `source.toml`, shipped in the image and served by the API under `/guides` with nothing loaded from another host ([API §8.1](api.md#81-the-guides-at-guides), [ADR-0016](adr/0016-guides-site.md)). | W16 |
 | Subscriber web app | Vue app for sign-in, API keys, usage and watches. | W17 |
 | Observability | Prometheus metrics, JSON logs to Loki, Grafana dashboards and alert rules to Pushover ([health checks §7–8](health.md#7-metrics)). | W10, W18 |
 

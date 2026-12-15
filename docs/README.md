@@ -44,6 +44,12 @@
   (coverage, works as of a date, versions, provisions, diffs with a redline, the change
   feed and its cursor, publications, search), the Scalar reference at `/docs`, and the
   `lawc keys` command.
+- [API guides](api.md#81-the-guides-at-guides): the client-facing guides site in
+  `docs-site/`, served at `/guides`: how it is built, checked and served
+  ([ADR-0016](adr/0016-guides-site.md)).
+- [Terms of service, draft](legal/terms-of-service-draft.md): a draft for legal review,
+  not in force: no warranty, the liability cap, attribution duties, keys, quotas and
+  acceptable use, with the open questions for the lawyer.
 - [Watches and signed webhooks](webhooks.md): `/v1/watches`, how published change
   events become deliveries, Standard Webhooks `v2a` (ed25519) signing and verifying,
   retries over about three days, the per-watch bound and breaker that keep a failing
@@ -64,7 +70,7 @@ The M1 build plan is tracked in
 | --- | --- | --- | --- |
 | ADR | `docs/adr/` | point-in-time | why one hard-to-reverse decision was made |
 | Decisions in force | `docs/adr/in-force.md` | kept current by CI | nothing. It points at the ADRs. |
-| Architecture, data model, guides | `docs/*.md`, `docs/sources/` | living | how the system works now |
+| Architecture, data model, guides | `docs/*.md`, `docs/sources/`, `docs/legal/` | living | how the system works now |
 | Journal | `journal/` | point-in-time | nothing. It records what happened. |
 | Archived docs | `docs/archive/` | point-in-time | nothing. Each names the doc that replaced it. |
 

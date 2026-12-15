@@ -35,6 +35,10 @@ dev = [
     "standardwebhooks[asymmetric]>=1.4.2",
     "types-boto3[s3]>=1.44",
     "types-croniter>=6.2.4.20261122",
+    "zensical==0.1.6",
+]
+docs = [
+    "zensical==0.1.6",
 ]
 
 [build-system]
@@ -70,7 +74,7 @@ ignore = ["ANN401"]
 [tool.mypy]
 python_version = "3.13"
 strict = true
-files = ["src", "tests", "scripts", "deploy", "migrations"]
+files = ["src", "tests", "scripts", "deploy", "migrations", "docs-site"]
 mypy_path = "src"
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]

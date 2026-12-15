@@ -10,6 +10,10 @@ What it serves:
   `application/problem+json` (`lawc.api.errors`).
 - `/docs`: the API reference, Scalar, served from `static/` so the page loads nothing
   from another host; its Content-Security-Policy makes the browser enforce that.
+- `/guides/...`: the API guides, a static site that `docs-site/build.py` builds into
+  `guides/` beside this module (the image builds it; a checkout needs a build first).
+  The same origin-only policy applies; without a build, `/guides` is a 404 problem that
+  says how to build it.
 - `/healthz`, `/metrics`, `/problems/<slug>`: public, outside the OpenAPI description.
 
 `create_app` takes the engine, registry and clock as arguments so tests can supply
@@ -34,6 +38,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import Response as StarletteResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 import lawc.api.routes
@@ -57,6 +62,13 @@ from lawc.metrics import render_metrics
 TITLE = "law-collector API"
 OPENAPI_URL = "/v1/openapi.json"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+# The built API guides (docs-site/build.py writes them here; ADR-0016).
+GUIDES_DIR = Path(__file__).resolve().parent / "guides"
+GUIDES_NOT_BUILT = (
+    "The API guides are not built in this installation. Build them with "
+    "`uv run python docs-site/build.py` from the repository root, then restart the API. "
+    "The image builds them; the reference at /docs needs no build."
+)
 # The vendored @scalar/api-reference release (static/scalar/<version>/SOURCE records
 # where it came from and its digest; docs/api.md §8 says how to upgrade it).
 SCALAR_VERSION = "1.88.0"
@@ -102,6 +114,29 @@ DOCS_CSP = "; ".join(
     ]
 )
 
+# The guides' pages carry small inline scripts (theme and navigation state), so scripts
+# may be inline; every file still comes from this origin only.
+GUIDES_CSP = "; ".join(
+    [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data:",
+        "font-src 'self' data:",
+        "connect-src 'self'",
+        "worker-src 'self'",
+        "frame-ancestors 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+    ]
+)
+GUIDES_HEADERS = {
+    "Content-Security-Policy": GUIDES_CSP,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-cache",
+}
+
 DOCS_HTML = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -133,6 +168,36 @@ class _StaticFiles(StaticFiles):
         response.headers["Cache-Control"] = (
             "public, max-age=31536000, immutable" if versioned else "no-cache"
         )
+        return response
+
+
+class _GuideFiles(StaticFiles):
+    """The built guides, under the origin-only policy; a missing page is a 404 problem."""
+
+    def __init__(self, directory: Path) -> None:
+        super().__init__(directory=directory, html=True, check_dir=False)
+        self.built = (directory / "index.html").is_file()
+
+    async def check_config(self) -> None:
+        # StaticFiles refuses a missing folder at the first request; without a build,
+        # get_response answers the problem instead.
+        if self.built:
+            await super().check_config()
+
+    async def get_response(self, path: str, scope: Scope) -> StarletteResponse:
+        if not self.built:
+            raise ProblemError(NOT_FOUND, GUIDES_NOT_BUILT)
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as error:
+            if error.status_code != NOT_FOUND.status:
+                raise
+            raise StarletteHTTPException(
+                NOT_FOUND.status,
+                detail=f"There is no guide page at {scope['path']}. The guides start at "
+                "/guides/, and the reference at /docs lists the endpoints.",
+            ) from None
+        response.headers.update(GUIDES_HEADERS)
         return response
 
 
@@ -245,8 +310,12 @@ def create_app(
     engine: AsyncEngine | None = None,
     registry: Registry | None = None,
     clock: Clock | None = None,
+    guides_dir: Path | None = None,
 ) -> FastAPI:
-    """The API app. Without `engine` it makes one from `settings` and disposes it at exit."""
+    """The API app. Without `engine` it makes one from `settings` and disposes it at exit.
+
+    `guides_dir` is the built guides' folder, `GUIDES_DIR` by default.
+    """
     settings = settings or get_settings()
     owned_engine = engine is None
     engine = engine or create_engine(settings)
@@ -279,6 +348,7 @@ def create_app(
     app.add_middleware(RateLimitHeaders)
     app.add_middleware(BodyLimit)
     app.mount("/static", _StaticFiles(directory=STATIC_DIR), name="static")
+    app.mount("/guides", _GuideFiles(guides_dir or GUIDES_DIR), name="guides")
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

@@ -1,0 +1,53 @@
+# The API guides' Zensical configuration (ADR-0016). Build with
+# `uv run python docs-site/build.py`, which adds the generated coverage pages and checks
+# the result; `zensical build` here alone lacks the coverage pages.
+
+[project]
+site_name = "law-collector API guides"
+site_description = "How to use the law-collector API: keys, versions, changes, webhooks, provenance and coverage."
+docs_dir = "docs"
+site_dir = "site"
+# Pages are served as /guides/<page>.html: links between pages stay relative, so the
+# site works under /guides on any host.
+use_directory_urls = false
+nav = [
+  { "Overview" = "index.md" },
+  { "Getting started" = "getting-started.md" },
+  { "Keys and quotas" = "authentication.md" },
+  { "Versions and as_of" = "versions.md" },
+  { "Changes and cursors" = "changes.md" },
+  { "Webhooks" = "webhooks.md" },
+  { "Provenance" = "provenance.md" },
+  { "Coverage" = "coverage/index.md" },
+  { "API reference" = "/docs" },
+]
+
+[project.theme]
+# System fonts: no request to Google Fonts.
+font = false
+language = "en"
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.sections",
+  "search.highlight",
+  "toc.follow",
+]
+
+[project.extra]
+# No "Made with" footer link.
+generator = false
+
+[project.markdown_extensions.admonition]
+[project.markdown_extensions.attr_list]
+[project.markdown_extensions.tables]
+[project.markdown_extensions.toc]
+permalink = true
+[project.markdown_extensions."pymdownx.details"]
+[project.markdown_extensions."pymdownx.highlight"]
+[project.markdown_extensions."pymdownx.inlinehilite"]
+[project.markdown_extensions."pymdownx.superfences"]
+# `--8<-- "examples/<file>"` includes a file the tests run; a missing file fails the build.
+[project.markdown_extensions."pymdownx.snippets"]
+base_path = ["."]
+check_paths = true

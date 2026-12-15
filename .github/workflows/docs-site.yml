@@ -1,0 +1,102 @@
+# The API guides (docs-site/, ADR-0016): build them, check every link and anchor in the
+# built HTML, and run the webhooks guide's sample against the Standard Webhooks vector.
+# Not a required check: `ci-ok` already covers the guides through tests/api/test_api_guides.py
+# (the test job builds the site) and the image build (its `site` stage). This workflow adds
+# the link check over the built output and a known-bad case for each check.
+name: Guides
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guides-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.13.15"
+  # The served layout: the guides under /guides, beside the API's own /docs page, which
+  # the guides' menu links to (an empty stand-in here: the link check needs the path).
+  SITE_ROOT: _site
+
+jobs:
+  guides-build:
+    name: guides-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync --frozen
+
+      - name: Build the guides and check the coverage pages and external requests
+        run: |
+          uv run python docs-site/build.py --out "$SITE_ROOT/guides"
+          touch "$SITE_ROOT/docs"
+
+      - name: Type-check the build script and the webhooks sample (mypy strict)
+        run: uv run mypy --strict docs-site/build.py docs-site/examples/verify_webhook.py
+
+      - name: Run the webhooks sample against the spec's worked example
+        run: uv run python docs-site/examples/verify_webhook.py
+
+      - name: Check links and anchors in the built guides
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          lycheeVersion: v0.24.2
+          args: >-
+            --config lychee.toml --root-dir ${{ github.workspace }}/_site --include-fragments
+            --no-progress '_site/guides/**/*.html'
+          fail: true
+          jobSummary: true
+
+      # Two broken copies, one fault each, so each check is shown to catch its own fault:
+      # lychee a broken anchor alone (no missing page to fail on instead), and the coverage
+      # check a missing page.
+      - name: Break an anchor in one copy of the site, and drop a coverage page in another
+        run: |
+          mkdir -p _bad _bad_page
+          cp -R "$SITE_ROOT/guides" _bad/guides
+          touch _bad/docs
+          sed -i 's|changes.html#4-withdrawals|changes.html#no-such-anchor|' _bad/guides/coverage/nl_bwb.html
+          grep -q 'changes.html#no-such-anchor' _bad/guides/coverage/nl_bwb.html
+          cp -R "$SITE_ROOT/guides" _bad_page/guides
+          rm _bad_page/guides/coverage/nl_op.html
+
+      - name: Run the link check on the broken copy
+        id: known-bad-links
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          lycheeVersion: v0.24.2
+          args: >-
+            --config lychee.toml --root-dir ${{ github.workspace }}/_bad --include-fragments
+            --no-progress '_bad/guides/**/*.html'
+          fail: false
+          jobSummary: false
+
+      - name: Require each check to fail on its broken copy
+        env:
+          EXIT_CODE: ${{ steps.known-bad-links.outputs.exit_code }}
+        run: |
+          # lychee exits 2 when it finds broken links; anything else means it did not check.
+          if [ "$EXIT_CODE" != "2" ]; then
+            echo "::error::lychee exited '$EXIT_CODE' on the broken anchor; expected 2"
+            exit 1
+          fi
+          set +e
+          uv run python docs-site/build.py --check _bad_page/guides > out.txt 2>&1
+          code=$?
+          set -e
+          cat out.txt
+          if [ "$code" != "1" ] || ! grep -q "no coverage page for source nl_op" out.txt; then
+            echo "::error::the coverage check passed a site without nl_op's page (exit $code)"
+            exit 1
+          fi
+          echo "each check rejected its broken copy, as it should"

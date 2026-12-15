@@ -1,0 +1,453 @@
+"""The API guides (W16): the built site, its coverage pages, its webhooks sample and /guides.
+
+Acceptance (W16):
+
+- every M1 source has a coverage page that names its licence and attribution text: the
+  site is built from the real registry, and `check_coverage` reads the built HTML;
+- the webhooks guide contains a code sample that verifies a real signature from W15's
+  test vectors: the sample file runs against the Standard Webhooks spec's worked example,
+  the vector `tests/webhooks/test_signing.py` signs to;
+- the guides build: these tests build the real site with Zensical (`docs-site/build.py`),
+  as `.github/workflows/docs-site.yml` and the image do.
+
+The site builds in well under a second, so each xdist worker builds its own copy once.
+"""
+
+import ast
+import html
+import importlib.util
+import re
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable
+from html.parser import HTMLParser
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from lawc.api.app import GUIDES_CSP, GUIDES_DIR, create_app
+from lawc.collectors.registry import Registry, load_source_package
+from lawc.config import Settings
+
+ROOT = Path(__file__).resolve().parents[2]
+SITE_SOURCE = ROOT / "docs-site"
+SAMPLE = SITE_SOURCE / "examples" / "verify_webhook.py"
+W15_VECTORS = ROOT / "tests" / "webhooks" / "test_signing.py"
+TOY_SOURCE = ROOT / "tests" / "collectors" / "toy_source"
+# The M1 sources. A source added later gets its page from its source.toml with no edit
+# here (test_a_source_added_later_gets_a_page).
+M1_SOURCES_HERE = {"nl_bwb", "nl_op", "eu_cellar"}
+CDN_HOSTS = (
+    "cdn.jsdelivr.net",
+    "unpkg.com",
+    "cdnjs.cloudflare.com",
+    "fonts.googleapis.com",
+    "fonts.gstatic.com",
+    "esm.sh",
+    "skypack.dev",
+)
+GUIDE_PAGES = (
+    "index.html",
+    "getting-started.html",
+    "authentication.html",
+    "versions.html",
+    "changes.html",
+    "webhooks.html",
+    "provenance.html",
+    "coverage/index.html",
+)
+
+
+def _load(path: Path, name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def build() -> ModuleType:
+    """`docs-site/build.py`, the site's build and its checks."""
+    return _load(SITE_SOURCE / "build.py", "lawc_docs_site_build")
+
+
+@pytest.fixture(scope="module")
+def sample() -> ModuleType:
+    """`docs-site/examples/verify_webhook.py`, the webhooks guide's sample."""
+    return _load(SAMPLE, "lawc_docs_site_verify_webhook")
+
+
+@pytest.fixture(scope="module")
+def site(build: ModuleType, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The real guides, built from the real registry into a folder of this worker's."""
+    out = tmp_path_factory.mktemp("guides") / "site"
+    build.build_site(out, registry=Registry.discover())
+    return out
+
+
+@pytest.fixture
+def site_copy(site: Path, tmp_path: Path) -> Path:
+    """A copy of the built site that a test may damage."""
+    copy = tmp_path / "site"
+    shutil.copytree(site, copy)
+    return copy
+
+
+# --- The site builds, and every guide is in it ---------------------------------------- #
+
+
+def test_the_guides_build_with_every_page(site: Path) -> None:
+    for page in GUIDE_PAGES:
+        assert (site / page).is_file(), page
+    assert (site / "search.json").is_file(), "the offline search index"
+    # The build drops the generator's 404 page: its links are root-relative, so they break
+    # under /guides; the API answers a missing guide with a problem instead.
+    assert not (site / "404.html").exists()
+
+
+def test_the_api_reference_is_in_the_navigation(site: Path) -> None:
+    page = (site / "index.html").read_text(encoding="utf-8")
+    assert 'href="/docs"' in page
+
+
+# --- Coverage pages -------------------------------------------------------------------- #
+
+
+def test_every_registered_source_has_a_coverage_page_with_its_licence_and_attribution(
+    build: ModuleType, site: Path
+) -> None:
+    """Acceptance (W16): every M1 source has a coverage page naming licence and attribution."""
+    registry = Registry.discover()
+    assert set(registry.keys()) >= M1_SOURCES_HERE
+    assert build.check_coverage(site, registry) == []
+    for source in registry:
+        page = (site / "coverage" / f"{source.key}.html").read_text(encoding="utf-8")
+        licence = source.config.licence
+        for text in (licence.name, licence.attribution):
+            assert html.escape(text, quote=False) in page, (source.key, text)
+        # The takedown note is for the operator (module names, internal mechanics): the
+        # public page says what a client sees instead.
+        assert html.escape(licence.takedown, quote=False) not in page, source.key
+        assert "withdrawn" in page, source.key
+        assert f'href="{html.escape(licence.url)}"' in page, source.key
+        assert html.escape(source.config.name, quote=False) in page
+    index = (site / "coverage" / "index.html").read_text(encoding="utf-8")
+    for source in registry:
+        assert f'href="{source.key}.html"' in index, source.key
+
+
+def test_the_coverage_check_fails_when_a_page_is_missing(
+    build: ModuleType, site_copy: Path
+) -> None:
+    (site_copy / "coverage" / "nl_op.html").unlink()
+    problems = build.check_coverage(site_copy, Registry.discover())
+    assert any("nl_op" in problem and "no coverage page" in problem for problem in problems)
+
+
+def test_the_coverage_check_fails_when_a_page_lacks_the_attribution_or_licence(
+    build: ModuleType, site_copy: Path
+) -> None:
+    registry = Registry.discover()
+    licence = registry.get("nl_bwb").config.licence
+    page = site_copy / "coverage" / "nl_bwb.html"
+    text = page.read_text(encoding="utf-8")
+    page.write_text(text.replace(html.escape(licence.attribution, quote=False), "Bron: ?"))
+    problems = build.check_coverage(site_copy, registry)
+    assert any("nl_bwb" in p and "attribution" in p for p in problems), problems
+
+    page.write_text(text.replace(html.escape(licence.name, quote=False), "some licence"))
+    problems = build.check_coverage(site_copy, registry)
+    assert any("nl_bwb" in p and "licence" in p for p in problems), problems
+
+
+def test_a_source_added_later_gets_a_page(build: ModuleType, tmp_path: Path) -> None:
+    """A new source.toml is enough: the page comes from the registry, not from the guides."""
+    toy = load_source_package(TOY_SOURCE)
+    registry = Registry([*Registry.discover(), toy])
+    out = tmp_path / "site"
+    build.build_site(out, registry=registry)
+    assert build.check_coverage(out, registry) == []
+    page = (out / "coverage" / f"{toy.key}.html").read_text(encoding="utf-8")
+    assert "Toy data, no attribution needed." in page
+
+
+def test_the_build_fails_when_the_check_fails(
+    build: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = build.coverage_pages
+    attribution = Registry.discover().get("nl_op").config.licence.attribution
+
+    def broken_pages(registry: Registry) -> dict[str, str]:
+        pages: dict[str, str] = original(registry)
+        page = pages["docs/coverage/nl_op.md"]
+        pages["docs/coverage/nl_op.md"] = page.replace(build._md(attribution), "Bron: ?")
+        return pages
+
+    monkeypatch.setattr(build, "coverage_pages", broken_pages)
+    with pytest.raises(build.SiteCheckError, match=r"nl_op\.html: the page lacks the attribution"):
+        build.build_site(tmp_path / "site", registry=Registry.discover())
+    assert not (tmp_path / "site").exists(), "a site that fails a check is not written"
+
+
+def test_a_source_without_its_page_fails_the_build(
+    build: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = build.coverage_pages
+
+    def without_a_page(registry: Registry) -> dict[str, str]:
+        pages: dict[str, str] = original(registry)
+        del pages["docs/coverage/nl_op.md"]
+        return pages
+
+    monkeypatch.setattr(build, "coverage_pages", without_a_page)
+    with pytest.raises(build.SiteCheckError, match="no coverage page for source nl_op"):
+        build.build_site(tmp_path / "site", registry=Registry.discover())
+
+
+def test_a_guide_linking_to_a_missing_page_fails_the_build(
+    build: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "docs-site"
+    shutil.copytree(SITE_SOURCE, source, ignore=shutil.ignore_patterns("site"))
+    page = source / "docs" / "changes.md"
+    page.write_text(page.read_text(encoding="utf-8") + "\n[gone](no-such-page.md)\n")
+    monkeypatch.setattr(build, "SITE_SOURCE", source)
+    # Zensical's strict mode stops on the warning about the link.
+    with pytest.raises(subprocess.CalledProcessError):
+        build.build_site(tmp_path / "site", registry=Registry.discover())
+
+
+# --- Nothing from another host --------------------------------------------------------- #
+
+
+class _Resources(HTMLParser):
+    """The URLs a page loads by itself (not the links a reader may follow)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.loaded: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "a":
+            return
+        for name in ("src", "href", "srcset", "poster", "data", "action"):
+            value = values.get(name)
+            if value:
+                self.loaded.append(value)
+
+
+def _pages(site: Path) -> list[Path]:
+    return sorted(site.rglob("*.html"))
+
+
+def test_no_guide_page_loads_anything_from_another_host(build: ModuleType, site: Path) -> None:
+    assert build.check_no_external_resources(site) == []
+    for page in _pages(site):
+        text = page.read_text(encoding="utf-8")
+        parser = _Resources()
+        parser.feed(text)
+        for url in parser.loaded:
+            assert not re.match(r"(?i)^(?:[a-z]+:)?//", url), (page.name, url)
+        for host in CDN_HOSTS:
+            assert host not in "".join(parser.loaded), (page.name, host)
+
+
+def test_the_external_resource_check_catches_a_cdn_script_and_a_web_font(
+    build: ModuleType, site_copy: Path
+) -> None:
+    page = site_copy / "changes.html"
+    page.write_text(
+        page.read_text(encoding="utf-8").replace(
+            "</head>",
+            '<script src="https://unpkg.com/mermaid@12/dist/mermaid.min.js"></script></head>',
+        )
+    )
+    css = next(site_copy.rglob("*.css"))
+    css.write_text(
+        css.read_text(encoding="utf-8")
+        + '@import url("https://fonts.googleapis.com/css?family=Inter");'
+    )
+    problems = build.check_no_external_resources(site_copy)
+    assert any("changes.html" in p and "unpkg.com" in p for p in problems), problems
+    assert any(css.name in p and "fonts.googleapis.com" in p for p in problems), problems
+
+
+# --- The webhooks sample against W15's vector ------------------------------------------ #
+
+
+def _w15_vector() -> dict[str, Any]:
+    """The SPEC_* constants of W15's signing tests, read without importing them."""
+    tree = ast.parse(W15_VECTORS.read_text(encoding="utf-8"))
+    found: dict[str, Any] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Name) and target.id.startswith("SPEC_"):
+                found[target.id] = ast.literal_eval(node.value)
+    return found
+
+
+def test_the_sample_uses_w15s_test_vector(sample: ModuleType) -> None:
+    vector = _w15_vector()
+    example = sample.SPEC_EXAMPLE
+    assert example.endpoint_id == vector["SPEC_ENDPOINT_ID"]
+    assert example.public_key == vector["SPEC_PUBLIC_KEY"]
+    assert example.headers == {
+        "webhook-id": vector["SPEC_MESSAGE_ID"],
+        "webhook-timestamp": str(vector["SPEC_TIMESTAMP"]),
+        "webhook-signature": vector["SPEC_SIGNATURE"],
+    }
+    assert example.body == vector["SPEC_PAYLOAD"]
+
+
+def test_the_sample_verifies_the_real_signature(sample: ModuleType) -> None:
+    """Acceptance (W16): the guide's sample verifies a real signature from W15's vectors."""
+    event = sample.check_spec_example()
+    assert event == {
+        "type": "contact.created",
+        "timestamp": "2022-11-03T20:26:10.344522Z",
+        "data": {"id": "1f81eb52-5198-4599-803e-771906343485"},
+    }
+
+
+def test_the_sample_refuses_a_tampered_body_another_endpoint_and_a_stale_delivery(
+    sample: ModuleType,
+) -> None:
+    from standardwebhooks.webhooks import WebhookVerificationError
+
+    example = sample.SPEC_EXAMPLE
+    at_example_time: Callable[[Callable[[], Any]], Any] = sample.at_the_examples_time
+    with pytest.raises(WebhookVerificationError):
+        at_example_time(
+            lambda: sample.verify_delivery(
+                example.body.replace(b"contact", b"kontact"),
+                example.headers,
+                endpoint_id=example.endpoint_id,
+                public_key=example.public_key,
+            )
+        )
+    with pytest.raises(WebhookVerificationError):
+        at_example_time(
+            lambda: sample.verify_delivery(
+                example.body,
+                example.headers,
+                endpoint_id="ep_someone_elses_watch",
+                public_key=example.public_key,
+            )
+        )
+    # Without the frozen clock the example is years old: the library refuses it.
+    with pytest.raises(WebhookVerificationError, match="too old"):
+        sample.verify_delivery(
+            example.body,
+            example.headers,
+            endpoint_id=example.endpoint_id,
+            public_key=example.public_key,
+        )
+
+
+def test_the_sample_runs_as_written() -> None:
+    result = subprocess.run(  # noqa: S603  (the repository's own sample, by path)
+        [sys.executable, str(SAMPLE)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert "verified contact.created" in result.stdout
+    assert "refused for another endpoint id" in result.stdout
+
+
+def test_the_webhooks_guide_shows_the_sample_from_its_file(site: Path) -> None:
+    page = (site / "webhooks.html").read_text(encoding="utf-8")
+    text = html.unescape(re.sub(r"<[^>]+>", "", page))
+    assert "def verify_delivery(" in text
+    # The spec example comes from the sample file's own include, not the page's table.
+    assert "def check_spec_example(" in text
+    assert "WebhookAsymmetric(endpoint_id, [public_key])" in text
+    vector = _w15_vector()
+    assert vector["SPEC_SIGNATURE"] in text
+    assert vector["SPEC_ENDPOINT_ID"] in text
+
+
+# --- Served under /guides --------------------------------------------------------------- #
+
+
+def _client(guides_dir: Path) -> TestClient:
+    return TestClient(create_app(Settings(_env_file=None), guides_dir=guides_dir))
+
+
+def test_the_api_serves_the_guides(site: Path) -> None:
+    client = _client(site)
+    response = client.get("/guides", follow_redirects=False)
+    assert response.status_code in {307, 308}
+    assert response.headers["location"].endswith("/guides/")
+
+    response = client.get("/guides/")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["content-security-policy"] == GUIDES_CSP
+    assert response.headers["x-content-type-options"] == "nosniff"
+    for page in GUIDE_PAGES:
+        assert client.get(f"/guides/{page}").status_code == 200, page
+
+
+def test_every_resource_a_guide_page_loads_is_served(site: Path) -> None:
+    client = _client(site)
+    for page in _pages(site):
+        relative = page.relative_to(site).as_posix()
+        parser = _Resources()
+        parser.feed(client.get(f"/guides/{relative}").text)
+        base = f"/guides/{relative}"
+        for url in parser.loaded:
+            if url.startswith(("#", "data:")):
+                continue
+            target = client.build_request("GET", base).url.join(url)
+            assert client.get(target.path).status_code == 200, (relative, url)
+
+
+def test_the_guides_csp_allows_only_the_apis_own_origin() -> None:
+    directives = {
+        part.split()[0]: part.split()[1:] for part in (p.strip() for p in GUIDES_CSP.split(";"))
+    }
+    for directive in ("default-src", "script-src", "style-src", "connect-src", "img-src"):
+        assert "'self'" in directives[directive], directive
+    for sources in directives.values():
+        for source in sources:
+            assert not re.search(r"(?i)//|^https?:$|^\*$", source), source
+    assert directives["frame-ancestors"] == ["'none'"]
+
+
+def test_a_missing_guide_page_is_a_404_problem(site: Path) -> None:
+    response = _client(site).get("/guides/no-such-page.html")
+    assert response.status_code == 404
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["type"] == "/problems/not-found"
+    assert "/guides/" in body["detail"]
+
+
+def test_without_a_build_the_app_starts_and_guides_say_how_to_build(tmp_path: Path) -> None:
+    with _client(tmp_path / "not-built") as client:
+        assert client.get("/healthz").status_code == 200
+        for path in ("/guides", "/guides/", "/guides/index.html"):
+            response = client.get(path)
+            assert response.status_code == 404, path
+            assert response.headers["content-type"] == "application/problem+json"
+            assert "docs-site/build.py" in response.json()["detail"]
+
+
+def test_the_default_guides_folder_is_in_the_package() -> None:
+    package = ROOT / "src" / "lawc" / "api" / "guides"
+    assert GUIDES_DIR.resolve() == package.resolve()
+
+
+def test_a_guide_page_answers_only_get_and_head(site: Path) -> None:
+    client = _client(site)
+    assert client.head("/guides/index.html").status_code == 200
+    response = client.post("/guides/index.html")
+    assert response.status_code == 405
+    assert response.json()["type"] == "/problems/method-not-allowed"
