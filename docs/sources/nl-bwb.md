@@ -1,6 +1,6 @@
 # NL consolidated legislation (BWB)
 
-**Status:** active. **Last updated:** 2026-12-14. **Last verified:** 2026-12-14 ([the nl_bwb tests](../../tests/collectors/nl_bwb/test_discover.py)). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15: the full suite, including [the nl_bwb tests](../../tests/collectors/nl_bwb/test_discover.py) and the 204 outcome in [the fetch tests](../../tests/fetch/test_fetcher.py). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -101,8 +101,8 @@ place without a new expression or a change event
 - **A day without an event file is a redirect, not a 404.** The repository answers `301`
   to its root, which answers `204`. The collector treats a `404`, or a redirect to the
   root, as "no events that day" (weekends, and today until the file is written). The
-  fetch layer still counts that `204` as an `error` outcome in the run's statistics: a
-  run covering a weekend shows two or three, which are not failures.
+  fetch layer records that `204` as outcome `no_content` ([fetch-layer.md
+  §4](../fetch-layer.md#4-outcomes)), which W10's triage does not count as a failure.
 - **Events in a file are not in time order.** The collector orders them by
   `time_created`, so a `Verwijderd` followed by a `Toegevoegd` of the same file (a
   replaced file, as for the 18 toestanden of treaty `BWBV0001716` on 2026-12-11) counts

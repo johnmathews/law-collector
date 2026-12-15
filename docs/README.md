@@ -57,7 +57,9 @@
   public internet.
 - [The repair agent and its sandbox](repair-agent.md): how a repair session runs, the
   runner with no network and the egress proxy that alone holds the API key, the agent's
-  tools and the tool channel, the budget and its alert, and the threat model.
+  tools and the tool channel, the budget and its alert, and the threat model; incidents
+  and their states, the worker's triage and heal jobs, the host-judged replay, and the
+  agent's pull requests through a GitHub App (with its setup steps).
 - [Journal](../journal/): dated entries on what happened and why, starting with
   [discovery and the M1 plan](../journal/261214-discovery-and-m1-plan.md).
 

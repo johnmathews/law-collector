@@ -7,8 +7,8 @@
 > How law-collector decides whether a run is healthy enough to publish, what it does
 > about a run that is not, which Prometheus metrics it exposes, and the Grafana
 > dashboard and alert rules that page the owner. Read it before tuning a threshold,
-> onboarding a source (its `health` settings), adding an alert, or building the healer
-> (W11, W12), which consumes the triage decisions and must emit the metrics listed in
+> onboarding a source (its `health` settings), adding an alert, or changing the healer
+> (W11, W12), which consumes the triage decisions and emits the metrics listed in
 > section 7.3. The verdict seam itself is in [the pipeline](pipeline.md#2-verdicts).
 
 ## 1. In one paragraph
@@ -21,7 +21,7 @@ whether the source refused us, whether files declare an unknown schema version),
 compares the volume with the source's own recent history, and gives one of four
 verdicts: `publishable`, `quarantined`, `blocked`, or `held` (W6's hold rule, which the
 evaluator keeps). It then **triages** the run: a list of actions such as "retry",
-"back off and alert" or "open an incident", for the healer (W12) to carry out. Once the
+"back off and alert" or "open an incident", which the worker's triage job carries out (W12). Once the
 pipeline has stored a verdict, a few Prometheus metrics show it, and Grafana alert rules
 on those metrics send a Pushover notification when a source is stale, blocked,
 quarantined or held.
@@ -38,14 +38,15 @@ change summary the pipeline computed; nothing is fetched again.
 | Null rate per required field | `run.stats["required_fields"]` | `blank / total` for each `health.required_fields` path |
 | Parse and schema failures | `run.stats["failures"]` | (`parse` + `invalid_document`) / `run.fetched_count` |
 | Fetch failures | `run.stats["failures"]` | (`fetch` + `hash_mismatch` + `host_not_allowed`) / documents the run tried to fetch |
-| Status-class mix | `run.stats["fetch_outcomes"]` | fetch-layer outcomes counted: `ok`, `not_modified`, `blocked`, `not_found`, `gone`, `throttled`, `error` |
+| Status-class mix | `run.stats["fetch_outcomes"]` | fetch-layer outcomes counted: `ok`, `not_modified`, `no_content`, `blocked`, `not_found`, `gone`, `throttled`, `error` |
 | Blocked | `fetch_outcomes["blocked"]` | requests refused by a WAF, a bot challenge or a 403 |
 | Schema-version change | `run.stats["schema_drift"]` | files declaring a version that `source.toml` does not list (F15) |
 | Share of documents changed | `RunReview.changes` | works changed or withdrawn ÷ works published before the run (W6's share) |
 
-The fetch layer's outcomes stand in for HTTP status classes: `ok` is a 2xx, `throttled`
-a 429, `not_found`/`gone` a 404/410, `error` a 5xx, a network error or an undeclared
-status ([fetch layer §4](fetch-layer.md#4-outcomes)). The run's statistics keep the
+The fetch layer's outcomes stand in for HTTP status classes: `ok` is a 200 or a status
+the host declares in `accept_statuses`, `no_content` a 204 the host does not declare,
+`throttled` a 429, `not_found`/`gone` a 404/410, `error` a 5xx, a network error or an
+undeclared status ([fetch layer §4](fetch-layer.md#4-outcomes)). The run's statistics keep the
 outcomes, not the raw status codes.
 
 ## 3. Checks and the order of the rules
@@ -184,7 +185,8 @@ run by the fetch layer, and the next attempt is the next scheduled run a day lat
 - `retry` and `try_fallback_route` mean queueing a run with `defer_run(...)`
   (`route=` for the fallback, which `lawc.runs` owns). The decision carries the route
   the run used (`TriageDecision.route`).
-- `open_incident` is for W12's incident lifecycle.
+- `open_incident` opens the source's incident, or joins the active one
+  ([repair agent §9](repair-agent.md#9-incidents)).
 
 W12 consumes decisions through `on_triage=` on `HealthEvaluator`: an async callable
 that receives each `TriageDecision`. It runs inside the publish transaction, before
@@ -327,6 +329,8 @@ into the home server's Grafana:
   `datasource` variable, and a `source` variable filters it to some sources.
 - `alerts/health.json`: the alert rules, one group (`law-collector health`) in folder
   `law-collector`, evaluated every minute, each sending to the `Pushover` contact point.
+- `alerts/healer.json`: the healer's rules, one group (`law-collector healer`) in the
+  same folder, evaluated and routed the same way (the last three rows below).
 
 **Alerting in plain words.** A Grafana alert rule runs a Prometheus query every minute
 (query `A`), tests the result against a threshold (expression `T`), and fires for each
@@ -343,11 +347,13 @@ these rules treat that as normal.
 | law-collector: run held for review | `lawc_health_run_verdict{verdict="held"}` | 1 | check the run's change summary, then `lawc release <run_id>` |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand |
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
+| law-collector: fix proposed | `lawc_healer_incidents{state="fix_proposed"}` | above 0 | review the agent's pull request; it never merges itself |
+| law-collector: incident partly healed | `lawc_healer_incidents{state="partly_healed"}` | above 0 | review the agent's draft pull request, and fix the fields still failing by hand |
+| law-collector: repair session lost | seconds since `lawc_healer_investigating_since_timestamp_seconds` | more than 3600 | the worker is hung or can't reach Postgres ([§7.3](#73-the-healers-metrics-a-contract-for-w11-and-w12)) |
 
 The held rule is not in the M1 plan's list; it is there because a held run publishes
 nothing until the owner acts, and otherwise the owner would hear of it only 36 hours
-later, from the stale rule. W12 adds its own rules for `fix_proposed` and
-`partly_healed` in `deploy/grafana/alerts/`.
+later, from the stale rule.
 
 **Notification text.** Each rule's `summary` is the whole message, one line, such as
 `nl_bwb: no publishable run for 41 h`. A value is read only inside
