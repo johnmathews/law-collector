@@ -196,7 +196,9 @@ EMPTY_SRU = sru_response([])
 class OpApi:
     """The repository and its SRU, scripted. Unknown paths answer 404.
 
-    `file_status` makes a publication's XML answer that status instead (410, 503, ...).
+    `file_status` makes a publication's XML answer that status instead (410, 503, ...);
+    `file_errors` makes a request for it raise that transport error (a refused
+    connection, a timeout).
     `sru` maps `(day, name or None, startRecord)` to a body: `name` is the single
     publicatienaam of a per-collection query, None for the query over all seven.
     Unscripted SRU queries answer an empty result.
@@ -208,6 +210,7 @@ class OpApi:
     sru_status: int = 200
     files: dict[str, bytes] = field(default_factory=dict)
     file_status: dict[str, int] = field(default_factory=dict)
+    file_errors: dict[str, httpx2.TransportError] = field(default_factory=dict)
     metadata: dict[str, bytes] = field(default_factory=dict)
     etags: dict[str, str] = field(default_factory=dict)
     requests: list[httpx2.Request] = field(default_factory=list)
@@ -241,6 +244,8 @@ class OpApi:
         # officielepublicaties/<collection>/<group>/<id>/<version>/<manifestation>/<file>
         if len(parts) == 7 and parts[5] in ("xml", "metadata"):
             identifier, kind = parts[3], parts[5]
+            if kind == "xml" and identifier in self.file_errors:
+                raise self.file_errors[identifier]
             if kind == "xml" and identifier in self.file_status:
                 return httpx2.Response(self.file_status[identifier], text="nee")
             store = self.files if kind == "xml" else self.metadata

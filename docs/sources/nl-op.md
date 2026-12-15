@@ -107,7 +107,10 @@ publication is counted once per discovery in the Prometheus counter
 - `reason="no_xml"` for an in-scope publication without an XML;
 - `reason="withdrawal_unconfirmed"` for a `Verwijderd` whose XML is still served;
 - `reason="withdrawal_check_failed"` for a `Verwijderd` whose XML check got neither a
-  404 or 410 nor a 200 or 304 (a server error or rate limit).
+  404 or 410 nor a 200 or 304: a server error, a rate limit, a network error or timeout
+  after the fetch layer's retries, or a 403. A 403 is `blocked`, so the fetch layer asks
+  the host nothing more in that run and the withdrawals checked after it are counted
+  here too.
 
 `collection` is the collection's code for the codes listed in `collections.py`, and
 `other` for any code it does not know, so the label set stays small and fixed.
@@ -334,6 +337,10 @@ Verified on 2026-12-14, and the parser and replay again on 2026-12-15:
   publication with exactly one tombstone and one `withdrawn` event
   (`test_op_withdrawal_tombstone.py`); its second run ends `publishable`: "1 of 30
   published works changed or withdrawn (3%), within the change threshold of 5%".
+- The withdrawal check (`test_op_withdrawal_confirmed.py`, 2026-12-15): 404 and 410
+  withdraw; 200 and 304 count `withdrawal_unconfirmed`; 500, 503, 429, a refused
+  connection, a timeout and a 403 count `withdrawal_check_failed` and withdraw nothing,
+  and after a 403 the next withdrawal is counted without a request.
 - `lawc discover nl_op --date 2026-12-11` against the live source, on Monday 2026-12-14
   at 17:26 CET. It read four event files (2026-12-11 to 2026-12-14) and four SRU day
   slices, eight requests, each of them one page, and found:

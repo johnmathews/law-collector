@@ -124,14 +124,16 @@ and never recreates them.
 | matches a stored one, same provisions and metadata | only `retrieved_at` and `run_id` move to this later observation (`unchanged`) |
 | matches a stored one, same provisions, other metadata or order | updated in place, no new expression, no events (`metadata_updates`) |
 | matches a stored one, different provisions | corrected in place: links rewritten, metadata updated, provision events with `correction: true` |
-| is new; a visible expression in its language starts later | inserted as history, no event (`historical`) |
+| is new; a visible expression in its language starts later and is in force on the run's date | inserted as history, no event (`historical`) |
 | is new; its predecessor has the same `valid_from`, is new in this run too, and was retrieved after this copy | inserted as history, no event (`historical`) |
 | is new; its predecessor has the same `valid_from`, is new in this run too, and was retrieved no later | the predecessor becomes history (its pending events are dropped); this one takes its place, diffed against what the predecessor was diffed against |
 | is new; its predecessor has the same `valid_from` and was retrieved after this copy | skipped (`stale`): a newer version with the same start superseded it |
 | is new; no predecessor, and the work has no visible expression in its language | inserted; one `added` event (scope `work` for a new work, else `expression`) |
 | is new, and has a predecessor | inserted; one event per provision that differs from the predecessor's |
 
-A skipped document changes nothing at all, its work's fields and aliases included.
+A skipped document changes nothing at all, its work's fields and aliases included. A
+document stored as history adds its aliases but leaves the work's fields (type,
+jurisdiction, metadata) alone: they follow the current text, not an old version's.
 
 - **Matching.** By `(work, language, native_id)`. An expression without a native id
   is matched by `(work, language, valid_from)`, so collectors should set version ids.
@@ -142,11 +144,29 @@ A skipped document changes nothing at all, its work's fields and aliases include
   released after a newer version published), the incoming one is stale: diffing it
   would report the newer text being reverted.
 - **History.** The feed reports changes to the current text. A new version that starts
-  before a visible one in its language changes nothing current, so it is stored without
-  an event (`historical`) and as-of reads serve it for its dates: a backfilled 2018
-  version when 2015 and 2024 are stored, a 2010 version when 2015 is the oldest, or a
-  consolidation CELLAR re-ingests after a newer one. Diffing the 2018 version against
-  2015 would report changes that 2024 already superseded.
+  before a visible one in its language that is **in force on the run's date** changes
+  nothing current, so it is stored without an event (`historical`) and as-of reads
+  serve it for its dates: a backfilled 2018 version when 2015 and 2024 are stored, a
+  2010 version when 2015 is the oldest, or a consolidation CELLAR re-ingests after a
+  newer one. Diffing the 2018 version against 2015 would report changes that 2024
+  already superseded. A later version not yet in force does not count: when 2024 is in
+  force and a consolidation of 2027-08-13 is already stored (EU and BWB publish future
+  versions), a version in force on 2026-12-20 that arrives on 2026-12-15 is a change
+  due in five days, so it is diffed against 2024 and announced. The run's date is the
+  day the run started (`run.started_at`) in the source's time zone, its schedule's
+  `timezone` in `source.toml` (`apply.source_zone`; UTC for a source outside
+  `lawc.collectors`, such as the test-only toy source). Versions inserted by the same
+  run never make a version history (see the next point).
+- **A run's new versions of one work, in any staged order.** The result is that of
+  applying them by start date, then retrieval time, then staged order: staging 2018
+  then 2024, or 2024 then 2018, both announce 2018 against what preceded it and 2024
+  against 2018. When an earlier version arrives after a later one of the same run that
+  was diffed against what precedes the earlier one, the later one's pending events and
+  counts are taken back, the earlier one is announced, and the later one is diffed
+  again, against the earlier one (the later one keeps a new work's `added` only if
+  nothing precedes it; otherwise the earlier one takes it). The pending events of the
+  run's later versions in the language move after the earlier one's, so the feed lists
+  them by start date.
 - **Two versions of one date in one run** (BWB's `_0` and its correction `_1`): the
   newer, retrieved later (on a tie, staged later), is the current one and is diffed
   against the version current before the run; the older is history. Staged order does
@@ -332,7 +352,10 @@ tests/pipeline tests/e2e`:
 - out-of-order versions (W20): a version between two stored ones is history, with no
   event, and as-of reads serve each of the three for its dates; of two new versions of
   one date in one run only the newest is diffed, in either staged order, and a new work
-  with two such versions has one `added` event (`test_apply_history.py`); end to end, a
+  with two such versions has one `added` event; a stored version not yet in force on
+  the run's date (in the source's time zone) does not make an earlier one history; every
+  staged order of a run's new versions gives the same events and counts; a history
+  version leaves the work's fields alone (`test_apply_history.py`); end to end, a
   backfilled middle version of a recorded BWB regulation (derived: its correction with
   one phrase edited) writes no event, where before W20 it wrote a `modified` one
   (`tests/e2e/test_no_false_changes.py`)

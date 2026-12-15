@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
+import httpx2
 import pytest
 from prometheus_client import REGISTRY
 
@@ -127,3 +128,41 @@ async def test_a_confirmed_withdrawal_says_how_it_was_confirmed(
     assert note is not None
     assert "Verwijderd" in note and "2026-12-11" in note
     assert "its XML answers 404" in note
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx2.ConnectError("connection refused"),
+        httpx2.ReadTimeout("timed out"),
+    ],
+    ids=["connect-error", "timeout"],
+)
+async def test_a_verwijderd_whose_check_fails_on_the_network_is_not_withdrawn(
+    online: "MakeCollector",
+    day_api: "OpApi",
+    pin_today: Callable[[date], None],
+    error: httpx2.TransportError,
+) -> None:
+    # The fetch layer retries, then gives up with `error`: the question stays open.
+    day_api.file_errors[VICTIM] = error
+    with deltas() as counted:
+        refs = await discover(online, day_api)
+    assert withdrawn(refs) == {OTHER}
+    assert VICTIM not in {ref.native_id for ref in refs}
+    assert counted == {UNCONFIRMED: 0, CHECK_FAILED: 1}
+
+
+async def test_a_verwijderd_whose_check_is_refused_403_is_not_withdrawn(
+    online: "MakeCollector", day_api: "OpApi", pin_today: Callable[[date], None]
+) -> None:
+    # 403 is `blocked`: the document may well exist. The fetch layer then contacts the
+    # host no more in this run, so the withdrawal checked next cannot be confirmed
+    # either: it is counted, not withdrawn, and not asked for.
+    day_api.file_status[OTHER] = 403  # discovery checks OTHER first
+    with deltas() as counted:
+        refs = await discover(online, day_api)
+    assert withdrawn(refs) == set()
+    assert counted == {UNCONFIRMED: 0, CHECK_FAILED: 2}
+    repository = day_api.paths("repository.officiele-overheidspublicaties.nl")
+    assert [p for p in repository if "/xml/" in p] == [xml_path(OTHER)]

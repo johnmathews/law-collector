@@ -4,23 +4,31 @@ and §7.
 `Applier` runs inside the publish transaction's savepoint (`lawc.pipeline.publish`). For
 each staged document it finds or creates the work, then either creates an expression
 (compared with its predecessor) or updates the existing one in place (metadata, or a
-corrected text), and, when the document was applied, updates the work's fields and adds
-its aliases. For each staged withdrawal it writes a tombstone. Nothing older than what
-is published overwrites it: an older copy, a version tied with a newer one, and a
-withdrawal the source has since contradicted are skipped and counted. It counts what it
-does in a `ChangeSummary` and collects the change events the run would emit
-(`PendingEvent`); it never writes an event itself.
+corrected text), and, when the document was applied as current text, updates the work's
+fields and adds its aliases. For each staged withdrawal it writes a tombstone. Nothing
+older than what is published overwrites it: an older copy, a version tied with a newer
+one, and a withdrawal the source has since contradicted are skipped and counted; a
+version older than one in force on the run's date is history. A run's new versions of
+one work give the same result in any staged order: as if applied by start date, then
+retrieval time. It counts what it does in a `ChangeSummary` and collects the change
+events the run would emit (`PendingEvent`); it never writes an event itself.
 """
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
+from enum import Enum, auto
+from functools import cache
+from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, func, insert, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import lawc.collectors
 from lawc.collectors.base import Alias, NormalizedExpression, NormalizedWork
+from lawc.collectors.source_config import load_source_config
 from lawc.db.models import (
     ChangeKind,
     Expression,
@@ -28,6 +36,7 @@ from lawc.db.models import (
     IdentifierAlias,
     Provision,
     ProvisionVersion,
+    Run,
     Tombstone,
     TombstoneReason,
     Work,
@@ -41,6 +50,26 @@ log = logging.getLogger("lawc.pipeline")
 
 MAX_REASON = 1000
 """The longest error text a verdict reason quotes."""
+
+COLLECTORS_DIR = Path(lawc.collectors.__file__).resolve().parent
+UTC_ZONE = ZoneInfo("UTC")
+
+
+@cache
+def source_zone(source_key: str) -> ZoneInfo:
+    """The time zone a source's dates are read in: its schedule's (`source.toml`).
+
+    A source outside `lawc.collectors` (a test-only one) is read in UTC.
+    """
+    path = COLLECTORS_DIR / source_key / "source.toml"
+    if not path.is_file():
+        return UTC_ZONE
+    return ZoneInfo(load_source_config(path).schedule.timezone)
+
+
+def run_date(started_at: datetime, zone: ZoneInfo) -> date:
+    """The run's date: the day it started, in the source's time zone."""
+    return started_at.astimezone(zone).date()
 
 
 @dataclass
@@ -74,6 +103,14 @@ class _Fresh:
     base_id: int | None  # the predecessor it was diffed against; None for an `added`
     new_work: bool  # its `added` event was the work's
     changed: bool  # counted in `changed`
+
+
+class _Applied(Enum):
+    """What applying a document did."""
+
+    SKIPPED = auto()  # stale, or withdrawn: it changes nothing, the work included
+    HISTORY = auto()  # stored for as-of reads; no event, and the work keeps its fields
+    CURRENT = auto()
 
 
 class ApplyError(Exception):
@@ -120,6 +157,9 @@ class Applier:
         self.changes = changes
         self.events: list[PendingEvent] = []
         self._fresh: dict[int, _Fresh] = {}
+        self._created: set[int] = set()  # the expressions this run inserted
+        self._created_in: set[tuple[int, str]] = set()  # and their (work, language)
+        self._as_of: date | None = None
 
     def _emit(self, event: PendingEvent) -> None:
         self.events.append(event)
@@ -184,19 +224,78 @@ class Applier:
             .limit(1)
         )
 
-    async def _has_later_version(self, work_id: int, expression: NormalizedExpression) -> bool:
-        """Whether a visible expression in the language starts after this one."""
-        found = await self.session.scalar(
-            select(Expression.id)
-            .where(
+    async def _run_date(self) -> date:
+        """The run's date in the source's time zone, read once from the run's start."""
+        if self._as_of is None:
+            started_at = await self.session.scalar(
+                select(Run.started_at).where(Run.id == self.run.id)
+            )
+            if started_at is None:  # pragma: no cover - publish locked the run's row
+                msg = f"run {self.run.id} has no start time"
+                raise ApplyError(msg)
+            self._as_of = run_date(started_at, source_zone(self.run.source_key))
+        return self._as_of
+
+    async def _superseded_in_force(self, work_id: int, expression: NormalizedExpression) -> bool:
+        """Whether a visible expression in the language starts after this one and is in
+        force on the run's date. Versions this run inserted do not count: applied by
+        start date, they would come after this one."""
+        later = await self.session.scalars(
+            select(Expression.id).where(
                 Expression.work_id == work_id,
+                Expression.language == expression.language,
+                Expression.valid_from > expression.valid_from,
+                Expression.valid_from <= await self._run_date(),
+                expression_not_tombstoned(Expression.id),
+            )
+        )
+        return any(found not in self._created for found in later)
+
+    async def _base_of(self, later: Expression) -> int | None:
+        """What `later`, new in this run, follows now: as `_predecessor`, without the
+        versions of its own date that this run inserted (itself, and those it replaced)."""
+        candidates = await self.session.execute(
+            select(Expression.id, Expression.valid_from)
+            .where(
+                Expression.work_id == later.work_id,
+                Expression.language == later.language,
+                Expression.valid_from <= later.valid_from,
+                expression_not_tombstoned(Expression.id),
+            )
+            .order_by(
+                Expression.valid_from.desc(), Expression.observed_at.desc(), Expression.id.desc()
+            )
+        )
+        for found, valid_from in candidates:
+            if not (valid_from == later.valid_from and found in self._created):
+                return int(found)
+        return None  # pragma: no cover - the caller's expression is always a candidate
+
+    async def _later_fresh(self, expression: Expression) -> list[Expression]:
+        """The versions this run made current in the language that start after
+        `expression`, by start date (one per date: the others of a date are history)."""
+        later = await self.session.scalars(
+            select(Expression)
+            .where(
+                Expression.work_id == expression.work_id,
                 Expression.language == expression.language,
                 Expression.valid_from > expression.valid_from,
                 expression_not_tombstoned(Expression.id),
             )
-            .limit(1)
+            .order_by(Expression.valid_from, Expression.id)
         )
-        return found is not None
+        return [found for found in later if found.id in self._fresh]
+
+    def _events_after(self, later: list[Expression]) -> None:
+        """Move the pending events of `later` to the end, by start date: where applying
+        by start date would have put them."""
+        rank = {expression.id: index for index, expression in enumerate(later)}
+        moved = [e for e in self.events if e.expression_id in rank]
+        if not moved:
+            return
+        kept = [e for e in self.events if e.expression_id not in rank]
+        moved.sort(key=lambda event: rank[event.expression_id or 0])  # stable
+        self.events = kept + moved
 
     async def _latest_retrieval(self, work_id: int) -> datetime | None:
         """When the work was last seen: the latest `retrieved_at` of its expressions."""
@@ -263,11 +362,13 @@ class Applier:
         existing = None if new_work else await self._find_expression(work.id, document.expression)
         if existing is None:
             applied = await self._new_expression(entry, work.id, items, new_work=new_work)
+        elif await self._existing_expression(entry, existing, items):
+            applied = _Applied.CURRENT
         else:
-            applied = await self._existing_expression(entry, existing, items)
-        if not applied:  # stale, or withdrawn: it changes nothing, the work included
+            applied = _Applied.SKIPPED
+        if applied is _Applied.SKIPPED:
             return
-        if not new_work:
+        if applied is _Applied.CURRENT and not new_work:
             # The work's own fields follow the latest observation of any of its versions.
             latest = await self._latest_retrieval(work.id)
             if latest is None or document.expression.retrieved_at >= latest:
@@ -302,13 +403,15 @@ class Applier:
 
     async def _new_expression(
         self, entry: StagedDocument, work_id: int, items: list[ProvisionItem], *, new_work: bool
-    ) -> bool:
-        """Insert a new expression; False when it is stale and was skipped."""
+    ) -> _Applied:
+        """Insert a new expression, as current text or as history; skip a stale one."""
         normalized = entry.document.expression
-        # A version older than one already visible (a backfill, a mass re-ingestion) is
-        # history: the feed reports changes to current text, and a diff against the
-        # version before it would report changes a later version already superseded.
-        historical = not new_work and await self._has_later_version(work_id, normalized)
+        # A version older than one in force on the run's date (a backfill, a mass
+        # re-ingestion) is history: the feed reports changes to current text, and a diff
+        # against the version before it would report changes a later version already
+        # superseded. A later version not yet in force does not count: a change due in
+        # days is news.
+        historical = not new_work and await self._superseded_in_force(work_id, normalized)
         predecessor = await self._predecessor(work_id, normalized)
         if (
             not historical
@@ -330,7 +433,8 @@ class Applier:
                 # this one is outdated, and diffing it against the newer one would run
                 # backwards.
                 self.changes.stale += 1
-                return False
+                return _Applied.SKIPPED
+        earlier_in_run = (work_id, normalized.language) in self._created_in
         expression = Expression(
             work_id=work_id,
             **_expression_fields(normalized, entry.raw_sha256),
@@ -340,6 +444,8 @@ class Applier:
         )
         self.session.add(expression)
         await self.session.flush()
+        self._created.add(expression.id)
+        self._created_in.add((work_id, expression.language))
 
         old = await self._linked(predecessor.id) if predecessor is not None else []
         ops = align([linked.item for linked in old], items)
@@ -347,7 +453,48 @@ class Applier:
 
         if historical:
             self.changes.historical += 1  # stored, as-of reads serve it; no event
-            return True
+            return _Applied.HISTORY
+        # A later version new in this run, staged before this one, was diffed against
+        # what preceded this one. Take back its events, announce this one, then diff the
+        # later one against this one: the result of applying them by start date.
+        later = await self._later_fresh(expression) if earlier_in_run else []
+        follower = None
+        for candidate in later:
+            if await self._base_of(candidate) == expression.id:
+                follower = candidate
+                break
+        if follower is not None:
+            following = self._fresh[follower.id]
+            self._retract(follower, following)
+            new_work = new_work or (following.base_id is None and following.new_work)
+        self._announce(expression, predecessor, ops, old, new_ids, new_work=new_work)
+        if follower is not None:
+            linked = await self._linked(follower.id)
+            base = await self._linked(expression.id)
+            self._announce(
+                follower,
+                expression,
+                align([item.item for item in base], [item.item for item in linked]),
+                base,
+                {item.item.path: (item.provision_id, item.version_id) for item in linked},
+                new_work=False,
+            )
+        self._events_after(later)
+        return _Applied.CURRENT
+
+    def _announce(
+        self,
+        expression: Expression,
+        predecessor: Expression | None,
+        ops: list[AlignedProvision],
+        old: list[_Linked],
+        new_ids: dict[str, tuple[int, int]],
+        *,
+        new_work: bool,
+    ) -> None:
+        """Count `expression` as current text and emit its events: `added` without a
+        predecessor, else one per provision that differs from it."""
+        work_id = expression.work_id
         if predecessor is None:
             if not new_work:
                 self.changes.new_expressions += 1
@@ -362,11 +509,11 @@ class Applier:
                         "language": expression.language,
                         "valid_from": expression.valid_from.isoformat(),
                         "expression_native_id": expression.native_id,
-                        "provisions": len(items),
+                        "provisions": len(new_ids),
                     },
                 )
             )
-            return True
+            return
         self.changes.new_versions += 1
         changed = any(op.op is not ChangeOp.UNCHANGED for op in ops)
         self._fresh[expression.id] = _Fresh(base_id=predecessor.id, new_work=False, changed=changed)
@@ -374,11 +521,18 @@ class Applier:
             self.changes.changed += 1
             self.changes.mark_changed(work_id)
             self._provision_events(ops, old, new_ids, expression, predecessor.id, correction=False)
-        return True
 
     async def _demote(self, current: Expression, fresh: _Fresh) -> Expression | None:
         """Make `current`, which this run made current, history: drop its pending events
         and counts. Returns the expression it was diffed against (None for an `added`)."""
+        self._retract(current, fresh)
+        self.changes.historical += 1
+        if fresh.base_id is None:
+            return None
+        return await self.session.get(Expression, fresh.base_id)
+
+    def _retract(self, current: Expression, fresh: _Fresh) -> None:
+        """Take back what making `current` current in this run counted and emitted."""
         del self._fresh[current.id]
         kept: list[PendingEvent] = []
         for event in self.events:
@@ -397,10 +551,6 @@ class Applier:
                 self.changes.changed -= 1
         if not any(event.work_id == current.work_id for event in self.events):
             self.changes.changed_work_ids.discard(current.work_id)
-        self.changes.historical += 1
-        if fresh.base_id is None:
-            return None
-        return await self.session.get(Expression, fresh.base_id)
 
     async def _existing_expression(
         self, entry: StagedDocument, existing: Expression, items: list[ProvisionItem]

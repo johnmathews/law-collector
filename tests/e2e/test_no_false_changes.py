@@ -446,8 +446,9 @@ async def test_a_backfilled_middle_version_emits_nothing(scenario: Scenario) -> 
     `2026-08-11_1` (same start) and `2026-12-05_0`. Run 1 publishes the recorded day
     without the correction: the manifest does not list it yet. A day later the source
     lists it (a backfill, or a re-ingestion: SRU names it, its manifest entry is new).
-    It starts before `2026-12-05_0`, already published, so it is history: stored, served
-    as of its dates, and no event.
+    It starts before `2026-12-05_0`, already published and in force on the run's date
+    (the run starts on the real clock, after 2026-12-05), so it is history: stored,
+    served as of its dates, and no event.
 
     The recorded `_1` has the same provisions as `_0`, so a diff against `_0` would find
     nothing and the test would prove nothing. The middle version is therefore **derived,
