@@ -19,7 +19,7 @@ follow-ups the W17 gate logged (#35–#39) and #32.
 2. **Production refuses to start without `LAWC_WEB_CLIENT_IP_HEADER` (#36).** The check
    is a settings validator, like the cookie and http-origin refusals. So the API, the
    worker, `migrate` and every `lawc` command that reads the settings (`run`, `backfill`,
-   `release`, `keys`, `accounts`) stop with a message that names the setting and says to
+   `release`, `keys`, `accounts`, `openapi`) stop with a message that names the setting and says to
    put `CF-Connecting-IP` in `lawc.env`. The startup warning W17 added is
    gone. Confirmed by hand: `lawc worker` in production without the header exits 1
    with that message, and with it the worker starts.
