@@ -4,7 +4,8 @@ A run, in order:
 
 1. checks its arguments, upserts the `source` row and takes the source's run lock
    (`lawc.runs.locking`): a second concurrent run of the source fails with
-   SourceBusyError;
+   SourceBusyError. A caller that already holds it (`holding_source`: the pipeline,
+   which keeps it until the run is published) passes `held=True`;
 2. closes any `running` row the source still has (a process that died mid-run);
 3. inserts its `run` row (`status = running`) and commits it, so it is visible at once;
 4. discovers (`discover(since)`, or `backfill(start, end)`) through the fetch layer,
@@ -31,6 +32,7 @@ import asyncio
 import logging
 from collections import Counter
 from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol, Self
@@ -277,14 +279,14 @@ class _Tally:
 # --- the run ------------------------------------------------------------------------- #
 
 
-def _check_arguments(
+def check_arguments(
     source: RegisteredSource,
     kind: RunKind,
     since: datetime | None,
     window: tuple[date, date] | None,
     route: str | None,
 ) -> str:
-    """Refuse mistakes before anything is written; return the route's name."""
+    """Refuse mistakes (ValueError) before anything is written; return the route's name."""
     collector = source.create()
     if kind is RunKind.BACKFILL:
         if window is None:
@@ -327,6 +329,20 @@ async def ensure_source(env: RunEnvironment, source: RegisteredSource) -> int:
         msg = f"could not register source {config.key}"
         raise RuntimeError(msg)
     return source_id
+
+
+@asynccontextmanager
+async def holding_source(env: RunEnvironment, source: RegisteredSource) -> AsyncIterator[int]:
+    """Upsert the source's row and hold its run lock throughout; yield the source id.
+
+    Raises SourceBusyError at once when another session holds the lock. The pipeline
+    holds it from the start of a run to the end of its publish, so a publish in progress
+    always shows as a held lock, which Postgres drops when the process's connection ends
+    (docs/pipeline.md §8).
+    """
+    source_id = await ensure_source(env, source)
+    async with source_lock(env.engine, source_id, source.key):
+        yield source_id
 
 
 async def _close_abandoned(env: RunEnvironment, source_id: int) -> None:
@@ -451,6 +467,7 @@ async def run_source(
     window: tuple[date, date] | None = None,
     route: str | None = None,
     sink: DocumentSink | None = None,
+    held: bool = False,
 ) -> RunOutcome:
     """Run one source once and record it. Raises SourceBusyError if it is already running.
 
@@ -460,12 +477,17 @@ async def run_source(
       the source's `overlap_hours`, or `initial_lookback_days` ago for a first run.
     - `route`: a route name from the collector's `routes()`; default the primary one.
     - `sink`: receives each parsed document and each withdrawal (W6's pipeline).
+    - `held`: the caller holds the source's run lock already (`holding_source`), so the
+      run does not take it.
 
     Argument mistakes raise ValueError before anything is written.
     """
-    route_name = _check_arguments(source, kind, since, window, route)
+    route_name = check_arguments(source, kind, since, window, route)
     source_id = await ensure_source(env, source)
-    async with source_lock(env.engine, source_id, source.key):
+    lock: AbstractAsyncContextManager[None] = (
+        nullcontext() if held else source_lock(env.engine, source_id, source.key)
+    )
+    async with lock:
         await _close_abandoned(env, source_id)
         if kind is not RunKind.BACKFILL and since is None:
             since = await _default_since(env, source, source_id)
@@ -537,6 +559,8 @@ __all__ = [
     "DocumentSink",
     "RunEnvironment",
     "RunOutcome",
+    "check_arguments",
     "ensure_source",
+    "holding_source",
     "run_source",
 ]

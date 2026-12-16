@@ -76,9 +76,12 @@ def run_date(started_at: datetime, zone: ZoneInfo) -> date:
     return started_at.astimezone(zone).date()
 
 
-@dataclass
+@dataclass(slots=True)
 class PendingEvent:
-    """A change event to append once the run is publishable."""
+    """A change event to append once the run is publishable.
+
+    The applier keeps these in memory until the verdict, so they hold ids and a small
+    `details` dict, never provision text (docs/pipeline.md §1.1)."""
 
     kind: ChangeKind
     work_id: int
@@ -178,11 +181,17 @@ class Applier:
         self.changes.events[event.kind.value] += 1
 
     async def apply(self, entry: StagedEntry) -> None:
+        """Apply one staged item and flush its rows, so nothing of it waits in the session
+        for a later item (publishing streams the items: docs/pipeline.md §1.1).
+
+        Between items the applier keeps only ids (`_fresh`, `_created`, `_created_in`),
+        the run's date, the counts and the pending events: no ORM object."""
         try:
             if isinstance(entry, StagedDocument):
                 await self._document(entry)
             else:
                 await self._withdrawal(entry)
+            await self.session.flush()
         except Exception as error:
             msg = f"staged item {entry.item_id} ({entry.ref.native_id}): {short_error(error)}"
             raise ApplyError(msg) from error

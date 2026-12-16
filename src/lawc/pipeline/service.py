@@ -11,20 +11,57 @@ Scheduled jobs, `lawc run` and `lawc backfill` all go through it:
    and publishes only a `publishable` run.
 
 A run that is cancelled is never judged (its verdict stays NULL); its staged rows stay.
+
+The source's run lock is held from the start of the run to the end of its publish
+(`holding_source`), so a live publish always shows as a held lock. A run whose publish
+died (`succeeded`, verdict NULL: the process was killed, or the transaction failed) is
+published again by `republish_run`: the worker's maintenance job queues it
+(`lawc.runs.jobs.recover_dead_publishes`), and `lawc publish <run_id>` asks for it by
+hand. Publishing is one transaction, so a dead publish wrote nothing and a second one is
+safe (docs/pipeline.md §8).
 """
 
+import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, Literal, NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import Text, cast, func, select, update
 
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
-from lawc.pipeline.publish import PublishOutcome, publish_run
-from lawc.pipeline.staging import StagingSink
-from lawc.pipeline.verdicts import VerdictProvider, default_verdict_provider
-from lawc.runs.service import RunEnvironment, RunOutcome, run_source
+from lawc.pipeline.publish import PublishOutcome, publish_run, quarantine_unpublished
+from lawc.pipeline.staging import StagingSink, staging_cutoff
+from lawc.pipeline.verdicts import Verdict, VerdictProvider, default_verdict_provider
+from lawc.runs.locking import SourceBusyError
+from lawc.runs.service import (
+    RunEnvironment,
+    RunOutcome,
+    check_arguments,
+    holding_source,
+    run_source,
+)
+
+log = logging.getLogger("lawc.pipeline")
+
+PUBLISH_RECOVERIES = "publish_recoveries"
+"""The `run.stats` key counting the times a run's publish was started again after it died."""
+PUBLISH_RECOVERY_LIMIT = 2
+"""Publishes started again, at most, for a run whose publish died. When the last one dies
+too, the next attempt quarantines the run instead (`check="apply"`): a publish that keeps
+dying (the same out-of-memory kill) does not loop every five minutes."""
+
+__all__ = [
+    "PUBLISH_RECOVERIES",
+    "PUBLISH_RECOVERY_LIMIT",
+    "PipelineOutcome",
+    "Republished",
+    "Verdict",
+    "published_since",
+    "republish_run",
+    "run_pipeline",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,23 +123,181 @@ async def run_pipeline(
 
     Arguments are `run_source`'s, plus `verdicts`: the provider that judges the run
     (default `default_verdict_provider()`). Raises what `run_source` raises
-    (SourceBusyError, ValueError for a bad argument) before anything is judged.
+    (SourceBusyError, ValueError for a bad argument) before anything is judged. The
+    source's run lock is held until the publish ends, so a live publish is never taken
+    for a dead one (`republish_run`).
     """
-    if since is None and window is None and kind is not RunKind.BACKFILL:
-        since = await published_since(env, source)
-    run = await run_source(
-        env,
-        source,
-        kind=kind,
-        since=since,
-        window=window,
-        route=route,
-        sink=StagingSink(env.session_factory),
-    )
-    publish = await publish_run(
-        env.session_factory,
-        run.run_id,
-        config=source.config,
-        provider=verdicts if verdicts is not None else default_verdict_provider(),
-    )
+    check_arguments(source, kind, since, window, route)  # before anything is written
+    async with holding_source(env, source):  # until the run is published (§8)
+        if since is None and window is None and kind is not RunKind.BACKFILL:
+            since = await published_since(env, source)
+        run = await run_source(
+            env,
+            source,
+            kind=kind,
+            since=since,
+            window=window,
+            route=route,
+            sink=StagingSink(env.session_factory),
+            held=True,
+        )
+        publish = await publish_run(
+            env.session_factory,
+            run.run_id,
+            config=source.config,
+            provider=verdicts if verdicts is not None else default_verdict_provider(),
+        )
     return PipelineOutcome(run=run, publish=publish)
+
+
+RepublishStatus = Literal["published", "busy", "not_pending", "expired", "quarantined"]
+
+
+@dataclass(frozen=True, slots=True)
+class Republished:
+    """What `republish_run` did: `published` (judged now; `publish` says how), `busy`
+    (a run or publish of the source holds its lock: nothing done), `not_pending` (the
+    run is judged, unfinished or unknown: nothing done), `expired` (it finished before
+    the staging cutoff, so its staged items are being deleted: nothing done) or
+    `quarantined` (its attempts are spent)."""
+
+    run_id: int
+    status: RepublishStatus
+    publish: PublishOutcome | None = None
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "run_id": self.run_id,
+            "status": self.status,
+            "publish": self.publish.summary() if self.publish is not None else None,
+        }
+
+
+class _Pending(NamedTuple):
+    attempts: int
+    expired: bool
+
+
+async def _pending(
+    env: RunEnvironment, run_id: int, source_id: int, cutoff: datetime
+) -> _Pending | None:
+    """The run's publish recoveries so far, and whether it finished before the staging
+    `cutoff`, if it is the source's, `succeeded` and unjudged; else None."""
+    async with env.session_factory() as session:
+        row = (
+            await session.execute(
+                select(Run.stats, Run.finished_at < cutoff).where(
+                    Run.id == run_id,
+                    Run.source_id == source_id,
+                    Run.status == RunStatus.SUCCEEDED,
+                    Run.verdict.is_(None),
+                )
+            )
+        ).one_or_none()
+    if row is None:
+        return None
+    stats, expired = row
+    return _Pending(attempts=int(stats.get(PUBLISH_RECOVERIES, 0)), expired=bool(expired))
+
+
+async def _count_attempt(env: RunEnvironment, run_id: int, attempts: int) -> None:
+    """Record the attempt before it starts, in a transaction of its own: a publish that
+    dies takes its own transaction with it, never this count."""
+    async with env.session_factory.begin() as session:
+        await session.execute(
+            update(Run)
+            .where(Run.id == run_id)
+            .values(stats=Run.stats.op("||")(func.jsonb_build_object(PUBLISH_RECOVERIES, attempts)))
+        )
+
+
+async def _take_back_attempt(env: RunEnvironment, run_id: int, attempts: int) -> None:
+    """Restore the count as it was before a republish that was cancelled (a stopping
+    worker), not killed: a deploy is no death. Only while the run is still unjudged."""
+    stats = (
+        Run.stats.op("||")(func.jsonb_build_object(PUBLISH_RECOVERIES, attempts))
+        if attempts
+        else Run.stats.op("-")(cast(PUBLISH_RECOVERIES, Text))
+    )
+    async with env.session_factory.begin() as session:
+        await session.execute(
+            update(Run).where(Run.id == run_id, Run.verdict.is_(None)).values(stats=stats)
+        )
+
+
+async def republish_run(
+    env: RunEnvironment,
+    source: RegisteredSource,
+    run_id: int,
+    *,
+    provider: VerdictProvider,
+    retention: timedelta,
+    limit: int | None = PUBLISH_RECOVERY_LIMIT,
+) -> Republished:
+    """Publish again a run whose publish died: `succeeded`, verdict NULL.
+
+    Holds the source's run lock throughout, so it never runs beside a run or another
+    publish of the source: when the lock is taken it does nothing (`busy`). It counts
+    the attempt in `run.stats["publish_recoveries"]` (committed first), then publishes
+    as the pipeline would (`publish_run`); an error it raises (the process dying is the
+    case it exists for) leaves the run as it was, with the attempt counted. A
+    cancellation (a stopping worker: a deploy) takes the attempt back, in a transaction
+    of its own, and is raised again. With `limit`
+    attempts spent, it quarantines the run instead (`quarantine_unpublished`). `limit`
+    None (`lawc publish`, a person's decision) never quarantines.
+
+    A run that finished before the staging cutoff (`staging_cutoff(retention)`, the
+    retention job's own) is left alone (`expired`): the retention job deletes its staged
+    items, so what is left is not the run. Checked under the lock, which the retention
+    job respects, so no item of a run it publishes is deleted meanwhile.
+    """
+    try:
+        async with holding_source(env, source) as source_id:
+            pending = await _pending(env, run_id, source_id, staging_cutoff(retention))
+            extra = {"source": source.key, "run_id": run_id}
+            if pending is None:
+                log.info("republish skipped: the run is not waiting for a publish", extra=extra)
+                return Republished(run_id, "not_pending")
+            attempts = pending.attempts
+            extra["attempts"] = attempts
+            if pending.expired:
+                log.warning(
+                    "republish skipped: the run finished before the staging retention, so "
+                    "its staged items are being deleted; later runs discover its items again",
+                    extra=extra,
+                )
+                return Republished(run_id, "expired")
+            if limit is not None and attempts >= limit:
+                reason = (
+                    f"its publish died {attempts + 1} times (the process was killed, out of "
+                    "memory perhaps, or the transaction failed), so it is quarantined; "
+                    "nothing was published and the raw data stays staged"
+                )
+                log.error("publish died too often: run quarantined", extra=extra)
+                outcome = await quarantine_unpublished(
+                    env.session_factory, run_id, reason=reason, provider=provider
+                )
+                return Republished(run_id, "quarantined", outcome)
+            await _count_attempt(env, run_id, attempts + 1)
+            log.warning(
+                "publishing again a run whose publish died",
+                extra={**extra, "attempts": attempts + 1},
+            )
+            try:
+                outcome = await publish_run(
+                    env.session_factory, run_id, config=source.config, provider=provider
+                )
+            except asyncio.CancelledError:
+                # A stopping worker cancelled it (SIGTERM past the grace): the publish
+                # rolled back, and it did not die. A killed process never gets here, so
+                # its attempt stays counted.
+                await asyncio.shield(_take_back_attempt(env, run_id, attempts))
+                log.warning("republish cancelled: its attempt is not counted", extra=extra)
+                raise
+            return Republished(run_id, "published", outcome)
+    except SourceBusyError:
+        log.info(
+            "republish skipped: a run or publish of the source holds its lock",
+            extra={"source": source.key, "run_id": run_id},
+        )
+        return Republished(run_id, "busy")

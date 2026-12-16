@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-16. **Last verified:** 2026-12-16 ([the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-16. **Last verified:** 2026-12-16 ([the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -49,10 +49,39 @@ the fetch layer stamps `retrieved_at` with, so the two compare (section 7).
   `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` ([operations](operations.md)).
 
 **The code.** `lawc.pipeline` holds `normalize` (section 4), `align` (section 5),
-`staging` (`StagingSink`, `load_staged`), `verdicts` (section 2), `apply` (the rules of
-section 3), `publish` (`publish_run`, `release_run`, `takedown`), `service`
-(`run_pipeline`, `published_since`) and `errors`. Scheduled and queued jobs
-(`lawc.runs.jobs`) and `lawc run` and `lawc backfill` call `run_pipeline`.
+`staging` (`StagingSink`, `stream_staged`, `load_staged`), `verdicts` (section 2),
+`apply` (the rules of section 3), `publish` (`publish_run`, `release_run`,
+`quarantine_unpublished`, `takedown`), `service` (`run_pipeline`, `published_since`,
+`republish_run`) and `errors`. Scheduled and queued jobs (`lawc.runs.jobs`) and `lawc
+run` and `lawc backfill` call `run_pipeline`.
+
+### 1.1 Publishing in bounded memory
+
+A publish holds one staged document at a time, however large the run (W26). On
+2026-12-16 a 2-day `nl_bwb` run (990 law versions, 361,829 provisions) was OOM-killed
+in a 1 GiB container while publishing: the whole run's staged documents were read into
+one list first. Now:
+
+- `stream_staged` reads the run's rows by keyset, one at a time (the next `id` after
+  the last, on the `(run_id, id)` index), as plain columns rather than ORM objects, and
+  turns each into its `StagedDocument` before the next is read.
+- `Applier.apply` flushes each item's rows before the next item. SQLAlchemy's identity
+  map holds flushed, unmodified objects weakly, so an applied item's works, expressions
+  and provision versions are freed once the applier lets go of them. Between items the
+  applier keeps no ORM object, only ids (`_fresh`, `_created`, `_created_in`), the
+  run's date, the `ChangeSummary` counts and work ids, and the pending events.
+- It is still one transaction with the same savepoint: a run publishes all or nothing,
+  and an item that cannot be applied still quarantines the run.
+
+What still grows with the run is that small per-change state, and the pending events
+above all. Each holds ids and a `details` dict, never provision text: about 0.8 kB per
+provision event (measured), one `added` per new work, and one event per changed
+provision of a new version. A daily run's few thousand events are a few MB. A backfill
+whose window holds many versions of each work emits one event per changed provision of
+every version, so collect a large history in windows: a million events would take about
+800 MB. `tests/pipeline/test_publish_memory.py` publishes runs of 8 and 80 documents,
+each with 40 provisions of 1.5 kB, and compares the heap's peaks (tracemalloc): before
+W26 they were 1.41 MB and 8.26 MB; now they are 0.78 MB and 0.87 MB.
 
 ## 2. Verdicts
 
@@ -380,6 +409,54 @@ consumer that validates kinds.
   already published, quarantined, blocked, or never judged.
 - **Never judged.** A run cancelled mid-way (the worker stopped) keeps verdict NULL and
   its staged rows; nothing is published from it. The next run discovers its items again.
+- **A publish that died.** A run `succeeded` with verdict NULL had its publish die:
+  the process was killed (out of memory), or the transaction failed. Publishing is one
+  transaction, so it wrote nothing and publishing it again is safe. The worker's
+  five-minute maintenance job (`lawc.recover_stalled_jobs`,
+  [collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)) finds such a run
+  when it has staged items and nothing is still at it, and queues `lawc.publish_run` for
+  it on the `runs` queue. "Nothing still at it" comes from Postgres and procrastinate,
+  never from how long ago the run finished:
+  - no session holds the source's run lock. `run_pipeline` holds it from the start of
+    the run to the end of its publish, whether in a worker's job or an inline `lawc run`,
+    and Postgres drops it when the holder's connection ends, so a live publish holds it
+    however slow it is. The job reads it from `pg_locks` and never takes it, so it cannot
+    keep a run from starting;
+  - and no run job of the source (procrastinate `lock` `lawc.run:<key>`) is `doing` with
+    a worker that sent a heartbeat within `LAWC_WORKER_STALLED_AFTER_SECONDS`.
+
+  The publish job (`republish_run`) runs under the source's job lock and takes the run
+  lock itself: if a run or publish of the source holds it, the job does nothing. It
+  checks that the run is still unjudged, counts the attempt in
+  `run.stats["publish_recoveries"]` in a transaction of its own (a dying publish cannot
+  roll the count back), and publishes as the pipeline would. A republish *cancelled*
+  (a deploy's SIGTERM past the worker's grace) takes its attempt back, in a transaction
+  of its own, before it ends: a deploy is not a death. A killed process never runs that
+  step, so its attempt stays counted. Each run queued is logged
+  (`its publish died; queued to publish it again`) and counted in
+  `lawc_runs_dead_publishes_total{source}`. After `PUBLISH_RECOVERY_LIMIT` (2) attempts
+  that died too, the next one quarantines the run instead (`quarantine_unpublished`: the
+  reason says the publish died three times; nothing is published; the staged rows
+  stay), counted as `lawc_health_quarantines_total{check="apply"}`. The "run
+  quarantined" alert then fires, and the "source stale" alert already does once no run
+  has published for the source's threshold.
+
+  **Past the staging retention.** The retention job deletes a never-judged run's staged
+  items once it finished more than `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` (14) ago,
+  so what is left of them is not the run. The sweep, the publish job and `lawc publish`
+  use the retention job's own cutoff (`staging_cutoff`, on `run.finished_at`), so they
+  never publish such a run, and the retention job deletes nothing of a source whose run
+  lock is held, so the rows of a republish in progress are never deleted under it, even
+  if the cutoff passes meanwhile (the republish checks the age after taking the lock).
+  Such a run is left alone, verdict NULL, and not quarantined: a scheduled or manual
+  run's items are discovered again by later runs (they start from the last *published*
+  run), a quarantine would make the source's verdict gauge show an old run over its
+  newer ones, and the case needs a worker absent for the whole retention (the sweep
+  acts within minutes), when "source stale" fires anyway. A backfill is the exception:
+  collect its window again (`lawc publish` refuses with that advice, exit 2). By hand, `lawc publish <run_id>` does the
+  same without a cap (exit 0 published, 2 not waiting for a publish or past the
+  retention, 3 the source busy),
+  for a hand run with no worker to sweep it.
 - **Rediscovery.** `run_pipeline` starts discovery from the start of the source's last
   *published* run, minus `overlap_hours` (or `initial_lookback_days` ago before the
   first), not from the last run that merely succeeded. Items of a quarantined or held
@@ -387,9 +464,12 @@ consumer that validates kinds.
 
 **Concurrency.** Publishing takes `pg_advisory_xact_lock(PUBLISH_LOCK_CLASS,
 source_id)`, so two publishes of one source (a scheduled run and a release) take turns
-and each diffs against the other's result. The run lock (`lawc.runs.locking`) is
-released when collection ends, before publishing, so a second run of the source can
-collect meanwhile; whichever publishes second is compared with the first. The `stale`
+and each diffs against the other's result. `run_pipeline` keeps the run lock
+(`lawc.runs.locking`) until its publish ends (W26; before, it was released when
+collection ended), so a second run of the source waits for the first to be published
+(a job) or is refused as busy (`lawc run`), and a live publish is never taken for a
+dead one. A release, a takedown or a republish of the source still takes turns with it
+on the publish lock; whichever publishes second is compared with the first. The `stale`
 rules and superseded withdrawals (sections 3 and 7) keep an older observation from
 overwriting or withdrawing what a newer one published. Different sources
 publish in parallel; the change-feed trigger then orders their event writes.
@@ -397,7 +477,8 @@ publish in parallel; the change-feed trigger then orders their event writes.
 ## 9. Verification
 
 Verified on 2026-12-15 against Postgres 17 in the local stack with `uv run pytest
-tests/pipeline tests/e2e`, and the restore rule (W24) on 2026-12-16:
+tests/pipeline tests/e2e`, and the restore rule (W24), bounded publish memory and dead
+publishes (W26) on 2026-12-16:
 
 - restores (`test_apply_restore.py`): a work seen again after its withdrawal is
   restored with one `added` event and served by every read, its history included; a
@@ -450,3 +531,22 @@ tests/pipeline tests/e2e`, and the restore rule (W24) on 2026-12-16:
   (`tests/e2e/test_no_false_changes.py`)
 - the wiring: `lawc run`, `lawc release` and queued and scheduled jobs go through the
   pipeline (`tests/runs/test_cli.py`, `tests/runs/test_run_jobs.py`)
+- bounded publish memory (W26, `test_publish_memory.py`): the heap's peak while
+  publishing 80 documents stays within 1.5 times that of 8 (0.87 MB against 0.78 MB;
+  1.41 MB against 8.26 MB before), and no ORM object is carried from one item to the
+  next
+- dead publishes (W26, `tests/runs/test_dead_publish.py`, `tests/runs/test_cli_publish.py`):
+  the maintenance job queues a run left `succeeded` with no verdict and staged items, and
+  the publish job publishes it and counts the attempt; it finds nothing while a session
+  holds the source's run lock, while a run job of the source is `doing` with a live
+  heartbeat, or during `run_pipeline`'s own publish; a judged, cancelled or unstaged run
+  is never found; it queues one job per run however often it sweeps; a republish while
+  the source's run lock is held does nothing and counts nothing; a publish that dies on
+  every attempt is quarantined after two, with the verdict gauge and
+  `lawc_health_quarantines_total{check="apply"}` set; a republish cancelled mid-publish
+  leaves `publish_recoveries` as it was (absent, or 1) and re-raises; a run that finished
+  past the staging retention is not found by the sweep, a publish job queued before the
+  cutoff and run after it does nothing, and `lawc publish` refuses it; the retention
+  job deletes nothing of a source whose run lock is held; `lawc publish` publishes,
+  refuses an unknown, judged or unregistered run, and does nothing while the source is
+  busy
