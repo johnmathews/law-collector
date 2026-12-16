@@ -33,6 +33,11 @@
   of the staged items of finished runs past the retention (`prune_staged_items`). Not on
   `runs`: its one slot can hold a run for an hour, and recovery must not wait behind the
   run it is there to recover.
+- After the stalled jobs, the same five-minute job finds the runs whose publish died
+  (W26, `find_dead_publishes`: `succeeded`, no verdict, staged items, and nothing still
+  at them) and queues `lawc.publish_run` for each, on `runs` under the source's `lock`,
+  which publishes it again (`lawc.pipeline.service.republish_run`), a bounded number of
+  times, then quarantines it.
 
 procrastinate keeps its jobs in Postgres (ADR-0003); migration 0002 creates its tables.
 """
@@ -48,13 +53,27 @@ from procrastinate import App, JobContext, PsycopgConnector
 from procrastinate.exceptions import AlreadyEnqueued, ConnectorException
 from procrastinate.job_context import AbortReason
 from procrastinate.jobs import Status
-from sqlalchemy import delete, func, or_, select
+from prometheus_client import Counter as PromCounter
+from sqlalchemy import (
+    BigInteger,
+    ColumnElement,
+    Text,
+    cast,
+    column,
+    delete,
+    exists,
+    func,
+    or_,
+    select,
+    table,
+)
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute
 
 from lawc.blobstore import BlobStore
 from lawc.collectors.registry import RegisteredSource, Registry, UnknownSourceError
-from lawc.config import Settings
+from lawc.config import Settings, get_settings
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.db.models.staging import StagedItem
 from lawc.healer.incidents import (
@@ -68,7 +87,9 @@ from lawc.health import HealthEvaluator
 from lawc.health.checks import Check
 from lawc.health.triage import Action, TriageDecision
 from lawc.pipeline import VerdictProvider, default_verdict_provider, run_pipeline
-from lawc.runs.locking import SourceBusyError
+from lawc.pipeline.service import republish_run
+from lawc.pipeline.staging import staging_cutoff, staging_retention
+from lawc.runs.locking import RUN_LOCK_CLASS, SourceBusyError
 from lawc.runs.service import RunEnvironment
 from lawc.webhooks.jobs import RuntimeFactory
 from lawc.webhooks.jobs import register as register_webhooks
@@ -78,6 +99,14 @@ log = logging.getLogger("lawc.runs.jobs")
 QUEUE = "runs"
 RUN_TASK = "lawc.run_source"
 SCHEDULED_TASK = "lawc.scheduled_run"
+PUBLISH_TASK = "lawc.publish_run"
+"""Publishes again a run whose publish died (W26), on `runs` under the source's lock."""
+
+DEAD_PUBLISHES = PromCounter(
+    "lawc_runs_dead_publishes",
+    "Runs whose publish died, queued by the maintenance job to be published again.",
+    ["source"],
+)
 
 TRIAGE_QUEUE = "healer-triage"
 HEAL_QUEUE = "healer"
@@ -111,6 +140,11 @@ RETENTION_MAX_BATCHES = 20
 def run_lock(source_key: str) -> str:
     """procrastinate's lock (and queueing lock) for the run jobs of one source."""
     return f"lawc.run:{source_key}"
+
+
+def publish_lock(run_id: int) -> str:
+    """The queueing lock of a run's publish job: at most one waits per run."""
+    return f"lawc.publish:{run_id}"
 
 
 def triage_lock(run_id: int) -> str:
@@ -360,6 +394,147 @@ async def recover_stalled_jobs(app: App, *, stalled_after: float) -> list[Recove
 
 
 @dataclass(frozen=True)
+class DeadPublish:
+    """A run whose publish died: `succeeded`, no verdict, and nothing still at it."""
+
+    run_id: int
+    source_key: str
+
+
+_PG_LOCKS = table(
+    "pg_locks",
+    column("locktype"),
+    column("granted"),
+    column("database"),
+    column("classid"),
+    column("objid"),
+    column("objsubid"),
+)
+_PG_DATABASE = table("pg_database", column("oid"), column("datname"))
+_JOBS = table("procrastinate_jobs", column("status"), column("lock"), column("worker_id"))
+_WORKERS = table("procrastinate_workers", column("id"), column("last_heartbeat"))
+
+
+def run_lock_held(source_id: InstrumentedAttribute[int]) -> ColumnElement[bool]:
+    """Whether a session of this database holds the source's run lock, read from
+    `pg_locks` without taking it (`pg_try_advisory_lock(RUN_LOCK_CLASS, source_id)`: a
+    two-key advisory lock, so `objsubid` 2)."""
+    this_database = (
+        select(_PG_DATABASE.c.oid)
+        .where(_PG_DATABASE.c.datname == func.current_database())
+        .scalar_subquery()
+    )
+    return exists().where(
+        _PG_LOCKS.c.locktype == "advisory",
+        _PG_LOCKS.c.granted.is_(True),
+        _PG_LOCKS.c.database == this_database,
+        cast(_PG_LOCKS.c.classid, BigInteger) == RUN_LOCK_CLASS,
+        cast(_PG_LOCKS.c.objid, BigInteger) == source_id,
+        _PG_LOCKS.c.objsubid == 2,
+    )
+
+
+async def find_dead_publishes(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    stalled_after: float,
+    retention: timedelta,
+    now: datetime | None = None,
+) -> list[DeadPublish]:
+    """The runs whose publish died: `succeeded`, verdict NULL, with staged items,
+    finished within the staging `retention`, and nothing still at them.
+
+    "Nothing still at them" comes from Postgres and procrastinate, never from elapsed
+    time: no session holds the source's run lock (the pipeline holds it from the start
+    of a run to the end of its publish, a `lawc run` as a worker's job, and Postgres
+    drops it when the holder's connection ends), and no run job of the source is
+    `doing` with a worker that sent a heartbeat in the last `stalled_after` seconds.
+    The lock is read from `pg_locks`, never taken, so the check cannot keep a run from
+    starting. A live publish holds the lock, so it is never found, however long it takes.
+
+    A run that finished before the staging cutoff (`staging_cutoff`, the retention job's
+    own) is left alone: the retention job is deleting its staged items, so what is left
+    of them is not the run (docs/pipeline.md §8).
+    """
+    live_job = exists().where(
+        cast(_JOBS.c.status, Text) == Status.DOING.value,
+        _JOBS.c.lock == func.concat("lawc.run:", Source.key),
+        _WORKERS.c.id == _JOBS.c.worker_id,
+        _WORKERS.c.last_heartbeat > func.now() - timedelta(seconds=stalled_after),
+    )
+    query = (
+        select(Run.id, Source.key)
+        .join(Source, Source.id == Run.source_id)
+        .where(
+            Run.status == RunStatus.SUCCEEDED,
+            Run.verdict.is_(None),
+            Run.finished_at >= staging_cutoff(retention, now),
+            exists().where(StagedItem.run_id == Run.id),
+            ~run_lock_held(Run.source_id),
+            ~live_job,
+        )
+        .order_by(Run.id)
+    )
+    async with sessions() as session:
+        rows = await session.execute(query)
+        return [DeadPublish(run_id=run_id, source_key=key) for run_id, key in rows]
+
+
+async def defer_publish(app: App, source_key: str, run_id: int) -> int:
+    """Queue `lawc.publish_run` for a run whose publish died; return the job id.
+
+    On `runs` under the source's `lock`, so it never runs beside a run job of the
+    source. Raises AlreadyEnqueued when one already waits for the run.
+    """
+    job_id: int = (
+        await app.tasks[PUBLISH_TASK]
+        .configure(
+            lock=run_lock(source_key),
+            queueing_lock=publish_lock(run_id),
+            task_kwargs={"source": source_key, "run_id": run_id},
+        )
+        .defer_async()
+    )
+    return job_id
+
+
+async def recover_dead_publishes(
+    app: "RunApp",
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    stalled_after: float,
+    retention: timedelta,
+) -> list[dict[str, Any]]:
+    """Queue a publish job for each run whose publish died (`find_dead_publishes`).
+
+    Each one queued is logged and counted (`lawc_runs_dead_publishes_total`). A run of
+    a source the registry no longer knows is logged and left; one whose job already
+    waits is left to it.
+    """
+    queued: list[dict[str, Any]] = []
+    found = await find_dead_publishes(sessions, stalled_after=stalled_after, retention=retention)
+    for dead in found:
+        extra = {"source": dead.source_key, "run_id": dead.run_id}
+        try:
+            app.registry.get(dead.source_key)
+        except UnknownSourceError:
+            log.error("a run's publish died, and its source is not registered", extra=extra)
+            continue
+        try:
+            job_id = await defer_publish(app, dead.source_key, dead.run_id)
+        except AlreadyEnqueued:
+            continue
+        DEAD_PUBLISHES.labels(dead.source_key).inc()
+        log.warning(
+            "run %s: its publish died; queued to publish it again",
+            dead.run_id,
+            extra={**extra, "job_id": job_id},
+        )
+        queued.append({"run_id": dead.run_id, "source": dead.source_key, "job_id": job_id})
+    return queued
+
+
+@dataclass(frozen=True)
 class Pruned:
     """What one retention job did: items deleted, and items past the retention it left
     for the next job (counted only when it stopped at its cap, else 0)."""
@@ -388,9 +563,13 @@ async def prune_staged_items(
     a fix), and of each source's latest published run (the healer's last-good evidence,
     `lawc.healer.bundle.find_evidence`). Published, blocked and never-judged runs need
     theirs no more: a published run's text is in the published tables, and the others
-    are discovered again by later runs. The run rows themselves stay.
+    are discovered again by later runs. The run rows themselves stay. Nothing of a
+    source whose run lock is held (a run, or a publish or republish, may be reading its
+    rows) is deleted until the lock is free. The cutoff is `staging_cutoff`, which the
+    dead-publish sweep and `republish_run` share: a run they may still publish is never
+    one this job deletes from.
     """
-    cutoff = (now or _utcnow()) - older_than
+    cutoff = staging_cutoff(older_than, now)
     latest_published = (
         select(func.max(Run.id))
         .where(Run.verdict == RunVerdict.PUBLISHABLE)
@@ -401,6 +580,9 @@ async def prune_staged_items(
         Run.finished_at < cutoff,
         or_(Run.verdict.is_(None), Run.verdict.not_in([RunVerdict.HELD, RunVerdict.QUARANTINED])),
         Run.id.not_in(latest_published),
+        # Never under a run or (re)publish of the source, which may be reading them: a
+        # republish streams its rows one at a time (docs/pipeline.md §8).
+        ~run_lock_held(Run.source_id),
     )
     expired_items = StagedItem.run_id.in_(expired_runs)
     total, capped = 0, True
@@ -527,6 +709,21 @@ def create_app(
     ) -> dict[str, Any]:
         return await _run(context, source, RunKind(kind), route, since, start, end)
 
+    @app.task(name=PUBLISH_TASK, queue=QUEUE)
+    async def publish_task(source: str, run_id: int) -> dict[str, Any]:
+        if environment is None:
+            msg = "this app was built without a run environment; it can only defer jobs"
+            raise RuntimeError(msg)
+        settings = maintenance.settings if maintenance is not None else get_settings()
+        result = await republish_run(
+            environment(),
+            registry.get(source),
+            run_id,
+            provider=provider,
+            retention=staging_retention(settings),
+        )
+        return result.summary()
+
     @app.task(name=SCHEDULED_TASK, queue=QUEUE, pass_context=True)
     async def scheduled_run(context: JobContext, timestamp: int, source: str) -> dict[str, Any]:
         log.info("scheduled run due", extra={"source": source, "timestamp": timestamp})
@@ -557,15 +754,28 @@ def _register_maintenance(app: RunApp, maintenance: Maintenance | None) -> None:
 
     @app.task(name=STALLED_TASK, queue=MAINTENANCE_QUEUE)
     async def recover_task(timestamp: int) -> dict[str, Any]:
-        stalled_after = needed().settings.worker_stalled_after_seconds
+        runtime = needed()
+        stalled_after = runtime.settings.worker_stalled_after_seconds
         recovered = await recover_stalled_jobs(app, stalled_after=stalled_after)
-        return {"recovered": [{"id": job.id, "status": job.status.value} for job in recovered]}
+        # After the stalled jobs: a dead run job no longer hides its source's runs.
+        republish = await recover_dead_publishes(
+            app,
+            runtime.sessions,
+            stalled_after=stalled_after,
+            retention=staging_retention(runtime.settings),
+        )
+        return {
+            "recovered": [{"id": job.id, "status": job.status.value} for job in recovered],
+            "dead_publishes": republish,
+        }
 
     @app.task(name=RETENTION_TASK, queue=MAINTENANCE_QUEUE)
     async def retention_task(timestamp: int) -> dict[str, Any]:
         runtime = needed()
         days = runtime.settings.worker_staged_item_retention_days
-        pruned = await prune_staged_items(runtime.sessions, older_than=timedelta(days=days))
+        pruned = await prune_staged_items(
+            runtime.sessions, older_than=staging_retention(runtime.settings)
+        )
         return {"deleted": pruned.deleted, "remaining": pruned.remaining, "older_than_days": days}
 
     if maintenance is not None:

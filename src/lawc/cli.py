@@ -32,6 +32,7 @@ Sources:
     lawc backfill <source> --from DATE --to DATE
     lawc discover <source> --date DATE
     lawc release <run_id>        publish a run the pipeline held for review
+    lawc publish <run_id>        publish again a run whose publish died (docs/pipeline.md §8)
     lawc replay <source>         re-parse the golden fixtures and compare every field
     lawc new-source <name>       scaffold a source package from the template
 
@@ -58,6 +59,7 @@ from pathlib import Path
 
 import httpx2
 from procrastinate.exceptions import AlreadyEnqueued
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc import __version__
@@ -87,11 +89,19 @@ from lawc.collectors.base import CollectorError, DocRefKind, SourceHttp, Unknown
 from lawc.collectors.registry import Registry, RegistryError, UnknownSourceError
 from lawc.collectors.scaffold import ScaffoldError, scaffold_source
 from lawc.config import Settings, get_settings
-from lawc.db.models import RunKind, RunVerdict
+from lawc.db.models import Run, RunKind, RunVerdict, Source
 from lawc.db.session import create_engine, create_session_factory
 from lawc.fetch import Fetcher, FetchError
 from lawc.logging import configure_logging
-from lawc.pipeline import PublishFailedError, ReleaseRefusedError, release_run, run_pipeline
+from lawc.pipeline import (
+    PublishFailedError,
+    ReleaseRefusedError,
+    default_verdict_provider,
+    release_run,
+    run_pipeline,
+)
+from lawc.pipeline.service import republish_run
+from lawc.pipeline.staging import staging_retention
 from lawc.roles import run_api
 from lawc.runs.jobs import conninfo_from_url, create_app, defer_run
 from lawc.runs.locking import SourceBusyError
@@ -199,6 +209,9 @@ def _parser() -> argparse.ArgumentParser:
     release = commands.add_parser("release", help="publish a run held for review")
     release.add_argument("run_id", type=int, help="the held run's id (`lawc run` prints it)")
     release.add_argument("--reason", help="why it is released, kept in the run's verdict_reason")
+
+    publish = commands.add_parser("publish", help="publish again a run whose publish died")
+    publish.add_argument("run_id", type=int, help="the run's id: succeeded, with no verdict")
 
     replay = commands.add_parser("replay", help="re-parse golden fixtures and compare values")
     replay.add_argument("source")
@@ -417,6 +430,56 @@ async def _release(args: argparse.Namespace, settings: Settings) -> int:
     finally:
         await environment.aclose()
     _print_json(outcome.summary())
+    return EXIT_OK
+
+
+async def _publish(args: argparse.Namespace, settings: Settings) -> int:
+    """Publish again, by hand, a run whose publish died (no cap on attempts)."""
+    registry = load_registry()
+    environment = open_environment(settings)
+    try:
+        async with environment.session_factory() as session:
+            key = await session.scalar(
+                select(Source.key)
+                .join(Run, Run.source_id == Source.id)
+                .where(Run.id == args.run_id)
+            )
+        if key is None:
+            _error(f"there is no run with id {args.run_id}; `lawc run` prints it as run_id")
+            return EXIT_USAGE
+        try:
+            source = registry.get(key)
+        except UnknownSourceError as error:
+            _error(str(error.args[0]))
+            return EXIT_USAGE
+        result = await republish_run(
+            environment,
+            source,
+            args.run_id,
+            provider=default_verdict_provider(),
+            retention=staging_retention(settings),
+            limit=None,
+        )
+    finally:
+        await environment.aclose()
+    if result.status == "busy":
+        _error(f"a run or publish of {source.key} holds its lock; try again when it ends")
+        return EXIT_BUSY
+    if result.status == "not_pending":
+        _error(
+            f"run {args.run_id} is not waiting for a publish: only a succeeded run with no "
+            "verdict is (it is judged, still running, failed or cancelled)"
+        )
+        return EXIT_USAGE
+    if result.status == "expired":
+        _error(
+            f"run {args.run_id} finished more than {settings.worker_staged_item_retention_days} "
+            "days ago, past the staging retention: its staged items are being deleted, so it "
+            f"is not published; collect again (`lawc run {source.key}`, or `lawc backfill` "
+            "its window for a backfill)"
+        )
+        return EXIT_USAGE
+    _print_json(result.summary())
     return EXIT_OK
 
 
@@ -785,6 +848,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await _run_or_backfill(args, settings)
     if args.command == "release":
         return await _release(args, settings)
+    if args.command == "publish":
+        return await _publish(args, settings)
     if args.command == "keys":
         return await _keys(args, settings)
     if args.command == "accounts":

@@ -21,7 +21,9 @@ gauges from the verdict it stored (`lawc.health.record_judged`), so they never s
 verdict the database does not hold (docs/health.md §7.1).
 
 `release_run` publishes a held run the same way, against the state current at release,
-without asking for a verdict again. `takedown` withdraws a work or an expression on
+without asking for a verdict again. `quarantine_unpublished` gives the verdict
+`quarantined`, without applying anything, to a run whose publish died too often
+(`lawc.pipeline.service.republish_run`). `takedown` withdraws a work or an expression on
 request, outside any run. docs/pipeline.md §3, §6 and §7 give the rules.
 """
 
@@ -56,7 +58,7 @@ from lawc.pipeline.errors import (
     RunNotFinishedError,
     UnknownRunError,
 )
-from lawc.pipeline.staging import StagedItemError, load_staged
+from lawc.pipeline.staging import StagedItemError, stream_staged
 from lawc.pipeline.verdicts import ChangeSummary, RunFacts, RunReview, Verdict, VerdictProvider
 
 log = logging.getLogger("lawc.pipeline")
@@ -173,15 +175,20 @@ async def _published_works(session: AsyncSession, source_id: int) -> int:
 
 
 async def _apply_all(publisher: Applier, run_id: int) -> str | None:
-    """Apply a run's staged items; return why it failed, or None."""
+    """Apply a run's staged items, streamed one at a time; return why it failed, or None.
+
+    Memory stays flat however large the run (docs/pipeline.md §1.1): one staged document
+    is held at a time, `Applier.apply` flushes each item's rows before the next is read,
+    and the session's identity map holds flushed objects weakly, so nothing of an applied
+    item is kept but the ids and pending events the applier needs.
+    """
     try:
-        staged = await load_staged(publisher.session, run_id)
-        for entry in staged:
+        async for entry in stream_staged(publisher.session, run_id):
             await publisher.apply(entry)
         await publisher.session.flush()
     except (StagedItemError, ApplyError) as error:
         return f"could not compute the change set: {error}"
-    except Exception as error:  # the final flush: no single item to name
+    except Exception as error:  # reading the staged rows: no single item to name
         return f"could not compute the change set: {short_error(error)}"
     return None
 
@@ -320,6 +327,51 @@ async def publish_run(
     from lawc.health import record_judged
 
     record_judged(outcome, finished_at=finished_at, provider=provider, failed_closed=failed_closed)
+    return outcome
+
+
+async def quarantine_unpublished(
+    session_factory: async_sessionmaker[AsyncSession],
+    run_id: int,
+    *,
+    reason: str,
+    provider: VerdictProvider,
+) -> PublishOutcome:
+    """Quarantine a finished, unjudged run without applying its staged items.
+
+    For a run whose publish died again and again (docs/pipeline.md §8): publishing it
+    once more would die too. Nothing is published and the staged items stay. The health
+    metrics count it as a failed apply (`check="apply"`), so the verdict gauge, and the
+    "run quarantined" alert, show it. Raises `UnknownRunError`, `RunNotFinishedError` or
+    `RunAlreadyJudgedError` as `publish_run` does.
+    """
+    async with session_factory() as session, session.begin():
+        locked = await _lock_run(session, run_id)
+        if locked is None:
+            raise UnknownRunError(run_id)
+        run = locked.facts
+        if run.status is RunStatus.RUNNING:
+            raise RunNotFinishedError(run_id)
+        if locked.verdict is not None:
+            raise RunAlreadyJudgedError(run_id, locked.verdict.value)
+        await _source_lock(session, run.source_id)
+        changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
+        verdict = Verdict(RunVerdict.QUARANTINED, reason)
+        written, finished_at = await _record(session, run, verdict, changes, [])
+
+    outcome = PublishOutcome(
+        run_id=run_id,
+        source_key=run.source_key,
+        verdict=verdict.verdict,
+        reason=verdict.reason,
+        published=False,
+        changes=changes,
+        events=written,
+    )
+    _count(outcome)
+    from lawc.health import record_judged  # not at the top: see publish_run
+
+    record_judged(outcome, finished_at=finished_at, provider=provider, failed_closed="apply")
     return outcome
 
 

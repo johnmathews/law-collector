@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the collector and run tests](../tests/runs/test_run_service.py), [the run, triage and heal jobs](../tests/runs/test_run_jobs.py), [the worker's queue wiring](../tests/webhooks/test_worker_wiring.py), [stalled jobs and shutdown](../tests/runs/test_stalled_jobs.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-16. **Last verified:** 2026-12-16 ([the collector and run tests](../tests/runs/test_run_service.py), [the run, triage and heal jobs](../tests/runs/test_run_jobs.py), [the worker's queue wiring](../tests/webhooks/test_worker_wiring.py), [stalled jobs and shutdown](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help` on 2026-12-15). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -245,7 +245,7 @@ out-of-scope collection or class, or an item with no text in a collected languag
 ## 7. Scheduling, locking and the job queue
 
 The worker (`lawc worker`) runs procrastinate on Postgres. `lawc.runs.jobs` defines
-two tasks on the `runs` queue:
+three tasks on the `runs` queue:
 
 - `lawc.scheduled_run`, registered once per **enabled** source as a periodic job with
   the source's `cron` and `timezone` (`periodic_id` is the source key). procrastinate
@@ -253,8 +253,13 @@ two tasks on the `runs` queue:
 - `lawc.run_source`, for runs asked for by `lawc run --defer`, `lawc backfill
   --defer`, or the triage job (a retry on the run's route, or a fallback `route`),
   due after a delay (`defer_run(..., delay=)`).
+- `lawc.publish_run`, queued by the housekeeping job below for a run whose publish
+  died; it publishes that run again (`lawc.pipeline.service.republish_run`). It carries
+  the source's `lock` `lawc.run:<key>`, so it never runs beside a run job of the
+  source, and its own `queueing_lock` `lawc.publish:<run_id>`, so it never stops a
+  scheduled run from being queued.
 
-Both run the source through `lawc.pipeline.run_pipeline`. The verdict provider is the
+The first two run the source through `lawc.pipeline.run_pipeline`. The verdict provider is the
 `verdicts` argument of `create_app`, by default W10's health evaluator
 (`lawc.pipeline.default_verdict_provider()`).
 
@@ -310,6 +315,21 @@ recover. Both are short, so triage waits seconds behind them at most.
   deploy the old worker's last heartbeat is seconds old. (procrastinate deletes the row
   of a worker silent for 30 s when a new worker starts; its jobs then count as stalled
   at once, and the next tick, within 5 minutes, recovers them.)
+
+  Then, in the same job (W26), the runs whose publish died: `succeeded`, verdict NULL,
+  with staged items, finished within the staging retention (the retention job's own
+  cutoff), no session holding the source's run lock (read from `pg_locks`, never
+  taken), and no run job of the source `doing` with a heartbeat younger than
+  `LAWC_WORKER_STALLED_AFTER_SECONDS`. Elapsed time plays no part, so a slow publish,
+  which holds the run lock to its end, is never taken for a dead one. Each is logged,
+  counted in `lawc_runs_dead_publishes_total{source}` and given a `lawc.publish_run`
+  job; one already waiting for the run is left to it. The job takes the run lock (taken:
+  it does nothing), counts the attempt in `run.stats["publish_recoveries"]` and
+  publishes; after two attempts that died too it quarantines the run, which the "run
+  quarantined" alert shows. A republish cancelled by a stopping worker takes its attempt
+  back; one queued before the retention cutoff and run after it does nothing. A dead run job is recovered first, in the same pass, so its
+  lock no longer hides the source. `lawc publish <run_id>` does the same by hand, with
+  no cap ([pipeline §8](pipeline.md#8-held-and-quarantined-runs)).
 - `lawc.prune_staged_items`, every hour at minute 17. It deletes the staged items of
   runs that finished more than `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` (14) ago, a
   thousand per transaction and at most twenty transactions per job, then logs how many
@@ -317,7 +337,10 @@ recover. Both are short, so triage waits seconds behind them at most.
   keeps those of a run still `running`, `held` (`lawc release` publishes them) or
   `quarantined` (they are reprocessed), and of each source's latest publishable run (the
   repair agent's evidence, [repair agent §9](repair-agent.md#9-incidents)). The run rows
-  stay.
+  stay. It deletes nothing of a source whose run lock is held (W26: a run, or a
+  republish streaming a run's rows), and its cutoff is the one the dead-publish sweep
+  uses, so it never deletes from a run that may still be published
+  ([pipeline §8](pipeline.md#8-held-and-quarantined-runs)).
 
 Two locks keep runs of one source apart:
 
@@ -326,9 +349,11 @@ Two locks keep runs of one source apart:
    one is `doing`, and at most one more waits (`AlreadyEnqueued` otherwise).
 2. **The run lock.** `run_source` holds a Postgres session advisory lock,
    `pg_try_advisory_lock(1818326883, source_id)`, on its own connection for the whole
-   run. This also covers inline `lawc run` and any process the job lock cannot see.
-   Postgres releases it when the connection ends, so a crashed worker never leaves a
-   source locked. A job that finds the lock taken ends with `status: busy` and no run.
+   run; `run_pipeline` takes it first (`holding_source`) and keeps it until the run is
+   published (W26), so the lock shows a publish in progress too. This also covers
+   inline `lawc run` and any process the job lock cannot see. Postgres releases it when
+   the connection ends, so a crashed worker never leaves a source locked. A job that
+   finds the lock taken ends with `status: busy` and no run.
 
 The worker serves `/metrics` on `LAWC_METRICS_PORT` (9100). Started before the
 migrations (a fresh `make up`), it waits, logging `run make migrate`, until
@@ -368,6 +393,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc backfill <key> --from D --to D [--route R] [--defer]` | collects a date window (inclusive) |
 | `lawc discover <key> --date D [--route R]` | runs discovery alone, from the start of day D (UTC) to now, through the real fetch layer with the source's host policies: prints each reference (kind, native id, version id) and the counts; downloads no document and writes nothing to the database or the blob store |
 | `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)) |
+| `lawc publish <run_id>` | publishes a finished run that was never judged, because its publish died (the worker was killed mid-publish); the maintenance sweep does this on its own, at most twice ([held and quarantined runs](pipeline.md#8-held-and-quarantined-runs)); exit `3` while the source is busy |
 | `lawc replay <key> [--case C] [--update]` | replays golden fixtures (section 4) |
 | `lawc new-source <key> [--dest DIR]` | scaffolds a source package |
 | `lawc keys create --owner O [--label L] [--quota N]` | issues an API key and prints it once; `lawc keys list` lists keys without their secrets, `lawc keys revoke <prefix>` revokes one at once ([keys from the command line](api.md#9-keys-from-the-command-line)) |
