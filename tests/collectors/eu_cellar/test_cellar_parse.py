@@ -7,6 +7,8 @@ quietly lose it.
 
 import io
 import json
+import struct
+import tracemalloc
 import zipfile
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -14,12 +16,20 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue
 
-from lawc.collectors.base import DocRef, NormalizedDocument, ParseError, RawSnapshot
+from lawc.collectors.base import (
+    DocRef,
+    NormalizedDocument,
+    NormalizedProvision,
+    ParseError,
+    RawSnapshot,
+)
+from lawc.collectors.eu_cellar import formex
 from lawc.collectors.eu_cellar.document import declared_schema, parse_document
+from lawc.collectors.registry import load_source_package
 from lawc.runs.replay import FixtureMeta
 
 FIXTURES = Path(__file__).resolve().parents[3] / "src/lawc/collectors/eu_cellar/fixtures"
-SCHEMAS = ("formex-05", "formex-06", "xhtml")
+SCHEMAS = tuple(load_source_package(FIXTURES.parent).config.schema_versions)
 NOTICE = "642e787c-f503-11f1-a9c0-01aa75ed71a1"
 GDPR_CONSOLIDATION = "5f2552c2-cc45-11e6-ad7c-01aa75ed71a1"
 
@@ -43,6 +53,10 @@ def paths(document: NormalizedDocument, prefix: str) -> list[str]:
 
 def aliases(document: NormalizedDocument) -> set[tuple[str, str]]:
     return {(alias.scheme, alias.value) for alias in document.work.aliases}
+
+
+def provision(document: NormalizedDocument, path: str) -> NormalizedProvision:
+    return next(p for p in document.provisions if p.path == path)
 
 
 # --- the GDPR, as published and consolidated ------------------------------------------ #
@@ -262,14 +276,76 @@ def test_a_reference_without_its_metadata_is_refused() -> None:
         parse("oj_c_notice_en", hints={})
 
 
+# --- the older Formex schemas: formex-02 (2005) and formex-03 (2006) ------------------- #
+
+
+def test_source_toml_declares_every_formex_family_cellar_served() -> None:
+    """W27: run 2 on 2026-12-16 met formex-02 and formex-03; both read like formex-05."""
+    assert SCHEMAS == ("formex-02", "formex-03", "formex-05", "formex-06", "xhtml")
+
+
+def test_a_formex_02_directive_reads_like_a_formex_05_act() -> None:
+    document = parse("formex02_directive_en")
+    expression = document.expression
+    assert (expression.source_format, expression.schema_version) == ("formex", "formex-02")
+    assert expression.metadata["schema_file"] == "formex-02.00-20050101"
+    assert expression.title is not None
+    assert expression.title.startswith("Commission Directive 2005/28/EC of 8 April 2005 laying")
+    assert expression.valid_from == date(2005, 4, 9)  # OJ L 91 of 9 April 2005
+    assert expression.published_on == date(2005, 4, 9)
+    assert document.work.type == "resource_legal"
+    assert ("celex", "32005L0028") in aliases(document)
+    assert paths(document, "rct_") == [f"rct_{n}" for n in range(1, 13)]
+    assert paths(document, "art_") == [f"art_{n}" for n in range(1, 34)]
+    article = provision(document, "art_10")
+    assert (article.number, article.heading) == ("10", None)  # the act has no subtitles
+    assert article.text.splitlines()[:2] == [
+        "1. In order to obtain the authorisation the applicant must meet at least the "
+        "following requirements:",
+        "(a) specify in his application the types of medicinal products and pharmaceutical "
+        "forms to be manufactured or imported;",
+    ]
+    text = provision(document, "txt").text
+    assert "CHAPTER 7\nFINAL PROVISIONS" in text  # chapter titles are text, as in the GDPR
+    assert "Done at Brussels, 8 April 2005." in text
+    assert "\nnote 1: OJ L 121, 1.5.2001, p. 34." in text
+
+
+def test_a_formex_03_regulation_keeps_its_annex_file_and_quotation_marks() -> None:
+    document = parse("formex03_regulation_en")
+    assert document.expression.schema_version == "formex-03"
+    assert document.expression.metadata["schema_file"] == "formex-03.00-20051001"
+    assert document.expression.valid_from == date(2006, 12, 22)  # OJ L 367 of 22.12.2006
+    assert [p.path for p in document.provisions] == [
+        "txt",
+        *(f"rct_{n}" for n in range(1, 12)),
+        *(f"art_{n}" for n in range(1, 7)),
+        "anx_1",
+    ]
+    assert "hereinafter \u2018essential substances\u2019," in provision(document, "rct_5").text
+    annex = provision(document, "anx_1")  # the descriptor's DOC.SUB.PUB file
+    assert annex.heading == "ANNEX"
+    lines = annex.text.splitlines()
+    assert lines[:3] == [
+        "List of substances essential for the treatment of equidae",
+        "The withdrawal period for each of the substances on the following list shall be "
+        "six months.",
+        "Indication | Active substance | Justification and explanation of use",
+    ]
+    # TI.BLK, a block title inside the table, is a line of its own.
+    assert (
+        lines[3] == "Anaesthetics, analgesics and substances used in association with anaesthesia"
+    )
+
+
 # --- Formex edge cases, on edited files ------------------------------------------------ #
 
 
-def _zip(files: dict[str, str]) -> bytes:
+def _zip(files: dict[str, str | bytes], compression: int = zipfile.ZIP_DEFLATED) -> bytes:
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        for name, text in files.items():
-            archive.writestr(name, text)
+    with zipfile.ZipFile(buffer, "w", compression=compression) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
     return buffer.getvalue()
 
 
@@ -280,15 +356,19 @@ SCHEMA = (
 )
 
 
-def _act(body: str, schema: str = SCHEMA) -> bytes:
-    return _zip(
-        {
-            "X.doc.fmx.xml": f'<DOC {schema}><FMX><DOC.MAIN.PUB><REF.PHYS FILE="X.xml"/>'
-            "</DOC.MAIN.PUB></FMX></DOC>",
-            "X.xml": f"<ACT {schema}><BIB.INSTANCE><LG.DOC>EN</LG.DOC></BIB.INSTANCE>"
-            f"<ENACTING.TERMS>{body}</ENACTING.TERMS></ACT>",
-        }
-    )
+def _act(
+    body: str,
+    schema: str = SCHEMA,
+    extra: dict[str, str | bytes] | None = None,
+    compression: int = zipfile.ZIP_DEFLATED,
+) -> bytes:
+    files: dict[str, str | bytes] = {
+        "X.doc.fmx.xml": f'<DOC {schema}><FMX><DOC.MAIN.PUB><REF.PHYS FILE="X.xml"/>'
+        "</DOC.MAIN.PUB></FMX></DOC>",
+        "X.xml": f"<ACT {schema}><BIB.INSTANCE><LG.DOC>EN</LG.DOC></BIB.INSTANCE>"
+        f"<ENACTING.TERMS>{body}</ENACTING.TERMS></ACT>",
+    }
+    return _zip(files | (extra or {}), compression)
 
 
 def test_articles_quoted_in_an_amendment_stay_text_of_the_amending_article() -> None:
@@ -339,7 +419,6 @@ def test_a_file_without_text_is_refused() -> None:
     ("body", "message"),
     [
         (_zip({"X.doc.fmx.xml": "<DOC/>"}), "no Formex document"),
-        (_zip({f"f{n}.xml": "<ACT/>" for n in range(301)}), "files"),
         (_act('<!ENTITY a "b">'), "ENTITY"),
         (b"PK\x03\x04 not really a zip", "ZIP"),
         (b"%PDF-1.7", "neither a Formex ZIP nor XHTML"),
@@ -350,6 +429,144 @@ def test_broken_or_hostile_files_are_refused(body: bytes, message: str) -> None:
         parse("oj_c_notice_en", body)
 
 
+# --- the ZIP's bounds: a hostile or broken archive fails cleanly ------------------------ #
+
+ARTICLE = '<ARTICLE IDENTIFIER="001"><ALINEA>In force.</ALINEA></ARTICLE>'
+TIFF = b"II*\x00" + bytes(range(256)) * 8  # 2 KiB, like CELLAR's glyph images
+
+
+def _images(count: int) -> dict[str, str | bytes]:
+    """`count` TIFF members, as a consolidation carries for its formulas and glyphs."""
+    return {f"L_202501094EN.{n:06d}.fmx.tif": TIFF for n in range(count)}
+
+
+def test_a_consolidation_with_389_files_parses() -> None:
+    """W27: 32012R0036 and 32013D0255 come as 2 XML files and 387 TIFF images (1.3 MB)."""
+    body = _act(
+        ARTICLE + '<INCL.ELEMENT FILEREF="L_202501094EN.000001.fmx.tif"/>', extra=_images(387)
+    )
+    assert len(zipfile.ZipFile(io.BytesIO(body)).namelist()) == 389
+    document = parse("oj_c_notice_en", body)
+    assert [(p.path, p.text) for p in document.provisions] == [("art_1", "In force.")]
+
+
+def test_the_member_count_is_bounded_far_above_real_acts() -> None:
+    limit = formex.MAX_MEMBERS
+    assert limit >= 2000  # five times the 389 of the largest act seen
+    assert parse("oj_c_notice_en", _act(ARTICLE, extra=_images(limit - 2))).provisions
+    with pytest.raises(ParseError, match=f"{limit + 1} members, more than {limit}"):
+        parse("oj_c_notice_en", _act(ARTICLE, extra=_images(limit - 1)))
+
+
+def test_a_member_over_the_size_bound_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", len(TIFF))
+    assert parse("oj_c_notice_en", _act(ARTICLE, extra={"a.tif": TIFF})).provisions
+    body = _act(ARTICLE, extra={"a.tif": TIFF + b"!"})
+    with pytest.raises(ParseError, match=f"a.tif unpacks to {len(TIFF) + 1} bytes, more than"):
+        parse("oj_c_notice_en", body)
+    assert declared_schema(body) is None  # refused, not guessed
+
+
+def test_a_zip_over_the_total_bound_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = _act(ARTICLE, extra=_images(3))
+    total = sum(info.file_size for info in zipfile.ZipFile(io.BytesIO(body)).infolist())
+    monkeypatch.setattr(formex, "MAX_UNCOMPRESSED", total - 1)
+    with pytest.raises(ParseError, match=f"unpacks to {total} bytes in all, more than {total - 1}"):
+        parse("oj_c_notice_en", body)
+
+
+def test_a_member_that_expands_like_a_zip_bomb_is_refused() -> None:
+    """2 MiB of zeros deflates to about 2 KiB, a ratio near 1,000; Formex XML is under 10."""
+    bomb = bytes(2 * 1024 * 1024)
+    body = _act(ARTICLE, extra={"filler.tif": bomb})
+    with pytest.raises(ParseError, match=r"filler\.tif expands"):
+        parse("oj_c_notice_en", body)
+    info = zipfile.ZipFile(io.BytesIO(body)).getinfo("filler.tif")
+    assert info.file_size / info.compress_size > formex.MAX_RATIO
+    # The ratio applies above MIN_RATIO_SIZE: a small, very compressible member is harmless.
+    small = bytes(formex.MIN_RATIO_SIZE)
+    assert parse("oj_c_notice_en", _act(ARTICLE, extra={"small.tif": small})).provisions
+
+
+def test_a_corrupt_member_is_a_parse_error_not_a_crash() -> None:
+    """A member whose bytes do not match its CRC (a broken or edited archive)."""
+    body = _act(ARTICLE, compression=zipfile.ZIP_STORED)
+    broken = body.replace(b"In force.", b"In forcE.")
+    assert broken != body
+    with pytest.raises(ParseError, match=r"X\.xml cannot be read"):
+        parse("oj_c_notice_en", broken)
+    assert declared_schema(broken) is None
+
+
+def _lie(body: bytes, name: str, size: int) -> bytes:
+    """`body` with member `name` declaring `size` unpacked bytes, in its local header and
+    its central-directory entry alike (offsets from the ZIP specification, APPNOTE 4.3)."""
+    data = bytearray(body)
+    local = zipfile.ZipFile(io.BytesIO(body)).getinfo(name).header_offset
+    assert data[local : local + 4] == b"PK\x03\x04"
+    struct.pack_into("<I", data, local + 22, size)
+    start = data.find(b"PK\x01\x02")
+    while start != -1:
+        (length,) = struct.unpack_from("<H", data, start + 28)
+        if data[start + 46 : start + 46 + length] == name.encode():
+            struct.pack_into("<I", data, start + 24, size)
+            return bytes(data)
+        start = data.find(b"PK\x01\x02", start + 4)
+    raise AssertionError(name)
+
+
+def test_a_member_that_lies_about_its_size_is_refused_without_inflating_it() -> None:
+    """A main file that declares 1,000 bytes but inflates to 32 MiB passes every header
+    check. zipfile's `read()` inflates up to 1 GiB before it truncates to the declared
+    size, so the parser reads in chunks: the peak stays far below what the member holds."""
+    inflated = 32 * 1024 * 1024
+    body = _lie(_act(ARTICLE + " " * inflated), "X.xml", 1000)
+    assert len(body) < inflated // 100
+    assert zipfile.ZipFile(io.BytesIO(body)).getinfo("X.xml").file_size == 1000
+    tracemalloc.start()
+    try:
+        with pytest.raises(ParseError, match=r"member X\.xml cannot be read"):
+            parse("oj_c_notice_en", body)
+        assert declared_schema(body) is None
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 4 * 1024 * 1024, f"peak {peak} bytes"
+
+
+def test_a_member_neither_stored_nor_deflated_is_refused() -> None:
+    """CELLAR stores or deflates; another method is a decoder the bounds were not set for."""
+    buffer = io.BytesIO(_act(ARTICLE))
+    with zipfile.ZipFile(buffer, "a") as archive:
+        archive.writestr("figure.tif", TIFF, compress_type=zipfile.ZIP_BZIP2)
+    body = buffer.getvalue()
+    with pytest.raises(ParseError, match=r"member figure\.tif is compressed with method 12"):
+        parse("oj_c_notice_en", body)
+    assert declared_schema(body) is None
+
+
+def test_reading_counts_what_each_member_and_all_members_unpack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Behind the header checks, the bytes read are counted: per member up to its declared
+    size and MAX_MEMBER_SIZE, across members up to MAX_UNCOMPRESSED."""
+    body = _act(ARTICLE)
+    sizes = {i.filename: i.file_size for i in zipfile.ZipFile(io.BytesIO(body)).infolist()}
+    archive = formex.FormexZip(body)  # opened within the bounds as they are
+    assert archive.read("X.xml").startswith(b"<ACT")
+    archive = formex.FormexZip(body)
+    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", 10)  # lowered after the header checks
+    with pytest.raises(ParseError, match=r"member X\.xml unpacks to more than 10 bytes"):
+        archive.read("X.xml")
+    monkeypatch.undo()
+    limit = sizes["X.doc.fmx.xml"] + 10
+    archive = formex.FormexZip(body)
+    monkeypatch.setattr(formex, "MAX_UNCOMPRESSED", limit)
+    assert archive.read("X.doc.fmx.xml")
+    with pytest.raises(ParseError, match=f"unpacks to more than {limit} bytes in all"):
+        archive.read("X.xml")
+
+
 def test_declared_schema_reads_the_main_document_of_each_fixture() -> None:
     expected = {
         "gdpr_en": "formex-05",
@@ -357,6 +574,8 @@ def test_declared_schema_reads_the_main_document_of_each_fixture() -> None:
         "future_consolidation_en": "formex-06",
         "oj_c_notice_en": "formex-06",
         "oj_c_notice_xhtml": "xhtml",
+        "formex02_directive_en": "formex-02",
+        "formex03_regulation_en": "formex-03",
         "feed_page": None,
     }
     for case, family in expected.items():

@@ -8,6 +8,7 @@ The skipped-items counter is process-global, so tests compare it before and afte
 (xdist runs each worker in its own process; within one, tests run one at a time).
 """
 
+import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
@@ -281,18 +282,65 @@ async def test_a_sweep_page_that_does_not_move_forward_is_an_error(
             _ = [ref async for ref in collector.discover(SINCE, route=SPARQL)]
 
 
-async def test_a_metadata_answer_at_the_row_cap_fails_loudly(
+HALVINGS = "lawc_collector_metadata_batch_halvings_total"
+METADATA = "SELECT DISTINCT ?work ?k ?v"
+
+
+def halvings() -> float:
+    return REGISTRY.get_sample_value(HALVINGS, {"source": "eu_cellar"}) or 0.0
+
+
+async def test_a_metadata_batch_at_the_row_cap_is_halved_until_each_half_fits(
+    online: "MakeCollector",
+    kit: "type[Kit]",
+    pin_now: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """W27: an answer at the cap may be cut short, so the batch is asked for in halves."""
+    async with online(kit.recorded_day_api()) as collector:
+        whole = [ref async for ref in collector.discover(SINCE)]
+    monkeypatch.setattr(collector_module, "METADATA_ROW_CAP", 200)  # the batch has 418 rows
+    api = kit.recorded_day_api()
+    before = halvings()
+    with caplog.at_level(logging.WARNING, logger="lawc.collectors.eu_cellar"):
+        async with online(api) as collector:
+            halved = [ref async for ref in collector.discover(SINCE)]
+    # Nothing is lost to the cap: the same references with the same metadata.
+    assert [(r.expression_native_id, r.hints) for r in halved] == [
+        (r.expression_native_id, r.hints) for r in whole
+    ]
+    batches = [kit.cellar_ids(query) for query in api.queries(METADATA)]
+    first, middle = batches[0], len(batches[0]) // 2
+    assert batches[1] == first[:middle]  # the low half first, split again if it must be
+    assert first[middle:] in batches[2:]
+    split = halvings() - before
+    assert split >= 1
+    assert len(batches) == 1 + 2 * split  # each halving asks for two halves
+    warnings = [
+        r.getMessage() for r in caplog.records if "asking for it in two halves" in r.getMessage()
+    ]
+    assert len(warnings) == split
+    assert f"the SPARQL metadata of {len(first)} works" in warnings[0]
+
+
+async def test_a_single_work_over_the_row_cap_fails_naming_it(
     online: "MakeCollector",
     day_api: "CellarApi",
     pin_now: Callable[[datetime], None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Fold-in: an answer that reaches the cap may be cut short; never use it."""
-    monkeypatch.setattr(collector_module, "METADATA_ROW_CAP", 50)
+    """The floor is one work: its metadata alone at the cap cannot be split, so the run
+    fails with an error naming it rather than collecting a cut answer."""
+    monkeypatch.setattr(collector_module, "METADATA_ROW_CAP", 50)  # 7218f8a8 has 53 rows
+    before = halvings()
     async with online(day_api) as collector:
-        with pytest.raises(CollectorError, match="50 rows"):
+        with pytest.raises(
+            CollectorError, match=f"work {CONSOLIDATION} alone reached the cap of 50"
+        ):
             _ = [ref async for ref in collector.discover(SINCE)]
-    [first, *_] = day_api.queries("SELECT DISTINCT ?work ?k ?v")
+    assert halvings() - before >= 1
+    [first, *_] = day_api.queries(METADATA)
     assert first.rstrip().endswith("LIMIT 50")
 
 

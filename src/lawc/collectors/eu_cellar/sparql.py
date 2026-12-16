@@ -6,9 +6,10 @@ Three queries, all SELECT, all answered as `application/sparql-results+json`:
   one distinct row per `(work, key, value)`: CDM types, identifiers, dates, the base act
   and amending acts of a consolidation, the title in every language, and which of the
   four full-text languages has a Formex or XHTML manifestation. It asks for at most
-  `METADATA_ROW_CAP` rows; an answer that reaches the cap may be cut short, and the
-  collector refuses it. `group_metadata` turns the rows into `{uuid: {key: [values]}}`,
-  sorted, which discovery hands to `parse` in the reference's hints.
+  `METADATA_ROW_CAP` rows; an answer that reaches the cap may be cut short, so the
+  collector never uses it and asks for the batch again in halves. `group_metadata`
+  turns the rows into `{uuid: {key: [values]}}`, sorted, which discovery hands to
+  `parse` in the reference's hints.
 - `modified_query(start, end, after=)`: works of the three collected classes whose
   `cmr:lastModificationDate` is in `[start, end)`, ordered by URI and paged by key (the
   works after the last one of the page before): the sweep that covers gaps in the feed,
@@ -30,9 +31,10 @@ from lawc.collectors.base import ParseError
 CELLAR_URI = "http://publications.europa.eu/resource/cellar/"
 PAGE_SIZE = 1000
 METADATA_ROW_CAP = 10_000
-"""The most rows the metadata query asks for. A batch of 40 works needs a few thousand
-(24 titles, identifiers, dates and formats each, plus one row per amending act of a
-consolidation); an answer with this many may have been cut by the endpoint."""
+"""The most rows the metadata query asks for, the endpoint's own cap. A batch of 40 works
+needs a few thousand (24 titles, identifiers, dates and formats each, plus one row per
+amending act of a consolidation); an answer with this many may have been cut by the
+endpoint, and the collector halves the batch instead of using it."""
 FULL_TEXT_LANGUAGES = ("NLD", "ENG", "DEU", "FRA")  # CELLAR's codes for nl, en, de, fr
 TEXT_FORMATS = ("fmx4", "xhtml")
 _CELLAR_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")

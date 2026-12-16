@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the eu_cellar tests](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the eu_cellar tests](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -57,9 +57,10 @@ The documents and formats:
   published in the OJ are authentic. law-collector keeps every consolidation of one act
   as a dated version of one work, the act's **consolidation series** (section 5).
 - **Formex** is the Publications Office's XML format for the OJ and consolidated texts
-  (version 4; its schema files are numbered `formex-05.xx` and `formex-06.xx`).
-  CELLAR serves a Formex manifestation as a ZIP: a descriptor (`*.doc.xml`) and the
-  act's XML files, one per annex. **XHTML** is the HTML rendering, served for nearly
+  (version 4; its schema files are numbered `formex-02.xx` to `formex-06.xx`, the older
+  families in acts of 2005 and 2006). CELLAR serves a Formex manifestation as a ZIP: a
+  descriptor (`*.doc.xml`) and the act's XML files, one per annex, plus any images the
+  text refers to (a consolidation can carry hundreds). **XHTML** is the HTML rendering, served for nearly
   every act.
 
 ## 2. Access and rights
@@ -121,10 +122,15 @@ include none of `resource_legal`, `act_consolidated` and `official-journal-act`.
 classes in a `create` notification can be incomplete (the OJ C act `C/2026/6591` was
 announced as `resource_legal` alone), so the remaining works are classified from their
 SPARQL metadata, fetched in batches of 40. The metadata query is `SELECT DISTINCT` and
-asks for at most 10,000 rows (`METADATA_ROW_CAP`): a batch needs a few thousand (24
-titles, the identifiers, dates and formats per work, plus one row per amending act of a
-consolidation), and an answer that reaches the cap may have been cut short, so discovery
-fails with an error naming the batch instead of collecting incomplete metadata:
+asks for at most 10,000 rows (`METADATA_ROW_CAP`, the endpoint's own cap): a batch needs a
+few thousand (24 titles, the identifiers, dates and formats per work, plus one row per
+amending act of a consolidation). An answer that reaches the cap may have been cut short,
+so it is never used: discovery asks for the batch again in two halves, and halves again
+any half that still reaches the cap, down to a single work. Each halving is logged as a
+warning and counted in `lawc_collector_metadata_batch_halvings_total{source="eu_cellar"}`,
+so a cap met day after day shows on a dashboard (no alert). A single work whose metadata
+alone reaches the cap fails discovery with an error naming it, rather than collecting
+incomplete metadata. The works are then classified:
 
 | CELLAR types and sector | Class (`work.type`) |
 | --- | --- |
@@ -233,7 +239,7 @@ grouped into series (below).
 | `published_on`, `gazette_ref` | the OJ publication date and reference (`C/2026/6591`, or the OJ id of an older act); none for a consolidation |
 | `authoritative` | **true** for an OJ act and a sector-3 act: the Official Journal is the publication with legal force, and since 1 July 2013 its electronic edition is the authentic one (Regulation (EU) No 216/2013 on the electronic publication of the Official Journal). **False** for a consolidation, which has no legal value (F17). True or not, the text served is the Formex or XHTML rendering; the authentic edition is the OJ's signed PDF, which `authentic_url` names |
 | `authentic_url` | the OJ PDF through ELI, `<ELI of the act as published>/<language>/pdf` (for a consolidation, its base act's); a link, never requested |
-| `source_format`, `schema_version` | `formex` and `formex-05` or `formex-06` (the family of the schema file the main XML declares), or `xhtml` and `xhtml` |
+| `source_format`, `schema_version` | `formex` and `formex-02`, `formex-03`, `formex-05` or `formex-06` (the family of the schema file the main XML declares), or `xhtml` and `xhtml` |
 | `metadata` | `schema_file` (the full Formex schema name); for a consolidation also which one it is: `cellar`, `celex` (`02016R0679-20160504`), `eli`, `consolidation_number`, `consolidation_date`, `date_document`, `dates_entry_into_force`, `amending_acts` (the CELEX of every act it merges, besides the base act) and the `consolidation_period` Formex states |
 
 **Consolidation series.** CELLAR makes every consolidated version a work of its own,
@@ -287,11 +293,59 @@ are taken out of the running text and follow the provision's text as `note <n>: 
 In XHTML the consolidation markers (`►B`, `►M1`, `◄`) and the page furniture (the OJ
 header, the disclaimer) are left out. A file with no text is refused (`ParseError`).
 
-**Schema versions.** `source.toml` lists `formex-05`, `formex-06` and `xhtml`. The
-Formex schema file changes with each minor release (`formex-05.55-20141201`,
-`formex-06.02.3-20250123`, `formex-06.02.4-20260721` were all served on 2026-12-14);
-those are compatible, so the family is the declared version and the full name is
-metadata. A new family is schema drift (W10 quarantines the run) and `parse` refuses it.
+**Schema versions.** `source.toml` lists `formex-02`, `formex-03`, `formex-05`,
+`formex-06` and `xhtml`. The Formex schema file changes with each minor release
+(`formex-05.55-20141201`, `formex-06.02.3-20250123`, `formex-06.02.4-20260721` were all
+served on 2026-12-14); those are compatible, so the family is the declared version and
+the full name is metadata. A family not listed is schema drift (W10 quarantines the run)
+and `parse` refuses it.
+
+`formex-02` (`formex-02.00-20050101`) and `formex-03` (`formex-03.00-20051001`) came up
+in run 2 on the home server (2026-12-16), in Directive 2005/28/EC and Regulation (EC)
+No 1950/2006, and were added on 2026-12-17 (W27). Their files use the elements the
+parser reads in `formex-05` and `formex-06` (`TITLE`, `LG.DOC`, `CONSID` with `NO.P`,
+`ARTICLE` with `IDENTIFIER` and `TI.ART`, `DIVISION`, `FINAL`, `NOTE`, `QUOT.START`,
+tables, annex files listed in the descriptor), so they give the same provisions: in all
+four languages, the directive gives 12 recitals and 33 articles, the regulation
+11 recitals, 6 articles and its annex. Their only elements not in the `formex-05` and `formex-06`
+fixtures are `ANNEX` (an annex file's root), `BLK`, `TI.BLK` and `GR.SEQ`, which
+render as lines like any block. Neither act has article subtitles (`STI.ART`), so their
+articles have no heading. `formex-01` and `formex-04` have not been seen; a file that
+declares one is schema drift until a sample has been read.
+
+**ZIP bounds.** A Formex ZIP is opened within bounds, so a hostile or broken archive is a
+`ParseError` naming the member before it can exhaust a worker's memory. The largest
+archives seen are two consolidations of run 2 (Regulation (EU) No 36/2012 and Decision
+2013/255/CFSP): 389 members (the act's XML, its descriptor and 387 TIFF images of
+formulas and characters), 2.4 MB unpacked, the largest member 0.9 MB, the XML deflated
+4 to 7 times.
+
+| Bound | Value | Why |
+| --- | --- | --- |
+| members | 2,000 | five times the 389 of the largest act seen; a ZIP of thousands of tiny members is not an act |
+| one member, unpacked | 64 MiB | 70 times the largest seen (0.9 MB for a 136-page act), room for an act of several thousand pages |
+| all members, unpacked | 256 MiB | a hundred times the largest seen |
+| expansion of one member over 1 MiB | 100 times | Formex XML deflates under 10 times and TIFF images under 5; a zip bomb expands a thousand times or more |
+
+The sizes a ZIP declares are checked first, before anything is unpacked, as a cheap
+filter. A header can lie, though: a member that declares 1,000 bytes can inflate to far
+more, and Python's `zipfile` `read()` inflates up to 1 GiB at a time before it truncates
+to the declared size and fails the CRC. So the declared sizes alone do not bound what is
+read. The collector therefore:
+
+- accepts only stored and deflated members, the methods CELLAR uses; any other method
+  is a `ParseError` naming the member;
+- reads each member through `zipfile`'s stream in 64 KiB chunks, counting the bytes:
+  more than the member declares, or than 64 MiB, or than 256 MiB across the members read,
+  is a `ParseError`. `zipfile` itself stops a deflated member at its declared size and
+  then fails the CRC, so a member that lies is refused having inflated no more than a
+  chunk at a time.
+
+A member that declares 1,000 bytes and inflates to 32 MiB is refused with a peak of
+about 0.25 MB of memory (tracemalloc; 81 MB when read whole). `declared_schema_version`
+reads the same way. A member that cannot be read (a bad CRC, a broken deflate stream,
+an encrypted member) is a `ParseError` too. Until W27 the bound was 300 members, which
+refused both consolidations.
 
 **Known limits.**
 
@@ -301,6 +355,10 @@ metadata. A new family is schema drift (W10 quarantines the run) and `parse` ref
 - A consolidation that changes its base act (CELLAR corrects `based_on`) moves to
   another series; the expression under the old series stays until the owner takes it
   down.
+- Images are not text. A formula, a character the OJ typesets as an image (the
+  consolidation of Regulation (EU) No 36/2012 has 696 such inline references) or a
+  figure is an `INCL.ELEMENT` pointing at a TIFF in the ZIP; the text has nothing in its
+  place.
 
 ## 6. Golden fixtures
 
@@ -318,6 +376,20 @@ reference's `hints`, as discovery builds it):
 | `oj_c_notice_xhtml` | the same notice in English XHTML, the fallback format |
 | `wrong_language` | the Dutch notice under a reference for English: refused |
 | `feed_page` | a feed page passed to the parser: refused |
+| `formex02_directive_en` | Directive 2005/28/EC, `32005L0028`, English Formex `formex-02`: 12 recitals, 33 articles in chapters and sections, no article subtitles |
+| `formex03_regulation_en` | Regulation (EC) No 1950/2006, `32006R1950`, English Formex `formex-03`: 11 recitals, 6 articles and an annex file holding one long table with block titles (`TI.BLK`) |
+
+The two older-schema cases were added on 2026-12-17 (W27) from run 2 on the home server
+(2026-12-16): the raw files are the bytes that run stored, byte-identical (sha256
+checked). No SPARQL answer was recorded with them and no live request was made, so their
+hints hold only what the Formex files state (the CELEX from `NO.DOC` and `LEGAL.VALUE`,
+the document date, the OJ L issue and its date, the class `resource_legal` the run gave
+them) and the four Formex languages the run fetched; titles in 24 languages and the ELI
+are absent, so the title comes from the file and `authentic_url` is empty. Each
+reference's `note` says so. The 389-member consolidations are not fixtures: each ZIP is
+1.3 MB, and a committed fixture stays under about 1 MB (the repository is public and its
+history keeps every fixture), so `test_a_consolidation_with_389_files_parses` builds an
+archive of that shape in the test.
 
 The discovery tests replay recorded feed pages and SPARQL answers through a mock
 transport (`tests/collectors/eu_cellar/recorded/`): a feed page of 2026-12-11 trimmed to
@@ -371,8 +443,10 @@ work on average (most works have all four languages). A daily run reads about th
 about 1,700 references. The live discovery from Friday 2026-12-11 to Monday evening found
 773 references for 198 works. Weekends and the OJ's holiday break bring nothing, so
 `volume_min` is 0. 5,000 leaves room for a busy week; a mass re-ingestion such as 2 and
-3 December (about 37,000 references) is above it, which the run notes. Such a run fetches
-every one of those files at one request a second, about ten hours.
+3 December (about 37,000 references) is above it, which the run notes. Such a run takes
+about 2.3 seconds a document (fetch at one request a second, parse and stage, measured in
+run 2 on the home server, 2026-12-16), so about a day: 37,000 × 2.3 s is about 24 hours,
+not the ten hours the request rate alone suggests.
 
 **The change threshold.** W6 holds a run when the works it changes or withdraws are more
 than the threshold's share of the works published before it. The collector never
@@ -394,7 +468,13 @@ share. That is why `enabled` stays false until a backfill has run.
 Verified on 2026-12-14:
 
 - `uv run lawc replay eu_cellar`: every golden fixture matches (8/8), re-verified on
-  2026-12-15 after the `authoritative` rule and the consolidation series.
+  2026-12-15 after the `authoritative` rule and the consolidation series, and on
+  2026-12-17 (10/10) after the `formex-02` and `formex-03` cases (W27).
+- The 16 files run 2 on the home server failed to parse on 2026-12-16 (8 for
+  `formex-02`/`formex-03`, 8 for the 300-member bound) all parse on 2026-12-17, with the
+  parser and `source.toml` as shipped: the directive 46 provisions, the regulation 19,
+  the consolidation of Decision 2013/255/CFSP 43 and that of Regulation (EU) No 36/2012
+  79, in each of the four languages.
 - `test_cellar_series_pipeline.py` (Postgres): two consolidations of the GDPR give one
   work, two expressions and a provision-level `modified` (section 6).
 - The tests in `tests/collectors/eu_cellar/` replay the recorded feed page and SPARQL

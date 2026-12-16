@@ -10,10 +10,12 @@ Discovery merges two signals per work, keyed on the CELLAR UUID:
   which covers a gap in the feed. It pages by key (the last work URI of the page
   before), never by offset.
 
-The candidates' metadata comes from SPARQL in batches (an answer that reaches the row
-cap is refused, not used); `classify.py` decides the class and the languages, and each
-(CELLAR work, language) becomes one reference whose hints carry the UUID and the
-metadata, so `parse` needs nothing else. The reference's `native_id` is the work it
+The candidates' metadata comes from SPARQL in batches. An answer that reaches the row
+cap may be cut short, so it is never used: the batch is asked for again in two halves,
+down to one work, and each halving is logged and counted in
+`lawc_collector_metadata_batch_halvings_total`. `classify.py` decides the class and the
+languages, and each (CELLAR work, language) becomes one reference whose hints carry the
+UUID and the metadata, so `parse` needs nothing else. The reference's `native_id` is the work it
 belongs to: the UUID, or for a consolidation its base act's series,
 `consolidated:<base CELEX>`; its `expression_native_id` is `<uuid>.<language>`.
 
@@ -29,6 +31,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
+from prometheus_client import Counter as PrometheusCounter
 from pydantic import JsonValue
 
 from lawc.collectors.base import (
@@ -79,6 +82,12 @@ MEDIA_TYPES = {"fmx4": "application/zip;mtype=fmx4", "xhtml": "application/xhtml
 ATOM = "application/atom+xml"
 SPARQL_JSON = "application/sparql-results+json"
 _FALLBACK_STATUSES = frozenset({404, 406})
+
+METADATA_HALVINGS = PrometheusCounter(
+    "lawc_collector_metadata_batch_halvings",
+    "Metadata batches asked for again in two halves because the answer reached the row cap.",
+    ["source"],
+)
 
 
 class EuCellarCollector(BaseCollector):
@@ -271,15 +280,37 @@ class EuCellarCollector(BaseCollector):
         raise CollectorError(msg)
 
     async def _metadata(self, batch: Iterable[str]) -> dict[str, dict[str, list[str]]]:
+        """The grouped metadata of a batch of works.
+
+        An answer that reaches the row cap may have been cut short by the endpoint, so it
+        is never used: the batch is asked for again in two halves, recursively, each
+        halving logged and counted. The floor is one work: one whose metadata alone
+        reaches the cap is an error naming it.
+        """
         ids = list(batch)
         rows = await self._sparql(metadata_query(ids, limit=METADATA_ROW_CAP))
-        if len(rows) >= METADATA_ROW_CAP:
+        if len(rows) < METADATA_ROW_CAP:
+            return group_metadata(rows)
+        if len(ids) == 1:
             msg = (
-                f"the SPARQL metadata of {len(ids)} works ({ids[0]} to {ids[-1]}) reached the "
-                f"cap of {METADATA_ROW_CAP} rows and may be cut short; refusing to use it"
+                f"the SPARQL metadata of work {ids[0]} alone reached the cap of "
+                f"{METADATA_ROW_CAP} rows and may be cut short; refusing to use it"
             )
             raise CollectorError(msg)
-        return group_metadata(rows)
+        middle = len(ids) // 2
+        METADATA_HALVINGS.labels(source=self.config.key).inc()
+        log.warning(
+            "the SPARQL metadata of %d works (%s to %s) reached the cap of %d rows; "
+            "asking for it in two halves of %d and %d",
+            len(ids),
+            ids[0],
+            ids[-1],
+            METADATA_ROW_CAP,
+            middle,
+            len(ids) - middle,
+            extra={"source": self.config.key},
+        )
+        return {**await self._metadata(ids[:middle]), **await self._metadata(ids[middle:])}
 
     # --- fetch and parse ------------------------------------------------------------- #
 
