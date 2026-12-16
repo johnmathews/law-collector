@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 import { api } from '@/api'
@@ -23,6 +23,16 @@ function usage(prefix: string, requests: number): KeyUsage {
 }
 
 describe('UsageView', () => {
+  // The fixture's usage is for 2026-12-15, and the view shows the count of the UTC day it
+  // runs on: pin that day (Date only; timers and promises stay real).
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-15T12:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('ignores a slow answer for a key the reader has already moved away from', async () => {
     i18n.global.locale.value = 'en'
     vi.mocked(api.listKeys).mockResolvedValue([key('aaaaaaaaaaaa', 'First'), key('bbbbbbbbbbbb', 'Second')])

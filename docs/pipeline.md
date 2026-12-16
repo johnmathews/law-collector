@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the end-to-end tests](../tests/e2e/test_no_false_changes.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-16. **Last verified:** 2026-12-16 ([the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -120,7 +120,8 @@ and never recreates them.
 
 | The document's expression... | Then |
 | --- | --- |
-| belongs to a withdrawn work, or is itself withdrawn | skipped (`skipped_withdrawn`) |
+| belongs to a work the source withdrew, and was retrieved after the withdrawal was staged | the work is **restored** (section 7), then the document is applied by the rows below |
+| belongs to a withdrawn work, or is itself withdrawn, in any other case | skipped (`skipped_withdrawn`) |
 | matches a stored one that was retrieved later than this copy | skipped (`stale`): an older observation never overwrites a newer one |
 | matches a stored one, same provisions and metadata | only `retrieved_at` and `run_id` move to this later observation (`unchanged`) |
 | matches a stored one, same provisions, other metadata or order | updated in place, no new expression, no events (`metadata_updates`) |
@@ -243,7 +244,7 @@ belongs to a work, and `run_id` is the publishing run (NULL for an owner's taked
 
 | `kind` | Scope | `expression_id` / `previous_expression_id` | Provision columns |
 | --- | --- | --- | --- |
-| `added` | `work` or `expression`: a new work, or its first expression in a language (never a backfilled older version: section 3) | the new expression / NULL | NULL |
+| `added` | `work` or `expression`: a new work, or its first expression in a language (never a backfilled older version: section 3); scope `work` also for a restored work (section 7) | the new expression (for a restore, the work's current version in the document's language: section 7) / NULL | NULL |
 | `added` | `provision` | the new expression / its predecessor | the new provision and version |
 | `modified` | `provision` | the new expression / its predecessor | the provision; new and previous version |
 | `renumbered` | `provision` | the new expression / its predecessor | the provision at the new path (the same one for a renumbering in place), its version, and the previous version at the old path |
@@ -264,6 +265,7 @@ holds what the columns do not:
 | `text_changed`, `similarity` | `renumbered` | whether heading or text changed too; the content ratio (1.0 for an exact move) |
 | `correction` | provision events | true when an expression's own text was corrected in place, else false |
 | `reason`, `note` | `withdrawn` | `source_withdrawn` or `takedown`, and the source's remark |
+| `restored` | `added` of a restored work | true; absent from every other event |
 
 Events are written in staged order: per document, the new text's provisions in document
 order, then the removed ones in old order. `lawc_pipeline_change_events_total{source,
@@ -292,8 +294,76 @@ expression in one language (`language` alone). Publishing it:
 Every `Repository` read leaves the item out from then on. `lawc.pipeline.takedown()`
 withdraws a work or expression on the owner's request (`takedown`, no run), for the
 takedown policy in `source.toml`; it runs in the caller's transaction and takes the
-source's publish lock. A document for a withdrawn work or expression is skipped, so a
-withdrawal is not undone by a later run; restoring one is a manual operation.
+source's publish lock. A takedown is permanent: no later sighting lifts it (below).
+
+- **On a visible target** it writes the `takedown` tombstone and one `withdrawn` event
+  (scope `work` or `expression`, `run_id` NULL).
+- **On a target the source withdrew** it takes the `source_withdrawn` tombstone over in
+  place: the reason becomes `takedown`, `run_id` NULL, the note the owner's;
+  `withdrawn_at` keeps when the item was hidden. Otherwise a later sighting would lift
+  the source's tombstone and republish what the owner took down.
+- **On a version of a withdrawn work** it writes the version's own tombstone, so the
+  version stays down if the work is restored.
+- **No second event.** The last two emit no event: clients already received `withdrawn`
+  for everything hidden, and section 6 promises exactly one per withdrawn item. A
+  version taken down while its work is hidden needs none either: a restore announces
+  the work with an `added`, and clients then read the work without that version.
+- **Taken down already** (a `takedown` tombstone on the target): it returns False and
+  writes nothing.
+
+**A withdrawn work the source serves again is restored** (W24). A source can withdraw
+and re-add an item: the Dutch repository replaces a publication by removing it and
+adding it again minutes later, and a run inside that gap can confirm the withdrawal
+([nl_op](sources/nl-op.md#3-finding-changes-event-files-and-sru)). When a staged
+document belongs to a tombstoned work:
+
+- **It restores the work** when the document was retrieved strictly after the
+  withdrawal was staged: the mirror of a superseded withdrawal, on the same clock. The
+  withdrawal's time is its `staged_item.created_at`; once the retention job has
+  deleted the withdrawing run's rows, it is the tombstone's `withdrawn_at`, which is
+  never earlier, so an older copy still never undoes a newer withdrawal.
+- **The withdrawals it lifts** are the work's tombstone and, if the document matches a
+  stored version (section 3, *Matching*) that was withdrawn on its own, that version's
+  tombstone, which would otherwise hide the document. A work withdrawal writes no
+  version tombstones, so for nl_op the work's is the only one. Tombstones of the
+  work's other versions stay: the document does not show them again. Every lifted
+  tombstone must be `source_withdrawn` and older than the document, or nothing is
+  lifted and the document is skipped (`skipped_withdrawn`).
+- **A takedown is never lifted**, on the work or on the version the document matches,
+  however late the document was retrieved, including one filed while the work was
+  withdrawn by the source (it took that tombstone over). Only the owner takes down and
+  restores those.
+- **Then the document is applied by section 3** as for any work, and the run emits one
+  `added` event of scope `work`, with `restored: true`, ahead of the document's other
+  events. It names the work's current version in the document's language once the
+  document is applied: the visible one in force on the run's date (or the document's
+  own, if none is in force yet). So a copy stored as history names the version in
+  force, and when a newer copy of the same date in the same run replaces the restoring
+  one, the event moves to the newer copy. A byte-identical text emits nothing else; a
+  text that changed while it was gone adds its correction or version events. When the
+  document is the first in its language, its own `added` becomes this event, so a
+  restore has exactly one. Taking back or reordering a run's versions (section 3)
+  never moves or drops it.
+- **A withdrawal and a re-add in one run cancel out.** When the tombstone was written
+  by the same run (a withdrawal staged before a copy retrieved after it), the
+  withdrawal is taken back as superseded (`withdrawn` down, `superseded_withdrawals`
+  up, its pending `withdrawn` event dropped). No restore `added` is emitted: clients
+  never saw the work leave. Staged the other way round, the existing superseded rule
+  gives the same result.
+- **A held withdrawal released after a restore** is superseded: the copy that restored
+  the work moved the work's `retrieved_at` past the withdrawal's staging, so releasing
+  it emits no false `withdrawn`.
+- **The `withdrawn` event already sent stays.** The feed then serves the work's earlier
+  events again, so a client reads `added`, `withdrawn`, `added` and keeps the work.
+- **Counts.** The work was hidden before the run, so like a new work it never counts
+  toward the changed share (section 2), and its `added` is counted in `events`. The
+  lifted tombstone rows are deleted: the `withdrawn` event and the run's log line
+  (`work ... restored`) are the record.
+
+*Why `added`, not a new kind:* `ChangeKind` is part of the API and the webhooks, and a
+client already treats `added` of scope `work` as "a work to fetch", which is what a
+client that deleted the work at `withdrawn` needs. A new kind would break every
+consumer that validates kinds.
 
 ## 8. Held and quarantined runs
 
@@ -327,7 +397,25 @@ publish in parallel; the change-feed trigger then orders their event writes.
 ## 9. Verification
 
 Verified on 2026-12-15 against Postgres 17 in the local stack with `uv run pytest
-tests/pipeline tests/e2e`:
+tests/pipeline tests/e2e`, and the restore rule (W24) on 2026-12-16:
+
+- restores (`test_apply_restore.py`): a work seen again after its withdrawal is
+  restored with one `added` event and served by every read, its history included; a
+  copy retrieved at or before the withdrawal, and a version withdrawn after the copy
+  was retrieved, restore nothing; a takedown of the work or of the version seen again is
+  never undone; only the version seen again gets its own withdrawal lifted; the
+  `added` comes first and stays there when the run's versions are reordered or one
+  becomes history; once staging is pruned the tombstone's `withdrawn_at` is the
+  withdrawal's time; a restored work can be withdrawn again; a copy stored as history
+  names the version in force, a version not yet in force names itself, and a newer same-date copy in the run takes the event
+  over, still one `added`; a withdrawal and a re-add in one run cancel out, and a held
+  withdrawal released after a restore is superseded. Takedowns
+  (`test_publish_takedown.py`): one filed on a source-withdrawn work or version takes
+  its tombstone over with no new event; one on a version of a withdrawn work gets its
+  own; neither is undone by a later sighting. End to end
+  (`tests/e2e/test_restore_withdrawn.py`): the real nl_op collector and the health
+  evaluator on a `Verwijderd` whose XML answers 404, then the `Toegevoegd` of the same
+  day: withdrawn, collected again, restored and served, and after a takedown never again
 
 - end to end (W20, `tests/e2e/test_no_false_changes.py`): the real nl_bwb collector,
   the health evaluator and this pipeline on seven recorded BWB files. A parser that

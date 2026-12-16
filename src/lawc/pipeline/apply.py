@@ -8,13 +8,16 @@ corrected text), and, when the document was applied as current text, updates the
 fields and adds its aliases. For each staged withdrawal it writes a tombstone. Nothing
 older than what is published overwrites it: an older copy, a version tied with a newer
 one, and a withdrawal the source has since contradicted are skipped and counted; a
-version older than one in force on the run's date is history. A run's new versions of
-one work give the same result in any staged order: as if applied by start date, then
-retrieval time. It counts what it does in a `ChangeSummary` and collects the change
-events the run would emit (`PendingEvent`); it never writes an event itself.
+version older than one in force on the run's date is history. A document retrieved
+after the source withdrew its work restores the work (docs/pipeline.md §7); a takedown
+is never lifted. A run's new versions of one work give the same result in any staged
+order: as if applied by start date, then retrieval time. It counts what it does in a
+`ChangeSummary` and collects the change events the run would emit (`PendingEvent`); it
+never writes an event itself.
 """
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import Enum, auto
@@ -41,6 +44,7 @@ from lawc.db.models import (
     TombstoneReason,
     Work,
 )
+from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.db.repository import expression_not_tombstoned
 from lawc.pipeline.align import AlignedProvision, ChangeOp, ProvisionItem, align, provision_items
 from lawc.pipeline.staging import StagedDocument, StagedEntry, StagedWithdrawal
@@ -111,6 +115,14 @@ class _Applied(Enum):
     SKIPPED = auto()  # stale, or withdrawn: it changes nothing, the work included
     HISTORY = auto()  # stored for as-of reads; no event, and the work keeps its fields
     CURRENT = auto()
+
+
+class _Lifted(Enum):
+    """What `Applier._restore` did with a tombstoned work's withdrawal."""
+
+    REFUSED = auto()  # nothing lifted: the document is skipped
+    LIFTED = auto()  # this run's own withdrawal, taken back: no announcement
+    RESTORED = auto()  # hidden before the run: announce it
 
 
 class ApplyError(Exception):
@@ -290,10 +302,11 @@ class Applier:
         """Move the pending events of `later` to the end, by start date: where applying
         by start date would have put them."""
         rank = {expression.id: index for index, expression in enumerate(later)}
-        moved = [e for e in self.events if e.expression_id in rank]
+        # A restored work's `added` stays first: it announces the work, not a version.
+        moved = [e for e in self.events if e.expression_id in rank and not _restores(e)]
         if not moved:
             return
-        kept = [e for e in self.events if e.expression_id not in rank]
+        kept = [e for e in self.events if e.expression_id not in rank or _restores(e)]
         moved.sort(key=lambda event: rank[event.expression_id or 0])  # stable
         self.events = kept + moved
 
@@ -341,9 +354,17 @@ class Applier:
         self.changes.documents += 1
         document = entry.document
         work = await self._work(document.work.native_id)
-        if work is not None and await self._work_tombstoned(work.id):
-            self.changes.skipped_withdrawn += 1
-            return
+        restored = False
+        if work is not None:
+            tombstone = await self.session.scalar(
+                select(Tombstone).where(Tombstone.work_id == work.id)
+            )
+            if tombstone is not None:
+                lifted = await self._restore(work, tombstone, document.expression)
+                if lifted is _Lifted.REFUSED:
+                    self.changes.skipped_withdrawn += 1
+                    return
+                restored = lifted is _Lifted.RESTORED
         new_work = work is None
         if work is None:
             work = Work(
@@ -359,6 +380,7 @@ class Applier:
             self.changes.mark_created(work.id)
 
         items = provision_items(document)
+        start = len(self.events)
         existing = None if new_work else await self._find_expression(work.id, document.expression)
         if existing is None:
             applied = await self._new_expression(entry, work.id, items, new_work=new_work)
@@ -367,7 +389,12 @@ class Applier:
         else:
             applied = _Applied.SKIPPED
         if applied is _Applied.SKIPPED:
+            if restored:  # pragma: no cover - _restore admits only copies newer than all
+                msg = f"work {work.native_id} was restored, but its document was skipped"
+                raise ApplyError(msg)
             return
+        if restored:
+            await self._announce_restore(work.id, document.expression, start)
         if applied is _Applied.CURRENT and not new_work:
             # The work's own fields follow the latest observation of any of its versions.
             latest = await self._latest_retrieval(work.id)
@@ -413,6 +440,7 @@ class Applier:
         # days is news.
         historical = not new_work and await self._superseded_in_force(work_id, normalized)
         predecessor = await self._predecessor(work_id, normalized)
+        demoted: int | None = None  # a same-date version of this run this one replaces
         if (
             not historical
             and predecessor is not None
@@ -426,6 +454,7 @@ class Applier:
                 if normalized.retrieved_at < predecessor.retrieved_at:
                     historical = True
                 else:
+                    demoted = predecessor.id
                     predecessor = await self._demote(predecessor, sibling)
                     new_work = new_work or (predecessor is None and sibling.new_work)
             elif predecessor.retrieved_at > normalized.retrieved_at:
@@ -479,6 +508,8 @@ class Applier:
                 {item.item.path: (item.provision_id, item.version_id) for item in linked},
                 new_work=False,
             )
+        if demoted is not None:
+            await self._repoint_restore(demoted, expression)
         self._events_after(later)
         return _Applied.CURRENT
 
@@ -532,11 +563,16 @@ class Applier:
         return await self.session.get(Expression, fresh.base_id)
 
     def _retract(self, current: Expression, fresh: _Fresh) -> None:
-        """Take back what making `current` current in this run counted and emitted."""
+        """Take back what making `current` current in this run counted and emitted (not a
+        withdrawal, and not a restore: the work stays restored)."""
         del self._fresh[current.id]
         kept: list[PendingEvent] = []
         for event in self.events:
-            if event.expression_id == current.id and event.kind is not ChangeKind.WITHDRAWN:
+            if (
+                event.expression_id == current.id
+                and event.kind is not ChangeKind.WITHDRAWN
+                and not _restores(event)
+            ):
                 self.changes.events[event.kind.value] -= 1
             else:
                 kept.append(event)
@@ -748,6 +784,184 @@ class Applier:
                 )
             )
 
+    # -- restores -- #
+
+    async def _restore(
+        self, work: Work, tombstone: Tombstone, normalized: NormalizedExpression
+    ) -> _Lifted:
+        """Lift the source's withdrawal of `work` when this document was retrieved after it.
+
+        The withdrawals this document supersedes are the work's and, when the document
+        matches a stored version that was withdrawn on its own, that version's. Each must
+        be `source_withdrawn` and staged before the document was retrieved, or nothing is
+        lifted (`REFUSED`): a takedown stays, and an older copy never undoes a newer
+        withdrawal. A withdrawal this run staged itself is taken back, as a superseded
+        withdrawal: its pending `withdrawn` event and counts go, and clients never see
+        the work leave (`LIFTED`). Otherwise the work was hidden before the run, and the
+        caller announces it (`RESTORED`).
+        """
+        lifted = [tombstone]
+        existing = await self._find_expression(work.id, normalized)
+        if existing is not None:
+            own = await self.session.scalar(
+                select(Tombstone).where(Tombstone.expression_id == existing.id)
+            )
+            if own is not None:
+                lifted.append(own)
+        withdrawn: list[datetime] = []
+        for found in lifted:
+            if found.reason != TombstoneReason.SOURCE_WITHDRAWN:
+                return _Lifted.REFUSED
+            withdrawn.append(await self._withdrawn_since(found, work.native_id))
+            if normalized.retrieved_at <= withdrawn[-1]:
+                return _Lifted.REFUSED
+        for found in lifted:
+            if found.run_id == self.run.id:
+                self._take_back(work.id, found)
+            await self.session.delete(found)
+        await self.session.flush()
+        log.info(
+            "work %s restored: the source served it again at %s, after it was withdrawn at %s",
+            work.native_id,
+            normalized.retrieved_at.isoformat(),
+            max(withdrawn).isoformat(),
+            extra={"run_id": self.run.id, "source": self.run.source_key},
+        )
+        if tombstone.run_id == self.run.id:
+            return _Lifted.LIFTED
+        # Hidden before the run, so the hold rule counts it as a work this run creates.
+        self.changes.mark_created(work.id)
+        return _Lifted.RESTORED
+
+    def _take_back(self, work_id: int, tombstone: Tombstone) -> None:
+        """Undo what this run's withdrawal behind `tombstone` emitted and counted: it is
+        superseded by a copy the run retrieved after staging it."""
+        self._drop(
+            lambda event: (
+                event.kind is ChangeKind.WITHDRAWN
+                and event.work_id == work_id
+                and event.expression_id == tombstone.expression_id
+            )
+        )
+        self.changes.withdrawn -= 1
+        self.changes.superseded_withdrawals += 1
+        if not any(event.work_id == work_id for event in self.events):
+            self.changes.changed_work_ids.discard(work_id)
+
+    def _drop(self, dropped: Callable[[PendingEvent], bool]) -> None:
+        """Drop the pending events `dropped` selects, and uncount them."""
+        kept: list[PendingEvent] = []
+        for event in self.events:
+            if dropped(event):
+                self.changes.events[event.kind.value] -= 1
+            else:
+                kept.append(event)
+        self.events = kept
+        self.changes.events = +self.changes.events  # drop the kinds now at zero
+
+    async def _withdrawn_since(self, tombstone: Tombstone, native_id: str) -> datetime:
+        """When the source withdrew it: when its run staged the withdrawal (the clock of
+        `retrieved_at`, as for a superseded withdrawal), or, once the retention job has
+        deleted those rows, when it was published (`withdrawn_at`, never earlier)."""
+        staged: datetime | None = None
+        if tombstone.run_id is not None:
+            staged = await self.session.scalar(
+                select(func.max(StagedItem.created_at)).where(
+                    StagedItem.run_id == tombstone.run_id,
+                    StagedItem.kind == StagedItemKind.WITHDRAWAL,
+                    StagedItem.native_id == native_id,
+                )
+            )
+        return staged if staged is not None else tombstone.withdrawn_at
+
+    async def _current(self, work_id: int, language: str) -> Expression | None:
+        """The work's visible version in `language` in force on the run's date (the
+        latest start on or before it, then the latest observation)."""
+        return await self.session.scalar(
+            select(Expression)
+            .where(
+                Expression.work_id == work_id,
+                Expression.language == language,
+                Expression.valid_from <= await self._run_date(),
+                expression_not_tombstoned(Expression.id),
+            )
+            .order_by(
+                Expression.valid_from.desc(), Expression.observed_at.desc(), Expression.id.desc()
+            )
+            .limit(1)
+        )
+
+    async def _restore_details(self, expression: Expression) -> dict[str, Any]:
+        provisions = await self.session.scalar(
+            select(func.count())
+            .select_from(ExpressionProvision)
+            .where(ExpressionProvision.expression_id == expression.id)
+        )
+        return {
+            "scope": "work",
+            "language": expression.language,
+            "valid_from": expression.valid_from.isoformat(),
+            "expression_native_id": expression.native_id,
+            "provisions": int(provisions or 0),
+            "restored": True,
+        }
+
+    async def _announce_restore(
+        self, work_id: int, normalized: NormalizedExpression, start: int
+    ) -> None:
+        """Announce a restored work as a first sighting is: one `added` event of scope
+        `work`, ahead of the document's other events (from `start`), for the version of
+        the document's language that is current once the document is applied: the one in
+        force on the run's date, or the document's own when none is (a version not yet in
+        force). A copy stored as history therefore names the version in force. An `added`
+        the document already emitted for that version (the first in its language)
+        becomes this event."""
+        expression = await self._current(work_id, normalized.language)
+        if expression is None:
+            expression = await self._find_expression(work_id, normalized)
+        if expression is None:  # pragma: no cover - the document was applied just now
+            msg = f"work {work_id}: the restoring document's expression is missing"
+            raise ApplyError(msg)
+        for event in self.events[start:]:
+            if (
+                event.kind is ChangeKind.ADDED
+                and event.expression_id == expression.id
+                and event.details["scope"] != "provision"
+            ):
+                event.details.update(scope="work", restored=True)
+                return
+        self.events.insert(
+            start,
+            PendingEvent(
+                kind=ChangeKind.ADDED,
+                work_id=work_id,
+                expression_id=expression.id,
+                details=await self._restore_details(expression),
+            ),
+        )
+        self.changes.events[ChangeKind.ADDED.value] += 1
+
+    async def _repoint_restore(self, demoted: int, current: Expression) -> None:
+        """A version of this run that a restore names was replaced by a newer copy of the
+        same date: the restore names `current` instead, and an `added` that `current`
+        emitted of its own (the first in its language) is dropped, so a restore keeps
+        exactly one `added`."""
+        restore = next(
+            (e for e in self.events if _restores(e) and e.expression_id == demoted), None
+        )
+        if restore is None:
+            return
+        self._drop(
+            lambda event: (
+                event is not restore
+                and event.kind is ChangeKind.ADDED
+                and event.expression_id == current.id
+                and event.details["scope"] != "provision"
+            )
+        )
+        restore.expression_id = current.id
+        restore.details = await self._restore_details(current)
+
     # -- withdrawals -- #
 
     async def _withdrawal(self, entry: StagedWithdrawal) -> None:
@@ -829,6 +1043,11 @@ class Applier:
             extra={"run_id": self.run.id, "source": self.run.source_key},
         )
         return True
+
+
+def _restores(event: PendingEvent) -> bool:
+    """Whether `event` is a restored work's `added` (`Applier._announce_restore`)."""
+    return event.details.get("restored") is True
 
 
 def _update_work(work: Work, normalized: NormalizedWork) -> None:

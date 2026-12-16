@@ -410,11 +410,19 @@ async def takedown(
     expression_id: int | None = None,
     note: str | None = None,
 ) -> bool:
-    """Withdraw a work or an expression on request: a tombstone and one `withdrawn` event.
+    """Withdraw a work or an expression on request: a `takedown` tombstone, which no later
+    sighting lifts (docs/pipeline.md §7).
 
-    Runs in the caller's transaction, outside any run (`run_id` NULL, reason
-    `takedown`). Returns False, and writes nothing, when it is withdrawn already.
-    Raises ValueError unless exactly one of `work_id` and `expression_id` is given, and
+    Runs in the caller's transaction, outside any run (`run_id` NULL). For a visible
+    target it writes the tombstone and one `withdrawn` event. A target the source
+    withdrew is taken over: its `source_withdrawn` tombstone becomes the takedown in
+    place (`run_id` NULL, this note; `withdrawn_at` kept), so the next sighting cannot
+    restore it. A version of a withdrawn work gets its own tombstone, which outlives a
+    restore of the work. Neither emits an event: clients already got `withdrawn` for
+    what is hidden, and a second one would tell them nothing.
+
+    Returns False, and writes nothing, when the target is taken down already. Raises
+    ValueError unless exactly one of `work_id` and `expression_id` is given, and
     LookupError for an id that does not exist.
     """
     expression: Expression | None = None
@@ -435,12 +443,18 @@ async def takedown(
         raise LookupError(msg)
     await _source_lock(session, work.source_id)
 
-    targets = [Tombstone.work_id == target_work_id]
-    if expression_id is not None:
-        targets.append(Tombstone.expression_id == expression_id)
-    for target in targets:
-        if await session.scalar(select(Tombstone.id).where(target)) is not None:
+    target = (
+        Tombstone.expression_id == expression_id
+        if expression is not None
+        else Tombstone.work_id == target_work_id
+    )
+    own = await session.scalar(select(Tombstone).where(target))
+    if own is not None:
+        if own.reason == TombstoneReason.TAKEDOWN:
             return False
+        own.reason, own.run_id, own.note = TombstoneReason.TAKEDOWN, None, note
+        await session.flush()
+        return True
 
     session.add(
         Tombstone(
@@ -450,8 +464,14 @@ async def takedown(
             note=note,
         )
     )
-    event = withdrawn_event(target_work_id, expression, TombstoneReason.TAKEDOWN, note)
     await session.flush()
+    work_hidden = expression is not None and (
+        await session.scalar(select(Tombstone.id).where(Tombstone.work_id == target_work_id))
+        is not None
+    )
+    if work_hidden:
+        return True  # the work is hidden, and clients were told
+    event = withdrawn_event(target_work_id, expression, TombstoneReason.TAKEDOWN, note)
     session.add(
         ChangeEvent(
             kind=event.kind,

@@ -1,6 +1,6 @@
 # NL national gazettes and parliamentary papers (officiële publicaties)
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-16. **Last verified:** 2026-12-16 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py), [the restore test](../../tests/e2e/test_restore_withdrawn.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -73,6 +73,7 @@ accepts only the framework's keys.
   and the PDF stay (F6). An event file reports it as the `xml` manifestation
   `Verwijderd`. Once the XML answers 404 or 410, the collector turns that into a
   withdrawal of the work, and the pipeline into a tombstone and one `withdrawn` event ([pipeline §7](../pipeline.md#7-withdrawals-and-tombstones)).
+  If the publisher adds the text back, the work is collected and restored (section 3).
 
 ## 3. Finding changes: event files and SRU
 
@@ -94,7 +95,7 @@ keeps each manifestation's last action. Then:
 | The `xml` manifestation... | Becomes |
 | --- | --- |
 | was last `Verwijderd` | a **withdrawal** of the work once a request for its XML, through the fetch layer, answers 404 or 410. The event file wins over SRU, which is older. If the XML still answers 200 or 304 (a replacement caught between its `Verwijderd` and its `Toegevoegd`), the item is skipped as `withdrawal_unconfirmed`; any other answer skips it as `withdrawal_check_failed`. A skipped withdrawal is found again by the next run's overlap |
-| was last `Toegevoegd` (a new publication, or one removed and added again) | a **document** reference |
+| was last `Toegevoegd` (a new publication, or one removed and added again) | a **document** reference. If a run inside a replacement's gap withdrew the work (its XML answered 404 between the `Verwijderd` and the `Toegevoegd`), the pipeline restores it when it publishes this document: the tombstone is lifted, the text is applied as usual, and one `added` event of scope `work` follows the `withdrawn` one ([pipeline §7](../pipeline.md#7-withdrawals-and-tombstones)). A publication the owner took down stays down |
 | has no event, and SRU lists the publication with an XML | a **document** reference (a metadata-only change) |
 | has no event, and SRU lists none, or lists one without an XML | skipped as `no_xml` (an onopgemaakt paper, or a publication whose text was withdrawn earlier) |
 
@@ -341,6 +342,13 @@ Verified on 2026-12-14, and the parser and replay again on 2026-12-15:
   withdraw; 200 and 304 count `withdrawal_unconfirmed`; 500, 503, 429, a refused
   connection, a timeout and a 403 count `withdrawal_check_failed` and withdraw nothing,
   and after a 403 the next withdrawal is counted without a request.
+- The replacement gap (`tests/e2e/test_restore_withdrawn.py`, 2026-12-16), end to end
+  with the health evaluator: the victim's recorded `Verwijderd` lines of 2026-12-11
+  with its XML answering 404 withdraw it ("1 of 30"); the same day's file with its
+  `Toegevoegd` lines added collects it again, restores it with one `added` event
+  (`publishable`, no change to the share), and `Repository` serves it with its feed
+  `added`, `withdrawn`, `added`. After a takedown, the next run's document is skipped
+  and writes no event.
 - `lawc discover nl_op --date 2026-12-11` against the live source, on Monday 2026-12-14
   at 17:26 CET. It read four event files (2026-12-11 to 2026-12-14) and four SRU day
   slices, eight requests, each of them one page, and found:
