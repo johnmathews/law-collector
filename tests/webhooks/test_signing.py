@@ -157,6 +157,7 @@ def _production(**values: Any) -> Settings:
         database_url="postgresql+psycopg://lawc:real@db:5432/lawc",
         s3_access_key_id="GKaaaaaaaaaaaaaaaaaaaaaaaa",
         s3_secret_access_key="a-real-secret",
+        web_client_ip_header="CF-Connecting-IP",
         **values,
     )
 

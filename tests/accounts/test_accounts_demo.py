@@ -20,7 +20,11 @@ if TYPE_CHECKING:
 
     from tests.accounts.conftest import Browser
 
-PRODUCTION = {"s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa", "s3_secret_access_key": "x"}
+PRODUCTION = {
+    "s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
+    "s3_secret_access_key": "x",
+    "web_client_ip_header": "CF-Connecting-IP",
+}
 
 
 async def _accounts(sessions: async_sessionmaker[AsyncSession]) -> list[Account]:

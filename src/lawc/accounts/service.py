@@ -39,6 +39,7 @@ holds a whole /64, so per-address counting would not throttle it.
 
 import asyncio
 import ipaddress
+import logging
 import math
 import time
 from dataclasses import dataclass
@@ -54,6 +55,8 @@ from lawc.accounts.sessions import delete_dead_sessions, end_account_sessions
 from lawc.config import Settings
 from lawc.db.models.accounts import Account, LoginAttempt
 from lawc.db.models.api import ApiKey
+
+log = logging.getLogger(__name__)
 
 MAX_EMAIL_LENGTH = 320
 MAX_CLIENT_IP_LENGTH = 64
@@ -448,11 +451,24 @@ async def sweep_if_due(
     sessions: async_sessionmaker[AsyncSession], *, now: datetime, settings: Settings
 ) -> Pruned | None:
     """One bounded `prune`, at most once per `SWEEP_INTERVAL_SECONDS` in this process;
-    None when it is not due. Called after a sign-in, so no job is needed."""
+    None when it is not due. Called after a sign-in, so no job is needed.
+
+    Housekeeping never fails the caller: a prune that raises is logged and answers None,
+    and the next sweep waits the full interval, so a database in trouble is not retried
+    on every sign-in.
+    """
     global _next_sweep
     moment = _monotonic()
     if moment < _next_sweep:
         return None
     _next_sweep = moment + SWEEP_INTERVAL_SECONDS
-    async with sessions.begin() as session:
-        return await prune(session, now=now, settings=settings)
+    try:
+        async with sessions.begin() as session:
+            return await prune(session, now=now, settings=settings)
+    except Exception:
+        log.exception(
+            "the sign-in sweep failed; old sign-in attempts and dead sessions stay until "
+            "the next one",
+            extra={"retry_in_seconds": SWEEP_INTERVAL_SECONDS},
+        )
+        return None

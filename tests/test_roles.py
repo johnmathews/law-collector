@@ -30,6 +30,7 @@ PRODUCTION: dict[str, Any] = {
     "database_url": "postgresql+psycopg://lawc:unused@db.invalid:5432/lawc",
     "s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
     "s3_secret_access_key": "unused",
+    "web_client_ip_header": "CF-Connecting-IP",
 }
 
 

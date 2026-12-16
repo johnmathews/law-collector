@@ -71,7 +71,10 @@ Three facts shape the choice:
 - **The shared origin is a known risk.** A script running on `/guides` or `/docs`
   cannot read the cookie, but it could call `/app/api` from the same origin with the
   victim's cookie. The follow-up is a CSP with hashes instead of `'unsafe-inline'` on
-  `/guides`, or a separate app hostname (section 3).
+  `/guides`, or a separate app hostname (section 3). *Follow-up done 2026-12-15 (#37):
+  the guides' build moves its inline scripts into files, so `/guides`, like `/app` and
+  `/docs`, sends `script-src 'self'` ([web app §5](../web-app.md#5-the-cookie-csrf-and-the-origin)).
+  The separate hostname stays open.*
 - **API keys gain an optional account** (`api_key.account_id`). Keys without one work
   on `/v1` exactly as before.
 - **The demo account is local only,** gated like the demo key

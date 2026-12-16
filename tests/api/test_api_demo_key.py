@@ -35,6 +35,7 @@ SOURCES = ["argument", "environment", "dotenv"]
 REAL_S3 = {
     "LAWC_S3_ACCESS_KEY_ID": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
     "LAWC_S3_SECRET_ACCESS_KEY": "a-real-secret",
+    "LAWC_WEB_CLIENT_IP_HEADER": "CF-Connecting-IP",
 }
 
 

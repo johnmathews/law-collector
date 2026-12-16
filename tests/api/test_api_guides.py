@@ -279,6 +279,176 @@ def test_the_external_resource_check_catches_a_cdn_script_and_a_web_font(
     assert any(css.name in p and "fonts.googleapis.com" in p for p in problems), problems
 
 
+# --- No inline script (issue #37) ------------------------------------------------------ #
+
+
+class _Scripts(HTMLParser):
+    """Each <script>'s attributes and body."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.scripts: list[tuple[dict[str, str | None], str]] = []
+        self._open = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "script":
+            self.scripts.append((dict(attrs), ""))
+            self._open = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self._open = False
+
+    def handle_data(self, data: str) -> None:
+        if self._open:
+            attrs, body = self.scripts[-1]
+            self.scripts[-1] = (attrs, body + data)
+
+
+def _scripts(page: Path) -> list[tuple[dict[str, str | None], str]]:
+    parser = _Scripts()
+    parser.feed(page.read_text(encoding="utf-8"))
+    return parser.scripts
+
+
+def test_no_guide_page_runs_an_inline_script(build: ModuleType, site: Path) -> None:
+    assert build.check_no_inline_script(site) == []
+    moved = sorted((site / build.INLINE_SCRIPTS).glob("*.js"))
+    assert moved, "the theme's inline scripts are files of the site"
+    for page in _pages(site):
+        for attrs, body in _scripts(page):
+            if attrs.get("type") == "application/json":
+                continue  # the theme's configuration: data, which no browser runs
+            assert attrs.get("src"), (page.name, body[:60])
+            assert not body.strip(), page.name
+
+
+def test_a_moved_script_keeps_its_text_and_place(build: ModuleType, site: Path) -> None:
+    """Each page loads the theme's scripts from files, at the place the inline ones were,
+    and a page in a folder reaches the same files by a relative path."""
+    top = [src for a, _ in _scripts(site / "index.html") if (src := a.get("src"))]
+    nested = [src for a, _ in _scripts(site / "coverage" / "index.html") if (src := a.get("src"))]
+    assert [src for src in top if src.startswith(build.INLINE_SCRIPTS)], top
+    assert [src for src in nested if src.startswith(f"../{build.INLINE_SCRIPTS}")], nested
+    # The theme's palette script is the same on every page: one file serves them all.
+    assert top[1] == nested[1].removeprefix("../")
+    palette = (site / top[1]).read_text(encoding="utf-8")
+    assert palette.startswith('var palette=__md_get("__palette")')
+    # Still a classic, blocking script, so it runs before the page paints.
+    for attrs, _ in _scripts(site / "index.html"):
+        assert "async" not in attrs and "defer" not in attrs
+
+
+def _inject(page: Path, html_text: str) -> None:
+    page.write_text(page.read_text(encoding="utf-8").replace("</body>", f"{html_text}</body>"))
+
+
+@pytest.mark.parametrize(
+    ("injected", "problem"),
+    [
+        ("<script>fetch('/app/api/session')</script>", "an inline script"),
+        ('<script type="module">import("/x.js")</script>', "an inline script"),
+        ('<script type="importmap">{"imports": {}}</script>', "an inline script"),
+        ("<button onclick=\"fetch('/app/api/keys')\">Go</button>", "event-handler attribute"),
+        ('<body onload="go()">', "event-handler attribute"),
+        ('<a href=" javascript:go()">Go</a>', "a javascript: URL"),
+        ('<a href="java&#9;script:go()">Go</a>', "a javascript: URL"),
+    ],
+)
+def test_the_inline_script_check_catches_what_the_policy_would_block(
+    build: ModuleType, site_copy: Path, injected: str, problem: str
+) -> None:
+    _inject(site_copy / "changes.html", injected)
+    problems = build.check_no_inline_script(site_copy)
+    assert any("changes.html" in p and problem in p for p in problems), problems
+    assert build.check_site(site_copy, Registry.discover()) != []
+
+
+def test_the_inline_script_check_lets_data_blocks_and_empty_scripts_be(
+    build: ModuleType, site_copy: Path
+) -> None:
+    _inject(
+        site_copy / "changes.html",
+        '<script type="application/ld+json">{"@type": "WebPage"}</script><script> </script>',
+    )
+    assert build.check_no_inline_script(site_copy) == []
+
+
+def test_an_inline_script_a_theme_upgrade_adds_is_moved_into_a_file(
+    build: ModuleType, site_copy: Path
+) -> None:
+    script = "document.body.dataset.upgraded = 'yes'"
+    _inject(site_copy / "coverage" / "nl_op.html", f"<script>{script}</script>")
+    _inject(site_copy / "changes.html", f'<script type="module">{script}</script>')
+    assert build.check_no_inline_script(site_copy) != []
+
+    assert build.move_inline_scripts(site_copy) == 2
+    assert build.check_no_inline_script(site_copy) == []
+    files = [p for p in (site_copy / build.INLINE_SCRIPTS).glob("*.js") if p.read_text() == script]
+    assert len(files) == 1, "a script repeated on several pages is one file"
+    name = files[0].name
+    nl_op = (site_copy / "coverage" / "nl_op.html").read_text(encoding="utf-8")
+    assert f'<script src="../{build.INLINE_SCRIPTS}/{name}"></script>' in nl_op
+    changes = (site_copy / "changes.html").read_text(encoding="utf-8")
+    assert f'<script type="module" src="{build.INLINE_SCRIPTS}/{name}"></script>' in changes
+    # A second pass finds nothing left to move.
+    assert build.move_inline_scripts(site_copy) == 0
+
+
+def test_a_custom_element_named_like_script_is_left_in_the_page(
+    build: ModuleType, site_copy: Path
+) -> None:
+    # `<script-x>` is not a script: the rewrite must not take it for one and carry the
+    # page's HTML from there to the next real script off into a .js file.
+    page = site_copy / "changes.html"
+    _inject(page, "<script-x>kept</script-x><p>still here</p><script>var moved = 1</script>")
+    build.move_inline_scripts(site_copy)
+    text = page.read_text(encoding="utf-8")
+    assert "<script-x>kept</script-x><p>still here</p>" in text
+    assert build.check_no_inline_script(site_copy) == []
+
+
+@pytest.mark.parametrize("flag", ["defer", "async"])
+def test_a_classic_script_marked_defer_or_async_stays_inline_and_fails_the_check(
+    build: ModuleType, site_copy: Path, flag: str
+) -> None:
+    # Inline, `defer` and `async` do nothing; on a moved script they would change when it
+    # runs. So the build leaves it inline, and the check stops the build.
+    page = site_copy / "changes.html"
+    _inject(page, f"<script {flag}>var late = 1</script>")
+    build.move_inline_scripts(site_copy)
+    assert f"<script {flag}>var late = 1</script>" in page.read_text(encoding="utf-8")
+    problems = build.check_no_inline_script(site_copy)
+    assert any("changes.html" in p and "an inline script" in p for p in problems), problems
+
+
+def test_a_script_the_build_cannot_move_fails_the_build(
+    build: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An event handler written into a guide (or added by a theme) stops the build."""
+    source = tmp_path / "docs-site"
+    shutil.copytree(SITE_SOURCE, source, ignore=shutil.ignore_patterns("site", "__pycache__"))
+    page = source / "docs" / "changes.md"
+    page.write_text(
+        page.read_text(encoding="utf-8") + '\n<button onclick="go()">Go</button>\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(build, "SITE_SOURCE", source)
+    with pytest.raises(build.SiteCheckError, match=r"changes\.html: an event-handler attribute"):
+        build.build_site(tmp_path / "site", registry=Registry.discover())
+    assert not (tmp_path / "site").exists()
+
+
+def test_check_mode_fails_on_an_inline_script(
+    build: ModuleType, site_copy: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`build.py --check` only checks: it moves nothing, so an inline script fails it."""
+    assert build.main(["--check", str(site_copy)]) == 0
+    _inject(site_copy / "changes.html", "<script>go()</script>")
+    assert build.main(["--check", str(site_copy)]) == 1
+    assert "an inline script" in capsys.readouterr().err
+
+
 # --- The webhooks sample against W15's vector ------------------------------------------ #
 
 
@@ -409,10 +579,25 @@ def test_every_resource_a_guide_page_loads_is_served(site: Path) -> None:
             assert client.get(target.path).status_code == 200, (relative, url)
 
 
+def _directives(csp: str) -> dict[str, list[str]]:
+    return {part.split()[0]: part.split()[1:] for part in (p.strip() for p in csp.split(";"))}
+
+
+def test_the_guides_run_no_inline_script(site: Path) -> None:
+    """Issue #37: /guides shares an origin with /app, whose API a script could call with the
+    subscriber's session; so the guides' policy runs no inline script of any kind."""
+    response = _client(site).get("/guides/")
+    csp = response.headers["content-security-policy"]
+    directives = _directives(csp)
+    assert directives["script-src"] == ["'self'"]
+    # No directive that would let script run by another way (styles may be inline).
+    assert not {"script-src-elem", "script-src-attr"} & directives.keys()
+    for source in ("'unsafe-hashes'", "'unsafe-eval'", "'strict-dynamic'"):
+        assert source not in csp, source
+
+
 def test_the_guides_csp_allows_only_the_apis_own_origin() -> None:
-    directives = {
-        part.split()[0]: part.split()[1:] for part in (p.strip() for p in GUIDES_CSP.split(";"))
-    }
+    directives = _directives(GUIDES_CSP)
     for directive in ("default-src", "script-src", "style-src", "connect-src", "img-src"):
         assert "'self'" in directives[directive], directive
     for sources in directives.values():

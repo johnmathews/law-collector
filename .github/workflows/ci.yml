@@ -2,7 +2,7 @@
 # `main`, so the workflow itself is unfiltered: a path filter would stop `ci-ok` from
 # reporting on PRs that miss the filter, and those PRs could never merge.
 # Instead the `changes` job asks scripts/change_scope.py what changed. A docs-only change
-# skips lint, types, test, web and docker-build, and `ci-ok` passes; the docs gates
+# skips lint, types, test, web, e2e and docker-build, and `ci-ok` passes; the docs gates
 # (docs.yml, `docs-ok`, not required) still check it. The legs run in parallel.
 name: CI
 
@@ -150,7 +150,7 @@ jobs:
 
   # The subscriber web app (web/, docs/web-app.md §10): ESLint with the accessibility
   # rules, the design-system colour check, vue-tsc, vitest, the tokens copy and the build.
-  # The end-to-end tests need a running API and stay local (`make web-e2e`).
+  # The end-to-end and axe tests need a running API, so they are the `e2e` job's.
   web:
     name: web
     needs: changes
@@ -168,6 +168,93 @@ jobs:
         working-directory: web
       - name: lint, types, tests, tokens and build
         run: make web-check
+
+  # The web app's end-to-end and axe tests (web/README.md §4): Chromium signs in to the
+  # built app as the demo account, makes a key, uses it, adds a watch and cleans up, and
+  # axe audits every screen in light and dark at 1280px and 375px. The API runs from the
+  # checkout, on Postgres and Garage started as the `test` job starts them. CI is not a
+  # deployed environment: LAWC_ENV=local lets it seed the public demo account and key.
+  e2e:
+    name: e2e
+    needs: changes
+    if: needs.changes.outputs.scope == 'code'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LAWC_ENV: local
+      LAWC_API_PORT: "8111"
+      LAWC_WEB_COOKIE_SECURE: "False"
+      LAWC_E2E_BASE_URL: http://127.0.0.1:8111
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync --frozen
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: web
+      - name: Start Postgres and Garage (the local stack's own Compose file)
+        run: |
+          cp .env.example .env
+          docker compose pull --quiet postgres garage garage-init
+          docker compose up --detach --wait --wait-timeout 300 postgres garage
+          # A one-off run: `up --wait` treats a one-shot job's exit, even exit 0, as a failure.
+          docker compose run --rm garage-init
+      - name: Apply migrations
+        run: make migrate
+      - name: Seed the demo account and its key
+        run: |
+          uv run lawc accounts demo > /dev/null
+          uv run lawc keys demo > /dev/null
+      - name: Build the web app into the package
+        run: make web-build
+      # Playwright's own advice is not to cache the browsers: restoring takes about as long
+      # as downloading, and the system packages need installing either way.
+      - name: Install Chromium and its system packages
+        working-directory: web
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Start the API and wait for /healthz
+        run: |
+          nohup uv run lawc api > "$RUNNER_TEMP/api.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 60); do
+            if curl --silent --fail --max-time 2 "$LAWC_E2E_BASE_URL/healthz"; then echo; exit 0; fi
+            if ! kill -0 "$pid" 2>/dev/null; then
+              echo "the API exited before it answered /healthz" >&2
+              cat "$RUNNER_TEMP/api.log" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          echo "the API did not answer /healthz after 60 tries (up to 3 s each)" >&2
+          cat "$RUNNER_TEMP/api.log" >&2
+          exit 1
+      - name: End-to-end and axe tests
+        working-directory: web
+        run: npm run test:e2e
+      # The screenshots of every audited screen, and the HTML report with each failure's
+      # trace: open it with `npx playwright show-report <folder>`.
+      - name: Upload the screenshots and the Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-report
+          path: |
+            web/test-results/
+            web/playwright-report/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: API and stack logs on failure
+        if: failure()
+        run: |
+          cat "$RUNNER_TEMP/api.log" || true
+          docker compose logs --no-color postgres garage garage-init
 
   docker-build:
     name: docker-build
@@ -221,7 +308,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, lint, types, test, web, docker-build]
+    needs: [changes, lint, types, test, web, e2e, docker-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

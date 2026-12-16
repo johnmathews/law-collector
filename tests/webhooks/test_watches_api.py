@@ -19,7 +19,11 @@ if TYPE_CHECKING:
 
 URL = "https://hooks.example.com/law"
 ENDPOINT_ID = re.compile(r"^ep_[a-z2-7]{26}$")
-PRODUCTION = {"s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa", "s3_secret_access_key": "x"}
+PRODUCTION = {
+    "s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
+    "s3_secret_access_key": "x",
+    "web_client_ip_header": "CF-Connecting-IP",
+}
 WATCH_ENDPOINTS = (
     ("post", "/v1/watches"),
     ("get", "/v1/watches"),

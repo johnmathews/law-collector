@@ -317,6 +317,7 @@ async def test_the_demo_login_is_refused_unless_lawc_env_local_is_explicit(
             overrides |= {
                 "s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
                 "s3_secret_access_key": "x",
+                "web_client_ip_header": "CF-Connecting-IP",
             }
         refused = await _attempt(sessions, make_settings(**overrides), *login)
         assert refused.outcome is SignInOutcome.REFUSED, env

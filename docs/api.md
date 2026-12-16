@@ -211,7 +211,7 @@ fields is additive; the three stay for the life of `/v1`.
 ```
 
 `days` lists the last `days` UTC days (1 to 366, default 30), oldest first, with a
-zero for a day without requests, so it charts as is (W17).
+zero for a day without requests, so it charts as is (the [web app](web-app.md) draws it).
 
 ## 5. Errors
 
@@ -757,10 +757,13 @@ The API guides are a static site built by Zensical from `docs-site/`
   `src/lawc/api/guides/` (git-ignored). It generates each source's coverage page from
   its `source.toml`, runs `zensical build --strict`, and fails (exit 1) if a registered
   source lacks its page, licence or attribution, or a page loads a file from another
-  host. The image builds the site in its `site` stage and ships it in the package.
+  host. It moves every inline script the theme writes into a file under
+  `assets/javascripts/inline/`, named by its SHA-256, and fails on an inline script it
+  cannot move, an `on*=` attribute or a `javascript:` URL. The image builds the site in
+  its `site` stage and ships it in the package.
 - **Serving:** `app.py` mounts the folder at `/guides` (`/guides` redirects to
   `/guides/`). Every file gets a Content-Security-Policy that allows only this origin,
-  with inline scripts allowed for the theme's small page scripts, plus `nosniff` and
+  so no inline script runs (`script-src 'self'`; styles may be inline), plus `nosniff` and
   `Cache-Control: no-cache`. A missing page is a `404 not-found` problem.
 - **Without a build** (a fresh checkout), the API still starts, and every `/guides`
   path answers `404 not-found` with a detail that says how to build the guides.
@@ -771,8 +774,10 @@ The API guides are a static site built by Zensical from `docs-site/`
 
 ## 9. Keys from the command line
 
-During the invite-only beta, the operator issues keys with `lawc` (against the
-database in `LAWC_DATABASE_URL`):
+During the invite-only beta, keys come two ways: the operator issues them with `lawc
+keys` (against the database in `LAWC_DATABASE_URL`), or creates an account for the
+subscriber (`lawc accounts create`, [web app §2](web-app.md)), who then creates keys at
+`/app`. The commands:
 
 | Command | Does |
 | --- | --- |
@@ -837,7 +842,7 @@ never logged, and never reaches the database. A refused key, a 429 and every 500
   means today in the work's jurisdiction, every `*_to` date is exclusive, cursors are
   opaque, the feed's `start=latest`, and the redline fragment (section 7). A new
   endpoint that changes a concept belongs in the guide that explains it.
-- **W17 (backend built):** keys have an optional `account_id` (section 3.1). The
+- **W17 (built):** keys have an optional `account_id` (section 3.1). The
   session-authenticated routes are `lawc.api.routes.account`, mounted at `/app/api` as
   an app of their own, so they are neither `/v1` routes nor in the OpenAPI
   description, and the `/v1` guard test (the first item above) does not see them. The

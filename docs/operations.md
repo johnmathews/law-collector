@@ -60,10 +60,22 @@ the API and the worker. Name `api worker`: `--wait` counts a one-shot's exit as 
 Then issue the first API keys (§5) and switch sources on (§6).
 
 **Upgrades.** Each push to `main` publishes `ghcr.io/johnmathews/law-collector:latest`.
-What's Up Docker (WUD) watches it and must deploy with the same two commands, `pull`
-then `up --detach --wait api worker`, so migrations run before the new API and worker
-start: a trigger that recreates one container on the new image skips `migrate`. The
-home server's role adds WUD's labels and trigger; this repository has none.
+Run `migrate` on its own first, and recreate the API and the worker only if it succeeds:
+
+```bash
+docker compose -f compose.prod.yml pull
+docker compose -f compose.prod.yml run --rm migrate \
+  && docker compose -f compose.prod.yml up --detach --wait api worker
+```
+
+A plain `up` recreates the API and the worker on the new image before `migrate` runs.
+If `migrate` then fails (a bad migration, or settings the new image refuses, such as a
+missing `LAWC_WEB_CLIENT_IP_HEADER`), the new containers stay `Created` and the API is
+down. Run first, `migrate` fails while the old API and worker are still serving. What's
+Up Docker (WUD) watches the image. The home server's deploy script, which WUD triggers,
+runs `migrate` on its own before `up` in the same way. The home server's role adds
+WUD's labels and that trigger; this repository has none. A trigger that recreates one
+container on the new image skips `migrate`.
 
 **The worker's stop.** On SIGTERM the worker takes no new job and gives those in hand
 `LAWC_WORKER_SHUTDOWN_GRACE_SECONDS` (30 s; a webhook attempt takes at most 10 s by
@@ -227,9 +239,14 @@ Only the owner can do these; nothing in this repository does them.
   not trust that address as local: it would let the internet in.
 - **The web app's client address.** Set `LAWC_WEB_CLIENT_IP_HEADER=CF-Connecting-IP` in
   the home-server role's `lawc` environment (`lawc.env`), and only there, behind the
-  tunnel, where every request carries that header from Cloudflare. Without it, sign-in
-  throttling counts every client as the tunnel's one address, and the API logs a
-  warning at startup ([web app §6](web-app.md#6-sign-in-throttling)).
+  tunnel, where every request carries that header from Cloudflare. Without it, every
+  process that reads the settings refuses to start in production, because sign-in
+  throttling would count every client as the tunnel's one address
+  ([web app §6](web-app.md#6-sign-in-throttling)). `migrate` names the setting in its
+  log (`docker compose -f compose.prod.yml logs migrate`). An upgrade that runs
+  `migrate` first (§2, as the home server's deploy script does) stops there, and the old
+  API keeps serving. A plain `up` recreates the API and the worker first, so the API
+  stays down until the header is set.
 - **Cloudflare Access.** In Cloudflare Zero Trust, give the API hostname's Access
   application a **Bypass** policy for everyone, by hand: API clients send a key, not a
   browser login.

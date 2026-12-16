@@ -101,8 +101,10 @@ The cookie is `lawc_session`:
 with the user's cookie). Every unsafe request (POST, PUT, PATCH, DELETE) to `/app/api`:
 
 - **must come from the API's own origin when it names one.** The browser's `Origin`
-  header must be the request's host over https, or over the scheme the request arrived
-  with (TLS ends at the tunnel in production), or one of `LAWC_WEB_ALLOWED_ORIGINS`.
+  header must be the request's host over https, or one of `LAWC_WEB_ALLOWED_ORIGINS`.
+  Production's requests reach the API over http (TLS ends at the tunnel), but the
+  browser still sends an `https://` origin. The host over plain `http://` counts only
+  with `LAWC_ENV=local`, for the local stack.
   Without `Origin`, a `Sec-Fetch-Site` of `cross-site` or `same-site` is refused. The
   sign-in has this check too.
 - **must send the session's CSRF token in `X-CSRF-Token`,** except the sign-in. The
@@ -117,12 +119,15 @@ another origin cannot read any `/app/api` answer.
 `/app/api`, outside every other middleware. `LAWC_ENV=production` refuses a plain
 `http://` entry in `LAWC_WEB_ALLOWED_ORIGINS`.
 
-**The shared origin.** The web app shares its origin with `/guides`, whose
-Content-Security-Policy allows inline scripts, and with `/docs`. A script running on
-those pages cannot read the cookie, but it could call `/app/api` with it, read the CSRF
-token from `GET /app/api/session` and act as the signed-in subscriber. The follow-up is a
-CSP with script hashes on `/guides` and `/docs`, or a separate hostname for the app
-([ADR-0017 §4](adr/0017-web-sign-in-server-side-sessions.md#4-consequences)).
+**The shared origin.** The web app shares its origin with `/guides` and `/docs`. A script
+running on those pages cannot read the cookie, but it could call `/app/api` with it, read
+the CSRF token from `GET /app/api/session` and act as the signed-in subscriber
+([ADR-0017 §4](adr/0017-web-sign-in-server-side-sessions.md#4-consequences)). So no page
+on the origin runs an inline script: every Content-Security-Policy has
+`script-src 'self'`. The guides' build moves the theme's inline scripts into files
+([API §8.1](api.md#81-the-guides-at-guides)), and `/docs` (Scalar) has none. What still runs there is this
+origin's own script files, and inline styles, which cannot run code. A separate hostname
+for the app would remove the shared origin altogether.
 
 ## 6. Sign-in throttling
 
@@ -178,14 +183,18 @@ usually holds a whole /64; an IPv4-mapped address counts as its IPv4 address.
 that writes it, because any client can send the header. Production, behind the
 Cloudflare tunnel, must set `CF-Connecting-IP` in the home-server role's `lawc`
 environment ([operations §8](operations.md)): without it every request has the tunnel's
-address, and 20 failures from anyone pause sign-in for everyone. An API with
-`LAWC_ENV=production` and no header logs a warning at startup. The local stack leaves
-it unset.
+address, and 20 failures from anyone pause sign-in for everyone. So with
+`LAWC_ENV=production` the settings refuse to load without the header. The API, the
+worker and every `lawc` command that reads the settings (`run`, `backfill`, `release`,
+`keys`, `accounts`, `openapi`, and `migrate` through Alembic) stop with a message that
+names it; `replay`, `new-source`, `sources` and `discover` read none and still run. The
+local stack leaves it unset.
 
 **Pruning.** A sign-in deletes that email's and that client's attempts older than the
 window, and, on success, the account's dead sessions (revoked, expired or idle). After a
 sign-in, at most once per 10 minutes per process, a sweep deletes up to 1,000 old
-attempts and 1,000 dead sessions of anyone. `lawc accounts prune [--batch N]` deletes
+attempts and 1,000 dead sessions of anyone. A sweep that fails is logged and never
+changes the sign-in's answer. `lawc accounts prune [--batch N]` deletes
 the rest in batches of N rows a transaction (default 1,000), for a backlog or a cron.
 
 ## 7. The demo account
@@ -353,7 +362,7 @@ they run locally, not in CI ([`web/README.md`](../web/README.md)).
 | `LAWC_WEB_SESSION_IDLE_HOURS` | 24 | hours without a request before a session ends; at most the lifetime |
 | `LAWC_WEB_COOKIE_SECURE` | True | the cookie's `Secure` flag; `.env.example` sets False for the local stack's http; production refuses False |
 | `LAWC_WEB_ALLOWED_ORIGINS` | empty | other origins allowed to make unsafe calls, comma-separated `scheme://host[:port]`; production refuses `http://` |
-| `LAWC_WEB_CLIENT_IP_HEADER` | empty | the trusted proxy's client-address header; production sets `CF-Connecting-IP` (section 6) |
+| `LAWC_WEB_CLIENT_IP_HEADER` | empty | the trusted proxy's client-address header; production refuses it empty and sets `CF-Connecting-IP` (section 6) |
 | `LAWC_ACCOUNT_LOGIN_MAX_FAILURES` | 5 | failures per email from one client before sign-in is throttled |
 | `LAWC_ACCOUNT_LOGIN_EMAIL_MAX_FAILURES` | 50 | failures per email from any client before sign-in is throttled |
 | `LAWC_ACCOUNT_LOGIN_IP_MAX_FAILURES` | 20 | failures per client (an IPv6 /64) before sign-in is throttled |
@@ -379,7 +388,8 @@ Verified on 2026-12-15 against Postgres 17 in the local stack with
   once-a-minute touch, and revocation (`test_accounts_sessions.py`)
 - the cookie's attributes, CSRF and `Origin` refusals, `no-store` (a `413` included),
   signing out without a live session, the proxy header trusted only when set, the
-  production startup warning without it, `key_revoked` on watches, the key limit and
+  a plain `http` origin refused outside local, a failing sweep that leaves the sign-in
+  as it was, `key_revoked` on watches, the key limit and
   `limits.max_keys` in the session,
   usage, keys and watches of another account answering 404, watches checked as on
   `/v1`, a key without an account working on `/v1` as before, and `/v1/openapi.json`

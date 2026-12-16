@@ -9,10 +9,14 @@ that the API serves under `/guides`. This script:
    table of sources that `docs/coverage/index.md` includes, so a new source gets its
    page without an edit here;
 3. runs `zensical build --strict`, which stops on any warning;
-4. checks the result: every registered source has a page that names its licence and its
-   attribution text, and no HTML attribute or stylesheet loads anything from another
-   host (scripts are held to the same origin by the CSP the API serves them with);
-5. replaces the output folder with the site.
+4. moves every inline script into a same-origin file (`assets/javascripts/inline/`,
+   named by its content's hash), so the API's policy for the guides runs no inline script
+   (`script-src 'self'`, issue #37: `/guides` shares an origin with the web app's API);
+5. checks the result: every registered source has a page that names its licence and its
+   attribution text, no HTML attribute or stylesheet loads anything from another host,
+   and no page has script the policy would block: an inline script left behind, an
+   event-handler attribute (`onclick=`) or a `javascript:` URL;
+6. replaces the output folder with the site.
 
 Usage, from the repository root:
 
@@ -24,6 +28,8 @@ It exits 1 when a check fails and 2 when the build itself fails.
 """
 
 import argparse
+import hashlib
+import posixpath
 import re
 import shutil
 import subprocess
@@ -52,6 +58,22 @@ BUILT_MARKS = ("index.html", "search.json")
 LOADING_ATTRIBUTES = frozenset({"src", "href", "srcset", "poster", "data", "action"})
 EXTERNAL = re.compile(r"(?i)^\s*(?:[a-z][a-z0-9+.-]*:)?//")
 CSS_URL = re.compile(r"""(?i)(?:url\(\s*['"]?|@import\s+['"])([^'")\s]+)""")
+# Inline scripts move here, under the site, one file per distinct script.
+INLINE_SCRIPTS = "assets/javascripts/inline"
+# A <script> element as the HTML tokenizer ends it: at the first `</script`. Only the
+# rewrite uses it; the check that follows parses every page, so a script the pattern
+# missed still fails the build.
+# `(?=[\s/>])`, not `\b`: a custom element such as <script-x> is no script.
+SCRIPT = re.compile(r"<script(?=[\s/>])([^>]*)>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
+# What a <script type> may be for the rewrite to move the script into a file: a classic
+# script (no type, or a JavaScript type) or a module.
+MOVABLE_SCRIPT_TYPES = frozenset({"", "text/javascript", "application/javascript", "module"})
+# Inline <script> elements the browser does not run, so no policy applies: data blocks.
+DATA_SCRIPT_TYPES = frozenset({"application/json", "application/ld+json"})
+# Browsers drop tabs and newlines anywhere in a URL, so `java&#9;script:` still runs:
+# the check removes them before matching.
+JAVASCRIPT_URL = re.compile(r"(?i)^[\x00-\x20]*javascript:")
+URL_IGNORED = str.maketrans("", "", "\t\n\r")
 
 
 class SiteCheckError(Exception):
@@ -135,23 +157,102 @@ def coverage_pages(registry: Registry) -> dict[str, str]:
     return pages
 
 
+# --- Inline scripts -------------------------------------------------------------------- #
+
+
+class _StartTag(HTMLParser):
+    """The attributes of the first start tag fed to it."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.attrs: dict[str, str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self.attrs is None:
+            self.attrs = {name: value or "" for name, value in attrs}
+
+    @classmethod
+    def attributes(cls, tag: str) -> dict[str, str]:
+        parser = cls()
+        parser.feed(tag)
+        parser.close()
+        return parser.attrs or {}
+
+
+def _script_type(attrs: dict[str, str]) -> str:
+    return attrs.get("type", "").strip().lower()
+
+
+def _script_file(match: re.Match[str], site: Path, page_dir: str) -> str | None:
+    """The `src` for an inline script, after writing its file; None to leave it be."""
+    attributes, body = match.group(1), match.group(2)
+    attrs = _StartTag.attributes(f"<script{attributes}>")
+    kind = _script_type(attrs)
+    if "src" in attrs or kind not in MOVABLE_SCRIPT_TYPES or not body.strip():
+        return None
+    if kind != "module" and ("defer" in attrs or "async" in attrs):
+        # Ignored inline, but honoured once the script has a `src`: moving it would change
+        # when it runs. Left inline, so the check stops the build.
+        return None
+    name = f"{INLINE_SCRIPTS}/{hashlib.sha256(body.encode('utf-8')).hexdigest()[:20]}.js"
+    target = site / name
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body, encoding="utf-8")
+    return posixpath.relpath(name, page_dir)
+
+
+def move_inline_scripts(site: Path) -> int:
+    """Move every inline classic or module script of every page into a file of its own
+    under `INLINE_SCRIPTS`, named by its content's hash, and point the page's <script> at
+    it. A script loaded this way runs at the same point in the page as the inline one
+    did (no `async` or `defer` is added). Returns how many scripts moved."""
+    moved = 0
+    for path in sorted(site.rglob("*.html")):
+        page_dir = path.parent.relative_to(site).as_posix()
+        text = path.read_text(encoding="utf-8")
+        parts: list[str] = []
+        last = 0
+        for match in SCRIPT.finditer(text):
+            src = _script_file(match, site, page_dir)
+            if src is None:
+                continue
+            parts += [text[last : match.start()], f'<script{match.group(1)} src="{src}"></script>']
+            last = match.end()
+            moved += 1
+        if parts:
+            path.write_text("".join([*parts, text[last:]]), encoding="utf-8")
+    return moved
+
+
 # --- Checks ---------------------------------------------------------------------------- #
 
 
 class _Page(HTMLParser):
-    """A page's text, its links (<a href>) and the URLs it loads by itself."""
+    """A page's text, its links (<a href>), the URLs it loads by itself, and the script in
+    it that a policy without `'unsafe-inline'` would block (`inline_script`)."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.text: list[str] = []
         self.links: list[str] = []
         self.loads: list[str] = []
+        self.inline_script: list[str] = []
         self._skip = 0
+        self._script: dict[str, str] | None = None
+        self._script_body: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in {"script", "style"}:
             self._skip += 1
+        if tag == "script":
+            self._script = {name: value or "" for name, value in attrs}
+            self._script_body = []
         for name, value in attrs:
+            if name.startswith("on"):
+                self.inline_script.append(f"an event-handler attribute <{tag} {name}=...>")
+            if value and JAVASCRIPT_URL.match(value.translate(URL_IGNORED)):
+                self.inline_script.append(f"a javascript: URL in <{tag} {name}=...>")
             if not value:
                 continue
             if tag == "a" and name == "href":
@@ -162,8 +263,16 @@ class _Page(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag in {"script", "style"} and self._skip:
             self._skip -= 1
+        if tag == "script" and self._script is not None:
+            attrs, body = self._script, "".join(self._script_body)
+            self._script = None
+            data_block = _script_type(attrs) in DATA_SCRIPT_TYPES
+            if "src" not in attrs and not data_block and body.strip():
+                self.inline_script.append(f"an inline script: {' '.join(body.split())[:60]!r}")
 
     def handle_data(self, data: str) -> None:
+        if self._script is not None:
+            self._script_body.append(data)
         if not self._skip:
             self.text.append(data)
 
@@ -228,9 +337,26 @@ def check_no_external_resources(site: Path) -> list[str]:
     return problems
 
 
+def check_no_inline_script(site: Path) -> list[str]:
+    """Problems: any script a page would run that is not a file of this origin.
+
+    The API serves the guides with `script-src 'self'`, which blocks inline scripts,
+    event-handler attributes and `javascript:` URLs; the build moves the theme's inline
+    scripts into files, and this check fails on anything it did not move."""
+    problems: list[str] = []
+    for path in sorted(site.rglob("*.html")):
+        for problem in _Page.read(path).inline_script:
+            problems.append(f"{path.relative_to(site)}: {problem}, which the policy blocks")
+    return problems
+
+
 def check_site(site: Path, registry: Registry) -> list[str]:
     """Every check's problems."""
-    return check_coverage(site, registry) + check_no_external_resources(site)
+    return (
+        check_coverage(site, registry)
+        + check_no_external_resources(site)
+        + check_no_inline_script(site)
+    )
 
 
 # --- Build ------------------------------------------------------------------------------ #
@@ -271,6 +397,7 @@ def build_site(out: Path, *, registry: Registry | None = None) -> None:
         # Its links are root-relative, which breaks under /guides; the API answers a
         # missing page with a problem instead.
         (site / "404.html").unlink(missing_ok=True)
+        move_inline_scripts(site)
         problems = check_site(site, registry)
         if problems:
             raise SiteCheckError("\n".join(problems))
@@ -299,8 +426,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"FAIL: the Zensical build stopped (exit {error.returncode})", file=sys.stderr)
         return 2
     print(
-        f"OK: the guides at {target}: {len(registry)} sources, each with its coverage page, "
-        "and no HTML attribute or stylesheet loads anything from another host"
+        f"OK: the guides at {target}: {len(registry)} sources, each with its coverage page; "
+        "no HTML attribute or stylesheet loads anything from another host, and no page "
+        "runs an inline script"
     )
     return 0
 

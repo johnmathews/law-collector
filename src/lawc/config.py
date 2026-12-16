@@ -121,7 +121,8 @@ class Settings(BaseSettings):
     # The client IP header names the header a trusted proxy puts the caller's address in;
     # empty: the connection's own address. Set it only where every request comes through
     # that proxy, since anyone can send the header: production behind the Cloudflare tunnel
-    # sets `CF-Connecting-IP` (docs/operations.md §8), and warns at startup when it is unset.
+    # sets `CF-Connecting-IP` (docs/operations.md §8). Production refuses it empty, since
+    # sign-in throttling would then count every caller as the proxy's one address.
     web_session_max_age_hours: int = Field(default=336, ge=1, le=8784)
     web_session_idle_hours: int = Field(default=24, ge=1)
     web_cookie_secure: bool = True
@@ -291,6 +292,20 @@ class Settings(BaseSettings):
         ]
         if local:
             msg = f"LAWC_ENV=production but these still hold local-only values: {', '.join(local)}"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _production_needs_the_client_ip_header(self) -> Self:
+        if self.env == "production" and not self.web_client_ip_header.strip():
+            msg = (
+                "LAWC_ENV=production but LAWC_WEB_CLIENT_IP_HEADER is not set: sign-in "
+                "throttling would count every caller as the proxy's address, so a few wrong "
+                "passwords from anyone would pause sign-in for everyone. Set "
+                "LAWC_WEB_CLIENT_IP_HEADER=CF-Connecting-IP in the deployment's lawc.env "
+                "(behind the Cloudflare tunnel), or name the header your proxy puts the "
+                "client's address in"
+            )
             raise ValueError(msg)
         return self
 

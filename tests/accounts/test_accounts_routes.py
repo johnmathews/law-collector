@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -640,22 +641,96 @@ async def test_a_body_too_large_is_refused_without_being_cached(browser: "Browse
     assert response.headers["cache-control"] == "no-store"
 
 
-def test_a_production_app_without_the_client_ip_header_warns_at_startup(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+def test_a_production_app_needs_the_client_ip_header_and_starts_with_it() -> None:
+    # #36: production settings without the header refuse to load (tests/test_config.py),
+    # so the API never starts with throttling that sees only the proxy's address.
     real: dict[str, Any] = {
         "env": "production",
         "database_url": "postgresql+psycopg://lawc:real@db:5432/lawc",
         "s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
         "s3_secret_access_key": "a-real-secret",
     }
-    with caplog.at_level("WARNING", logger="lawc.api"):
-        create_app(Settings(_env_file=None, **real))
-    [warning] = [r for r in caplog.records if "LAWC_WEB_CLIENT_IP_HEADER" in r.getMessage()]
-    assert warning.levelname == "WARNING"
-    assert getattr(warning, "setting", None) == "LAWC_WEB_CLIENT_IP_HEADER"
-    caplog.clear()
-    with caplog.at_level("WARNING", logger="lawc.api"):
-        create_app(Settings(_env_file=None, web_client_ip_header="CF-Connecting-IP", **real))
-        create_app(Settings(_env_file=None))  # not production
-    assert not [r for r in caplog.records if "LAWC_WEB_CLIENT_IP_HEADER" in r.getMessage()]
+    with pytest.raises(ValidationError, match="LAWC_WEB_CLIENT_IP_HEADER"):
+        Settings(_env_file=None, **real)
+    app = create_app(Settings(_env_file=None, web_client_ip_header="CF-Connecting-IP", **real))
+    assert TestClient(app).get("/healthz").status_code == 200
+
+
+# --- #38: a failed sweep, and plain http origins ----------------------------------------- #
+
+REAL_PRODUCTION: dict[str, Any] = {
+    "env": "production",
+    "s3_access_key_id": "GKaaaaaaaaaaaaaaaaaaaaaaaa",
+    "s3_secret_access_key": "a-real-secret",
+    "web_client_ip_header": "CF-Connecting-IP",
+}
+
+
+async def test_a_failed_sweep_does_not_change_the_sign_in_answer(
+    browser: "Browser",
+    make_account: "MakeAccount",
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from lawc.accounts import service
+
+    async def broken_prune(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(service, "prune", broken_prune)
+    await make_account()
+    client = browser()
+    for password, status in ((PASSWORD, 200), ("wrong password!", 401)):
+        monkeypatch.setattr(service, "_next_sweep", 0.0)  # the sweep is due
+        caplog.clear()
+        with caplog.at_level("ERROR"):
+            response = sign_in(client, password=password)
+        assert response.status_code == status, response.text
+        [record] = [r for r in caplog.records if r.exc_info is not None]
+        assert record.levelname == "ERROR"
+        assert record.exc_info is not None and isinstance(record.exc_info[1], RuntimeError)
+        assert "sweep" in record.getMessage()
+        if status == 200:
+            assert set_cookie(response)["value"]
+
+
+def _over_http(client: TestClient) -> TestClient:
+    client.base_url = client.base_url.copy_with(scheme="http")
+    return client
+
+
+@pytest.mark.parametrize("env", ["test", "production"])
+async def test_a_plain_http_origin_is_refused_outside_local(
+    browser: "Browser", make_account: "MakeAccount", env: str
+) -> None:
+    await make_account()
+    overrides = REAL_PRODUCTION if env == "production" else {}
+    client = _over_http(browser(**overrides))
+    response = client.post(
+        "/app/api/session",
+        json={"email": "ana@example.com", "password": PASSWORD},
+        headers={"Origin": "http://testserver"},
+    )
+    problem(response, 403, "csrf-check-failed")
+    assert "set-cookie" not in response.headers
+    # Its https origin still passes: TLS ends at the proxy, which speaks http to the API.
+    response = client.post(
+        "/app/api/session",
+        json={"email": "ana@example.com", "password": PASSWORD},
+        headers={"Origin": "https://testserver"},
+    )
+    assert response.status_code == 200, response.text
+
+
+async def test_a_plain_http_origin_passes_on_the_local_stack(
+    browser: "Browser", make_account: "MakeAccount"
+) -> None:
+    # The local stack (and `make web-e2e`) serves the app over http with LAWC_ENV=local.
+    await make_account()
+    client = _over_http(browser(env="local", web_cookie_secure=False))
+    response = client.post(
+        "/app/api/session",
+        json={"email": "ana@example.com", "password": PASSWORD},
+        headers={"Origin": "http://testserver"},
+    )
+    assert response.status_code == 200, response.text
