@@ -1,4 +1,5 @@
-# Garage configuration for the local Compose stack: one node, one copy of each object.
+# Garage configuration for the local Compose stack and the home server (deploy/compose.prod.yml):
+# one node, one copy of each object.
 # Secrets come from the environment (GARAGE_RPC_SECRET, GARAGE_ADMIN_TOKEN,
 # GARAGE_METRICS_TOKEN), set in .env. `garage-init` lays out the node and creates the
 # bucket and key (deploy/garage/init.py).
@@ -6,6 +7,12 @@
 metadata_dir = "/var/lib/garage/meta"
 data_dir = "/var/lib/garage/data"
 db_engine = "sqlite"
+# Sync each block file and its directory before a PUT succeeds. On the home server the blocks are on
+# an NFS share (docs/operations.md section 10), where a write the server refuses (a full dataset)
+# only shows at fsync or close: without this, Garage acknowledged a PUT whose blocks were left
+# truncated (W30, journal/261217-w30-garage-on-truenas.md). Since an existing key is never written
+# again (S3BlobStore.put), a block lost that way would stay lost.
+data_fsync = true
 
 replication_factor = 1
 

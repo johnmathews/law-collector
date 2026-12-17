@@ -6,7 +6,7 @@ and rotate keys: [docs/operations.md](../docs/operations.md).
 | Path | What it is |
 | --- | --- |
 | `compose.prod.yml` | the home server's Compose file: Postgres, Garage, `garage-init`, `migrate`, `worker`, `api`; the repair agent's images only under the `healer` profile |
-| `garage/garage.toml` | Garage's single-node configuration, shared by the local stack and the home server; its secrets come from the environment |
+| `garage/garage.toml` | Garage's single-node configuration, shared by the local stack and the home server; its secrets come from the environment. `data_fsync` syncs each block before a PUT succeeds: on the home server the blocks are on a NAS share ([operations §10](../docs/operations.md#10-garages-blocks-on-the-nas-and-the-vms-disk)) |
 | `garage/init.py` | the one-shot `garage-init`: node layout, S3 key, bucket; idempotent |
 | `grafana/` | the dashboard and alert rules, in Grafana's file-provisioning format ([health §8](../docs/health.md#8-grafana-dashboard-and-alert-rules)) |
 
@@ -53,7 +53,9 @@ setting ([web app §6](../docs/web-app.md#6-sign-in-throttling)). The home serve
 deploy script runs `migrate` on its own first, so an upgrade stops there and the old API
 keeps serving. A plain `up` recreates the API and the worker before `migrate`, and they
 stay `Created`, with the API down ([operations §2](../docs/operations.md#2-deploying-and-upgrading)). The rest are optional,
-such as `LAWC_WEBHOOK_CONCURRENCY` or `LAWC_WORKER_STALLED_AFTER_SECONDS`
+such as `LAWC_WEBHOOK_CONCURRENCY`, `LAWC_WORKER_STALLED_AFTER_SECONDS` or
+`LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` (3 during the first backfills,
+[operations §10.5](../docs/operations.md#105-staging-retention))
 ([`src/lawc/config.py`](../src/lawc/config.py); `.env.example` lists them with their
 defaults). The values the Compose file sets win over it: `LAWC_ENV` (`production`), the
 database URL, the S3 endpoint, bucket and key, the signing key, the refused webhook

@@ -1,14 +1,15 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the Compose file's tests](../tests/deploy/test_compose_prod.py) and the deployed stack, §10). **Covers:** `deploy/compose.prod.yml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
 > How law-collector runs on the home server and how to look after it: the first deploy
 > and upgrades, migrations, backups and a test restore, rotating keys, stopping a
 > source, switching the repair agent on, and the steps only the owner can take. Read it
-> before touching the deployment. Garage, the snapshot store, is explained in §9. The
-> files are in [`deploy/`](../deploy/README.md).
+> before touching the deployment. Garage, the snapshot store, is explained in §9, and
+> its blocks on the NAS, the VM's disk and staging retention in §10. The files are in
+> [`deploy/`](../deploy/README.md).
 
 ## 1. What runs where
 
@@ -22,7 +23,7 @@ command below runs in that directory.
 | Service | Runs | Memory limit |
 | --- | --- | --- |
 | `postgres` | Postgres 17 with pgvector; volume `pgdata` | 1 GiB |
-| `garage` | Garage, the raw snapshot store; volumes `garage-meta`, `garage-data` | 512 MiB |
+| `garage` | Garage, the raw snapshot store; volumes `garage-meta`, `garage-data` (the blocks, on a NAS share, §10) | 512 MiB |
 | `garage-init` | once per `up`: node layout, S3 key, bucket ([`init.py`](../deploy/garage/init.py)) | none |
 | `migrate` | once per `up`: `alembic upgrade head` from the new image | none |
 | `worker` | `lawc worker`: schedules, runs, webhooks, triage, housekeeping | 1 GiB |
@@ -41,7 +42,8 @@ The repair agent is off (§7).
 
 **Housekeeping** runs inside the worker, on the `healer-triage` queue: stalled-job
 recovery every five minutes, and staged-item retention every hour, at most 20,000 rows
-a job (it logs how many it left; a backfill's backlog takes a few hours). The
+a job (it logs how many it left; a backfill's backlog takes a few hours; how long items
+stay: §10.5). The
 five-minute job also publishes again, a bounded number of times, a run whose publish
 died; `lawc publish <run_id>` does it by hand. Not on `runs`, whose one slot can hold a
 run for an hour: recovery must not wait behind the run it is there to recover ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)).
@@ -122,18 +124,35 @@ docker compose -f compose.prod.yml logs migrate               # the last run's o
 
 ## 4. Backup and restore
 
-**Backup.** Proxmox Backup Server backs up the whole VM on its schedule. The named volumes
-(`law-collector-prod_pgdata`, `_garage-meta`, `_garage-data` under
-`/var/lib/docker/volumes/`) are on its disk, so one snapshot holds Postgres and Garage
-at the same moment: the database never names a raw snapshot the backup lacks. Enable
-the QEMU guest agent on the VM so the snapshot freezes the filesystems; without it the
-copy is crash-consistent, which Postgres recovers from on start.
+**Backup.** Proxmox Backup Server backs up the VM's disk on its schedule: Postgres
+(`law-collector-prod_pgdata`) and Garage's metadata (`_garage-meta`) at the same moment.
+Enable the QEMU guest agent on the VM so the snapshot freezes the filesystems; without
+it the copy is crash-consistent, which Postgres recovers from on start. Garage's blocks
+(`_garage-data`) are on a NAS share (§10), outside that backup: the NAS snapshots their
+dataset every hour (kept a day) and every day (kept a month), and replicates it to its
+backup pool with the rest of the pool. Nothing deletes a raw snapshot, so blocks are only
+ever added: a NAS snapshot taken after a VM backup holds every block that backup's
+database and metadata name. That is the pairing a restore needs.
 
-**Restore everything:** restore the VM from Proxmox Backup Server, start it, and run
-`up --detach --wait api worker`. The worker retries the jobs that were `doing` at the
-snapshot: at its start when the backup is more than 300 s old (their worker's last
-heartbeat is the snapshot's), otherwise within 5–10 minutes (300 s with no heartbeat,
-then the next 5-minute tick). Each source's next run closes a run left `running`.
+**Restore everything:** restore the VM from Proxmox Backup Server and leave the NAS
+dataset as it is: it is newer than the backup, so it holds every block the backup names,
+and blocks the backup does not name are harmless. If the dataset is lost too, restore it
+from a NAS snapshot or the backup pool, one taken after the VM backup. Start the VM; the
+share mounts and Garage starts (§10.2). Run `up --detach --wait api worker`. The worker
+retries the jobs that were `doing` at the snapshot: at its start when the backup is more
+than 300 s old (their worker's last heartbeat is the snapshot's), otherwise within 5–10
+minutes (300 s with no heartbeat, then the next 5-minute tick). Each source's next run
+closes a run left `running`. Then check that every block the metadata names is there:
+
+```bash
+docker compose -f compose.prod.yml exec garage /garage repair --yes blocks
+docker compose -f compose.prod.yml exec garage /garage block list-errors   # once the repair is done: empty
+```
+
+A listed block is lost (a NAS copy older than the VM backup). `/garage block info <hash>`
+names the objects that need it; their raw snapshots cannot be read again, and a run that
+reads one (a document the source answers 304 for) fails. There is no tested repair for
+that yet.
 
 **Test a backup without touching production.** In Proxmox, the VM's backup, **File
 Restore**, download `/var/lib/docker/volumes/law-collector-prod_pgdata/_data` as a tar
@@ -267,6 +286,9 @@ Only the owner can do these; nothing in this repository does them.
   ([health §8](health.md#8-grafana-dashboard-and-alert-rules)). To see the stale alert
   fire without waiting 36 hours, test it on a temporary copy of the rule, as health §8
   describes; never ship a shorter threshold.
+- **Garage's blocks on the NAS.** The dataset and its share, the home server's mount and
+  alert, and the one-time move (§10.4); the staging retention for the backfills and its
+  restore (§10.5); growing the VM's disk when it runs short (§10.6).
 - **Branch protection on `main`.** One approving review, with a bypass for repository
   admins, and `ci-ok` required for everyone. GitHub applies a ruleset's bypass to all
   its rules, so use two rulesets: `ci-ok` with no bypass, and the review with the admin
@@ -318,12 +340,220 @@ for it to exit 0, and `up --wait` reports the failure. Its last log line says wh
 Then run `up --detach --wait api worker` again: `garage-init` is safe to repeat.
 
 **One node, one copy.** `replication_factor = 1`: Garage keeps a single copy of each
-snapshot, so the VM's backup (§4) is the only other copy
-([ADR-0004 §3](adr/0004-garage-raw-snapshots.md#3-consequences)). Lose `garage-data`
-without a backup and the evidence the API cites (each document's SHA-256) is gone,
-while Postgres still names it.
+snapshot, so the backups (§4) are the only other copies
+([ADR-0004 §3](adr/0004-garage-raw-snapshots.md#3-consequences)): the NAS's snapshots and
+replica for the blocks, the VM's backup for the metadata. Lose `garage-data` without
+them and the evidence the API cites (each document's SHA-256) is gone, while Postgres
+still names it.
 
-## 10. Verification
+## 10. Garage's blocks on the NAS, and the VM's disk
+
+Garage's blocks (its `data_dir`, the `garage-data` volume) live on the home server's NAS:
+a ZFS dataset on a mirrored pool, exported over NFS to the VM alone and mounted over the
+volume's directory on the VM, `/var/lib/docker/volumes/law-collector-prod_garage-data/_data`.
+Garage's metadata (`garage-meta`, a SQLite database it writes on every request) and
+Postgres stay on the VM's disk. The blocks grow with every backfill and the VM's disk is
+small; the NAS has room and snapshots and replicates the dataset. The Compose file is
+the same: the containers mount the same volume, and Docker hands them the host's mount.
+The home server's `law_collector_vm` role owns the mount, the check that watches it and
+the alert (the home server's documentation, "Garage's blocks on the NAS"). The move is
+owner-run, once (§10.4).
+
+### 10.1 What keeps Garage safe
+
+- **`data_fsync = true`** ([`garage.toml`](../deploy/garage/garage.toml)). A PUT succeeds
+  only once each block file and its directory are synced to the NAS. Over NFS a write the
+  server refuses, such as one to a full dataset, shows only at that sync: without it, a
+  PUT was acknowledged and left a truncated block, and `put` never writes an existing key
+  again.
+- **A hard mount.** A share that stops answering stalls Garage's reads and writes until
+  it answers again. Nothing returns an I/O error halfway through a block.
+- **The marker check.** Garage keeps a `garage-marker` file in `data_dir` and refuses to
+  start without it: "Could not find expected marker file `garage-marker` in data
+  directory ..., make sure this data directory is mounted correctly." A Garage started
+  without the share exits 1, and Docker starts it again (`restart: unless-stopped`, at
+  most a minute apart) until the share is there.
+- **The guard.** The VM's own directory under the mount stays empty and immutable
+  (`chattr +i`). Were Garage's metadata ever lost too, Garage would write a new marker into
+  an empty directory and start; the guard makes that, and any block written there, fail
+  with "Operation not permitted".
+
+### 10.2 Boot
+
+The VM does not wait for the NAS: the NAS may still be booting when the VM is (both run
+on the same host), and it can reboot or hang at any time. Docker starts at once, Postgres
+and the API serve, and Garage waits at its marker check. The role's timer tries the mount every minute, so the share is mounted
+within a minute of the NAS serving it, and Garage starts within another minute. The
+worker's runs fail meanwhile and the next scheduled run collects again. The API does not
+read Garage and serves throughout.
+
+### 10.3 When the share is gone
+
+What the app sees, measured on the development machine (§11):
+
+| | The NAS stops answering (down, unreachable) | The dataset is locked or not exported |
+| --- | --- | --- |
+| HEAD | 200, from the metadata | 200, from the metadata |
+| GET of 3 KiB or more | 200 and the headers, then the body stalls until the client's 60 s read timeout | 200 and the headers, then the body ends at 0 bytes |
+| GET under 3 KiB | served: Garage keeps it in the metadata | served |
+| PUT | stalls until the client times out; nothing stored | 503; nothing stored |
+| `garage status` (the healthcheck) | times out: unhealthy | answers: healthy |
+
+`S3BlobStore` turns each failure into `BlobStoreError` (a short body fails its SHA-256
+check as `BlobIntegrityError`), so fetches fail and the run ends failed; nothing
+half-written is acknowledged. Once the share is back, Garage serves again on its own,
+with no restart. The healthcheck misses a locked dataset, so the home server watches the
+mount itself, every minute, and alerts ("Garage blocks unreachable").
+
+While the share hangs, anything that reads the mount hangs with it: use `df -x nfs4`,
+not `df`, and not `docker system df -v`, which walks every volume.
+
+**Never `docker volume rm` the `garage-data` volume, and never `docker volume prune
+--all`, `docker compose down -v` or `docker system prune --volumes`, while the share is
+mounted.** Docker deletes a volume's directory recursively, through the mount: the
+blocks on the NAS go with it. Only the NAS's snapshots bring them back.
+
+### 10.4 Moving the blocks to the NAS, once
+
+Between backfills, with no run going. The NAS share and the role's part come from the
+home server's documentation, which this follows; these are the app's side and the proof.
+As root, in the app directory, holding the deploy lock for the whole move so no deploy
+recreates Garage halfway (`flock --wait 600 . bash`):
+
+1. Nothing is running: no `lawc-hand-*` or `lawc-backfill-*` container
+   (`docker ps -a --filter name=lawc-`), and no run in progress (`select id from run where
+   status = 'running'` returns nothing). Note what Garage holds:
+   `docker compose -f compose.prod.yml exec garage /garage bucket info lawc-raw`.
+2. Write down the SHA-256 of every raw snapshot, for the read-back in step 6:
+
+   ```bash
+   docker compose -f compose.prod.yml exec -T postgres sh -c \
+     'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "select sha256 from raw_snapshot order by sha256"' \
+     > /root/raw-snapshots.txt
+   ```
+
+3. Stop the worker, then Garage: `docker compose -f compose.prod.yml stop worker garage`.
+   The API keeps serving.
+4. Copy the blocks to the share, mounted at a temporary path, and compare. With the NAS
+   mapping every user to one, keep modes and times but not owners
+   (`--no-owner --no-group`):
+
+   ```bash
+   DATA=/var/lib/docker/volumes/law-collector-prod_garage-data/_data
+   rsync -a --no-owner --no-group "$DATA/" /mnt/garage-new/
+   rsync -a --no-owner --no-group --checksum --dry-run --itemize-changes "$DATA/" /mnt/garage-new/   # prints nothing
+   chmod 0750 /mnt/garage-new        # rsync -a copied $DATA's 0755 onto the share's top directory
+   stat -c '%u:%g %a' /mnt/garage-new                                                                # 1001:3003 750
+   find "$DATA" -type f | wc -l; find /mnt/garage-new -type f | wc -l                                # equal
+   ```
+
+   The `chmod` comes after the dry-run, which would otherwise report the mode. Once the
+   share is mounted over the volume's directory, `stat -c '%u:%g %a' "$DATA"` reads the
+   same.
+
+5. Keep the old copy and swap: unmount the temporary path,
+   `mv "$DATA" /srv/law-collector-garage-data.pre-nas` (the same disk, instant), then
+   `mkdir -m 0755 "$DATA"`. The home server's role guards the empty directory and mounts
+   the share over it.
+6. Start Garage, check, then read every snapshot back through the app, each checked
+   against its SHA-256:
+
+   ```bash
+   docker compose -f compose.prod.yml up --detach --wait --no-deps --pull never garage
+   docker compose -f compose.prod.yml exec garage /garage bucket info lawc-raw   # as in step 1
+   docker compose -f compose.prod.yml up --detach --wait --no-deps --pull never worker
+   docker compose -f compose.prod.yml exec -T worker python -c '
+   import asyncio, sys
+   from lawc.blobstore.s3 import S3BlobStore
+   from lawc.config import Settings
+   store = S3BlobStore.from_settings(Settings())
+   shas = sys.stdin.read().split()
+   async def main() -> int:
+       bad = 0
+       for sha in shas:
+           try:
+               await store.get(sha)
+           except Exception as error:
+               bad += 1
+               print("FAILED", sha, type(error).__name__, error)
+       print(f"read back {len(shas) - bad} of {len(shas)} snapshots, each checked against its sha256")
+       return 1 if bad or not shas else 0
+   sys.exit(asyncio.run(main()))
+   ' < /root/raw-snapshots.txt
+   ```
+
+   It prints `read back N of N` and exits 0; any `FAILED` line, or an empty list, exits 1.
+7. Release the lock (`exit`). Delete `/srv/law-collector-garage-data.pre-nas` only after
+   the first backfill on the share has read back too, and a VM backup and a NAS snapshot
+   have run since.
+
+**Back to the VM's disk:** stop the worker and Garage under the lock, copy the share's
+blocks over the old copy (they are only ever added, so `rsync -a` from the share adds the
+new ones), take the share off (the home server's documentation), clear the guard
+(`chattr -i`), put the old copy back in place of the empty directory, start Garage and
+read back as in step 6.
+
+### 10.5 Staging retention
+
+A finished run's staged documents stay in Postgres (`staged_item`) for
+`LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS`, 14 by default; the hourly housekeeping then
+deletes them, 20,000 rows a job (§1). Each source's latest published run keeps its
+items whatever the value, and so do held, quarantined and running runs. A backfill run
+in windows leaves every earlier window's documents for the whole period.
+
+During the first backfills the home server sets it to **3** in `lawc.env`. W26's
+recovery needs minutes: the five-minute sweep publishes a dead publish again, and
+quarantines the run after its third attempt, within about half an hour. Three days also
+covers a weekend with the worker down. A run that finished more than 3 days ago and never
+published is past saving (`republish_run` skips it); run the source again.
+
+**Before lowering it**, two read-only queries
+(`docker compose -f compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`).
+Runs whose publish died that 3 days would put past saving: publish each first, under the
+old value, or collect its window again later.
+
+```sql
+select r.id, s.key, r.kind, r.finished_at
+from run r join source s on s.id = r.source_id
+where r.status = 'succeeded' and r.verdict is null
+  and r.finished_at < now() - interval '3 days'
+  and exists (select 1 from staged_item i where i.run_id = r.id)
+order by r.id;
+```
+
+Backfill windows that were blocked or held. A held run keeps its staged documents whatever
+the value; a blocked one loses them after 3 days instead of 14, and its window is collected
+again anyway.
+
+```sql
+select r.id, s.key, r.verdict, r.verdict_reason, r.started_at, r.finished_at,
+       (select count(*) from staged_item i where i.run_id = r.id) as staged
+from run r join source s on s.id = r.source_id
+where r.kind = 'backfill' and r.verdict in ('blocked', 'held')
+order by r.id;
+```
+
+**`lawc publish` reads the value too**: run it as
+`docker compose -f compose.prod.yml run --rm worker publish <run_id>`, which reads
+`lawc.env`. Started any other way, it uses the default of 14 days and would publish a run
+whose staged documents the housekeeping is already deleting. Postgres keeps
+the space of deleted rows for its next writes rather than giving it back to the disk, so
+the disk stops growing rather than shrinking.
+
+**Restore the default** when the backfills are done: take the line out of `lawc.env` (the
+home server's settings for it) and recreate the API and the worker between runs
+(`up --detach --wait api worker`).
+
+### 10.6 The VM's disk
+
+On 2026-12-17 the VM's 64 GB disk had 52 GB free, with Postgres at 0.5 GB and the blocks
+at 0.4 GB. With the blocks on the NAS, Postgres is what grows: the first backfills stage
+tens of gigabytes of documents before they publish. Check `df -h /` before each
+backfill. Growing the VM's disk is the owner's decision (the home server's
+documentation); do it before a backfill would bring free space under 15 GB, not during
+one.
+
+## 11. Verification
 
 On 2026-12-17, `tests/deploy/test_compose_prod.py` (25 tests in `tests/deploy`) checks
 the Compose file's promises (production, the healer off, no Docker socket, no secret
@@ -345,3 +575,16 @@ served API answers 404 at `/metrics` outside the local stack and serves its metr
 cleanly. §9's three `garage` commands ran read-only against the local stack's Garage
 v2.6.0, the production image. The steps on the VM, WUD, PBS, Traefik and Cloudflare are
 the owner's and were not run.
+
+§10 (W30, 2026-12-17): `tests/deploy/test_garage_config.py` pins `data_fsync` and the
+volume names the home server's mount follows. On the development machine, Garage v2.6.0
+ran as root on a kernel NFSv4.2 share that maps every user to one (as the NAS does),
+hard-mounted over an immutable ext4 directory with the home server's mount options: a
+PUT and GET matched their SHA-256; with the share unmounted Garage stopped at its marker
+check and wrote nothing; the failures in §10.3's table were measured there, and each
+recovered without a restart once the share was back; a full share showed the truncated
+block without `data_fsync` and a refused PUT with it; `docker volume rm` deleted the
+contents of a mounted volume and stopped at the immutable directory beneath. §10.4's
+read-back ran against the local stack (two blobs read back, a missing one and an empty
+list refused). The move, the NAS share and the drills on the VM are the owner's and have
+not run yet.
