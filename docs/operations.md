@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the Compose file's tests](../tests/deploy/test_compose_prod.py) and a smoke run of the stack, §10). **Covers:** `deploy/compose.prod.yml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the Compose file's tests](../tests/deploy/test_compose_prod.py) and the deployed stack, §10). **Covers:** `deploy/compose.prod.yml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -41,9 +41,10 @@ The repair agent is off (§7).
 
 **Housekeeping** runs inside the worker, on the `healer-triage` queue: stalled-job
 recovery every five minutes, and staged-item retention every hour, at most 20,000 rows
-a job (it logs how many it left; a backfill's backlog takes a few hours). Not on `runs`,
-whose one slot can hold a run for an hour: recovery must not wait behind the run it is
-there to recover ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)).
+a job (it logs how many it left; a backfill's backlog takes a few hours). The
+five-minute job also publishes again, a bounded number of times, a run whose publish
+died; `lawc publish <run_id>` does it by hand. Not on `runs`, whose one slot can hold a
+run for an hour: recovery must not wait behind the run it is there to recover ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)).
 
 ## 2. Deploying and upgrading
 
@@ -324,14 +325,17 @@ while Postgres still names it.
 
 ## 10. Verification
 
-On 2026-12-15, `tests/deploy/test_compose_prod.py` checks the Compose file's promises
-(production, the healer off, no Docker socket, no secret written inline, ports on the
-LAN address only, grace periods, the healer images in their profile), and CI's
-`docker-build` job validates the file with dummy values. A smoke run on the
-development machine built the image, started the whole file with dummy secrets
-(tmpfs instead of volumes) and saw `garage-init` and `migrate` exit 0, the API and the
-worker healthy, `/healthz` 200, the worker's housekeeping running, no Garage or Postgres
-secret in the worker's environment, and a clean SIGTERM stop. A real procrastinate
+On 2026-12-17, `tests/deploy/test_compose_prod.py` (25 tests in `tests/deploy`) checks
+the Compose file's promises (production, the healer off, no Docker socket, no secret
+written inline, ports on the LAN address only, grace periods, the healer images in their
+profile), and CI's `docker-build` job validates the file with dummy values. On
+2026-12-17 the deployed stack on the home server, just rolled by WUD to image revision
+`3fba0a1`, showed `garage-init` and `migrate` exited 0, the API and the worker healthy,
+`/healthz` 200 from inside the API container, both housekeeping tasks registered in the
+worker's log, `LAWC_WEB_CLIENT_IP_HEADER` set for the API, and no Garage or Postgres
+server secret in the worker's environment (variable names only were read). A smoke run
+on the development machine on 2026-12-15, with dummy secrets and tmpfs instead of
+volumes, also saw a clean SIGTERM stop; that was not repeated. A real procrastinate
 worker stopped mid-run in `tests/runs/test_stalled_jobs.py` closes the run, queues it
 again and leaves nothing for stalled-job recovery. The restore commands of §4
 ran against a copy of a live data directory. `tests/test_roles.py` checks that the

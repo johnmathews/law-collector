@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -613,6 +613,10 @@ filters.)
   clients to delete their copies: one for the work, and one for each version withdrawn
   before it. Its earlier events are no longer served
   (F6), so a client that reads past them later sees only the withdrawal.
+- **A withdrawn work that the source serves again** comes back with its earlier history
+  and one `added` event of scope `work`:
+  [pipeline §3](pipeline.md#3-publishing-a-staged-document) and
+  [§7](pipeline.md#7-withdrawals-and-tombstones) have the rule.
 
 An event (`lawc.api.schemas.changes.ChangeEvent`):
 
@@ -857,7 +861,7 @@ never logged, and never reaches the database. A refused key, a 429 and every 500
 
 ## 12. Verification
 
-Verified on 2026-12-15 against Postgres 17.12 in the local stack with
+Verified on 2026-12-17 against Postgres 17 in the local stack (593 passed) with
 `LAWC_REQUIRE_STACK=1 uv run pytest tests/api tests/db tests/test_roles.py tests/webhooks`.
 
 The law endpoints (W14) are tested in `tests/api/routes/`, on data published through
