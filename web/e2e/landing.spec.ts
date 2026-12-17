@@ -5,7 +5,7 @@
 // signs out, so flow.spec.ts passes whether this file runs before it or after it.
 import { expect, test, type Page } from '@playwright/test'
 
-import { audit, EMAIL, PASSWORD, watchConsole } from './support'
+import { audit, EMAIL, PASSWORD, SETTLE_MS, watchConsole } from './support'
 
 /** Every request the page makes, to check that none leaves the API's origin. */
 function watchRequests(page: Page): string[] {
@@ -86,7 +86,14 @@ test('a signed-in visitor sees "Open your account", and "Sign in" again after si
 
     const signOut = await context.request.delete('/app/api/session', { headers: { 'X-CSRF-Token': csrf } })
     expect(signOut.status()).toBe(204)
+    // The server always sends "Sign in", so wait for the script's answer before reading it.
+    const after = page.waitForResponse((response) => response.url().endsWith('/app/api/session'))
     await page.goto('/')
+    const answer = await after
+    expect(answer.status()).toBe(401)
+    // Give the script's callback its turn (it never reads the body, so response.finished()
+    // would not resolve): a script that swapped the words on any answer has done it by now.
+    await page.waitForTimeout(SETTLE_MS)
     await expect(action(page)).toHaveText('Sign in')
     expect(problems).toEqual([])
   } finally {

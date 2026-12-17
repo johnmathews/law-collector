@@ -184,6 +184,30 @@ def test_every_answer_varies_by_language_and_says_which_it_is(
     assert _parse(response.text).lang == lang
 
 
+@pytest.mark.parametrize(("path", "header", "lang"), [("/", None, "en"), ("/", "nl", "nl")])
+def test_head_answers_like_get_without_a_body(
+    client: TestClient, path: str, header: str | None, lang: str
+) -> None:
+    """Uptime checks and link previews send HEAD: the same status and headers as GET."""
+    headers = {"Accept-Language": header} if header is not None else {}
+    get = client.get(path, headers=headers)
+    head = client.head(path, headers=headers)
+    assert head.status_code == 200
+    assert head.content == b""
+    for name in (
+        "content-type",
+        "content-length",
+        "content-language",
+        "vary",
+        "cache-control",
+        "content-security-policy",
+        "x-content-type-options",
+        "referrer-policy",
+    ):
+        assert head.headers.get(name) == get.headers.get(name), name
+    assert head.headers["content-language"] == lang
+
+
 def test_a_visible_link_switches_to_each_language(client: TestClient) -> None:
     for language in LANGUAGES:
         html = client.get("/", headers={"Accept-Language": "de"}).text
@@ -283,12 +307,23 @@ def test_the_token_copy_is_what_the_design_system_generates(tmp_path: Path) -> N
     )
 
 
-def test_the_font_copies_match_the_design_systems_fonts() -> None:
-    source = sorted((SYSTEM / "project" / "fonts").glob("*.woff2"))
-    copied = sorted((LANDING_STATIC / "fonts").glob("*.woff2"))
+@pytest.mark.parametrize(("folder", "pattern"), [("fonts", "*.woff2"), ("licenses", "*-OFL.txt")])
+def test_the_font_and_licence_copies_match_the_design_systems(folder: str, pattern: str) -> None:
+    """The fonts, and the SIL Open Font License texts that must go with every copy of them
+    (OFL 1.1 condition 2), both served from static/landing/fonts/."""
+    source = sorted((SYSTEM / "project" / folder).glob(pattern))
+    copied = sorted((LANDING_STATIC / "fonts").glob(pattern))
+    assert source
     assert [f.name for f in copied] == [f.name for f in source]
     for original, copy in zip(source, copied, strict=True):
         assert copy.read_bytes() == original.read_bytes(), copy.name
+
+
+def test_the_licences_are_served_beside_the_fonts(client: TestClient) -> None:
+    for licence in sorted((SYSTEM / "project" / "licenses").glob("*-OFL.txt")):
+        response = client.get(f"/static/landing/fonts/{licence.name}")
+        assert response.status_code == 200, licence.name
+        assert "SIL OPEN FONT LICENSE" in response.text.upper(), licence.name
 
 
 # --- 5. Every other path answers as before ---------------------------------------------

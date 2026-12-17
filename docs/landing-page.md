@@ -47,8 +47,9 @@ The server picks the language for each request, in this order:
    neither language, gives English.
 
 The answer sets `<html lang>` to the language served and sends `Content-Language` and
-`Vary: Accept-Language`, so a cache keeps the two apart. There is no cookie and no new
-setting. The choice is not remembered: the next visit to `/` goes by the browser again.
+`Vary: Accept-Language`, so a cache keeps the two apart. An error answer from `/` (a
+`405` for another method, a `413`, a `500`) carries no `Vary`. That is safe: its body is
+the same problem in any language. There is no cookie and no new setting. The choice is not remembered: the next visit to `/` goes by the browser again.
 The web app at `/app` picks its own language as before
 ([web app §10.3](web-app.md#103-languages)).
 
@@ -71,7 +72,9 @@ whatever page started it. A `200` changes the action's words to "Open your accou
 
 ## 5. Headers and files
 
-`/` is served with the web app's policy, the strictest on the origin:
+`/` answers `GET` and `HEAD`, which uptime checks and link previews use: the same
+status and headers, without a body. It is served with the web app's policy, the
+strictest on the origin:
 
 - `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self';
   img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none';
@@ -88,7 +91,7 @@ Its files live in `src/lawc/api/static/landing/` and are served under
 | `landing.css` | the page's styles, from the design system's roles only |
 | `landing.js` | puts `.dark` on `<html>` from `prefers-color-scheme`, and the session check of §4 |
 | `tokens.css` | generated from `brand/design-system/project/tokens.json` with `--font-base fonts` |
-| `fonts/` | copies of the design system's four font files |
+| `fonts/` | copies of the design system's four font files, and beside them the three SIL Open Font License texts that must go with every copy (OFL 1.1, condition 2) |
 
 Nothing loads from another host. When the design system's tokens or fonts change,
 regenerate the copy:
@@ -97,13 +100,14 @@ regenerate the copy:
 python3 scripts/design_preview.py brand/design-system \
   --tokens-css src/lawc/api/static/landing/tokens.css --font-base fonts
 cp brand/design-system/project/fonts/*.woff2 src/lawc/api/static/landing/fonts/
+cp brand/design-system/project/licenses/*-OFL.txt src/lawc/api/static/landing/fonts/
 ```
 
-A test fails when either copy differs from what these commands make.
+A test fails when any copy differs from what these commands make.
 
 ## 6. Checks
 
 | Where | What it checks |
 | --- | --- |
-| `tests/api/test_api_landing.py` | `/` answers 200 HTML with the three links; the language order of §3, `Vary` and `lang`; that an unknown `lang` is not reflected; the headers; no URL to another host in the page or its files; that the words in both languages have the same keys; that the token and font copies are current; and that `/app`, `/app/api`, `/docs`, `/guides`, `/v1`, `/healthz`, `/metrics`, `/problems/*` and an unknown path answer as before |
+| `tests/api/test_api_landing.py` | `/` answers 200 HTML with the three links; the language order of §3, `Vary` and `lang`; that an unknown `lang` is not reflected; the headers, and `HEAD` answering like `GET`; no URL to another host in the page or its files; that the words in both languages have the same keys; that the token, font and licence copies are current; and that `/app`, `/app/api`, `/docs`, `/guides`, `/v1`, `/healthz`, `/metrics`, `/problems/*` and an unknown path answer as before |
 | `web/e2e/landing.spec.ts` (CI's `e2e` job) | in a browser: "Sign in" for a visitor and with scripts off, "Open your account" after signing in (then signing out), the Dutch page, axe in light and dark at 1280px and 375px in both languages with no serious finding, no sideways scroll, no CSP violation, and no request to another host |

@@ -446,7 +446,8 @@ def create_app(
     app.mount(WEB_API_PREFIX, create_web_api(context), name="app-api")
     app.mount("/app", _WebAppFiles(webapp_dir or WEBAPP_DIR), name="app")
 
-    @app.get("/", include_in_schema=False)
+    # HEAD too: uptime checks and link previews ask with it (the server sends no body).
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
     def landing(request: Request) -> HTMLResponse:
         language = choose_language(
             request.query_params.get("lang"), request.headers.get("accept-language")
