@@ -1,0 +1,196 @@
+<!-- @dsCard group="Layout" height=2600 subtitle="The public page at /: what law-collector is, three links, and Sign in or Open your account" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Landing</title>
+<style>
+/* The page's own stylesheet, src/lawc/api/static/landing/landing.css, as served. */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-sans); font-size: 15px; line-height: 24px; -webkit-font-smoothing: antialiased; }
+a { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+p { margin: 0; }
+h1, h2, h3 { margin: 0; text-wrap: balance; }
+
+.lp-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.lp-skip { position: absolute; left: var(--space-4); top: -100px; padding: var(--space-2) var(--space-3); background: var(--panel); color: var(--ink); border: 1px solid var(--control-border); border-radius: var(--radius-md); }
+.lp-skip:focus { top: var(--space-4); }
+
+.lp-wrap { max-width: 1040px; margin: 0 auto; padding: 0 var(--space-12); }
+
+/* Top row: the name, two quiet links, the language switch and the one primary action. */
+.lp-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-6); padding-block: var(--space-6); }
+.lp-name { font-size: 17px; line-height: 24px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.lp-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; margin-left: auto; gap: var(--space-3) var(--space-6); }
+.lp-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); }
+.lp-nav a { font: 600 14px/20px var(--font-sans); color: var(--ink); text-decoration: none; padding-block: var(--space-3); }
+.lp-nav a:hover { text-decoration: underline; }
+
+.lp-btn { font: 600 15px/20px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 0 18px; border-radius: var(--radius-md); border: 1px solid transparent; text-decoration: none; white-space: nowrap; }
+.lp-btn--primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.lp-btn--primary:hover { background: var(--ink-secondary); border-color: var(--ink-secondary); }
+
+/* The language switch: two links, the current one filled (the LanguageSwitch card). */
+.lp-switch { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--control-border); border-radius: var(--radius-full); background: var(--panel); }
+.lp-switch a { font: 600 13px/18px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 32px; padding: 0 12px; border-radius: var(--radius-full); color: var(--ink-secondary); text-decoration: none; }
+.lp-switch a:hover { background: var(--tile); color: var(--ink); }
+.lp-switch a[aria-current="true"] { background: var(--ink); color: var(--on-ink); }
+
+/* The hero. */
+.lp-hero { padding-block: var(--space-12) var(--space-12); display: grid; gap: var(--space-4); max-width: 44rem; }
+.lp-kicker { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lp-hero h1 { font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.025em; }
+.lp-lead { font-size: 17px; line-height: 27px; color: var(--ink-secondary); max-width: 40rem; }
+
+/* Sections. */
+.lp-section { padding-block: var(--space-8); border-top: 1px solid var(--line); display: grid; gap: var(--space-6); }
+.lp-section > h2 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.lp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
+
+/* Start here: each card is one link. */
+.lp-card { display: grid; gap: var(--space-2); align-content: start; height: 100%; padding: var(--space-6); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); color: var(--ink); text-decoration: none; }
+.lp-card:hover { background: var(--tile); }
+.lp-card h3 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; display: flex; align-items: center; gap: var(--space-2); }
+.lp-card h3 svg { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.lp-card p { color: var(--ink-secondary); }
+.lp-card .lp-path { font-family: var(--font-mono); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+
+/* What you get: plain facts, no cards. */
+.lp-fact h3 { font-size: 16px; line-height: 24px; font-weight: 600; margin-bottom: var(--space-1); }
+.lp-fact p { color: var(--ink-secondary); }
+code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
+
+/* Coverage. */
+.lp-cover { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-3) var(--space-8); margin: 0; }
+.lp-cover dt { font-weight: 600; }
+.lp-cover dd { margin: 0; color: var(--ink-secondary); }
+
+.lp-foot { padding-block: var(--space-8) var(--space-12); border-top: 1px solid var(--line); display: grid; gap: var(--space-2); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+
+@media (prefers-reduced-motion: no-preference) { .lp-btn, .lp-card, a { transition: background-color .12s, text-decoration-thickness .12s; } }
+
+@media (max-width: 640px) {
+  .lp-wrap { padding: 0 var(--space-4); }
+  .lp-top { padding-block: var(--space-4); }
+  .lp-nav { display: none; }
+  .lp-tools { flex-wrap: nowrap; gap: var(--space-3); }
+  .lp-hero { padding-block: var(--space-8); }
+  .lp-hero h1 { font-size: 32px; line-height: 38px; }
+  .lp-card { padding: var(--space-5); }
+  .lp-cover { grid-template-columns: 1fr; gap: var(--space-1); }
+  .lp-cover dd { margin-bottom: var(--space-3); }
+}
+.lc-pad { padding: var(--space-5); display: grid; gap: var(--space-6); }
+.lc-frame { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--canvas); }
+.lc-lang { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+</style>
+</head>
+<body>
+<div class="lc-pad">
+  <p class="lc-lang">English, a visitor (as served, and with scripts off)</p>
+  <div class="lc-frame" lang="en">
+<div class="lp-wrap">
+<header class="lp-top">
+  <a class="lp-name" href="/">law-collector</a>
+  <div class="lp-tools">
+    <nav class="lp-nav" aria-label="Main">
+      <a href="/docs">API reference</a>
+      <a href="/guides/">Guides</a>
+    </nav>
+    <div class="lp-switch" role="group" aria-label="Language"><a href="/?lang=en" lang="en" hreflang="en" aria-current="true"><span aria-hidden="true">EN</span><span class="lp-sr">English</span></a><a href="/?lang=nl" lang="nl" hreflang="nl"><span aria-hidden="true">NL</span><span class="lp-sr">Nederlands</span></a></div>
+    <a class="lp-btn lp-btn--primary" href="/app/" data-account data-signed-in="Open your account">Sign in</a>
+  </div>
+</header>
+<main id="en-main">
+<section class="lp-hero" aria-labelledby="en-hero-h">
+  <p class="lp-kicker">Invite-only beta</p>
+  <h1 id="en-hero-h">Dutch and EU law, as data</h1>
+  <p class="lp-lead">We collect Dutch and EU legislation and gazettes from the official sources every day. We keep every version, track what changed article by article, and serve it all through an API.</p>
+</section>
+<section class="lp-section" aria-labelledby="en-start-h">
+  <h2 id="en-start-h">Start here</h2>
+  <ul class="lp-grid">
+    <li><a class="lp-card" href="/docs"><h3>API reference <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Every endpoint, parameter and response.</p><span class="lp-path">/docs</span></a></li>
+    <li><a class="lp-card" href="/guides/"><h3>Guides <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Your first requests, then versions, changes, webhooks and where each text comes from.</p><span class="lp-path">/guides</span></a></li>
+    <li><a class="lp-card" href="/app/"><h3>Your account <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Sign in to manage your API keys, see your usage and choose the laws you follow.</p><span class="lp-path">/app</span></a></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="en-get-h">
+  <h2 id="en-get-h">What you get</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>Every version</h3><p>Read a law as it stood on any date we hold, with <code>as_of</code>.</p></li>
+    <li class="lp-fact"><h3>Changes by article</h3><p>Follow the change feed, or have each change sent to your webhook.</p></li>
+    <li class="lp-fact"><h3>Where each text came from</h3><p>Every answer names its source, its licence and where the authentic version is.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="en-cover-h">
+  <h2 id="en-cover-h">What we cover</h2>
+  <dl class="lp-cover">
+    <dt>Netherlands</dt><dd>Consolidated legislation (BWB), the national gazettes and the parliamentary papers</dd>
+    <dt>European Union</dt><dd>Legislation and the Official Journal</dd>
+  </dl>
+</section>
+</main>
+<footer class="lp-foot">
+  <p>law-collector is in an invite-only beta. Accounts are by invitation.</p>
+  <p>Our copy of a text is never the authentic version. <a href="/guides/provenance.html">Read about provenance</a>.</p>
+</footer>
+</div>
+  </div>
+  <p class="lc-lang">Nederlands, signed in (after the session check)</p>
+  <div class="lc-frame" lang="nl">
+<div class="lp-wrap">
+<header class="lp-top">
+  <a class="lp-name" href="/">law-collector</a>
+  <div class="lp-tools">
+    <nav class="lp-nav" aria-label="Hoofdmenu">
+      <a href="/docs">API-referentie (Engels)</a>
+      <a href="/guides/">Handleidingen (Engels)</a>
+    </nav>
+    <div class="lp-switch" role="group" aria-label="Taal"><a href="/?lang=en" lang="en" hreflang="en"><span aria-hidden="true">EN</span><span class="lp-sr">English</span></a><a href="/?lang=nl" lang="nl" hreflang="nl" aria-current="true"><span aria-hidden="true">NL</span><span class="lp-sr">Nederlands</span></a></div>
+    <a class="lp-btn lp-btn--primary" href="/app/" data-account data-signed-in="Open je account">Open je account</a>
+  </div>
+</header>
+<main id="nl-main">
+<section class="lp-hero" aria-labelledby="nl-hero-h">
+  <p class="lp-kicker">Bèta op uitnodiging</p>
+  <h1 id="nl-hero-h">Nederlands en Europees recht, als data</h1>
+  <p class="lp-lead">We halen elke dag Nederlandse en Europese wetgeving en officiële bekendmakingen op bij de bronnen zelf. We bewaren elke versie, houden per artikel bij wat er veranderde en leveren alles via een API.</p>
+</section>
+<section class="lp-section" aria-labelledby="nl-start-h">
+  <h2 id="nl-start-h">Begin hier</h2>
+  <ul class="lp-grid">
+    <li><a class="lp-card" href="/docs"><h3>API-referentie (Engels) <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Elk endpoint, elke parameter en elk antwoord.</p><span class="lp-path">/docs</span></a></li>
+    <li><a class="lp-card" href="/guides/"><h3>Handleidingen (Engels) <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Je eerste verzoeken, daarna versies, wijzigingen, webhooks en waar elke tekst vandaan komt.</p><span class="lp-path">/guides</span></a></li>
+    <li><a class="lp-card" href="/app/"><h3>Je account <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Log in om je API-sleutels te beheren, je gebruik te zien en te kiezen welke wetten je volgt.</p><span class="lp-path">/app</span></a></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="nl-get-h">
+  <h2 id="nl-get-h">Wat je krijgt</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>Elke versie</h3><p>Lees een wet zoals die gold op elke datum die we hebben, met <code>as_of</code>.</p></li>
+    <li class="lp-fact"><h3>Wijzigingen per artikel</h3><p>Volg de wijzigingenfeed, of laat elke wijziging naar je webhook sturen.</p></li>
+    <li class="lp-fact"><h3>Waar elke tekst vandaan komt</h3><p>Elk antwoord noemt de bron, de licentie en waar de authentieke versie staat.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="nl-cover-h">
+  <h2 id="nl-cover-h">Wat we verzamelen</h2>
+  <dl class="lp-cover">
+    <dt>Nederland</dt><dd>Geconsolideerde wetgeving (BWB), de landelijke publicatiebladen en de Kamerstukken</dd>
+    <dt>Europese Unie</dt><dd>Wetgeving en het Publicatieblad</dd>
+  </dl>
+</section>
+</main>
+<footer class="lp-foot">
+  <p>Tijdens de bèta krijg je een account op uitnodiging.</p>
+  <p>Onze kopie van een tekst is nooit de authentieke versie. <a href="/guides/provenance.html" hreflang="en">Lees meer over herkomst (Engels)</a>.</p>
+</footer>
+</div>
+  </div>
+</div>
+</body>
+</html>

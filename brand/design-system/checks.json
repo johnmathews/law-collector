@@ -2,7 +2,7 @@
   "required_components": [
     "AppShell", "Card", "Button", "LanguageSwitch", "TextField", "SignIn",
     "KeyList", "KeyReveal", "UsageChart", "WatchList", "WatchForm", "ChangeHighlight",
-    "Notice", "Dialog", "EmptyState",
+    "Notice", "Dialog", "EmptyState", "Landing",
     "Cover"
   ],
   "extra_contrast_pairs": [

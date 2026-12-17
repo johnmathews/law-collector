@@ -1,0 +1,124 @@
+<title>Landing page at the root</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="tokens.css">
+<!--
+  A mockup (design-system skill, references/mockups.md). Fill in, top to bottom:
+  1. The question: one sentence, and what stays as it is.
+  2. One <section class="option"> per option, two to four, lettered A, B, C. Mark one
+     data-recommended. Each changes only what the question is about.
+  3. Every proposed value as a --candidate-* custom property on its option (see the style block); everything
+     else from the system's tokens (var(--ink)), type classes (.body, .caption) and real copy.
+  4. The stage: the real screen or component the change lands in, at its real size, once per
+     theme (the two .pane elements). Add a close-up only beside it, never instead of it.
+  5. Measures: one <li data-fg data-bg data-min> per new colour pairing; the page computes them.
+  The frame (.mockup-*) is plain on purpose; the options are the design.
+-->
+<style>
+  body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-sans); }
+  .mockup-page {
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: var(--space-8, 32px) var(--space-16, 64px);
+    max-width: 1200px; margin: 0 auto; display: grid; gap: var(--space-12, 48px);
+  }
+  .mockup-head { display: grid; gap: var(--space-2, 8px); max-width: 70ch; }
+  .mockup-head h1, .option h2 { margin: 0; text-wrap: balance; }
+  .mockup-head p, .option p { margin: 0; }
+  .mockup-meta { color: var(--ink-secondary); }
+  .option { display: grid; gap: var(--space-4, 16px); }
+  .option-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2, 8px) var(--space-3, 12px); }
+  .option-tag { color: var(--ink-secondary); }
+  .option[data-recommended] .option-tag::after { content: " · Recommended"; color: var(--ink); }
+  /* The same stage in light and in dark, side by side; stacked on a phone. Each pane is a
+     data-theme subtree, so the system's own tokens switch inside it. */
+  .panes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--space-4, 16px); }
+  .pane { min-width: 0; background: var(--canvas); color: var(--ink); border: 1px solid var(--line);
+          border-radius: var(--radius-lg, 10px); padding: var(--space-4, 16px); overflow-x: auto; }
+  .pane-label { color: var(--ink-secondary); margin: 0 0 var(--space-3, 12px); }
+  .measures { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); }
+  .measures li { border: 1px solid var(--line); border-radius: var(--radius-sm, 4px); padding: 2px var(--space-2, 8px); font-variant-numeric: tabular-nums; }
+  .measures li[data-pass="no"] { border-color: currentColor; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  /* ---- The options' own styles: build from var(--token) and the --candidate-* values. ----
+     Declare each candidate on the option AND its themed subtrees ("#a, #a [data-theme]"): a
+     custom property that names another resolves where it is declared, so declared on #a alone it
+     would keep the page theme's value inside the dark pane. A candidate with its own dark value
+     gets a second rule: #a [data-theme="dark"] { --candidate-pen: #f5c518; } */
+
+  /* Live frames: each option's real page, at desktop width scaled down and at phone width. */
+  .frames { display: flex; flex-wrap: wrap; gap: var(--space-4, 16px); align-items: flex-start; }
+  .frame { border: 1px solid var(--line); border-radius: var(--radius-md, 10px); overflow: hidden; background: var(--canvas); }
+  .frame iframe { border: 0; display: block; transform-origin: 0 0; }
+  .frame.desk { width: 538px; height: 680px; }
+  .frame.desk iframe { width: 1280px; height: 1618px; transform: scale(0.42); }
+  .frame.phone { width: 300px; height: 680px; }
+  .frame.phone iframe { width: 375px; height: 850px; transform: scale(0.8); }
+  .frame-label { margin: 0 0 var(--space-2, 8px); color: var(--ink-secondary); }
+  .copy { max-width: 70ch; display: grid; gap: var(--space-2, 8px); }
+  .copy ul { margin: 0; padding-left: 1.2em; }
+</style>
+
+<main class="mockup-page">
+  <header class="mockup-head">
+    <p class="caption mockup-meta">Mockup · 2026-12-17 · law-collector</p>
+    <h1 class="title-1">Landing page at the root</h1>
+    <p class="body">What the page at <code>/</code> looks like and says. The paths stay as they are: <code>/docs</code>, <code>/guides</code>, <code>/app</code>. The top-right action reads "Sign in", or "Open your account" for a signed-in visitor, and both go to <code>/app</code>. Built from the system's tokens only; no new colour.</p>
+  </header>
+
+  <section class="copy" aria-labelledby="q-h">
+    <h2 class="title-2" id="q-h">The questions, both decided</h2>
+    <ul class="body">
+      <li><strong>1. The layout (decided: A, 2026-12-17).</strong></li>
+      <li><strong>2. The words (decided: approved as drafted; the Dutch approved on the built page).</strong></li>
+    </ul>
+  </section>
+
+  <section class="option" id="a" data-recommended aria-labelledby="a-h">
+    <div class="option-head">
+      <h2 class="title-2" id="a-h">A. One column</h2>
+      <span class="label option-tag">Option A</span>
+    </div>
+    <p class="body">The headline and one sentence, then three link cards (API reference, guides, your account), three facts and the coverage. Recommended: quiet, like the sign-in page, and reads the same on a phone. Open it full size: <a href="a.html?theme=light">light</a>, <a href="a.html?theme=dark">dark</a>, <a href="a-in.html?theme=light">signed in</a>.</p>
+    <div class="frames"><div><p class="caption frame-label">Desktop, 1280px, light</p><div class="frame desk"><iframe title="Option A, Desktop, 1280px, light" src="a.html?theme=light" loading="lazy"></iframe></div></div><div><p class="caption frame-label">Phone, 375px, light</p><div class="frame phone"><iframe title="Option A, Phone, 375px, light" src="a.html?theme=light" loading="lazy"></iframe></div></div><div><p class="caption frame-label">Desktop, 1280px, dark</p><div class="frame desk"><iframe title="Option A, Desktop, 1280px, dark" src="a.html?theme=dark" loading="lazy"></iframe></div></div><div><p class="caption frame-label">Phone, 375px, dark</p><div class="frame phone"><iframe title="Option A, Phone, 375px, dark" src="a.html?theme=dark" loading="lazy"></iframe></div></div></div>
+  </section>
+
+  <section class="option" id="b" aria-labelledby="b-h">
+    <div class="option-head">
+      <h2 class="title-2" id="b-h">B. Headline beside an example request</h2>
+      <span class="label option-tag">Option B</span>
+    </div>
+    <p class="body">The same page, with a real request and its shortened answer (from the getting-started guide) beside the headline. It shows developers the API at once; on a phone the example moves under the headline. Not picked; its pages were removed after the decision.</p>
+  </section>
+
+</main>
+
+<script>
+  // Measures: for each <li data-fg data-bg data-min>, the WCAG contrast of the two colours in each
+  // theme, resolved inside the option (so --candidate-* values apply), written after the label.
+  (() => {
+    const rgb = (value, scope, theme) => {
+      const probe = document.createElement('span')
+      probe.dataset.theme = theme
+      probe.style.color = value
+      scope.append(probe)
+      const parts = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number)
+      probe.remove()
+      return parts.slice(0, 3)
+    }
+    const lum = ([r, g, b]) => [r, g, b]
+      .map((c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 })
+      .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
+    const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05) }
+    for (const li of document.querySelectorAll('.measures li[data-fg]')) {
+      const scope = li.closest('.option') || document.body
+      const min = Number(li.dataset.min || 0)
+      const results = ['light', 'dark'].map((theme) => {
+        const r = ratio(rgb(li.dataset.fg, scope, theme), rgb(li.dataset.bg, scope, theme))
+        return { theme, r, ok: !min || r >= min }
+      })
+      li.dataset.pass = results.every((x) => x.ok) ? 'yes' : 'no'
+      li.append(`: ${results.map((x) => `${x.theme} ${x.r.toFixed(1)}:1${x.ok ? '' : ' (below ' + min + ':1)'}`).join(', ')}`)
+    }
+  })()
+</script>

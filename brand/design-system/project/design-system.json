@@ -12,8 +12,8 @@
   "docs": { "sections": [] },
   "lastChange": {
     "by": "John",
-    "at": "2026-12-15T19:36:47Z",
+    "at": "2026-12-17T22:10:00Z",
     "via": "Claude Code",
-    "note": "Created from direction A, Reading room (mockup 261215-brand-direction): tokens in light and dark, 15 components in English and Dutch, the voice, and self-hosted fonts."
+    "note": "Added the Landing card (the public page at /, mockup 261217-landing-page), and the LanguageSwitch drawn as links on that page."
   }
 }

@@ -1,6 +1,6 @@
 # Brand and design system
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the gate, renders at 375px and the published artifact](#5-verification)). **Covers:** `brand/**`, `scripts/check_design_system.py`, `scripts/design_preview.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the gate, renders at 375px and 1,000px, and axe on the landing page](#5-verification)). **Covers:** `brand/**`, `scripts/check_design_system.py`, `scripts/design_preview.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -28,7 +28,7 @@ rename stays cheap.
 
 The design system is a private claude.ai artifact:
 <https://claude.ai/artifact/FsVp9s4jZ9Xm49Lpnu482E>. It holds the brand book (README
-and Voice), the tokens in a light and a dark theme, 15 components with live previews in
+and Voice), the tokens in a light and a dark theme, 16 components with live previews in
 English and Dutch, and the three font families. Agents designing for law-collector read
 its README first.
 
@@ -47,8 +47,8 @@ Its source lives in this repository, at the same paths the artifact uses:
 | `brand/design-system/mockups/` | Design questions, each with its options and the decision |
 
 The components: AppShell, Card, Button, LanguageSwitch, TextField, SignIn, KeyList,
-KeyReveal, UsageChart, WatchList, WatchForm, ChangeHighlight, Notice, Dialog and
-EmptyState, plus the Cover.
+KeyReveal, UsageChart, WatchList, WatchForm, ChangeHighlight, Notice, Dialog,
+EmptyState and Landing (the public page at `/`), plus the Cover.
 
 ### 2.1 The calls the brand makes
 
@@ -104,8 +104,21 @@ copy is behind. Fixes go to the skill, then are copied here.
 - Components follow the cards of the same name. Behaviour (Dialog, Select) comes from
   Reka UI, styled with the tokens.
 - The app's own section of [the web app document](web-app.md) describes the frontend.
+- The landing page at `/` is plain HTML on its own copy of `tokens.css` and the fonts,
+  served by the API from `src/lawc/api/static/landing/`; a test fails when the copy is
+  stale ([landing page §5](landing-page.md#5-headers-and-files)).
 
 ## 5. Verification
+
+On 2026-12-17, for the Landing card (W33):
+
+- The gate with `--complete` passes with Landing among the required components.
+- `render_previews.mjs` at 375px and 1,000px, in light and dark: only the cover scrolls
+  sideways. The Landing images were looked at.
+- The page the card draws, served by the API, has no serious or critical axe finding in
+  English and Dutch, in light and dark, at 1280px and 375px, and no sideways scroll at
+  375px (`web/e2e/landing.spec.ts`).
+- The artifact is republished after the merge ([§3](#3-changing-it), step 5).
 
 On 2026-12-15:
 

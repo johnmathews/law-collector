@@ -1,0 +1,102 @@
+// The landing page at / (docs/landing-page.md §6): the action's words for a visitor, with
+// scripts off and after signing in; both languages audited with axe in light and dark at
+// 1280px and 375px; no sideways scroll, no CSP violation, no request to another host.
+// It creates no key and no watch, and the one sign-in runs in its own browser context and
+// signs out, so flow.spec.ts passes whether this file runs before it or after it.
+import { expect, test, type Page } from '@playwright/test'
+
+import { audit, EMAIL, PASSWORD, SETTLE_MS, watchConsole } from './support'
+
+/** Every request the page makes, to check that none leaves the API's origin. */
+function watchRequests(page: Page): string[] {
+  const urls: string[] = []
+  page.on('request', (request) => urls.push(request.url()))
+  return urls
+}
+
+function action(page: Page) {
+  return page.locator('header a[data-account]')
+}
+
+for (const lang of ['en', 'nl'] as const) {
+  const words = lang === 'en' ? { signIn: 'Sign in', headline: 'Dutch and EU law, as data' } : { signIn: 'Inloggen', headline: 'Nederlands en Europees recht, als data' }
+
+  test(`a visitor sees the ${lang} page, its links and "${words.signIn}", and it passes the audit`, async ({ page, baseURL }) => {
+    const problems = watchConsole(page)
+    const requests = watchRequests(page)
+    const session = page.waitForResponse((response) => response.url().endsWith('/app/api/session'))
+    await page.goto(`/?lang=${lang}`)
+    expect((await session).status()).toBe(401)
+    await expect(page.locator('html')).toHaveAttribute('lang', lang)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.headline)
+    await expect(action(page)).toHaveText(words.signIn)
+    await expect(action(page)).toHaveAttribute('href', '/app/')
+    for (const href of ['/docs', '/guides/', '/app/']) {
+      await expect(page.locator(`main a[href="${href}"]`)).toHaveCount(1)
+    }
+    await audit(page, `landing-${lang}`)
+    const origin = new URL(baseURL ?? '').origin
+    expect(requests.filter((url) => new URL(url).origin !== origin)).toEqual([])
+    expect(problems).toEqual([])
+  })
+}
+
+test('the language switch is a plain link that works without the browser setting', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await page.getByRole('group', { name: 'Language' }).getByRole('link', { name: 'Nederlands' }).click()
+  await expect(page).toHaveURL(/\/\?lang=nl$/)
+  await expect(page.locator('html')).toHaveAttribute('lang', 'nl')
+  await expect(page.getByRole('group', { name: 'Taal' }).getByRole('link', { name: 'Nederlands' })).toHaveAttribute('aria-current', 'true')
+})
+
+test('with scripts off the action reads "Sign in", in light and dark', async ({ browser }) => {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    const context = await browser.newContext({ javaScriptEnabled: false, colorScheme })
+    try {
+      const page = await context.newPage()
+      await page.goto('/')
+      await expect(action(page)).toHaveText('Sign in')
+      await expect(action(page)).toHaveAttribute('href', '/app/')
+    } finally {
+      await context.close()
+    }
+  }
+})
+
+test('a signed-in visitor sees "Open your account", and "Sign in" again after signing out', async ({ browser }) => {
+  // A context of its own: the session's cookie never reaches another test.
+  const context = await browser.newContext()
+  try {
+    const signIn = await context.request.post('/app/api/session', { data: { email: EMAIL, password: PASSWORD } })
+    expect(signIn.status()).toBe(200)
+    const csrf = (await signIn.json()).csrf_token as string
+    const page = await context.newPage()
+    const problems = watchConsole(page)
+
+    await page.goto('/')
+    await expect(action(page)).toHaveText('Open your account')
+    await expect(action(page)).toHaveAttribute('href', '/app/')
+    await page.goto('/?lang=nl')
+    await expect(action(page)).toHaveText('Open je account')
+
+    await action(page).click()
+    await expect(page).toHaveURL(/\/app\/$/)
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+
+    const signOut = await context.request.delete('/app/api/session', { headers: { 'X-CSRF-Token': csrf } })
+    expect(signOut.status()).toBe(204)
+    // The server always sends "Sign in", so wait for the script's answer before reading it.
+    const after = page.waitForResponse((response) => response.url().endsWith('/app/api/session'))
+    await page.goto('/')
+    const answer = await after
+    expect(answer.status()).toBe(401)
+    // Give the script's callback its turn (it never reads the body, so response.finished()
+    // would not resolve): a script that swapped the words on any answer has done it by now.
+    await page.waitForTimeout(SETTLE_MS)
+    await expect(action(page)).toHaveText('Sign in')
+    expect(problems).toEqual([])
+  } finally {
+    await context.close()
+  }
+})
