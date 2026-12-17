@@ -29,8 +29,11 @@ Accounts for the web app (docs/web-app.md §2):
 Sources:
     lawc sources                 list the registered sources and their schedules
     lawc run <source>            run a source now, in this process (or --defer to queue it)
-    lawc backfill <source> --from DATE --to DATE
+    lawc backfill <source> --from DATE --to DATE [--route R]
     lawc discover <source> --date DATE
+    lawc count <source> [--route R ...] [--from DATE --to DATE]
+                                 count the works a backfill's routes would read, and
+                                 estimate its documents and days; collects nothing
     lawc release <run_id>        publish a run the pipeline held for review
     lawc publish <run_id>        publish again a run whose publish died (docs/pipeline.md §8)
     lawc replay <source>         re-parse the golden fixtures and compare every field
@@ -40,11 +43,12 @@ Sources:
 only if publishable (docs/pipeline.md).
 
 Exit codes: 0 success (for a run: published, or held for review); 1 a failed or
-quarantined run, a replay mismatch, a discovery that broke off, a release that could not
-publish, or an OpenAPI description that could not be built; 2 a usage error (an unknown
-source or key prefix, a bad argument, a run that is not held, `keys demo` without
-LAWC_ENV=local, an account command refused: a taken email, an unknown one, a password
-too short or typed differently twice, `accounts demo` without LAWC_ENV=local); 3 the
+quarantined run, a replay mismatch, a discovery or count that broke off, a release that
+could not publish, or an OpenAPI description that could not be built; 2 a usage error (an
+unknown source or key prefix, a bad argument, a route that cannot count or that is for
+backfill only in `lawc run`, a run that is not held, `keys demo` without LAWC_ENV=local,
+an account command refused: a taken email, an unknown one, a password too short or
+typed differently twice, `accounts demo` without LAWC_ENV=local); 3 the
 source is busy (a run is in progress or already queued).
 """
 
@@ -56,6 +60,7 @@ import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, time
 from pathlib import Path
+from typing import cast
 
 import httpx2
 from procrastinate.exceptions import AlreadyEnqueued
@@ -85,13 +90,19 @@ from lawc.api.auth import (
     revoke_key,
 )
 from lawc.blobstore import InMemoryBlobStore
-from lawc.collectors.base import CollectorError, DocRefKind, SourceHttp, UnknownRouteError
+from lawc.collectors.base import (
+    CollectorError,
+    CountsWorks,
+    DocRefKind,
+    SourceHttp,
+    UnknownRouteError,
+)
 from lawc.collectors.registry import Registry, RegistryError, UnknownSourceError
 from lawc.collectors.scaffold import ScaffoldError, scaffold_source
 from lawc.config import Settings, get_settings
 from lawc.db.models import Run, RunKind, RunVerdict, Source
 from lawc.db.session import create_engine, create_session_factory
-from lawc.fetch import Fetcher, FetchError
+from lawc.fetch import Clock, Fetcher, FetchError
 from lawc.logging import configure_logging
 from lawc.pipeline import (
     PublishFailedError,
@@ -106,7 +117,7 @@ from lawc.roles import run_api
 from lawc.runs.jobs import conninfo_from_url, create_app, defer_run
 from lawc.runs.locking import SourceBusyError
 from lawc.runs.replay import FixtureError, format_report, replay_source
-from lawc.runs.service import RunEnvironment
+from lawc.runs.service import RunEnvironment, check_arguments
 from lawc.runs.worker import run_worker
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_BUSY = 0, 1, 2, 3
@@ -123,8 +134,15 @@ def open_environment(settings: Settings) -> RunEnvironment:
     return RunEnvironment.from_settings(settings)
 
 
+def discovery_clock() -> Clock | None:
+    """The clock `lawc discover` and `lawc count` pace and back off on: None is real
+    time (tests replace this, so a retry never waits)."""
+    return None
+
+
 def discovery_transport() -> httpx2.AsyncBaseTransport | None:
-    """The transport `lawc discover` fetches through: None is the network (tests replace this)."""
+    """The transport `lawc discover` and `lawc count` fetch through: None is the network
+    (tests replace this)."""
     return None
 
 
@@ -187,7 +205,13 @@ def _parser() -> argparse.ArgumentParser:
     backfill.add_argument("source")
     backfill.add_argument("--from", dest="start", type=_date, required=True, metavar="DATE")
     backfill.add_argument("--to", dest="end", type=_date, required=True, metavar="DATE")
-    backfill.add_argument("--route", help="a backfill route (default: the primary route)")
+    backfill.add_argument(
+        "--route",
+        help="a backfill route; `lawc sources` lists each source's routes "
+        "(default: the source's own backfill route); some routes ignore the window, such "
+        "as eu_cellar's in-force routes: give them one day; end eu_cellar's "
+        "sparql-oj-by-date window yesterday (docs/sources/eu-cellar.md)",
+    )
     backfill.add_argument("--defer", action="store_true", help="queue it for the worker instead")
 
     discover = commands.add_parser(
@@ -204,6 +228,30 @@ def _parser() -> argparse.ArgumentParser:
     )
     discover.add_argument(
         "--route", help="a route from the collector's routes() (default: primary)"
+    )
+
+    count = commands.add_parser(
+        "count",
+        help="count the works a backfill's routes would read; estimate documents and days",
+    )
+    count.add_argument("source")
+    count.add_argument(
+        "--route",
+        dest="routes",
+        action="append",
+        metavar="R",
+        help="a route that can count, again for more (default: every one, with their "
+        "overlap and distinct total)",
+    )
+    today = datetime.now(UTC).date()
+    count.add_argument("--from", dest="start", type=_date, default=today, metavar="DATE")
+    count.add_argument(
+        "--to",
+        dest="end",
+        type=_date,
+        default=today,
+        metavar="DATE",
+        help="the window, as the backfill would take it (default: today, for both)",
     )
 
     release = commands.add_parser("release", help="publish a run held for review")
@@ -308,6 +356,11 @@ async def _run_or_backfill(args: argparse.Namespace, settings: Settings) -> int:
     since = None if backfill else args.since
 
     if args.defer:
+        try:  # what the worker's run would refuse, refused before anything is queued
+            check_arguments(source, kind, since, window, args.route)
+        except ValueError as error:
+            _error(str(error))
+            return EXIT_USAGE
         app = create_app(
             conninfo=conninfo_from_url(settings.database_url), registry=registry, environment=None
         )
@@ -381,14 +434,22 @@ async def _discover(args: argparse.Namespace) -> int:
             "Give one of those to --route, or leave --route out for the primary route"
         )
         return EXIT_USAGE
-
     since = datetime.combine(args.day, time(), tzinfo=UTC)
+    try:  # the run's own check: a backfill-only route cannot discover
+        check_arguments(source, RunKind.MANUAL, since, None, route)
+    except ValueError as error:
+        _error(str(error))
+        return EXIT_USAGE
+
     blobstore = InMemoryBlobStore()
     found = 0
     kinds: dict[DocRefKind, int] = dict.fromkeys(DocRefKind, 0)
     works: set[str] = set()
     async with Fetcher(
-        source.config.host_policies(), blobstore, transport=discovery_transport()
+        source.config.host_policies(),
+        blobstore,
+        transport=discovery_transport(),
+        clock=discovery_clock(),
     ) as fetcher:
         http = SourceHttp(fetcher, blobstore)
         collector = source.create(http)
@@ -414,6 +475,78 @@ async def _discover(args: argparse.Namespace) -> int:
     )
     outcomes = ", ".join(f"{name} {count}" for name, count in sorted(http.outcomes.items()))
     print(f"requests: {outcomes or 'none'}")
+    return EXIT_OK
+
+
+async def _count(args: argparse.Namespace) -> int:
+    """Count, read-only, the works some routes of a source would read in a backfill.
+
+    One COUNT a route and, for more than one, one of their union: the sum less the
+    union is the overlap, works two routes' parts share (a run reads them twice; staging
+    keeps one). Documents and days are estimates from the collector's own averages.
+    """
+    registry = load_registry()
+    try:
+        source = registry.get(args.source)
+    except UnknownSourceError:
+        known = ", ".join(registry.keys()) or "none"
+        _error(f"can't count {args.source}: no source has that key (registered: {known})")
+        return EXIT_USAGE
+    offline = source.create()
+    if not isinstance(offline, CountsWorks):
+        _error(f"{source.key} cannot count its works; only a source with scoped routes can")
+        return EXIT_USAGE
+    countable = list(offline.countable_routes())
+    routes = list(dict.fromkeys(args.routes or countable))
+    if refused := [route for route in routes if route not in countable]:
+        _error(
+            f"route {refused[0]} of {source.key} cannot count; these can: {', '.join(countable)}"
+        )
+        return EXIT_USAGE
+    if args.start > args.end:
+        _error(f"the window start {args.start} is after its end {args.end}")
+        return EXIT_USAGE
+
+    blobstore = InMemoryBlobStore()
+    async with Fetcher(
+        source.config.host_policies(),
+        blobstore,
+        transport=discovery_transport(),
+        clock=discovery_clock(),
+    ) as fetcher:
+        # The same class as `offline`, which is a CountsWorks.
+        collector = cast(CountsWorks, source.create(SourceHttp(fetcher, blobstore)))
+        try:
+            works = {
+                route: await collector.count_works([route], args.start, args.end)
+                for route in routes
+            }
+            distinct = (
+                await collector.count_works(routes, args.start, args.end)
+                if len(routes) > 1
+                else None
+            )
+        except (CollectorError, FetchError) as error:
+            _error(f"the count of {source.key} broke off: {error}. Retry later")
+            return EXIT_FAILED
+
+    per_work, per_document = offline.documents_per_work, offline.seconds_per_document
+
+    def line(label: str, count: int) -> str:
+        documents = round(count * per_work)
+        days = documents * per_document / 86_400
+        return f"{label:30} {count:>8,} {documents:>10,} {days:>6.1f}"
+
+    print(f"{source.key}, window {args.start} to {args.end}")
+    print(f"{'route':30} {'works':>8} {'documents':>10} {'days':>6}")
+    for route, count in works.items():
+        print(line(route, count))
+    if distinct is not None:
+        total = sum(works.values())
+        print(line("sum", total))
+        print(line("overlap", total - distinct))
+        print(line("distinct", distinct))
+    print(f"estimates: {per_work} documents a work, {per_document} s a document")
     return EXIT_OK
 
 
@@ -837,6 +970,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return _sources()
     if args.command == "discover":
         return await _discover(args)
+    if args.command == "count":
+        return await _count(args)
     if args.command == "openapi":
         return _openapi(args)
     settings = get_settings()

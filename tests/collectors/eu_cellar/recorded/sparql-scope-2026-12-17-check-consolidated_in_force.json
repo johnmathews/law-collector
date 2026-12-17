@@ -1,0 +1,4 @@
+
+{ "head": { "link": [], "vars": ["work", "modified"] },
+  "results": { "distinct": false, "ordered": true, "bindings": [
+    { "work": { "type": "uri", "value": "http://publications.europa.eu/resource/cellar/5f2552c2-cc45-11e6-ad7c-01aa75ed71a1" }	, "modified": { "type": "literal", "datatype": "http://www.w3.org/2001/XMLSchema#dateTime", "value": "2026-02-19T13:46:21.470+01:00" }} ] } }

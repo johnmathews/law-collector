@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-16. **Last verified:** 2026-12-17 (re-read against W27's eu_cellar diff; [the collector and run tests](../tests/runs/test_run_service.py), [the run, triage and heal jobs](../tests/runs/test_run_jobs.py), [the worker's queue wiring](../tests/webhooks/test_worker_wiring.py), [stalled jobs and shutdown](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help` on 2026-12-15). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 (re-read against W32's diff; [the collector and run tests](../tests/runs/test_run_service.py), [the run, triage and heal jobs](../tests/runs/test_run_jobs.py), [the worker's queue wiring](../tests/webhooks/test_worker_wiring.py), [stalled jobs and shutdown](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help` on 2026-12-15, `count` on 2026-12-17). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -94,7 +94,7 @@ A collector subclasses `BaseCollector`, gets its `SourceConfig` as `self.config`
 
 | Method | Does | Rules |
 | --- | --- | --- |
-| `routes()` | the API routes, primary first | each `Route` names its hosts; `backfill=True` marks a route with deep history |
+| `routes()` | the API routes, primary first | each `Route` names its hosts; `backfill=True` marks a route with deep history, and `discover=False` one that can only backfill (eu_cellar's scoped routes) |
 | `discover(since, *, route=None)` | yields a `DocRef` per changed item | an async generator: it streams, never builds the whole list |
 | `backfill(start, end, *, route=None)` | yields `DocRef`s for a date window | optional; override it only together with a `backfill=True` route |
 | `fetch(ref)` | returns a `RawSnapshot` | the default fetches `ref.url` through `self.http` and checks `ref.sha256`/`sha512` |
@@ -105,8 +105,18 @@ A collector subclasses `BaseCollector`, gets its `SourceConfig` as `self.config`
 source's host policies and conditional GET: it sends the stored ETag or
 Last-Modified, and on `304` returns the stored body. It returns a `Fetched`: the
 fetch-layer result and the body. `require_body()` gives the body, or raises
-`FetchFailedError` for any outcome other than `ok` or `not_modified`. `self.route(name)` resolves a route
-name and raises `UnknownRouteError` (a `ValueError`) for an unknown one.
+`FetchFailedError` for any outcome other than `ok` or `not_modified`. `get` also takes
+`incomplete_if`, the response headers that mark an answer as cut short (eu_cellar:
+`X-SQL-State` on a partial SPARQL answer): the fetch layer retries it under the host's
+retry policy and, cut on every try, returns an `error`, counted so in the run's fetch
+outcomes ([the fetch layer](fetch-layer.md)). `self.route(name)` resolves a route name and raises `UnknownRouteError` (a `ValueError`)
+for an unknown one.
+
+A collector may also implement `CountsWorks` (`lawc.collectors.base`): the routes it can
+count (`countable_routes()`), `count_works(routes, start, end)` (the distinct works of
+those routes' parts together, by a read-only query) and its measured
+`documents_per_work` and `seconds_per_document`. `lawc count` (section 8) uses it;
+eu_cellar's scoped routes are the only ones today.
 
 A `DocRef` names one item: `native_id`, the document `url`, optionally the
 `expression_native_id`, `language`, `route`, expected `sha256`/`sha512` and `hints`
@@ -183,8 +193,10 @@ green.
 `run_source(env, source, *, kind, since, window, route, sink)` runs a source once:
 
 1. It checks its arguments (a backfill needs a window and a backfill route; a window
-   belongs to backfills only; the route must exist) and raises `ValueError` before
-   writing anything.
+   belongs to backfills only; the route must exist; a run that is not a backfill
+   cannot take a backfill-only route, `discover=False`) and raises `ValueError` before
+   writing anything. `lawc run --defer` and `lawc backfill --defer` make the same check
+   before queueing, and `lawc discover` before its first request.
 2. It upserts the `source` row and takes the source's run lock (section 7). If another
    run holds it, it raises `SourceBusyError` at once.
 3. It fails any `running` row the source still has, with error `abandoned: ...`: the
@@ -267,7 +279,11 @@ The first two run the source through `lawc.pipeline.run_pipeline`. The verdict p
 then gives the evaluator an `on_triage` hook that only queues `lawc.healer.triage` on
 the `healer-triage` queue, with the decision. The hook runs inside the publish
 transaction, and the job reads the run's stored verdict before it acts, so a publish
-that rolls back or fails closed never moves an incident or queues a run. Retries and
+that rolls back or fails closed never moves an incident or queues a run. A fallback
+runs on the collector's next route in `routes()` order that can discover
+(`jobs.next_route`): a backfill-only route (`discover=False`) is skipped, since a fallback
+reruns the run's day through `discover`; a route that discovers and also backfills
+(eu_cellar's `sparql`) stays a fallback. Retries and
 fallbacks are bounded per source and window; heal jobs go to the `healer` queue, only
 with `LAWC_HEALER_ENABLED=true`
 ([repair agent §9.1](repair-agent.md#91-how-the-worker-wires-it)). Before it acts, each
@@ -392,6 +408,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc run <key> [--since T] [--route R] [--defer]` | runs a source now through the pipeline and prints the outcome, verdict and change summary as JSON; `--defer` queues it |
 | `lawc backfill <key> --from D --to D [--route R] [--defer]` | collects a date window (inclusive) |
 | `lawc discover <key> --date D [--route R]` | runs discovery alone, from the start of day D (UTC) to now, through the real fetch layer with the source's host policies: prints each reference (kind, native id, version id) and the counts; downloads no document and writes nothing to the database or the blob store |
+| `lawc count <key> [--route R ...] [--from D --to D]` | counts, read-only, the works the routes would read in a backfill (default: every route that can count, and today for both dates), through the real fetch layer: per route the works, estimated documents and days, and with more than one route the sum, the overlap (sum less the distinct count of their union) and the distinct total. Only a `CountsWorks` collector's countable routes can count; anything else is exit `2` ([eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)) |
 | `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)) |
 | `lawc publish <run_id>` | publishes a finished run that was never judged, because its publish died (the worker was killed mid-publish); the maintenance sweep does this on its own, at most twice ([held and quarantined runs](pipeline.md#8-held-and-quarantined-runs)); exit `3` while the source is busy |
 | `lawc replay <key> [--case C] [--update]` | replays golden fixtures (section 4) |
@@ -404,7 +421,8 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 also prints, on stderr, why it is held and the `lawc release <run_id>` that publishes
 it; a quarantined one why it is quarantined. Exit codes:
 `0` success (for `run`: the run was published or held); `1` a failed or quarantined
-run, a replay mismatch, a discovery that broke off, or a release that could not publish; `2` a usage error, such
-as an unknown source, or a run that `release` cannot release (the message says why
+run, a replay mismatch, a discovery or count that broke off, or a release that could
+not publish; `2` a usage error, such as an unknown source, a route that cannot count, a
+`lawc run` through a backfill-only route, or a run that `release` cannot release (the message says why
 and what to do); `3` the source is busy. In the image the entry point is
 `python -m lawc`, so `docker compose run --rm worker run nl_bwb` works too.

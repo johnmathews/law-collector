@@ -1,6 +1,6 @@
 # Fetch layer and raw snapshot store
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -49,9 +49,16 @@ if result.outcome is FetchOutcome.OK:
   manifest. A mismatch raises `HashMismatchError`, and nothing is stored.
 - Per-request `headers` can change `Accept`, for example for CELLAR content
   negotiation. They cannot change the User-Agent.
+- `incomplete_if` names response headers that mark an answer as cut short (CELLAR's
+  `X-SQL-State` on a partial SPARQL answer). A success that carries one is an `error`,
+  retried as a `5xx` is, under the host's retry policy; a later whole answer is `ok`.
+  One fetch is one result, so a cut answer that a retry gets whole counts once, as
+  `ok`; cut on every try, it counts once, as `error`, and nothing is stored.
 
 Keep `result.etag` and `result.last_modified` with the snapshot, so the next run can
-send them back.
+send them back. `result.headers` holds the final response's headers (names lower-cased)
+for a collector to read a header no field carries, such as CELLAR's `x-sql-state`; it is
+left out of the result's equality and repr, and nothing stores or logs it.
 
 ## 3. Host policy
 

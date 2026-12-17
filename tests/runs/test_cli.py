@@ -4,9 +4,11 @@ import json
 import shutil
 import urllib.request
 from collections.abc import AsyncIterator, Iterator
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import httpx2
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -16,10 +18,10 @@ from lawc import cli
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
 from lawc.config import Settings, get_settings
-from lawc.db.models import ChangeEvent, Run, RunVerdict
+from lawc.db.models import ChangeEvent, Run, RunKind, RunVerdict
 from lawc.db.session import create_session_factory
 from lawc.runs import worker as worker_module
-from lawc.runs.service import RunEnvironment
+from lawc.runs.service import RunEnvironment, check_arguments
 
 if TYPE_CHECKING:
     from tests.runs.conftest import ToyApi
@@ -203,6 +205,105 @@ async def test_backfill_runs_its_window(
     assert toy_api.requests[0].url.params["from"] == "2020-01-01"
 
 
+class _NoEnvironment:
+    async def aclose(self) -> None:
+        return None
+
+
+@pytest.fixture
+def eu_backfills(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """`lawc backfill` with the real registry, stopped just before the run: each call's
+    arguments, after the real argument check (`check_arguments`) accepted them."""
+    calls: list[dict[str, Any]] = []
+
+    async def run_pipeline(env: object, source: RegisteredSource, **kwargs: Any) -> Any:
+        kwargs["route_name"] = check_arguments(
+            source, kwargs["kind"], kwargs["since"], kwargs["window"], kwargs["route"]
+        )
+        calls.append({"source": source.key, **kwargs})
+        msg = "stopped before the run"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(cli, "open_environment", lambda settings: _NoEnvironment())
+    monkeypatch.setattr(cli, "run_pipeline", run_pipeline)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("route", "start", "end"),
+    [
+        ("sparql-consolidated-in-force", "2026-12-17", "2026-12-17"),
+        ("sparql-acts-in-force", "2026-12-17", "2026-12-17"),
+        ("sparql-oj-by-date", "2024-12-17", "2026-12-17"),
+    ],
+)
+async def test_backfill_passes_its_route_to_the_run(
+    route: str,
+    start: str,
+    end: str,
+    eu_backfills: list[dict[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """W32: each scoped route reaches the eu_cellar collector's backfill, as its own run."""
+    args = ["backfill", "eu_cellar", "--route", route, "--from", start, "--to", end]
+    assert await cli.main_async(args) == 2  # the fake run's stop
+    assert "stopped before the run" in capsys.readouterr().err
+    [call] = eu_backfills
+    assert (call["source"], call["route"], call["route_name"]) == ("eu_cellar", route, route)
+    assert call["kind"] is RunKind.BACKFILL
+    assert call["window"] == (date.fromisoformat(start), date.fromisoformat(end))
+
+
+async def test_backfill_refuses_the_dropped_combined_route(
+    eu_backfills: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["backfill", "eu_cellar", "--route", "sparql-scoped", "--from", "2026-12-17"]
+    assert await cli.main_async([*args, "--to", "2026-12-17"]) == 2
+    assert "has no route 'sparql-scoped'" in capsys.readouterr().err
+    assert eu_backfills == []
+
+
+async def test_backfill_refuses_a_route_that_cannot_backfill(
+    eu_backfills: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["backfill", "eu_cellar", "--route", "feed", "--from", "2026-12-01"]
+    assert await cli.main_async([*args, "--to", "2026-12-02"]) == 2
+    assert "route feed of eu_cellar cannot backfill" in capsys.readouterr().err
+    assert eu_backfills == []
+
+
+@pytest.mark.parametrize("defer", [False, True], ids=["now", "deferred"])
+async def test_run_refuses_a_backfill_only_route_before_anything_is_written(
+    defer: bool,
+    eu_backfills: list[dict[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """W32: a scoped route reads a whole part, never a run's changes since a time; a
+    `lawc run` through one is refused by the argument check, so no run row is written,
+    and a deferred one is refused before anything is queued."""
+
+    def no_queue(**kwargs: Any) -> Any:
+        raise AssertionError("queued a refused run")
+
+    monkeypatch.setattr(cli, "create_app", no_queue)
+    args = ["run", "eu_cellar", "--route", "sparql-acts-in-force"]
+    assert await cli.main_async([*args, "--defer"] if defer else args) == 2
+    err = capsys.readouterr().err
+    assert "route sparql-acts-in-force of eu_cellar is for backfill only" in err
+    assert eu_backfills == []  # refused by check_arguments, before the run
+
+
+def test_backfill_help_names_the_default_route(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["backfill", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "default: the source's own backfill route" in out
+    assert "the primary route" not in out
+    assert "some routes ignore the window" in out
+    assert "end eu_cellar's sparql-oj-by-date window yesterday" in out
+
+
 async def test_run_of_an_unknown_source_exits_2(
     toy_registry: Registry, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -330,6 +431,24 @@ async def test_discover_through_an_unknown_route_lists_the_routes(
     assert "can't discover toy_source through route 'scrape'" in err
     assert "changes, all" in err
     assert discover_api.requests == []
+
+
+async def test_discover_through_a_backfill_only_route_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """W32: the same argument check as `lawc run`, before any request."""
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(500)
+
+    monkeypatch.setattr(cli, "discovery_transport", lambda: httpx2.MockTransport(handler))
+    args = ["discover", "eu_cellar", "--date", "2026-12-16", "--route", "sparql-acts-in-force"]
+    assert await cli.main_async(args) == 2
+    err = capsys.readouterr().err
+    assert "route sparql-acts-in-force of eu_cellar is for backfill only" in err
+    assert requests == []
 
 
 async def test_discovery_that_breaks_off_exits_1_and_says_why(

@@ -12,7 +12,7 @@ it: never hammer a WAF.
 import hashlib
 import logging
 import random
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -115,6 +115,7 @@ class Fetcher:
         prior: PriorSnapshot | None = None,
         expected: ExpectedDigests | None = None,
         headers: Mapping[str, str] | None = None,
+        incomplete_if: Collection[str] = (),
     ) -> FetchResult:
         """GET `url` and return its outcome. Raises only for caller mistakes and hashes.
 
@@ -125,6 +126,10 @@ class Fetcher:
           and nothing is stored.
         - `headers`: per-request headers (e.g. a different Accept for content
           negotiation). They cannot set the User-Agent.
+        - `incomplete_if`: response header names that mark an answer as cut short (CELLAR's
+          `X-SQL-State` on a partial SPARQL answer). A success carrying any of them is an
+          `error`, retried as a server error is, under the host's retry policy; its body
+          is kept as evidence and never stored.
 
         Raises HostNotAllowedError for a host without a policy, and ValueError for a
         non-HTTP URL or a User-Agent header.
@@ -151,19 +156,25 @@ class Fetcher:
             "If-None-Match" in extra or "If-Modified-Since" in extra
         )
 
-        response = await self._follow(target, extra, conditional=conditional)
+        incomplete = frozenset(name.lower() for name in incomplete_if)
+        response = await self._follow(target, extra, conditional=conditional, incomplete=incomplete)
         result = await self._finish(url, response, prior, prior_blob, expected)
         self._metrics.result(host, result.outcome.value)
         return result
 
     async def _follow(
-        self, url: httpx2.URL, extra: dict[str, str], *, conditional: bool
+        self,
+        url: httpx2.URL,
+        extra: dict[str, str],
+        *,
+        conditional: bool,
+        incomplete: frozenset[str] = frozenset(),
     ) -> _Response:
         """Fetch `url`, following redirects to hosts that have a policy."""
         attempts = 0
         redirects = 0
         while True:
-            response = await self._hop(url, extra, conditional=conditional)
+            response = await self._hop(url, extra, conditional=conditional, incomplete=incomplete)
             response.attempts += attempts
             attempts = response.attempts
             if response.outcome is FetchOutcome.BLOCKED or response.status not in _REDIRECTS:
@@ -184,7 +195,14 @@ class Fetcher:
             redirects += 1
             url = following
 
-    async def _hop(self, url: httpx2.URL, extra: dict[str, str], *, conditional: bool) -> _Response:
+    async def _hop(
+        self,
+        url: httpx2.URL,
+        extra: dict[str, str],
+        *,
+        conditional: bool,
+        incomplete: frozenset[str] = frozenset(),
+    ) -> _Response:
         """One URL, with retries. Returns the last response."""
         host, policy = self._policy(url)
         if host in self._blocked:
@@ -199,7 +217,9 @@ class Fetcher:
         attempt = 0
         while True:
             attempt += 1
-            response = await self._exchange(url, host, policy, request_headers, conditional)
+            response = await self._exchange(
+                url, host, policy, request_headers, conditional, incomplete
+            )
             response.attempts = attempt
             if attempt >= retry.max_attempts or not response.retryable:
                 return response
@@ -243,6 +263,7 @@ class Fetcher:
         policy: HostPolicy,
         headers: dict[str, str],
         conditional: bool,
+        incomplete: frozenset[str] = frozenset(),
     ) -> _Response:
         """One paced HTTP request, with its body read up to the host's size limit."""
         async with self._limiters[host].slot():
@@ -275,6 +296,20 @@ class Fetcher:
         outcome, reason = classify(
             raw.status_code, raw.headers, bytes(body), policy, conditional=conditional
         )
+        marked = [
+            f"{name}: {raw.headers[name]}" for name in sorted(incomplete) if name in raw.headers
+        ]
+        if outcome is FetchOutcome.OK and marked:
+            return _Response(
+                url=url,
+                attempts=0,
+                status=raw.status_code,
+                headers=raw.headers,
+                body=bytes(body),
+                outcome=FetchOutcome.ERROR,
+                reason=f"HTTP {raw.status_code} answer marked incomplete ({'; '.join(marked)})",
+                retryable=True,
+            )
         return _Response(
             url=url,
             attempts=0,
@@ -309,6 +344,7 @@ class Fetcher:
             content_type=headers.get("content-type"),
             etag=headers.get("etag"),
             last_modified=headers.get("last-modified"),
+            headers={name.lower(): value for name, value in headers.items()},
         )
         if response.outcome is FetchOutcome.OK and response.body is not None:
             sha512 = self._verify(result.final_url, response.body, expected)

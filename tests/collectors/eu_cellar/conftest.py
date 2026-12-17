@@ -15,10 +15,38 @@ project's User-Agent:
   2026-12-11, trimmed from 59 rows to those seven works. The rows are the recorded rows,
   re-serialised one per line.
 
+`recorded/sparql-scope-2026-12-17-*` and `recorded/sparql-count-2026-12-17-*` were
+recorded on 2026-12-17 for the scoped backfill (W32), through the fetch layer with the
+project's User-Agent: small read-only queries, a few seconds apart. The consolidated and
+OJ pages are of 13:57 to 14:23 UTC; the checks, the acts pages and the metadata were
+recorded again at 14:45 to 14:47 UTC after the acts pattern changed, and the counts at
+14:49 UTC. Each `.json` is the endpoint's answer, byte for byte, and the `.rq` next to
+it is the exact query sent:
+
+- `check-<part>`: the part's query as `scoped_query` builds it for the window
+  2024-12-17 to 2026-12-17, with one `VALUES` line added that restricts `?work` to
+  nine candidates: an in-force consolidation (GDPR, `02016R0679-20160504`), a
+  consolidation of a repealed act (Directive 95/46/EC, `01995L0046-20031120`), an OJ act
+  inside the window (`C/2026/6591`, document of 2026-12-08), one before it but in force
+  (Directive (EU) 2023/2413, document of 2023-10-18), an OJ act CELLAR re-ingested on
+  2026-12-03 whose document is of 2023-09-20 (`52023AE3043`), an act in force never
+  consolidated (Regulation (EU) 2019/23), an act no longer in force (Regulation (EU)
+  2019/35), a consolidated act in force (the GDPR, `32016R0679`) and an act in force
+  whose one consolidation with a CELEX has no text in Dutch, English, German or French
+  (Regulation (EU) 2015/830; `02015R0830-20150529` is in five other languages). Every
+  candidate has metadata and text, so a part that leaves one out does so by the
+  endpoint's answer.
+- `page1-<part>`, `page2-<part>`: the part's first two pages with `LIMIT 3` in place of
+  1,000, the second asked after the last work of the first.
+- `metadata`: the metadata query's answer for the nine candidates.
+- `sparql-count-2026-12-17-<part>` and `-all`: `scope_count_query` for each part and for
+  the three together, for the same window: what `lawc count` asked and got.
+
 `CellarApi` serves them through an `httpx2.MockTransport`, so no test touches the
 network. It answers like CELLAR: the metadata query gets the recorded rows of the works
 it names, cut at the query's `LIMIT` as the endpoint cuts them; the sweep pages by key
-(the last work URI of the page before); content negotiation answers 303 to the
+(the last work URI of the page before), and so does each part of the scoped backfill
+(keyed on the part's pattern); content negotiation answers 303 to the
 manifestation (on the same host, over http, as CELLAR does), or 406 when the language or
 format does not exist.
 
@@ -60,6 +88,20 @@ NOW = datetime(2026, 12, 11, 22, 0, tzinfo=UTC)
 FIRST = ""  # the sweep key of a first page: no work before it
 _IDS = re.compile(r"cellar:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 _LIMIT = re.compile(r"LIMIT (\d+)\s*$")
+_SCOPED = re.compile(
+    r"SELECT DISTINCT \?work \?modified WHERE \{\n(.*)\n  OPTIONAL \{ \?work "
+    r"cmr:lastModificationDate \?modified \}",
+    re.DOTALL,
+)
+_COUNT = re.compile(
+    r"SELECT \(COUNT\(DISTINCT \?work\) AS \?works\) WHERE \{\n(.*)\n\}$", re.DOTALL
+)
+PARTIAL = {
+    "X-SQL-State": "S1TAT",
+    "X-SQL-Message": "RC...: Returning incomplete results, query interrupted by result timeout.",
+}
+"""Virtuoso's "anytime" answer: a query that hits the endpoint's execution limit answers
+HTTP 200 with what it found so far, saying so only in these two headers."""
 _MIME = {"application/zip;mtype=fmx4": "fmx4", "application/xhtml+xml": "xhtml"}
 NOT_FOUND = (
     b"None of the requests returned successfully a redirection. The following exception was "
@@ -93,6 +135,11 @@ def recorded_rows() -> list[dict[str, Any]]:
     return rows
 
 
+def _bindings(body: bytes) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = json.loads(body)["results"]["bindings"]
+    return rows
+
+
 def sparql_answer(rows: list[dict[str, Any]]) -> bytes:
     return json.dumps({"head": {"vars": []}, "results": {"bindings": rows}}).encode()
 
@@ -109,6 +156,15 @@ def sweep_rows(ids: list[str]) -> bytes:
 
 
 EMPTY_SWEEP = sparql_answer([])
+
+
+def count_answer(works: int) -> bytes:
+    """A COUNT answer, typed as the endpoint types it."""
+    integer = "http://www.w3.org/2001/XMLSchema#integer"
+    cell = {"type": "literal", "datatype": integer, "value": str(works)}
+    return json.dumps(
+        {"head": {"vars": ["works"]}, "results": {"bindings": [{"works": cell}]}}
+    ).encode()
 
 
 def feed_page(entries: list[tuple[str, str, str, list[str]]], *, page: int, more: bool) -> bytes:
@@ -152,6 +208,17 @@ class CellarApi:
     - `sweeps`: `(start, after)` -> body for the sweep query, `start` as in the query
       (`2026-12-11T00:00:00+00:00`), `after` the work URI the page starts after (`FIRST`,
       empty, for the first page); unscripted sweeps answer no rows.
+    - `scoped`: `(pattern, after)` -> body for a page of a scoped backfill part, `pattern`
+      the part's `where(start, end)`, `after` as for the sweep; unscripted pages answer
+      no rows.
+    - `counts`: a COUNT query (`scope_count_query`'s text) -> body; unscripted, a
+      part's count is the number of distinct works its scripted pages hold, as the
+      endpoint's would be.
+    - `sparql_headers`: headers added to every SPARQL answer (`X-SQL-State` for a
+      partial answer); `partial_at`: which SPARQL answers, counted from 0 in the order
+      served, carry `PARTIAL` (a cut answer that the next try gets whole).
+    - `count_statuses`: statuses for the next COUNT requests, one each (503: the
+      endpoint failing); a COUNT past the list answers normally.
     - `files`: `(uuid, language code, format)` -> body, served after a 303.
     - `redirects`: path -> absolute URL to redirect to (a hostile or moved resource).
     """
@@ -159,6 +226,12 @@ class CellarApi:
     feed: dict[int, bytes] = field(default_factory=dict)
     rows: list[dict[str, Any]] = field(default_factory=list)
     sweeps: dict[tuple[str, str], bytes] = field(default_factory=dict)
+    scoped: dict[tuple[str, str], bytes] = field(default_factory=dict)
+    counts: dict[str, bytes] = field(default_factory=dict)
+    sparql_headers: dict[str, str] = field(default_factory=dict)
+    partial_at: set[int] = field(default_factory=set)
+    sparql_served: int = 0
+    count_statuses: list[int] = field(default_factory=list)
     files: dict[tuple[str, str, str], bytes] = field(default_factory=dict)
     redirects: dict[str, str] = field(default_factory=dict)
     feed_status: int = 200
@@ -183,16 +256,36 @@ class CellarApi:
         return httpx2.Response(404)
 
     def _sparql(self, request: httpx2.Request) -> httpx2.Response:
+        response = self._sparql_answer(request)
+        response.headers.update(self.sparql_headers)
+        if self.sparql_served in self.partial_at:
+            response.headers.update(PARTIAL)
+        self.sparql_served += 1
+        return response
+
+    def _sparql_answer(self, request: httpx2.Request) -> httpx2.Response:
         assert request.headers.get("accept") == "application/sparql-results+json"
         query = _params(request)["query"][0]
+        if counted := _COUNT.search(query):
+            if self.count_statuses and (status := self.count_statuses.pop(0)) != 200:
+                return httpx2.Response(status, text="unavailable")
+            if query in self.counts:
+                return httpx2.Response(200, content=self.counts[query])
+            pattern = counted.group(1)
+            pages = [body for (where, _), body in self.scoped.items() if where == pattern]
+            works = {row["work"]["value"] for body in pages for row in _bindings(body)}
+            return httpx2.Response(200, content=count_answer(len(works)))
         if "?work ?k ?v WHERE" in query:  # the metadata query
             wanted = set(_IDS.findall(query))
             rows = [r for r in self.rows if r["work"]["value"].rsplit("/", 1)[1] in wanted]
             if limit := _LIMIT.search(query):  # cut at the LIMIT, as the endpoint does
                 rows = rows[: int(limit.group(1))]
             return httpx2.Response(200, content=sparql_answer(rows))
-        start = re.search(r'\?modified >= "([^"]+)"', query)
         after = re.search(r'FILTER\(STR\(\?work\) > "([^"]+)"\)', query)
+        if scoped := _SCOPED.search(query):  # a page of a part of the scoped backfill
+            key = (scoped.group(1), after.group(1) if after else FIRST)
+            return httpx2.Response(200, content=self.scoped.get(key, EMPTY_SWEEP))
+        start = re.search(r'\?modified >= "([^"]+)"', query)
         assert start is not None, query
         key = (start.group(1), after.group(1) if after else FIRST)
         return httpx2.Response(200, content=self.sweeps.get(key, EMPTY_SWEEP))
@@ -293,6 +386,8 @@ class Kit:
     recorded = staticmethod(recorded)
     recorded_rows = staticmethod(recorded_rows)
     sparql_answer = staticmethod(sparql_answer)
+    count_answer = staticmethod(count_answer)
+    partial = PARTIAL
     sweep_rows = staticmethod(sweep_rows)
     feed_page = staticmethod(feed_page)
     recorded_day_api = staticmethod(recorded_day_api)

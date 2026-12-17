@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from procrastinate import exceptions
@@ -23,6 +23,7 @@ from procrastinate.jobs import Job, Status
 from prometheus_client import CollectorRegistry
 from sqlalchemy import func, select
 
+from lawc.collectors.base import Route
 from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
 from lawc.config import Settings
 from lawc.db.models import ChangeEvent, FetchState, Run, RunKind, RunStatus, RunVerdict, Source
@@ -418,6 +419,43 @@ def test_the_fallback_is_the_next_route_in_the_collectors_order(
     assert next_route(enabled_toy, "changes") == "all"
     assert next_route(enabled_toy, None) == "all"  # no route recorded: it was the primary
     assert next_route(enabled_toy, "all") is None  # none is left
+
+
+@dataclass
+class _Routed:
+    """A collector with the given routes, for `next_route`: nothing else is called."""
+
+    listed: tuple[Route, ...]
+
+    def routes(self) -> tuple[Route, ...]:
+        return self.listed
+
+
+@dataclass
+class _RoutedSource:
+    collector: _Routed
+
+    def create(self) -> _Routed:
+        return self.collector
+
+
+def test_the_fallback_never_is_a_backfill_only_route() -> None:
+    """W32: a route that can only backfill cannot rerun a day, so the fallback skips it
+    and takes the next route that discovers. A route that discovers and also backfills
+    (eu_cellar's `sparql`) stays a fallback."""
+    routes = (
+        Route("primary", "", ("h",)),
+        Route("history", "", ("h",), backfill=True, discover=False),
+        Route("sweep", "", ("h",), backfill=True),
+        Route("history-2", "", ("h",), backfill=True, discover=False),
+    )
+    source = cast(RegisteredSource, _RoutedSource(_Routed(routes)))
+    assert next_route(source, "primary") == "sweep"
+    assert next_route(source, None) == "sweep"
+    assert next_route(source, "sweep") is None  # only backfill-only routes are left
+    eu_cellar = Registry.discover().get("eu_cellar")
+    assert next_route(eu_cellar, "feed") == "sparql"
+    assert next_route(eu_cellar, "sparql") is None
 
 
 def test_automatic_runs_back_off_and_stop_at_the_limit() -> None:

@@ -14,6 +14,13 @@ Three queries, all SELECT, all answered as `application/sparql-results+json`:
   `cmr:lastModificationDate` is in `[start, end)`, ordered by URI and paged by key (the
   works after the last one of the page before): the sweep that covers gaps in the feed,
   and the backfill's day slices (F12).
+- `scoped_query(part, start, end, after=)`: one page of one part of the scoped backfill
+  (W32), paged by key exactly as the sweep. `SCOPE` lists the parts, each a named
+  pattern that binds `?work`: the consolidations of acts in force, the sector-3 acts in
+  force that no collected consolidation covers, and the OJ acts by date of document.
+  The collector makes each part a backfill route of its own; a further part is one more
+  `ScopePart` in `SCOPE`. `scope_count_query(parts, start, end)` counts the distinct
+  works of some parts.
 
 The CELLAR ids in a query are checked against a strict pattern first, so nothing from a
 feed or an earlier answer can change a query's meaning.
@@ -22,8 +29,9 @@ feed or an earlier answer can change a query's meaning.
 import json
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
-from datetime import UTC, datetime
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from typing import Any
 
 from lawc.collectors.base import ParseError
@@ -128,27 +136,149 @@ def _datetime(value: datetime) -> str:
     return f'"{value.astimezone(UTC).isoformat()}"^^xsd:dateTime'
 
 
-def modified_query(start: datetime, end: datetime | None, *, after: str | None = None) -> str:
-    """Works of the three collected classes last modified in `[start, end)`, one page:
-    the first `PAGE_SIZE` by URI, or those after the work `after` (a CELLAR UUID).
+def _date(value: date) -> str:
+    return f'"{value.isoformat()}"^^xsd:date'
+
+
+def _keyset_page(select: str, where: str, after: str | None) -> str:
+    """One page of the works `where` binds to `?work`: the first `PAGE_SIZE` by URI, or
+    those after the work `after` (a CELLAR UUID). The sweep and every part of the scoped
+    backfill page through this one function.
 
     Keyset paging: unlike an offset, the key does not shift when a work enters or
-    leaves the window between two pages, so no work is skipped or read twice.
+    leaves the result between two pages, so no work is skipped or read twice.
     """
-    window = f"?modified >= {_datetime(start)}"
-    if end is not None:
-        window += f" && ?modified < {_datetime(end)}"
     key = ""
     if after is not None:
         [last] = _check_ids([after])
         key = f'\n  FILTER(STR(?work) > "{CELLAR_URI}{last}")'
-    return f"""{PREFIXES}SELECT DISTINCT ?work ?modified WHERE {{
-  {{ ?work a cdm:act_consolidated }}
+    return f"""{PREFIXES}SELECT DISTINCT {select} WHERE {{
+{where}{key}
+}} ORDER BY STR(?work) LIMIT {PAGE_SIZE}"""
+
+
+def modified_query(start: datetime, end: datetime | None, *, after: str | None = None) -> str:
+    """Works of the three collected classes last modified in `[start, end)`, one page:
+    the first `PAGE_SIZE` by URI, or those after the work `after` (a CELLAR UUID)."""
+    window = f"?modified >= {_datetime(start)}"
+    if end is not None:
+        window += f" && ?modified < {_datetime(end)}"
+    where = f"""  {{ ?work a cdm:act_consolidated }}
   UNION {{ ?work a cdm:official-journal-act }}
   UNION {{ ?work a cdm:resource_legal ; cdm:resource_legal_id_sector "3"^^xsd:string }}
   ?work cmr:lastModificationDate ?modified .
-  FILTER({window}){key}
-}} ORDER BY STR(?work) LIMIT {PAGE_SIZE}"""
+  FILTER({window})"""
+    return _keyset_page("?work ?modified", where, after)
+
+
+# --- the scoped backfill (W32) ------------------------------------------------------- #
+
+
+@dataclass(frozen=True, slots=True)
+class ScopePart:
+    """One named part of the scoped backfill: a SPARQL pattern that binds `?work`.
+
+    `where(start, end)` is the pattern for the backfill's window, both dates inclusive;
+    a part that is not `windowed` ignores them. `scoped_query` pages a part by key, and
+    `scope_count_query` counts it.
+    """
+
+    name: str
+    description: str
+    where: Callable[[date, date], str]
+    windowed: bool = True
+
+
+IN_FORCE = 'FILTER(STR(?in_force) IN ("1", "true"))'
+"""The in-force flag is `xsd:boolean`, which the endpoint answers as 1 or 0."""
+
+
+def _consolidated_in_force(start: date, end: date) -> str:
+    # A consolidation carries no in-force flag of its own (none of the 33,401 with a
+    # CELEX has one, 2026-12-17); its base act does.
+    return f"""  ?work a cdm:act_consolidated ;
+        cdm:resource_legal_id_celex ?celex ;
+        cdm:act_consolidated_based_on_resource_legal ?base .
+  ?base cdm:resource_legal_in-force ?in_force .
+  {IN_FORCE}"""
+
+
+def _acts_in_force(start: date, end: date) -> str:
+    # The exact complement of what the part above collects, among acts in force: an act
+    # is left out only when a consolidation that classify would collect names it as its
+    # base: one with a CELEX (else `no_celex`), with exactly one base act with a CELEX
+    # (else `no_base_act`), and with Formex or XHTML in one of the four languages (else
+    # `no_text_language`), in the terms the metadata query uses.
+    languages = ", ".join(f'"{code}"' for code in FULL_TEXT_LANGUAGES)
+    formats = ", ".join(f'"{name}"' for name in TEXT_FORMATS)
+    return f"""  ?work a cdm:resource_legal ;
+        cdm:resource_legal_id_sector "3"^^xsd:string ;
+        cdm:resource_legal_in-force ?in_force .
+  {IN_FORCE}
+  FILTER NOT EXISTS {{
+    ?consolidation a cdm:act_consolidated ;
+        cdm:resource_legal_id_celex ?consolidation_celex ;
+        cdm:act_consolidated_based_on_resource_legal ?work .
+    ?work cdm:resource_legal_id_celex ?base_celex .
+    FILTER NOT EXISTS {{
+      ?consolidation cdm:act_consolidated_based_on_resource_legal ?other_base .
+      ?other_base cdm:resource_legal_id_celex ?other_celex .
+      FILTER(STR(?other_celex) != STR(?base_celex))
+    }}
+    ?expression cdm:expression_belongs_to_work ?consolidation ;
+        cdm:expression_uses_language ?language .
+    ?manifestation cdm:manifestation_manifests_expression ?expression ;
+        cdm:manifestation_type ?type .
+    FILTER(STRAFTER(STR(?language), "language/") IN ({languages})
+      && STR(?type) IN ({formats}))
+  }}"""
+
+
+def _oj_by_date(start: date, end: date) -> str:
+    return f"""  ?work a cdm:official-journal-act ;
+        cdm:work_date_document ?date .
+  FILTER(?date >= {_date(start)} && ?date <= {_date(end)})"""
+
+
+CONSOLIDATED_IN_FORCE = ScopePart(
+    "consolidated_in_force",
+    "every consolidation with a CELEX whose base act is in force; ignores the window",
+    _consolidated_in_force,
+    windowed=False,
+)
+ACTS_IN_FORCE = ScopePart(
+    "acts_in_force",
+    "every sector-3 act in force that no collected consolidation covers; ignores the window",
+    _acts_in_force,
+    windowed=False,
+)
+OJ_BY_DATE = ScopePart(
+    "oj_by_date",
+    "every OJ act whose date of document is in the window",
+    _oj_by_date,
+)
+SCOPE: tuple[ScopePart, ...] = (CONSOLIDATED_IN_FORCE, ACTS_IN_FORCE, OJ_BY_DATE)
+"""The parts of the scoped backfill ("everything in force, and two years of the OJ")."""
+
+
+def scoped_query(part: ScopePart, start: date, end: date, *, after: str | None = None) -> str:
+    """One page of a part of the scoped backfill, paged by key as the sweep pages, with
+    each work's last modification (information only, as in the sweep)."""
+    where = f"{part.where(start, end)}\n  OPTIONAL {{ ?work cmr:lastModificationDate ?modified }}"
+    return _keyset_page("?work ?modified", where, after)
+
+
+def scope_count_query(parts: Sequence[ScopePart], start: date, end: date) -> str:
+    """The number of distinct works in the parts together (`?works`), for planning."""
+    patterns = [part.where(start, end) for part in parts]
+    where = (
+        patterns[0]
+        if len(patterns) == 1
+        else "\n  UNION\n".join(f"  {{\n{pattern}\n  }}" for pattern in patterns)
+    )
+    return f"""{PREFIXES}SELECT (COUNT(DISTINCT ?work) AS ?works) WHERE {{
+{where}
+}}"""
 
 
 def parse_select(body: bytes) -> list[dict[str, str]]:

@@ -1,0 +1,12 @@
+PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>
+PREFIX cmr: <http://publications.europa.eu/ontology/cdm/cmr#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX cellar: <http://publications.europa.eu/resource/cellar/>
+SELECT DISTINCT ?work ?modified WHERE {
+  ?work a cdm:official-journal-act ;
+        cdm:work_date_document ?date .
+  FILTER(?date >= "2024-12-17"^^xsd:date && ?date <= "2026-12-17"^^xsd:date)
+  OPTIONAL { ?work cmr:lastModificationDate ?modified }
+  FILTER(STR(?work) > "http://publications.europa.eu/resource/cellar/000e74ac-3b5d-11f0-8a44-01aa75ed71a1")
+} ORDER BY STR(?work) LIMIT 3

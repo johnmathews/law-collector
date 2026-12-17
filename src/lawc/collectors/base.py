@@ -24,7 +24,7 @@ import hashlib
 import re
 from abc import ABC, abstractmethod
 from collections import Counter
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
@@ -139,7 +139,9 @@ class Route:
 
     `hosts` are the hosts it contacts (each needs a policy in `source.toml`).
     `history_days` is how far back it reaches (None: no known limit); the CELLAR feed
-    keeps about 400 days (F12). `backfill` says whether `backfill()` can use it.
+    keeps about 400 days (F12). `backfill` says whether `backfill()` can use it, and
+    `discover` whether `discover()` can: a backfill-only route has `discover=False`, and
+    the healer never falls back to it.
     """
 
     name: str
@@ -147,6 +149,7 @@ class Route:
     hosts: tuple[str, ...]
     history_days: int | None = None
     backfill: bool = False
+    discover: bool = True
 
 
 # --- raw snapshots ----------------------------------------------------------------- #
@@ -439,13 +442,20 @@ class SourceHttp:
         expected: ExpectedDigests | None = None,
         headers: Mapping[str, str] | None = None,
         conditional: bool = True,
+        incomplete_if: Collection[str] = (),
     ) -> Fetched:
-        """GET `url` through the fetch layer. Failures are results; check `Fetched.ok`."""
+        """GET `url` through the fetch layer. Failures are results; check `Fetched.ok`.
+
+        `incomplete_if` names response headers that mark an answer as cut short: the
+        fetch layer retries such an answer under the host's retry policy and, if every
+        try is cut, returns it as an `error` (`Fetcher.fetch`)."""
         if self._fetcher is None or self._store is None:
             msg = f"the network is disabled here; refusing to fetch {url}"
             raise NetworkDisabledError(msg)
         prior = await self._state.prior(url) if conditional else None
-        result = await self._fetcher.fetch(url, prior=prior, expected=expected, headers=headers)
+        result = await self._fetcher.fetch(
+            url, prior=prior, expected=expected, headers=headers, incomplete_if=incomplete_if
+        )
         self.outcomes[result.outcome.value] += 1
         await self._state.record(result)
         body = result.body if result.outcome is FetchOutcome.OK else None
@@ -495,6 +505,25 @@ class Collector(Protocol):
     def parse(self, raw: RawSnapshot) -> NormalizedDocument: ...
 
     def declared_schema_version(self, raw: RawSnapshot) -> str | None: ...
+
+
+@runtime_checkable
+class CountsWorks(Protocol):
+    """Optional: a collector that can count, before a backfill, the works some of its
+    routes would read (`lawc count`). Read-only: it asks the source, collects nothing.
+
+    `documents_per_work` and `seconds_per_document` are the source's measured averages,
+    for the estimate of documents and days.
+    """
+
+    documents_per_work: float
+    seconds_per_document: float
+
+    def countable_routes(self) -> Sequence[str]: ...
+
+    async def count_works(self, routes: Sequence[str], start: date, end: date) -> int:
+        """The distinct works the routes' parts hold together, for the window."""
+        ...
 
 
 class BaseCollector(ABC):

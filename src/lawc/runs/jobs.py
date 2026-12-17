@@ -263,13 +263,16 @@ def decision_from_json(data: Mapping[str, Any]) -> TriageDecision:
 
 
 def next_route(source: RegisteredSource, route: str | None) -> str | None:
-    """The collector's route after `route` in its `routes()` order; None when none is left.
+    """The collector's next route after `route` in its `routes()` order that can
+    discover; None when none is left. A backfill-only route (`discover=False`) is never
+    a fallback: a fallback run reruns the run's day through `discover`.
 
     A run without a recorded route went through the primary (the first).
     """
-    names = [candidate.name for candidate in source.create().routes()]
+    routes = list(source.create().routes())
+    names = [candidate.name for candidate in routes]
     index = names.index(route) if route in names else 0
-    return names[index + 1] if index + 1 < len(names) else None
+    return next((later.name for later in routes[index + 1 :] if later.discover), None)
 
 
 def rerun_delay(failures: int, settings: Settings) -> int | None:
