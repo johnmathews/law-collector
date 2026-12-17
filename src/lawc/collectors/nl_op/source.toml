@@ -11,9 +11,24 @@ jurisdiction = "NL"
 # replacements and withdrawals against the collection, not against a few days of it.
 enabled = false
 description = "Staatsblad, Staatscourant, Tractatenblad, Kamerstukken, Handelingen and Kamervragen of the Tweede Kamer."
-# The XSDs the publication files declare (xsi:noNamespaceSchemaLocation), as
-# <directory>/<version>. The repository served these two on 2026-12-14 (F15).
-schema_versions = ["op-consolidated/op-consolidated_2014-05-15", "OP/2020-10-12"]
+# The schema each publication file declares, as <directory>/<version>
+# (publication.schema_from_location reads every spelling). The repository served the first
+# two on 2026-12-14 (F15). Hand run 3 (2026-12-17, W31) met the Staatscourant's oproepingen
+# schema (two versions, three spellings), the 2012 op-xsd schemas, and STOP, the LVBB's
+# format, named by its delivery version and its text model (stop.py). A file that
+# declares nothing is named op-undeclared/stcrt-insolventies when it is a court's
+# insolvency list, else <none>, which is never listed: drift. docs/sources/nl-op.md §5.
+schema_versions = [
+  "op-consolidated/op-consolidated_2014-05-15",
+  "OP/2020-10-12",
+  "oproepingen_schema_hoofdstroom/2014-04-22",
+  "oproepingen_schema_hoofdstroom/2014-04-28",
+  "op-xsd/2012-2",
+  "op-xsd/2012-3",
+  "stop-uitlevering/1.2.0/Kennisgeving-1.3.0",
+  "stop-uitlevering/1.2.0/BesluitKlassiek",
+  "op-undeclared/stcrt-insolventies",
+]
 
 [endpoints]
 # Event files (<repository>/_events/<day>.xml) and each publication's xml and metadata.

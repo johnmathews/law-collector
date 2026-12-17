@@ -56,4 +56,13 @@ def test_pin_disabled_until_backfilled_and_declared_schemas(nl_op: RegisteredSou
     assert nl_op.config.schema_versions == (
         "op-consolidated/op-consolidated_2014-05-15",
         "OP/2020-10-12",
+        # The Staatscourant formats hand run 3 met (2026-12-17, W31; nl-op.md §5).
+        "oproepingen_schema_hoofdstroom/2014-04-22",
+        "oproepingen_schema_hoofdstroom/2014-04-28",
+        "op-xsd/2012-2",
+        "op-xsd/2012-3",
+        "stop-uitlevering/1.2.0/Kennisgeving-1.3.0",
+        "stop-uitlevering/1.2.0/BesluitKlassiek",
+        # A file that declares no schema, recognised as a court's insolvency list.
+        "op-undeclared/stcrt-insolventies",
     )

@@ -1,0 +1,148 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stcrt-2026-90004",
+    "type": "staatscourant",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stcrt-2026-90004"
+      }
+    ],
+    "metadata": {
+      "collection": "stcrt",
+      "publication_name": "Staatscourant",
+      "document_types": {
+        "OVERHEIDop.Rubriek": "faillissement, surseance van betaling of schuldsanering"
+      },
+      "creator": "Rechtbank Amsterdam"
+    }
+  },
+  "expression": {
+    "native_id": "stcrt-2026-90004",
+    "language": "nl",
+    "title": "Rechtbank Amsterdam; Faillissementen,surseances en schuldsaneringen",
+    "valid_from": "2026-12-15",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-15",
+    "gazette_ref": "stcrt-2026-90004",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stcrt-2026-90004.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-90004/1/xml/stcrt-2026-90004.xml",
+    "retrieved_at": "2026-12-17T07:10:00Z",
+    "raw_sha256": "1794ea2da650a80d246b1a3e3521f1e884ca8e6cc9cd9593bef7cbb48097f81c",
+    "source_format": "op-xml",
+    "schema_version": "op-undeclared/stcrt-insolventies",
+    "metadata": {
+      "available": "2026-12-15",
+      "group": "2026",
+      "version": "1",
+      "record": [
+        [
+          "DC.title",
+          "",
+          "Rechtbank Amsterdam; Faillissementen,surseances en schuldsaneringen"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-StcrtOprofJurKenFail-Web/1.13/xml/MC-OEP-StcrtOprofJurKenFail-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "90004"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-15"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "rechterlijke macht"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Rechterlijkemacht",
+          "Rechtbank Amsterdam"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Recht | Burgerlijk recht"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "faillissement, surseance van betaling of schuldsanering"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-90004"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Faillissementen, surseances en schuldsaneringen\nRechtbank Amsterdam\nParnassusweg 280"
+    },
+    {
+      "path": "divisie@1",
+      "number": null,
+      "heading": "neerlegging slotuitdelingslijst in schuldsaneringen",
+      "text": "- Met ingang van 21 december 2026 inzake (R.13/26/1) I.J. Voorbeeld, woonadr. Proefstraat 1 1234AB Voorbeeldstad, geb. Voorbeeldstad (Nederland) 1 januari 1980."
+    },
+    {
+      "path": "divisie@2",
+      "number": null,
+      "heading": "einde faillissementen",
+      "text": "door verbindende uitdelingslijst\n- Door verbindende uitdelingslijst op 11 december 2026 inzake (F.13/26/2) Voorbeeld Handel B.V, corr.adr. Proefstraat 2 1234AB Voorbeeldstad, vest.adr. Proefstraat 2 1234AB Voorbeeldstad, KvK: 00000000 hodn Voorbeeld Handel B.V. vest.adr. Proefstraat 2 1234AB Voorbeeldstad."
+    },
+    {
+      "path": "divisie@3",
+      "number": null,
+      "heading": "Algemene informatie",
+      "text": "begrippenlijst\ngeb. = geboren op, hodn = handelend onder de naam, KvK = Kamer van Koophandel nummer, cur: = curator, bwv: = bewindvoerder en RC: = rechter-commissaris.\nDe Algemene termijnenwet is op deze termijnen van toepassing."
+    }
+  ]
+}

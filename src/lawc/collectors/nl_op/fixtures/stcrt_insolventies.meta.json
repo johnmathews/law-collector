@@ -1,0 +1,95 @@
+{
+  "ref": {
+    "native_id": "stcrt-2026-90004",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-90004/1/xml/stcrt-2026-90004.xml",
+    "expression_native_id": "stcrt-2026-90004",
+    "language": "nl",
+    "route": "events",
+    "hints": {
+      "collection": "stcrt",
+      "group": "2026",
+      "version": "1",
+      "metadata": [
+        [
+          "DC.title",
+          "",
+          "Rechtbank Amsterdam; Faillissementen,surseances en schuldsaneringen"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-StcrtOprofJurKenFail-Web/1.13/xml/MC-OEP-StcrtOprofJurKenFail-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "90004"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-15"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "rechterlijke macht"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Rechterlijkemacht",
+          "Rechtbank Amsterdam"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Recht | Burgerlijk recht"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "faillissement, surseance van betaling of schuldsanering"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-90004"
+        ]
+      ]
+    },
+    "note": "Invented: the identifier, every name, address, date of birth, case and dossier number in the XML and the metadata are made up for this public repository, so the XML is not byte-identical to any publication. The element structure and the other metadata entries follow a court's weekly insolvency list (no declared schema; shortened to three entries) of hand run 3 on the home server, 2026-12-17."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-90004/1/xml/stcrt-2026-90004.xml",
+  "retrieved_at": "2026-12-17T07:10:00+00:00",
+  "media_type": "application/xml"
+}

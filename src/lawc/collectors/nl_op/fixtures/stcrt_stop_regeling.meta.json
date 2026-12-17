@@ -1,0 +1,105 @@
+{
+  "ref": {
+    "native_id": "stcrt-2026-45311",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-45311/1/xml/stcrt-2026-45311.xml",
+    "expression_native_id": "stcrt-2026-45311",
+    "language": "nl",
+    "route": "events",
+    "hints": {
+      "collection": "stcrt",
+      "group": "2026",
+      "version": "1",
+      "metadata": [
+        [
+          "DC.title",
+          "",
+          "Regeling van de Minister van Landbouw, Visserij, Voedselzekerheid en Natuur, van 14 december 2026, nr. WJZ/106476199, tot wijziging van de Omgevingsregeling in verband met het aanwijzen van de Gedragscode soortenbescherming bosbeheer"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-16"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "45311"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-45311"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "algemeen verbindend voorschrift (ministeriële regeling)"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Volkshuisvesting en Ruimtelijke Ordening"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "DC.source",
+          "",
+          "https://wetten.overheid.nl/zoekenGelet op artikel 5.2, derde lid, van de Omgevingswet, in samenhang met de artikelen 11.45, 11.53 en 11.59 van het Besluit activiteiten leefomgeving;URL"
+        ],
+        [
+          "OVERHEIDop.datumOndertekening",
+          "DCTERMS.W3CDTF",
+          "2026-12-14"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Ruimte en infrastructuur"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Bestuur"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-LVBB-Minreg-AS-BM/1.19/xml/MC-LVBB-Minreg-AS-BM.xml"
+        ]
+      ]
+    },
+    "note": "Recorded by hand run 3 on the home server, 2026-12-17, and trimmed from 479,695 to 11,784 bytes: the table of the first replaced article keeps two of its rows, and the three other replacements, the general explanatory note after its first section and the article-by-article note are cut out. Every kept byte is the source's, in its order."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-45311/1/xml/stcrt-2026-45311.xml",
+  "retrieved_at": "2026-12-17T07:17:16.196303+00:00",
+  "media_type": "application/xml"
+}

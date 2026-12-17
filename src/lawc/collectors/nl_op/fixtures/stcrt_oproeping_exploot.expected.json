@@ -1,0 +1,150 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stcrt-2026-90001",
+    "type": "staatscourant",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stcrt-2026-90001"
+      }
+    ],
+    "metadata": {
+      "collection": "stcrt",
+      "publication_name": "Staatscourant",
+      "document_types": {
+        "OVERHEIDop.Rubriek": "deurwaardersexploot of betekening Belastingdienst"
+      },
+      "creator": "Koninklijke Beroepsorganisatie van Gerechtsdeurwaarders"
+    }
+  },
+  "expression": {
+    "native_id": "stcrt-2026-90001",
+    "language": "nl",
+    "title": "Openbaar exploot",
+    "valid_from": "2026-12-15",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-15",
+    "gazette_ref": "stcrt-2026-90001",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stcrt-2026-90001.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-90001/1/xml/stcrt-2026-90001.xml",
+    "retrieved_at": "2026-12-17T07:10:00Z",
+    "raw_sha256": "d2146d96f18ab079b87dcf2692597ddfe175c96d337b71f9d21d62270a36f7bf",
+    "source_format": "op-xml",
+    "schema_version": "oproepingen_schema_hoofdstroom/2014-04-22",
+    "metadata": {
+      "available": "2026-12-15",
+      "group": "2026",
+      "version": "1",
+      "record": [
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "openbaar lichaam voor bedrijf en beroep"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.OpenbaarLichaamVoorBedrijfEnBeroep",
+          "Koninklijke Beroepsorganisatie van Gerechtsdeurwaarders"
+        ],
+        [
+          "OVERHEID.authority",
+          "OVERHEID.OpenbaarLichaamVoorBedrijfEnBeroep",
+          "Koninklijke Beroepsorganisatie van Gerechtsdeurwaarders"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-DRP-OproepingenDeurwaardersexpl-3Pas-ZM/2.71/xml/MC-DRP-OproepingenDeurwaardersexpl-3Pas-ZM.xml"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "deurwaardersexploot of betekening Belastingdienst"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagendaDecentraal",
+          "Recht | Burgerlijk recht"
+        ],
+        [
+          "OVERHEIDop.deurwaardersDossier",
+          "",
+          "20260000"
+        ],
+        [
+          "OVERHEIDop.zittingsdatum",
+          "xs:date",
+          "2026-12-23"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "OVERHEIDop.persoonsgegevens",
+          "",
+          "C.D.;;Testpersoon;2000-01-01"
+        ],
+        [
+          "DC.title",
+          "",
+          "Openbaar exploot"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-15"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-90001"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "90001"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Openbaar exploot\nOp 9 december 2026 heeft mr. A.B. Voorbeeld, gerechtsdeurwaarder ter standplaats Voorbeeldstad en aldaar kantoorhoudende aan de Proefweg 1, bij exploot op verzoek van de stichting Stichting Voorbeeldwonen, gevestigd en kantoorhoudende te Voorbeeldstad, een dagvaarding betekend aan C.D. Testpersoon, geboren op 01/01/2000, thans zonder bekende woon- of verblijfplaats binnen en buiten Nederland, waarbij laatstgenoemde is opgeroepen om op 23/12/2026 om 14.30 uur te verschijnen ter terechtzitting van de kantonrechter.\nEen afschrift van dit exploot is voor betrokkene(n) na legitimatie te verkrijgen bij:\nDeurwaarderskantoor Voorbeeld\nProefweg 1,\n1234 AB Voorbeeldstad.\nDossier 20260000"
+    }
+  ]
+}

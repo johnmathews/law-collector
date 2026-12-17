@@ -1,0 +1,115 @@
+{
+  "ref": {
+    "native_id": "stcrt-2026-90001",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-90001/1/xml/stcrt-2026-90001.xml",
+    "expression_native_id": "stcrt-2026-90001",
+    "language": "nl",
+    "route": "events",
+    "hints": {
+      "collection": "stcrt",
+      "group": "2026",
+      "version": "1",
+      "metadata": [
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "openbaar lichaam voor bedrijf en beroep"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.OpenbaarLichaamVoorBedrijfEnBeroep",
+          "Koninklijke Beroepsorganisatie van Gerechtsdeurwaarders"
+        ],
+        [
+          "OVERHEID.authority",
+          "OVERHEID.OpenbaarLichaamVoorBedrijfEnBeroep",
+          "Koninklijke Beroepsorganisatie van Gerechtsdeurwaarders"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-DRP-OproepingenDeurwaardersexpl-3Pas-ZM/2.71/xml/MC-DRP-OproepingenDeurwaardersexpl-3Pas-ZM.xml"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "deurwaardersexploot of betekening Belastingdienst"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagendaDecentraal",
+          "Recht | Burgerlijk recht"
+        ],
+        [
+          "OVERHEIDop.deurwaardersDossier",
+          "",
+          "20260000"
+        ],
+        [
+          "OVERHEIDop.zittingsdatum",
+          "xs:date",
+          "2026-12-23"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "OVERHEIDop.persoonsgegevens",
+          "",
+          "C.D.;;Testpersoon;2000-01-01"
+        ],
+        [
+          "DC.title",
+          "",
+          "Openbaar exploot"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-15"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-90001"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "90001"
+        ]
+      ]
+    },
+    "note": "Invented: the identifier, every name, address, date of birth, case and dossier number in the XML and the metadata are made up for this public repository, so the XML is not byte-identical to any publication. The element structure and the other metadata entries follow a bailiff's notice (oproepingen schema 2014-04-22) of hand run 3 on the home server, 2026-12-17."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-90001/1/xml/stcrt-2026-90001.xml",
+  "retrieved_at": "2026-12-17T07:10:00+00:00",
+  "media_type": "application/xml"
+}
