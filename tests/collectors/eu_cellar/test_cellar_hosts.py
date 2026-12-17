@@ -35,6 +35,13 @@ def test_pin_the_only_host_with_a_policy_is_publications_europa_eu(
     assert {host for route in routes for host in route.hosts} == {"publications.europa.eu"}
 
 
+def test_cellar_retries_three_times_after_a_real_pause(eu_cellar: RegisteredSource) -> None:
+    """W32: a cut SPARQL answer (X-SQL-State) is asked again under this policy; a server
+    that just hit its execution limit gets a wait of up to 5 s, then up to 10 s."""
+    retry = eu_cellar.config.host_policies()["publications.europa.eu"].retry
+    assert (retry.max_attempts, retry.base_delay_seconds) == (3, 5.0)
+
+
 async def test_a_fetch_to_eur_lex_is_refused_before_any_request(
     eu_cellar: RegisteredSource,
 ) -> None:

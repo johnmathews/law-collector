@@ -1,0 +1,13 @@
+PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>
+PREFIX cmr: <http://publications.europa.eu/ontology/cdm/cmr#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX cellar: <http://publications.europa.eu/resource/cellar/>
+SELECT DISTINCT ?work ?modified WHERE {
+  ?work a cdm:act_consolidated ;
+        cdm:resource_legal_id_celex ?celex ;
+        cdm:act_consolidated_based_on_resource_legal ?base .
+  ?base cdm:resource_legal_in-force ?in_force .
+  FILTER(STR(?in_force) IN ("1", "true"))
+  OPTIONAL { ?work cmr:lastModificationDate ?modified }
+} ORDER BY STR(?work) LIMIT 3

@@ -1,0 +1,6 @@
+
+{ "head": { "link": [], "vars": ["work", "modified"] },
+  "results": { "distinct": false, "ordered": true, "bindings": [
+    { "work": { "type": "uri", "value": "http://publications.europa.eu/resource/cellar/0011bc06-e188-11f1-aefc-01aa75ed71a1" }	, "modified": { "type": "literal", "datatype": "http://www.w3.org/2001/XMLSchema#dateTime", "value": "2026-12-03T15:03:50.038+01:00" }},
+    { "work": { "type": "uri", "value": "http://publications.europa.eu/resource/cellar/001443e9-2724-11f1-a7dd-01aa75ed71a1" }	, "modified": { "type": "literal", "datatype": "http://www.w3.org/2001/XMLSchema#dateTime", "value": "2026-03-24T08:40:17.872+01:00" }},
+    { "work": { "type": "uri", "value": "http://publications.europa.eu/resource/cellar/0015555a-2724-11f1-a7dd-01aa75ed71a1" }	, "modified": { "type": "literal", "datatype": "http://www.w3.org/2001/XMLSchema#dateTime", "value": "2026-03-24T08:41:17.838+01:00" }} ] } }

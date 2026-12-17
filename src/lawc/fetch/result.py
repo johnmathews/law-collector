@@ -1,7 +1,8 @@
 """What a fetch returns: an explicit outcome, plus the evidence behind it."""
 
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
@@ -85,6 +86,9 @@ class FetchResult:
     `body` holds the bytes for `ok`, and whatever the server sent for a failure (useful
     evidence for an incident), but only `ok` bodies are stored. `etag` and
     `last_modified` are the validators to keep for the next conditional request.
+    `headers` are the final response's headers, names lower-cased (empty when no
+    response came), for a collector to read a header the fields above do not carry; they
+    are not part of the result's equality, hash or repr, and nothing stores them.
     """
 
     url: str
@@ -100,6 +104,7 @@ class FetchResult:
     etag: str | None = None
     last_modified: str | None = None
     sha512: str | None = None
+    headers: Mapping[str, str] = field(default_factory=dict, compare=False, hash=False, repr=False)
 
     @property
     def ok(self) -> bool:

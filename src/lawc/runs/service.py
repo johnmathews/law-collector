@@ -309,6 +309,12 @@ def check_arguments(
     if kind is RunKind.BACKFILL and route is not None and not chosen.backfill:
         msg = f"route {chosen.name} of {source.key} cannot backfill"
         raise ValueError(msg)
+    if kind is not RunKind.BACKFILL and not chosen.discover:
+        msg = (
+            f"route {chosen.name} of {source.key} is for backfill only; "
+            f"use `lawc backfill {source.key} --route {chosen.name}`"
+        )
+        raise ValueError(msg)
     return chosen.name
 
 

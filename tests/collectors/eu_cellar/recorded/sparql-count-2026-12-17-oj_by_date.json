@@ -1,0 +1,4 @@
+
+{ "head": { "link": [], "vars": ["works"] },
+  "results": { "distinct": false, "ordered": true, "bindings": [
+    { "works": { "type": "literal", "datatype": "http://www.w3.org/2001/XMLSchema#integer", "value": "20072" }} ] } }

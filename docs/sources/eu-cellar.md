@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the eu_cellar tests](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the eu_cellar tests](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the scoped backfill](../../tests/collectors/eu_cellar/test_cellar_scoped_backfill.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -184,10 +184,17 @@ A document reference carries:
 | Route | Signals | Use |
 | --- | --- | --- |
 | `feed` (primary) | the feed and the SPARQL sweep | every day |
-| `sparql` | the SPARQL sweep only | when the feed is down; also the backfill route |
+| `sparql` | the SPARQL sweep only | when the feed is down; also the default backfill route |
+| `sparql-consolidated-in-force` | one part of the scope, SPARQL only | backfill only (W32, section 4.1) |
+| `sparql-acts-in-force` | one part of the scope, SPARQL only | backfill only (W32) |
+| `sparql-oj-by-date` | one part of the scope, SPARQL only | backfill only (W32) |
 
-Both routes need SPARQL, which gives every work's class and metadata: when SPARQL is
-down, discovery fails and the next run's overlap catches up.
+All routes need SPARQL, which gives every work's class and metadata: when SPARQL is
+down, discovery fails and the next run's overlap catches up. The three scoped routes
+are declared `discover=False`: `lawc run` or `lawc discover` through one is refused as a
+usage error before a run row is written or a request sent (`--defer` too, before
+anything is queued), the collector's `discover` through one fails at once, saying it is for backfill only, and the healer never takes one as a
+fallback route ([collectors §7](../collectors.md#7-scheduling-locking-and-the-job-queue)).
 
 **Backfill: SPARQL only (F12).** The feed keeps about 13 months (2024-12-11 returned no
 entries on 2026-12-14). `lawc backfill eu_cellar --from D1 --to D2` queries SPARQL one
@@ -205,8 +212,176 @@ endpoint that ignored the key would otherwise return the same page forever).
 The feed has a guard of its own: more than 500 pages (500,000 notifications) is an
 error, not a truncated discovery.
 
-`lawc discover eu_cellar --date D [--route R]` runs discovery alone through the real
-fetch layer: the feed pages, the sweep and the metadata batches, and no document.
+**Last modified is not the scope.** The `sparql` backfill takes the works CELLAR last
+modified in the window. That is neither in force nor recent: CELLAR re-ingested about
+9,500 OJ acts on 2 and 3 December 2026 (section 7), 1,396 of them with a document dated
+before December 2024 (the oldest 2023-08-28), so a two-year window of last
+modifications takes them, and misses every act in force that CELLAR has not touched.
+
+### 4.1 The scoped backfill (W32)
+
+The owner chose the first EU backfill on 2026-12-17: **everything in force, plus the
+last two years of the Official Journal**. It is three parts, `sparql.SCOPE`, and each
+part is a backfill route of its own, so each is a run of its own: it is judged and
+published on its own, a restart repeats that part only, and the OJ part can run in date
+windows.
+
+```sh
+TODAY=2026-12-17       # the in-force routes ignore the window: give them today
+YESTERDAY=2026-12-16   # the OJ route's window ends yesterday (below)
+uv run lawc count eu_cellar --from 2024-12-16 --to $YESTERDAY   # the size first, read-only
+uv run lawc backfill eu_cellar --route sparql-consolidated-in-force --from $TODAY --to $TODAY
+uv run lawc backfill eu_cellar --route sparql-acts-in-force --from $TODAY --to $TODAY
+uv run lawc backfill eu_cellar --route sparql-oj-by-date --from 2024-12-16 --to $YESTERDAY
+# or queue each for the worker: add --defer (one run of the source at a time)
+```
+
+Each part is a SPARQL pattern that binds `?work`:
+
+| Route (part) | Pattern | Window |
+| --- | --- | --- |
+| `sparql-consolidated-in-force` (`consolidated_in_force`) | `?work a cdm:act_consolidated ; cdm:resource_legal_id_celex ?celex ; cdm:act_consolidated_based_on_resource_legal ?base . ?base cdm:resource_legal_in-force ?in_force . FILTER(STR(?in_force) IN ("1", "true"))` | ignored |
+| `sparql-acts-in-force` (`acts_in_force`) | `?work a cdm:resource_legal ; cdm:resource_legal_id_sector "3"^^xsd:string ; cdm:resource_legal_in-force ?in_force . FILTER(STR(?in_force) IN ("1", "true"))`, and `FILTER NOT EXISTS` a consolidation the first part collects: `?consolidation a cdm:act_consolidated ; cdm:resource_legal_id_celex ?consolidation_celex ; cdm:act_consolidated_based_on_resource_legal ?work . ?work cdm:resource_legal_id_celex ?base_celex .`, no other base act of it with another CELEX (a nested `FILTER NOT EXISTS`), and an expression in NLD, ENG, DEU or FRA with an `fmx4` or `xhtml` manifestation | ignored |
+| `sparql-oj-by-date` (`oj_by_date`) | `?work a cdm:official-journal-act ; cdm:work_date_document ?date . FILTER(?date >= "<from>"^^xsd:date && ?date <= "<to>"^^xsd:date)` | `--from` to `--to`, both included |
+
+- A consolidation has no in-force flag of its own (none of the 33,401 with a CELEX had
+  one on 2026-12-17), so the first part asks its base act. The endpoint answers the
+  flag as `1` or `0` (typed `xsd:boolean`), hence the string match.
+- The second part is the first part's complement among sector-3 acts in force: an act
+  is left out only when a consolidation that `classify` would collect covers it, so it
+  comes through that consolidation series. That consolidation needs what `classify`
+  asks of one (section 3): a CELEX (else `no_celex`), exactly one base act with a
+  CELEX (else `no_base_act`; the nested `FILTER NOT EXISTS` mirrors it), and Formex or
+  XHTML in Dutch, English, German or French (else `no_text_language`; the clause is
+  built from `FULL_TEXT_LANGUAGES` and `TEXT_FORMATS`, the metadata query's own
+  terms). On 2026-12-17, 1,572 acts in force had consolidations with a CELEX but none
+  with text in the four languages: the first pattern, which asked only for a CELEX,
+  left them out of both parts. An example is Regulation (EU) 2015/830, whose one such
+  consolidation (`02015R0830-20150529`) is in Danish, Hungarian, Polish, Portuguese and
+  Swedish only. No act in force has only consolidations without a CELEX (42,909 of them
+  name 10,593 base acts, and every one in force also has one with a CELEX).
+- The third part goes by the date of the document (every OJ act's is an `xsd:date`),
+  never by the last modification, so a re-ingested old act stays out.
+- **Two parts overlap.** An OJ L act is a sector-3 act too, so an OJ act in force that
+  no consolidation covers is in the second part, and also in the third when its
+  document falls in the window: 3,956 works on 2026-12-17 (`lawc count`'s overlap).
+  Whichever route runs second fetches them again and publishes them as `unchanged`
+  (about 15,400 documents, 0.4 days). The parts are kept independent so that each route means what its name says.
+- Repealed acts and their consolidations are outside the scope. A further part is one
+  more `ScopePart` in `SCOPE`, which gives it a route (`sparql-<name>`), with its tests.
+
+**The window.** The OJ route reads its window, and the window should end **yesterday**.
+The OJ of the last day is still being published while the run pages: an act that
+appears after the pager has passed its place in the URI order (keys are random UUIDs)
+is missed, and the end count cannot be relied on to see it (0.5% of a two-year part is
+about 100 works, more than a day's OJ). Yesterday's OJ is complete; the daily runs take
+today's. A window that ends today or later (in Brussels) is logged as a warning
+(`route sparql-oj-by-date reads up to ..., today or later ...`) and the run goes on.
+The in-force routes read what is in force when they run, whatever the window says:
+give them one day, today. A wider window is
+logged as a warning (`route ... ignores the window ...`) and the run goes on; it is not
+refused, because the collector sees the window only after the run row exists, and a
+refusal there would be a failed, quarantined run rather than a usage error. The run's
+`stats.window` records what was passed.
+
+**Paging.** Each part is read as the sweep is: `SELECT DISTINCT ?work ?modified`, the
+part's pattern, `OPTIONAL { ?work cmr:lastModificationDate ?modified }` (information
+only, as in the sweep), ordered by URI, 1,000 a page, each page after the last work of
+the page before (`FILTER(STR(?work) > "<last URI>")`). The sweep and the parts share one
+query builder and one pager (`_pages`), so the stops are the same: a page whose last
+work does not sort after its key ends the run with an error naming the part, and so do
+more than 2,000 pages. Each page's works become references before the next page is
+asked for, so the run fetches while it pages; the key does not shift meanwhile.
+
+**Page time.** A page's time is the endpoint's, not the page size's: on 2026-12-17 a
+1,000-row page of the acts part took 8 s from the start, 4 s from the middle of the URI
+order (after `80000000-...`) and 1 s near its end (after `f9000000-...`), and the first
+two `LIMIT 3` pages recorded for the tests took 44 s and 38 s (no `X-SQL-State` on any).
+The endpoint does not say its own execution limit in its headers; its query form offers
+a client timeout of up to 600,000 ms (Virtuoso 08.03). Ours is the fetch layer's read
+timeout for the host, 120 s (`source.toml`): a page that reaches it is a failed request,
+retried. A page stays well clear of it, so the page size stays 1,000; a smaller page
+would not be faster.
+
+**A cut answer is never read as the end.** Two guards, so that a part never ends early
+in silence, and neither lets one bad answer end a run of days:
+
+- **The answer's header, asked again.** When a query reaches Virtuoso's execution limit,
+  the endpoint answers HTTP 200 with what it found so far (an "anytime" answer) and says
+  so only in `X-SQL-State` (such as `S1TAT`) and `X-SQL-Message`. A page shorter than
+  1,000 rows would otherwise end the part. Every SPARQL request the collector makes (the
+  sweep's pages, each part's, the metadata, the counts) names `x-sql-state` to the fetch
+  layer as a mark of a cut answer (`incomplete_if`), which then retries it as it retries
+  a `5xx`: the host's retry policy, three tries with full-jitter backoff of up to 5 s,
+  then up to 10 s (`source.toml`). A whole answer on a later try is read and the run
+  goes on; the run's fetch outcomes count that request once, as `ok` (one fetch, one
+  outcome, as for a `503` then `200`). Cut on all three tries, it is one `error` fetch,
+  and the collector raises `FetchFailedError` naming the attempts, the state and the
+  message, so the run fails and triage sees a failed fetch, not a parse failure.
+- **The counts.** Each scoped route counts its part with one COUNT of the same pattern
+  before its first page and again after its last. A first count that fails (after its
+  retries) fails the run before any page is read. A last count that fails is replaced
+  by the first, with a warning: days of paging are not lost to one request. The log
+  gives both and which was compared (`scoped backfill part ...: found N works; counted
+  M before the first page and K after the last; compared with the last count`). Found
+  more than 0.5% short of it, the run fails: the pages missed works. 0.5% is above the
+  endpoint's drift (±0.2%, below) and the works that enter a part while a run of days
+  pages through it; finding more than the count is no error.
+
+**References.** The same as the `sparql` backfill's, but for `route`: the metadata in
+batches of 40 (halved at the row cap), `classify` (a consolidation needs a CELEX and one
+base act), one reference per work and language with text, the same skip reasons and
+counters, native ids and hints. A test compares each route's references with the
+`sparql` backfill's field by field, so fetch, parse, staging and dedupe behave the
+same.
+
+**Size.** `lawc count eu_cellar --from 2024-12-17 --to 2026-12-17` on 2026-12-17 at
+14:54 UTC (official endpoint, one read-only COUNT a route of the patterns above and one
+of their union, through the fetch layer; it collects nothing):
+
+| Route | Works | Documents (3.9 a work) | At 2.3 s a document |
+| --- | --- | --- | --- |
+| `sparql-consolidated-in-force` | 15,220 (of 5,779 base acts, so about 5,800 series) | 59,358 | 1.6 days |
+| `sparql-acts-in-force` | 40,456 | 157,778 | 4.2 days |
+| `sparql-oj-by-date`, 2024-12-17 to 2026-12-17 | 20,072 | 78,281 | 2.1 days |
+| the three runs | 75,748 | 295,417 | 7.9 days |
+| of which in two parts (the overlap) | 3,956 | 15,428 | 0.4 days |
+| distinct | 71,792 | 279,989 | 7.5 days |
+
+The acts part is 38,884 with the first pattern plus the 1,572 it missed. This count's OJ
+window ends on the day it ran; the backfill's ends the day before (above), one day of
+the OJ less. The endpoint's
+counts drift by a few dozen between two requests a minute apart (the same OJ count
+answered 20,045 and 20,072), so read them as ±0.2%. Works without a text language are
+skipped, so the documents come out a little lower.
+
+**Stopping and starting again.** Each route's backfill is one run: the collector pages,
+each document is fetched, parsed and staged as it comes, and the run is judged and
+published once, after the last page. What happens when it stops (checked in
+`lawc.runs`, `lawc.pipeline` and `lawc.fetch` on 2026-12-17; the same on every backfill
+route, which `test_a_restarted_backfill_starts_over_and_fetches_everything_again`
+shows):
+
+- **Nothing resumes.** A worker stopped by a deploy closes the run `cancelled` and queues
+  the same backfill again as a new job; a killed worker's job is retried once by the
+  stalled-job recovery; a failed run (SPARQL down) is quarantined, and the triage never
+  reruns a backfill. Every rerun starts at its part's first page.
+- **Every document is fetched again.** eu_cellar never sends a conditional request (one
+  URL serves all four languages, section 5), so `fetch_state` saves nothing; a source
+  that does send them would still make one request for a `304`.
+- **Staged items are not reused.** The stopped run's `staged_item` rows are never
+  published and never read by the next run; the retention job deletes them after 14 days.
+  Only a run whose collection finished and whose publish died is published again from
+  its staged rows (pipeline §8).
+- **What is not duplicated:** the bytes (the blob key is their SHA-256, so the blob
+  store writes them once and the `raw_snapshot` row once), and, at publish, documents
+  already published (`unchanged`).
+
+So a restart costs that part's time again, up to 4.2 days for the acts in force; the OJ
+part can be cut into windows (a quarter at a time) to bound it. Where What's Up Docker
+deploys each new `latest` image ([operations §8](../operations.md)), a merge to `main`
+restarts the worker and with it the running backfill: merge nothing (or pause the
+watcher) while one runs. Making a backfill resume is a follow-up of its own.
 
 ## 5. From a Formex or XHTML file to a document
 
@@ -394,7 +569,16 @@ archive of that shape in the test.
 The discovery tests replay recorded feed pages and SPARQL answers through a mock
 transport (`tests/collectors/eu_cellar/recorded/`): a feed page of 2026-12-11 trimmed to
 a few dozen entries (each kept entry byte-identical), with works notified twice and the
-template text in `<id>`.
+template text in `<id>`. The scoped backfill's tests replay answers recorded on
+2026-12-17 (`sparql-scope-2026-12-17-*`, each with the exact query sent): each part's
+answer for nine candidates (an in-force and a repealed consolidation, OJ acts inside
+and before the window, an old OJ act re-ingested on 2026-12-03, an act in force never
+consolidated, an act no longer in force, a consolidated act in force, and an act in
+force whose one consolidation with a CELEX has no text in the four languages, all with
+metadata and text), each part's first two pages of three works, and the candidates'
+metadata; and the four COUNT answers `lawc count` got (`sparql-count-2026-12-17-*`). A
+test checks that the recorded queries are the ones the collector builds, so a changed
+pattern needs a new recording.
 
 **Two consolidations of one act.** The fixtures hold one consolidation of each act, so
 the series case is derived, not recorded, and nothing is fetched to build it:
@@ -463,6 +647,13 @@ about 50,000 works through. Before the backfill any
 threshold can hold: the first days' few hundred works make one day's changes a large
 share. That is why `enabled` stays false until a backfill has run.
 
+**After the scoped backfill (W32)** the collection is smaller than the full one this
+reasoning assumed: 56,572 OJ and sector-3 acts (40,456 in force plus 20,072 of two years
+of the OJ, less the 3,956 they share; section 4.1) and about 5,800 consolidation series,
+about 62,400 works, so 0.02 holds a run that changes more than about 1,250 of them. A normal three-day window
+touches up to about 430 works, most of them new (`added`, never a change), so it still
+holds no normal run.
+
 ## 8. Verification
 
 Verified on 2026-12-14:
@@ -483,6 +674,24 @@ Verified on 2026-12-14:
   for 6 works and counts every skip. `test_cellar_hosts.py` asserts that no host policy
   names EUR-Lex and that a fetch to `eur-lex.europa.eu`, directly or through a redirect,
   is refused without a request.
+- **The scoped backfill (W32, 2026-12-17).** `test_cellar_scoped_backfill.py` replays
+  the endpoint's own answers for nine candidates. `sparql-consolidated-in-force`: the
+  consolidation of the GDPR (in force) in, that of Directive 95/46/EC (repealed) out.
+  `sparql-acts-in-force`: Regulation (EU) 2019/23 (in force, never consolidated) in,
+  Regulation (EU) 2019/35 (no longer in force) out, the GDPR out (it comes through its
+  consolidations), Directive (EU) 2023/2413 (an OJ act in force) in, Regulation (EU)
+  2015/830 (in force, its one consolidation with a CELEX without text in the four
+  languages) in. `sparql-oj-by-date`:
+  `C/2026/6591` (document of 2026-12-08) in, Directive (EU) 2023/2413 (2023-10-18) out,
+  and `52023AE3043` (document of 2023-09-20, re-ingested 2026-12-03, which the `sparql`
+  route's day slice takes) out. Each route pages by key across recorded pages, and a
+  restarted backfill yields the same references and downloads every document again, on
+  every backfill route. A partial answer (`X-SQL-State: S1TAT`) cut once is asked again
+  and the run carries on (a count, a page or the sweep); cut on every try it is a failed
+  fetch. A part that finds more than 0.5% fewer works than its count fails; a first
+  count that fails stops the part before any page, a last one that fails gives way to
+  the first; the OJ route warns when its window ends today. `test_cellar_count.py` runs `lawc count` on the recorded COUNT
+  answers; run live on 2026-12-17, it printed the table in section 4.1.
 - **Live discovery against SPARQL.** `uv run lawc discover eu_cellar --date 2026-12-11`
   (run on 2026-12-14 at 22:14 CET, so the window ran to Monday evening) found 773
   references for 198 works with 72 requests, all `ok`. An independent SPARQL query of

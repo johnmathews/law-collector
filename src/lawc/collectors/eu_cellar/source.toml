@@ -5,8 +5,12 @@
 key = "eu_cellar"
 name = "EU legislation and the Official Journal (CELLAR)"
 jurisdiction = "EU"
-# Enable after a backfill (`lawc backfill eu_cellar --from <date> --to <today>`), so the
-# hold rule measures a day's changes against the collection, not against a few days of it.
+# Enable after a backfill, so the hold rule measures a day's changes against the
+# collection, not against a few days of it. The backfill the owner approved (W32) is three
+# runs, one per route: `lawc backfill eu_cellar --route R --from D1 --to D2` with R
+# sparql-consolidated-in-force and sparql-acts-in-force (both ignore the window: give
+# today for D1 and D2), and sparql-oj-by-date (D1 two years ago, D2 today). Routes are
+# the collector's (`routes()`), not keys here; docs/sources/eu-cellar.md §4.1.
 enabled = false
 description = "OJ L and C acts, sector-3 legislation and consolidated texts from CELLAR: metadata in all 24 languages, text in Dutch, English, German and French."
 # The Formex schema families the main XML declares (formex-02.xx and formex-03.xx in acts
@@ -17,7 +21,7 @@ schema_versions = ["formex-02", "formex-03", "formex-05", "formex-06", "xhtml"]
 [endpoints]
 # The ingestion notification feed (Atom, 1,000 work notifications a page).
 feed = "https://publications.europa.eu/webapi/notification/ingestion"
-# The SPARQL endpoint: metadata, the sweep and the backfill.
+# The SPARQL endpoint: metadata, the sweep and every backfill route.
 sparql = "https://publications.europa.eu/webapi/rdf/sparql"
 # Content negotiation: /<uuid> with Accept and Accept-Language answers 303 to the file.
 cellar = "https://publications.europa.eu/resource/cellar"
@@ -33,6 +37,13 @@ max_concurrency = 2
 
 [hosts."publications.europa.eu".timeouts]
 read = 120.0
+
+# Three tries with full-jitter backoff (a wait of up to 5 s, then up to 10 s): for 5xx,
+# network errors and a SPARQL answer the endpoint marks as cut short (X-SQL-State),
+# which the collector asks the fetch layer to treat as incomplete.
+[hosts."publications.europa.eu".retry]
+max_attempts = 3
+base_delay_seconds = 5.0
 
 [schedule]
 # The OJ appears early in the morning (the feed of 2026-12-11 announced that day's OJ

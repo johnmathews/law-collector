@@ -19,14 +19,18 @@ UUID and the metadata, so `parse` needs nothing else. The reference's `native_id
 belongs to: the UUID, or for a consolidation its base act's series,
 `consolidated:<base CELEX>`; its `expression_native_id` is `<uuid>.<language>`.
 
-Routes: `feed` (both signals, the primary) and `sparql` (the sweep only; also the
-backfill route, F12). Both need SPARQL for the metadata. Every request goes to
-publications.europa.eu; no policy exists for EUR-Lex.
+Routes: `feed` (both signals, the primary), `sparql` (the sweep only; also the default
+backfill route, F12), and one backfill-only route per part of `sparql.SCOPE` (W32):
+`sparql-consolidated-in-force`, `sparql-acts-in-force` and `sparql-oj-by-date`. Each
+pages its part by key as the sweep pages, through the same metadata, classification and
+references, and is a run of its own. All need SPARQL for the metadata. Every request
+goes to publications.europa.eu; no policy exists for EUR-Lex.
 """
 
 import logging
 from collections import Counter
-from collections.abc import AsyncIterator, Iterable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -41,6 +45,7 @@ from lawc.collectors.base import (
     Fetched,
     FetchFailedError,
     NormalizedDocument,
+    ParseError,
     RawSnapshot,
     Route,
 )
@@ -60,11 +65,15 @@ from lawc.collectors.eu_cellar.feed import FeedEntry, latest_by_work, parse_feed
 from lawc.collectors.eu_cellar.sparql import (
     METADATA_ROW_CAP,
     PAGE_SIZE,
+    SCOPE,
+    ScopePart,
     group_metadata,
     metadata_query,
     modified_query,
     parse_select,
     parse_work_list,
+    scope_count_query,
+    scoped_query,
 )
 from lawc.collectors.eu_cellar.sparql import cellar_id as cellar_id_of
 from lawc.collectors.metrics import SKIPPED
@@ -74,13 +83,25 @@ log = logging.getLogger("lawc.collectors.eu_cellar")
 BRUSSELS = ZoneInfo("Europe/Brussels")
 HOST = "publications.europa.eu"
 FEED, SPARQL = "feed", "sparql"
+SCOPED_ROUTES: dict[str, ScopePart] = {
+    f"sparql-{part.name.replace('_', '-')}": part for part in SCOPE
+}
+"""One backfill-only route per part of the scope: `sparql-<part name>`."""
 MAX_FEED_PAGES = 500  # 500,000 notifications: a guard against a paging loop
 SWEEP_WARN_PAGES = 100
 MAX_SWEEP_PAGES = 2000
+DOCUMENTS_PER_WORK = 3.9
+"""References (one a language) a work averages: docs/sources/eu-cellar.md §7."""
+SECONDS_PER_DOCUMENT = 2.3
+"""A document's fetch, parse and staging, measured in run 2 on the home server (§7)."""
+COUNT_SHORTFALL = 0.005
+"""A scoped part that found more than this share fewer works than its count fails."""
 METADATA_BATCH = 40
 MEDIA_TYPES = {"fmx4": "application/zip;mtype=fmx4", "xhtml": "application/xhtml+xml"}
 ATOM = "application/atom+xml"
 SPARQL_JSON = "application/sparql-results+json"
+SQL_STATE = "x-sql-state"
+"""Virtuoso's mark of a partial ("anytime") answer: HTTP 200 with the rows found so far."""
 _FALLBACK_STATUSES = frozenset({404, 406})
 
 METADATA_HALVINGS = PrometheusCounter(
@@ -91,6 +112,12 @@ METADATA_HALVINGS = PrometheusCounter(
 
 
 class EuCellarCollector(BaseCollector):
+    documents_per_work = DOCUMENTS_PER_WORK  # with the next three: CountsWorks
+    seconds_per_document = SECONDS_PER_DOCUMENT
+
+    def countable_routes(self) -> Sequence[str]:
+        return tuple(SCOPED_ROUTES)
+
     def routes(self) -> Sequence[Route]:
         return (
             Route(FEED, "ingestion feed plus a SPARQL sweep, SPARQL metadata", hosts=(HOST,)),
@@ -99,6 +126,16 @@ class EuCellarCollector(BaseCollector):
                 "SPARQL sweep by last modification only; the backfill route",
                 hosts=(HOST,),
                 backfill=True,
+            ),
+            *(
+                Route(
+                    name,
+                    f"backfill only, SPARQL: {part.description}",
+                    hosts=(HOST,),
+                    backfill=True,
+                    discover=False,
+                )
+                for name, part in SCOPED_ROUTES.items()
             ),
         )
 
@@ -109,6 +146,9 @@ class EuCellarCollector(BaseCollector):
     # --- discovery ------------------------------------------------------------------- #
 
     async def discover(self, since: datetime, *, route: str | None = None) -> AsyncIterator[DocRef]:
+        if not self.route(route).discover:
+            msg = f"route {route} is for backfill only; discover through {FEED} or {SPARQL}"
+            raise CollectorError(msg)
         chosen = self.route(route).name
         skipped: Counter[tuple[str, str]] = Counter()
         candidates: dict[str, datetime | None] = {}
@@ -135,11 +175,17 @@ class EuCellarCollector(BaseCollector):
     async def backfill(
         self, start: date, end: date, *, route: str | None = None
     ) -> AsyncIterator[DocRef]:
-        """Every work of the three classes last modified on a day in `[start, end]` (UTC)."""
+        """`sparql`: every work of the three classes last modified on a day in `[start, end]`
+        (UTC). A scoped route: the works of its part of `SCOPE` (`_scoped`)."""
         chosen = self.route(route or SPARQL)
         if not chosen.backfill:
-            msg = f"route {chosen.name} cannot backfill; use {SPARQL}"
+            backfills = ", ".join(r.name for r in self.routes() if r.backfill)
+            msg = f"route {chosen.name} cannot backfill; use one of {backfills}"
             raise ValueError(msg)
+        if chosen.name in SCOPED_ROUTES:
+            async for ref in self._scoped(chosen.name, start, end):
+                yield ref
+            return
         day = start
         while day <= end:
             first = datetime.combine(day, time(), tzinfo=UTC)
@@ -150,6 +196,106 @@ class EuCellarCollector(BaseCollector):
             for ref in refs:
                 yield ref
             day += timedelta(days=1)
+
+    async def _scoped(self, route: str, start: date, end: date) -> AsyncIterator[DocRef]:
+        """The works of the route's part of `SCOPE`, page by page.
+
+        Each page's works become references as the `sparql` backfill's do (same metadata
+        batches, classification, skips and references) and are yielded before the next
+        page is asked for, so a part of tens of thousands of works streams. A part that
+        is not windowed reads what is in force now: a window of more than one day says
+        otherwise, so it is logged as ignored. A windowed part whose window ends today
+        (in Brussels) or later is logged too: works that appear later that day and sort
+        before the page key are missed.
+
+        The part counts its works (`scope_count_query`, the same pattern) before its
+        first page, so a count that cannot run fails the run before any page, and again
+        after its last. If that last count fails, the first stands in for it: days of
+        paging are not lost to one failed request. Found more than `COUNT_SHORTFALL`
+        short of the count compared, the pages missed works, so the run fails
+        (CollectorError) rather than publish a part that ended early. Finding more is no
+        error: works enter and leave a part while a run of days pages through it, and
+        the endpoint's answers drift.
+        """
+        part = SCOPED_ROUTES[route]
+        extra = {"source": self.config.key, "route": route, "part": part.name}
+        if not part.windowed and start != end:
+            log.warning(
+                "route %s ignores the window %s to %s: it reads what is in force now; "
+                "pass one day to --from and --to (today)",
+                route,
+                start,
+                end,
+                extra=extra,
+            )
+        today = self.now().astimezone(BRUSSELS).date()
+        if part.windowed and end >= today:
+            log.warning(
+                "route %s reads up to %s, today or later: works published later that day "
+                "whose URI sorts before the page key are missed; end the window yesterday",
+                route,
+                end,
+                extra=extra,
+            )
+        before = await self.count_works([route], start, end)
+
+        def page(after: str | None) -> str:
+            return scoped_query(part, start, end, after=after)
+
+        found = 0
+        async for rows in self._pages(f"the scoped backfill's part {part.name}", page):
+            candidates = dict(parse_work_list(rows))
+            found += len(candidates)
+            skipped: Counter[tuple[str, str]] = Counter()
+            refs = await self._references(candidates, route, skipped, {})
+            self._count(skipped, route)
+            for ref in refs:
+                yield ref
+        after: int | None
+        try:
+            after = await self.count_works([route], start, end)
+        except CollectorError as error:
+            log.warning(
+                "scoped backfill part %s: the count after the last page failed (%s); "
+                "comparing with the count before the first",
+                part.name,
+                error,
+                extra=extra,
+            )
+            after = None
+        counted, used = (before, "first") if after is None else (after, "last")
+        log.info(
+            "scoped backfill part %s: found %d works; counted %d before the first page "
+            "and %s after the last; compared with the %s count",
+            part.name,
+            found,
+            before,
+            "none" if after is None else after,
+            used,
+            extra={**extra, "found": found, "counted_before": before, "counted_after": after},
+        )
+        if counted - found > COUNT_SHORTFALL * counted:
+            msg = (
+                f"the scoped backfill's part {part.name} found {found} works but counts "
+                f"{counted}: more than {COUNT_SHORTFALL:.1%} short, so pages missed works"
+            )
+            raise CollectorError(msg)
+
+    async def count_works(self, routes: Sequence[str], start: date, end: date) -> int:
+        """The distinct works of the scoped routes' parts together, by one COUNT query;
+        the window as the routes take it. `lawc count` asks it too."""
+        unknown = [route for route in routes if route not in SCOPED_ROUTES]
+        if unknown or not routes:
+            msg = f"only the scoped routes can count: {', '.join(SCOPED_ROUTES)}"
+            raise ValueError(msg)
+        parts = [SCOPED_ROUTES[route] for route in routes]
+        rows = await self._sparql(scope_count_query(parts, start, end))
+        try:
+            [row] = rows
+            return int(row["works"])
+        except (ValueError, KeyError) as error:
+            msg = f"not a COUNT answer: {rows!r}"
+            raise ParseError(msg) from error
 
     def _count(self, skipped: Counter[tuple[str, str]], route: str) -> None:
         for (reason, label), count in sorted(skipped.items()):
@@ -243,40 +389,78 @@ class EuCellarCollector(BaseCollector):
         return latest_by_work(entries)
 
     async def _sparql(self, query: str) -> list[dict[str, str]]:
+        """The rows of one SPARQL answer. An answer the endpoint marks as partial is a
+        failed fetch: Virtuoso's "anytime" answer, sent when a query reaches the
+        endpoint's execution limit, is HTTP 200 with the rows found so far and says so
+        only in `X-SQL-State` (and `X-SQL-Message`). Read as a whole answer, a cut page
+        would end a sweep or a part early, silently.
+
+        The fetch layer asks again for a cut answer (`incomplete_if`), under the host's
+        retry policy: three tries with backoff. One cut on every try is an `error` fetch,
+        raised as a FetchFailedError naming the state and message."""
         url = f"{self.config.endpoint('sparql')}?{urlencode({'query': query})}"
-        fetched = await self.http.get(url, headers={"Accept": SPARQL_JSON}, conditional=False)
+        fetched = await self.http.get(
+            url,
+            headers={"Accept": SPARQL_JSON},
+            conditional=False,
+            incomplete_if=(SQL_STATE,),
+        )
+        result = fetched.result
+        if not fetched.ok and (state := result.headers.get(SQL_STATE)) is not None:
+            message = result.headers.get("x-sql-message", "no X-SQL-Message")
+            reason = (
+                f"partial SPARQL answer after {result.attempts} attempts: "
+                f"X-SQL-State {state} ({message})"
+            )
+            raise FetchFailedError(replace(result, reason=reason))
         return parse_select(_body(fetched, "SPARQL"))
 
     async def _sweep(
         self, start: datetime, end: datetime | None
     ) -> AsyncIterator[tuple[str, datetime | None]]:
-        """Works of the three classes last modified in `[start, end)`, page by page.
+        """Works of the three classes last modified in `[start, end)`, page by page."""
+
+        def page(after: str | None) -> str:
+            return modified_query(start, end, after=after)
+
+        async for rows in self._pages(f"the SPARQL sweep from {start}", page):
+            for item in parse_work_list(rows):
+                yield item
+
+    async def _pages(
+        self, what: str, query: Callable[[str | None], str]
+    ) -> AsyncIterator[list[dict[str, str]]]:
+        """The rows of a keyset-paged query, one page at a time: the sweep's, and each
+        scoped backfill part's. `query(after)` is the page after the work `after` (None
+        for the first).
 
         Keyset paging: each page asks for the works after the last one of the page before.
+        A page whose last work does not sort after that key (an endpoint that ignored it
+        would answer the same page forever) and more than `MAX_SWEEP_PAGES` pages are
+        errors, never a silent cut.
         """
         after: str | None = None
         for page in range(1, MAX_SWEEP_PAGES + 1):
-            rows = await self._sparql(modified_query(start, end, after=after))
-            for item in parse_work_list(rows):
-                yield item
+            rows = await self._sparql(query(after))
+            yield rows
             if len(rows) < PAGE_SIZE:
                 return
             last = cellar_id_of(rows[-1].get("work", ""))
             if last is None or (after is not None and last <= after):
                 msg = (
-                    f"the SPARQL sweep from {start} did not move past {after or 'its start'} "
+                    f"{what} did not move past {after or 'its start'} "
                     f"on page {page} (last work {rows[-1].get('work')!r})"
                 )
                 raise CollectorError(msg)
             if page == SWEEP_WARN_PAGES:
                 log.warning(
-                    "the SPARQL sweep from %s holds more than %d pages; paging on",
-                    start,
+                    "%s holds more than %d pages; paging on",
+                    what,
                     SWEEP_WARN_PAGES,
                     extra={"source": self.config.key},
                 )
             after = last
-        msg = f"the SPARQL sweep from {start} has more than {MAX_SWEEP_PAGES} pages"
+        msg = f"{what} has more than {MAX_SWEEP_PAGES} pages"
         raise CollectorError(msg)
 
     async def _metadata(self, batch: Iterable[str]) -> dict[str, dict[str, list[str]]]:

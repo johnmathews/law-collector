@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC
 from typing import Any
 
@@ -22,6 +23,7 @@ from lawc.fetch import (
     Fetcher,
     FetchMetrics,
     FetchOutcome,
+    FetchResult,
     HashMismatchError,
     HostNotAllowedError,
     HostPolicy,
@@ -133,6 +135,37 @@ async def test_ok_stores_the_body_and_reports_its_address() -> None:
     assert result.url == result.final_url == SRU_URL
     assert result.fetched_at.tzinfo is UTC
     assert await h.store.get(digest) == SRU_BODY
+
+
+async def test_the_final_responses_headers_come_through_lower_cased() -> None:
+    """W32: a collector can read a header the fetch layer has no field for (CELLAR's
+    `X-SQL-State` on a partial SPARQL answer). Headers never decide equality."""
+    h = Harness(
+        respond(
+            200,
+            SRU_BODY,
+            {"Content-Type": "application/xml", "X-SQL-State": "S1TAT", "X-SQL-Message": "RC1"},
+        )
+    )
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.headers["x-sql-state"] == "S1TAT"
+    assert result.headers["x-sql-message"] == "RC1"
+    assert result.headers["content-type"] == "application/xml"
+    assert all(name == name.lower() for name in result.headers)
+    assert replace(result, headers={}) == result
+    assert (
+        FetchResult(
+            url=SRU_URL,
+            final_url=SRU_URL,
+            outcome=FetchOutcome.OK,
+            status=200,
+            reason="",
+            attempts=1,
+            fetched_at=result.fetched_at,
+        ).headers
+        == {}
+    )
 
 
 async def test_sends_the_honest_user_agent_and_the_hosts_accept_header() -> None:
@@ -389,6 +422,51 @@ async def test_retries_server_errors_with_jittered_exponential_backoff() -> None
     assert result.attempts == 3
     # Full jitter: rng() * min(max_delay, base * 2**(n-1)), base 1 s.
     assert h.clock.sleeps == [0.25, 0.5]
+
+
+PARTIAL = {"X-SQL-State": "S1TAT", "X-SQL-Message": "interrupted by result timeout"}
+
+
+async def test_an_answer_marked_incomplete_is_retried_like_a_server_error() -> None:
+    """W32: a 200 carrying a header the caller names in `incomplete_if` (CELLAR's
+    `X-SQL-State` on a cut SPARQL answer) is an `error`, retried under the host's retry
+    policy; a later whole answer is `ok`, one result, stored once."""
+    h = Harness(
+        sequence(
+            httpx2.Response(200, content=b"cut", headers=PARTIAL),
+            httpx2.Response(200, content=SRU_BODY),
+        ),
+        jitter=0.5,
+    )
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL, incomplete_if=("x-sql-state",))
+    assert result.outcome is FetchOutcome.OK
+    assert result.attempts == 2
+    assert result.body == SRU_BODY
+    assert h.clock.sleeps == [0.5]
+    assert await h.store.head(sha256_hex(b"cut")) is None
+
+
+async def test_an_answer_incomplete_on_every_try_is_an_error_naming_the_header() -> None:
+    h = Harness(respond(200, b"cut", PARTIAL), jitter=1.0)
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL, incomplete_if=("X-SQL-State",))
+    assert result.outcome is FetchOutcome.ERROR
+    assert result.attempts == 3
+    assert result.status == 200
+    assert "x-sql-state: S1TAT" in result.reason
+    assert result.headers["x-sql-message"] == "interrupted by result timeout"
+    assert result.blob is None
+    assert await h.store.head(sha256_hex(b"cut")) is None
+    assert h.sample("lawc_fetch_results_total", host=SRU, outcome="error") == 1
+
+
+async def test_without_incomplete_if_the_header_means_nothing() -> None:
+    h = Harness(respond(200, SRU_BODY, PARTIAL))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.OK
+    assert result.attempts == 1
 
 
 async def test_backoff_is_capped_at_the_maximum_delay() -> None:

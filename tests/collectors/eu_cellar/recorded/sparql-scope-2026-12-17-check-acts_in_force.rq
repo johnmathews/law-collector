@@ -1,0 +1,30 @@
+PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>
+PREFIX cmr: <http://publications.europa.eu/ontology/cdm/cmr#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX cellar: <http://publications.europa.eu/resource/cellar/>
+SELECT DISTINCT ?work ?modified WHERE {
+  VALUES ?work { cellar:5f2552c2-cc45-11e6-ad7c-01aa75ed71a1 cellar:ca110404-27dc-441b-a9d1-94b6b2fd211a cellar:642e787c-f503-11f1-a9c0-01aa75ed71a1 cellar:dc3cfdf8-778e-11ee-99ba-01aa75ed71a1 cellar:13186221-9588-11ee-b164-01aa75ed71a1 cellar:ccd07122-12d4-11e9-81b4-01aa75ed71a1 cellar:9ef15ffb-154b-11e9-81b4-01aa75ed71a1 cellar:3e485e15-11bd-11e6-ba9a-01aa75ed71a1 cellar:14674ee1-05cc-11e5-8817-01aa75ed71a1 }
+  ?work a cdm:resource_legal ;
+        cdm:resource_legal_id_sector "3"^^xsd:string ;
+        cdm:resource_legal_in-force ?in_force .
+  FILTER(STR(?in_force) IN ("1", "true"))
+  FILTER NOT EXISTS {
+    ?consolidation a cdm:act_consolidated ;
+        cdm:resource_legal_id_celex ?consolidation_celex ;
+        cdm:act_consolidated_based_on_resource_legal ?work .
+    ?work cdm:resource_legal_id_celex ?base_celex .
+    FILTER NOT EXISTS {
+      ?consolidation cdm:act_consolidated_based_on_resource_legal ?other_base .
+      ?other_base cdm:resource_legal_id_celex ?other_celex .
+      FILTER(STR(?other_celex) != STR(?base_celex))
+    }
+    ?expression cdm:expression_belongs_to_work ?consolidation ;
+        cdm:expression_uses_language ?language .
+    ?manifestation cdm:manifestation_manifests_expression ?expression ;
+        cdm:manifestation_type ?type .
+    FILTER(STRAFTER(STR(?language), "language/") IN ("NLD", "ENG", "DEU", "FRA")
+      && STR(?type) IN ("fmx4", "xhtml"))
+  }
+  OPTIONAL { ?work cmr:lastModificationDate ?modified }
+} ORDER BY STR(?work) LIMIT 1000
