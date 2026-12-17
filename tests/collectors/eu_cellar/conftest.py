@@ -17,9 +17,10 @@ project's User-Agent:
 
 `CellarApi` serves them through an `httpx2.MockTransport`, so no test touches the
 network. It answers like CELLAR: the metadata query gets the recorded rows of the works
-it names; the sweep pages by key (the last work URI of the page before); content
-negotiation answers 303 to the manifestation (on the same host, over http, as CELLAR
-does), or 406 when the language or format does not exist.
+it names, cut at the query's `LIMIT` as the endpoint cuts them; the sweep pages by key
+(the last work URI of the page before); content negotiation answers 303 to the
+manifestation (on the same host, over http, as CELLAR does), or 406 when the language or
+format does not exist.
 
 Postgres follows the stack convention (plan §10): the fixtures are W3's, loaded by path
 through `tests/runs/conftest.py`, so each stack-backed test gets a private migrated
@@ -58,6 +59,7 @@ CELLAR = f"http://{HOST}/resource/cellar/"
 NOW = datetime(2026, 12, 11, 22, 0, tzinfo=UTC)
 FIRST = ""  # the sweep key of a first page: no work before it
 _IDS = re.compile(r"cellar:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
+_LIMIT = re.compile(r"LIMIT (\d+)\s*$")
 _MIME = {"application/zip;mtype=fmx4": "fmx4", "application/xhtml+xml": "xhtml"}
 NOT_FOUND = (
     b"None of the requests returned successfully a redirection. The following exception was "
@@ -186,6 +188,8 @@ class CellarApi:
         if "?work ?k ?v WHERE" in query:  # the metadata query
             wanted = set(_IDS.findall(query))
             rows = [r for r in self.rows if r["work"]["value"].rsplit("/", 1)[1] in wanted]
+            if limit := _LIMIT.search(query):  # cut at the LIMIT, as the endpoint does
+                rows = rows[: int(limit.group(1))]
             return httpx2.Response(200, content=sparql_answer(rows))
         start = re.search(r'\?modified >= "([^"]+)"', query)
         after = re.search(r'FILTER\(STR\(\?work\) > "([^"]+)"\)', query)
@@ -293,6 +297,7 @@ class Kit:
     feed_page = staticmethod(feed_page)
     recorded_day_api = staticmethod(recorded_day_api)
     Api = CellarApi
+    cellar_ids = staticmethod(_IDS.findall)
     fixtures = FIXTURES
     host = HOST
     cellar = CELLAR

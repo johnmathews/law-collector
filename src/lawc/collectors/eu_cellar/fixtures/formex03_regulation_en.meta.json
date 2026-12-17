@@ -1,0 +1,50 @@
+{
+  "ref": {
+    "native_id": "1d023294-b534-4119-a030-d2db962d8430",
+    "kind": "document",
+    "url": "https://publications.europa.eu/resource/cellar/1d023294-b534-4119-a030-d2db962d8430",
+    "expression_native_id": "1d023294-b534-4119-a030-d2db962d8430.en",
+    "language": "en",
+    "route": "feed",
+    "accept": "application/zip;mtype=fmx4",
+    "note": "Raw file from the 2026-12-16 home-server run (byte-identical, sha256 checked). No SPARQL answer was recorded, so the metadata holds only what the Formex files state (CELEX from NO.DOC and LEGAL.VALUE, DATE, the OJ L issue and its date) and the four Formex languages the run fetched; titles and ELI are absent and the title comes from the file.",
+    "hints": {
+      "cellar_id": "1d023294-b534-4119-a030-d2db962d8430",
+      "class": "resource_legal",
+      "language_code": "ENG",
+      "format": "fmx4",
+      "formats": [
+        "fmx4"
+      ],
+      "metadata": {
+        "celex": [
+          "32006R1950"
+        ],
+        "date_document": [
+          "2006-12-13"
+        ],
+        "format": [
+          "DEU|fmx4",
+          "ENG|fmx4",
+          "FRA|fmx4",
+          "NLD|fmx4"
+        ],
+        "issue_collection": [
+          "http://publications.europa.eu/resource/authority/document-collection/OJ-L"
+        ],
+        "issue_date": [
+          "2006-12-22"
+        ],
+        "sector": [
+          "3"
+        ],
+        "type": [
+          "http://publications.europa.eu/ontology/cdm#resource_legal"
+        ]
+      }
+    }
+  },
+  "source_url": "https://publications.europa.eu/resource/cellar/1d023294-b534-4119-a030-d2db962d8430",
+  "retrieved_at": "2026-12-16T00:00:00+00:00",
+  "media_type": "application/zip"
+}

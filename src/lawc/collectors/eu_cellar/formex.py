@@ -1,8 +1,11 @@
 """Formex 4, as CELLAR serves it: a ZIP of a descriptor and the act's XML files.
 
-`read_formex` opens the ZIP (with limits, so a hostile archive cannot exhaust memory),
-reads the descriptor (`*.doc.xml` or `*.doc.fmx.xml`) for the main file and the annex
-files in order, and turns them into provisions with `text.Units`:
+`read_formex` opens the ZIP as a `FormexZip`, which keeps it within bounds (members,
+compression method, size of each and in all, how far each expands) and reads members in
+chunks, counting what they unpack, so a hostile or broken archive is a `ParseError`
+before it can exhaust memory. It reads the descriptor (`*.doc.xml` or `*.doc.fmx.xml`)
+for the main file and the annex files in order, and turns them into provisions with
+`text.Units`:
 
 - `ARTICLE` gives `art_<n>` (n from the `IDENTIFIER` attribute, leading zeros dropped),
   with the subtitle `STI.ART` as its heading. An article inside a quotation (`QUOT.S`,
@@ -20,6 +23,7 @@ import io
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 
 from lawc.collectors.base import ParseError
@@ -27,8 +31,21 @@ from lawc.collectors.eu_cellar._xml import read_xml
 from lawc.collectors.eu_cellar.text import Units, render, render_notes
 
 ZIP_MAGIC = b"PK\x03\x04"
-MAX_FILES = 300
+# The ZIP's bounds (docs/sources/eu-cellar.md §5). The largest archives seen, two
+# consolidations in run 2 of 2026-12-16, hold 389 members (2 XML files and 387 TIFF
+# images), unpack to 2.4 MB, have a largest member of 0.9 MB and deflate their XML 4 to
+# 7 times. Each bound is far above that and far below what would exhaust a worker.
+# The headers are checked first, as a cheap filter, but a header can lie, and zipfile's
+# `read()` inflates up to 1 GiB before it truncates to the declared size. So members are
+# read in chunks of `CHUNK`, and the bytes read are counted against the same bounds.
+MAX_MEMBERS = 2_000
+MAX_MEMBER_SIZE = 64 * 1024 * 1024
 MAX_UNCOMPRESSED = 256 * 1024 * 1024
+MAX_RATIO = 100
+MIN_RATIO_SIZE = 1024 * 1024  # a member up to this size is harmless whatever its ratio
+CHUNK = 64 * 1024
+_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})  # what CELLAR uses
+_READ_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError)
 _SCHEMA_ATTR = "{http://www.w3.org/2001/XMLSchema-instance}noNamespaceSchemaLocation"
 _SCHEMA_FILE = re.compile(r"(formex-(\d+)[0-9.]*(?:-\d+)?)")
 _ROMAN_OR_NUMBER = re.compile(r"^(?:[IVXLCDM]+|\d+[a-z]?)$")
@@ -60,33 +77,88 @@ class FormexText:
     consolidation: dict[str, str] = field(default_factory=dict)
 
 
-def _open(body: bytes) -> zipfile.ZipFile:
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(body))
-    except zipfile.BadZipFile as error:
-        msg = f"the Formex ZIP cannot be read: {error}"
-        raise ParseError(msg) from error
-    infos = archive.infolist()
-    if len(infos) > MAX_FILES:
-        msg = f"the Formex ZIP holds {len(infos)} files, more than {MAX_FILES}"
+class FormexZip:
+    """A Formex ZIP, opened within the bounds and read in counted chunks."""
+
+    def __init__(self, body: bytes) -> None:
+        try:
+            self._zip = zipfile.ZipFile(io.BytesIO(body))
+        except zipfile.BadZipFile as error:
+            msg = f"the Formex ZIP cannot be read: {error}"
+            raise ParseError(msg) from error
+        infos = self._zip.infolist()
+        if len(infos) > MAX_MEMBERS:
+            msg = f"the Formex ZIP holds {len(infos)} members, more than {MAX_MEMBERS}"
+            raise ParseError(msg)
+        for info in infos:
+            _check_member(info)
+        total = sum(info.file_size for info in infos)
+        if total > MAX_UNCOMPRESSED:
+            msg = f"the Formex ZIP unpacks to {total} bytes in all, more than {MAX_UNCOMPRESSED}"
+            raise ParseError(msg)
+        self._unpacked = 0  # bytes read so far, across members
+
+    def names(self) -> list[str]:
+        return self._zip.namelist()
+
+    def read(self, name: str) -> bytes:
+        """The member's bytes, read `CHUNK` at a time. More than it declares, than
+        `MAX_MEMBER_SIZE`, or than `MAX_UNCOMPRESSED` across members is a ParseError."""
+        info = self._zip.getinfo(name)
+        limit = min(info.file_size, MAX_MEMBER_SIZE)
+        chunks: list[bytes] = []
+        size = 0
+        try:
+            with self._zip.open(info) as member:
+                while chunk := member.read(CHUNK):
+                    size += len(chunk)
+                    self._unpacked += len(chunk)
+                    if size > limit:
+                        msg = f"the Formex ZIP member {name} unpacks to more than {limit} bytes"
+                        raise ParseError(msg)
+                    if self._unpacked > MAX_UNCOMPRESSED:
+                        msg = (
+                            f"the Formex ZIP unpacks to more than {MAX_UNCOMPRESSED} bytes "
+                            f"in all (reading {name})"
+                        )
+                        raise ParseError(msg)
+                    chunks.append(chunk)
+        except _READ_ERRORS as error:
+            msg = f"the Formex ZIP member {name} cannot be read: {error}"
+            raise ParseError(msg) from error
+        return b"".join(chunks)
+
+    def xml(self, name: str) -> ET.Element:
+        return read_xml(self.read(name), f"Formex file {name}")
+
+
+def _check_member(info: zipfile.ZipInfo) -> None:
+    """One member's header within the method, size and expansion bounds, or ParseError."""
+    name, size = info.filename, info.file_size
+    if info.compress_type not in _METHODS:
+        msg = (
+            f"the Formex ZIP member {name} is compressed with method {info.compress_type}; "
+            "only stored (0) and deflated (8) are read"
+        )
         raise ParseError(msg)
-    if sum(info.file_size for info in infos) > MAX_UNCOMPRESSED:
-        msg = f"the Formex ZIP unpacks to more than {MAX_UNCOMPRESSED} bytes"
+    if size > MAX_MEMBER_SIZE:
+        msg = f"the Formex ZIP member {name} unpacks to {size} bytes, more than {MAX_MEMBER_SIZE}"
         raise ParseError(msg)
-    return archive
+    if size > MIN_RATIO_SIZE and size > MAX_RATIO * max(info.compress_size, 1):
+        msg = (
+            f"the Formex ZIP member {name} expands {size // max(info.compress_size, 1)} times "
+            f"({info.compress_size} to {size} bytes), more than {MAX_RATIO}"
+        )
+        raise ParseError(msg)
 
 
-def _read(archive: zipfile.ZipFile, name: str) -> ET.Element:
-    return read_xml(archive.read(name), f"Formex file {name}")
-
-
-def _document_files(archive: zipfile.ZipFile) -> list[str]:
+def _document_files(archive: FormexZip) -> list[str]:
     """The main file, then the annex files, as the descriptor lists them."""
-    names = [n for n in archive.namelist() if n.endswith(".xml")]
+    names = [n for n in archive.names() if n.endswith(".xml")]
     descriptors = [n for n in names if n.endswith(_DESCRIPTOR_SUFFIXES)]
     files: list[str] = []
     if descriptors:
-        descriptor = _read(archive, descriptors[0])
+        descriptor = archive.xml(descriptors[0])
         for tag in ("DOC.MAIN.PUB", "DOC.SUB.PUB"):
             for part in descriptor.iter(tag):
                 for ref in part.iter("REF.PHYS"):
@@ -113,18 +185,17 @@ def schema_of(root: ET.Element) -> tuple[str | None, str | None]:
 def declared_family(body: bytes) -> str | None:
     """The schema family the main Formex file declares, or None when there is none."""
     try:
-        archive = _open(body)
-        main = _document_files(archive)[0]
-        return schema_of(_read(archive, main))[1]
+        archive = FormexZip(body)
+        return schema_of(archive.xml(_document_files(archive)[0]))[1]
     except ParseError:
         return None
 
 
 def read_formex(body: bytes) -> FormexText:
     """Read a Formex ZIP into its language, schema, title and provisions."""
-    archive = _open(body)
+    archive = FormexZip(body)
     files = _document_files(archive)
-    main = _read(archive, files[0])
+    main = archive.xml(files[0])
     schema_file, family = schema_of(main)
     language = _first_text(main, "LG.DOC")
     units = Units()
@@ -132,7 +203,7 @@ def read_formex(body: bytes) -> FormexText:
     title = " ".join(render(title_element)) if title_element is not None else None
     _walk(main, units)
     for position, name in enumerate(files[1:], start=1):
-        _annex(_read(archive, name), units, position)
+        _annex(archive.xml(name), units, position)
     consolidation: dict[str, str] = {}
     info = main.find("INFO.CONSLEG")
     if info is not None:
