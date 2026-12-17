@@ -1,6 +1,6 @@
 # Subscriber web app
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the account tests against Postgres 17 and the web app's checks](#12-verification)). **Covers:** `src/lawc/accounts/**`, `src/lawc/api/routes/account.py`, `src/lawc/db/models/accounts.py`, `web/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the account tests against Postgres 17 and the web app's checks](#12-verification)). **Covers:** `src/lawc/accounts/**`, `src/lawc/api/routes/account.py`, `src/lawc/db/models/accounts.py`, `web/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -186,9 +186,9 @@ environment ([operations §8](operations.md)): without it every request has the 
 address, and 20 failures from anyone pause sign-in for everyone. So with
 `LAWC_ENV=production` the settings refuse to load without the header. The API, the
 worker and every `lawc` command that reads the settings (`run`, `backfill`, `release`,
-`keys`, `accounts`, `openapi`, and `migrate` through Alembic) stop with a message that
-names it; `replay`, `new-source`, `sources` and `discover` read none and still run. The
-local stack leaves it unset.
+`publish`, `keys`, `accounts`, `openapi`, and `migrate` through Alembic) stop with a
+message that names it; `replay`, `new-source`, `sources` and `discover` read none and
+still run. The local stack leaves it unset.
 
 **Pruning.** A sign-in deletes that email's and that client's attempts older than the
 window, and, on success, the account's dead sessions (revoked, expired or idle). After a
@@ -351,8 +351,10 @@ run time; CI's `docker-build` job checks that the image holds `webapp/index.html
 | `make web-check` (CI's `web` job) | ESLint with the Vue and accessibility rules, the colour check, `vue-tsc`, the vitest unit tests, `tokens:check`, and the build with its CSP check |
 | `make web-e2e` | Playwright against a running API: sign in, create a key, use it, read its usage, create a watch, delete it, revoke the key, sign out, and the Dutch switch; axe on every screen in light and dark at 1280px and 375px with no serious or critical finding, no sideways scroll at 375px, the focus ring, and no CSP violation in the console |
 
-The e2e tests need the local stack, the demo account and an API serving the build, so
-they run locally, not in CI ([`web/README.md`](../web/README.md)).
+The e2e tests need an API serving the build and the demo account. Locally that is the
+local stack; CI's `e2e` job runs them on every code change against a fresh stack with the
+demo seeded under `LAWC_ENV=local`, and `ci-ok` needs it
+([`web/README.md`](../web/README.md)).
 
 ## 11. Settings
 
@@ -372,7 +374,7 @@ they run locally, not in CI ([`web/README.md`](../web/README.md)).
 
 ## 12. Verification
 
-Verified on 2026-12-15 against Postgres 17 in the local stack with
+Verified on 2026-12-17 against Postgres 17 in the local stack (626 passed) with
 `LAWC_REQUIRE_STACK=1 uv run pytest tests/accounts tests/test_config.py tests/db/test_db_migrations.py tests/webhooks tests/api`:
 
 - argon2id hashing, rehashing and the password rules (`test_accounts_passwords.py`)
@@ -387,7 +389,7 @@ Verified on 2026-12-15 against Postgres 17 in the local stack with
 - a new token per sign-in, only its hash stored, the absolute and idle lifetimes, the
   once-a-minute touch, and revocation (`test_accounts_sessions.py`)
 - the cookie's attributes, CSRF and `Origin` refusals, `no-store` (a `413` included),
-  signing out without a live session, the proxy header trusted only when set, the
+  signing out without a live session, the proxy header trusted only when set,
   a plain `http` origin refused outside local, a failing sweep that leaves the sign-in
   as it was, `key_revoked` on watches, the key limit and
   `limits.max_keys` in the session,
@@ -402,5 +404,6 @@ Verified on 2026-12-15 against Postgres 17 in the local stack with
 - migration `0008` up, down and up again with the keys kept, and its constraints
   (`tests/db/test_db_migrations.py`)
 
-The web app, on 2026-12-15: `make web-check` (64 unit tests) and `make web-e2e` (4
-Playwright tests, the flow in §10.6) against the API on the local stack.
+The web app, on 2026-12-17: `make web-check` (64 unit tests). The 4 Playwright tests of
+`make web-e2e` (the flow in §10.6) last ran locally on 2026-12-15; since then CI's `e2e`
+job runs them on every code change.
