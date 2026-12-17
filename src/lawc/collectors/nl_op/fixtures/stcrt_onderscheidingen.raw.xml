@@ -1,0 +1,20 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<officiele-publicatie xmlns:f="urn:local-functions" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://technische-documentatie.oep.overheid.nl/schema/op-xsd-2012-2">
+  <metadata><meta name="OVERHEIDop.externMetadataRecord" content="https://zoek.officielebekendmakingen.nl/stcrt-2026-90003/metadata.xml" scheme="" /></metadata>
+  <kop><titel>STAATSCOURANT</titel><subtitel>Officiële uitgave van het Koninkrijk der Nederlanden sinds 1814</subtitel></kop>
+  <staatscourant>
+    <kop>
+      <titel>Koninklijke onderscheidingen</titel>
+    </kop>
+    <circulaire>
+      <circulaire-tekst>
+        <artikel>
+          <kop>
+            <titel>Werk en Participatie</titel>
+          </kop>
+          <table tabstyle="zebra1" frame="all" pgwide="2" rowsep="1" colsep="1" pdf-table-positioning="volledig"><tgroup tgroupstyle="zebra1" cols="8" char="" charoff="50" align="left"><colspec colnum="1" colname="col1" colwidth="60*" /><colspec colnum="2" colname="col2" colwidth="60*" /><colspec colnum="3" colname="col3" colwidth="60*" /><colspec colnum="4" colname="col4" colwidth="60*" /><colspec colnum="5" colname="col5" colwidth="60*" /><colspec colnum="6" colname="col6" colwidth="60*" /><colspec colnum="7" colname="col7" colwidth="60*" /><thead valign="bottom"><row rowsep="1"><entry colsep="1" valign="top" align="left" colname="col1" morerows="0" rotate="0"><al>Datum koninklijk besluit</al></entry><entry colsep="1" valign="top" align="left" colname="col2" morerows="0" rotate="0"><al>KB nummer</al></entry><entry colsep="1" valign="top" align="left" colname="col3" morerows="0" rotate="0"><al>Benoemd tot</al></entry><entry colsep="1" valign="top" align="left" colname="col4" morerows="0" rotate="0"><al>Decorandus</al></entry><entry colsep="1" valign="top" align="left" colname="col5" morerows="0" rotate="0"><al>Woonplaats</al></entry><entry colsep="1" valign="top" align="left" colname="col6" morerows="0" rotate="0"><al>Gemeente</al></entry><entry colsep="1" valign="top" align="left" colname="col7" morerows="0" rotate="0"><al>Benoemingsgrond</al></entry></row></thead><tbody valign="top"><row rowsep="1"><entry colsep="1" valign="top" align="left" colname="col1" morerows="0" rotate="0"><al>1 december 2026</al></entry><entry colsep="1" valign="top" align="left" colname="col2" morerows="0" rotate="0"><al>2026000000</al></entry><entry colsep="1" valign="top" align="left" colname="col3" morerows="0" rotate="0"><al>Lid in de Orde van Oranje-Nassau</al></entry><entry colsep="1" valign="top" align="left" colname="col4" morerows="0" rotate="0"><al>G.H. Voorbeeld</al></entry><entry colsep="1" valign="top" align="left" colname="col5" morerows="0" rotate="0"><al>Voorbeeldstad</al></entry><entry colsep="1" valign="top" align="left" colname="col6" morerows="0" rotate="0"><al>Voorbeeldgemeente</al></entry><entry colsep="1" valign="top" align="left" colname="col7" morerows="0" rotate="0"><al>Invented example of a reason for appointment</al></entry></row></tbody></tgroup></table>
+        </artikel>
+      </circulaire-tekst>
+    </circulaire>
+  </staatscourant>
+</officiele-publicatie>

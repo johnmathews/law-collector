@@ -1,0 +1,130 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stcrt-2026-45148",
+    "type": "staatscourant",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stcrt-2026-45148"
+      }
+    ],
+    "metadata": {
+      "collection": "stcrt",
+      "publication_name": "Staatscourant",
+      "document_types": {
+        "OVERHEIDop.Rubriek": "ruimtelijk plan of omgevingsdocument"
+      },
+      "creator": "Ministerie van Landbouw, Visserij, Voedselzekerheid en Natuur"
+    }
+  },
+  "expression": {
+    "native_id": "stcrt-2026-45148",
+    "language": "nl",
+    "title": "Kennisgeving aanwijzingsbesluit Natura 2000-gebied Krammer-Volkerak, Ministerie van Landbouw, Visserij, Voedselzekerheid en Natuur",
+    "valid_from": "2026-12-16",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-16",
+    "gazette_ref": "stcrt-2026-45148",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stcrt-2026-45148.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-45148/1/xml/stcrt-2026-45148.xml",
+    "retrieved_at": "2026-12-17T07:16:41.009883Z",
+    "raw_sha256": "950a5c676743e6f4f2d19c9572a6d83dcc332a746d5bd90d40241c0eb7c0a2cb",
+    "source_format": "stop-xml",
+    "schema_version": "stop-uitlevering/1.2.0/Kennisgeving-1.3.0",
+    "metadata": {
+      "available": "2026-12-16",
+      "group": "2026",
+      "version": "1",
+      "record": [
+        [
+          "DC.title",
+          "",
+          "Kennisgeving aanwijzingsbesluit Natura 2000-gebied Krammer-Volkerak, Ministerie van Landbouw, Visserij, Voedselzekerheid en Natuur"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-16"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "45148"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-45148"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "ruimtelijk plan of omgevingsdocument"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Landbouw, Visserij, Voedselzekerheid en Natuur"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEIDop.mededelingOver",
+          "",
+          "/akn/nl/officialGazette/stcrt/2026/44254/nld@2026-12-14;1"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Natuur en milieu"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM/1.29/xml/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM.xml"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Kennisgeving aanwijzingsbesluit Natura 2000-gebied Krammer-Volkerak, Ministerie van Landbouw, Visserij, Voedselzekerheid en Natuur\nDe Minister van Landbouw, Visserij, Voedselzekerheid en Natuur (LVVN) maakt bekend het volgende gebied te hebben aangewezen als Natura 2000-gebied: Krammer-Volkerak. Het besluit is genomen op grond van artikel 2.1, eerste en zevende lid van de Wet natuurbescherming. Aan dit besluit is de uniforme openbare voorbereidingsprocedure voorafgegaan. Tijdens deze procedure heeft het ontwerpbesluit van 8 september 2017 tot en met 19 oktober 2017 ter inzage gelegen en is de mogelijkheid geboden om een zienswijze in te dienen.\nDe aanwijzing van Krammer-Volkerak is geschied ter uitvoering van artikel 3, eerste lid, en artikel 4, vierde lid van Richtlijn 92/43/EEG van de Raad van 21 mei 1992 inzake de instandhouding van de natuurlijke habitats en de wilde flora en fauna (PbEG L 206) en artikel 4, eerste en tweede lid van Richtlijn 2009/147/EG van het Europees Parlement en de Raad van de Europese Unie van 30 november 2009 inzake het behoud van de vogelstand (PbEU 2010, L 20), waarbij instandhoudingsdoelen voor verschillende habitattypen en (vogel)soorten worden toegevoegd ten opzichte van het ontwerpbesluit. Daarnaast zijn er instandhoudingsdoelstellingen gewijzigd ten opzichte van het ontwerpbesluit, als is gebleken dat de eerdere geformuleerde doelstelling niet voldeed aan het verslechteringsverbod. Ook zijn doelstellingen gewijzigd als het huidige populatieniveau hoger blijkt dan het aantal ten tijde van de plaatsing op de Communautaire Lijst of de Vogelrichtlijnaanwijzing en het om een duurzame situatie gaat, waarbij er geen sprake is van een conflict met andere instandhoudingsdoelstellingen.\nWie mag beroep instellen\nBent u het niet eens met het definitieve besluit? U kunt hiertegen in beroep gaan als u op tijd een zienswijze heeft gegeven. Bent u belanghebbende? Dan kunt u ook in beroep gaan als u geen zienswijze heeft doorgegeven. Indien u geen zienswijze heeft doorgegeven en geen belanghebbende bent, dan kunt u in beroep gaan tegen het definitieve besluit op de punten die inhoudelijk verschillen van het ontwerpbesluit.\nHoe kunt u beroep instellen\nDe beroepstermijn start op 17 december 2026 en duurt tot en met 27 januari 2027. Indien u in beroep wenst te gaan, stuurt u een beroepschrift naar de rechtbank van het arrondissement waar de gemeente waar u woont, onder valt. Indien u niet in Nederland woont, kunt u een beroepschrift indienen bij de rechtbank in Den Haag. Zie voor de onderverdeling van gemeenten over de verschillende rechtbanken (arrondissementen): https://www.rechtspraak.nl/organisatie-en-contact/organisatie/rechtbanken.\nU dient uw naam en adres te vermelden, de datum, de omschrijving van het besluit waarmee u het niet eens bent, het Natura 2000-gebied waarop het beroep zich richt én waarom u het niet eens bent met het besluit, en uw handtekening te plaatsen. Het instellen van beroep schorst de werking van het besluit niet. De behandeling van het beroep verloopt verder via de rechtbank.\nWaar en hoe kunt u het besluit inzien\nU kunt het besluit digitaal raadplegen via www.natura2000.nl. Daarnaast kunt u de papieren versie gedurende de beroepstermijn inzien op de vestiging van het ministerie van Landbouw, Visserij, Voedselzekerheid en Natuur, Bezuidenhoutseweg 73, 2594 AC in Den Haag. Houdt u daarbij rekening met de reguliere openingstijden.\nNadere informatie\nDe op de zaak betrekking hebbende stukken zijn te raadplegen via de website www.natura2000.nl of op het ministerie van LVVN, gedurende de beroepstermijn, tijdens de openingstijden. Meer informatie over Natura 2000 en gerelateerde onderwerpen vindt u op de website https://www.rijksoverheid.nl/natura2000. Voor vragen over Natura 2000 of het opvragen van (achtergrond)documenten kunt u op werkdagen van 8.30 uur tot 16.30 uur contact opnemen met het klantcontactcentrum van RVO.nl, telefoon 088 - 042 42 42 (lokaal tarief)."
+    }
+  ]
+}

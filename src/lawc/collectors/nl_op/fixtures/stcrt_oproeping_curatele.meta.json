@@ -1,0 +1,105 @@
+{
+  "ref": {
+    "native_id": "stcrt-2026-90002",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-90002/1/xml/stcrt-2026-90002.xml",
+    "expression_native_id": "stcrt-2026-90002",
+    "language": "nl",
+    "route": "events",
+    "hints": {
+      "collection": "stcrt",
+      "group": "2026",
+      "version": "1",
+      "metadata": [
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "rechterlijke macht"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Rechterlijkemacht",
+          "Rechtbank Noord-Holland"
+        ],
+        [
+          "OVERHEID.authority",
+          "OVERHEID.Rechterlijkemacht",
+          "Rechtbank Noord-Holland"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-DRP-GAOndercuratelestellingen-Web-ZM/2.24/xml/MC-DRP-GAOndercuratelestellingen-Web-ZM.xml"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "ondercuratelestelling of handlichting"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagendaDecentraal",
+          "Recht | Burgerlijk recht"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "OVERHEIDop.persoonsgegevens",
+          "",
+          "E.F.;;Voorbeeld;"
+        ],
+        [
+          "DC.title",
+          "",
+          "Opheffing ondercuratelestelling E.F. Voorbeeld"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-15"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-90002"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "90002"
+        ]
+      ]
+    },
+    "note": "Invented: the identifier, every name, address, date of birth, case and dossier number in the XML and the metadata are made up for this public repository, so the XML is not byte-identical to any publication. The element structure and the other metadata entries follow a court's guardianship notice (oproepingen schema 2014-04-28, given as a full URL) of hand run 3 on the home server, 2026-12-17."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-90002/1/xml/stcrt-2026-90002.xml",
+  "retrieved_at": "2026-12-17T07:10:00+00:00",
+  "media_type": "application/xml"
+}

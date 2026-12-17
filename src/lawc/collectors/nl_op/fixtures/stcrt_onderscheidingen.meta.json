@@ -1,0 +1,95 @@
+{
+  "ref": {
+    "native_id": "stcrt-2026-90003",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-90003/1/xml/stcrt-2026-90003.xml",
+    "expression_native_id": "stcrt-2026-90003",
+    "language": "nl",
+    "route": "events",
+    "hints": {
+      "collection": "stcrt",
+      "group": "2026",
+      "version": "1",
+      "metadata": [
+        [
+          "DC.title",
+          "",
+          "Koninklijke onderscheidingen"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-StcrtOverigKoninkOnderscheiding-Web/1.12/xml/MC-OEP-StcrtOverigKoninkOnderscheiding-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "90003"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-16"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Sociale Zaken en Werkgelegenheid"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Bestuur | Koninklijk Huis"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "koninklijke onderscheiding"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-90003"
+        ]
+      ]
+    },
+    "note": "Invented: the identifier, every name, address, date of birth, case and dossier number in the XML and the metadata are made up for this public repository, so the XML is not byte-identical to any publication. The element structure and the other metadata entries follow a list of royal honours (op-xsd-2012-2) of hand run 3 on the home server, 2026-12-17."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-90003/1/xml/stcrt-2026-90003.xml",
+  "retrieved_at": "2026-12-17T07:10:00+00:00",
+  "media_type": "application/xml"
+}

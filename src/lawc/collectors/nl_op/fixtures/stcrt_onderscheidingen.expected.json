@@ -1,0 +1,136 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stcrt-2026-90003",
+    "type": "staatscourant",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stcrt-2026-90003"
+      }
+    ],
+    "metadata": {
+      "collection": "stcrt",
+      "publication_name": "Staatscourant",
+      "document_types": {
+        "OVERHEIDop.Rubriek": "koninklijke onderscheiding"
+      },
+      "creator": "Ministerie van Sociale Zaken en Werkgelegenheid"
+    }
+  },
+  "expression": {
+    "native_id": "stcrt-2026-90003",
+    "language": "nl",
+    "title": "Koninklijke onderscheidingen",
+    "valid_from": "2026-12-16",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-16",
+    "gazette_ref": "stcrt-2026-90003",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stcrt-2026-90003.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-90003/1/xml/stcrt-2026-90003.xml",
+    "retrieved_at": "2026-12-17T07:10:00Z",
+    "raw_sha256": "5ff8a77a1d3f5ca2e4bf26591e49151b53d810f4dfc0d5dc85efc24e1d998a73",
+    "source_format": "op-xml",
+    "schema_version": "op-xsd/2012-2",
+    "metadata": {
+      "available": "2026-12-16",
+      "group": "2026",
+      "version": "1",
+      "record": [
+        [
+          "DC.title",
+          "",
+          "Koninklijke onderscheidingen"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-OEP-StcrtOverigKoninkOnderscheiding-Web/1.12/xml/MC-OEP-StcrtOverigKoninkOnderscheiding-Web.xml"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "90003"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-16"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Sociale Zaken en Werkgelegenheid"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Bestuur | Koninklijk Huis"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "koninklijke onderscheiding"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-90003"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Koninklijke onderscheidingen"
+    },
+    {
+      "path": "artikel@1",
+      "number": null,
+      "heading": "Werk en Participatie",
+      "text": "Datum koninklijk besluit | KB nummer | Benoemd tot | Decorandus | Woonplaats | Gemeente | Benoemingsgrond\n1 december 2026 | 2026000000 | Lid in de Orde van Oranje-Nassau | G.H. Voorbeeld | Voorbeeldstad | Voorbeeldgemeente | Invented example of a reason for appointment"
+    }
+  ]
+}

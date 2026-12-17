@@ -1,0 +1,140 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stcrt-2026-90002",
+    "type": "staatscourant",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stcrt-2026-90002"
+      }
+    ],
+    "metadata": {
+      "collection": "stcrt",
+      "publication_name": "Staatscourant",
+      "document_types": {
+        "OVERHEIDop.Rubriek": "ondercuratelestelling of handlichting"
+      },
+      "creator": "Rechtbank Noord-Holland"
+    }
+  },
+  "expression": {
+    "native_id": "stcrt-2026-90002",
+    "language": "nl",
+    "title": "Opheffing ondercuratelestelling E.F. Voorbeeld",
+    "valid_from": "2026-12-15",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-15",
+    "gazette_ref": "stcrt-2026-90002",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stcrt-2026-90002.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-90002/1/xml/stcrt-2026-90002.xml",
+    "retrieved_at": "2026-12-17T07:10:00Z",
+    "raw_sha256": "2e0454a576a7b45a66c96ed7441dc528acd90aaa84176964566de4a990a44639",
+    "source_format": "op-xml",
+    "schema_version": "oproepingen_schema_hoofdstroom/2014-04-28",
+    "metadata": {
+      "available": "2026-12-15",
+      "group": "2026",
+      "version": "1",
+      "record": [
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "rechterlijke macht"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Rechterlijkemacht",
+          "Rechtbank Noord-Holland"
+        ],
+        [
+          "OVERHEID.authority",
+          "OVERHEID.Rechterlijkemacht",
+          "Rechtbank Noord-Holland"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-DRP-GAOndercuratelestellingen-Web-ZM/2.24/xml/MC-DRP-GAOndercuratelestellingen-Web-ZM.xml"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "ondercuratelestelling of handlichting"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagendaDecentraal",
+          "Recht | Burgerlijk recht"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "OVERHEIDop.persoonsgegevens",
+          "",
+          "E.F.;;Voorbeeld;"
+        ],
+        [
+          "DC.title",
+          "",
+          "Opheffing ondercuratelestelling E.F. Voorbeeld"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-15"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-90002"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "90002"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Opheffing ondercuratelestelling E.F. Voorbeeld\nBij beschikking van de kantonrechter op 10 december 2026 is de ondercuratelestelling van E.F. Voorbeeld, geboren te Voorbeeldstad op 1 januari 1950, opgeheven per 11 december 2026."
+    }
+  ]
+}

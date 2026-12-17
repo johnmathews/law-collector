@@ -1,11 +1,18 @@
 """The publication parser: one officiële-publicatie XML file plus its metadata. Pure.
 
-A publication file (XSD `op-consolidated` 2014-05-15 or `OP` 2020-10-12) is
-`<officiele-publicatie>` around a masthead `kop` and one body element named after the
-collection (`staatsblad`, `staatscourant`, `kamerstuk`, `handelingen`, `kamervragen`,
-`tractatenblad`). Its own `<metadata>` holds only a pointer to the metadata record, which
-`fetch` downloads and passes in `DocRef.hints["metadata"]` as `[name, scheme, content]`
-entries (docs/sources/nl-op.md §3).
+A publication file is `<officiele-publicatie>` around a masthead `kop` and one body
+element named after the collection (`staatsblad`, `staatscourant`, `kamerstuk`,
+`handelingen`, `kamervragen`, `tractatenblad`). The XSD it declares is one of those in
+`source.toml` (`op-consolidated`, `OP`, the oproepingen and the 2012 `op-xsd`). Only one
+kind of file may declare none: a court's insolvency list, recognised by its metadata and
+named `op-undeclared/stcrt-insolventies`; any other file without a schema is `<none>`,
+which the run counts as drift, and `parse` refuses it. A Staatscourant publication
+delivered through the LVBB is in STOP instead; `stop.py` names its two layers and turns
+its text into the same vocabulary.
+
+A file's own `<metadata>` holds only a pointer to the metadata record, which `fetch`
+downloads and passes in `DocRef.hints["metadata"]` as `[name, scheme, content]` entries
+(docs/sources/nl-op.md §3).
 
 One publication is one work with one expression. Provisions (§5 of the doc):
 
@@ -38,12 +45,14 @@ from lawc.collectors.base import (
     RawSnapshot,
 )
 from lawc.collectors.nl_bwb._xml import plain_text, read_xml
+from lawc.collectors.nl_op import stop
 from lawc.collectors.nl_op.collections import IN_SCOPE
 
 if TYPE_CHECKING:
     from xml.etree.ElementTree import Element
 
 SOURCE_FORMAT = "op-xml"
+STOP_FORMAT = "stop-xml"
 LANGUAGE = "nl"
 JURISDICTION = "NL"
 ROOT = "officiele-publicatie"
@@ -157,22 +166,98 @@ def _date(value: str, what: str) -> date:
 # --- schema versions ---------------------------------------------------------------- #
 
 
+_DATED_FILE = re.compile(r"(?P<stem>[\w-]+?)_(?P<date>\d{4}-\d{2}-\d{2})_(?P<variant>[\w-]+)\.xsd")
+_NUMBERED = re.compile(r"(?P<name>[a-z][\w-]*?)-(?P<version>\d{4}-\d+)")
+
+
 def schema_from_location(location: str) -> str:
-    """`<directory>/<version>` from an XSD URL (`.../OP/2020-10-12/xsd/OP.xsd` gives
-    `OP/2020-10-12`); the whole location when it has another shape, so drift still shows."""
-    parts = urlsplit(location.strip()).path.split("/")
+    """The `<directory>/<version>` a schema location names; the whole location when it has
+    another shape, so drift still shows. Three shapes are known:
+
+    - an XSD in the repository: `.../OP/2020-10-12/xsd/OP.xsd` gives `OP/2020-10-12`;
+    - a bare file name with a date, which is how the same repository files are named:
+      `oproepingen_schema_2014-04-22_hoofdstroom.xsd` gives
+      `oproepingen_schema_hoofdstroom/2014-04-22`, the name the URL of that file gives;
+    - a 2012 schema URL without a file: `.../schema/op-xsd-2012-3` gives `op-xsd/2012-3`.
+    """
+    value = location.strip()
+    parts = urlsplit(value).path.split("/")
     if len(parts) >= 4 and parts[-2] == "xsd" and parts[-4] and parts[-3]:
         return f"{parts[-4]}/{parts[-3]}"
-    return location.strip()
+    if dated := _DATED_FILE.fullmatch(value):
+        return f"{dated['stem']}_{dated['variant']}/{dated['date']}"
+    if "://" in value and (numbered := _NUMBERED.fullmatch(parts[-1])):
+        return f"{numbered['name']}/{numbered['version']}"
+    return value
 
 
 def declared_schema(body: bytes) -> str | None:
-    """The XSD version a publication file declares, read from its first bytes without
-    parsing; None when it declares none."""
+    """The schema a publication file declares: its XSD, read from the first bytes, or a
+    STOP delivery's name (`stop.declared_version`); None when it declares none."""
     match = _SCHEMA_BYTES.search(body[:_SNIFF_BYTES])
     if match is None:
-        return None
+        return stop.declared_version(body, _SNIFF_BYTES)
     return schema_from_location(match.group(1).decode("utf-8", errors="replace"))
+
+
+UNDECLARED = "<none>"
+"""The name of a file that declares no schema and is not an insolvency list. It is never
+in `source.toml`, so the run counts it as drift (and `parse` refuses the file)."""
+INSOLVENCY_LIST = "op-undeclared/stcrt-insolventies"
+"""The name of a court's insolvency list, which declares no XSD (run 3: all 21 of them)."""
+INSOLVENCY_RUBRIEK = "faillissement, surseance van betaling of schuldsanering"
+INSOLVENCY_CONFIGURATION = "MC-OEP-StcrtOprofJurKenFail-Web"
+
+
+_FIRST_ELEMENT = re.compile(rb"<([A-Za-z_][\w.:-]*)")
+
+
+def _is_insolvency_list(collection: str, record: _Record) -> bool:
+    """A Staatscourant publication whose rubriek and master configuration are the
+    insolvency lists' (the three together identify exactly the 21 of run 3). Every
+    rubriek entry must be the insolvency one, and there must be one: a list that also
+    carries another rubriek is a new shape, and is read before it is accepted."""
+    rubrieken = [
+        content
+        for name, scheme, content in record.entries
+        if name == "DC.type" and scheme == "OVERHEIDop.Rubriek"
+    ]
+    configurations = [
+        content for name, _, content in record.entries if name == "OVERHEIDop.configuratie"
+    ]
+    return (
+        collection == "stcrt"
+        and bool(rubrieken)
+        and all(rubriek == INSOLVENCY_RUBRIEK for rubriek in rubrieken)
+        and any(f"/MasterConfiguraties/{INSOLVENCY_CONFIGURATION}/" in c for c in configurations)
+    )
+
+
+def _root_is_publication(body: bytes) -> bool:
+    """The first element of the file is `<officiele-publicatie>` (after any BOM, XML
+    declaration, DOCTYPE or comment): read from the first bytes, without parsing."""
+    first = _FIRST_ELEMENT.search(body[:_SNIFF_BYTES])
+    return first is not None and first.group(1) == ROOT.encode()
+
+
+def schema_version(raw: RawSnapshot) -> str:
+    """What the run tallies for a file (`declared_schema_version`): what it declares; for a
+    file that declares nothing, `INSOLVENCY_LIST` when it is an `officiele-publicatie` and
+    its reference shows a court's insolvency list, else `UNDECLARED`. Never None, so no
+    file escapes the drift count."""
+    declared = declared_schema(raw.body)
+    if declared is not None:
+        return declared
+    if not _root_is_publication(raw.body):  # an error page, other XML, a moved root
+        return UNDECLARED
+    code = raw.ref.hints.get("collection")
+    try:
+        record = _Record.from_hints(raw.ref.hints.get("metadata"))
+    except ParseError:
+        return UNDECLARED
+    if isinstance(code, str) and _is_insolvency_list(code, record):
+        return INSOLVENCY_LIST
+    return UNDECLARED
 
 
 # --- text ------------------------------------------------------------------------------ #
@@ -374,11 +459,24 @@ def parse_publication(raw: RawSnapshot, *, schema_versions: Names[str]) -> Norma
         raise ParseError(msg)
 
     root = read_xml(raw.body, "publication")
-    if root.tag != ROOT:
+    source_format = SOURCE_FORMAT
+    if stop.is_stop(root):
+        source_format, schema = STOP_FORMAT, stop.schema_name(root)
+    elif root.tag == ROOT:
+        location = root.get(XSI_LOCATION)
+        if location:
+            schema = schema_from_location(location)
+        elif _is_insolvency_list(collection.code, record):
+            schema = INSOLVENCY_LIST
+        else:
+            msg = (
+                f"{ref.native_id} declares no schema, and only a Staatscourant insolvency list "
+                f"(rubriek {INSOLVENCY_RUBRIEK!r}, configuratie {INSOLVENCY_CONFIGURATION}) may"
+            )
+            raise ParseError(msg)
+    else:
         msg = f"not an officiele-publicatie: the root element is <{root.tag}>"
         raise ParseError(msg)
-    location = root.get(XSI_LOCATION)
-    schema = schema_from_location(location) if location else None
     if schema not in schema_versions:
         known = ", ".join(schema_versions)
         msg = f"{ref.native_id} declares the schema {schema!r}, which nl_op does not know ({known})"
@@ -396,7 +494,9 @@ def parse_publication(raw: RawSnapshot, *, schema_versions: Names[str]) -> Norma
     published_on = _date(published, "publication date")
 
     builder = _Builder()
-    builder.walk(_body(root))
+    builder.walk(
+        stop.to_publication_body(root, identifier) if source_format == STOP_FORMAT else _body(root)
+    )
     provisions = builder.finish()
     if not provisions:
         msg = f"{identifier}: the publication has no text"
@@ -466,7 +566,7 @@ def parse_publication(raw: RawSnapshot, *, schema_versions: Names[str]) -> Norma
             source_url=raw.source_url,
             retrieved_at=raw.retrieved_at,
             raw_sha256=raw.sha256,
-            source_format=SOURCE_FORMAT,
+            source_format=source_format,
             schema_version=schema,
             metadata=expression_metadata,
         ),

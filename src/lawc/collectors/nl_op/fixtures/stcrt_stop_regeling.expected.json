@@ -1,0 +1,158 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stcrt-2026-45311",
+    "type": "staatscourant",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stcrt-2026-45311"
+      }
+    ],
+    "metadata": {
+      "collection": "stcrt",
+      "publication_name": "Staatscourant",
+      "document_types": {
+        "OVERHEIDop.Rubriek": "algemeen verbindend voorschrift (ministeriële regeling)"
+      },
+      "creator": "Ministerie van Volkshuisvesting en Ruimtelijke Ordening"
+    }
+  },
+  "expression": {
+    "native_id": "stcrt-2026-45311",
+    "language": "nl",
+    "title": "Regeling van de Minister van Landbouw, Visserij, Voedselzekerheid en Natuur, van 14 december 2026, nr. WJZ/106476199, tot wijziging van de Omgevingsregeling in verband met het aanwijzen van de Gedragscode soortenbescherming bosbeheer",
+    "valid_from": "2026-12-16",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-16",
+    "gazette_ref": "stcrt-2026-45311",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stcrt-2026-45311.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-45311/1/xml/stcrt-2026-45311.xml",
+    "retrieved_at": "2026-12-17T07:17:16.196303Z",
+    "raw_sha256": "85938dc148cf43672e7672776aea46c4b465e80651f556d8056c7b69413e74c0",
+    "source_format": "stop-xml",
+    "schema_version": "stop-uitlevering/1.2.0/BesluitKlassiek",
+    "metadata": {
+      "available": "2026-12-16",
+      "group": "2026",
+      "version": "1",
+      "record": [
+        [
+          "DC.title",
+          "",
+          "Regeling van de Minister van Landbouw, Visserij, Voedselzekerheid en Natuur, van 14 december 2026, nr. WJZ/106476199, tot wijziging van de Omgevingsregeling in verband met het aanwijzen van de Gedragscode soortenbescherming bosbeheer"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-16"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "45311"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-45311"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "algemeen verbindend voorschrift (ministeriële regeling)"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Volkshuisvesting en Ruimtelijke Ordening"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "DC.source",
+          "",
+          "https://wetten.overheid.nl/zoekenGelet op artikel 5.2, derde lid, van de Omgevingswet, in samenhang met de artikelen 11.45, 11.53 en 11.59 van het Besluit activiteiten leefomgeving;URL"
+        ],
+        [
+          "OVERHEIDop.datumOndertekening",
+          "DCTERMS.W3CDTF",
+          "2026-12-14"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Ruimte en infrastructuur"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Bestuur"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-LVBB-Minreg-AS-BM/1.19/xml/MC-LVBB-Minreg-AS-BM.xml"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Regeling van de Minister van Landbouw, Visserij, Voedselzekerheid en Natuur, van 14 december 2026, nr. WJZ/106476199, tot wijziging van de Omgevingsregeling in verband met het aanwijzen van de Gedragscode soortenbescherming bosbeheer\nDe Minister van Landbouw, Visserij, Voedselzekerheid en Natuur,\nGelet op artikel 5.2, derde lid, van de Omgevingswet, in samenhang met de artikelen 11.45, 11.53 en 11.59 van het Besluit activiteiten leefomgeving;;\nBesluit:"
+    },
+    {
+      "path": "artikel-I",
+      "number": "I",
+      "heading": null,
+      "text": "De Omgevingsregeling wordt als volgt gewijzigd:\nA Artikel 4.23a wordt op de aangegeven wijze gewijzigd:\nArtikel\n4.23a (aanwijzing vergunningvrije gevallen soorten vogelrichtlijn: gedragscodes)\n1. Als gevallen waarin het verbod om zonder omgevingsvergunning een flora- en fauna-activiteit te verrichten niet geldt als bedoeld in artikel 11.45 van het Besluit activiteiten leefomgeving, worden aangewezen de flora- en fauna-activiteiten, bedoeld in de artikelen 11.37, eerste lid, of 11.39, eerste lid, van dat besluit, die:\na. worden beschreven in een in het tweede lid aangewezen gedragscode; en\nb. betrekking hebben op soorten die vallen onder de reikwijdte van de gedragscode.\n2. Als gedragscodes als bedoeld in artikel 11.45, eerste lid, van het Besluit activiteiten leefomgeving, worden de in tabel 4.23a bedoelde gedragscodes aangewezen voor de daarbij aangegeven periode.\nTabel 4.23a Gedragscodes vogelrichtlijn\nGedragscode | Periode | Uitgezonderde verbodsbepaling\nGedragscode soortenbescherming Aedes | 1 januari 2025 tot en met 31 december 2029 | Artikel 11.37, eerste lid, onder b en d\nGedragscode soortenbescherming Bosbeheer | 1 februari 2027 tot en met 31 januari 2032 | Artikel 11.37, eerste lid, onder b en d"
+    },
+    {
+      "path": "artikel-II",
+      "number": "II",
+      "heading": null,
+      "text": "Deze regeling treedt in werking met ingang van 1 februari 2027."
+    },
+    {
+      "path": "tekst-2",
+      "number": null,
+      "heading": null,
+      "text": "Deze regeling zal met de toelichting in de Staatscourant worden geplaatst.\n's-Gravenhage,\nMinister van Landbouw, Visserij, Voedselzekerheid en Natuur,\nJ. van Essen\nTOELICHTING\nAlgemeen\n1. Inleiding\nDeze wijzigingsregeling strekt tot het aanwijzen van de Gedragscode soortenbescherming Bosbeheer (hierna: gedragscode bosbeheer) in de Omgevingsregeling. De aanwijzing van een gedragscode soortenbescherming voorziet voor specifieke activiteiten in een vrijstelling op het verbod om zonder omgevingsvergunning flora- en fauna-activiteiten te verrichten die als vergunningplicht zijn aangewezen in het Besluit activiteiten leefomgeving (Bal). De gedragscode wordt per 1 februari 2027 aangewezen voor een periode van 5 jaar, tot en met 31 januari 2032.\nIn deze toelichting wordt eerst ingegaan op het instrument gedragscode (paragraaf 2), de achtergrond en het doel van de regeling (paragraaf 3) en het juridisch kader voor de aanwijzing van gedragscodes soortenbescherming (paragraaf 4). Vervolgens worden de eisen uit de beleidsregel aanwijzing gedragscode soortenbescherming (paragraaf 5) en de rol van de Rijksdienst voor Ondernemend Nederland (RVO) voorafgaand aan de aanwijzing toegelicht (paragraaf 6). Daarna wordt een kort overzicht gegeven van de inhoud van de gedragscode bosbeheer (paragraaf 7) en de uitkomsten van de consultatie (paragraaf 8). Tot slot is een artikelsgewijze toelichting opgenomen.\nDe Minister van Landbouw, Visserij, Voedselzekerheid en Natuur,\nJ. van Essen"
+    }
+  ]
+}

@@ -44,9 +44,9 @@ from lawc.collectors.nl_op.collections import (
 from lawc.collectors.nl_op.metrics import SKIPPED
 from lawc.collectors.nl_op.publication import (
     LANGUAGE,
-    declared_schema,
     parse_metadata,
     parse_publication,
+    schema_version,
 )
 from lawc.collectors.nl_op.signals import (
     ADDED,
@@ -378,7 +378,9 @@ class NlOpCollector(BaseCollector):
         return dataclasses.replace(snapshot, ref=ref.model_copy(update={"hints": hints}))
 
     def declared_schema_version(self, raw: RawSnapshot) -> str | None:
-        return declared_schema(raw.body)
+        """Never None: a file that declares nothing is named too (`schema_version`), so
+        an unrecognised one counts as drift."""
+        return schema_version(raw)
 
     def parse(self, raw: RawSnapshot) -> NormalizedDocument:
         return parse_publication(raw, schema_versions=self.config.schema_versions)

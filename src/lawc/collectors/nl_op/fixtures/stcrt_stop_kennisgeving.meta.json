@@ -1,0 +1,95 @@
+{
+  "ref": {
+    "native_id": "stcrt-2026-45148",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-45148/1/xml/stcrt-2026-45148.xml",
+    "expression_native_id": "stcrt-2026-45148",
+    "language": "nl",
+    "route": "events",
+    "hints": {
+      "collection": "stcrt",
+      "group": "2026",
+      "version": "1",
+      "metadata": [
+        [
+          "DC.title",
+          "",
+          "Kennisgeving aanwijzingsbesluit Natura 2000-gebied Krammer-Volkerak, Ministerie van Landbouw, Visserij, Voedselzekerheid en Natuur"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-16"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "45148"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-45148"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "ruimtelijk plan of omgevingsdocument"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Landbouw, Visserij, Voedselzekerheid en Natuur"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEIDop.mededelingOver",
+          "",
+          "/akn/nl/officialGazette/stcrt/2026/44254/nld@2026-12-14;1"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Natuur en milieu"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM/1.29/xml/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM.xml"
+        ]
+      ]
+    },
+    "note": "Recorded by hand run 3 on the home server, 2026-12-17 (raw file byte-identical, sha256 checked)."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-45148/1/xml/stcrt-2026-45148.xml",
+  "retrieved_at": "2026-12-17T07:16:41.009883+00:00",
+  "media_type": "application/xml"
+}

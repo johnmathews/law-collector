@@ -1,6 +1,6 @@
 # NL national gazettes and parliamentary papers (officiële publicaties)
 
-**Status:** active. **Last updated:** 2026-12-16. **Last verified:** 2026-12-16 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py), [the restore test](../../tests/e2e/test_restore_withdrawn.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [the restore test](../../tests/e2e/test_restore_withdrawn.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -23,7 +23,7 @@ its identifier.
 | Code | Collection | What it holds | Example |
 | --- | --- | --- | --- |
 | `stb` | **Staatsblad** | Acts of parliament, orders in council and royal decrees, including the decrees that set when an act enters into force. Publication here is what makes them law. | `stb-2026-454` |
-| `stcrt` | **Staatscourant** | The government gazette: ministerial regulations, decisions of agencies, notices and policy rules. The largest national collection. | `stcrt-2026-24909-n1` |
+| `stcrt` | **Staatscourant** | The government gazette: ministerial regulations, decisions of agencies, notices and policy rules, and the *oproepingen* (official notices about people and firms, section 2). The largest national collection. | `stcrt-2026-24909-n1` |
 | `trb` | **Tractatenblad** | Treaties: their text, signature, approval and entry into force for the Kingdom. | `trb-2026-134` |
 | `kst` | **Kamerstukken** | Parliamentary papers: bills, explanatory memoranda, letters from ministers, motions and amendments, grouped in numbered dossiers (one dossier per bill or subject). | `kst-21501-02-3517` (dossier 21501-02, paper 3517) |
 | `h-tk` | **Handelingen** | The verbatim record of the House of Representatives (Tweede Kamer), one publication per agenda item of a sitting. | `h-tk-20262027-13-1` |
@@ -74,6 +74,25 @@ accepts only the framework's keys.
   `Verwijderd`. Once the XML answers 404 or 410, the collector turns that into a
   withdrawal of the work, and the pipeline into a tombstone and one `withdrawn` event ([pipeline §7](../pipeline.md#7-withdrawals-and-tombstones)).
   If the publisher adds the text back, the work is collected and restored (section 3).
+- **Personal data: the oproepingen.** *Oproepingen* are notices that the law requires to
+  be published about named people and firms. In hand run 3 (2026-12-17) they were 153 of
+  the 324 Staatscourant publications, and the courts' insolvency lists 21 more. The run
+  met bailiffs' public notices to people with no
+  known address, guardianship (curatele) and administration orders, calls to the
+  creditors of an estate, divorce notices, courts' summonses of interested parties, and
+  the courts' weekly lists of bankruptcies and debt-restructuring cases. Their text
+  names private people, often with a date and place of birth or a last address. The
+  owner decided on 2026-12-17 that they are collected and served like any other
+  Staatscourant notice. Takedowns are honoured as for any notice: when the publisher
+  removes such a notice's XML (F6), the next run tombstones the work (above). A
+  follow-up on the GDPR position before the paid launch is logged by the coordinator.
+  The repository's golden fixtures hold no real person's data (section 6).
+- **`OVERHEIDop.persoonsgegevens`: stored, not served.** The metadata record of many
+  oproepingen carries this entry: initials, prefix, surname and date of birth. It is
+  stored three times: in the metadata manifestation's blob in Garage, in the staged
+  item's document, and in `expression.source_metadata["record"]`. The API does not serve
+  it: nothing in `src/lawc/api` reads `source_metadata` (checked 2026-12-17). The owner
+  decided to keep it stored.
 
 ## 3. Finding changes: event files and SRU
 
@@ -203,8 +222,9 @@ and a treaty number are shared by several publications, and an alias names one w
 | `source_declared` | false: the source states a publication date, not a validity period |
 | `authoritative` | true for the three gazettes, the Staatsblad, the Staatscourant and the Tractatenblad; false for the parliamentary papers, the Kamerstukken, Handelingen, Aanhangsel and Kamervragen (below) |
 | `authentic_url` | `https://zoek.officielebekendmakingen.nl/<identifier>.html` (a link, never requested) |
-| `schema_version` | the XSD the file declares: `op-consolidated/op-consolidated_2014-05-15` or `OP/2020-10-12` |
+| `schema_version` | the name of what the file declares, one of the versions below (`op-undeclared/stcrt-insolventies` for an insolvency list, which declares none) |
 | `metadata` | `issued`, `available`, `group`, `version`, `document_status` (`Onopgemaakt`, `Opgemaakt na onopgemaakt`), and `record`: every metadata entry as `[name, scheme, content]` |
+| `source_format` | `op-xml`, or `stop-xml` for a STOP delivery |
 
 **Which publications are authoritative.** The API's `authoritative` says whether the
 source states that the text has legal force ([API §6](../api.md#6-provenance)), so it
@@ -257,16 +277,95 @@ published as an empty work. In the seven recorded publications no unit or block 
 empty; how often a whole publication has no text is not yet measured, and the backfill's
 parse failures will show it (a rate above 5% quarantines a run).
 
-**Schema versions.** `source.toml` lists the two XSDs the repository served in the
-recordings of 2026-12-14. `declared_schema_version` reads the file's
-`noNamespaceSchemaLocation` from its first bytes. A file that declares another version
-is counted as schema drift, which quarantines the run (W10), and `parse` refuses it.
+**Schema versions.** `declared_schema_version` reads what a file declares from its first
+bytes: the `noNamespaceSchemaLocation` of an `officiele-publicatie` file, or for a STOP
+delivery its two versions (below). It never returns null: a file that declares nothing is
+named too (below), so every file is counted. A name `source.toml` does not list is
+counted as schema drift, which quarantines the run (W10), and `parse` refuses the file.
+`source.toml` lists nine, named by `schema_from_location` and `stop.py`:
+
+| Version | Declared as | What uses it | In run 3 |
+| --- | --- | --- | --- |
+| `op-consolidated/op-consolidated_2014-05-15` | `.../op-consolidated/op-consolidated_2014-05-15/xsd/...` | most publications of every collection | 431 |
+| `OP/2020-10-12` | `.../OP/2020-10-12/xsd/OP.xsd` | Handelingen (recorded 2026-12-14) | 0 |
+| `oproepingen_schema_hoofdstroom/2014-04-22` | the bare file name `oproepingen_schema_2014-04-22_hoofdstroom.xsd` | oproepingen: bailiffs' notices | 85 |
+| `oproepingen_schema_hoofdstroom/2014-04-28` | the bare file name `oproepingen_schema_2014-04-28_hoofdstroom.xsd` (48), or its repository URL `.../oproepingen_schema_hoofdstroom/2014-04-28/xsd/oproepingen_schema_2014-04-28_hoofdstroom.xsd` (20) | oproepingen: courts, estates, the tax authorities' notices | 68 |
+| `op-xsd/2012-2` | `http://technische-documentatie.oep.overheid.nl/schema/op-xsd-2012-2` | royal honours | 2 |
+| `op-xsd/2012-3` | `.../schema/op-xsd-2012-3` | agencies' and ministries' notices of permit applications, permits and reports under the Omgevingswet | 37 |
+| `stop-uitlevering/1.2.0/Kennisgeving-1.3.0` | STOP delivery 1.2.0 around a `<Kennisgeving schemaversie="1.3.0">` | LVBB notices of environmental decisions (here three nature-protection decisions) | 3 |
+| `stop-uitlevering/1.2.0/BesluitKlassiek` | STOP delivery 1.2.0 around a `<BesluitKlassiek>`, which carries no version | LVBB ministerial regulations | 1 |
+| `op-undeclared/stcrt-insolventies` | nothing: recognised by its metadata (below) | the courts' insolvency lists | 21 |
+
+The bare file names are how the repository names the same XSD files, so they and the URL
+give one version. The oproepingen and 2012 schemas use the elements of the 2014 schema
+(`zakelijke-mededeling`, `circulaire`, `al`, `lijst`, `table`, `illustratie`), so the
+parser needed no change for them; only the list in `source.toml` did.
+
+**No declared schema.** The courts' weekly insolvency lists ("Faillissementen,
+surseances en schuldsaneringen", one per court, 21 in run 3) are `officiele-publicatie`
+files with no `noNamespaceSchemaLocation`. Only they may declare nothing. A file is
+named `op-undeclared/stcrt-insolventies` (listed in `source.toml`), and parsed, when all
+of these hold:
+
+- its first element is `<officiele-publicatie>`, read from the first bytes;
+- its collection is `stcrt`;
+- it has at least one `DC.type` of scheme `OVERHEIDop.Rubriek`, and every one of them is
+  "faillissement, surseance van betaling of schuldsanering". The rule is not the first
+  or the last entry: a list that also carries another rubriek is a new shape;
+- it has an `OVERHEIDop.configuratie` under the master configuration
+  `MC-OEP-StcrtOprofJurKenFail-Web`.
+
+These hold for exactly those 21 of run 3's 648 files. Any other file that declares
+nothing is named `<none>`. That includes a stray body under an insolvency list's
+metadata: an HTML error page, other XML, the body without its root, another root. The
+run counts `<none>` as drift and quarantines, so a list the repository breaks cannot
+fail every run below the 5% failure limit unnoticed. `parse` refuses the file ("declares
+no schema", or for a wrong root "not an officiele-publicatie").
+So a format change that drops the declaration is never accepted silently. (The run
+service ignores a null name, which is why the collector never returns one.) Each
+top-level `divisie` of an insolvency list (a kind of decision: bankruptcies declared,
+ended, debt restructurings...) is a provision, `divisie@<n>`, headed by its title.
+
+**STOP.** A Staatscourant publication made through the LVBB, the national facility for
+Omgevingswet decisions and ministerial regulations, is delivered in STOP (Standaard
+Officiële Publicaties), not as an `officiele-publicatie` file. Its root
+`<OfficielePublicatie schemaversie="1.2.0">` holds IMOP metadata and a text
+(`<tekst:OfficielePublicatie>`: the masthead `Bladaanduiding` and a `Kennisgeving`,
+`BesluitKlassiek` or the like). `stop.py` renames the text elements to their
+`officiele-publicatie` counterparts (`Artikel` and `WijzigArtikel` to `artikel`, `Kop`,
+`Nummer`, `Opschrift`, `Lid`, `Al`, `Lijst`, `Li`, `Noot`, `ExtRef`...) and leaves out the
+masthead; the same builder makes the provisions. So a regulation's articles are units
+(`artikel-I`, `artikel-II`) between the preamble and the closing with its explanatory
+note, and a notice is one block. The work and expression come from the metadata record
+as for any publication; `source_format` is `stop-xml`.
+
+A STOP file has two layers, and both are in its name,
+`stop-uitlevering/<delivery>/<text model>`: the delivery's `schemaversie`, then the text
+model, which is the gazette's first element after the masthead, with its own
+`schemaversie` when it has one. Run 3's notices are `Kennisgeving` 1.3.0, and its
+regulation's `BesluitKlassiek` carries no version. A missing layer is `<none>`. So a new
+delivery version, a new version of a text model and a new text model (`BesluitCompact`,
+say) are each drift. The sniff reads a STOP file whole, because the text model comes
+after metadata of any length.
+
+**Renvooi is refused.** An amendment can be published in renvooi, with the deleted words
+(`VerwijderdeTekst`) and the inserted ones (`NieuweTekst`) in place. `parse` refuses a
+file that has either (`ParseError` naming the element), rather than flagging it. The
+same goes for whole elements. STOP marks an element inserted or removed with
+`wijzigactie`, and an element with any value other than `voegtoe` (inserted, so its text
+is current) is refused; `verwijder` (removed) would otherwise read as current text,
+since the reader keeps no attributes. Run 3 had only `voegtoe` (four table rows of the
+regulation). Read as
+plain text, the deleted words would sit beside the new ones, and the provision would
+say something the regulation does not. Dropping the deleted words would need a sample
+to check against. Run 3 had none; the failure shows up in the run when one comes.
 
 ## 6. Golden fixtures
 
 `src/lawc/collectors/nl_op/fixtures/` holds one case per collection, recorded on
 2026-12-14 from the repository (the XML byte-identical; the metadata entries in the
-reference's `hints`, as `fetch` builds them), plus cases that must fail:
+reference's `hints`, as `fetch` builds them), one case per Staatscourant format of hand
+run 3 (2026-12-17), plus cases that must fail:
 
 | Case | What it covers |
 | --- | --- |
@@ -277,9 +376,27 @@ reference's `hints`, as `fetch` builds them), plus cases that must fail:
 | `h_tk_opening` | `h-tk-20262027-13-1`, the opening of a sitting (schema `OP/2020-10-12`): speaker turns |
 | `ah_tk_answers` | `ah-tk-20262027-621`, seven questions with their answers, footnotes |
 | `kv_tk_questions` | `kv-tk-2026Z27218`, fourteen questions awaiting an answer |
+| `stcrt_omgevingsmelding` | `stcrt-2026-44850`, Rijkswaterstaat's notice of a dredging report (`op-xsd/2012-3`): one block with a list item and a logo |
+| `stcrt_stop_kennisgeving` | `stcrt-2026-45148`, the ministry's notice of a Natura 2000 designation, in STOP (`stop-uitlevering/1.2.0/Kennisgeving-1.3.0`): one block, no masthead, `source_format` `stop-xml` |
+| `stcrt_stop_regeling` | `stcrt-2026-45311`, a ministerial regulation amending the Omgevingsregeling, in STOP (`stop-uitlevering/1.2.0/BesluitKlassiek`), trimmed from 480 KB to 12 KB: preamble, `artikel-I` (the amending article), `artikel-II`, and the closing with the first section of the explanatory note |
+| `stcrt_oproeping_exploot` | invented (`stcrt-2026-90001`): a bailiff's public notice (`oproepingen_schema_hoofdstroom/2014-04-22`, the bare file name) |
+| `stcrt_oproeping_curatele` | invented (`stcrt-2026-90002`): a court's guardianship notice (`oproepingen_schema_hoofdstroom/2014-04-28`, the repository URL) |
+| `stcrt_onderscheidingen` | invented (`stcrt-2026-90003`): royal honours (`op-xsd/2012-2`): an `artikel` with a table |
+| `stcrt_insolventies` | invented (`stcrt-2026-90004`): a court's insolvency list with no declared schema (`op-undeclared/stcrt-insolventies`), shortened to three sections |
 | `unknown_schema` | the Staatsblad file declaring an XSD of 2099 (edited): refused |
 | `event_file` | an event file passed to the parser: refused |
 | `without_metadata` | the Staatsblad file with no metadata in its reference: refused |
+
+**Invented values.** The repository is public, and the oproepingen, the honours and the
+insolvency lists name private people. Those four cases are therefore written for the
+repository: their identifier (`stcrt-2026-9000x`, a number the Staatscourant has not
+reached in 2026), every name, address, date of birth, case number and dossier number in
+the XML and in the metadata record is made up, and the rest follows the structure and
+metadata of a notice of run 3. Their XML is not byte-identical to any publication, and
+each reference's `note` says so. The three recorded cases name no private person. The
+dredging report and the Natura 2000 notice are byte-identical. The regulation keeps only
+the source's bytes, in order, with the rest cut out (its `note` says which parts); it
+names only the signing minister.
 
 The discovery tests replay recorded event files of 2026-12-11 and 2026-12-14, trimmed to
 the events of a few dozen publications (every kept line is byte-identical), and the
@@ -328,10 +445,21 @@ hundred works make one day's replacements a large share.
 
 ## 8. Verification
 
-Verified on 2026-12-14, and the parser and replay again on 2026-12-15:
+Verified on 2026-12-14, the parser and replay again on 2026-12-15, and the Staatscourant
+formats on 2026-12-17:
 
-- `uv run lawc replay nl_op`: every golden fixture matches, re-verified on 2026-12-15
-  after `authoritative` became true for the three gazettes.
+- Hand run 3 on the home server (2026-12-17, 08:06 to 08:21 CET, a two-day lookback)
+  fetched 648 publications, parsed 431 and failed 217 (33%), all Staatscourant, and was
+  quarantined. Its raw files, copied off the server (sha256 checked), were parsed again
+  with this parser: all 648 parse, none with a blank provision, and the sniffed version
+  agrees with the parsed one for every file. Of the 217: oproepingen 2014-04-22 85,
+  2014-04-28 68 (48 bare file name, 20 URL), `op-xsd/2012-3` 37, `op-xsd/2012-2` 2, no
+  schema 21, STOP 4. The 431 that parsed before give the same 2,885 provisions, text for
+  text, as the run staged. No document is skipped. With the sniff of attempt 2, none of
+  the 648 names a schema outside `source.toml`: the 21 insolvency lists are
+  `op-undeclared/stcrt-insolventies`, and the STOP files are 3 `Kennisgeving-1.3.0` and 1
+  `BesluitKlassiek`.
+- `uv run lawc replay nl_op`: 17/17 fixtures match (2026-12-17).
 - `uv run pytest tests/collectors/nl_op`: event-file and SRU readers, discovery on every
   route, the skipped-items counter, `fetch` with its metadata, the parser, the backfill,
   and the stack-backed test that a recorded `Verwijderd` withdraws a published

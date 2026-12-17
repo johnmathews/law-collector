@@ -1,0 +1,165 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stcrt-2026-44850",
+    "type": "staatscourant",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stcrt-2026-44850"
+      }
+    ],
+    "metadata": {
+      "collection": "stcrt",
+      "publication_name": "Staatscourant",
+      "document_types": {
+        "OVERHEIDop.Rubriek": "omgevingsmelding"
+      },
+      "creator": "Rijkswaterstaat"
+    }
+  },
+  "expression": {
+    "native_id": "stcrt-2026-44850",
+    "language": "nl",
+    "title": "Kennisgeving melding voor het -Ontgraven, verplaatsen of toepassen van grond of baggerspecie in de Noordzee te Slijkgat Stellendam",
+    "valid_from": "2026-12-15",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-15",
+    "gazette_ref": "stcrt-2026-44850",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stcrt-2026-44850.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-44850/1/xml/stcrt-2026-44850.xml",
+    "retrieved_at": "2026-12-17T07:08:27.873479Z",
+    "raw_sha256": "d6ea1d5210bf26810de31c693b3bb53961810afbf06ff7b2b42046210942de29",
+    "source_format": "op-xml",
+    "schema_version": "op-xsd/2012-3",
+    "metadata": {
+      "available": "2026-12-15",
+      "group": "2026",
+      "version": "1",
+      "record": [
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "dienst en agentschap"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-DRP-Omgevmelding-3Pas-ZM/2.70/xml/MC-DRP-Omgevmelding-3Pas-ZM.xml"
+        ],
+        [
+          "DC.creator",
+          "OVERHEIDop.DienstAgentschapInstellingOfProject",
+          "Rijkswaterstaat"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "omgevingsmelding"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.authority",
+          "OVERHEIDop.DienstAgentschapInstellingOfProject",
+          "Rijkswaterstaat"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagendaDecentraal",
+          "Ruimte en infrastructuur | Organisatie en beleid"
+        ],
+        [
+          "OVERHEIDop.activiteit",
+          "OVERHEIDop.ActiviteitOmgevingsvergunning",
+          "ruimtelijke ordening"
+        ],
+        [
+          "OVERHEIDop.referentienummer",
+          "",
+          "577245"
+        ],
+        [
+          "DCTERMS.abstract",
+          "",
+          "Omgevingsmelding Havenbedrijf Rotterdam uitvoeren onderhoudsbaggerwerk Slijkgat Stellendam 2027"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "OVERHEIDop.gebiedsmarkering",
+          "OVERHEIDop.locatietype",
+          "Vlak"
+        ],
+        [
+          "OVERHEIDop.geometrieLabel",
+          "",
+          "Gebiedsmarkering"
+        ],
+        [
+          "OVERHEIDop.geometrie",
+          "",
+          "POLYGON ((61801.505 427851.336, 61547.825 428333.496, 61636.865 428351.976, 61877.105 427889.976, 61801.505 427851.336))"
+        ],
+        [
+          "DC.title",
+          "",
+          "Kennisgeving melding voor het -Ontgraven, verplaatsen of toepassen van grond of baggerspecie in de Noordzee te Slijkgat Stellendam"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-15"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "44850"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-44850"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Kennisgeving melding voor het -Ontgraven, verplaatsen of toepassen van grond of baggerspecie in de Noordzee te Slijkgat Stellendam\nDe minister van Infrastructuur en Waterstaat geeft, ingevolge artikel 12 van de Bekendmakingswet, kennis van de ontvangst van een melding op grond van DSO - Besluit activiteiten leefomgeving. De aanvraag met zaaknummer RWSZ2026-00020082 betreft\n- Ontgraven, verplaatsen of toepassen van grond of baggerspecie in de Noordzee\nte Slijkgat Stellendam."
+    }
+  ]
+}

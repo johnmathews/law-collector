@@ -1,0 +1,130 @@
+{
+  "ref": {
+    "native_id": "stcrt-2026-44850",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-44850/1/xml/stcrt-2026-44850.xml",
+    "expression_native_id": "stcrt-2026-44850",
+    "language": "nl",
+    "route": "events",
+    "hints": {
+      "collection": "stcrt",
+      "group": "2026",
+      "version": "1",
+      "metadata": [
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "dienst en agentschap"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEIDop.doctype",
+          "",
+          "Officiële Publicaties, versie 1.1"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-DRP-Omgevmelding-3Pas-ZM/2.70/xml/MC-DRP-Omgevmelding-3Pas-ZM.xml"
+        ],
+        [
+          "DC.creator",
+          "OVERHEIDop.DienstAgentschapInstellingOfProject",
+          "Rijkswaterstaat"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "omgevingsmelding"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.authority",
+          "OVERHEIDop.DienstAgentschapInstellingOfProject",
+          "Rijkswaterstaat"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagendaDecentraal",
+          "Ruimte en infrastructuur | Organisatie en beleid"
+        ],
+        [
+          "OVERHEIDop.activiteit",
+          "OVERHEIDop.ActiviteitOmgevingsvergunning",
+          "ruimtelijke ordening"
+        ],
+        [
+          "OVERHEIDop.referentienummer",
+          "",
+          "577245"
+        ],
+        [
+          "DCTERMS.abstract",
+          "",
+          "Omgevingsmelding Havenbedrijf Rotterdam uitvoeren onderhoudsbaggerwerk Slijkgat Stellendam 2027"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "OVERHEIDop.gebiedsmarkering",
+          "OVERHEIDop.locatietype",
+          "Vlak"
+        ],
+        [
+          "OVERHEIDop.geometrieLabel",
+          "",
+          "Gebiedsmarkering"
+        ],
+        [
+          "OVERHEIDop.geometrie",
+          "",
+          "POLYGON ((61801.505 427851.336, 61547.825 428333.496, 61636.865 428351.976, 61877.105 427889.976, 61801.505 427851.336))"
+        ],
+        [
+          "DC.title",
+          "",
+          "Kennisgeving melding voor het -Ontgraven, verplaatsen of toepassen van grond of baggerspecie in de Noordzee te Slijkgat Stellendam"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-15"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "44850"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-44850"
+        ]
+      ]
+    },
+    "note": "Recorded by hand run 3 on the home server, 2026-12-17 (raw file byte-identical, sha256 checked)."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-44850/1/xml/stcrt-2026-44850.xml",
+  "retrieved_at": "2026-12-17T07:08:27.873479+00:00",
+  "media_type": "application/xml"
+}
