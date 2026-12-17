@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="$lang">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title</title>
+<meta name="description" content="$description">
+<link rel="alternate" hreflang="en" href="/?lang=en">
+<link rel="alternate" hreflang="nl" href="/?lang=nl">
+<link rel="stylesheet" href="/static/landing/tokens.css">
+<link rel="stylesheet" href="/static/landing/landing.css">
+<script src="/static/landing/landing.js"></script>
+</head>
+<body>
+<a class="lp-skip" href="#main">$skip</a>
+<div class="lp-wrap">
+<header class="lp-top">
+  <a class="lp-name" href="/">law-collector</a>
+  <div class="lp-tools">
+    <nav class="lp-nav" aria-label="$nav_label">
+      <a href="/docs">$nav_reference</a>
+      <a href="/guides/">$nav_guides</a>
+    </nav>
+    <div class="lp-switch" role="group" aria-label="$switch_label">$switch</div>
+    <a class="lp-btn lp-btn--primary" href="/app/" data-account data-signed-in="$action_signed_in">$action_signed_out</a>
+  </div>
+</header>
+<main id="main">
+<section class="lp-hero" aria-labelledby="hero-h">
+  <p class="lp-kicker">$kicker</p>
+  <h1 id="hero-h">$headline</h1>
+  <p class="lp-lead">$lead</p>
+</section>
+<section class="lp-section" aria-labelledby="start-h">
+  <h2 id="start-h">$start</h2>
+  <ul class="lp-grid">
+    <li><a class="lp-card" href="/docs"><h3>$card_reference $arrow</h3><p>$card_reference_text</p><span class="lp-path">/docs</span></a></li>
+    <li><a class="lp-card" href="/guides/"><h3>$card_guides $arrow</h3><p>$card_guides_text</p><span class="lp-path">/guides</span></a></li>
+    <li><a class="lp-card" href="/app/"><h3>$card_account $arrow</h3><p>$card_account_text</p><span class="lp-path">/app</span></a></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="get-h">
+  <h2 id="get-h">$get</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>$get_versions</h3><p>$get_versions_text</p></li>
+    <li class="lp-fact"><h3>$get_changes</h3><p>$get_changes_text</p></li>
+    <li class="lp-fact"><h3>$get_provenance</h3><p>$get_provenance_text</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="cover-h">
+  <h2 id="cover-h">$cover</h2>
+  <dl class="lp-cover">
+    <dt>$cover_nl</dt><dd>$cover_nl_text</dd>
+    <dt>$cover_eu</dt><dd>$cover_eu_text</dd>
+  </dl>
+</section>
+</main>
+<footer class="lp-foot">
+  <p>$foot_beta</p>
+  <p>$foot_provenance</p>
+</footer>
+</div>
+</body>
+</html>

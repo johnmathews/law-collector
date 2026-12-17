@@ -35,7 +35,7 @@ CDN_HOSTS = (
 ABSOLUTE_URL = re.compile(r"(?i)\b(?:https?:)?//[a-z0-9.-]+")
 SCALAR_DIR = STATIC_DIR / "scalar" / SCALAR_VERSION
 # Routes outside /v1 that are public on purpose; every other route is under /v1.
-PUBLIC = {"/healthz", "/metrics", "/docs", "/problems/{slug}", "/v1/openapi.json"}
+PUBLIC = {"/", "/healthz", "/metrics", "/docs", "/problems/{slug}", "/v1/openapi.json"}
 # /v1 routes that need a key but are not counted (docs/api.md §2).
 UNCOUNTED = {"/v1/usage"}
 

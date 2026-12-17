@@ -2,6 +2,8 @@
 
 What it serves:
 
+- `/`: the landing page, in English or Dutch (`lawc.api.landing`, docs/landing-page.md),
+  under the web app's policy; its files are under `/static/landing/`.
 - `/v1/...`: the data endpoints. Every module in `lawc.api.routes` that defines `router`
   or `routers` is included, in module-name order; build them with
   `lawc.api.metering.metered_router()`, so each route needs a key and counts against
@@ -59,6 +61,7 @@ from lawc.api.errors import (
     problem_page,
     status_problem,
 )
+from lawc.api.landing import PAGES, choose_language
 from lawc.api.metering import RateLimitHeaders
 from lawc.api.routes.account import NoStore, create_web_api
 from lawc.collectors.registry import Registry
@@ -174,6 +177,9 @@ WEBAPP_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
+# The landing page at / is static: the web app's strict policy, and a page per language.
+LANDING_HEADERS = {**WEBAPP_HEADERS, "Cache-Control": "no-cache", "Vary": "Accept-Language"}
+
 # Vite names every file under assets/ by its content's hash, so it never changes.
 WEBAPP_ASSETS = "assets/"
 IMMUTABLE = "public, max-age=31536000, immutable"
@@ -439,6 +445,15 @@ def create_app(
     # /app/api first: Starlette tries routes in order, so the API wins over the web app.
     app.mount(WEB_API_PREFIX, create_web_api(context), name="app-api")
     app.mount("/app", _WebAppFiles(webapp_dir or WEBAPP_DIR), name="app")
+
+    @app.get("/", include_in_schema=False)
+    def landing(request: Request) -> HTMLResponse:
+        language = choose_language(
+            request.query_params.get("lang"), request.headers.get("accept-language")
+        )
+        return HTMLResponse(
+            PAGES[language], headers={**LANDING_HEADERS, "Content-Language": language}
+        )
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

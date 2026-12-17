@@ -2,7 +2,7 @@ The language switch: two pressed-or-not buttons, EN and NL, that change the inte
 
 ## Use
 
-- One switch per screen: at the foot of the AppShell's side nav, and at the top right of the SignIn page.
+- One switch per screen: at the foot of the AppShell's side nav, and at the top right of the SignIn page. The Landing page draws it as two links (`/?lang=en`, `/?lang=nl`) with `aria-current` on the current one, so it works without scripts; there the server picks the language and no choice is stored.
 - A pill track (`radius-full`) with a 1px `control-border` edge on `panel`. The chosen language is an `ink` fill with `on-ink` text; the other is `ink-secondary` and takes a `tile` fill on hover.
 - Each button shows the two-letter code and carries the language's own name for screen readers, in that language: "English", "Nederlands", each with its `lang` attribute. The group's label is in the current language: "Language" or "Taal".
 - The first visit follows the browser: Dutch when its preferred language starts with `nl`, English otherwise. After a choice, the choice wins.

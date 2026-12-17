@@ -8,7 +8,7 @@
 > format, provenance, the data endpoints (coverage, works as of a date, versions,
 > provisions, diffs, the change feed, publications and search), watches, the reference
 > page at `/docs` and the `lawc keys` command. Read it before adding an endpoint or
-> deploying the API (W18). The subscriber web app at `/app`, its sign-in and its own
+> deploying the API (W18). The landing page at `/` is in [landing page](landing-page.md). The subscriber web app at `/app`, its sign-in and its own
 > endpoints under `/app/api` are in [web app](web-app.md). Why FastAPI and
 > Scalar: [ADR-0008](adr/0008-api-fastapi-scalar-standard-webhooks.md).
 
@@ -47,8 +47,9 @@ and what to do.
 | `GET /v1/watches/{id}/deliveries` | yes | yes | the watch's deliveries, newest first, with every attempt |
 | `GET /v1/usage?days=30` | yes | no | the caller's quota and requests per day |
 | `GET /v1/openapi.json` | no | no | the OpenAPI 3.1 description |
+| `GET /` | no | no | the landing page, in English or Dutch, with links to the reference, the guides and the web app ([landing page](landing-page.md)) |
 | `GET /docs` | no | no | the Scalar reference |
-| `GET /static/...` | no | no | the page's scripts (Scalar and `docs.js`) |
+| `GET /static/...` | no | no | the pages' files: Scalar and `docs.js` for `/docs`, and `landing/` for `/` |
 | `GET /guides/...` | no | no | the API guides, a static site ([section 8.1](#81-the-guides-at-guides)) |
 | `/app/api/...` | no (a session) | no | the web app's own endpoints, behind a session cookie; not in the OpenAPI description ([web app §8](web-app.md#8-the-appapi-endpoints)) |
 | `GET /app/...` | no | no | the subscriber web app, a single-page app ([web app §9](web-app.md#9-serving-the-web-app-at-app)) |

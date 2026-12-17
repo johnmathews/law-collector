@@ -1,6 +1,6 @@
 # law-collector documentation
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the docs gates](../.github/workflows/docs.yml)). **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the docs gates](../.github/workflows/docs.yml)). **Supersedes:** none.
 
 > Purpose
 >
@@ -50,6 +50,9 @@
 - [Terms of service, draft](legal/terms-of-service-draft.md): a draft for legal review,
   not in force: no warranty, the liability cap, attribution duties, keys, quotas and
   acceptable use, with the open questions for the lawyer.
+- [Landing page](landing-page.md): the page at `/`: its words in English and Dutch,
+  how the server picks the language, how its action learns that the visitor is signed
+  in, and its headers and files.
 - [Subscriber web app](web-app.md): accounts and the `lawc accounts` command, sign-in
   and its throttling, sessions and their lifetimes, the cookie, the CSRF and `Origin`
   checks, the local demo account, the `/app/api` endpoints for keys, usage and watches,

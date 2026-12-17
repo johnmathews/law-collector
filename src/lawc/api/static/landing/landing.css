@@ -1,0 +1,80 @@
+/* The landing page at / (docs/landing-page.md), from the design system's roles only:
+   every colour, space, radius and font is a var() from tokens.css. Dark is the .dark
+   class on <html>, which landing.js sets from prefers-color-scheme. */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-sans); font-size: 15px; line-height: 24px; -webkit-font-smoothing: antialiased; }
+a { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+p { margin: 0; }
+h1, h2, h3 { margin: 0; text-wrap: balance; }
+
+.lp-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.lp-skip { position: absolute; left: var(--space-4); top: -100px; padding: var(--space-2) var(--space-3); background: var(--panel); color: var(--ink); border: 1px solid var(--control-border); border-radius: var(--radius-md); }
+.lp-skip:focus { top: var(--space-4); }
+
+.lp-wrap { max-width: 1040px; margin: 0 auto; padding: 0 var(--space-12); }
+
+/* Top row: the name, two quiet links, the language switch and the one primary action. */
+.lp-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-6); padding-block: var(--space-6); }
+.lp-name { font-size: 17px; line-height: 24px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.lp-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; margin-left: auto; gap: var(--space-3) var(--space-6); }
+.lp-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); }
+.lp-nav a { font: 600 14px/20px var(--font-sans); color: var(--ink); text-decoration: none; padding-block: var(--space-3); }
+.lp-nav a:hover { text-decoration: underline; }
+
+.lp-btn { font: 600 15px/20px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 0 18px; border-radius: var(--radius-md); border: 1px solid transparent; text-decoration: none; white-space: nowrap; }
+.lp-btn--primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.lp-btn--primary:hover { background: var(--ink-secondary); border-color: var(--ink-secondary); }
+
+/* The language switch: two links, the current one filled (the LanguageSwitch card). */
+.lp-switch { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--control-border); border-radius: var(--radius-full); background: var(--panel); }
+.lp-switch a { font: 600 13px/18px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 32px; padding: 0 12px; border-radius: var(--radius-full); color: var(--ink-secondary); text-decoration: none; }
+.lp-switch a:hover { background: var(--tile); color: var(--ink); }
+.lp-switch a[aria-current="true"] { background: var(--ink); color: var(--on-ink); }
+
+/* The hero. */
+.lp-hero { padding-block: var(--space-12) var(--space-12); display: grid; gap: var(--space-4); max-width: 44rem; }
+.lp-kicker { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lp-hero h1 { font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.025em; }
+.lp-lead { font-size: 17px; line-height: 27px; color: var(--ink-secondary); max-width: 40rem; }
+
+/* Sections. */
+.lp-section { padding-block: var(--space-8); border-top: 1px solid var(--line); display: grid; gap: var(--space-6); }
+.lp-section > h2 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.lp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
+
+/* Start here: each card is one link. */
+.lp-card { display: grid; gap: var(--space-2); align-content: start; height: 100%; padding: var(--space-6); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); color: var(--ink); text-decoration: none; }
+.lp-card:hover { background: var(--tile); }
+.lp-card h3 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; display: flex; align-items: center; gap: var(--space-2); }
+.lp-card h3 svg { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.lp-card p { color: var(--ink-secondary); }
+.lp-card .lp-path { font-family: var(--font-mono); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+
+/* What you get: plain facts, no cards. */
+.lp-fact h3 { font-size: 16px; line-height: 24px; font-weight: 600; margin-bottom: var(--space-1); }
+.lp-fact p { color: var(--ink-secondary); }
+code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
+
+/* Coverage. */
+.lp-cover { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-3) var(--space-8); margin: 0; }
+.lp-cover dt { font-weight: 600; }
+.lp-cover dd { margin: 0; color: var(--ink-secondary); }
+
+.lp-foot { padding-block: var(--space-8) var(--space-12); border-top: 1px solid var(--line); display: grid; gap: var(--space-2); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+
+@media (prefers-reduced-motion: no-preference) { .lp-btn, .lp-card, a { transition: background-color .12s, text-decoration-thickness .12s; } }
+
+@media (max-width: 640px) {
+  .lp-wrap { padding: 0 var(--space-4); }
+  .lp-top { padding-block: var(--space-4); }
+  .lp-nav { display: none; }
+  .lp-tools { flex-wrap: nowrap; gap: var(--space-3); }
+  .lp-hero { padding-block: var(--space-8); }
+  .lp-hero h1 { font-size: 32px; line-height: 38px; }
+  .lp-card { padding: var(--space-5); }
+  .lp-cover { grid-template-columns: 1fr; gap: var(--space-1); }
+  .lp-cover dd { margin-bottom: var(--space-3); }
+}

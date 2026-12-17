@@ -119,13 +119,15 @@ another origin cannot read any `/app/api` answer.
 `/app/api`, outside every other middleware. `LAWC_ENV=production` refuses a plain
 `http://` entry in `LAWC_WEB_ALLOWED_ORIGINS`.
 
-**The shared origin.** The web app shares its origin with `/guides` and `/docs`. A script
+**The shared origin.** The web app shares its origin with `/guides`, `/docs` and the landing page at `/`. A script
 running on those pages cannot read the cookie, but it could call `/app/api` with it, read
 the CSRF token from `GET /app/api/session` and act as the signed-in subscriber
 ([ADR-0017 §4](adr/0017-web-sign-in-server-side-sessions.md#4-consequences)). So no page
 on the origin runs an inline script: every Content-Security-Policy has
 `script-src 'self'`. The guides' build moves the theme's inline scripts into files
-([API §8.1](api.md#81-the-guides-at-guides)), and `/docs` (Scalar) has none. What still runs there is this
+([API §8.1](api.md#81-the-guides-at-guides)), and `/docs` (Scalar) has none. The landing page's own script
+asks `GET /app/api/session` only to choose the words of its action, and reads only the
+status ([landing page §4](landing-page.md#4-the-action-and-the-session-check)). What still runs there is this
 origin's own script files, and inline styles, which cannot run code. A separate hostname
 for the app would remove the shared origin altogether.
 
@@ -349,7 +351,7 @@ run time; CI's `docker-build` job checks that the image holds `webapp/index.html
 | Command | What it checks |
 | --- | --- |
 | `make web-check` (CI's `web` job) | ESLint with the Vue and accessibility rules, the colour check, `vue-tsc`, the vitest unit tests, `tokens:check`, and the build with its CSP check |
-| `make web-e2e` | Playwright against a running API: sign in, create a key, use it, read its usage, create a watch, delete it, revoke the key, sign out, and the Dutch switch; axe on every screen in light and dark at 1280px and 375px with no serious or critical finding, no sideways scroll at 375px, the focus ring, and no CSP violation in the console |
+| `make web-e2e` | Playwright against a running API. `landing.spec.ts` checks the landing page at `/` ([landing page §6](landing-page.md#6-checks)). `flow.spec.ts`: sign in, create a key, use it, read its usage, create a watch, delete it, revoke the key, sign out, and the Dutch switch; axe on every screen in light and dark at 1280px and 375px with no serious or critical finding, no sideways scroll at 375px, the focus ring, and no CSP violation in the console |
 
 The e2e tests need an API serving the build and the demo account. Locally that is the
 local stack; CI's `e2e` job runs them on every code change against a fresh stack with the
