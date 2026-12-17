@@ -1,6 +1,6 @@
 # NL consolidated legislation (BWB)
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15: the full suite, including [the nl_bwb tests](../../tests/collectors/nl_bwb/test_discover.py) and the 204 outcome in [the fetch tests](../../tests/fetch/test_fetcher.py). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py)). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -124,6 +124,31 @@ The backfill pages through every SRU record (149,326 on 2026-12-14, 150 pages of
 and keeps the toestanden whose validity overlaps the window: `--from 2026-01-01 --to
 2026-12-31` collects the law as it stood during 2026, and `--from 1800-01-01 --to
 9999-12-30` collects everything. It reads each regulation's manifest once.
+
+**Label order in the sweep.** SRU sorts labels as text, so `2026-05-01_10` can arrive
+before `2026-05-01_9`, and the pipeline makes the later-retrieved (on a tie, later-staged)
+of two same-date versions in a run current ([pipeline §3](../pipeline.md#3-publishing-a-staged-document)).
+So the sweep holds the consecutive records of one regulation (after the window, manifest
+and `since` filters) and, when the regulation changes or the records end, yields them in
+label order (withdrawals too). Only a regulation's own records are held, never a page.
+
+- **Buffer cap.** A regulation with 2,000 records held (`REGULATION_BUFFER_CAP`) is
+  logged as a warning and flushed in order; whatever comes for it later is a split.
+- **Splits.** SRU is not known to keep one regulation's records together. The sweep keeps
+  the highest sequence it yielded per regulation and date. A regulation that comes back
+  after it was flushed is logged and counted once per return in
+  `lawc_collector_sweep_split_regulations_total{source="nl_bwb"}`. A returning label
+  below one already yielded for its date is skipped, logged, and counted in
+  `lawc_collector_sweep_stale_labels_skipped_total{source="nl_bwb"}`: it could never be
+  current (the pipeline's `stale` rule). A higher label, or one on a new date, is
+  yielded as usual. Different dates need no order: they apply correctly in any order.
+- **Withdrawals.** A withdrawn toestand (`_deleted="true"`) is yielded in its place in
+  label order and is never skipped or recorded in the map: a withdrawn higher label must
+  not hide a live lower one of its date (with the higher one tombstoned, the lower is
+  current), and a withdrawal returning late is still delivered.
+- **Map bound.** The map holds about 150,000 (regulation, date) entries for the corpus;
+  at 250,000 (`SPLIT_MAP_CAP`) it logs an error once and stops recording, so for
+  regulations not yet recorded a split could again yield a lower label after a higher one.
 
 Run the backfill **before** enabling the daily schedule. The pipeline's hold rule
 measures a run's changed regulations against the regulations already published

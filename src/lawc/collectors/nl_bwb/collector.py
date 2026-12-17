@@ -18,10 +18,12 @@ docs/sources/nl-bwb.md explains the source and every choice here. In short:
 
 import logging
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from datetime import date, datetime, timedelta
 from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo
+
+from prometheus_client import Counter as PrometheusCounter
 
 from lawc.collectors.base import (
     BaseCollector,
@@ -57,6 +59,8 @@ SRU_HOST = "zoekservice.overheid.nl"
 MAX_EVENT_DAYS = 31  # event files read back from today at most; SRU covers older changes
 SRU_PAGE_SIZE = 1000
 MAX_SRU_PAGES = 1000  # 1,000,000 records: a guard against a paging loop, not a limit
+REGULATION_BUFFER_CAP = 2000  # records of one regulation the sweep holds before it flushes them
+SPLIT_MAP_CAP = 250_000  # (regulation, date) entries the sweep remembers; the corpus is ~149,000
 MANIFEST_CACHE = 256  # manifests a backfill keeps, for records of one regulation on two pages
 ALL_RECORDS = "cql.allRecords=1"
 
@@ -64,6 +68,56 @@ EVENTS, SRU, MANIFESTS, SRU_ALL = "events", "sru", "manifests", "sru-all"
 
 # Per named toestand: the last event-file action, or None when only SRU named it.
 Named = dict[str, str | None]
+
+SWEEP_SPLITS = PrometheusCounter(
+    "lawc_collector_sweep_split_regulations",
+    "Regulations whose SRU records came back in a sweep after the regulation was flushed.",
+    ["source"],
+)
+SWEEP_STALE_SKIPPED = PrometheusCounter(
+    "lawc_collector_sweep_stale_labels_skipped",
+    "Toestanden a sweep left out because a higher label of the same date was already yielded.",
+    ["source"],
+)
+
+
+class _Yielded:
+    """The highest sequence a sweep yielded per regulation and date, to catch a split.
+
+    A regulation's records can come back after it was flushed (SRU does not promise to keep
+    them together). A label below one already yielded for its date could never become
+    current, so the sweep leaves it out. Past `SPLIT_MAP_CAP` entries it stops recording.
+    """
+
+    def __init__(self, source: str) -> None:
+        self.source = source
+        self.by_regulation: dict[str, dict[str, int]] = {}
+        self.entries = 0
+        self.full = False
+
+    def stale(self, bwb_id: str, day: str, sequence: int) -> bool:
+        return self.by_regulation.get(bwb_id, {}).get(day, -2) > sequence
+
+    def record(self, bwb_id: str, day: str, sequence: int) -> None:
+        dates = self.by_regulation.get(bwb_id)
+        if dates is not None and day in dates:
+            dates[day] = max(dates[day], sequence)
+            return
+        if self.entries >= SPLIT_MAP_CAP:
+            if not self.full:
+                self.full = True
+                log.error(
+                    "the sweep holds %d (regulation, date) entries and stops recording more: "
+                    "a lower label of a later-returning regulation not yet recorded can be "
+                    "yielded after a higher one of its date",
+                    self.entries,
+                    extra={"source": self.source},
+                )
+            return
+        if dates is None:
+            dates = self.by_regulation[bwb_id] = {}
+        dates[day] = sequence
+        self.entries += 1
 
 
 class NlBwbCollector(BaseCollector):
@@ -232,8 +286,15 @@ class NlBwbCollector(BaseCollector):
         window: tuple[date, date] | None = None,
         since: datetime | None = None,
     ) -> AsyncIterator[DocRef]:
-        """Every SRU record, kept by validity `window` or by manifest change `since`."""
+        """Every SRU record, kept by validity `window` or by manifest change `since`.
+
+        One regulation's records are held and yielded in `label_order` (SRU sorts labels as
+        text: `_10` before `_9`); see docs/sources/nl-bwb.md for the cap and the split rule.
+        """
         cache: OrderedDict[str, Manifest | None] = OrderedDict()
+        yielded = _Yielded(self.config.key)
+        held_id = ""
+        held: list[ManifestExpression] = []
         async for record in self._sru_records(ALL_RECORDS):
             if window is not None and not _overlaps(record, window):
                 continue
@@ -256,7 +317,60 @@ class NlBwbCollector(BaseCollector):
                 continue
             if since is not None and (expression.modified is None or expression.modified < since):
                 continue
-            yield self._reference(record.bwb_id, expression, route)
+            if record.bwb_id != held_id:
+                for ref in self._flush(held_id, held, yielded, route):
+                    yield ref
+                held_id, held = record.bwb_id, []
+                if record.bwb_id in yielded.by_regulation:
+                    SWEEP_SPLITS.labels(source=self.config.key).inc()
+                    log.warning(
+                        "%s: SRU returned its records in two or more runs (a split); labels "
+                        "below one already yielded for their date are skipped",
+                        record.bwb_id,
+                        extra={"source": self.config.key, "native_id": record.bwb_id},
+                    )
+            held.append(expression)
+            if len(held) >= REGULATION_BUFFER_CAP:
+                log.warning(
+                    "%s: %d records held, the buffer cap; yielding them in label order and "
+                    "treating later records of it as a split",
+                    record.bwb_id,
+                    len(held),
+                    extra={"source": self.config.key, "native_id": record.bwb_id},
+                )
+                for ref in self._flush(held_id, held, yielded, route):
+                    yield ref
+                # The regulation's next record takes the change path above: counted as a split.
+                held_id, held = "", []
+        for ref in self._flush(held_id, held, yielded, route):
+            yield ref
+
+    def _flush(
+        self, bwb_id: str, held: list[ManifestExpression], yielded: _Yielded, route: str
+    ) -> Iterator[DocRef]:
+        """The held toestanden of one regulation in label order, minus the stale ones.
+
+        A withdrawal is always yielded and never recorded: a tombstoned label is not current,
+        so it neither is skipped as stale nor makes a live lower label of its date stale.
+        """
+        for expression in sorted(held, key=lambda item: label_order(item.label)):
+            if expression.deleted:
+                yield self._reference(bwb_id, expression, route)
+                continue
+            day, sequence = label_order(expression.label)
+            if yielded.stale(bwb_id, day, sequence):
+                SWEEP_STALE_SKIPPED.labels(source=self.config.key).inc()
+                log.warning(
+                    "%s: %s skipped: a higher label of %s was already yielded, so it could "
+                    "never be current",
+                    bwb_id,
+                    expression.label,
+                    day,
+                    extra={"source": self.config.key, "native_id": bwb_id},
+                )
+                continue
+            yielded.record(bwb_id, day, sequence)
+            yield self._reference(bwb_id, expression, route)
 
     # --- references ------------------------------------------------------------------ #
 

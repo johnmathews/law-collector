@@ -24,7 +24,9 @@ OPEN_END = "9999-12-31"
 def label_order(label: str) -> tuple[str, int]:
     """Sort key of a toestand label: its date, then its sequence number as a number."""
     day, _, sequence = label.rpartition("_")
-    return (day, int(sequence)) if sequence.isdigit() and day else (label, -1)
+    if day and sequence.isascii() and sequence.isdigit():
+        return (day, int(sequence))
+    return (label, -1)
 
 
 def valid_to_from_einddatum(einddatum: str) -> date | None:
