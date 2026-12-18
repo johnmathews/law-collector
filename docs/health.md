@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15: the acceptance runs, and the gauges against the stored verdict after an apply failure, a raising provider, a raising hook, a failed transaction and a release ([the health tests](../tests/health/test_health_stored_verdict.py)); §6's consumer, §7.1's restore at start and §7.3's gauges against the triage and worker tests ([the run and triage jobs](../tests/runs/test_run_jobs.py), [the worker](../tests/runs/test_worker.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-18: the health tests, with [the unverified rule](../tests/health/test_health_unverified.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py) (§10). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -20,7 +20,7 @@ many required fields came back blank, how many documents failed to parse or fetc
 whether the source refused us, whether files declare an unknown schema version),
 compares the volume with the source's own recent history, and gives one of four
 verdicts: `publishable`, `quarantined`, `blocked`, or `held` (W6's hold rule, which the
-evaluator keeps). It then **triages** the run: a list of actions such as "retry",
+evaluator keeps, or too many documents whose declared hash is stale: `unverified`). It then **triages** the run: a list of actions such as "retry",
 "back off and alert" or "open an incident", which the worker's triage job carries out (W12). Once the
 pipeline has stored a verdict, a few Prometheus metrics show it, and Grafana alert rules
 on those metrics send a Pushover notification when a source is stale, blocked,
@@ -38,6 +38,7 @@ change summary the pipeline computed; nothing is fetched again.
 | Null rate per required field | `run.stats["required_fields"]` | `blank / total` for each `health.required_fields` path |
 | Parse and schema failures | `run.stats["failures"]` | (`parse` + `invalid_document`) / `run.fetched_count` |
 | Fetch failures | `run.stats["failures"]` | (`fetch` + `hash_mismatch` + `host_not_allowed`) / documents the run tried to fetch |
+| Unverified rate | `run.stats["unverified"]` | documents kept as `unverified` / `run.fetched_count`: their source declared a size and hash that both differ from the file it serves, a stale record ([fetch layer §4.1](fetch-layer.md#41-declared-hashes-and-integrity)). They were fetched, so they are not fetch failures |
 | Status-class mix | `run.stats["fetch_outcomes"]` | fetch-layer outcomes counted: `ok`, `not_modified`, `no_content`, `blocked`, `not_found`, `gone`, `throttled`, `error` |
 | Blocked | `fetch_outcomes["blocked"]` | requests refused by a WAF, a bot challenge or a 403 |
 | Schema-version change | `run.stats["schema_drift"]` | files declaring a version that `source.toml` does not list (F15) |
@@ -63,7 +64,8 @@ through `first_verdict`, in this order; the first rule that objects decides the 
 |   | `null_rate` | a required field's blank rate is above `health_null_rate_max` | `quarantined` |
 |   | `fetch_failures` | the fetch failure rate is above `health_fetch_failure_rate_max` | `quarantined` |
 |   | `volume` | the volume is anomalously low (section 4) | `quarantined` |
-| 4 | W6's `hold_rule` | the changed share is above `health.change_threshold` | `held` |
+| 4 | `unverified` | the unverified rate is above `health_unverified_rate_max` (daily and manual runs) or `health_unverified_rate_max_backfill` (backfills) | `held` |
+| 5 | W6's `hold_rule` | the changed share is above `health.change_threshold` | `held` |
 | - | none of the above | | `publishable` |
 
 The checks in row 3 form one rule: all of them run, and the reason lists every one
@@ -80,6 +82,14 @@ Why this order:
 - **Quarantine before hold.** A broken parser that blanks every article also "changes"
   every work. Holding it would invite `lawc release`, which would publish the damage.
   Quarantined runs can never be released.
+- **Unverified holds, never quarantines.** An unverified document's text is what the
+  source serves; only its declared hash is stale. Many of them at once (more than 5% by
+  default) are worth a look before they publish, so the run waits for `lawc release`.
+  The reason names the count, the share and the limit, such as `6 of 100 fetched
+  documents (6%, limit 5%) are unverified: ...`. Backfills have a limit of their own,
+  because a backfill reaches the old versions the stale records belong to: the owner
+  can raise it for a large backfill (0.5, say) while a daily run, where a jump in the
+  rate is news, keeps the low one.
 
 The verdict's reason names each failed check with its numbers, for example
 `health checks failed: provisions.text is blank in 120 of 120 values (100%, limit 20%);
@@ -151,6 +161,12 @@ process when `default_verdict_provider()` builds the evaluator.
 | `LAWC_HEALTH_NULL_RATE_MAX` | 0.2 | the highest blank rate a required field may have |
 | `LAWC_HEALTH_PARSE_FAILURE_RATE_MAX` | 0.05 | the highest share of fetched documents that may fail to parse |
 | `LAWC_HEALTH_FETCH_FAILURE_RATE_MAX` | 0.2 | the highest share of documents that may fail to fetch |
+| `LAWC_HEALTH_UNVERIFIED_RATE_MAX` | 0.05 | the highest share of fetched documents that may be `unverified` in a daily or manual run before it is held |
+| `LAWC_HEALTH_UNVERIFIED_RATE_MAX_BACKFILL` | 0.05 | the same, for backfill runs |
+
+The two unverified limits are read with the process's settings when a run is judged
+(`lawc.health.checks.UnverifiedLimits.from_settings()`); `assess(..., limits=...)` takes
+others, for tests.
 
 `health.required_fields` should name only fields a source always fills: a field that is
 legitimately blank in more than a fifth of documents does not belong there. List
@@ -167,7 +183,7 @@ the evaluator's verdict is stored (section 7.1).
 | Verdict | Cause | Actions |
 | --- | --- | --- |
 | `publishable` | | none |
-| `held` | too much changed at once | `await_release`: the owner reviews it and runs `lawc release` |
+| `held` | too much changed at once, or too many unverified documents | `await_release`: the owner reviews it and runs `lawc release` |
 | `blocked` | WAF, bot challenge, 403 | `back_off_and_alert` |
 | `quarantined` | transient: the failures are network errors, 5xx or 429 | `quarantine`, `retry` |
 | `quarantined` | drift: anything else (parse failures, blank fields, schema drift, low volume, 404s, a collector error) | `quarantine`, `try_fallback_route`, `open_incident` |
@@ -293,6 +309,7 @@ alert covers a worker that is down altogether.
 | --- | --- | --- |
 | `lawc_fetch_results_total` | the fetch layer ([§6](fetch-layer.md#6-metrics)) | `host`, `outcome` |
 | `lawc_run_schema_drift_total` | runs ([§6](collectors.md#6-runs)) | `source`, `schema_version` |
+| `lawc_fetch_unverified_total` | runs ([fetch layer §6](fetch-layer.md#6-metrics)) | `source` |
 | `lawc_runs_total` | runs | `source`, `kind`, `status` |
 | `lawc_pipeline_verdicts_total` | the pipeline ([§6](pipeline.md#6-change-events)) | `source`, `verdict` |
 | `lawc_pipeline_change_events_total` | the pipeline | `source`, `kind` |
@@ -326,8 +343,10 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
 
 - `dashboards/law-collector-health.json`: one row per question. Is each source fresh
   (hours since its last good run), what was each source's latest verdict, documents per
-  run against the baseline, changes per run, quarantines by check, fetch outcomes, and
-  schema drift, then the healer's incidents and budget. It reads Prometheus through a
+  run against the baseline, changes per run, quarantines by check, fetch outcomes,
+  schema drift, runs by status and verdict, and unverified documents per day (a rise
+  is a source rewriting files without updating their declared hashes), then the
+  healer's incidents and budget. It reads Prometheus through a
   `datasource` variable, and a `source` variable filters it to some sources.
 - `alerts/health.json`: the alert rules, one group (`law-collector health`) in folder
   `law-collector`, evaluated every minute, each sending to the `Pushover` contact point.
@@ -402,7 +421,14 @@ Verified on 2026-12-14 against Postgres 17 in the local stack with
   the settings (`test_health_thresholds.py`), and the Grafana files
   (`test_health_grafana.py`)
 - `default_verdict_provider()` returns the health evaluator, and `held` results exactly
-  when W6's hold rule says so (`tests/pipeline/test_verdicts.py`)
+  when W6's hold rule says so for a run without unverified documents
+  (`tests/pipeline/test_verdicts.py`)
+- 2026-12-18 (W34), `test_health_unverified.py`: unverified documents are not fetch
+  failures; a rate at the limit publishes, one over it is `held` (never quarantined) with
+  `await_release`; a quarantine still wins; backfills use the backfill limit and other
+  runs the daily one; both settings are in `config.py` and `.env.example`. The nl_bwb
+  stale-manifest test holds a real run and publishes it with `lawc release`
+  ([nl_bwb §8](sources/nl-bwb.md#8-verification))
 - the gauges follow the stored verdict (`test_health_stored_verdict.py`, and the
   health-gauge tests in `tests/pipeline/test_publish.py`): after an apply failure, a
   provider or a baseline query that raises, and a hook that raises, the verdict gauge

@@ -391,7 +391,7 @@ class Fetcher:
 
 
 def verify_body(url: str, body: bytes, expected: ExpectedDigests | None) -> Verification:
-    """Check `body` against the digests a source declared (docs/fetch-layer.md §5).
+    """Check `body` against the digests a source declared (docs/fetch-layer.md §4.1).
 
     - No hash declared: `none`.
     - Every declared hash matches: `verified`.

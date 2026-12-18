@@ -1,6 +1,6 @@
 # Fetch layer and raw snapshot store
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-18 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -36,7 +36,7 @@ async with Fetcher(policies, store) as fetcher:
     result = await fetcher.fetch(
         url,
         prior=PriorSnapshot(sha256=last.sha256, etag=last.etag, last_modified=last.last_modified),
-        expected=ExpectedDigests(sha512=manifest_sha512),
+        expected=ExpectedDigests(sha512=manifest_sha512, size=manifest_size),
     )
 if result.outcome is FetchOutcome.OK:
     parse(result.body)  # result.blob.sha256 and result.blob.key go into raw_snapshot
@@ -46,7 +46,9 @@ if result.outcome is FetchOutcome.OK:
   the stored blob, with nothing downloaded. If the prior blob is no longer in the store,
   no validators are sent, so the document is downloaded again.
 - `expected` checks the hashes a source declares, such as the SHA-512 in a BWB
-  manifest. A mismatch raises `HashMismatchError`, and nothing is stored.
+  manifest. A mismatch raises `HashMismatchError`, and nothing is stored, unless the
+  source declared a size too and that disagrees as well: then the body is kept as
+  `unverified` ([§4.1](#41-declared-hashes-and-integrity)).
 - Per-request `headers` can change `Accept`, for example for CELLAR content
   negotiation. They cannot change the User-Agent.
 - `incomplete_if` names response headers that mark an answer as cut short (CELLAR's
@@ -115,6 +117,43 @@ from the sources' behaviour:
 For failures, `result.body` keeps what the server sent, as evidence for an incident
 bundle. Only `ok` bodies go into the blob store.
 
+### 4.1 Declared hashes and integrity
+
+Some sources declare a hash for each file: the BWB manifest gives every toestand's
+SHA-512 (`hashcode`) and size in bytes. A collector passes them as
+`ExpectedDigests(sha256=..., sha512=..., size=...)` (through `DocRef.sha256`, `sha512`
+and `size`), and `verify_body` checks an `ok` body against them. The result's
+`integrity` (`lawc.fetch.result.Integrity`) says what it found:
+
+| Declared | The body | `integrity` | What happens |
+| --- | --- | --- | --- |
+| no hash | anything | `none` | stored; nothing to check |
+| a hash | matches it | `verified` | stored |
+| a hash and a size | matches neither | `unverified` | stored; `result.mismatch` holds the declared and served hash and size |
+| a hash and a size | the same size, another hash | (raises) | `HashMismatchError`; nothing is stored |
+| a hash, no size | another hash | (raises) | `HashMismatchError`; nothing is stored (as before W34) |
+
+**Why both must disagree.** A body of the declared length whose hash differs looks
+like corruption, in transit or at the source, and is refused. A body whose length *and*
+hash both differ is a different file: the source changed the file and not its record.
+The BWB did so for many toestanden it re-rendered, most in October 2017: a sample of 50
+refused files all had a different size (served/declared 0.36 to 20.5, median 6), none
+the same size with another hash, and each served the same bytes on every request
+([nl_bwb §4.1](sources/nl-bwb.md#41-stale-manifest-entries)). The bytes are what the
+source serves now; refusing them would leave those versions out for good.
+
+**A 304 is checked too.** After `not_modified`, `SourceHttp.get` loads the stored bytes
+and applies the same rule to them, so a file kept as `unverified` stays `unverified` on
+every later run, until the source corrects its record (then it is `verified`).
+
+**What records it.** The raw snapshot (`RawSnapshot.integrity`, `mismatch` and
+`source_last_modified`); the run, which counts it in `run.stats["unverified"]` and
+`lawc_fetch_unverified_total` and never as a failure ([health §2](health.md#2-signals));
+the staged document and, once published, `expression.source_metadata["integrity"]`
+([data model §5](data-model.md#5-provenance)); and the API's `provenance.integrity`
+([API §6](api.md#6-provenance)). A run whose share of unverified documents is over its
+limit is held for review ([health §3](health.md#3-checks-and-the-order-of-the-rules)).
+
 ## 5. Raw snapshot store
 
 `lawc.blobstore` keeps each file under `sha256/ab/cd/<hash>`, where `ab` and `cd` are
@@ -142,6 +181,7 @@ has four operations: `put`, `head`, `get` and `key_for`.
 | `lawc_fetch_requests_total` | `host`, `status_class` | every HTTP exchange, retries included. `status_class` is `2xx` to `5xx`, or `network` when no response came. |
 | `lawc_fetch_request_duration_seconds` | `host`, `status_class` | latency of those exchanges (histogram) |
 | `lawc_fetch_results_total` | `host`, `outcome` | one per `fetch`, by outcome |
+| `lawc_fetch_unverified_total` | `source` | documents a run kept as `unverified` ([§4.1](#41-declared-hashes-and-integrity)); set by the run (`lawc.runs.service`), which knows the source |
 
 Hosts come only from configured policies, so the number of label values stays small.
 

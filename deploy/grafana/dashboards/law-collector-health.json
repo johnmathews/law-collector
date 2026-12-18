@@ -418,13 +418,42 @@
       ]
     },
     {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Unverified documents (stale declared size and hash), per day",
+      "description": "Documents kept as unverified: the source's declared size and hash both differ from the file it serves (a stale record; nl_bwb's 2017 re-renders). Not failures; a run whose share is over LAWC_HEALTH_UNVERIFIED_RATE_MAX (backfills: ..._BACKFILL) is held. docs/health.md section 2.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (source) (increase(lawc_fetch_unverified_total{source=~\"$source\"}[1d]))",
+          "legendFormat": "{{source}}",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
       "id": 13,
       "type": "row",
       "title": "Healer (W11, W12)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 40,
         "w": 24,
         "h": 1
       },
@@ -441,7 +470,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 33,
+        "y": 41,
         "w": 16,
         "h": 5
       },
@@ -475,7 +504,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 33,
+        "y": 41,
         "w": 8,
         "h": 5
       },

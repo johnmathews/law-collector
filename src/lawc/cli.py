@@ -36,6 +36,9 @@ Sources:
                                  estimate its documents and days; collects nothing
     lawc release <run_id>        publish a run the pipeline held for review
     lawc publish <run_id>        publish again a run whose publish died (docs/pipeline.md §8)
+    lawc runs cancel <run_id> [--reason TEXT]
+                                 mark a run stopped by hand `cancelled`, so nothing
+                                 publishes it (docs/operations.md §2)
     lawc replay <source>         re-parse the golden fixtures and compare every field
     lawc new-source <name>       scaffold a source package from the template
 
@@ -44,9 +47,11 @@ only if publishable (docs/pipeline.md).
 
 Exit codes: 0 success (for a run: published, or held for review); 1 a failed or
 quarantined run, a replay mismatch, a discovery or count that broke off, a release that
-could not publish, or an OpenAPI description that could not be built; 2 a usage error (an
-unknown source or key prefix, a bad argument, a route that cannot count or that is for
-backfill only in `lawc run`, a run that is not held, `keys demo` without LAWC_ENV=local,
+could not publish, an OpenAPI description that could not be built, or a `runs cancel`
+refused because the source's run lock is held (the run or its publish is still going);
+2 a usage error (an unknown source, run id or key prefix, a bad argument, a route that
+cannot count or that is for backfill only in `lawc run`, a run that is not held, a run
+already judged for `runs cancel`, `keys demo` without LAWC_ENV=local,
 an account command refused: a taken email, an unknown one, a password too short or
 typed differently twice, `accounts demo` without LAWC_ENV=local); 3 the
 source is busy (a run is in progress or already queued).
@@ -114,6 +119,7 @@ from lawc.pipeline import (
 from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_retention
 from lawc.roles import run_api
+from lawc.runs.cancel import CancelRefusedError, UnknownRunError, cancel_run
 from lawc.runs.jobs import conninfo_from_url, create_app, defer_run
 from lawc.runs.locking import SourceBusyError
 from lawc.runs.replay import FixtureError, format_report, replay_source
@@ -260,6 +266,16 @@ def _parser() -> argparse.ArgumentParser:
 
     publish = commands.add_parser("publish", help="publish again a run whose publish died")
     publish.add_argument("run_id", type=int, help="the run's id: succeeded, with no verdict")
+
+    runs = commands.add_parser("runs", help="manage runs")
+    run_commands = runs.add_subparsers(dest="runs_command", required=True)
+    cancel = run_commands.add_parser(
+        "cancel",
+        help="mark a run stopped by hand cancelled, so nothing publishes it; refused while "
+        "the source's run lock is held",
+    )
+    cancel.add_argument("run_id", type=int, help="the run's id (`lawc run` prints it)")
+    cancel.add_argument("--reason", help="why it is cancelled, kept in run.stats")
 
     replay = commands.add_parser("replay", help="re-parse golden fixtures and compare values")
     replay.add_argument("source")
@@ -563,6 +579,32 @@ async def _release(args: argparse.Namespace, settings: Settings) -> int:
     finally:
         await environment.aclose()
     _print_json(outcome.summary())
+    return EXIT_OK
+
+
+async def _runs(args: argparse.Namespace, settings: Settings) -> int:
+    """`lawc runs cancel`: the run's lock must be free (docs/operations.md §2)."""
+    environment = open_environment(settings)
+    try:
+        cancelled = await cancel_run(
+            environment.engine, environment.session_factory, args.run_id, reason=args.reason
+        )
+    except UnknownRunError as error:
+        _error(str(error))
+        return EXIT_USAGE
+    except CancelRefusedError as error:
+        _error(str(error))
+        return EXIT_USAGE
+    except SourceBusyError as error:
+        _error(
+            f"run {args.run_id} is not cancelled: a run or publish of {error.source_key} holds "
+            "its lock, so it is still going; stop it first (docs/operations.md §2), then "
+            "cancel it"
+        )
+        return EXIT_FAILED
+    finally:
+        await environment.aclose()
+    _print_json(cancelled.summary())
     return EXIT_OK
 
 
@@ -985,6 +1027,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await _release(args, settings)
     if args.command == "publish":
         return await _publish(args, settings)
+    if args.command == "runs":
+        return await _runs(args, settings)
     if args.command == "keys":
         return await _keys(args, settings)
     if args.command == "accounts":

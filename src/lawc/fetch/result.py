@@ -70,7 +70,7 @@ class ExpectedDigests:
     Hex, either case; stored lowercase. `size` is the file's length in bytes, when the
     source declares it too: with it, a body whose size *and* hash both disagree is
     accepted as `unverified` (a stale declaration) instead of raising
-    (docs/fetch-layer.md §5). Without it, any hash mismatch raises.
+    (docs/fetch-layer.md §4.1). Without it, any hash mismatch raises.
     """
 
     sha256: str | None = None
@@ -90,7 +90,7 @@ class ExpectedDigests:
 
 
 class Integrity(StrEnum):
-    """What the source's declared hash says about a body (docs/fetch-layer.md §5).
+    """What the source's declared hash says about a body (docs/fetch-layer.md §4.1).
 
     - `verified`: the source declared a hash, and the body matches it.
     - `unverified`: the source declared a hash and a size, and the body matches

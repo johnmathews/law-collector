@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -304,7 +304,7 @@ source_config)` builds it.
 
 **`integrity`.** Some sources declare a hash for each file (the BWB's manifests give a
 SHA-512 and a size), and the fetch layer checks the bytes against it
-([fetch layer §5](fetch-layer.md#5-declared-hashes-and-integrity)):
+([fetch layer §5](fetch-layer.md#41-declared-hashes-and-integrity)):
 
 - `verified`: the bytes match the declared hash.
 - `unverified`: the source declared a hash and a size, and the file it serves matches

@@ -96,7 +96,7 @@ class DocRef(BaseModel):
     - `sha256`/`sha512`: hashes the source declares (a manifest), checked by the fetch layer.
       `size`: the file's length in bytes, when the source declares that too: a body whose
       size and hash both disagree is then kept as `unverified` (a stale declaration)
-      instead of failing (docs/fetch-layer.md §5).
+      instead of failing (docs/fetch-layer.md §4.1).
     - `accept`: an Accept header for this request only (content negotiation).
     - `route`: the route that discovered it. `note`: a human-readable remark, such as a
       withdrawal reason. `hints`: source-specific JSON the collector passes to itself.

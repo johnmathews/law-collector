@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-17 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -106,6 +106,25 @@ docker logs --follow lawc-backfill
 
 The source's lock keeps the worker's scheduled runs of that source out meanwhile (they
 end `busy`), and a run outside the worker is not triaged, so watch its log.
+
+**Stopping a backfill.** Stopping the container ends the process, not the run: a run
+stopped after discovery stays `succeeded` with no verdict and its staged items, and
+within five minutes the worker's dead-publish sweep publishes what it staged
+([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)). So stop it,
+then cancel its run straight away (`lawc run` printed its id; otherwise the newest run
+of the source):
+
+```bash
+docker stop -t 60 lawc-backfill
+docker compose -f compose.prod.yml exec worker lawc runs cancel <run id> --reason '<why>'
+```
+
+`lawc runs cancel` takes the source's run lock, so it refuses (exit 1, nothing changed)
+while the run or its publish is still going: wait for the container to stop and try
+again. It marks the run `cancelled` with `stats["cancelled"]` (`by`, `reason`, `at`),
+which the sweep and `lawc publish` never touch, and refuses a run that already has a
+verdict (exit 2). Its staged items go with the staging retention (§10.5). To collect the
+window after all, start the backfill again.
 
 **Rolling back.** Set `LAWC_IMAGE_TAG=sha-<short sha>` (a tag `release.yml` pushed) in
 `.env` and run `up` again. If the newer image added a migration, first downgrade with the
