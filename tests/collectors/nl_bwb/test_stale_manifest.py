@@ -29,7 +29,7 @@ from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, Run, RunVerdict
 from lawc.db.models.staging import StagedItem
 from lawc.db.session import create_session_factory
-from lawc.fetch import Fetcher, FetchResult, ManualClock, PriorSnapshot
+from lawc.fetch import Fetcher, FetchResult, HashMismatchError, ManualClock, PriorSnapshot
 from lawc.fetch.result import Integrity, IntegrityMismatch
 from lawc.pipeline import release_run, run_pipeline
 from lawc.runs.service import RunEnvironment
@@ -139,6 +139,27 @@ async def test_the_body_is_kept_as_unverified_and_stays_so_after_a_304(
     assert first.source_last_modified == LAST_MODIFIED
     assert again.not_modified  # the stored bytes, checked against the manifest again
     assert (again.integrity, again.mismatch) == (Integrity.UNVERIFIED, mismatch)
+
+
+async def test_a_304_of_the_declared_size_with_another_hash_raises(
+    nl_bwb: RegisteredSource, api: "BwbApi", pin_today: Callable[[date], None]
+) -> None:
+    """The 304 path applies the fetch layer's rule to the stored bytes: a body of the
+    declared size whose hash differs looks like corruption, so it is refused."""
+    pin_today(date(2026, 12, 18))
+    store = InMemoryBlobStore()
+    async with Fetcher(
+        nl_bwb.config.host_policies(), store, transport=api.transport(), clock=ManualClock()
+    ) as fetcher:
+        collector = nl_bwb.create(SourceHttp(fetcher, store, _Remembered()))
+        [ref] = [ref async for ref in collector.discover(SINCE, route="sru")]
+        # Stored once with nothing declared, so the second GET is conditional.
+        first = await collector.fetch(ref.model_copy(update={"sha512": None, "size": None}))
+        assert first.integrity is Integrity.NONE and not first.not_modified
+        same_size = ref.model_copy(update={"size": SERVED_SIZE})
+        with pytest.raises(HashMismatchError):
+            await collector.fetch(same_size)
+    assert api.requests[-1].headers.get("if-none-match") == '"2017"'
 
 
 @pytest.fixture

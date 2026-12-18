@@ -63,6 +63,7 @@ import argparse
 import asyncio
 import getpass
 import json
+import logging
 import sys
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta
@@ -129,6 +130,8 @@ from lawc.runs.locking import SourceBusyError
 from lawc.runs.replay import FixtureError, format_report, replay_source
 from lawc.runs.service import RunEnvironment, check_arguments
 from lawc.runs.worker import run_worker
+
+log = logging.getLogger("lawc.cli")
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_BUSY = 0, 1, 2, 3
 ONBOARDING = "docs/sources/README.md"
@@ -582,14 +585,36 @@ def _incident_tracker(
 
 async def _heal_after_release(
     settings: Settings, sessions: async_sessionmaker[AsyncSession], run_id: int, source_key: str
-) -> IncidentRecord | None:
+) -> dict[str, Any] | None:
     """A released run is a published one: heal the source's active incident, as the
     worker's triage does for a run judged `publishable` (docs/repair-agent.md §9).
 
-    `on_triage` keeps the worker's rules: an incident a live session is investigating is
-    returned as it is, and a stale one goes to `unhealed` before it heals. The heal is
-    here, not in `release_run`, so a new caller of `release_run` must heal too.
+    Returns the incident as `lawc release` prints it (key and state), or None without
+    one. `on_triage` keeps the worker's rules: an incident a live session is
+    investigating is returned as it is, and a stale one goes to `unhealed` before it
+    heals. An incident a newer run opened or last joined is left open, with
+    `left_open` saying why: releasing an older run says nothing about that failure. The
+    heal is here, not in `release_run`, so a new caller of `release_run` must heal too.
     """
+    tracker = _incident_tracker(settings, sessions)
+    active = await tracker.store.active_for(source_key)
+    if active is None:
+        return None
+    if active.last_run_id > run_id:
+        log.info(
+            "released run is older than the incident's last run: incident left open",
+            extra={
+                "source": source_key,
+                "incident": active.key,
+                "run_id": run_id,
+                "newer_run_id": active.last_run_id,
+            },
+        )
+        return {
+            "key": active.key,
+            "state": active.state.value,
+            "left_open": f"newer failing run {active.last_run_id}",
+        }
     decision = TriageDecision(
         run_id=run_id,
         source_key=source_key,
@@ -600,7 +625,8 @@ async def _heal_after_release(
         route=None,
         transient=False,
     )
-    return await _incident_tracker(settings, sessions).on_triage(decision)
+    record: IncidentRecord | None = await tracker.on_triage(decision)
+    return None if record is None else {"key": record.key, "state": record.state.value}
 
 
 async def _release(args: argparse.Namespace, settings: Settings) -> int:
@@ -611,7 +637,7 @@ async def _release(args: argparse.Namespace, settings: Settings) -> int:
         outcome = await release_run(environment.session_factory, args.run_id, reason=args.reason)
         if outcome.published:
             try:
-                record = await _heal_after_release(
+                incident = await _heal_after_release(
                     settings, environment.session_factory, outcome.run_id, outcome.source_key
                 )
             except Exception as error:  # the run is published; the incident needs a person
@@ -621,9 +647,6 @@ async def _release(args: argparse.Namespace, settings: Settings) -> int:
                     f"be healed ({type(error).__name__}: {error}); it stays open until the "
                     "next publishable run of the worker heals it"
                 )
-            else:
-                if record is not None:
-                    incident = {"key": record.key, "state": record.state.value}
     except ReleaseRefusedError as error:
         _error(str(error))
         return EXIT_USAGE

@@ -74,4 +74,11 @@ The coordinator ruled option (a): `lawc release` now heals the source's active i
 through `IncidentTracker.on_triage` with a `publishable` decision, so the worker's rules
 hold (an investigating incident is left alone; a stale one goes to `unhealed` first). The
 heal sits in the CLI's `_release`, not in `release_run`, so any new caller of
-`release_run` must heal too.
+`release_run` must heal too. After the gate (round 1), a release leaves open an incident
+whose last run is newer than the released run, and prints `left_open` with that run.
+
+## 5. Rolling back
+
+Before rolling back past W34, release or cancel every held run and let any running
+publish finish: staged document references now carry `size`, and `DocRef` forbids extra
+fields, so an older image fails on items W34 staged with `StagedItemError`.

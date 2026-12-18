@@ -129,10 +129,16 @@ window after all, start the backfill again.
 **Releasing a held run.** `lawc release <run id>` publishes it and heals the source's open
 incident, as a publishable worker run does, except while a heal session is investigating it
 (then the next publishable run closes it); it prints the incident's key and state, or null.
+A release does not heal an incident a newer run opened or joined: that incident stays open,
+and the output's `left_open` names the newer failing run.
 
 **Rolling back.** Set `LAWC_IMAGE_TAG=sha-<short sha>` (a tag `release.yml` pushed) in
 `.env` and run `up` again. If the newer image added a migration, first downgrade with the
 newer image: `docker compose -f compose.prod.yml run --rm migrate downgrade <revision>`.
+Before rolling back past W34 (2026-12-18), release or cancel every held run and let any
+running publish finish: an older image cannot read the document references W34 stages
+(they carry the manifest's `size`), so it fails on those staged items with
+`StagedItemError`.
 
 ## 3. Migrations
 

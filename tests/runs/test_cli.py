@@ -208,6 +208,41 @@ async def test_release_heals_the_sources_open_incident(
     assert await _tracker(cli_env).store.active_for("toy_source") is None
 
 
+async def test_release_leaves_open_an_incident_a_newer_run_opened(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    run_id = await _hold_a_run(cli_env, toy_api)
+    toy_api.feed_status = 500
+    assert await cli.main_async(["run", "toy_source"]) == 1  # a newer run fails
+    newer = (await _runs(cli_env))[-1].id
+    assert newer > run_id
+    opened = await _open_incident(cli_env, newer)
+    capsys.readouterr()
+    caplog.set_level("INFO", logger="lawc.cli")
+    assert await cli.main_async(["release", str(run_id)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["published"] is True
+    assert printed["incident"] == {
+        "key": opened.key,
+        "state": "open",
+        "left_open": f"newer failing run {newer}",
+    }
+    active = await _tracker(cli_env).store.active_for("toy_source")
+    assert active is not None and active.key == opened.key
+    assert active.state is IncidentState.OPEN
+    [line] = [r for r in caplog.records if "left open" in r.getMessage()]
+    assert (line.source, line.incident, line.run_id, line.newer_run_id) == (  # type: ignore[attr-defined]
+        "toy_source",
+        opened.key,
+        run_id,
+        newer,
+    )
+
+
 async def test_release_leaves_an_investigating_incident_alone(
     toy_registry: Registry,
     cli_env: RunEnvironment,
