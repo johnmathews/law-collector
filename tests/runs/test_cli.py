@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING, Any
 
 import httpx2
 import pytest
-from sqlalchemy import select
+from prometheus_client import CollectorRegistry
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -19,7 +20,17 @@ from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
 from lawc.config import Settings, get_settings
 from lawc.db.models import ChangeEvent, Run, RunKind, RunVerdict
+from lawc.db.models.healer import Incident
 from lawc.db.session import create_session_factory
+from lawc.healer.incidents import (
+    IncidentMetrics,
+    IncidentRecord,
+    IncidentState,
+    IncidentTracker,
+    SqlIncidentStore,
+)
+from lawc.health.checks import Check
+from lawc.health.triage import Action, TriageDecision
 from lawc.runs import worker as worker_module
 from lawc.runs.service import RunEnvironment, check_arguments
 
@@ -157,6 +168,139 @@ async def test_release_publishes_a_held_run(
     assert run is not None and run.verdict == RunVerdict.PUBLISHABLE
     assert run.verdict_reason is not None and "reviewed the diff" in run.verdict_reason
     assert kinds == ["added", "modified"]
+
+
+def _tracker(env: RunEnvironment) -> IncidentTracker:
+    return IncidentTracker(
+        SqlIncidentStore(env.session_factory), metrics=IncidentMetrics(CollectorRegistry())
+    )
+
+
+async def _open_incident(env: RunEnvironment, run_id: int) -> IncidentRecord:
+    """The incident a quarantined run of the toy opened, as the worker's triage does."""
+    return await _tracker(env).open(
+        TriageDecision(
+            run_id=run_id,
+            source_key="toy_source",
+            verdict=RunVerdict.QUARANTINED,
+            reason="fetch_failures",
+            actions=(Action.OPEN_INCIDENT,),
+            checks=(Check.FETCH_FAILURES,),
+            route=None,
+            transient=False,
+        )
+    )
+
+
+async def test_release_heals_the_sources_open_incident(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run_id = await _hold_a_run(cli_env, toy_api)
+    opened = await _open_incident(cli_env, run_id - 1)
+    capsys.readouterr()
+    assert await cli.main_async(["release", str(run_id)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["published"] is True
+    assert printed["incident"] == {"key": opened.key, "state": "healed"}
+    assert await _tracker(cli_env).store.active_for("toy_source") is None
+
+
+async def test_release_leaves_open_an_incident_a_newer_run_opened(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    run_id = await _hold_a_run(cli_env, toy_api)
+    toy_api.feed_status = 500
+    assert await cli.main_async(["run", "toy_source"]) == 1  # a newer run fails
+    newer = (await _runs(cli_env))[-1].id
+    assert newer > run_id
+    opened = await _open_incident(cli_env, newer)
+    capsys.readouterr()
+    caplog.set_level("INFO", logger="lawc.cli")
+    assert await cli.main_async(["release", str(run_id)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["published"] is True
+    assert printed["incident"] == {
+        "key": opened.key,
+        "state": "open",
+        "left_open": f"newer failing run {newer}",
+    }
+    active = await _tracker(cli_env).store.active_for("toy_source")
+    assert active is not None and active.key == opened.key
+    assert active.state is IncidentState.OPEN
+    [line] = [r for r in caplog.records if "left open" in r.getMessage()]
+    assert (line.source, line.incident, line.run_id, line.newer_run_id) == (  # type: ignore[attr-defined]
+        "toy_source",
+        opened.key,
+        run_id,
+        newer,
+    )
+
+
+async def test_release_leaves_an_investigating_incident_alone(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run_id = await _hold_a_run(cli_env, toy_api)
+    tracker = _tracker(cli_env)
+    opened = await _open_incident(cli_env, run_id - 1)
+    await tracker.transition(opened, IncidentState.INVESTIGATING, detail="session 1")
+    capsys.readouterr()
+    assert await cli.main_async(["release", str(run_id)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["published"] is True
+    assert printed["incident"] == {"key": opened.key, "state": "investigating"}
+    active = await tracker.store.active_for("toy_source")
+    assert active is not None and active.state is IncidentState.INVESTIGATING
+    assert active.detail == "session 1"
+
+
+async def test_release_without_an_incident_publishes_and_changes_nothing(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run_id = await _hold_a_run(cli_env, toy_api)
+    capsys.readouterr()
+    assert await cli.main_async(["release", str(run_id)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["published"] is True
+    assert "incident" in printed and printed["incident"] is None
+    tracker = _tracker(cli_env)
+    assert await tracker.store.active_for("toy_source") is None
+    async with cli_env.session_factory() as session:
+        assert await session.scalar(select(func.count()).select_from(Incident)) == 0
+
+
+async def test_a_release_whose_heal_fails_is_still_published_and_exits_1(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_id = await _hold_a_run(cli_env, toy_api)
+
+    async def broken(*args: object) -> None:
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(cli, "_heal_after_release", broken)
+    capsys.readouterr()
+    assert await cli.main_async(["release", str(run_id)]) == 1
+    out, err = capsys.readouterr()
+    printed = json.loads(out)
+    assert (printed["published"], printed["incident"]) == (True, None)
+    assert f"run {run_id} is published, but its source's incident could not be healed" in err
+    assert "RuntimeError: store down" in err
 
 
 async def test_release_explains_why_it_cannot_release(

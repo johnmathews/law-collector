@@ -6,10 +6,11 @@ docs/sources/nl-bwb.md explains the source and every choice here. In short:
   regulations (BWB-ids) and toestanden that changed (F14: each misses something the
   other reports).
 - **Manifests.** For each named regulation, its manifest gives every toestand's dates,
-  SHA-512 and deletion flag. Discovery yields the toestanden a signal named or whose
+  SHA-512, size and deletion flag. Discovery yields the toestanden a signal named or whose
   manifest entry changed since `since`: a deleted one as a withdrawal, the others as
-  documents carrying the SHA-512 (checked by the fetch layer) and the manifest's dates in
-  `hints`, because the file itself does not state its einddatum.
+  documents carrying the SHA-512 and size (checked by the fetch layer, which keeps a file
+  whose size and hash both disagree as `unverified`: a stale entry) and the manifest's
+  dates in `hints`, because the file itself does not state its einddatum.
 - **Routes.** `events` (both signals), `sru` (SRU only), `manifests` (event files only),
   and `sru-all` (every SRU record: the backfill, and the slowest full sweep).
 
@@ -385,6 +386,7 @@ class NlBwbCollector(BaseCollector):
             language=LANGUAGE,
             route=route,
             sha512=expression.sha512,
+            size=expression.size,
             source_modified=expression.modified,
             hints=expression.hints(),
         )

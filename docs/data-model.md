@@ -1,6 +1,6 @@
 # Data model
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-15 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -137,6 +137,15 @@ API response says where its data came from. Each expression stores:
 - `source_format` and `schema_version`: the format and schema the source declared
 - `run_id`: the run that last wrote it, and `source_metadata` for source fields that
   have no column
+- `source_metadata["integrity"]` (W34, a JSON key, no column): whether the bytes matched
+  the hash the source declared, set by the run from the fetch
+  ([fetch layer §4.1](fetch-layer.md#41-declared-hashes-and-integrity)). Absent when the
+  source declares no hash (the API reports `none`); `{"status": "verified"}`; or, for a
+  stale declaration, `{"status": "unverified", "algorithm", "declared_hash",
+  "served_hash", "declared_size", "served_size", "source_last_modified"}`, the last being
+  the file's `Last-Modified` header or null. A copy collected before 2026-12-18 has no
+  key until it is fetched again. The API shows the status as `provenance.integrity`
+  ([API §6](api.md#6-provenance))
 
 The licence and attribution text come from the source's `source.toml`, not the
 database.

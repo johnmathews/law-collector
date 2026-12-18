@@ -1,6 +1,8 @@
 """The provenance every document-bearing response carries (W14 attaches it)."""
 
+import re
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -10,6 +12,7 @@ from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression
 
 DIGEST = "ab" * 32
+API_DOC = Path(__file__).resolve().parents[2] / "docs" / "api.md"
 
 
 def _expression(**fields: object) -> Expression:
@@ -44,6 +47,7 @@ def test_provenance_for_an_expression_takes_terms_from_source_toml(
         "attribution": "Toy data, no attribution needed.",
         "authoritative": False,
         "authentic_url": None,
+        "integrity": "none",
     }
 
 
@@ -70,3 +74,45 @@ def test_the_schema_documents_every_field() -> None:
     for name, field in schema["properties"].items():
         assert field.get("description"), name
     assert "never the authentic" in schema["description"]
+
+
+@pytest.mark.parametrize(
+    ("metadata", "integrity"),
+    [
+        ({}, "none"),
+        ({"einddatum": "2026-12-04"}, "none"),
+        ({"integrity": {"status": "verified"}}, "verified"),
+        (
+            {
+                "integrity": {
+                    "status": "unverified",
+                    "algorithm": "sha512",
+                    "declared_size": 4521,
+                    "served_size": 37754,
+                }
+            },
+            "unverified",
+        ),
+        ({"integrity": {"status": "something else"}}, "none"),
+        ({"integrity": "verified"}, "none"),
+    ],
+)
+def test_integrity_is_read_from_the_expressions_source_metadata(
+    toy: RegisteredSource, metadata: dict[str, object], integrity: str
+) -> None:
+    provenance = Provenance.for_expression(_expression(source_metadata=metadata), toy.config)
+    assert provenance.integrity == integrity
+
+
+def test_integrity_is_one_of_three_values_in_the_schema() -> None:
+    field = Provenance.model_json_schema()["properties"]["integrity"]
+    assert field["enum"] == ["verified", "unverified", "none"]
+    assert "stale" in field["description"]
+
+
+def test_the_api_doc_explains_the_three_integrity_values() -> None:
+    text = API_DOC.read_text(encoding="utf-8")
+    section = text[text.index("## 6. Provenance") : text.index("## 7.")]
+    assert re.search(r"\| `integrity` \|", section)
+    for value in ("verified", "unverified", "none"):
+        assert re.search(rf"- `{value}`: ", section), value

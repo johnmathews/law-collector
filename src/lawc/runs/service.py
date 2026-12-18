@@ -12,7 +12,11 @@ A run, in order:
    with conditional GETs from `fetch_state`;
 5. for each new reference: a withdrawal goes to the sink; a document is fetched (raw
    bytes into the blob store and `raw_snapshot`), its declared schema version noted,
-   parsed, and handed to the sink. A failing document is counted and the run goes on;
+   parsed, and handed to the sink. A failing document is counted and the run goes on.
+   A document the fetch layer kept as `unverified` (its declared size and hash both
+   disagree: a stale declaration) is not a failure: it is counted in
+   `run.stats["unverified"]` and `lawc_fetch_unverified_total`, and its integrity goes
+   into `expression.metadata["integrity"]` (`with_integrity`) for the sink;
 6. finishes the row in one UPDATE: status, `finished_at`, counts, `schema_versions`,
    `stats` and `error`. `verdict` stays NULL: W10 judges the run. Nothing here writes
    expressions, provisions or change events: W6 does, as a `DocumentSink`.
@@ -54,12 +58,14 @@ from lawc.collectors.base import (
     RawSnapshot,
     SourceHttp,
     blank_counts,
+    with_integrity,
 )
 from lawc.collectors.registry import RegisteredSource
 from lawc.config import Settings
 from lawc.db.models import Run, RunKind, RunStatus, Source
 from lawc.db.session import create_engine, create_session_factory
 from lawc.fetch import Clock, Fetcher, HashMismatchError, HostNotAllowedError
+from lawc.fetch.result import Integrity
 from lawc.runs.fetch_state import DbFetchState
 from lawc.runs.locking import source_lock
 
@@ -70,6 +76,12 @@ SCHEMA_DRIFT = PromCounter(
     "lawc_run_schema_drift",
     "Documents declaring a schema version that the source's source.toml does not list.",
     ["source", "schema_version"],
+)
+UNVERIFIED = PromCounter(
+    "lawc_fetch_unverified",
+    "Documents kept as unverified: the source's declared size and hash both differ from the "
+    "file it serves (a stale declaration).",
+    ["source"],
 )
 MAX_FAILED_DOCUMENTS = 50
 ABANDONED = "abandoned: the process running it ended before it finished"
@@ -147,6 +159,7 @@ class RunOutcome:
     schema_drift: dict[str, int]
     error: str | None
     window: tuple[date, date] | None = None
+    unverified: int = 0
 
     def summary(self) -> dict[str, Any]:
         """The outcome as JSON-ready values (the CLI prints it; jobs return it)."""
@@ -162,6 +175,7 @@ class RunOutcome:
             "parsed": self.parsed,
             "failed": self.failed,
             "withdrawn": self.withdrawn,
+            "unverified": self.unverified,
             "schema_versions": self.schema_versions,
             "schema_drift": self.schema_drift,
             "error": self.error,
@@ -182,6 +196,7 @@ class _Tally:
     fetched: int = 0
     parsed: int = 0
     withdrawn: int = 0
+    unverified: int = 0
     schema_versions: Counter[str] = field(default_factory=Counter)
     failures: Counter[str] = field(default_factory=Counter)
     failed_documents: list[dict[str, Any]] = field(default_factory=list)
@@ -253,6 +268,9 @@ class _Tally:
             self.fail("fetch", ref, f"{type(error).__name__}: {error}")
             return
         self.fetched += 1
+        if raw.integrity is Integrity.UNVERIFIED:
+            self.unverified += 1
+            UNVERIFIED.labels(self.source.key).inc()
 
         try:
             declared = collector.declared_schema_version(raw)
@@ -273,7 +291,7 @@ class _Tally:
         self.parsed += 1
         self.note_required_fields(document)
         if self.sink is not None:
-            await self.sink.document(self.run_id, raw, document)
+            await self.sink.document(self.run_id, raw, with_integrity(document, raw))
 
 
 # --- the run ------------------------------------------------------------------------- #
@@ -431,6 +449,7 @@ def _stats(
         "fetch_outcomes": dict(http.outcomes) if http is not None else {},
         "withdrawn": tally.withdrawn,
         "duplicates": tally.duplicates,
+        "unverified": tally.unverified,
         "failures": dict(tally.failures),
         "failed_documents": tally.failed_documents,
         "required_fields": {
@@ -555,6 +574,7 @@ async def run_source(
         schema_versions=dict(tally.schema_versions),
         schema_drift=drift,
         error=error,
+        unverified=tally.unverified,
     )
     log.info("run finished", extra={"source": source.key, **outcome.summary()})
     return outcome

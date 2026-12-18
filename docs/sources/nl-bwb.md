@@ -1,6 +1,6 @@
 # NL consolidated legislation (BWB)
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py)). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-18 ([the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py), [the stale-manifest tests](../../tests/collectors/nl_bwb/test_stale_manifest.py)). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -24,7 +24,7 @@ through the machine interfaces only.
 | **BWB-id** | The id of one regulation, the same across all its versions. `BWBR` is a national regulation, `BWBV` a treaty. It is the work's native id. | `BWBR0001840` (the Constitution) |
 | **Toestand** | One consolidated version ("state") of a regulation, valid from a start date. Each toestand is one XML file and one expression in law-collector. | `BWBR0001840_2023-02-22_0` |
 | **Label** | The toestand's name within its regulation: the start date plus a sequence number. Two toestanden can start on the same day (`_0`, `_1`), when a second amendment or a correction lands for that date. | `2023-02-22_0` |
-| **Manifest** | One XML file per regulation listing every toestand: its dates, the SHA-512 hash of its file, and whether the file was deleted. | `bwb/BWBR0001840/manifest.xml` |
+| **Manifest** | One XML file per regulation listing every toestand: its dates, the SHA-512 hash and size of its file, and whether the file was deleted. | `bwb/BWBR0001840/manifest.xml` |
 | **Inwerkingtreding** | The date a toestand starts to apply. | `2023-02-22` |
 | **Einddatum** | The last day a toestand applies, **inclusive**. `9999-12-31` means it still applies. The BWB sets it on the old toestand when a newer one arrives, sometimes days later. | `2023-02-21` |
 | **Juriconnect** | The Dutch standard for citing legislation. A reference such as `jci1.3:c:BWBR0001840&artikel=1` names article 1 of the Constitution, whatever the version. | |
@@ -74,9 +74,9 @@ one reference per toestand that a signal named or whose manifest entry changed s
 - a toestand whose file is `_deleted="true"` becomes a **withdrawal** of that expression;
 - a toestand an event file removed (`Verwijderd`, with no later `Toegevoegd`) that the
   manifest no longer lists becomes a withdrawal too;
-- every other one becomes a **document** reference: the file's URL, its SHA-512 from the
-  manifest (the fetch layer refuses a file whose hash differs), and the manifest's dates
-  in `hints`.
+- every other one becomes a **document** reference: the file's URL, its SHA-512 and
+  size from the manifest (the fetch layer refuses a file whose hash differs, unless its
+  size differs too: section 4.1), and the manifest's dates in `hints`.
 
 Toestanden are yielded per regulation in label order (date, then sequence number), so a
 `_1` is always observed after its `_0`. A regulation the repository has no manifest for
@@ -158,6 +158,42 @@ ordinary day can exceed the threshold.
 `lawc discover nl_bwb --date D [--route R]` runs discovery alone through the real fetch
 layer: it reads event files, SRU and manifests, prints every reference and the counts,
 and downloads no toestand file and writes nothing to the database.
+
+### 4.1 Stale manifest entries
+
+**What happens.** For many toestanden the manifest's `hashcode` and `size` describe a
+file the repository has since re-rendered. Backfill window 1 (run 6, versions valid
+from 2020-01-01) was refused 18,447 of 56,803 files for a SHA-512 mismatch on
+2026-12-18. A read-only sample of 50 of them, fetched again:
+
+- in all 50 the declared `size` also differs from the served file (served/declared 0.36
+  to 20.5, median 6.0); none has the declared size with another hash;
+- each served the same bytes on every request (the hash run 6 logged);
+- the files' `Last-Modified` is mostly October 2017 (44), a few 2018 to 2020; the
+  manifests kept the old values.
+
+Run 1 (28 often-amended regulations) met 1 in 1,022; window 1 takes every version valid
+since 2020, including each old regulation's long-standing current one, so about 32%.
+The recorded case is `BWBR0001823` toestand `1997-01-01_0`: its manifest declares 4,521
+bytes, the repository serves 37,754
+([the fixture](../../tests/collectors/nl_bwb/test_stale_manifest.py)).
+
+**The rule.** The collector passes the manifest's size with its hash, and the fetch
+layer keeps a file whose size *and* hash both disagree as `unverified`
+([fetch layer §4.1](../fetch-layer.md#41-declared-hashes-and-integrity)). A file of the
+declared size with another hash is still refused. An entry without a readable `size` is
+checked as before: any hash mismatch refuses the file.
+
+**What it costs.** An unverified version is published like any other (its text is what
+the repository serves), with `integrity: "unverified"` in its provenance
+([API §6](../api.md#6-provenance)) and the declared and served hash and size in
+`source_metadata["integrity"]`. The run counts it in `stats["unverified"]`; a run whose
+unverified share is above `LAWC_HEALTH_UNVERIFIED_RATE_MAX` (daily runs) or
+`LAWC_HEALTH_UNVERIFIED_RATE_MAX_BACKFILL` (backfills), both 0.05 by default, is held
+for the owner's review and published with `lawc release`
+([health §3](../health.md#3-checks-and-the-order-of-the-rules)). The owner can raise the
+backfill limit for the Dutch backfill in the deployment's settings; a jump in the daily
+rate is what needs a person.
 
 ## 5. From a toestand file to a document
 
@@ -271,6 +307,11 @@ Verified on 2026-12-14:
   tests on recorded data, and the stack-backed test that a version whose einddatum is set
   later is updated in place, with no new expression and no change event
   (`test_valid_to_closed_later.py`).
+- 2026-12-18 (W34): `test_stale_manifest.py` takes the recorded stale entry
+  `BWBR0001823` `1997-01-01_0` from manifest to API: the size is read, the file is kept
+  as `unverified` (and stays so after a 304), the run is held at 1 of 1 unverified and
+  `lawc release` publishes it with its integrity record and `provenance.integrity`.
+  `lawc replay nl_bwb` still matches all ten fixtures.
 - `uv run lawc discover nl_bwb --date 2026-12-11` against the live source (2026-12-14,
   every route) found every regulation the 2026-12-11 event file and SRU list for that
   day: the event file names 14 regulations (68 events), SRU 15 (65 records), together 15.

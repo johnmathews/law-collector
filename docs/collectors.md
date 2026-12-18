@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 (re-read against W32's diff; [the collector and run tests](../tests/runs/test_run_service.py), [the run, triage and heal jobs](../tests/runs/test_run_jobs.py), [the worker's queue wiring](../tests/webhooks/test_worker_wiring.py), [stalled jobs and shutdown](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help` on 2026-12-15, `count` on 2026-12-17). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-18 (re-read against W34's diff; [the run tests](../tests/runs/test_run_service.py), [cancelling a run](../tests/runs/test_cli_cancel.py), [the run, triage and heal jobs](../tests/runs/test_run_jobs.py), [stalled jobs](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -208,7 +208,13 @@ green.
 6. For each new `DocRef`: a withdrawal goes to the sink; a document is fetched (the
    bytes into the blob store, a `raw_snapshot` row, `fetch_state` updated), its
    declared schema version counted, parsed, and passed to the sink with its raw
-   snapshot. A document that fails is counted, and the run goes on.
+   snapshot. A document that fails is counted, and the run goes on. A document the
+   fetch layer kept as `unverified` (its declared size and hash both disagree: a stale
+   record, [fetch layer §4.1](fetch-layer.md#41-declared-hashes-and-integrity)) is not a
+   failure: it is counted in `stats["unverified"]` and `lawc_fetch_unverified_total`,
+   and the run puts its integrity into the document's `expression.metadata["integrity"]`
+   (`with_integrity`) before the sink, so the staged document and the published
+   expression's `source_metadata` keep it. `parse` never sees it.
 7. It finishes the row in one update: `status`, `finished_at`, the counts,
    `schema_versions`, `stats` and `error`.
 
@@ -218,7 +224,7 @@ green.
 | --- | --- |
 | `succeeded` | discovery finished, even if some documents failed |
 | `failed` | discovery broke off (a blocked feed, an error in the collector); `error` says why |
-| `cancelled` | the process was stopped mid-run (a worker shutting down) |
+| `cancelled` | the process was stopped mid-run (a worker shutting down), or a person cancelled a run stopped by hand (`lawc runs cancel`, section 7) |
 
 `run_source` leaves `verdict` NULL and writes no expressions, provisions or change
 events. Without a sink, parsed documents are counted and dropped. Scheduled jobs,
@@ -236,10 +242,12 @@ run's items are discovered again.
 | `route`, `since`, `window` | what the run asked for |
 | `fetch_outcomes` | fetch-layer outcomes, counted (`ok`, `not_modified`, `blocked`, ...) |
 | `withdrawn`, `duplicates` | withdrawals seen; repeated `DocRef`s skipped |
+| `unverified` | documents fetched and kept as `unverified` (a stale declared size and hash); not failures. Health holds a run with too many ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
 | `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document` |
 | `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256` |
 | `required_fields` | per `health.required_fields` path: `{"blank": n, "total": n}` over parsed documents |
 | `schema_drift` | only when present: `{"undeclared": {version: count}, "declared": [...]}` |
+| `cancelled` | only for a run cancelled by hand: `{"by": "operator", "reason", "at"}` (`lawc runs cancel`) |
 
 **Schema drift (F15).** Every document's declared schema version is counted in
 `run.schema_versions`, even when parsing fails. A version missing from
@@ -345,7 +353,13 @@ recover. Both are short, so triage waits seconds behind them at most.
   quarantined" alert shows. A republish cancelled by a stopping worker takes its attempt
   back; one queued before the retention cutoff and run after it does nothing. A dead run job is recovered first, in the same pass, so its
   lock no longer hides the source. `lawc publish <run_id>` does the same by hand, with
-  no cap ([pipeline §8](pipeline.md#8-held-and-quarantined-runs)).
+  no cap ([pipeline §8](pipeline.md#8-held-and-quarantined-runs)). A run a person
+  stopped on purpose (`docker stop` on a backfill's one-off container) looks the same,
+  so `lawc runs cancel <run_id>` (W34, `lawc.runs.cancel`) marks it `cancelled` under
+  the source's run lock: the sweep, a publish job already queued for it and `lawc
+  publish` all take only `succeeded` runs with no verdict, so none publishes it. It
+  refuses while the lock is held, and a run that already has a verdict
+  ([operations §2](operations.md#2-deploying-and-upgrading)).
 - `lawc.prune_staged_items`, every hour at minute 17. It deletes the staged items of
   runs that finished more than `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` (14) ago, a
   thousand per transaction and at most twenty transactions per job, then logs how many
@@ -409,8 +423,9 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc backfill <key> --from D --to D [--route R] [--defer]` | collects a date window (inclusive) |
 | `lawc discover <key> --date D [--route R]` | runs discovery alone, from the start of day D (UTC) to now, through the real fetch layer with the source's host policies: prints each reference (kind, native id, version id) and the counts; downloads no document and writes nothing to the database or the blob store |
 | `lawc count <key> [--route R ...] [--from D --to D]` | counts, read-only, the works the routes would read in a backfill (default: every route that can count, and today for both dates), through the real fetch layer: per route the works, estimated documents and days, and with more than one route the sum, the overlap (sum less the distinct count of their union) and the distinct total. Only a `CountsWorks` collector's countable routes can count; anything else is exit `2` ([eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)) |
-| `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)) |
+| `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)), then heals the source's active incident as a publishable worker run does (left alone while a session is investigating it) and prints it as `incident` (key and state, or null); exit `1` if the run published but the heal failed |
 | `lawc publish <run_id>` | publishes a finished run that was never judged, because its publish died (the worker was killed mid-publish); the maintenance sweep does this on its own, at most twice ([held and quarantined runs](pipeline.md#8-held-and-quarantined-runs)); exit `3` while the source is busy |
+| `lawc runs cancel <run_id> [--reason TEXT]` | marks a run stopped by hand `cancelled`, so the dead-publish sweep never publishes it (section 7); exit `1` while the source's run lock is held (nothing changes), `2` for an unknown run or one that already has a verdict; a run already cancelled is left as it is |
 | `lawc replay <key> [--case C] [--update]` | replays golden fixtures (section 4) |
 | `lawc new-source <key> [--dest DIR]` | scaffolds a source package |
 | `lawc keys create --owner O [--label L] [--quota N]` | issues an API key and prints it once; `lawc keys list` lists keys without their secrets, `lawc keys revoke <prefix>` revokes one at once ([keys from the command line](api.md#9-keys-from-the-command-line)) |
@@ -421,8 +436,9 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 also prints, on stderr, why it is held and the `lawc release <run_id>` that publishes
 it; a quarantined one why it is quarantined. Exit codes:
 `0` success (for `run`: the run was published or held); `1` a failed or quarantined
-run, a replay mismatch, a discovery or count that broke off, or a release that could
-not publish; `2` a usage error, such as an unknown source, a route that cannot count, a
-`lawc run` through a backfill-only route, or a run that `release` cannot release (the message says why
-and what to do); `3` the source is busy. In the image the entry point is
+run, a replay mismatch, a discovery or count that broke off, a release that could
+not publish, or a `runs cancel` while the source's run lock is held; `2` a usage error,
+such as an unknown source or run id, a route that cannot count, a `lawc run` through a
+backfill-only route, a run that `release` cannot release or `runs cancel` cannot cancel
+(the message says why and what to do); `3` the source is busy. In the image the entry point is
 `python -m lawc`, so `docker compose run --rm worker run nl_bwb` works too.

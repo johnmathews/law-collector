@@ -34,8 +34,12 @@ Sources:
     lawc count <source> [--route R ...] [--from DATE --to DATE]
                                  count the works a backfill's routes would read, and
                                  estimate its documents and days; collects nothing
-    lawc release <run_id>        publish a run the pipeline held for review
+    lawc release <run_id>        publish a run the pipeline held for review, and heal the
+                                 source's open incident (docs/operations.md §2)
     lawc publish <run_id>        publish again a run whose publish died (docs/pipeline.md §8)
+    lawc runs cancel <run_id> [--reason TEXT]
+                                 mark a run stopped by hand `cancelled`, so nothing
+                                 publishes it (docs/operations.md §2)
     lawc replay <source>         re-parse the golden fixtures and compare every field
     lawc new-source <name>       scaffold a source package from the template
 
@@ -44,9 +48,12 @@ only if publishable (docs/pipeline.md).
 
 Exit codes: 0 success (for a run: published, or held for review); 1 a failed or
 quarantined run, a replay mismatch, a discovery or count that broke off, a release that
-could not publish, or an OpenAPI description that could not be built; 2 a usage error (an
-unknown source or key prefix, a bad argument, a route that cannot count or that is for
-backfill only in `lawc run`, a run that is not held, `keys demo` without LAWC_ENV=local,
+could not publish (or published, but whose source's incident could not be healed), an
+OpenAPI description that could not be built, or a `runs cancel`
+refused because the source's run lock is held (the run or its publish is still going);
+2 a usage error (an unknown source, run id or key prefix, a bad argument, a route that
+cannot count or that is for backfill only in `lawc run`, a run that is not held, a run
+already judged for `runs cancel`, `keys demo` without LAWC_ENV=local,
 an account command refused: a taken email, an unknown one, a password too short or
 typed differently twice, `accounts demo` without LAWC_ENV=local); 3 the
 source is busy (a run is in progress or already queued).
@@ -56,11 +63,12 @@ import argparse
 import asyncio
 import getpass
 import json
+import logging
 import sys
 from collections.abc import Sequence
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import httpx2
 from procrastinate.exceptions import AlreadyEnqueued
@@ -103,6 +111,8 @@ from lawc.config import Settings, get_settings
 from lawc.db.models import Run, RunKind, RunVerdict, Source
 from lawc.db.session import create_engine, create_session_factory
 from lawc.fetch import Clock, Fetcher, FetchError
+from lawc.healer.incidents import IncidentRecord, IncidentTracker, SqlIncidentStore
+from lawc.health.triage import TriageDecision
 from lawc.logging import configure_logging
 from lawc.pipeline import (
     PublishFailedError,
@@ -114,11 +124,14 @@ from lawc.pipeline import (
 from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_retention
 from lawc.roles import run_api
+from lawc.runs.cancel import CancelRefusedError, UnknownRunError, cancel_run
 from lawc.runs.jobs import conninfo_from_url, create_app, defer_run
 from lawc.runs.locking import SourceBusyError
 from lawc.runs.replay import FixtureError, format_report, replay_source
 from lawc.runs.service import RunEnvironment, check_arguments
 from lawc.runs.worker import run_worker
+
+log = logging.getLogger("lawc.cli")
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_BUSY = 0, 1, 2, 3
 ONBOARDING = "docs/sources/README.md"
@@ -260,6 +273,16 @@ def _parser() -> argparse.ArgumentParser:
 
     publish = commands.add_parser("publish", help="publish again a run whose publish died")
     publish.add_argument("run_id", type=int, help="the run's id: succeeded, with no verdict")
+
+    runs = commands.add_parser("runs", help="manage runs")
+    run_commands = runs.add_subparsers(dest="runs_command", required=True)
+    cancel = run_commands.add_parser(
+        "cancel",
+        help="mark a run stopped by hand cancelled, so nothing publishes it; refused while "
+        "the source's run lock is held",
+    )
+    cancel.add_argument("run_id", type=int, help="the run's id (`lawc run` prints it)")
+    cancel.add_argument("--reason", help="why it is cancelled, kept in run.stats")
 
     replay = commands.add_parser("replay", help="re-parse golden fixtures and compare values")
     replay.add_argument("source")
@@ -550,10 +573,80 @@ async def _count(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _incident_tracker(
+    settings: Settings, sessions: async_sessionmaker[AsyncSession]
+) -> IncidentTracker:
+    """The incident tracker as the worker's triage builds it (`HealerRuntime.from_settings`)."""
+    return IncidentTracker(
+        SqlIncidentStore(sessions),
+        stale_after=timedelta(seconds=2 * settings.healer_session_timeout_seconds),
+    )
+
+
+async def _heal_after_release(
+    settings: Settings, sessions: async_sessionmaker[AsyncSession], run_id: int, source_key: str
+) -> dict[str, Any] | None:
+    """A released run is a published one: heal the source's active incident, as the
+    worker's triage does for a run judged `publishable` (docs/repair-agent.md §9).
+
+    Returns the incident as `lawc release` prints it (key and state), or None without
+    one. `on_triage` keeps the worker's rules: an incident a live session is
+    investigating is returned as it is, and a stale one goes to `unhealed` before it
+    heals. An incident a newer run opened or last joined is left open, with
+    `left_open` saying why: releasing an older run says nothing about that failure. The
+    heal is here, not in `release_run`, so a new caller of `release_run` must heal too.
+    """
+    tracker = _incident_tracker(settings, sessions)
+    active = await tracker.store.active_for(source_key)
+    if active is None:
+        return None
+    if active.last_run_id > run_id:
+        log.info(
+            "released run is older than the incident's last run: incident left open",
+            extra={
+                "source": source_key,
+                "incident": active.key,
+                "run_id": run_id,
+                "newer_run_id": active.last_run_id,
+            },
+        )
+        return {
+            "key": active.key,
+            "state": active.state.value,
+            "left_open": f"newer failing run {active.last_run_id}",
+        }
+    decision = TriageDecision(
+        run_id=run_id,
+        source_key=source_key,
+        verdict=RunVerdict.PUBLISHABLE,
+        reason=f"run {run_id} released by hand",
+        actions=(),
+        checks=(),
+        route=None,
+        transient=False,
+    )
+    record: IncidentRecord | None = await tracker.on_triage(decision)
+    return None if record is None else {"key": record.key, "state": record.state.value}
+
+
 async def _release(args: argparse.Namespace, settings: Settings) -> int:
     environment = open_environment(settings)
+    incident: dict[str, Any] | None = None
+    healed = True
     try:
         outcome = await release_run(environment.session_factory, args.run_id, reason=args.reason)
+        if outcome.published:
+            try:
+                incident = await _heal_after_release(
+                    settings, environment.session_factory, outcome.run_id, outcome.source_key
+                )
+            except Exception as error:  # the run is published; the incident needs a person
+                healed = False
+                _error(
+                    f"run {outcome.run_id} is published, but its source's incident could not "
+                    f"be healed ({type(error).__name__}: {error}); it stays open until the "
+                    "next publishable run of the worker heals it"
+                )
     except ReleaseRefusedError as error:
         _error(str(error))
         return EXIT_USAGE
@@ -562,7 +655,33 @@ async def _release(args: argparse.Namespace, settings: Settings) -> int:
         return EXIT_FAILED
     finally:
         await environment.aclose()
-    _print_json(outcome.summary())
+    _print_json({**outcome.summary(), "incident": incident})
+    return EXIT_OK if healed else EXIT_FAILED
+
+
+async def _runs(args: argparse.Namespace, settings: Settings) -> int:
+    """`lawc runs cancel`: the run's lock must be free (docs/operations.md §2)."""
+    environment = open_environment(settings)
+    try:
+        cancelled = await cancel_run(
+            environment.engine, environment.session_factory, args.run_id, reason=args.reason
+        )
+    except UnknownRunError as error:
+        _error(str(error))
+        return EXIT_USAGE
+    except CancelRefusedError as error:
+        _error(str(error))
+        return EXIT_USAGE
+    except SourceBusyError as error:
+        _error(
+            f"run {args.run_id} is not cancelled: a run or publish of {error.source_key} holds "
+            "its lock, so it is still going; stop it first (docs/operations.md §2), then "
+            "cancel it"
+        )
+        return EXIT_FAILED
+    finally:
+        await environment.aclose()
+    _print_json(cancelled.summary())
     return EXIT_OK
 
 
@@ -985,6 +1104,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await _release(args, settings)
     if args.command == "publish":
         return await _publish(args, settings)
+    if args.command == "runs":
+        return await _runs(args, settings)
     if args.command == "keys":
         return await _keys(args, settings)
     if args.command == "accounts":

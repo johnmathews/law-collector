@@ -35,7 +35,8 @@ search hit and change event has it:
               "url": "https://creativecommons.org/publicdomain/zero/1.0/"},
   "attribution": "Bron: Basiswettenbestand, wetten.overheid.nl",
   "authoritative": false,
-  "authentic_url": null
+  "authentic_url": null,
+  "integrity": "verified"
 }
 ```
 
@@ -49,6 +50,19 @@ search hit and change event has it:
 | `attribution` | the text you must show with the data |
 | `authoritative` | whether the source says this text has legal force. The Official Journal does, and consolidations do not. Even when it is true, law-collector's copy is not the authentic version |
 | `authentic_url` | a link to the authentic publication, such as the Official Journal's PDF, when there is one |
+| `integrity` | whether the file matched the hash its source declared for it: `verified`, `unverified` or `none` (below) |
+
+**`integrity`.** Some sources publish a hash of each file, so a copy can be checked
+against it. The Basiswettenbestand does, in each law's manifest.
+
+- `verified`: the file law-collector fetched matches the hash the source declared.
+- `unverified`: the source's record is out of date. Its declared hash and size both
+  differ from the file it serves, usually because the source re-rendered the file later
+  and never updated the record. law-collector keeps the file the source serves now, but
+  cannot check it against an independent hash. Treat the text as you would any copy, and
+  check the authentic version where it matters.
+- `none`: the source declares no hash, or law-collector collected this copy before it
+  recorded the check. Nothing was compared.
 
 A `withdrawn` change event carries no provenance, because its text is no longer served.
 

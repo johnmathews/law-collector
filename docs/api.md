@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -295,10 +295,27 @@ every response that carries a document's data carries its provenance
 | `attribution` | the text a client must show with the data |
 | `authoritative` | whether the source says this text has legal force (the Official Journal does; consolidations are for information only). Even when true, the API's copy is not the authentic version |
 | `authentic_url` | the authentic version, such as the Official Journal PDF, when there is one |
+| `integrity` | whether the bytes matched the hash the source declared for them: `verified`, `unverified` or `none` (below) |
 
-The first four and the last two come from the `expression` row ([data
-model §5](data-model.md#5-provenance)); licence and attribution come from the source's
-`source.toml`. `Provenance.for_expression(expression, source_config)` builds it.
+The first four, `authoritative`, `authentic_url` and `integrity` come from the
+`expression` row ([data model §5](data-model.md#5-provenance)); licence and attribution
+come from the source's `source.toml`. `Provenance.for_expression(expression,
+source_config)` builds it.
+
+**`integrity`.** Some sources declare a hash for each file (the BWB's manifests give a
+SHA-512 and a size), and the fetch layer checks the bytes against it
+([fetch layer §5](fetch-layer.md#41-declared-hashes-and-integrity)):
+
+- `verified`: the bytes match the declared hash.
+- `unverified`: the source declared a hash and a size, and the file it serves matches
+  neither. Its record is stale: it describes an older rendering of the file (the BWB
+  re-rendered many files in 2017 without updating their manifests,
+  [nl_bwb §4.1](sources/nl-bwb.md#41-stale-manifest-entries)). The text is what the
+  source serves now, but no declared hash vouches for it; a client that needs that can
+  filter on it or flag it. A file whose size matches but whose hash does not is never
+  served: law-collector refuses it.
+- `none`: the source declares no hash (eu_cellar and nl_op), or the copy was collected
+  before law-collector recorded the check (2026-12-18), and has not been fetched since.
 
 **Where it appears.** Every `version` object (section 7.2) has a `provenance` member,
 built from the expression it describes, and every response that carries a document's
@@ -431,7 +448,7 @@ A `version` object:
   "provenance": {"source": "nl_bwb", "source_url": "https://repository.officiele-overheidspublicaties.nl/bwb/...",
                  "retrieved_at": "2026-12-14T15:24:43Z", "sha256": "490e35a1...",
                  "licence": {"name": "...", "url": "..."}, "attribution": "...",
-                 "authoritative": false, "authentic_url": null}
+                 "authoritative": false, "authentic_url": null, "integrity": "verified"}
 }
 ```
 

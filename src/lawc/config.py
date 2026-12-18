@@ -97,6 +97,11 @@ class Settings(BaseSettings):
     health_null_rate_max: float = Field(default=0.2, ge=0, lt=1)
     health_parse_failure_rate_max: float = Field(default=0.05, ge=0, lt=1)
     health_fetch_failure_rate_max: float = Field(default=0.2, ge=0, lt=1)
+    # W34: the highest share of fetched documents that may be `unverified` (the source's
+    # declared size and hash both disagree with the file it serves: a stale record) before
+    # the run is held for review, never quarantined. Daily runs, then backfills.
+    health_unverified_rate_max: float = Field(default=0.05, ge=0, le=1)
+    health_unverified_rate_max_backfill: float = Field(default=0.05, ge=0, le=1)
 
     # The API (W13): docs/api.md §3 and §4. A key without a quota of its own may make this
     # many counted requests per UTC day. The contact is named in every 401's "how to get a

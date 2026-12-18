@@ -1,23 +1,28 @@
 """The checks, and the order in which they decide a run's verdict (docs/health.md §3).
 
-`assess` is pure: given a run, its change summary and a baseline, it composes four rules
-with W6's `first_verdict`, and the first that objects decides:
+`assess` is pure: given a run, its change summary, a baseline and the limits, it composes
+five rules with W6's `first_verdict`, and the first that objects decides:
 
 1. `blocked`: a fetch was refused by a WAF, a bot challenge or a 403 -> `blocked`;
 2. W6's `completion_rule`: the run did not succeed -> `quarantined`;
 3. the health checks (schema drift, parse failures, null rates, fetch failures, low
    volume), as one rule -> `quarantined`, naming every check that failed;
-4. W6's `hold_rule`: too much of the collection changed -> `held`.
+4. `unverified` (W34): too many fetched documents kept as `unverified` (a stale declared
+   size and hash) -> `held`;
+5. W6's `hold_rule`: too much of the collection changed -> `held`.
 
 Otherwise the run is `publishable`. W6's rules are called, never re-implemented, so a
-run is `held` exactly when `hold_rule` says so and no earlier rule objects.
+run without unverified documents is `held` exactly when `hold_rule` says so and no
+earlier rule objects.
 """
 
 import calendar
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Self
 
-from lawc.db.models import RunVerdict
+from lawc.config import Settings, get_settings
+from lawc.db.models import RunKind, RunVerdict
 from lawc.health.signals import Baseline, Signals, VolumeBasis, VolumeSignal, measure
 from lawc.health.thresholds import HealthThresholds
 from lawc.pipeline.verdicts import (
@@ -42,7 +47,33 @@ class Check(StrEnum):
     NULL_RATE = "null_rate"
     FETCH_FAILURES = "fetch_failures"
     VOLUME = "volume"
+    UNVERIFIED = "unverified"
     HOLD = "hold"
+
+
+@dataclass(frozen=True, slots=True)
+class UnverifiedLimits:
+    """The highest share of fetched documents that may be `unverified` before a run is
+    held: `daily` for scheduled and manual runs (`LAWC_HEALTH_UNVERIFIED_RATE_MAX`),
+    `backfill` for backfills (`LAWC_HEALTH_UNVERIFIED_RATE_MAX_BACKFILL`). A share equal
+    to the limit passes. The defaults equal the settings' defaults (a test checks).
+    """
+
+    daily: float = 0.05
+    backfill: float = 0.05
+
+    @classmethod
+    def from_settings(cls, settings: Settings | None = None) -> Self:
+        """The limits the settings configure (default: the process's settings)."""
+        settings = settings or get_settings()
+        return cls(
+            daily=settings.health_unverified_rate_max,
+            backfill=settings.health_unverified_rate_max_backfill,
+        )
+
+    def for_kind(self, kind: RunKind) -> float:
+        """The limit for a run of this kind."""
+        return self.backfill if kind is RunKind.BACKFILL else self.daily
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +209,25 @@ def _health(
     return found
 
 
+def _unverified(review: RunReview, signals: Signals, limits: UnverifiedLimits) -> list[Finding]:
+    """Rule 4: too many documents kept as `unverified` hold the run for review."""
+    kind = review.run.kind
+    limit = limits.for_kind(kind)
+    if signals.unverified_rate <= limit:
+        return []
+    which = "backfill limit" if kind is RunKind.BACKFILL else "limit"
+    return [
+        Finding(
+            Check.UNVERIFIED,
+            RunVerdict.HELD,
+            f"{signals.unverified} of {signals.parse_attempts} fetched documents "
+            f"({signals.unverified_rate:.0%}, {which} {limit:.0%}) are unverified: the "
+            "source's declared size and hash both differ from the file it serves (a stale "
+            f"record); review a sample, then `lawc release {review.run.id}`",
+        )
+    ]
+
+
 # --- composing the rules -------------------------------------------------------------- #
 
 
@@ -239,21 +289,42 @@ def _joined(findings: list[Finding]) -> VerdictRule:
     return rule
 
 
+def _holding(findings: list[Finding]) -> VerdictRule:
+    """A rule that holds the run with every finding's reason, or does not object."""
+
+    def rule(review: RunReview) -> Verdict | None:
+        if not findings:
+            return None
+        return Verdict(RunVerdict.HELD, "; ".join(finding.reason for finding in findings))
+
+    return rule
+
+
 def assess(
-    review: RunReview, baseline: Baseline, thresholds: HealthThresholds | None = None
+    review: RunReview,
+    baseline: Baseline,
+    thresholds: HealthThresholds | None = None,
+    *,
+    limits: UnverifiedLimits | None = None,
 ) -> Assessment:
-    """The run's verdict, from its signals and W6's rules, in the order of section 3."""
+    """The run's verdict, from its signals and W6's rules, in the order of section 3.
+
+    `limits` default to the process's settings (`UnverifiedLimits.from_settings()`).
+    """
     thresholds = thresholds or HealthThresholds()
+    limits = limits or UnverifiedLimits.from_settings()
     signals = measure(review, baseline, thresholds)
     blocked = _blocked(signals)
     health = _health(review, signals, baseline, thresholds)
     completion = _as_finding(Check.COMPLETION, completion_rule(review), transient=signals.transient)
+    unverified = _unverified(review, signals, limits)
     held = _as_finding(Check.HOLD, hold_rule(review))
 
     rules: list[tuple[VerdictRule, list[Finding]]] = [
         (_joined(blocked), blocked),
         (completion_rule, completion),
         (_joined(health), health),
+        (_holding(unverified), unverified),
         (hold_rule, held),
     ]
     verdict = first_verdict(review, *(rule for rule, _ in rules))
@@ -265,6 +336,6 @@ def assess(
     return Assessment(
         verdict=verdict,
         signals=signals,
-        findings=tuple(blocked + completion + health + held),
+        findings=tuple(blocked + completion + health + unverified + held),
         causes=tuple(causes),
     )
