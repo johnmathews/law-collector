@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-18 (re-read against W34's diff; [the run tests](../tests/runs/test_run_service.py), [cancelling a run](../tests/runs/test_cli_cancel.py), [the run, triage and heal jobs](../tests/runs/test_run_jobs.py), [stalled jobs](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-19 (re-read against W35's and W34's diffs; [the run tests](../tests/runs/test_run_service.py), [cancelling a run](../tests/runs/test_cli_cancel.py), [the run, triage and heal jobs](../tests/runs/test_run_jobs.py), [stalled jobs](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >

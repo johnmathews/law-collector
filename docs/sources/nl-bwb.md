@@ -260,10 +260,15 @@ files, which quarantined run 8 on 2026-12-19 before 2015-2 was listed.
 
 ## 6. Golden fixtures
 
-`src/lawc/collectors/nl_bwb/fixtures/` holds eleven cases, recorded from the repository
-(the bytes are byte-identical to the source). The ten from 2026-12-14 each match their
-manifest's SHA-512. `toestand_2015_2` does not: its manifest entry is stale (§4.1),
-declaring 3,683 bytes for a 20,984-byte file.
+`src/lawc/collectors/nl_bwb/fixtures/` holds eleven cases (table below):
+
+- The seven toestanden recorded on 2026-12-14 are byte-identical to the source, and each
+  matches its manifest's SHA-512.
+- `toestand_2015_2` (2026-12-19) is byte-identical too, but does not match: its manifest
+  entry is stale (§4.1), declaring 3,683 bytes for a 20,984-byte file.
+- `manifest_not_toestand` is a recorded manifest as served; a manifest declares no hash
+  of its own.
+- `unknown_schema` is edited, and `challenge_page` is synthetic.
 
 | Case | What it covers |
 | --- | --- |
