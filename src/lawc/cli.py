@@ -34,7 +34,8 @@ Sources:
     lawc count <source> [--route R ...] [--from DATE --to DATE]
                                  count the works a backfill's routes would read, and
                                  estimate its documents and days; collects nothing
-    lawc release <run_id>        publish a run the pipeline held for review
+    lawc release <run_id>        publish a run the pipeline held for review, and heal the
+                                 source's open incident (docs/operations.md §2)
     lawc publish <run_id>        publish again a run whose publish died (docs/pipeline.md §8)
     lawc runs cancel <run_id> [--reason TEXT]
                                  mark a run stopped by hand `cancelled`, so nothing
@@ -47,7 +48,8 @@ only if publishable (docs/pipeline.md).
 
 Exit codes: 0 success (for a run: published, or held for review); 1 a failed or
 quarantined run, a replay mismatch, a discovery or count that broke off, a release that
-could not publish, an OpenAPI description that could not be built, or a `runs cancel`
+could not publish (or published, but whose source's incident could not be healed), an
+OpenAPI description that could not be built, or a `runs cancel`
 refused because the source's run lock is held (the run or its publish is still going);
 2 a usage error (an unknown source, run id or key prefix, a bad argument, a route that
 cannot count or that is for backfill only in `lawc run`, a run that is not held, a run
@@ -63,9 +65,9 @@ import getpass
 import json
 import sys
 from collections.abc import Sequence
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import httpx2
 from procrastinate.exceptions import AlreadyEnqueued
@@ -108,6 +110,8 @@ from lawc.config import Settings, get_settings
 from lawc.db.models import Run, RunKind, RunVerdict, Source
 from lawc.db.session import create_engine, create_session_factory
 from lawc.fetch import Clock, Fetcher, FetchError
+from lawc.healer.incidents import IncidentRecord, IncidentTracker, SqlIncidentStore
+from lawc.health.triage import TriageDecision
 from lawc.logging import configure_logging
 from lawc.pipeline import (
     PublishFailedError,
@@ -566,10 +570,60 @@ async def _count(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _incident_tracker(
+    settings: Settings, sessions: async_sessionmaker[AsyncSession]
+) -> IncidentTracker:
+    """The incident tracker as the worker's triage builds it (`HealerRuntime.from_settings`)."""
+    return IncidentTracker(
+        SqlIncidentStore(sessions),
+        stale_after=timedelta(seconds=2 * settings.healer_session_timeout_seconds),
+    )
+
+
+async def _heal_after_release(
+    settings: Settings, sessions: async_sessionmaker[AsyncSession], run_id: int, source_key: str
+) -> IncidentRecord | None:
+    """A released run is a published one: heal the source's active incident, as the
+    worker's triage does for a run judged `publishable` (docs/repair-agent.md §9).
+
+    `on_triage` keeps the worker's rules: an incident a live session is investigating is
+    returned as it is, and a stale one goes to `unhealed` before it heals. The heal is
+    here, not in `release_run`, so a new caller of `release_run` must heal too.
+    """
+    decision = TriageDecision(
+        run_id=run_id,
+        source_key=source_key,
+        verdict=RunVerdict.PUBLISHABLE,
+        reason=f"run {run_id} released by hand",
+        actions=(),
+        checks=(),
+        route=None,
+        transient=False,
+    )
+    return await _incident_tracker(settings, sessions).on_triage(decision)
+
+
 async def _release(args: argparse.Namespace, settings: Settings) -> int:
     environment = open_environment(settings)
+    incident: dict[str, Any] | None = None
+    healed = True
     try:
         outcome = await release_run(environment.session_factory, args.run_id, reason=args.reason)
+        if outcome.published:
+            try:
+                record = await _heal_after_release(
+                    settings, environment.session_factory, outcome.run_id, outcome.source_key
+                )
+            except Exception as error:  # the run is published; the incident needs a person
+                healed = False
+                _error(
+                    f"run {outcome.run_id} is published, but its source's incident could not "
+                    f"be healed ({type(error).__name__}: {error}); it stays open until the "
+                    "next publishable run of the worker heals it"
+                )
+            else:
+                if record is not None:
+                    incident = {"key": record.key, "state": record.state.value}
     except ReleaseRefusedError as error:
         _error(str(error))
         return EXIT_USAGE
@@ -578,8 +632,8 @@ async def _release(args: argparse.Namespace, settings: Settings) -> int:
         return EXIT_FAILED
     finally:
         await environment.aclose()
-    _print_json(outcome.summary())
-    return EXIT_OK
+    _print_json({**outcome.summary(), "incident": incident})
+    return EXIT_OK if healed else EXIT_FAILED
 
 
 async def _runs(args: argparse.Namespace, settings: Settings) -> int:

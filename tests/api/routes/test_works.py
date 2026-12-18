@@ -166,6 +166,7 @@ async def test_a_works_document_carries_the_work_version_provisions_and_provenan
             "attribution": version["provenance"]["attribution"],
             "authoritative": False,
             "authentic_url": None,
+            "integrity": "none",
         },
     }
     assert version["provenance"]["licence"]["name"]

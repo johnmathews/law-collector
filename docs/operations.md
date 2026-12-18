@@ -126,6 +126,10 @@ which the sweep and `lawc publish` never touch, and refuses a run that already h
 verdict (exit 2). Its staged items go with the staging retention (§10.5). To collect the
 window after all, start the backfill again.
 
+**Releasing a held run.** `lawc release <run id>` publishes it and heals the source's open
+incident, as a publishable worker run does, except while a heal session is investigating it
+(then the next publishable run closes it); it prints the incident's key and state, or null.
+
 **Rolling back.** Set `LAWC_IMAGE_TAG=sha-<short sha>` (a tag `release.yml` pushed) in
 `.env` and run `up` again. If the newer image added a migration, first downgrade with the
 newer image: `docker compose -f compose.prod.yml run --rm migrate downgrade <revision>`.

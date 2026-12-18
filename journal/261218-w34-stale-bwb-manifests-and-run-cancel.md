@@ -69,3 +69,9 @@ those come only from the worker's triage job, which the worker's health evaluato
 when it judges a run. A run judged in a one-off container (`lawc run`, `lawc backfill`)
 is not triaged either. So incident `20261218-9d859b` closes when a worker-run nl_bwb job
 (`--defer`) is judged `publishable`, not when a held run is released.
+
+The coordinator ruled option (a): `lawc release` now heals the source's active incident
+through `IncidentTracker.on_triage` with a `publishable` decision, so the worker's rules
+hold (an investigating incident is left alone; a stale one goes to `unhealed` first). The
+heal sits in the CLI's `_release`, not in `release_run`, so any new caller of
+`release_run` must heal too.
