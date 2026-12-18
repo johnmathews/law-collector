@@ -8,8 +8,11 @@ jurisdiction = "NL"
 enabled = false
 description = "Dutch consolidated legislation: acts, decrees, regulations and treaties, every version."
 # The BWB-toestand XSD versions the parser understands (F15): read from each file's
-# xsi:noNamespaceSchemaLocation. The repository served only 2016-1 on 2026-12-14.
-schema_versions = ["toestand_2016-1"]
+# xsi:noNamespaceSchemaLocation. The W35 survey (2026-12-19) found these two: files last
+# rendered before the 2017 re-render still declare 2015-2, a strict subset of 2016-1
+# (docs/sources/nl-bwb.md §5). Any other version stays a parse error and quarantines
+# the run: the format-drift alarm.
+schema_versions = ["toestand_2015-2", "toestand_2016-1"]
 
 [endpoints]
 # Event files (<repository>/_events/<day>.xml), manifests and toestand files.

@@ -1,6 +1,6 @@
 # NL consolidated legislation (BWB)
 
-**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-18 ([the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py), [the stale-manifest tests](../../tests/collectors/nl_bwb/test_stale_manifest.py)). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-19. **Last verified:** 2026-12-19 ([the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py), [the stale-manifest tests](../../tests/collectors/nl_bwb/test_stale_manifest.py), [the schema-version tests](../../tests/collectors/nl_bwb/test_toestand.py)). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -238,16 +238,32 @@ provisions.
 
 Articles marked `vervallen` (repealed) stay, with their "[Vervallen per ...]" text.
 
-**Schema versions.** `source.toml` lists `toestand_2016-1`, the only version the
-repository served on 2026-12-14. `declared_schema_version` reads it from the first bytes
-of the file. A file that declares another version is counted as schema drift by the run,
-and `parse` refuses it, so no text parsed against an unknown schema is published.
+**Schema versions.** `source.toml` lists the versions the parser accepts.
+`declared_schema_version` reads a file's version from its first bytes. A file that
+declares a version not on the list is counted as schema drift by the run, and `parse`
+refuses it, so no text parsed against an unknown schema is published and the run is
+quarantined. That check is the format-drift alarm, and it stays.
+
+| Version | Accepted since | How it differs from 2016-1 |
+| --- | --- | --- |
+| `toestand_2016-1` | 2026-12-14 | the reference |
+| `toestand_2015-2` | 2026-12-19 (W35) | a strict subset: 2016-1 only adds `deel` inside `regeling-tekst` and the `redactie/@type` values `noodwetgeving` and `markering`; nothing is removed or renamed, so the same rules apply |
+
+The version follows when the repository last rendered the file, not the law's date.
+Files last written between January and September 2016 declare 2015-2. Files written
+from December 2016 on, including the October 2017 re-render, declare 2016-1. In a
+survey on 2026-12-19, 124 of 308 random toestand files from before 2020 declared 2015-2:
+26% in 2010–2019, 54% in 2000–2009 and 43% before 2000. No other version turned up. The
+repository publishes no listing of its schemas (`/Schema/BWB-toestand/` answers 404), so
+the list comes from that sample. Window 1 of the backfill (from 2020) met only six 2015-2
+files, which quarantined run 8 on 2026-12-19 before 2015-2 was listed.
 
 ## 6. Golden fixtures
 
-`src/lawc/collectors/nl_bwb/fixtures/` holds ten cases, recorded on 2026-12-14 from the
-repository (the bytes are byte-identical to the source; each SHA-512 matches its
-manifest):
+`src/lawc/collectors/nl_bwb/fixtures/` holds eleven cases, recorded from the repository
+(the bytes are byte-identical to the source). The ten from 2026-12-14 each match their
+manifest's SHA-512. `toestand_2015_2` does not: its manifest entry is stale (§4.1),
+declaring 3,683 bytes for a 20,984-byte file.
 
 | Case | What it covers |
 | --- | --- |
@@ -256,6 +272,7 @@ manifest):
 | `treaty` | treaty `BWBV0001716_2026-06-25_0`: four treaty texts, preambles, closing formula, a tariff table |
 | `regulation_v0`, `regulation_v1`, `regulation_latest` | three toestanden of `BWBR0039792` (44 versions): two starting the same day (`_0`, `_1`), one closed and one open |
 | `closed_later` | `BWBR0051895_2025-12-05_0`, whose einddatum the source set a year later (the SRU-only case of 2026-12-11) |
+| `toestand_2015_2` | `BWBR0004769_1998-04-01_0`, recorded 2026-12-19: a file that declares `toestand_2015-2` (one of run 8's six), with articles, a preamble and a closing formula |
 | `unknown_schema` | the `regulation_latest` file declaring `toestand_2099-1` (edited): refused |
 | `manifest_not_toestand` | a manifest passed to the parser: refused |
 | `challenge_page` | the wetten.overheid.nl interstitial (synthetic): refused |
@@ -312,6 +329,10 @@ Verified on 2026-12-14:
   as `unverified` (and stays so after a 304), the run is held at 1 of 1 unverified and
   `lawc release` publishes it with its integrity record and `provenance.integrity`.
   `lawc replay nl_bwb` still matches all ten fixtures.
+- 2026-12-19 (W35): `test_toestand.py` parses the `toestand_2015-2` fixture under the
+  2016-1 rules and checks that a version `source.toml` does not list is still refused
+  (seen red with the check switched off). `lawc replay nl_bwb`: the ten earlier fixtures
+  are unchanged, and the new one matches.
 - `uv run lawc discover nl_bwb --date 2026-12-11` against the live source (2026-12-14,
   every route) found every regulation the 2026-12-11 event file and SRU list for that
   day: the event file names 14 regulations (68 events), SRU 15 (65 records), together 15.

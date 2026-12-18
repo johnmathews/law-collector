@@ -1,0 +1,87 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "BWBR0004769",
+    "type": "ministeriele-regeling",
+    "aliases": [
+      {
+        "scheme": "bwb",
+        "value": "BWBR0004769"
+      },
+      {
+        "scheme": "juriconnect",
+        "value": "jci1.3:c:BWBR0004769"
+      }
+    ],
+    "metadata": {}
+  },
+  "expression": {
+    "native_id": "BWBR0004769_1998-04-01_0",
+    "language": "nl",
+    "title": "Regelen voeren technische administratie en bepaling administratieve onderdelen",
+    "valid_from": "1998-04-01",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "source_declared": true,
+    "authoritative": false,
+    "authentic_url": null,
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/bwb/BWBR0004769/1998-04-01_0/xml/BWBR0004769_1998-04-01_0.xml",
+    "retrieved_at": "2026-12-19T00:00:00Z",
+    "raw_sha256": "a119670093df6dd48f7effbdf4f2d561776efcdf7b95b7e9bbf130cf3df31566",
+    "source_format": "bwb-toestand-xml",
+    "schema_version": "toestand_2015-2",
+    "metadata": {
+      "einddatum": "9999-12-31",
+      "xsd": "https://repository.officiele-overheidspublicaties.nl/Schema/BWB-toestand/2015-2/xsd/toestand_2015-2.xsd",
+      "zichtdatum_start": "1998-04-01",
+      "zichtdatum_eind": "9999-12-31",
+      "juriconnect": {
+        "/Artikel1": "jci1.3:c:BWBR0004769&artikel=1",
+        "/Artikel2": "jci1.3:c:BWBR0004769&artikel=2",
+        "/Artikel3": "jci1.3:c:BWBR0004769&artikel=3",
+        "/Artikel4": "jci1.3:c:BWBR0004769&artikel=4"
+      }
+    }
+  },
+  "provisions": [
+    {
+      "path": "/Aanhef",
+      "number": null,
+      "heading": null,
+      "text": "De minister van Verkeer en Waterstaat,\nGelet op artikel 77, eerste lid, onder d, van de Regeling Toezicht Luchtvaart,\nBesluit:"
+    },
+    {
+      "path": "/Artikel1",
+      "number": "1",
+      "heading": null,
+      "text": "De technische administratie van de onderdelen van luchtvaartuigen omvat:\na. voortstuwingsinrichtingen;\nb. luchtschroeven;\nc. onderdelen, welke na revisie of herstelling in het algemeen niet in het zelfde luchtvaartuig zullen worden gemonteerd, voor zover de in artikel 2, derde lid, genoemde gegevens noodzakelijk zijn om na montage van het onderdeel in het luchtvaartuig het tijdstip te bepalen, waarop het onderdeel moet worden geïnspecteerd, gereviseerd of in verband met de beperkte levensduur buiten gebruik moet worden gesteld."
+    },
+    {
+      "path": "/Artikel2",
+      "number": "2",
+      "heading": null,
+      "text": "1 De technische administratie van luchtvaartuigen en de technische administratie van de onderdelen van luchtvaartuigen moet worden gevoerd op aanwijzingen van de Minister van Verkeer en Waterstaat in daartoe bestemde boeken of op daartoe bestemde formulieren.\n2 In de technische administratie van een luchtvaartuig moeten de onderhoudsverklaringen, alsmede de aantekeningen en verslagen betreffende de aan het luchtvaartuig verrichte werkzaamheden, worden opgenomen en moeten, met vermelding van de data, ten minste aantekeningen worden gesteld met betrekking tot:\na. het aantal vlieguren, zodanig dat hieruit blijkt hoe lang het luchtvaartuig heeft gevlogen sinds de bouw en sinds het laatste onderhoud;\nb. de technische storingen, de opgelopen schade en de proefvluchten;\nc. het onderhoud, de revisies, de herstellingen en de wijzigingen die het luchtvaartuig heeft ondergaan.\n3 In de technische administratie van de onderdelen van luchtvaartuigen moeten de aantekeningen en de verslagen betreffende de aan het onderdeel verrichte werkzaamheden worden opgenomen en moeten, met vermelding van de data, ten minste aantekeningen worden gesteld met betrekking tot:\na. de inschrijvingskenmerken van het luchtvaartuig, waarin het onderdeel is ingebouwd, of is ingebouwd geweest;\nb. het aantal bedrijfsuren, en wel zo, dat hieruit blijkt hoelang het onderdeel in bedrijf is geweest, sinds de vervaardiging en sinds het laatste onderhoud;\nc. het onderhoud, de rivisies, de herstellingen en de wijzigingen welke het onderdeel heeft ondergaan;\nd. de technische storingen en de opgelopen schade.\n4 De aantekeningen moeten met een moeilijk uitwisbaar schrijfmiddel worden aangebracht en mogen niet worden uitgewist, verwijderd of onleesbaar worden gemaakt. De aantekeningen moeten worden gedateerd en volledig, duidelijk leesbaar en begrijpelijk zijn.\n5 De aantekeningen en de daarop betrekking hebbende bescheiden moeten gedurende de hieronder aangegeven termijnen worden bewaard, tenzij de Minister van Verkeer en Waterstaat een kortere termijn heeft vastgesteld:\na. met betrekking tot onderhoud: twee jaar;\nb. met betrekking tot revisies: zo lang, dat de aantekeningen van voorlaatste en laatste revisie beschikbaar zijn;\nc. met betrekking tot wijzigingen en belangrijke herstellingen: tot één jaar is verstreken, nadat het luchtvaartuig in het luchtvaartuigregister is doorgehaald;\nd. met betrekking tot onderdelen met beperkte levensduur: totdat één jaar is verstreken na de vervanging van het betreffende onderdeel.\n6 De in het vorige lid, onder a, b en d gestelde verplichtingen blijven slechts één jaar van kracht, nadat het luchtvaartuig in het luchtvaartuigregister is doorgehaald.\n7 Op de boeken, formulieren en andere bescheiden moeten ten minste de benaming, de typeaanduiding, het serienummer en de naam van de fabrikant van het luchtvaartuig of het onderdeel worden vermeld.\n8 Volgboeken en volgkaarten, welke ter voortzetting van de reeks aantekeningen worden gebruikt, moeten zijn voorzien van een volgnummer. De bladzijden van de boeken moeten doorlopend genummerd zijn."
+    },
+    {
+      "path": "/Artikel3",
+      "number": "3",
+      "heading": "Intrekking",
+      "text": "De regeling van de directeur-generaal van de Rijksluchtvaartdienst van 29 juli 1959, nr. LI/13847 wordt ingetrokken"
+    },
+    {
+      "path": "/Artikel4",
+      "number": "4",
+      "heading": "Inwerkingtreding",
+      "text": "Deze regeling treedt in werking op de tweede dag na de datum van verschijning van de Nederlandse Staatscourant, waarin zij wordt geplaatst."
+    },
+    {
+      "path": "/SlotformulierEnOndertekening",
+      "number": null,
+      "heading": null,
+      "text": "'s-Gravenhage\n30 mei 1990\nDe\nminister\nvan\nVerkeer en Waterstaat\n,\nJ. R. H.Maij-Weggen"
+    }
+  ]
+}
