@@ -2,8 +2,13 @@
 
 For each toestand (`<expression label="2023-02-22_0">`) the manifest gives its start
 (`datum_inwerkingtreding`), its inclusive end (`einddatum`, `9999-12-31` while open),
-when its entry last changed (`tijdstip_laatste_wijziging`), the SHA-512 of its XML file
-(`hashcode`), and whether that file was deleted (`_deleted`). Pure: bytes in, records out.
+when its entry last changed (`tijdstip_laatste_wijziging`), the SHA-512 and size in bytes
+of its XML file (`hashcode`, `size`), and whether that file was deleted (`_deleted`).
+Pure: bytes in, records out.
+
+The size matters for files the repository re-rendered (most in October 2017) without
+updating their entries: hash and size both describe the old file, which the fetch layer
+recognises as a stale entry (docs/sources/nl-bwb.md §4.1).
 """
 
 from dataclasses import dataclass
@@ -53,6 +58,7 @@ class ManifestExpression:
     modified: datetime | None  # tijdstip_laatste_wijziging, in UTC
     sha512: str | None
     deleted: bool
+    size: int | None = None  # the XML file's declared size in bytes
 
     def hints(self) -> dict[str, JsonValue]:
         """What `parse` needs from the manifest, for `DocRef.hints` (None values left out)."""
@@ -93,6 +99,14 @@ def _timestamp(value: str | None, where: str) -> datetime | None:
     return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+def _size(value: str | None) -> int | None:
+    """The declared size, or None when absent or not a whole number of bytes (then a hash
+    mismatch fails the fetch, as without a size)."""
+    if value is None or not value.isascii() or not value.isdigit():
+        return None
+    return int(value)
+
+
 def parse_manifest(body: bytes) -> Manifest:
     """Every toestand in the manifest, in label order."""
     root = read_xml(body, "manifest")
@@ -120,6 +134,7 @@ def parse_manifest(body: bytes) -> Manifest:
                 modified=_timestamp(_field(metadata, "tijdstip_laatste_wijziging"), where),
                 sha512=_field(xml, "metadata/hashcode"),
                 deleted=item is not None and item.get("_deleted", "false").lower() == "true",
+                size=_size(_field(xml, "metadata/size")),
             )
         )
     expressions.sort(key=lambda expression: label_order(expression.label))

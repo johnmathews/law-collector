@@ -97,6 +97,13 @@ class Signals:
     outcomes: Mapping[str, int]
     schema_drift: Mapping[str, int]
     changed_share: float
+    unverified: int = 0
+
+    @property
+    def unverified_rate(self) -> float:
+        """Fetched documents kept as `unverified` (a stale declared size and hash), as a
+        share of the documents fetched (`run.fetched_count`)."""
+        return self.unverified / self.parse_attempts if self.parse_attempts else 0.0
 
     @property
     def parse_failure_rate(self) -> float:
@@ -176,6 +183,11 @@ def _counts(value: Any) -> dict[str, int]:
     return {str(name): int(count) for name, count in value.items() if isinstance(count, int)}
 
 
+def _count(value: Any) -> int:
+    """A count from the run's stats; anything but a whole number reads as 0."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
 def _field_rates(stats: Mapping[str, Any], paths: Sequence[str]) -> tuple[FieldRate, ...]:
     recorded = stats.get("required_fields")
     if not isinstance(recorded, Mapping):
@@ -216,4 +228,5 @@ def measure(review: RunReview, baseline: Baseline, thresholds: HealthThresholds)
         outcomes=_counts(stats.get("fetch_outcomes")),
         schema_drift=_drift(stats),
         changed_share=review.changes.changed_share,
+        unverified=_count(stats.get("unverified")),
     )

@@ -7,7 +7,10 @@ project's User-Agent, byte for byte:
 - `sru-modified-2026-12-11.xml`: SRU's answer to `dcterms.modified=2026-12-11` (65
   records). The tests serve it for `dcterms.modified>=2026-12-11`, which is what
   discovery asks on that day;
-- `manifest-<BWB-id>.xml`: five manifests.
+- `manifest-<BWB-id>.xml`: five manifests;
+- `manifest-BWBR0001823.xml` and `BWBR0001823_1997-01-01_0.xml`, recorded on 2026-12-18:
+  a stale manifest entry, whose declared size and SHA-512 are those of a file the
+  repository re-rendered in 2017 (W34, `test_stale_manifest.py`).
 
 `BwbApi` serves them through an `httpx2.MockTransport`, so no test touches the network.
 It behaves like the source where the source is odd: SRU answers 406 to a request without
@@ -136,12 +139,14 @@ def sru_response(
 
 def manifest_xml(bwb_id: str, expressions: Iterable[dict[str, Any]]) -> bytes:
     """A manifest in the repository's shape. Keys per expression: `label`, `start`,
-    `end`, optional `modified`, `sha512`, `deleted`."""
+    `end`, optional `modified`, `sha512`, `size`, `deleted`. Without `size` the entry
+    declares none, so a hash mismatch fails the fetch as it always did (W34)."""
     parts = [f'<?xml version="1.0" encoding="utf-8"?><work label="{bwb_id}">']
     for row in expressions:
         label = row["label"]
         sha512 = row.get("sha512") or hashlib.sha512(f"synthetic {label}".encode()).hexdigest()
         deleted = "true" if row.get("deleted") else "false"
+        size = f"<size>{row['size']}</size>" if "size" in row else ""
         parts.append(
             f'<expression label="{label}"><metadata>'
             f"<datum_inwerkingtreding>{row['start']}</datum_inwerkingtreding>"
@@ -150,8 +155,8 @@ def manifest_xml(bwb_id: str, expressions: Iterable[dict[str, Any]]) -> bytes:
             "<zichtdatum_eind>9999-12-31</zichtdatum_eind>"
             f"<tijdstip_laatste_wijziging>{row.get('modified', '2026-12-11T17:43:00+01:00')}"
             "</tijdstip_laatste_wijziging></metadata>"
-            '<manifestation label="xml"><metadata><size>1</size>'
-            f"<hashcode>{sha512}</hashcode></metadata>"
+            '<manifestation label="xml"><metadata>'
+            f"<hashcode>{sha512}</hashcode>{size}</metadata>"
             f'<item label="{bwb_id}_{label}.xml" _deleted="{deleted}" /></manifestation>'
             "</expression>"
         )
@@ -195,6 +200,7 @@ class BwbApi:
     manifest_status: dict[str, int] = field(default_factory=dict)
     files: dict[str, bytes] = field(default_factory=dict)
     etags: dict[str, str] = field(default_factory=dict)
+    last_modified: dict[str, str] = field(default_factory=dict)
     requests: list[httpx2.Request] = field(default_factory=list)
 
     def paths(self, host: str) -> list[str]:
@@ -239,6 +245,8 @@ class BwbApi:
             headers = {"Content-Type": "application/xml"}
             if etag is not None:
                 headers["ETag"] = etag
+            if key in self.last_modified:
+                headers["Last-Modified"] = self.last_modified[key]
             return httpx2.Response(200, content=body, headers=headers)
         return httpx2.Response(404)
 

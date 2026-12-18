@@ -25,7 +25,7 @@ import re
 from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
@@ -34,6 +34,8 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, m
 
 from lawc.blobstore import BlobStore
 from lawc.fetch import ExpectedDigests, Fetcher, FetchOutcome, FetchResult, PriorSnapshot
+from lawc.fetch.fetcher import verify_body
+from lawc.fetch.result import Integrity, IntegrityMismatch
 
 if TYPE_CHECKING:
     from lawc.collectors.source_config import SourceConfig
@@ -92,6 +94,9 @@ class DocRef(BaseModel):
       UUID). `expression_native_id` names one version, when the source has version ids.
     - `url` is where `fetch` downloads it; required for documents, unused for withdrawals.
     - `sha256`/`sha512`: hashes the source declares (a manifest), checked by the fetch layer.
+      `size`: the file's length in bytes, when the source declares that too: a body whose
+      size and hash both disagree is then kept as `unverified` (a stale declaration)
+      instead of failing (docs/fetch-layer.md §5).
     - `accept`: an Accept header for this request only (content negotiation).
     - `route`: the route that discovered it. `note`: a human-readable remark, such as a
       withdrawal reason. `hints`: source-specific JSON the collector passes to itself.
@@ -109,6 +114,7 @@ class DocRef(BaseModel):
     route: str | None = None
     sha256: str | None = None
     sha512: str | None = None
+    size: int | None = Field(default=None, ge=0)
     accept: str | None = None
     source_modified: datetime | None = None
     note: str | None = None
@@ -122,10 +128,11 @@ class DocRef(BaseModel):
         return self
 
     def expected_digests(self) -> ExpectedDigests | None:
-        """The declared hashes, for the fetch layer to verify; None if none was declared."""
+        """The declared hashes and size, for the fetch layer to verify; None if no hash was
+        declared (a size alone is not checked)."""
         if self.sha256 is None and self.sha512 is None:
             return None
-        return ExpectedDigests(sha256=self.sha256, sha512=self.sha512)
+        return ExpectedDigests(sha256=self.sha256, sha512=self.sha512, size=self.size)
 
     @property
     def dedup_key(self) -> tuple[str, str, str | None, str | None, str | None]:
@@ -161,7 +168,9 @@ class RawSnapshot:
 
     `sha256` must be the hash of `body`; `blob_key` is where the blob store keeps them
     (None in fixtures). `not_modified` is true when the source answered 304 and the
-    bytes are the stored ones.
+    bytes are the stored ones. `integrity` says whether the bytes matched the hash the
+    source declared (`mismatch` says what disagreed when `unverified`), and
+    `source_last_modified` is the file's Last-Modified header, when it sent one.
     """
 
     ref: DocRef
@@ -172,6 +181,9 @@ class RawSnapshot:
     media_type: str | None = None
     blob_key: str | None = None
     not_modified: bool = False
+    integrity: Integrity = Integrity.NONE
+    mismatch: IntegrityMismatch | None = None
+    source_last_modified: str | None = None
 
     def __post_init__(self) -> None:
         if hashlib.sha256(self.body).hexdigest() != self.sha256:
@@ -192,6 +204,9 @@ class RawSnapshot:
         media_type: str | None = None,
         blob_key: str | None = None,
         not_modified: bool = False,
+        integrity: Integrity = Integrity.NONE,
+        mismatch: IntegrityMismatch | None = None,
+        source_last_modified: str | None = None,
     ) -> Self:
         return cls(
             ref=ref,
@@ -202,7 +217,31 @@ class RawSnapshot:
             media_type=media_type,
             blob_key=blob_key,
             not_modified=not_modified,
+            integrity=integrity,
+            mismatch=mismatch,
+            source_last_modified=source_last_modified,
         )
+
+    def integrity_record(self) -> dict[str, JsonValue] | None:
+        """What `expression.source_metadata["integrity"]` records for these bytes.
+
+        None when the source declared no hash (`none`: nothing is recorded); otherwise
+        the status, and for `unverified` what was declared and what was served
+        (docs/data-model.md).
+        """
+        if self.integrity is Integrity.NONE:
+            return None
+        record: dict[str, JsonValue] = {"status": self.integrity.value}
+        if self.mismatch is not None:
+            record |= {
+                "algorithm": self.mismatch.algorithm,
+                "declared_hash": self.mismatch.declared_hash,
+                "served_hash": self.mismatch.served_hash,
+                "declared_size": self.mismatch.declared_size,
+                "served_size": self.mismatch.served_size,
+                "source_last_modified": self.source_last_modified,
+            }
+        return record
 
     def text(self, encoding: str = "utf-8") -> str:
         """The body decoded as text."""
@@ -323,6 +362,27 @@ class NormalizedDocument(BaseModel):
             msg = f"provision paths must be unique; repeated: {', '.join(twice)}"
             raise ValueError(msg)
         return provisions
+
+
+INTEGRITY_KEY = "integrity"
+"""The key of `NormalizedExpression.metadata` the run sets from the raw snapshot's integrity."""
+
+
+def with_integrity(document: NormalizedDocument, raw: RawSnapshot) -> NormalizedDocument:
+    """`document` with its raw snapshot's integrity in `expression.metadata["integrity"]`.
+
+    The run service calls it after `parse` (which stays pure and never sees the fetch),
+    so the staged document, and on publish `expression.source_metadata`, record it. A
+    snapshot with integrity `none` leaves the document as it is.
+    """
+    record = raw.integrity_record()
+    if record is None:
+        return document
+    expression = document.expression
+    metadata = {**expression.metadata, INTEGRITY_KEY: record}
+    return document.model_copy(
+        update={"expression": expression.model_copy(update={"metadata": metadata})}
+    )
 
 
 def _field_paths() -> frozenset[str]:
@@ -448,7 +508,9 @@ class SourceHttp:
 
         `incomplete_if` names response headers that mark an answer as cut short: the
         fetch layer retries such an answer under the host's retry policy and, if every
-        try is cut, returns it as an `error` (`Fetcher.fetch`)."""
+        try is cut, returns it as an `error` (`Fetcher.fetch`). After a 304 the stored
+        bytes are checked against `expected` by the fetch layer's rule (`verify_body`),
+        so the result's `integrity` describes them as it would a 200's."""
         if self._fetcher is None or self._store is None:
             msg = f"the network is disabled here; refusing to fetch {url}"
             raise NetworkDisabledError(msg)
@@ -461,6 +523,13 @@ class SourceHttp:
         body = result.body if result.outcome is FetchOutcome.OK else None
         if result.outcome is FetchOutcome.NOT_MODIFIED and result.blob is not None:
             body = await self._store.get(result.blob.sha256)
+            checked = verify_body(result.final_url, body, expected)
+            result = replace(
+                result,
+                sha512=checked.sha512,
+                integrity=checked.integrity,
+                mismatch=checked.mismatch,
+            )
         return Fetched(result=result, body=body)
 
     async def snapshot(self, ref: DocRef) -> RawSnapshot:
@@ -480,6 +549,9 @@ class SourceHttp:
             media_type=result.content_type,
             blob_key=result.blob.key if result.blob is not None else None,
             not_modified=result.outcome is FetchOutcome.NOT_MODIFIED,
+            integrity=result.integrity,
+            mismatch=result.mismatch,
+            source_last_modified=result.last_modified,
         )
 
 

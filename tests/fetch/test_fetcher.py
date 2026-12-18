@@ -31,6 +31,8 @@ from lawc.fetch import (
     PriorSnapshot,
     RetryPolicy,
 )
+from lawc.fetch.fetcher import verify_body
+from lawc.fetch.result import Integrity, IntegrityMismatch
 
 SRU = "zoekservice.overheid.nl"
 CELLAR = "publications.europa.eu"
@@ -406,6 +408,116 @@ def test_expected_digests_reject_malformed_hex() -> None:
         ExpectedDigests(sha512="abc")
     with pytest.raises(ValueError, match="sha256"):
         ExpectedDigests(sha256="z" * 64)
+
+
+def test_expected_digests_reject_a_negative_size() -> None:
+    with pytest.raises(ValueError, match="size"):
+        ExpectedDigests(sha512=hashlib.sha512(b"x").hexdigest(), size=-1)
+
+
+# --- stale declarations (W34): a declared size and hash that both disagree ------------
+
+
+async def test_a_matching_hash_and_size_is_verified() -> None:
+    body = b"<toestand/>"
+    expected = ExpectedDigests(sha512=hashlib.sha512(body).hexdigest(), size=len(body))
+    h = Harness(respond(200, body))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL, expected=expected)
+    assert result.outcome is FetchOutcome.OK
+    assert result.integrity is Integrity.VERIFIED
+    assert result.mismatch is None
+    assert result.sha512 == expected.sha512
+
+
+async def test_a_stale_declaration_is_accepted_as_unverified() -> None:
+    # The repository re-rendered the file; its manifest keeps the old size and hash.
+    body = b"<toestand>re-rendered, and much longer than it was</toestand>"
+    declared = hashlib.sha512(b"<toestand/>").hexdigest()
+    h = Harness(respond(200, body, {"last-modified": "Wed, 18 Oct 2017 16:02:10 GMT"}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(
+            SRU_URL, expected=ExpectedDigests(sha512=declared, size=len(b"<toestand/>"))
+        )
+    assert result.outcome is FetchOutcome.OK
+    assert result.integrity is Integrity.UNVERIFIED
+    assert result.mismatch == IntegrityMismatch(
+        algorithm="sha512",
+        declared_hash=declared,
+        served_hash=hashlib.sha512(body).hexdigest(),
+        declared_size=len(b"<toestand/>"),
+        served_size=len(body),
+    )
+    assert result.sha512 == hashlib.sha512(body).hexdigest()
+    assert result.blob is not None and await h.store.get(result.blob.sha256) == body
+
+
+async def test_the_same_size_with_another_hash_still_raises() -> None:
+    body = b"<toestand/>"
+    other = b"<toestanD/>"  # same length, different bytes: not a stale manifest
+    h = Harness(respond(200, body))
+    async with h.fetcher:
+        with pytest.raises(HashMismatchError):
+            await h.fetcher.fetch(
+                SRU_URL,
+                expected=ExpectedDigests(sha512=hashlib.sha512(other).hexdigest(), size=len(body)),
+            )
+    assert h.store.writes == 0
+
+
+async def test_without_a_declared_size_a_mismatch_raises_as_before() -> None:
+    h = Harness(respond(200, b"<toestand>much longer</toestand>"))
+    async with h.fetcher:
+        with pytest.raises(HashMismatchError):
+            await h.fetcher.fetch(
+                SRU_URL, expected=ExpectedDigests(sha512=hashlib.sha512(b"<x/>").hexdigest())
+            )
+    assert h.store.writes == 0
+
+
+async def test_a_stale_sha256_declaration_is_unverified_too() -> None:
+    body = b"<toestand>longer</toestand>"
+    h = Harness(respond(200, body))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(
+            SRU_URL, expected=ExpectedDigests(sha256=sha256_hex(b"<x/>"), size=4)
+        )
+    assert result.integrity is Integrity.UNVERIFIED
+    assert result.mismatch is not None and result.mismatch.algorithm == "sha256"
+    assert result.sha512 is None
+
+
+async def test_without_a_declared_hash_integrity_is_none() -> None:
+    h = Harness(respond(200, b"<x/>"))
+    async with h.fetcher:
+        plain = await h.fetcher.fetch(SRU_URL)
+        size_only = await h.fetcher.fetch(SRU_URL, expected=ExpectedDigests(size=99))
+    assert plain.integrity is Integrity.NONE
+    assert size_only.integrity is Integrity.NONE
+    assert plain.mismatch is None and size_only.mismatch is None
+
+
+async def test_a_failed_fetch_has_no_integrity() -> None:
+    h = Harness(respond(404, b"gone"))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(
+            SRU_URL, expected=ExpectedDigests(sha512=hashlib.sha512(b"x").hexdigest(), size=1)
+        )
+    assert result.outcome is FetchOutcome.NOT_FOUND
+    assert result.integrity is Integrity.NONE
+
+
+def test_verify_body_applies_the_same_rule_to_stored_bytes() -> None:
+    body = b"<toestand>stored</toestand>"
+    digest = hashlib.sha512(body).hexdigest()
+    assert verify_body(SRU_URL, body, None).integrity is Integrity.NONE
+    assert verify_body(SRU_URL, body, ExpectedDigests(sha512=digest)).integrity is (
+        Integrity.VERIFIED
+    )
+    stale = verify_body(SRU_URL, body, ExpectedDigests(sha512="0" * 128, size=3))
+    assert stale.integrity is Integrity.UNVERIFIED
+    with pytest.raises(HashMismatchError):
+        verify_body(SRU_URL, body, ExpectedDigests(sha512="0" * 128, size=len(body)))
 
 
 # --- retries --------------------------------------------------------------------------

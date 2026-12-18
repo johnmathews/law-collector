@@ -12,10 +12,11 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from prometheus_client import REGISTRY
 from sqlalchemy import func, select
 
 from lawc.blobstore import InMemoryBlobStore
-from lawc.collectors.base import DocRefKind
+from lawc.collectors.base import DocRef, DocRefKind
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, FetchOutcome, FetchState, RawSnapshot, Run, RunKind, Source
 from lawc.runs.service import (
@@ -149,6 +150,54 @@ async def test_document_failures_are_counted_and_the_run_still_succeeds(
     assert failed["BROKEN"]["stage"] == "parse"
     assert failed["BROKEN"]["raw_sha256"] is not None  # evidence for an incident bundle
     assert failed["BAD_HASH"]["stage"] == "hash_mismatch"
+
+
+async def test_an_unverified_document_is_counted_but_not_failed(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The toy feed declares only a hash; declare a size too, as nl_bwb's manifests do, so
+    # a hash that disagrees along with the size is a stale declaration (W34).
+    async def fetch(self: Any, ref: DocRef) -> Any:
+        return await self.http.snapshot(ref.model_copy(update={"size": 3}))
+
+    monkeypatch.setattr(type(toy.create()), "fetch", fetch)
+    toy_api.add("A")
+    toy_api.add("STALE", sha256="0" * 64)
+    before = REGISTRY.get_sample_value("lawc_fetch_unverified_total", {"source": toy.key}) or 0.0
+    sink = CollectingSink()
+
+    outcome = await run_source(run_env, toy, kind=RunKind.MANUAL, sink=sink)
+
+    assert (outcome.fetched, outcome.parsed, outcome.failed) == (2, 2, 0)
+    assert outcome.unverified == 1
+    assert outcome.summary()["unverified"] == 1
+    run = await _the_run(run_env)
+    assert run.stats["unverified"] == 1
+    assert run.stats["failures"] == {}
+    assert run.stats["fetch_outcomes"] == {"ok": 3}
+    documents = {document.work.native_id: document for _, document in sink.documents}
+    integrity = documents["STALE"].expression.metadata["integrity"]
+    assert isinstance(integrity, dict)
+    assert (integrity["status"], integrity["algorithm"], integrity["declared_size"]) == (
+        "unverified",
+        "sha256",
+        3,
+    )
+    assert "integrity" not in documents["A"].expression.metadata  # declared no hash: none
+    after = REGISTRY.get_sample_value("lawc_fetch_unverified_total", {"source": toy.key})
+    assert after == before + 1
+
+
+async def test_a_run_without_unverified_documents_records_zero(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("A")
+    outcome = await run_source(run_env, toy, kind=RunKind.MANUAL)
+    assert outcome.unverified == 0
+    assert (await _the_run(run_env)).stats["unverified"] == 0
 
 
 async def test_a_discovery_failure_fails_the_run(

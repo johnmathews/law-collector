@@ -67,15 +67,67 @@ class PriorSnapshot:
 class ExpectedDigests:
     """Hashes the source declares for a file (e.g. the BWB manifest's SHA-512).
 
-    Hex, either case; stored lowercase.
+    Hex, either case; stored lowercase. `size` is the file's length in bytes, when the
+    source declares it too: with it, a body whose size *and* hash both disagree is
+    accepted as `unverified` (a stale declaration) instead of raising
+    (docs/fetch-layer.md §5). Without it, any hash mismatch raises.
     """
 
     sha256: str | None = None
     sha512: str | None = None
+    size: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "sha256", _hex_digest("sha256", self.sha256, 64))
         object.__setattr__(self, "sha512", _hex_digest("sha512", self.sha512, 128))
+        if self.size is not None and self.size < 0:
+            msg = f"size must be zero or more bytes, got {self.size}"
+            raise ValueError(msg)
+
+    @property
+    def declares_a_hash(self) -> bool:
+        return self.sha256 is not None or self.sha512 is not None
+
+
+class Integrity(StrEnum):
+    """What the source's declared hash says about a body (docs/fetch-layer.md §5).
+
+    - `verified`: the source declared a hash, and the body matches it.
+    - `unverified`: the source declared a hash and a size, and the body matches
+      neither: the declaration is stale (the source changed the file and not its
+      record). The body is kept; `FetchResult.mismatch` says what disagreed.
+    - `none`: the source declared no hash, so there was nothing to check.
+
+    A body whose size matches its declaration but whose hash does not is never any of
+    these: the fetch raises `HashMismatchError`.
+    """
+
+    VERIFIED = "verified"
+    UNVERIFIED = "unverified"
+    NONE = "none"
+
+
+@dataclass(frozen=True, slots=True)
+class IntegrityMismatch:
+    """Why a body is `unverified`: the hash and size declared, and those of the body served."""
+
+    algorithm: str
+    declared_hash: str
+    served_hash: str
+    declared_size: int
+    served_size: int
+
+
+@dataclass(frozen=True, slots=True)
+class Verification:
+    """The integrity of one body against its declared digests (`verify_body`).
+
+    `sha512` is the body's SHA-512 when the source declared one (matching or not).
+    """
+
+    integrity: Integrity
+    sha512: str | None = None
+    mismatch: IntegrityMismatch | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +141,10 @@ class FetchResult:
     `headers` are the final response's headers, names lower-cased (empty when no
     response came), for a collector to read a header the fields above do not carry; they
     are not part of the result's equality, hash or repr, and nothing stores them.
+    `integrity` says whether an `ok` body matched the hash the source declared
+    (`Integrity`); `mismatch` is set when it is `unverified`. Other outcomes, and
+    `not_modified`, which carries no body, are `none` here: `SourceHttp` checks the
+    stored bytes of a 304 itself.
     """
 
     url: str
@@ -104,6 +160,8 @@ class FetchResult:
     etag: str | None = None
     last_modified: str | None = None
     sha512: str | None = None
+    integrity: Integrity = Integrity.NONE
+    mismatch: IntegrityMismatch | None = None
     headers: Mapping[str, str] = field(default_factory=dict, compare=False, hash=False, repr=False)
 
     @property

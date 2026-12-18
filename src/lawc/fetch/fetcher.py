@@ -4,9 +4,9 @@ A Fetcher is built per run with the HostPolicy of every host the run may contact
 refuses any other host, redirects included. For each URL it paces the request
 (`HostLimiter`), retries transient failures with jittered backoff, sends conditional
 headers when the caller's prior snapshot is still stored, classifies the response
-(`classify`), verifies declared hashes, stores successful bodies in the BlobStore, and
-records metrics. Once a host answers with a bot challenge, the Fetcher stops contacting
-it: never hammer a WAF.
+(`classify`), verifies declared hashes (`verify_body`), stores successful bodies in the
+BlobStore, and records metrics. Once a host answers with a bot challenge, the Fetcher
+stops contacting it: never hammer a WAF.
 """
 
 import hashlib
@@ -29,7 +29,15 @@ from lawc.fetch.errors import HashMismatchError, HostNotAllowedError
 from lawc.fetch.metrics import FetchMetrics, default_metrics
 from lawc.fetch.policy import HostPolicy
 from lawc.fetch.ratelimit import HostLimiter
-from lawc.fetch.result import ExpectedDigests, FetchOutcome, FetchResult, PriorSnapshot
+from lawc.fetch.result import (
+    ExpectedDigests,
+    FetchOutcome,
+    FetchResult,
+    Integrity,
+    IntegrityMismatch,
+    PriorSnapshot,
+    Verification,
+)
 
 logger = logging.getLogger("lawc.fetch")
 
@@ -122,8 +130,9 @@ class Fetcher:
         - `prior`: the snapshot stored last time. If its blob is still in the store, its
           validators go out as If-None-Match / If-Modified-Since, and a 304 returns that
           blob as `not_modified`.
-        - `expected`: hashes the source declares; a mismatch raises HashMismatchError
-          and nothing is stored.
+        - `expected`: hashes (and a size) the source declares, checked by `verify_body`:
+          a mismatch raises HashMismatchError and nothing is stored, unless the declared
+          size disagrees too, when the body is kept as `unverified` (a stale record).
         - `headers`: per-request headers (e.g. a different Accept for content
           negotiation). They cannot set the User-Agent.
         - `incomplete_if`: response header names that mark an answer as cut short (CELLAR's
@@ -347,9 +356,15 @@ class Fetcher:
             headers={name.lower(): value for name, value in headers.items()},
         )
         if response.outcome is FetchOutcome.OK and response.body is not None:
-            sha512 = self._verify(result.final_url, response.body, expected)
+            checked = verify_body(result.final_url, response.body, expected)
             blob = await self._store.put(response.body, content_type=result.content_type)
-            return replace(result, blob=blob, sha512=sha512)
+            return replace(
+                result,
+                blob=blob,
+                sha512=checked.sha512,
+                integrity=checked.integrity,
+                mismatch=checked.mismatch,
+            )
         if response.outcome is FetchOutcome.NOT_MODIFIED and prior is not None:
             return replace(
                 result,
@@ -374,18 +389,37 @@ class Fetcher:
             )
         return result
 
-    @staticmethod
-    def _verify(url: str, body: bytes, expected: ExpectedDigests | None) -> str | None:
-        """Check declared hashes; return the SHA-512 when one was declared."""
-        if expected is None:
-            return None
-        if expected.sha256 is not None:
-            actual = sha256_hex(body)
-            if actual != expected.sha256:
-                raise HashMismatchError(url, "sha256", expected.sha256, actual)
-        if expected.sha512 is None:
-            return None
-        actual512 = hashlib.sha512(body).hexdigest()
-        if actual512 != expected.sha512:
-            raise HashMismatchError(url, "sha512", expected.sha512, actual512)
-        return actual512
+
+def verify_body(url: str, body: bytes, expected: ExpectedDigests | None) -> Verification:
+    """Check `body` against the digests a source declared (docs/fetch-layer.md §5).
+
+    - No hash declared: `none`.
+    - Every declared hash matches: `verified`.
+    - A declared hash differs and so does the declared size: `unverified`, with the
+      mismatch. The source's record is stale (it changed the file and not the record);
+      the bytes are what it serves now.
+    - A declared hash differs and the size matches, or no size is declared: raises
+      HashMismatchError. Same length and other bytes is not a stale record.
+    """
+    if expected is None or not expected.declares_a_hash:
+        return Verification(Integrity.NONE)
+    sha512 = hashlib.sha512(body).hexdigest() if expected.sha512 is not None else None
+    declared: list[tuple[str, str, str]] = []
+    if expected.sha256 is not None:
+        declared.append(("sha256", expected.sha256, sha256_hex(body)))
+    if expected.sha512 is not None and sha512 is not None:
+        declared.append(("sha512", expected.sha512, sha512))
+    for algorithm, wanted, served in declared:
+        if served == wanted:
+            continue
+        if expected.size is None or expected.size == len(body):
+            raise HashMismatchError(url, algorithm, wanted, served)
+        mismatch = IntegrityMismatch(algorithm, wanted, served, expected.size, len(body))
+        logger.info(
+            "stale declaration: %s and size both differ for %s; kept as unverified",
+            algorithm,
+            url,
+            extra={"declared_size": expected.size, "served_size": len(body)},
+        )
+        return Verification(Integrity.UNVERIFIED, sha512, mismatch)
+    return Verification(Integrity.VERIFIED, sha512)
