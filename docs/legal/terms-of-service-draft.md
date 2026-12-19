@@ -1,6 +1,6 @@
 # Terms of service (draft for legal review)
 
-**Status:** draft for legal review, not in force. **Last updated:** 2026-12-15. **Last verified:** 2026-12-17 (re-read against W27's eu_cellar diff, licence tables unchanged; [the sources' licence tables](../../src/lawc/collectors/nl_bwb/source.toml)), the legal wording unreviewed. **Covers:** `src/lawc/collectors/*/source.toml`. **Supersedes:** none.
+**Status:** draft for legal review, not in force. **Last updated:** 2026-12-15. **Last verified:** 2026-12-19 (re-read against W35's nl_bwb `source.toml` diff, which changes `schema_versions` only; licence tables unchanged; [the sources' licence tables](../../src/lawc/collectors/nl_bwb/source.toml)), the legal wording unreviewed. **Covers:** `src/lawc/collectors/*/source.toml`. **Supersedes:** none.
 
 > Purpose
 >

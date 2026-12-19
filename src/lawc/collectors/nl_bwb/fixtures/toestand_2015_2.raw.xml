@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?><toestand xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" bwb-ng-vast-deel="http://wetten.overheid.nl/id/BWBR0004769/1998-04-01/0" xsi:noNamespaceSchemaLocation="https://repository.officiele-overheidspublicaties.nl/Schema/BWB-toestand/2015-2/xsd/toestand_2015-2.xsd" bwb-id="BWBR0004769" inwerkingtreding="1998-04-01"><bwb-inputbestand/><bwb-wijzigingen/><redactionele-correcties/><wetgeving dtdversie="2.0" soort="ministeriele-regeling" xml:lang="nl" stam-id="4678083" versie-id="6494372" id="C6743131" label-id="4656344" inwerkingtredingsdatum="1990-06-14">
+  <intitule bwb-ng-variabel-deel="/Intitule" stam-id="4678103" versie-id="6494292" id="C6743051" label-id="4656264" inwerking="1990-06-14" status="goed">Regelen voeren technische administratie en bepaling administratieve onderdelen</intitule>
+  <citeertitel bwb-ng-variabel-deel="/Citeertitel" status="officieel" stam-id="4678113" versie-id="6494302" id="C6743061" label-id="4656274" inwerking="1990-06-14">Regelen voeren technische administratie en bepaling administratieve onderdelen</citeertitel>
+  <regeling>
+    <aanhef bwb-ng-variabel-deel="/Aanhef" stam-id="4678123" versie-id="6494312" id="C7117471" label-id="4656284" inwerking="1990-06-14" status="goed">
+  <wie>De minister van Verkeer en Waterstaat,</wie>
+  <considerans>
+    <considerans.al bevat="grondslag">Gelet op <extref verwijzing-id="1757176" doc="jci1.3:c:BWBR0002309&amp;artikel=77" bwb-id="BWBR0002309" label-id="1964034">artikel 77, eerste lid, onder d, van de Regeling Toezicht Luchtvaart</extref>,</considerans.al>
+  </considerans>
+  <afkondiging>
+    <al>Besluit:</al>
+  </afkondiging>
+</aanhef>
+    <regeling-tekst>
+      <artikel bwb-ng-variabel-deel="/Artikel1" stam-id="4678133" versie-id="6494322" id="C7117461" label-id="4656294" inwerking="1990-06-14" label="Artikel 1" bron="Stcrt.1990-111" effect="nieuwe-regeling" ondertekening_bron="1990-05-30" publicatie_bron="1990-06-12" publicatie_iwt="1990-06-12" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr>1</nr>
+  </kop>
+  <al>De technische administratie van de onderdelen van luchtvaartuigen omvat:</al>
+  <lijst nr-sluiting="">
+    <li bwb-ng-variabel-deel="/Artikel1/Onderdeela">
+      <li.nr>a.</li.nr>
+      <al>voortstuwingsinrichtingen;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=1&amp;o=a&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=a"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Artikel1/Onderdeelb">
+      <li.nr>b.</li.nr>
+      <al>luchtschroeven;</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=1&amp;o=b&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=b"/></jcis></meta-data></li>
+    <li bwb-ng-variabel-deel="/Artikel1/Onderdeelc">
+      <li.nr>c.</li.nr>
+      <al>onderdelen, welke na revisie of herstelling in het algemeen niet in het zelfde luchtvaartuig zullen worden gemonteerd, voor zover de in <intref verwijzing-id="1757175" doc="jci1.3:c:BWBR0004769&amp;artikel=2&amp;z=1998-04-01&amp;g=1998-04-01" bwb-id="BWBR0004769" label-id="4656304" bwb-ng-variabel-deel="/Artikel2">artikel 2, derde lid</intref>, genoemde gegevens noodzakelijk zijn om na montage van het onderdeel in het luchtvaartuig het tijdstip te bepalen, waarop het onderdeel moet worden geïnspecteerd, gereviseerd of in verband met de beperkte levensduur buiten gebruik moet worden gesteld.</al>
+    <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=1&amp;o=c&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=c"/></jcis></meta-data></li>
+  </lijst>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier=""><publicatiejaar>1990</publicatiejaar><publicatienr>111</publicatienr><uitgiftedatum isodatum="1990-06-12">12-06-1990</uitgiftedatum><ondertekeningsdatum isodatum="1990-05-30">30-05-1990</ondertekeningsdatum><kenmerk>4102</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier=""><publicatiejaar>1990</publicatiejaar><publicatienr>111</publicatienr><uitgiftedatum isodatum="1990-06-12">12-06-1990</uitgiftedatum><ondertekeningsdatum isodatum="1990-05-30">30-05-1990</ondertekeningsdatum><kenmerk>4102</kenmerk></publicatie><inwerkingtreding.datum isodatum="1990-06-14">14-06-1990</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0004769&amp;artikel=1&amp;g=1998-04-01" onderdeel="artikel=1" korte-verwijzing="1.0:c:BWBR0004769&amp;artikel=1"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=1&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="artikel=1" korte-verwijzing="jci1.3:c:BWBR0004769&amp;artikel=1"/></jcis></meta-data></artikel>
+      <artikel bwb-ng-variabel-deel="/Artikel2" stam-id="4678143" versie-id="6494332" id="C6743091" label-id="4656304" inwerking="1998-04-01" label="Artikel 2" bron="Stcrt.1998-61" effect="wijziging" ondertekening_bron="1998-03-23" publicatie_bron="1998-03-30" publicatie_iwt="1998-03-30" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr>2</nr>
+  </kop>
+  <lid bwb-ng-variabel-deel="/Artikel2/Lid1" label-id="4656304L1">
+    <lidnr>1</lidnr>
+    <al>De technische administratie van luchtvaartuigen en de technische administratie van de onderdelen van luchtvaartuigen moet worden gevoerd op aanwijzingen van de Minister van Verkeer en Waterstaat in daartoe bestemde boeken of op daartoe bestemde formulieren.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=1&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="lid=1"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Artikel2/Lid2" label-id="4656304L2">
+    <lidnr>2</lidnr>
+    <al>In de technische administratie van een luchtvaartuig moeten de onderhoudsverklaringen, alsmede de aantekeningen en verslagen betreffende de aan het luchtvaartuig verrichte werkzaamheden, worden opgenomen en moeten, met vermelding van de data, ten minste aantekeningen worden gesteld met betrekking tot:</al>
+    <lijst nr-sluiting="">
+      <li bwb-ng-variabel-deel="/Artikel2/Lid2/Onderdeela">
+        <li.nr>a.</li.nr>
+        <al>het aantal vlieguren, zodanig dat hieruit blijkt hoe lang het luchtvaartuig heeft gevlogen sinds de bouw en sinds het laatste onderhoud;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=2&amp;o=a&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=a"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Artikel2/Lid2/Onderdeelb">
+        <li.nr>b.</li.nr>
+        <al>de technische storingen, de opgelopen schade en de proefvluchten;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=2&amp;o=b&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=b"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Artikel2/Lid2/Onderdeelc">
+        <li.nr>c.</li.nr>
+        <al>het onderhoud, de revisies, de herstellingen en de wijzigingen die het luchtvaartuig heeft ondergaan.</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=2&amp;o=c&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=c"/></jcis></meta-data></li>
+    </lijst>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=2&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="lid=2"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Artikel2/Lid3" label-id="4656304L3">
+    <lidnr>3</lidnr>
+    <al>In de technische administratie van de onderdelen van luchtvaartuigen moeten de aantekeningen en de verslagen betreffende de aan het onderdeel verrichte werkzaamheden worden opgenomen en moeten, met vermelding van de data, ten minste aantekeningen worden gesteld met betrekking tot:</al>
+    <lijst nr-sluiting="">
+      <li bwb-ng-variabel-deel="/Artikel2/Lid3/Onderdeela">
+        <li.nr>a.</li.nr>
+        <al>de inschrijvingskenmerken van het luchtvaartuig, waarin het onderdeel is ingebouwd, of is ingebouwd geweest;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=3&amp;o=a&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=a"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Artikel2/Lid3/Onderdeelb">
+        <li.nr>b.</li.nr>
+        <al>het aantal bedrijfsuren, en wel zo, dat hieruit blijkt hoelang het onderdeel in bedrijf is geweest, sinds de vervaardiging en sinds het laatste onderhoud;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=3&amp;o=b&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=b"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Artikel2/Lid3/Onderdeelc">
+        <li.nr>c.</li.nr>
+        <al>het onderhoud, de rivisies, de herstellingen en de wijzigingen welke het onderdeel heeft ondergaan;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=3&amp;o=c&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=c"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Artikel2/Lid3/Onderdeeld">
+        <li.nr>d.</li.nr>
+        <al>de technische storingen en de opgelopen schade.</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=3&amp;o=d&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=d"/></jcis></meta-data></li>
+    </lijst>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=3&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="lid=3"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Artikel2/Lid4" label-id="4656304L4">
+    <lidnr>4</lidnr>
+    <al>De aantekeningen moeten met een moeilijk uitwisbaar schrijfmiddel worden aangebracht en mogen niet worden uitgewist, verwijderd of onleesbaar worden gemaakt. De aantekeningen moeten worden gedateerd en volledig, duidelijk leesbaar en begrijpelijk zijn.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=4&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="lid=4"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Artikel2/Lid5" label-id="4656304L5">
+    <lidnr>5</lidnr>
+    <al>De aantekeningen en de daarop betrekking hebbende bescheiden moeten gedurende de hieronder aangegeven termijnen worden bewaard, tenzij de Minister van Verkeer en Waterstaat een kortere termijn heeft vastgesteld:</al>
+    <lijst nr-sluiting="">
+      <li bwb-ng-variabel-deel="/Artikel2/Lid5/Onderdeela">
+        <li.nr>a.</li.nr>
+        <al>met betrekking tot onderhoud: twee jaar;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=5&amp;o=a&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=a"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Artikel2/Lid5/Onderdeelb">
+        <li.nr>b.</li.nr>
+        <al>met betrekking tot revisies: zo lang, dat de aantekeningen van voorlaatste en laatste revisie beschikbaar zijn;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=5&amp;o=b&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=b"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Artikel2/Lid5/Onderdeelc">
+        <li.nr>c.</li.nr>
+        <al>met betrekking tot wijzigingen en belangrijke herstellingen: tot één jaar is verstreken, nadat het luchtvaartuig in het luchtvaartuigregister is doorgehaald;</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=5&amp;o=c&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=c"/></jcis></meta-data></li>
+      <li bwb-ng-variabel-deel="/Artikel2/Lid5/Onderdeeld">
+        <li.nr>d.</li.nr>
+        <al>met betrekking tot onderdelen met beperkte levensduur: totdat één jaar is verstreken na de vervanging van het betreffende onderdeel.</al>
+      <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=5&amp;o=d&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="o=d"/></jcis></meta-data></li>
+    </lijst>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=5&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="lid=5"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Artikel2/Lid6" label-id="4656304L6">
+    <lidnr>6</lidnr>
+    <al>De in het vorige lid, onder a, b en d gestelde verplichtingen blijven slechts één jaar van kracht, nadat het luchtvaartuig in het luchtvaartuigregister is doorgehaald.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=6&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="lid=6"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Artikel2/Lid7" label-id="4656304L7">
+    <lidnr>7</lidnr>
+    <al>Op de boeken, formulieren en andere bescheiden moeten ten minste de benaming, de typeaanduiding, het serienummer en de naam van de fabrikant van het luchtvaartuig of het onderdeel worden vermeld.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=7&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="lid=7"/></jcis></meta-data></lid>
+  <lid bwb-ng-variabel-deel="/Artikel2/Lid8" label-id="4656304L8">
+    <lidnr>8</lidnr>
+    <al>Volgboeken en volgkaarten, welke ter voortzetting van de reeks aantekeningen worden gebruikt, moeten zijn voorzien van een volgnummer. De bladzijden van de boeken moeten doorlopend genummerd zijn.</al>
+  <meta-data><jcis><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;lid=8&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="lid=8"/></jcis></meta-data></lid>
+<meta-data><brondata><oorspronkelijk><publicatie effect="wijziging" soort="Stcrt" urlidentifier=""><publicatiejaar>1998</publicatiejaar><publicatienr>61</publicatienr><uitgiftedatum isodatum="1998-03-30">30-03-1998</uitgiftedatum><ondertekeningsdatum isodatum="1998-03-23">23-03-1998</ondertekeningsdatum><kenmerk>DGRLD/JBZ/L98.21013</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="wijziging" soort="Stcrt" urlidentifier=""><publicatiejaar>1998</publicatiejaar><publicatienr>61</publicatienr><uitgiftedatum isodatum="1998-03-30">30-03-1998</uitgiftedatum><ondertekeningsdatum isodatum="1998-03-23">23-03-1998</ondertekeningsdatum><kenmerk>DGRLD/JBZ/L98.21013</kenmerk></publicatie><inwerkingtreding.datum isodatum="1998-04-01">01-04-1998</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0004769&amp;artikel=2&amp;g=1998-04-01" onderdeel="artikel=2" korte-verwijzing="1.0:c:BWBR0004769&amp;artikel=2"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="artikel=2" korte-verwijzing="jci1.3:c:BWBR0004769&amp;artikel=2"/></jcis></meta-data></artikel>
+      <artikel bwb-ng-variabel-deel="/Artikel3" stam-id="4678153" versie-id="6494342" id="C6743101" label-id="4656314" inwerking="1990-06-14" label="Artikel 3" bron="Stcrt.1990-111" effect="nieuwe-regeling" ondertekening_bron="1990-05-30" publicatie_bron="1990-06-12" publicatie_iwt="1990-06-12" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr>3</nr>
+    <titel>Intrekking</titel>
+  </kop>
+  <al>De regeling van de directeur-generaal van de Rijksluchtvaartdienst van 29 juli 1959, nr. LI/13847 wordt ingetrokken</al>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier=""><publicatiejaar>1990</publicatiejaar><publicatienr>111</publicatienr><uitgiftedatum isodatum="1990-06-12">12-06-1990</uitgiftedatum><ondertekeningsdatum isodatum="1990-05-30">30-05-1990</ondertekeningsdatum><kenmerk>4102</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier=""><publicatiejaar>1990</publicatiejaar><publicatienr>111</publicatienr><uitgiftedatum isodatum="1990-06-12">12-06-1990</uitgiftedatum><ondertekeningsdatum isodatum="1990-05-30">30-05-1990</ondertekeningsdatum><kenmerk>4102</kenmerk></publicatie><inwerkingtreding.datum isodatum="1990-06-14">14-06-1990</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0004769&amp;artikel=3&amp;g=1998-04-01" onderdeel="artikel=3" korte-verwijzing="1.0:c:BWBR0004769&amp;artikel=3"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=3&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="artikel=3" korte-verwijzing="jci1.3:c:BWBR0004769&amp;artikel=3"/></jcis></meta-data></artikel>
+      <artikel bwb-ng-variabel-deel="/Artikel4" stam-id="4678163" versie-id="6494352" id="C6743111" label-id="4656324" inwerking="1990-06-14" label="Artikel 4" bron="Stcrt.1990-111" effect="nieuwe-regeling" ondertekening_bron="1990-05-30" publicatie_bron="1990-06-12" publicatie_iwt="1990-06-12" status="goed">
+  <kop>
+    <label>Artikel</label>
+    <nr>4</nr>
+    <titel>Inwerkingtreding</titel>
+  </kop>
+  <al>Deze regeling treedt in werking op de tweede dag na de datum van verschijning van de Nederlandse Staatscourant, waarin zij wordt geplaatst.</al>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier=""><publicatiejaar>1990</publicatiejaar><publicatienr>111</publicatienr><uitgiftedatum isodatum="1990-06-12">12-06-1990</uitgiftedatum><ondertekeningsdatum isodatum="1990-05-30">30-05-1990</ondertekeningsdatum><kenmerk>4102</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier=""><publicatiejaar>1990</publicatiejaar><publicatienr>111</publicatienr><uitgiftedatum isodatum="1990-06-12">12-06-1990</uitgiftedatum><ondertekeningsdatum isodatum="1990-05-30">30-05-1990</ondertekeningsdatum><kenmerk>4102</kenmerk></publicatie><inwerkingtreding.datum isodatum="1990-06-14">14-06-1990</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0004769&amp;artikel=4&amp;g=1998-04-01" onderdeel="artikel=4" korte-verwijzing="1.0:c:BWBR0004769&amp;artikel=4"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;artikel=4&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="artikel=4" korte-verwijzing="jci1.3:c:BWBR0004769&amp;artikel=4"/></jcis></meta-data></artikel>
+    </regeling-tekst>
+    <regeling-sluiting bwb-ng-variabel-deel="/SlotformulierEnOndertekening" stam-id="4678173" versie-id="6494362" id="C6743121" label-id="4656334" inwerking="1990-06-14" bron="Stcrt.1990-111" effect="nieuwe-regeling" ondertekening_bron="1990-05-30" publicatie_bron="1990-06-12" publicatie_iwt="1990-06-12" status="goed">
+  <gegeven>
+    <dagtekening>
+      <plaats>'s-Gravenhage</plaats>
+      <datum isodatum="1990-05-30">30 mei 1990</datum>
+    </dagtekening>
+  </gegeven>
+  <ondertekenaar>
+    <ondertekening>De <functie>minister</functie> van <organisatie>Verkeer en Waterstaat</organisatie>, <naam><voornaam>J. R. H.</voornaam><achternaam>Maij-Weggen</achternaam></naam></ondertekening>
+  </ondertekenaar>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier=""><publicatiejaar>1990</publicatiejaar><publicatienr>111</publicatienr><uitgiftedatum isodatum="1990-06-12">12-06-1990</uitgiftedatum><ondertekeningsdatum isodatum="1990-05-30">30-05-1990</ondertekeningsdatum><kenmerk>4102</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier=""><publicatiejaar>1990</publicatiejaar><publicatienr>111</publicatienr><uitgiftedatum isodatum="1990-06-12">12-06-1990</uitgiftedatum><ondertekeningsdatum isodatum="1990-05-30">30-05-1990</ondertekeningsdatum><kenmerk>4102</kenmerk></publicatie><inwerkingtreding.datum isodatum="1990-06-14">14-06-1990</inwerkingtreding.datum></inwerkingtreding></brondata></meta-data></regeling-sluiting>
+  </regeling>
+<meta-data><brondata><oorspronkelijk><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier=""><publicatiejaar>1990</publicatiejaar><publicatienr>111</publicatienr><uitgiftedatum isodatum="1990-06-12">12-06-1990</uitgiftedatum><ondertekeningsdatum isodatum="1990-05-30">30-05-1990</ondertekeningsdatum><kenmerk>4102</kenmerk></publicatie></oorspronkelijk><inwerkingtreding><publicatie effect="nieuwe-regeling" soort="Stcrt" urlidentifier=""><publicatiejaar>1990</publicatiejaar><publicatienr>111</publicatienr><uitgiftedatum isodatum="1990-06-12">12-06-1990</uitgiftedatum><ondertekeningsdatum isodatum="1990-05-30">30-05-1990</ondertekeningsdatum><kenmerk>4102</kenmerk></publicatie><inwerkingtreding.datum isodatum="1990-06-14">14-06-1990</inwerkingtreding.datum></inwerkingtreding></brondata><jcis><jci versie="1.0" verwijzing="1.0:c:BWBR0004769&amp;g=1998-04-01" onderdeel="wetgeving" korte-verwijzing="1.0:c:BWBR0004769"/><jci versie="1.3" verwijzing="jci1.3:c:BWBR0004769&amp;z=1998-04-01&amp;g=1998-04-01" onderdeel="wetgeving" korte-verwijzing="jci1.3:c:BWBR0004769"/></jcis></meta-data></wetgeving></toestand>

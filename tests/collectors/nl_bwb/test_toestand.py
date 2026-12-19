@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from lawc.collectors.base import NormalizedDocument, ParseError, RawSnapshot
+from lawc.collectors.nl_bwb.toestand import parse_toestand
 from lawc.collectors.registry import RegisteredSource
 from lawc.runs.replay import fixtures_of
 
@@ -206,6 +207,46 @@ def test_declared_schema_version_is_a_cheap_sniff(nl_bwb: RegisteredSource) -> N
         "toestand_2099-1"
     )
     assert collector.declared_schema_version(raw_of(nl_bwb, "manifest_not_toestand")) is None
+
+
+# --- schema versions (W35) --------------------------------------------------------------- #
+
+
+def test_source_toml_lists_both_versions_the_repository_serves(
+    nl_bwb: RegisteredSource,
+) -> None:
+    """The W35 survey found exactly these two; 2015-2 is a strict subset of 2016-1."""
+    assert set(nl_bwb.config.schema_versions) == {"toestand_2015-2", "toestand_2016-1"}
+
+
+def test_a_2015_2_file_parses_under_the_2016_1_rules(nl_bwb: RegisteredSource) -> None:
+    document = parse(nl_bwb, "toestand_2015_2")
+    expression = document.expression
+    assert expression.schema_version == "toestand_2015-2"
+    assert expression.native_id == "BWBR0004769_1998-04-01_0"
+    assert expression.metadata["xsd"] == (
+        "https://repository.officiele-overheidspublicaties.nl/Schema/BWB-toestand/2015-2/xsd/"
+        "toestand_2015-2.xsd"
+    )
+    assert [p.path for p in document.provisions] == [
+        "/Aanhef",
+        "/Artikel1",
+        "/Artikel2",
+        "/Artikel3",
+        "/Artikel4",
+        "/SlotformulierEnOndertekening",
+    ]
+    assert [p.number for p in document.provisions] == [None, "1", "2", "3", "4", None]
+    assert all(p.text for p in document.provisions)
+
+
+def test_an_unlisted_version_still_fails_to_parse(nl_bwb: RegisteredSource) -> None:
+    """The unknown-version check stays the format-drift alarm: a version the source does
+    not list is a ParseError, and the run's schema-drift check then quarantines it."""
+    raw = raw_of(nl_bwb, "toestand_2015_2")
+    with pytest.raises(ParseError, match="declares schema toestand_2015-2, which this parser"):
+        parse_toestand(raw, schema_versions={"toestand_2016-1"})
+    assert nl_bwb.create().declared_schema_version(raw) == "toestand_2015-2"
 
 
 def _provenance(raw: RawSnapshot) -> dict[str, Any]:
