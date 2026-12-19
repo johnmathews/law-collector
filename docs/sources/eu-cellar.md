@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-19. **Last verified:** 2026-12-19 ([the eu_cellar tests](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the ZIP bounds](../../tests/collectors/eu_cellar/test_cellar_parse.py), [the scoped backfill](../../tests/collectors/eu_cellar/test_cellar_scoped_backfill.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-19. **Last verified:** 2026-12-19 ([the eu_cellar tests](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the ZIP bounds](../../tests/collectors/eu_cellar/test_cellar_parse.py), [the scoped backfill](../../tests/collectors/eu_cellar/test_cellar_scoped_backfill.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py), [the host policy](../../tests/collectors/eu_cellar/test_cellar_hosts.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -94,7 +94,32 @@ The documents and formats:
   `create` and `update` notifications, and a `delete` notification is skipped and
   counted, never turned into a withdrawal (section 3). A work CELLAR stops serving
   stays published until the owner takes it down (`lawc.pipeline.takedown`).
+- **Rate (W37).** The policy for `publications.europa.eu` is 0.5 requests a second,
+  burst 1, one request at a time, for every run (section 2.1).
 - **Volume.** Section 7.
+
+### 2.1 The WAF block of 2026-12-19 and the halved rate (W37)
+
+What happened:
+
+- Run 7 (the Official Journal backfill) made about 73,500 requests over 42 hours at one
+  request a second, and ended without a block.
+- Run 10 started 54 minutes later and met an AWS WAF challenge from
+  `publications.europa.eu` after 36 fetches.
+- The fetch layer then stopped asking the host (3,067 requests blocked). The run failed
+  `blocked` and published nothing.
+- The cause is unknown.
+
+The owner's decisions:
+
+- **The rate halves for every eu_cellar run:** 0.5 requests a second, burst 1, one
+  request at a time. The old policy was 1 a second, burst 2, two at a time.
+- **No eu_cellar request of any kind before Monday 2026-12-21 10:45 CET.**
+- **Then one small Official Journal run:** one day, about 200 requests, at the new rate.
+- **If that run is blocked too, no EU requests** until the Publications Office answers
+  a letter the owner sends.
+
+`test_cellar_hosts.py` pins the three values.
 
 ## 3. Finding changes: the feed and a SPARQL sweep
 
@@ -638,7 +663,9 @@ about 1,700 references. The live discovery from Friday 2026-12-11 to Monday even
 3 December (about 37,000 references) is above it, which the run notes. Such a run takes
 about 2.3 seconds a document (fetch at one request a second, parse and stage, measured in
 run 2 on the home server, 2026-12-16), so about a day: 37,000 × 2.3 s is about 24 hours,
-not the ten hours the request rate alone suggests.
+not the ten hours the request rate alone suggests. That was at the old rate of one
+request a second; the rate of 0.5 a second (W37) is not yet measured and makes such a run
+longer.
 
 **The change threshold.** W6 holds a run when the works it changes or withdraws are more
 than the threshold's share of the works published before it. The collector never

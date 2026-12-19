@@ -42,6 +42,15 @@ def test_cellar_retries_three_times_after_a_real_pause(eu_cellar: RegisteredSour
     assert (retry.max_attempts, retry.base_delay_seconds) == (3, 5.0)
 
 
+def test_publications_europa_eu_is_asked_slowly_one_request_at_a_time(
+    eu_cellar: RegisteredSource,
+) -> None:
+    """W37: after the WAF block of 2026-12-19 the owner halved the rate for every run:
+    0.5 requests a second, no burst, one request at a time."""
+    policy = eu_cellar.config.host_policies()["publications.europa.eu"]
+    assert (policy.rate_per_second, policy.burst, policy.max_concurrency) == (0.5, 1, 1)
+
+
 async def test_a_fetch_to_eur_lex_is_refused_before_any_request(
     eu_cellar: RegisteredSource,
 ) -> None:
