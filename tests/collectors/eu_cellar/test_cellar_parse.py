@@ -475,17 +475,55 @@ def test_a_zip_over_the_total_bound_is_refused(monkeypatch: pytest.MonkeyPatch) 
         parse("oj_c_notice_en", body)
 
 
-def test_a_member_that_expands_like_a_zip_bomb_is_refused() -> None:
-    """2 MiB of zeros deflates to about 2 KiB, a ratio near 1,000; Formex XML is under 10."""
+def test_an_xml_member_that_expands_like_a_zip_bomb_is_refused() -> None:
+    """2 MiB of zeros deflates to about 2 KiB, a ratio near 1,000; Formex XML is under 10.
+    The ratio applies to the members the parser reads: the XML files (W36)."""
     bomb = bytes(2 * 1024 * 1024)
-    body = _act(ARTICLE, extra={"filler.tif": bomb})
-    with pytest.raises(ParseError, match=r"filler\.tif expands"):
+    body = _act(ARTICLE, extra={"filler.xml": bomb})
+    with pytest.raises(ParseError, match=r"filler\.xml expands"):
         parse("oj_c_notice_en", body)
-    info = zipfile.ZipFile(io.BytesIO(body)).getinfo("filler.tif")
+    info = zipfile.ZipFile(io.BytesIO(body)).getinfo("filler.xml")
     assert info.file_size / info.compress_size > formex.MAX_RATIO
     # The ratio applies above MIN_RATIO_SIZE: a small, very compressible member is harmless.
     small = bytes(formex.MIN_RATIO_SIZE)
-    assert parse("oj_c_notice_en", _act(ARTICLE, extra={"small.tif": small})).provisions
+    assert parse("oj_c_notice_en", _act(ARTICLE, extra={"small.xml": small})).provisions
+
+
+def test_an_image_over_the_ratio_no_longer_refuses_the_act() -> None:
+    """W36: run 7 had 415 parse failures; the 50 its stats keep were .fmx.tif images that
+    expand 101-202 times. The parser never reads an image, so its ratio is not checked
+    and it is never decompressed."""
+    image = b"II*\x00" + bytes(2 * 1024 * 1024)
+    name = "L_202501094EN.000001.fmx.tif"
+    body = _act(ARTICLE + f'<INCL.ELEMENT FILEREF="{name}"/>', extra={name: image})
+    info = zipfile.ZipFile(io.BytesIO(body)).getinfo(name)
+    assert info.file_size > formex.MIN_RATIO_SIZE
+    assert info.file_size / info.compress_size > formex.MAX_RATIO
+    document = parse("oj_c_notice_en", body)
+    assert [(p.path, p.text) for p in document.provisions] == [("art_1", "In force.")]
+
+
+def test_an_image_over_the_ratio_still_counts_against_the_absolute_caps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The size of each member and of all members are still checked for every member."""
+    image = bytes(2 * 1024 * 1024)
+    body = _act(ARTICLE, extra={"a.fmx.tif": image})
+    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", len(image) - 1)
+    with pytest.raises(ParseError, match=rf"a\.fmx\.tif unpacks to {len(image)} bytes, more than"):
+        parse("oj_c_notice_en", body)
+    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", 64 * 1024 * 1024)
+    monkeypatch.setattr(formex, "MAX_UNCOMPRESSED", len(image))
+    with pytest.raises(ParseError, match="bytes in all, more than"):
+        parse("oj_c_notice_en", body)
+
+
+def test_a_member_the_parser_does_not_read_is_never_decompressed() -> None:
+    """Skipping the ratio check is safe only while nothing reads those members."""
+    archive = formex.FormexZip(_act(ARTICLE, extra={"a.fmx.tif": TIFF}))
+    with pytest.raises(ParseError, match=r"a\.fmx\.tif is not an XML member"):
+        archive.read("a.fmx.tif")
+    assert archive.read("X.xml").startswith(b"<ACT")
 
 
 def test_a_corrupt_member_is_a_parse_error_not_a_crash() -> None:
