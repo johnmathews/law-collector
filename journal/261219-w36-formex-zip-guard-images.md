@@ -39,4 +39,4 @@ The tests are in `tests/collectors/eu_cellar/test_cellar_parse.py`:
 
 ## 4. Next
 
-A later OJ run over run 7's dates picks up the 415 acts. Its timing waits on the WAF block that stopped run 10 on 2026-12-19 (an AWS WAF challenge from `publications.europa.eu` 54 minutes after run 7 ended). Starting that run, and how fast it may go, are the owner's call.
+A later OJ run over run 7's dates retries the 415 acts. It may not recover all of them: only the 50 failures the stats keep were checked, and the other 365 could have failed for another reason. The run waits on the WAF block that stopped run 10 on 2026-12-19 (an AWS WAF challenge from `publications.europa.eu` 54 minutes after run 7 ended). The owner decided on 2026-12-19: no eu_cellar request before 2026-12-21 10:45 CET, a lower rate for `publications.europa.eu` first (W37), then one small OJ run. The rerun for the 415 comes only after that small run passes.

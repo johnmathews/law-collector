@@ -3,9 +3,9 @@
 `read_formex` opens the ZIP as a `FormexZip`, which keeps it within bounds (members,
 compression method, size of each and in all, how far each XML member expands) and reads
 only the XML members, in chunks, counting what they unpack, so a hostile or broken
-archive is a `ParseError` before it can exhaust memory. It reads the descriptor (`*.doc.xml` or `*.doc.fmx.xml`)
-for the main file and the annex files in order, and turns them into provisions with
-`text.Units`:
+archive is a `ParseError` before it can exhaust memory. It reads the descriptor
+(`*.doc.xml` or `*.doc.fmx.xml`) for the main file and the annex files in order, and
+turns them into provisions with `text.Units`:
 
 - `ARTICLE` gives `art_<n>` (n from the `IDENTIFIER` attribute, leading zeros dropped),
   with the subtitle `STI.ART` as its heading. An article inside a quotation (`QUOT.S`,
@@ -45,8 +45,9 @@ MAX_RATIO = 100
 MIN_RATIO_SIZE = 1024 * 1024  # a member up to this size is harmless whatever its ratio
 # The members the parser reads: the descriptor and the act's XML files. Only these are
 # decompressed, so only these get the expansion check; an image (`.fmx.tif`) can deflate
-# far more than 100 times (run 7 of 2026-12-19 lost 415 acts to that, W36) and is never
-# read. Every member still counts against the size bounds above.
+# far more than 100 times (run 7 of 2026-12-19 had 415 parse failures, and the 50 its
+# stats keep were all this guard on an image, W36) and is never read. Every member still
+# counts against the size bounds above.
 _READ_SUFFIX = ".xml"
 CHUNK = 64 * 1024
 _METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})  # what CELLAR uses

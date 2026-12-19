@@ -505,8 +505,8 @@ formulas and characters), 2.4 MB unpacked, the largest member 0.9 MB, the XML de
 **Only the XML members get the expansion check (W36).** The parser reads the descriptor
 and the act's XML files and nothing else, so only `.xml` members are ever decompressed.
 An image can deflate far more than 100 times: a mostly blank TIFF over 1 MiB reached 101
-to 202 times, and the OJ backfill of 2026-12-19 (run 7) refused 415 acts (0.56%) for
-such an image before this rule. Images still count against the member-size and total
+to 202 times. The OJ backfill of 2026-12-19 (run 7) had 415 parse failures (0.56%), and
+the 50 its stats keep were all this guard on such an image, before this rule. Images still count against the member-size and total
 bounds, and `FormexZip.read` refuses a member that is not XML, so an unchecked member is
 never inflated.
 

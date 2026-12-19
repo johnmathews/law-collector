@@ -490,8 +490,9 @@ def test_an_xml_member_that_expands_like_a_zip_bomb_is_refused() -> None:
 
 
 def test_an_image_over_the_ratio_no_longer_refuses_the_act() -> None:
-    """W36: run 7 lost 415 acts whose .fmx.tif images expand 101-202 times. The parser
-    never reads an image, so its ratio is not checked and it is never decompressed."""
+    """W36: run 7 had 415 parse failures; the 50 its stats keep were .fmx.tif images that
+    expand 101-202 times. The parser never reads an image, so its ratio is not checked
+    and it is never decompressed."""
     image = b"II*\x00" + bytes(2 * 1024 * 1024)
     name = "L_202501094EN.000001.fmx.tif"
     body = _act(ARTICLE + f'<INCL.ELEMENT FILEREF="{name}"/>', extra={name: image})
