@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-17 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-19. **Last verified:** 2026-12-17 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -95,7 +95,9 @@ already add nothing. Documents fetched already go out as conditional requests wh
 source gives validators, so a rerun re-downloads little, but it makes the same requests
 at the source's request rate: a long run costs its whole duration again.
 
-**Long backfills** (hours, such as an `eu_cellar` re-ingestion of about 20 hours) would
+**Long backfills** (hours, such as an `eu_cellar` re-ingestion of about 20 hours at the
+old rate of one request a second, and about twice that at 0.5 a second since W37, not yet
+measured) would
 restart at every deploy. Run them in a one-off container, which `up` leaves alone:
 
 ```bash

@@ -6,7 +6,7 @@
 
 On 2026-12-19, eu_cellar's run 10 met an AWS WAF challenge from `publications.europa.eu` after 36 fetches:
 
-- run 7 had made about 73,500 requests over 42 hours at one request a second, and had ended 54 minutes earlier;
+- run 7 had made 73,538 document fetches over about 41 hours, and had ended 54 minutes earlier. Each fetch is two paced HTTP requests (the content-negotiation 303, then the file; read from the fetcher, not counted), so about 147,000 HTTP requests at the cap of one a second;
 - the fetch layer then stopped asking the host (3,067 requests blocked);
 - the run failed `blocked` and published nothing;
 - the cause is unknown.

@@ -102,8 +102,12 @@ The documents and formats:
 
 What happened:
 
-- Run 7 (the Official Journal backfill) made about 73,500 requests over 42 hours at one
-  request a second, and ended without a block.
+- Run 7 (the Official Journal backfill) made 73,538 document fetches over about 41
+  hours, from 2026-12-17 15:25 UTC to 2026-12-19 08:48 UTC, and ended without a block.
+  Each fetch is two paced HTTP requests: the content-negotiation 303, then the file
+  (`lawc.fetch.fetcher`, each redirect hop is paced). That makes about 147,000 HTTP
+  requests, running at the cap of one a second. The doubling is read from the fetcher,
+  not counted.
 - Run 10 started 54 minutes later and met an AWS WAF challenge from
   `publications.europa.eu` after 36 fetches.
 - The fetch layer then stopped asking the host (3,067 requests blocked). The run failed
@@ -291,7 +295,8 @@ Each part is a SPARQL pattern that binds `?work`:
   no consolidation covers is in the second part, and also in the third when its
   document falls in the window: 3,956 works on 2026-12-17 (`lawc count`'s overlap).
   Whichever route runs second fetches them again and publishes them as `unchanged`
-  (about 15,400 documents, 0.4 days). The parts are kept independent so that each route means what its name says.
+  (about 15,400 documents, 0.4 days at the old rate, section 4.1). The parts are kept
+  independent so that each route means what its name says.
 - Repealed acts and their consolidations are outside the scope. A further part is one
   more `ScopePart` in `SCOPE`, which gives it a route (`sparql-<name>`), with its tests.
 
@@ -373,6 +378,11 @@ of their union, through the fetch layer; it collects nothing):
 | of which in two parts (the overlap) | 3,956 | 15,428 | 0.4 days |
 | distinct | 71,792 | 279,989 | 7.5 days |
 
+The last column uses 2.3 s a document, measured at the old rate of one request a second
+(section 7). At 0.5 a second (W37) each run takes about twice as long; that is not yet
+measured. `lawc count`'s day estimate still uses 2.3 s a document until the small
+Official Journal run after 2026-12-21 measures the new rate.
+
 The acts part is 38,884 with the first pattern plus the 1,572 it missed. This count's OJ
 window ends on the day it ran; the backfill's ends the day before (above), one day of
 the OJ less. The endpoint's
@@ -402,7 +412,8 @@ shows):
   store writes them once and the `raw_snapshot` row once), and, at publish, documents
   already published (`unchanged`).
 
-So a restart costs that part's time again, up to 4.2 days for the acts in force; the OJ
+So a restart costs that part's time again, up to 4.2 days for the acts in force at the
+old rate (about twice that at 0.5 a second, not yet measured); the OJ
 part can be cut into windows (a quarter at a time) to bound it. Where What's Up Docker
 deploys each new `latest` image ([operations §8](../operations.md)), a merge to `main`
 restarts the worker and with it the running backfill: merge nothing (or pause the
