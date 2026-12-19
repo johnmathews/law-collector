@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the eu_cellar tests](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the scoped backfill](../../tests/collectors/eu_cellar/test_cellar_scoped_backfill.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-19. **Last verified:** 2026-12-19 ([the eu_cellar tests](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the ZIP bounds](../../tests/collectors/eu_cellar/test_cellar_parse.py), [the scoped backfill](../../tests/collectors/eu_cellar/test_cellar_scoped_backfill.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -500,7 +500,15 @@ formulas and characters), 2.4 MB unpacked, the largest member 0.9 MB, the XML de
 | members | 2,000 | five times the 389 of the largest act seen; a ZIP of thousands of tiny members is not an act |
 | one member, unpacked | 64 MiB | 70 times the largest seen (0.9 MB for a 136-page act), room for an act of several thousand pages |
 | all members, unpacked | 256 MiB | a hundred times the largest seen |
-| expansion of one member over 1 MiB | 100 times | Formex XML deflates under 10 times and TIFF images under 5; a zip bomb expands a thousand times or more |
+| expansion of one XML member over 1 MiB | 100 times | Formex XML deflates under 10 times; a zip bomb expands a thousand times or more. Images are not checked (below) |
+
+**Only the XML members get the expansion check (W36).** The parser reads the descriptor
+and the act's XML files and nothing else, so only `.xml` members are ever decompressed.
+An image can deflate far more than 100 times: a mostly blank TIFF over 1 MiB reached 101
+to 202 times, and the OJ backfill of 2026-12-19 (run 7) refused 415 acts (0.56%) for
+such an image before this rule. Images still count against the member-size and total
+bounds, and `FormexZip.read` refuses a member that is not XML, so an unchecked member is
+never inflated.
 
 The sizes a ZIP declares are checked first, before anything is unpacked, as a cheap
 filter. A header can lie, though: a member that declares 1,000 bytes can inflate to far
@@ -692,6 +700,10 @@ Verified on 2026-12-14:
   count that fails stops the part before any page, a last one that fails gives way to
   the first; the OJ route warns when its window ends today. `test_cellar_count.py` runs `lawc count` on the recorded COUNT
   answers; run live on 2026-12-17, it printed the table in section 4.1.
+- **ZIP bounds (W36, 2026-12-19).** `test_cellar_parse.py`: an image over the expansion
+  ratio no longer refuses its act; an XML member over it still does (seen red with the
+  check switched off); an image still counts against the member and total size bounds;
+  a non-XML member is never read. `lawc replay eu_cellar`: 10/10, unchanged.
 - **Live discovery against SPARQL.** `uv run lawc discover eu_cellar --date 2026-12-11`
   (run on 2026-12-14 at 22:14 CET, so the window ran to Monday evening) found 773
   references for 198 works with 72 requests, all `ok`. An independent SPARQL query of
