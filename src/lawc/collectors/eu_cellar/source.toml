@@ -31,9 +31,11 @@ cellar = "https://publications.europa.eu/resource/cellar"
 # included (F1).
 [hosts."publications.europa.eu"]
 accept = "application/xml"
-rate_per_second = 1
-burst = 2
-max_concurrency = 2
+# W37: halved after the AWS WAF block of 2026-12-19. The owner chose 0.5 requests a
+# second, no burst, one request at a time, for every run.
+rate_per_second = 0.5
+burst = 1
+max_concurrency = 1
 
 [hosts."publications.europa.eu".timeouts]
 read = 120.0
