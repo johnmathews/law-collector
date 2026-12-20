@@ -21,7 +21,7 @@ On 2026-12-20, `garage bucket info lawc-raw` said `Size: 65.0 GB (60.5 GiB)` and
 
 ## 4. A full data_dir
 
-Tested on tmpfs with a throwaway `dxflrs/garage:v2.6.0`: PUTs of 1 MiB and 2 MiB got 503 ServiceUnavailable (no space left on device); PUTs of 3 MiB or more got no answer. With a 60 s read timeout and 3 attempts (`src/lawc/blobstore/s3.py`), each such document costs about three minutes. A bucket quota refuses with 403 AccessDenied, but counts the inflated size. The same test over NFS against the real refquota is unit W3; its result is added to `docs/operations.md` §10.7 when it lands.
+Tested on tmpfs with a throwaway `dxflrs/garage:v2.6.0`: PUTs of 1 MiB and 2 MiB got 503 ServiceUnavailable (no space left on device); PUTs of 3 MiB or more got no answer. With a 60 s read timeout and 3 attempts (`src/lawc/blobstore/s3.py`), each such document costs about three minutes. A bucket quota refuses with 403 AccessDenied, but counts the inflated size. The same test over NFS against the real dataset (refquota 64 MiB, production `garage.toml`) split the same way, with the cutoff between 3 and 5 MiB: 1 to 3 MiB got 503 in about 0.1 s ("Quota exceeded", os error 122), 5 MiB and 20 MiB no response in 90 s. So the home server's "Garage store nearly full" alert warns at 20% free, not 15%. The first NFS attempts reused one random file for every PUT, which Garage deduplicated: a fill test needs fresh content per object.
 
 ## 5. Docs changed
 

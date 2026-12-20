@@ -616,13 +616,16 @@ as Garage counts it: about 30 to 45 days of backfill at the rate of 2026-12-18 t
 **A full dataset** does not refuse cleanly. Tested on tmpfs with a throwaway
 `dxflrs/garage:v2.6.0`, PUTs of 1 MiB and 2 MiB got 503 ServiceUnavailable ("Could not
 reach quorum of 1 ... IO error: No space left on device"), while PUTs of 3 MiB or more got
-no answer at all. <!-- W3: NFS result -->
-The client then waits for its timeout: `src/lawc/blobstore/s3.py` uses a 60 s read
+no answer at all. The same test over NFS, against the real dataset with a 64 MiB
+`refquota` and the production `garage.toml`, split the same way with the cutoff a little
+higher (2026-12-20): PUTs of 1 to 3 MiB got 503 in about 0.1 s ("IO error: Quota exceeded
+(os error 122)"), and PUTs of 5 MiB and 20 MiB got no response within 90 s. GETs still
+worked. A large PUT's client then waits for its timeout: `src/lawc/blobstore/s3.py` uses a 60 s read
 timeout and 3 attempts, about three minutes for each such document. A bucket quota would
 refuse with 403 AccessDenied instead, but it counts Garage's inflated size.
 
 **The alert** that warns first is the home server's Grafana rule "law-collector: Garage
-store nearly full" (free space under 15% of the dataset for 30 minutes). Act on it by
+store nearly full" (free space under 20% of the dataset for 30 minutes). Act on it by
 raising the `refquota` or pausing backfills. The runbook for the share is the home
 server's `documentation/law-collector.md` §11.
 
