@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-19. **Last verified:** 2026-12-17 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-20. **Last verified:** 2026-12-17 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -342,7 +342,7 @@ stack's. It has three ports, none published outside the Compose network:
 
 **`garage-init`** ([`init.py`](../deploy/garage/init.py)) runs on every `up` and
 changes only what is missing: it gives the node its place in the layout (zone `dc1`,
-capacity 10 GiB) and applies it, waits until Garage reports healthy, imports the app's
+capacity 10 GiB, see below) and applies it, waits until Garage reports healthy, imports the app's
 S3 key from `.env` under the name `lawc-local`, creates the bucket (`lawc-raw`), and
 lets the key read, write and own it.
 
@@ -370,6 +370,13 @@ for it to exit 0, and `up --wait` reports the failure. Its last log line says wh
 
 Then run `up --detach --wait api worker` again: `garage-init` is safe to repeat.
 
+**The layout capacity is a weight, not a limit.** The 10 GiB (`GARAGE_CAPACITY_BYTES`,
+set only while the layout is at version 0) tells Garage how to spread partitions across
+nodes. A test node stored 10 MiB under a 1 MiB capacity with every PUT answered 200, and
+applying a new capacity moved no data. The real cap is the NAS dataset's `refquota`
+(§10.7). After the move to `swift` the owner sets the layout to match, so `layout show`
+reads 100G: `garage layout assign -c 100G <node>`, then `garage layout apply --version 2`.
+
 **One node, one copy.** `replication_factor = 1`: Garage keeps a single copy of each
 snapshot, so the backups (§4) are the only other copies
 ([ADR-0004 §3](adr/0004-garage-raw-snapshots.md#3-consequences)): the NAS's snapshots and
@@ -380,8 +387,13 @@ still names it.
 ## 10. Garage's blocks on the NAS, and the VM's disk
 
 Garage's blocks (its `data_dir`, the `garage-data` volume) live on the home server's NAS:
-a ZFS dataset on a mirrored pool, exported over NFS to the VM alone and mounted over the
-volume's directory on the VM, `/var/lib/docker/volumes/law-collector-prod_garage-data/_data`.
+the dataset `swift/law-collector` on the `swift` pool, exported over NFS to the VM alone
+and mounted over the volume's directory on the VM, `/var/lib/docker/volumes/law-collector-prod_garage-data/_data`.
+The `swift` pool is one SSD and unencrypted. The owner chose it on 2026-12-20 ("encryption
+of public documents is not important"); the blocks were first on an encrypted, mirrored
+HDD pool (`tank`). The owner accepts the single SSD: the dataset has the NAS's daily
+snapshot (09:30, kept two weeks) and a replica on its backup pool, so a failed SSD loses
+at worst about a day of blocks, which re-running those sources' fetches recovers.
 Garage's metadata (`garage-meta`, a SQLite database it writes on every request) and
 Postgres stay on the VM's disk. The blocks grow with every backfill and the VM's disk is
 small; the NAS has room and snapshots and replicates the dataset. The Compose file is
@@ -396,7 +408,10 @@ owner-run, once (§10.4).
   only once each block file and its directory are synced to the NAS. Over NFS a write the
   server refuses, such as one to a full dataset, shows only at that sync: without it, a
   PUT was acknowledged and left a truncated block, and `put` never writes an existing key
-  again.
+  again. The W30 test used a 3 MB PUT to a share with 1.5 MB free. It shows that a
+  refused write now fails the PUT. It does not show what a full disk does to Garage
+  itself, which depends on the size of the PUT (§10.7), and a 3 MB PUT refused by a bucket
+  quota proves only the clean 403 path.
 - **A hard mount.** A share that stops answering stalls Garage's reads and writes until
   it answers again. Nothing returns an I/O error halfway through a block.
 - **The marker check.** Garage keeps a `garage-marker` file in `data_dir` and refuses to
@@ -583,6 +598,36 @@ tens of gigabytes of documents before they publish. Check `df -h /` before each
 backfill. Growing the VM's disk is the owner's decision (the home server's
 documentation); do it before a backfill would bring free space under 15 GB, not during
 one.
+
+### 10.7 The cap
+
+The dataset has `refquota=100G`: 100 GiB of disk, set on the NAS, not a Garage bucket
+quota. Two sizes describe one store:
+
+- **Disk use** is what the quota counts. Garage compresses blocks (zstd). On 2026-12-20
+  the dataset's `refer` was 10.8 GB.
+- **Garage's count** is the objects as uploaded. On the same day `garage bucket info
+  lawc-raw` said `Size: 65.0 GB (60.5 GiB)` and `Objects: 222867`.
+
+Garage's count reads about six times the disk use, so 100 GiB of disk is roughly 600 GB
+as Garage counts it: about 30 to 45 days of backfill at the rate of 2026-12-18 to
+2026-12-20. Read the dataset's free space on the NAS, not `bucket info`.
+
+**A full dataset** does not refuse cleanly. Tested on tmpfs with a throwaway
+`dxflrs/garage:v2.6.0`, PUTs of 1 MiB and 2 MiB got 503 ServiceUnavailable ("Could not
+reach quorum of 1 ... IO error: No space left on device"), while PUTs of 3 MiB or more got
+no answer at all. The same test over NFS, against the real dataset with a 64 MiB
+`refquota` and the production `garage.toml`, split the same way with the cutoff a little
+higher (2026-12-20): PUTs of 1 to 3 MiB got 503 in about 0.1 s ("IO error: Quota exceeded
+(os error 122)"), and PUTs of 5 MiB and 20 MiB got no response within 90 s. GETs still
+worked. A large PUT's client then waits for its timeout: `src/lawc/blobstore/s3.py` uses a 60 s read
+timeout and 3 attempts, about three minutes for each such document. A bucket quota would
+refuse with 403 AccessDenied instead, but it counts Garage's inflated size.
+
+**The alert** that warns first is the home server's Grafana rule "law-collector: Garage
+store nearly full" (free space under 20% of the dataset for 30 minutes). Act on it by
+raising the `refquota` or pausing backfills. The runbook for the share is the home
+server's `documentation/law-collector.md` §11.
 
 ## 11. Verification
 
