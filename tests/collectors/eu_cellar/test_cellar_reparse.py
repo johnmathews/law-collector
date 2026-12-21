@@ -447,3 +447,31 @@ async def test_a_storage_error_while_building_the_key_index_fails_the_run(
     assert english in outcome.run.error
     assert outcome.run.failed == 0  # no document came out snapshot_missing
     assert outcome.publish.verdict is RunVerdict.QUARANTINED
+
+
+# --- round 3 ----------------------------------------------------------------------------- #
+
+
+async def test_files_staged_by_a_run_whose_publish_is_pending_stay_out_of_the_key_index(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    monkeypatch: pytest.MonkeyPatch,
+    pin_now: Callable[..., None],
+) -> None:
+    past = await _past_run(env, eu_cellar, monkeypatch)
+    env.transport = NoNetwork()
+    first = await reparse_run(env, eu_cellar, past, verdicts=Held())
+    assert first.reparse["reparse"]["by_key"] == 2
+    # the first re-parse succeeded and has no verdict yet: its publish is pending
+    async with env.session_factory.begin() as session:
+        await session.execute(
+            update(Run).where(Run.id == first.run.run_id).values(verdict=None, verdict_reason=None)
+        )
+
+    second = await reparse_run(env, eu_cellar, past)
+
+    stats = await _stats(env, second.run.run_id)
+    assert stats["reparse"]["by_key"] == 0
+    assert stats["reparse"]["candidates"] == 0
+    assert stats["failures"] == {"snapshot_missing": 2}
+    assert second.publish.verdict is RunVerdict.QUARANTINED

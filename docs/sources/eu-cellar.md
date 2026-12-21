@@ -441,16 +441,17 @@ by the Official Journal key both carry:
   `L_2006367NL...`, a consolidation's `CL...`) or more than one has no key.
 - **The reference** (`ref_snapshot_key`): its `oj_reference` from SPARQL, such as
   `L/2026/1695`, and its language upper-cased. An `oj_reference` without the series, such
-  as `2026/1566`, takes it from its `oj_collection` (`.../OJ-L`, `.../OJ-C`). A
-  reference whose metadata names more than one distinct `oj_reference` or
-  `oj_collection` has no key: the lists are sorted, so taking the first would pick the
+  as `2026/1566`, takes it from its `oj_collection` (`.../OJ-L`, `.../OJ-C`). The
+  references are compared after that, with leading zeros dropped, so `2026/1695` in
+  OJ-L and `L/2026/1695` are one. A reference whose metadata still names more than one
+  distinct `oj_reference`, or more than one `oj_collection`, has no key: the lists are sorted, so taking the first would pick the
   smallest, not the right one. The re-parse counts it `snapshot_ambiguous`, with the
   reason (`ref_snapshot_ambiguity`: "several OJ references: ..."). Every staged run 7
   reference has exactly one `oj_reference`.
 
 Only stored files of type `application/zip`, stored no later than run N's finish, that
-no published expression and no staged item of a publishable or running run refers to,
-are read for a key. No such file is a
+no published expression and no staged item of a publishable, running or publish-pending
+run refers to, are read for a key. No such file is a
 `snapshot_missing` failure, two an ambiguous one. On run 7's data the key matched 300 of
 300 sampled parsed documents, and the 415 failures are expected to pair as 4 by recorded
 hash and 411 by key (the W38 survey's read-only count, 2026-12-21). The re-parse sets the reference's format

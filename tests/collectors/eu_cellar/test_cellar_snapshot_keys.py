@@ -177,3 +177,32 @@ def test_a_repeated_reference_is_one_and_a_plain_reference_is_not_ambiguous(
     assert collector.ref_snapshot_key(found) == "L/2026/1695|NL"
     assert collector.ref_snapshot_ambiguity(found) is None
     assert collector.ref_snapshot_ambiguity(ref({})) is None
+
+
+@pytest.mark.parametrize(
+    "references",
+    [
+        ["L/2026/1695", "2026/1695"],  # the series from the collection makes them one
+        ["2026/1695", "L/2026/01695"],  # ... and leading zeros go
+    ],
+)
+def test_references_with_and_without_the_series_are_one_reference(
+    collector: EuCellarCollector, references: list[JsonValue]
+) -> None:
+    found = ref({"oj_reference": references, "oj_collection": [OJ_L]})
+    assert collector.ref_snapshot_ambiguity(found) is None
+    assert collector.ref_snapshot_key(found) == "L/2026/1695|NL"
+
+
+def test_references_still_naming_two_acts_once_normalised_are_ambiguous(
+    collector: EuCellarCollector,
+) -> None:
+    found = ref({"oj_reference": ["2026/1695", "L/2026/1696"], "oj_collection": [OJ_L]})
+    assert collector.ref_snapshot_key(found) is None
+    assert (
+        collector.ref_snapshot_ambiguity(found) == "several OJ references: L/2026/1695, L/2026/1696"
+    )
+    other_series = ref({"oj_reference": ["2026/1695", "L/2026/1695"], "oj_collection": [OJ_C]})
+    assert collector.ref_snapshot_ambiguity(other_series) == (
+        "several OJ references: C/2026/1695, L/2026/1695"
+    )

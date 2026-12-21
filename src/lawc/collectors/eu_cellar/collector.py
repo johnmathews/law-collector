@@ -585,26 +585,18 @@ class EuCellarCollector(BaseCollector):
         lists are sorted, so a first value is no choice. Pure."""
         if self.ref_snapshot_ambiguity(ref) is not None or ref.language is None:
             return None
-        references, collections = _oj_values(ref, "oj_reference"), _oj_values(ref, "oj_collection")
-        if len(references) != 1:
-            return None
-        found = _OJ_REFERENCE.match(references[0])
-        if found is None:
-            return None
-        series, year, number = found.groups()
-        if series is None:
-            if not collections:
-                return None
-            name = collections[0].rpartition("/")[2]
-            if not name.startswith(OJ_COLLECTION_PREFIX) or len(name) <= len(OJ_COLLECTION_PREFIX):
-                return None
-            series = name.removeprefix(OJ_COLLECTION_PREFIX)
-        return f"{series}/{year}/{int(number)}|{ref.language.upper()}"
+        references = _oj_references(ref)
+        found = _OJ_REFERENCE.match(references[0]) if len(references) == 1 else None
+        if found is None or found.group(1) is None:
+            return None  # none, unreadable, or no series and no collection to give one
+        return f"{references[0]}|{ref.language.upper()}"
 
     def ref_snapshot_ambiguity(self, ref: DocRef) -> str | None:
         """Why a reference cannot be paired by one key: its metadata names several OJ
-        references or several OJ collections. None otherwise. Pure."""
-        references = _oj_values(ref, "oj_reference")
+        references or several OJ collections. References are compared normalised
+        (`_oj_references`), so `L/2026/1695` and `2026/1695` with collection OJ-L are
+        one. None otherwise. Pure."""
+        references = _oj_references(ref)
         if len(references) > 1:
             return f"several OJ references: {', '.join(references)}"
         collections = _oj_values(ref, "oj_collection")
@@ -632,6 +624,29 @@ def _oj_values(ref: DocRef, key: str) -> list[str]:
     if not isinstance(values, list):
         return []
     return sorted({str(value) for value in values})
+
+
+def _oj_references(ref: DocRef) -> list[str]:
+    """The distinct OJ references of a reference's metadata, normalised and sorted: the
+    series from its one `oj_collection` given to a reference without one, the number's
+    leading zeros dropped (`2026/01695` with OJ-L is `L/2026/1695`). A reference that
+    does not read as one, or lacks a series with no single collection to give it, stays
+    as it is."""
+    collections = _oj_values(ref, "oj_collection")
+    series: str | None = None
+    if len(collections) == 1:
+        name = collections[0].rpartition("/")[2]
+        if name.startswith(OJ_COLLECTION_PREFIX) and len(name) > len(OJ_COLLECTION_PREFIX):
+            series = name.removeprefix(OJ_COLLECTION_PREFIX)
+    normalised: set[str] = set()
+    for value in _oj_values(ref, "oj_reference"):
+        found = _OJ_REFERENCE.match(value)
+        given = found.group(1) or series if found is not None else None
+        if found is None or given is None:
+            normalised.add(value)
+        else:
+            normalised.add(f"{given}/{found.group(2)}/{int(found.group(3))}")
+    return sorted(normalised)
 
 
 def _body(fetched: Fetched, what: str) -> bytes:

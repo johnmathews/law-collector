@@ -30,6 +30,10 @@ staged, judged by the usual rules and published only if publishable.
   `snapshot_missing` or `snapshot_ambiguous` failure, counted and named, never skipped.
   A storage error while reading the files for their keys fails the run
   (`ReparseStorageError`).
+- **Nothing recorded is dropped.** A parse failure run N recorded a raw file for that the
+  replay neither takes nor finds published (its stored discovery response changed
+  since run N, or today's collector leaves it out) is a `not_rediscovered` failure,
+  counted and named, and a fetch failure to the health rules (`ReparsePlan.lost`).
 
 Refused before anything is written (`ReparseRefusedError`): an unknown run, a run of
 another source, a run that has not finished or did not succeed, one without a window
@@ -47,7 +51,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import httpx2
 from prometheus_client import CollectorRegistry
-from sqlalchemy import exists, or_, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.blobstore import BlobNotFoundError, BlobStore, BlobStoreError, StoredBlob, sha256_hex
@@ -86,6 +90,8 @@ REPARSE_OF = "reparse_of"
 MAX_NAMED = 1000
 """URLs and documents a re-parse names in its stats, at most, per list."""
 SNAPSHOT_MISSING, SNAPSHOT_AMBIGUOUS = "snapshot_missing", "snapshot_ambiguous"
+NOT_REDISCOVERED = "not_rediscovered"
+"""The failure stage of a parse failure run N recorded that the replay did not list."""
 
 
 class ReparseRefusedError(ValueError):
@@ -167,6 +173,9 @@ class PastRun:
     exactly those expressions; otherwise it selects by elimination and pairs by key."""
     other_failures: frozenset[str]
     """Expression ids `stats.failed_documents` names at a stage other than parsing."""
+    named: dict[str, tuple[str, str | None]]
+    """expression_native_id -> (native_id, url), for the parse failures
+    `stats.failed_documents` names (the first 50)."""
 
 
 def _complete(stats: dict[str, Any], parse_failures: int) -> bool:
@@ -210,6 +219,21 @@ def _recorded(stats: dict[str, Any]) -> dict[str, frozenset[str]]:
         if isinstance(expression, str) and isinstance(sha, str):
             recorded.setdefault(expression, set()).add(sha)
     return {expression: frozenset(shas) for expression, shas in recorded.items()}
+
+
+def _named(stats: dict[str, Any]) -> dict[str, tuple[str, str | None]]:
+    named: dict[str, tuple[str, str | None]] = {}
+    for item in stats.get("failed_documents") or ():
+        if not (isinstance(item, dict) and item.get("stage") in PARSE_STAGES):
+            continue
+        expression, native_id, url = (
+            item.get("expression_native_id"),
+            item.get("native_id"),
+            item.get("url"),
+        )
+        if isinstance(expression, str) and isinstance(native_id, str) and native_id:
+            named.setdefault(expression, (native_id, url if isinstance(url, str) else None))
+    return named
 
 
 def _backfill_route(source: RegisteredSource, run_id: int, name: object) -> str | None:
@@ -285,6 +309,7 @@ async def load_past_run(env: RunEnvironment, source: RegisteredSource, run_id: i
         recorded=_recorded(stats),
         complete=_complete(stats, parse_failures),
         other_failures=_other_failures(stats),
+        named=_named(stats),
     )
 
 
@@ -392,8 +417,9 @@ class ReparsePlan:
     """What a re-parse knows and counts, shared by every collector the run creates.
 
     `prepare` reads, once, what the selection needs; `wanted` decides for each
-    discovered reference whether it is one of run N's parse failures; `snapshot` pairs
-    it with its stored file.
+    discovered reference whether it is one of run N's parse failures; `lost` names, once
+    discovery is done, the recorded failures it did not list; `snapshot` pairs a
+    reference with its stored file.
     """
 
     env: RunEnvironment
@@ -411,7 +437,11 @@ class ReparsePlan:
     withdrawals_skipped: int = 0
     candidates: int | None = None
     keyless_candidates: int = 0
+    not_rediscovered: int = 0
+    not_rediscovered_named: list[str] = field(default_factory=list)
     unpaired: list[dict[str, str | None]] = field(default_factory=list)
+    _accounted: set[str] = field(default_factory=set)
+    _lost: set[tuple[str, str, str | None, str | None, str | None]] = field(default_factory=set)
     _published: dict[str, set[str]] = field(default_factory=dict)
     _staged: set[str] = field(default_factory=set)
     _pairs: PairsStoredSnapshots | None = None
@@ -452,10 +482,12 @@ class ReparsePlan:
         """Whether a discovered reference is one of run N's parse failures still to do.
 
         With a complete `failed_snapshots`, exactly its expressions. Otherwise every
-        reference except those run N staged (while their rows last) or names as failed
-        at another stage. Either way, an expression the source has published already is
-        taken only as a new version: when the file run N recorded for it, or else the
-        one its key pairs with (stored during run N), is not the published one.
+        expression run N recorded a parse failure for, and every other reference except
+        those run N staged (while their rows last) or names as failed at another stage.
+        Either way, an expression the source has published already is taken only as a
+        new version: when the file run N recorded for it, or else the one its key pairs
+        with (stored during run N), is not the published one. A recorded expression
+        taken, or found published, is accounted for; `lost` names the rest.
         """
         if ref.kind is DocRefKind.WITHDRAWN:
             self.withdrawals_skipped += 1
@@ -466,12 +498,14 @@ class ReparsePlan:
             if not recorded:
                 self.skipped_not_failed += 1
                 return False
-        elif expression is not None and expression in self._staged:
+        elif not recorded and expression is not None and expression in self._staged:
             self.skipped_staged_by_run += 1
             return False
-        elif expression is not None and expression in self.past.other_failures:
+        elif not recorded and expression is not None and expression in self.past.other_failures:
             self.skipped_other_failures += 1
             return False
+        if recorded and expression is not None:
+            self._accounted.add(expression)
         published = self._published.get(expression) if expression is not None else None
         if published is None:
             return True
@@ -489,6 +523,36 @@ class ReparsePlan:
             return True
         self.already_published += 1
         return False
+
+    def lost(self) -> list[DocRef]:
+        """The expressions run N recorded a parse failure (and a raw file) for that the
+        replayed discovery did not take or find published: its stored discovery response
+        changed since run N, or today's collector leaves them out. Each comes back as a
+        reference whose fetch fails at `not_rediscovered`, so the run counts and names it
+        as it does any failure, and its health counts it as a fetch failure.
+
+        A reference carries the work id and URL run N named, if it named the failure in
+        `failed_documents`; else the expression id and no URL (it never reaches the
+        fetch layer)."""
+        refs: list[DocRef] = []
+        for expression in sorted(set(self.past.recorded) - self._accounted):
+            native_id, url = self.past.named.get(expression, (expression, None))
+            ref = DocRef.model_construct(
+                native_id=native_id, url=url, expression_native_id=expression
+            )
+            self._lost.add(ref.dedup_key)
+            self._accounted.add(expression)  # once: a second call names nothing again
+            self.not_rediscovered += 1
+            if len(self.not_rediscovered_named) < MAX_NAMED:
+                self.not_rediscovered_named.append(expression)
+            refs.append(ref)
+        if refs:
+            log.warning(
+                "re-parse: %d recorded parse failures were not rediscovered",
+                len(refs),
+                extra={"run_id": self.past.id},
+            )
+        return refs
 
     def _keyed(self, ref: DocRef) -> _Stored | None:
         """The one stored file the reference's key pairs with, if the index has exactly one."""
@@ -508,8 +572,9 @@ class ReparsePlan:
     async def _key_index(self, pairs: PairsStoredSnapshots) -> dict[str, list[_Stored]]:
         """The stored files of the collector's media type, stored no later than run N's
         finish, by pairing key. Left out: files a published expression refers to, and
-        files staged by a run that published or is still going; a held or quarantined
-        run's (an earlier re-parse's, say) stay in, so a retry still pairs them.
+        files staged by a run that published, is still going, or succeeded and waits for
+        its verdict (publish pending); a held or quarantined run's (an earlier
+        re-parse's, say) stay in, so a retry still pairs them.
 
         Built once. A missing blob counts as a file without a key; any other storage
         error raises ReparseStorageError."""
@@ -521,7 +586,11 @@ class ReparsePlan:
             .join(Run, Run.id == StagedItem.run_id)
             .where(
                 StagedItem.raw_sha256 == RawSnapshotRow.sha256,
-                or_(Run.verdict == RunVerdict.PUBLISHABLE, Run.status == RunStatus.RUNNING),
+                or_(
+                    Run.verdict == RunVerdict.PUBLISHABLE,
+                    Run.status == RunStatus.RUNNING,
+                    and_(Run.status == RunStatus.SUCCEEDED, Run.verdict.is_(None)),
+                ),
             )
         )
         async with self.env.session_factory() as session:
@@ -589,6 +658,15 @@ class ReparsePlan:
 
     async def snapshot(self, inner: BaseCollector, ref: DocRef) -> RawSnapshot:
         """The stored raw snapshot of `ref`, or DocumentUnavailableError naming why not."""
+        if ref.dedup_key in self._lost:
+            expression = ref.expression_native_id or ""
+            shas = ", ".join(sorted(self.past.recorded.get(expression, ())))
+            reason = (
+                f"run {self.past.id} failed to parse it (raw file {shas}), but the replayed "
+                f"discovery did not list it: the stored discovery response changed since run "
+                f"{self.past.id}, or today's collector leaves it out"
+            )
+            raise DocumentUnavailableError(NOT_REDISCOVERED, reason)
         pairs = inner if isinstance(inner, PairsStoredSnapshots) else None
         recorded = self.past.recorded.get(ref.expression_native_id or "")
         stored: _Stored | None
@@ -668,6 +746,10 @@ class ReparsePlan:
                 "withdrawals_skipped": self.withdrawals_skipped,
                 "candidates": self.candidates,
                 "keyless_candidates": self.keyless_candidates,
+                "not_rediscovered": {
+                    "count": self.not_rediscovered,
+                    "expressions": self.not_rediscovered_named,
+                },
                 "discovery_served": self.transport.served,
                 "discovery_newer_than_run": {
                     "count": self.transport.newer,
@@ -699,8 +781,8 @@ class ReparseOutcome:
 
 class StoredDocuments(BaseCollector):
     """The source's collector, re-parsing from storage: its backfill yields only run N's
-    parse failures still to do (`ReparsePlan.wanted`), its fetch reads the stored file,
-    its parse is the real one."""
+    parse failures still to do (`ReparsePlan.wanted`), then those it did not rediscover
+    (`ReparsePlan.lost`); its fetch reads the stored file, its parse is the real one."""
 
     def __init__(self, inner: BaseCollector, plan: ReparsePlan) -> None:
         super().__init__(inner.config, inner.http)
@@ -721,6 +803,8 @@ class StoredDocuments(BaseCollector):
         async for ref in self.inner.backfill(start, end, route=route):
             if self.plan.wanted(ref):
                 yield ref
+        for ref in self.plan.lost():
+            yield ref
 
     async def fetch(self, ref: DocRef) -> RawSnapshot:
         return await self.plan.snapshot(self.inner, ref)
@@ -792,6 +876,7 @@ async def reparse_run(
 
 __all__ = [
     "MAX_NAMED",
+    "NOT_REDISCOVERED",
     "REPARSE_OF",
     "SNAPSHOT_AMBIGUOUS",
     "SNAPSHOT_MISSING",

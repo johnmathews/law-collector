@@ -244,7 +244,7 @@ run's items are discovered again.
 | `fetch_outcomes` | fetch-layer outcomes, counted (`ok`, `not_modified`, `blocked`, ...) |
 | `withdrawn`, `duplicates` | withdrawals seen; repeated `DocRef`s skipped |
 | `unverified` | documents fetched and kept as `unverified` (a stale declared size and hash); not failures. Health holds a run with too many ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
-| `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing` and `snapshot_ambiguous` (section 6.1) |
+| `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
 | `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256` |
 | `failed_snapshots` | every `parse` and `invalid_document` failure, up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
 | `reparse_of`, `reparse` | only for a re-parse: the run it re-parsed, and its pairing counts (section 6.1) |
@@ -297,31 +297,52 @@ checks and the hold) and published only if publishable.
    - `recorded`: when `stats.failed_snapshots` names every one (one entry per parse
      failure, under the 10,000 cap), exactly those expressions; the rest count as
      `skipped_not_failed`.
-   - `key`: otherwise (a run from before W38, or past the cap), by elimination: every
+   - `key`: otherwise (a run from before W38, or past the cap): every expression
+     `failed_documents` names as a parse failure, and by elimination every other
      discovered reference except those run N staged (`skipped_staged_by_run`, read from
      its `staged_item` rows while the retention job keeps them) and those its
-     `failed_documents` names at another stage (`skipped_other_failures`). A failure
-     at another stage past the first 50 is not named, so it comes out
-     `snapshot_missing`.
+     `failed_documents` names at another stage (`skipped_other_failures`).
+
+   Known limits of `key` mode, which a run with a complete `failed_snapshots` does not
+   have:
+   - `failed_documents` names only run N's first 50 failures. A fetch failure past
+     those cannot be told from a parse failure, so it is re-parsed and comes out
+     `snapshot_missing` (run N stored no file for it).
+   - A new version is recognised only by a file stored during run N. A new version
+     whose bytes were first stored before run N (a hand run's, say) counts as
+     `already_published`.
 
    An expression the source already has (the `expression` table, tombstoned rows
    included) is taken only as a **new version** (`new_versions`): when the file run N
    recorded for it, or else the one its key pairs with, stored during run N, is not the
-   published file. Otherwise it counts as `already_published`. Each yielded document is
-   paired with a stored file:
+   published file. Otherwise it counts as `already_published`.
+
+   **Nothing recorded is dropped.** Each expression run N recorded a raw file for (a
+   complete `failed_snapshots`, or the parse failures `failed_documents` names) must be
+   rediscovered and taken, or found published. Once discovery ends, every other one is a
+   `not_rediscovered` failure: its stored discovery response changed since run N, or
+   today's collector leaves it out. It is counted in `failures`, named in
+   `failed_documents` (with the work id and URL run N named, else the expression id and
+   no URL) and in `stats.reparse.not_rediscovered` (`count` and up to 1,000
+   `expressions`). Health counts it as a fetch failure, so the run is not publishable.
+
+   Each yielded document is paired with a stored file:
    - by the hash run N recorded for that expression (`stats.failed_snapshots`, then
      `stats.failed_documents`);
    - else by the collector's pairing key, when it has one (`PairsStoredSnapshots`, a
      `typing.Protocol`; [eu_cellar §4.2](sources/eu-cellar.md#42-re-parsing-failures-from-storage-w38)):
      among the stored files of its media type stored no later than run N's finish
      (earlier files count too: a hand run's). Left out are files a published
-     expression refers to and files staged by a run that is publishable or still
-     running. A held or quarantined run's files stay in, so a re-parse that was held
-     can be retried and still pairs them. The files are read once, before the first
+     expression refers to and files staged by a run that is publishable, still
+     running, or succeeded and waits for its verdict (publish pending). A held or
+     quarantined run's files stay in, so a re-parse that was held can be retried and
+     still pairs them. The files are read once, before the first
      document; a storage error other than a missing file fails the run.
 
    No file is a `snapshot_missing` failure; two or more, or a reference that names
-   several acts (eu_cellar: several OJ references or collections), `snapshot_ambiguous`.
+   several acts (eu_cellar: several OJ references or collections, compared with the
+   series filled in, so `2026/1695` in OJ-L and `L/2026/1695` are one),
+   `snapshot_ambiguous`.
    Both are counted in `failures`, named in `failed_documents` and in
    `stats.reparse.unpaired` (up to 1,000), never skipped, and health counts them as
    fetch failures. A source without a pairing key re-parses only what run N recorded by
@@ -336,8 +357,9 @@ checks and the hold) and published only if publishable.
 5. **Stats.** `stats.reparse_of` is N; `stats.reparse` holds `selection`,
    `by_recorded_hash`, `by_key`, `missing`, `ambiguous`, `unpaired`, `new_versions`,
    `already_published`, `skipped_not_failed`, `skipped_staged_by_run`,
-   `skipped_other_failures`, `withdrawals_skipped`, `candidates` and `keyless_candidates` (the stored files read
-   for a key, null when none was needed), `discovery_served` and
+   `skipped_other_failures`, `withdrawals_skipped`, `not_rediscovered`, `candidates`
+   and `keyless_candidates` (the stored files read for a key, null when none was
+   needed), `discovery_served` and
    `discovery_newer_than_run`. The command prints the run's outcome as `lawc backfill`
    does, with `reparse_of` and `reparse` added.
 

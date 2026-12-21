@@ -9,7 +9,7 @@ and the blob store, the document from the raw file run N recorded.
 """
 
 from collections.abc import Callable, Iterator
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
@@ -28,6 +28,7 @@ from lawc.runs.reparse import (
     MAX_NAMED,
     SNAPSHOT_MISSING,
     NotStoredError,
+    PastRun,
     ReadOnlyBlobStore,
     ReparsePlan,
     ReparseRefusedError,
@@ -191,6 +192,7 @@ async def test_a_stored_failure_is_reparsed_and_published_with_no_request(
         "withdrawals_skipped": 0,
         "candidates": None,
         "keyless_candidates": 0,
+        "not_rediscovered": {"count": 0, "expressions": []},
         "discovery_served": 1,
         "discovery_newer_than_run": {"count": 0, "urls": []},
     }
@@ -711,3 +713,118 @@ def test_failed_snapshots_are_complete_only_when_they_name_every_parse_failure(
     snapshots: list[list[str | None]], parse_failures: int, complete: bool
 ) -> None:
     assert _complete({"failed_snapshots": snapshots}, parse_failures) is complete
+
+
+# --- round 3: a recorded failure the replay does not rediscover ------------------------- #
+
+
+async def test_a_recorded_failure_the_replay_does_not_rediscover_is_counted_and_named(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    # the feed is fetched again after run N, without B: its stored response no longer lists B
+    toy_api.items = [item for item in toy_api.items if item["id"] != "B"]
+    await run_pipeline(
+        run_env,
+        toy,
+        kind=RunKind.BACKFILL,
+        window=WINDOW,
+        route="all",
+        verdicts=DefaultVerdictProvider(),
+    )
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past)  # judged by the real health rules
+
+    reparse = outcome.reparse["reparse"]
+    assert reparse["selection"] == "recorded"
+    assert reparse["discovery_newer_than_run"]["count"] == 1
+    assert reparse["skipped_not_failed"] == 2
+    assert reparse["not_rediscovered"] == {"count": 1, "expressions": [B_VERSION]}
+    assert (outcome.run.discovered, outcome.run.fetched, outcome.run.failed) == (1, 0, 1)
+    stats = (await _run(run_env, outcome.run.run_id)).stats
+    assert stats["failures"] == {"not_rediscovered": 1}
+    [failed] = stats["failed_documents"]
+    assert (failed["native_id"], failed["expression_native_id"], failed["stage"]) == (
+        "B",
+        B_VERSION,
+        "not_rediscovered",
+    )
+    assert failed["url"] == f"https://{TOY_HOST}/docs/B.json"
+    assert f"run {past}" in failed["reason"] and "did not list it" in failed["reason"]
+    assert outcome.publish.verdict is RunVerdict.QUARANTINED, outcome.publish.reason
+    assert "could not be fetched" in outcome.publish.reason
+
+
+async def test_in_key_mode_a_named_failure_the_replay_does_not_rediscover_is_counted(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    await _set_stats(run_env, past, failed_snapshots=[])  # B is named in failed_documents only
+    real = toy.collector_class.backfill
+
+    async def backfill(self: Any, start: date, end: date, *, route: str | None = None) -> Any:
+        async for ref in real(self, start, end, route=route):
+            if ref.native_id != "B":  # today's collector leaves B out
+                yield ref
+
+    monkeypatch.setattr(toy.collector_class, "backfill", backfill)
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past)
+
+    reparse = outcome.reparse["reparse"]
+    assert reparse["selection"] == "key"
+    assert reparse["skipped_staged_by_run"] == 2  # A and C
+    assert reparse["not_rediscovered"] == {"count": 1, "expressions": [B_VERSION]}
+    stats = (await _run(run_env, outcome.run.run_id)).stats
+    assert stats["failures"] == {"not_rediscovered": 1}
+    assert stats["failed_documents"][0]["expression_native_id"] == B_VERSION
+    assert outcome.publish.verdict is RunVerdict.QUARANTINED, outcome.publish.reason
+
+
+async def test_a_rediscovered_or_published_failure_is_not_counted_as_lost(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past)
+
+    assert outcome.reparse["reparse"]["not_rediscovered"] == {"count": 0, "expressions": []}
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
+
+
+def test_the_documents_not_rediscovered_named_are_capped() -> None:
+    recorded = {f"E{number}": frozenset({"a" * 64}) for number in range(MAX_NAMED + 3)}
+    past = PastRun(
+        id=7,
+        source_id=1,
+        started_at=datetime(2026, 1, 1, tzinfo=UTC),
+        finished_at=datetime(2026, 1, 2, tzinfo=UTC),
+        route=None,
+        window=WINDOW,
+        parse_failures=len(recorded),
+        recorded=recorded,
+        complete=True,
+        other_failures=frozenset(),
+        named={},
+    )
+    plan = ReparsePlan(env=cast(Any, None), past=past, transport=cast(Any, None))
+    lost = plan.lost()
+    assert len(lost) == MAX_NAMED + 3
+    assert all(ref.url is None and ref.native_id == ref.expression_native_id for ref in lost)
+    assert (plan.not_rediscovered, len(plan.not_rediscovered_named)) == (MAX_NAMED + 3, MAX_NAMED)
