@@ -1,6 +1,6 @@
 # NL consolidated legislation (BWB)
 
-**Status:** active. **Last updated:** 2026-12-19. **Last verified:** 2026-12-19 ([the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py), [the stale-manifest tests](../../tests/collectors/nl_bwb/test_stale_manifest.py), [the schema-version tests](../../tests/collectors/nl_bwb/test_toestand.py)). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 ([the source-config pins](../../tests/collectors/nl_bwb/test_bwb_source_config.py), [the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py), [the stale-manifest tests](../../tests/collectors/nl_bwb/test_stale_manifest.py), [the schema-version tests](../../tests/collectors/nl_bwb/test_toestand.py); the backfill counts read from the production database). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -153,7 +153,8 @@ label order (withdrawals too). Only a regulation's own records are held, never a
 Run the backfill **before** enabling the daily schedule. The pipeline's hold rule
 measures a run's changed regulations against the regulations already published
 ([pipeline §2](../pipeline.md#2-verdicts)); with only a few days' worth published, an
-ordinary day can exceed the threshold.
+ordinary day can exceed the threshold. For nl_bwb that was done before the switch-on
+(section 4.2).
 
 `lawc discover nl_bwb --date D [--route R]` runs discovery alone through the real fetch
 layer: it reads event files, SRU and manifests, prints every reference and the counts,
@@ -194,6 +195,41 @@ for the owner's review and published with `lawc release`
 ([health §3](../health.md#3-checks-and-the-order-of-the-rules)). The owner can raise the
 backfill limit for the Dutch backfill in the deployment's settings; a jump in the daily
 rate is what needs a person.
+
+### 4.2 The backfill and the switch-on
+
+**The backfill** ran in four windows of validity dates, newest first. Each was held for
+its unverified share (section 4.1), and the owner released each after reading a review
+of a random sample:
+
+| Run | Window | Versions | Unverified | What the release added |
+| --- | --- | --- | --- | --- |
+| 9 | 2020 onwards | 56,857 | 18,447 (32%) | 27,719 new regulations; 27,747 in all |
+| 11 | 2010–2019 | 70,665 | 57,791 (82%) | 9,896 new regulations; 37,643 in all |
+| 12 | 2000–2009 | 56,946 | 50,465 (89%) | 9,534 new regulations; 47,177 in all |
+| 14 | 1800–1999 | 8,855 | 8,521 (96%) | 108 older versions of 57 regulations; still 47,177 |
+
+Run 14 added little because a version valid before 2000 that was still in force in 2000
+or later also overlaps run 12's window, so run 12 had already published 8,747 of its
+8,855 versions, byte for byte. No run had a
+parse failure. The refusals (a file of the declared size with another hash) were 16 in
+all, 14 distinct versions, at most 0.02% of a run. The two that a later window asked for
+again failed again with the same two hashes.
+
+**The switch-on.** `enabled = true` from 2026-12-21, so the worker runs `events` at 06:30
+Amsterdam time every day. The first scheduled run's `since` is the start of the last
+successful run that is not a backfill, less `overlap_hours`: hand run 1 started on
+2026-12-16 at 19:11 UTC, so 2026-12-14 at 19:11 UTC. Run at 06:30 CET on 2026-12-22, it
+rereads about seven and a half days of event files and SRU records, which covers
+what changed while the windows ran (window 1, the current law, was read on 2026-12-19).
+What the backfill already published comes back unchanged. Hand run 1 met 1 unverified
+file in 1,022, so the daily limit of 5% stays.
+
+**The stale alert.** The last-good gauge is the finish of the latest publishable run of
+any kind: run 14's, 2026-12-21 13:29 CET. `law-collector: source stale` fires after 36
+hours, at 01:29 CET on 2026-12-23. If the switch-on reaches the worker after 06:30 CET on
+2026-12-22, the first scheduled run comes after that: start one by hand once the worker
+has rolled, with `lawc run nl_bwb --defer`.
 
 ## 5. From a toestand file to a document
 
@@ -338,6 +374,10 @@ Verified on 2026-12-14:
   2016-1 rules and checks that a version `source.toml` does not list is still refused
   (seen red with the check switched off). `lawc replay nl_bwb`: the ten earlier fixtures
   are unchanged, and the new one matches.
+- 2026-12-21 (switch-on): `test_bwb_source_config.py` pins `enabled = true`, nl_bwb as
+  the only enabled source, the schedule and the hold settings. The section 4.2 table was
+  read from the production database's runs (read-only) after run 14's release: 47,177
+  regulations.
 - `uv run lawc discover nl_bwb --date 2026-12-11` against the live source (2026-12-14,
   every route) found every regulation the 2026-12-11 event file and SRU list for that
   day: the event file names 14 regulations (68 events), SRU 15 (65 records), together 15.
