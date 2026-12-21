@@ -1,4 +1,5 @@
-/* The landing page at / (docs/landing-page.md), from the design system's roles only:
+/* The landing page at / and the how-it-works page (docs/landing-page.md), from the design
+   system's roles only:
    every colour, space, radius and font is a var() from tokens.css. Dark is the .dark
    class on <html>, which landing.js sets from prefers-color-scheme. */
 *, *::before, *::after { box-sizing: border-box; }
@@ -23,6 +24,7 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 .lp-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); }
 .lp-nav a { font: 600 14px/20px var(--font-sans); color: var(--ink); text-decoration: none; padding-block: var(--space-3); }
 .lp-nav a:hover { text-decoration: underline; }
+.lp-nav a[aria-current="page"] { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
 
 .lp-btn { font: 600 15px/20px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 0 18px; border-radius: var(--radius-md); border: 1px solid transparent; text-decoration: none; white-space: nowrap; }
 .lp-btn--primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
@@ -39,6 +41,7 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 .lp-kicker { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
 .lp-hero h1 { font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.025em; }
 .lp-lead { font-size: 17px; line-height: 27px; color: var(--ink-secondary); max-width: 40rem; }
+.lp-more { font-weight: 600; }
 
 /* Sections. */
 .lp-section { padding-block: var(--space-8); border-top: 1px solid var(--line); display: grid; gap: var(--space-6); }
@@ -58,6 +61,18 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 .lp-fact p { color: var(--ink-secondary); }
 code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
 
+/* How it works: a section's one-line intro, the day as four numbered tiles (two by two on
+   a tablet, stacked on a phone), and the breakdown story in a tile panel, two by two. */
+.lp-intro { color: var(--ink-secondary); max-width: 40rem; margin-top: calc(var(--space-4) * -1); }
+.lp-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); }
+.lp-steps li { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-5); display: grid; gap: var(--space-2); align-content: start; }
+.lp-num { width: 32px; height: 32px; margin-bottom: var(--space-2); border-radius: var(--radius-full); background: var(--ink); color: var(--on-ink); display: grid; place-items: center; font: 600 14px/20px var(--font-sans); font-variant-numeric: tabular-nums; }
+.lp-steps h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.lp-steps p { color: var(--ink-secondary); }
+.lp-panel { background: var(--tile); border-radius: var(--radius-lg); padding: var(--space-8); display: grid; gap: var(--space-6); }
+.lp-panel-lead { font-size: 17px; line-height: 27px; max-width: 40rem; }
+.lp-grid--two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+
 /* Coverage. */
 .lp-cover { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-3) var(--space-8); margin: 0; }
 .lp-cover dt { font-weight: 600; }
@@ -67,7 +82,11 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
 
 @media (prefers-reduced-motion: no-preference) { .lp-btn, .lp-card, a { transition: background-color .12s, text-decoration-thickness .12s; } }
 
+@media (max-width: 860px) { .lp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
 @media (max-width: 640px) {
+  .lp-steps { grid-template-columns: minmax(0, 1fr); }
+  .lp-panel { padding: var(--space-5); }
   .lp-wrap { padding: 0 var(--space-4); }
   .lp-top { padding-block: var(--space-4); }
   .lp-nav { display: none; }

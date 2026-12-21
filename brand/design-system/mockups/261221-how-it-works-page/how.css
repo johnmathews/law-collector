@@ -1,0 +1,36 @@
+/* Mockup only: the how-it-works page's own parts, on top of the landing page's styles.
+   Every value is a token from tokens.css; no new colour. */
+.lp-nav a[aria-current="page"] { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.lp-section > .hw-intro { color: var(--ink-secondary); max-width: 40rem; margin-top: calc(var(--space-4) * -1); }
+.hw-more { font-weight: 600; }
+
+/* Option A: the day as a numbered list down the page, a rule joining the numbers. */
+.hw-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; max-width: 44rem; }
+.hw-steps li { display: grid; grid-template-columns: 32px 1fr; gap: var(--space-4); position: relative; padding-bottom: var(--space-6); }
+.hw-steps li:last-child { padding-bottom: 0; }
+.hw-steps li:not(:last-child)::before { content: ""; position: absolute; left: 15px; top: 36px; bottom: 4px; width: 1px; background: var(--line); }
+.hw-num { width: 32px; height: 32px; border-radius: var(--radius-full); border: 1px solid var(--control-border); background: var(--panel); display: grid; place-items: center; font: 600 14px/20px var(--font-sans); font-variant-numeric: tabular-nums; }
+.hw-steps h3 { font-size: 16px; line-height: 24px; font-weight: 600; padding-top: 4px; margin-bottom: var(--space-1); }
+.hw-steps p { color: var(--ink-secondary); }
+
+/* Option B: the day as four tiles in a row, and the breakdown story in one panel. */
+.hw-flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-4); counter-reset: step; }
+.hw-flow li { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-5); display: grid; gap: var(--space-2); align-content: start; position: relative; }
+.hw-flow .hw-num { margin-bottom: var(--space-2); background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+.hw-flow h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.hw-flow p { color: var(--ink-secondary); }
+.hw-panel { background: var(--tile); border-radius: var(--radius-lg); padding: var(--space-8); display: grid; gap: var(--space-6); }
+.hw-panel .hw-lead { font-size: 17px; line-height: 27px; max-width: 40rem; }
+.hw-panel .lp-fact p { color: var(--ink-secondary); }
+
+/* Who it's for: three short columns, as What you get. */
+.hw-who .lp-fact h3 { margin-bottom: var(--space-1); }
+
+@media (max-width: 860px) { .hw-flow { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 640px) {
+  .hw-flow { grid-template-columns: 1fr; }
+  .hw-panel { padding: var(--space-5); }
+}
+
+/* Four items: two by two rather than three and an orphan. */
+.hw-four { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }

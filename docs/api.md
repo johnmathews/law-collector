@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-21 ([the API tests](../tests/api/) against Postgres 17, after `WEBAPP_CSP` gained Cloudflare's beacon; §8's `/docs` and `/guides` policies re-read against `app.py`, unchanged); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 ([the API tests](../tests/api/) against Postgres 17, after `WEBAPP_CSP` gained Cloudflare's beacon; §8's `/docs` and `/guides` policies re-read against `app.py`, unchanged; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -48,6 +48,7 @@ and what to do.
 | `GET /v1/usage?days=30` | yes | no | the caller's quota and requests per day |
 | `GET /v1/openapi.json` | no | no | the OpenAPI 3.1 description |
 | `GET /` | no | no | the landing page, in English or Dutch, with links to the reference, the guides and the web app ([landing page](landing-page.md)) |
+| `GET /how-it-works` | no | no | the how-it-works page, in English or Dutch: what the service does and how it stays reliable, in plain words ([landing page](landing-page.md)) |
 | `GET /docs` | no | no | the Scalar reference |
 | `GET /static/...` | no | no | the pages' files: Scalar and `docs.js` for `/docs`, and `landing/` for `/` |
 | `GET /guides/...` | no | no | the API guides, a static site ([section 8.1](#81-the-guides-at-guides)) |
@@ -878,6 +879,12 @@ never logged, and never reaches the database. A refused key, a 429 and every 500
   migration) makes it indexed without changing the API.
 
 ## 12. Verification
+
+On 2026-12-21, for the landing pages at `/` and `/how-it-works` only, with
+`LAWC_REQUIRE_STACK=1 uv run pytest tests/api/test_api_landing.py tests/api/test_api_docs.py`
+(79 passed): both pages in each language, their headers and HEAD, no inline script or
+style and nothing from another host, and every `/v1` route needing a key while the public
+set (now with `/how-it-works`) needs none.
 
 Verified on 2026-12-17 against Postgres 17 in the local stack (593 passed) with
 `LAWC_REQUIRE_STACK=1 uv run pytest tests/api tests/db tests/test_roles.py tests/webhooks`.

@@ -1,12 +1,13 @@
 # Landing page
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the API tests, and the browser spec against the local stack](#6-checks)). **Covers:** `src/lawc/api/landing/**`, `src/lawc/api/static/landing/**`, `web/e2e/landing.spec.ts`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 ([the API tests, and the browser spec against the local stack](#6-checks)). **Covers:** `src/lawc/api/landing/**`, `src/lawc/api/static/landing/**`, `web/e2e/landing.spec.ts`. **Supersedes:** none.
 
 > Purpose
 >
-> What the page at `/` says and links to, how it picks English or Dutch, how its one
-> action learns whether the visitor is signed in, and the headers and files it is served
-> with. Read it before changing the page's words, its look or its route.
+> What the page at `/` and the how-it-works page at `/how-it-works` say and link to, how
+> they pick English or Dutch, how their one action learns whether the visitor is signed
+> in, and the headers and files they are served with. Read it before changing the pages'
+> words, their look or their routes.
 
 ## 1. In one paragraph
 
@@ -19,28 +20,51 @@ the server, so it works the same with scripts off. Its look is the design system
 `Landing` card, and the owner approved its words on 2026-12-17
 ([mockup record](../brand/design-system/mockups/261217-landing-page/README.md)).
 
+Beside it, `GET /how-it-works` explains the service to a business reader in plain
+words: what it does for them, the day's four steps, what happens when a source breaks,
+and what they can count on. It has the same top row, languages, action, headers and
+files as `/`. Its look is the `HowItWorks` card, and the owner picked its layout and
+approved its English on 2026-12-21
+([mockup record](../brand/design-system/mockups/261221-how-it-works-page/README.md)).
+
 ## 2. What it says
 
 | Part | English | Dutch |
 | --- | --- | --- |
-| Top row | the name, "API reference", "Guides", the action | the name, "API-referentie (Engels)", "Handleidingen (Engels)", the action |
+| Top row | the name, "How it works", "API reference", "Guides", the action | the name, "Zo werkt het", "API-referentie (Engels)", "Handleidingen (Engels)", the action |
 | Headline | Dutch and EU law, as data | Nederlands en Europees recht, als data |
+| Under the headline | a link, "How law-collector works" | "Zo werkt law-collector" |
 | Start here | three cards: API reference, Guides, Your account | three cards: API-referentie (Engels), Handleidingen (Engels), Je account |
 | Then | What you get (three facts), What we cover (the two jurisdictions) | Wat je krijgt, Wat we verzamelen |
 | Footer | the invite-only beta, and a link to provenance in the guides | the same |
 
+The how-it-works page:
+
+| Part | English | Dutch |
+| --- | --- | --- |
+| Headline | Official law, checked and kept current for you | Officieel recht, gecontroleerd en actueel voor je |
+| Sections | What we do for you, What happens every day (four steps), When a source breaks, What you can count on, Who it's for, What we cover, Start here | Wat we voor je doen, Wat er elke dag gebeurt, Als een bron hapert, Waar je op kunt rekenen, Voor wie, Wat we verzamelen, Begin hier |
+
+The how-it-works page is written for someone who is not a developer, and it does not
+name AI: the repair agent appears as "we prepare a fix, with the evidence for it", which
+a person reviews (the owner's call, 2026-12-21; a test checks it).
+
 The words live in one place, `src/lawc/api/landing/copy.py`, one dictionary per
-language with the same keys (a test checks that). The guides and the API reference are
+language with the same keys (a test checks that); the how-it-works page's keys start
+with `how_`. The two pages share their top row and footer (`top.html`, `foot.html`). The guides and the API reference are
 in English only, so the Dutch page says "(Engels)" beside each link to them, as the
 [voice](../brand/design-system/project/voice.md) asks. Below 640px the two quiet links
 in the top row hide, because the cards repeat them.
 
 ## 3. The language
 
-The server picks the language for each request, in this order:
+The server picks the language for each request to either page, in this order:
 
 1. **`?lang=en` or `?lang=nl`** in the URL. The language switch in the top row is two
-   plain links to `/?lang=en` and `/?lang=nl`, so it works without scripts. Any other
+   plain links to `/?lang=en` and `/?lang=nl` (on the how-it-works page, `/how-it-works?lang=en` and
+   `?lang=nl`), so it works without scripts. The links between the two pages, the name
+   included, carry the page's own `?lang=`, so a reader stays in the language they are
+   reading. Any other
    value is ignored, and the page never repeats the query back.
 2. **The browser's `Accept-Language` header:** the first of English and Dutch in the
    order of its `q` values. A missing, empty or malformed header, or one that names
@@ -72,7 +96,7 @@ whatever page started it. A `200` changes the action's words to "Open your accou
 
 ## 5. Headers and files
 
-`/` answers `GET` and `HEAD`, which uptime checks and link previews use: the same
+`/` and `/how-it-works` answer `GET` and `HEAD`, which uptime checks and link previews use: the same
 status and headers, without a body. It is served with the web app's policy, the
 strictest on the origin:
 
@@ -111,5 +135,5 @@ A test fails when any copy differs from what these commands make.
 
 | Where | What it checks |
 | --- | --- |
-| `tests/api/test_api_landing.py` | `/` answers 200 HTML with the three links; the language order of §3, `Vary` and `lang`; that an unknown `lang` is not reflected; the headers, and `HEAD` answering like `GET`; no URL to another host in the page or its files; that the words in both languages have the same keys; that the token, font and licence copies are current; and that `/app`, `/app/api`, `/docs`, `/guides`, `/v1`, `/healthz`, `/metrics`, `/problems/*` and an unknown path answer as before |
-| `web/e2e/landing.spec.ts` (CI's `e2e` job) | in a browser: "Sign in" for a visitor and with scripts off, "Open your account" after signing in (then signing out), the Dutch page, axe in light and dark at 1280px and 375px in both languages with no serious finding, no sideways scroll, no CSP violation, and no request to another host |
+| `tests/api/test_api_landing.py` | `/` answers 200 HTML with the three links; the language order of §3, `Vary` and `lang`; that an unknown `lang` is not reflected; the headers, and `HEAD` answering like `GET`; no URL to another host in the page or its files; that the words in both languages have the same keys; that the token, font and licence copies are current; and that `/app`, `/app/api`, `/docs`, `/guides`, `/v1`, `/healthz`, `/metrics`, `/problems/*` and an unknown path answer as before; that `/how-it-works` answers in both languages with the same headers and nothing inline or from another host, that the two pages link to each other in the reader's language, and that it does not name AI |
+| `web/e2e/landing.spec.ts` (CI's `e2e` job) | in a browser: "Sign in" for a visitor and with scripts off, "Open your account" after signing in (then signing out), the Dutch page, axe in light and dark at 1280px and 375px in both languages with no serious finding, no sideways scroll, no CSP violation, and no request to another host; the same audit for the how-it-works page in both languages, reached by the link under the landing page's headline |

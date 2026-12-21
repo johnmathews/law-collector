@@ -1,6 +1,6 @@
 # Subscriber web app
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the account tests against Postgres 17 and the web app's checks](#12-verification)). **Covers:** `src/lawc/accounts/**`, `src/lawc/api/routes/account.py`, `src/lawc/db/models/accounts.py`, `web/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 ([the landing pages' end-to-end tests](#12-verification)); 2026-12-17 ([the account tests against Postgres 17 and the web app's checks](#12-verification)). **Covers:** `src/lawc/accounts/**`, `src/lawc/api/routes/account.py`, `src/lawc/db/models/accounts.py`, `web/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -119,7 +119,7 @@ another origin cannot read any `/app/api` answer.
 `/app/api`, outside every other middleware. `LAWC_ENV=production` refuses a plain
 `http://` entry in `LAWC_WEB_ALLOWED_ORIGINS`.
 
-**The shared origin.** The web app shares its origin with `/guides`, `/docs` and the landing page at `/`. A script
+**The shared origin.** The web app shares its origin with `/guides`, `/docs` and the landing pages at `/` and `/how-it-works`. A script
 running on those pages cannot read the cookie, but it could call `/app/api` with it, read
 the CSRF token from `GET /app/api/session` and act as the signed-in subscriber
 ([ADR-0017 §4](adr/0017-web-sign-in-server-side-sessions.md#4-consequences)). So no page
@@ -354,7 +354,7 @@ run time; CI's `docker-build` job checks that the image holds `webapp/index.html
 | Command | What it checks |
 | --- | --- |
 | `make web-check` (CI's `web` job) | ESLint with the Vue and accessibility rules, the colour check, `vue-tsc`, the vitest unit tests, `tokens:check`, and the build with its CSP check |
-| `make web-e2e` | Playwright against a running API. `landing.spec.ts` checks the landing page at `/` ([landing page §6](landing-page.md#6-checks)). `flow.spec.ts`: sign in, create a key, use it, read its usage, create a watch, delete it, revoke the key, sign out, and the Dutch switch; axe on every screen in light and dark at 1280px and 375px with no serious or critical finding, no sideways scroll at 375px, the focus ring, and no CSP violation in the console |
+| `make web-e2e` | Playwright against a running API. `landing.spec.ts` checks the landing pages at `/` and `/how-it-works` ([landing page §6](landing-page.md#6-checks)). `flow.spec.ts`: sign in, create a key, use it, read its usage, create a watch, delete it, revoke the key, sign out, and the Dutch switch; axe on every screen in light and dark at 1280px and 375px with no serious or critical finding, no sideways scroll at 375px, the focus ring, and no CSP violation in the console |
 
 The e2e tests need an API serving the build and the demo account. Locally that is the
 local stack; CI's `e2e` job runs them on every code change against a fresh stack with the
@@ -378,6 +378,12 @@ demo seeded under `LAWC_ENV=local`, and `ci-ok` needs it
 | `LAWC_ACCOUNT_MAX_KEYS` | 10 | active keys an account may hold |
 
 ## 12. Verification
+
+On 2026-12-21, `npx playwright test e2e/landing.spec.ts` against a running API passed
+7 of 7: the landing page and the how-it-works page in English and Dutch, the links
+between them keeping the language, axe in light and dark at 1280px and 375px, no
+sideways scroll, nothing from another origin and no console problem. `make web-check`
+passed the same day.
 
 Verified on 2026-12-17 against Postgres 17 in the local stack (626 passed) with
 `LAWC_REQUIRE_STACK=1 uv run pytest tests/accounts tests/test_config.py tests/db/test_db_migrations.py tests/webhooks tests/api`:

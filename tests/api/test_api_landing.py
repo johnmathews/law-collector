@@ -1,9 +1,11 @@
-"""The landing page at `/` (docs/landing-page.md, plan W33).
+"""The landing page at `/` and the how-it-works page (docs/landing-page.md, plan W33).
 
 Acceptance: `/` answers the page with links to `/docs`, `/guides` and `/app`, in English or
 Dutch as §3 says, with the web app's headers and nothing from another host; every other
-path answers as it did before the page existed. The browser half (the action's words
-after the session check, scripts off, axe, phone width) is `web/e2e/landing.spec.ts`.
+path answers as it did before the page existed. `/how-it-works` answers the same way, and
+the two pages link to each other in the reader's language (section 6). The browser half
+(the action's words after the session check, scripts off, axe, phone width) is
+`web/e2e/landing.spec.ts`.
 
 None of these tests needs the database: `/` and the paths checked beside it answer
 before any query (a request without a cookie or key is refused before one).
@@ -19,7 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from lawc.api.app import DOCS_CSP, GUIDES_CSP, STATIC_DIR, WEBAPP_CSP, create_app
-from lawc.api.landing import COPY, LANGUAGES, PAGES, choose_language
+from lawc.api.landing import COPY, HOW_IT_WORKS_PAGES, LANGUAGES, PAGES, choose_language
 from lawc.config import Settings
 
 REPO = Path(__file__).resolve().parents[2]
@@ -372,3 +374,93 @@ def test_the_session_endpoint_still_refuses_without_a_session(client: TestClient
     response = client.get("/app/api/session")
     assert response.json()["type"].endswith("/problems/not-signed-in")
     assert response.headers["cache-control"] == "no-store"
+
+
+# --- 6. The how-it-works page -------------------------------------------------------------
+
+HOW = "/how-it-works"
+
+
+@pytest.mark.parametrize(
+    ("language", "headline"),
+    [
+        ("en", "Official law, checked and kept current for you"),
+        ("nl", "Officieel recht, gecontroleerd en actueel voor je"),
+    ],
+)
+def test_the_how_it_works_page_answers_in_each_language(
+    client: TestClient, language: str, headline: str
+) -> None:
+    response = client.get(HOW, params={"lang": language})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/html; charset=utf-8"
+    assert response.headers["content-language"] == language
+    assert response.headers["vary"] == "Accept-Language"
+    assert f'<h1 id="hero-h">{headline}</h1>' in response.text
+    page = _parse(response.text)
+    assert page.lang == language
+    assert {"/docs", "/guides/", "/app/"} <= set(page.urls)
+    assert page.action is not None
+    assert page.action["href"] == "/app/"
+
+
+def test_the_how_it_works_page_follows_the_browser_and_never_reflects_lang(
+    client: TestClient,
+) -> None:
+    assert (
+        client.get(HOW, headers={"Accept-Language": "nl-NL,nl;q=0.9"}).text
+        == (HOW_IT_WORKS_PAGES["nl"])
+    )
+    response = client.get(HOW, params={"lang": "zz<b>probe</b>"})
+    assert "probe" not in response.text
+    assert response.text == HOW_IT_WORKS_PAGES["en"]
+
+
+def test_the_how_it_works_page_sends_the_landing_pages_headers(client: TestClient) -> None:
+    get = client.get(HOW)
+    head = client.head(HOW)
+    assert head.status_code == 200
+    assert head.content == b""
+    assert get.headers["content-security-policy"] == WEBAPP_CSP
+    assert get.headers["cache-control"] == "no-cache"
+    for name in ("content-type", "content-length", "content-language", "vary", "cache-control"):
+        assert head.headers.get(name) == get.headers.get(name), name
+
+
+def test_the_how_it_works_page_runs_nothing_inline_and_loads_nothing_from_elsewhere(
+    client: TestClient,
+) -> None:
+    for language in LANGUAGES:
+        page = _parse(client.get(HOW, params={"lang": language}).text)
+        assert page.inline_scripts == 0, language
+        assert page.inline_styles == 0, language
+        for url in page.urls:
+            assert url.startswith(("/", "#")) and not url.startswith("//"), url
+        for url in (u for u in page.urls if u.startswith("/static/")):
+            assert client.get(url).status_code == 200, url
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_pages_link_to_each_other_in_the_readers_language(
+    client: TestClient, language: str
+) -> None:
+    """The landing page links to the new page twice (the top row, and under the hero's
+    paragraph, which is the one phones see); the new page marks its own link as current,
+    and its language switch stays on the page."""
+    landing = client.get("/", params={"lang": language}).text
+    assert landing.count(f'href="{HOW}?lang={language}"') == 2
+    assert 'aria-current="page"' not in landing
+    how = client.get(HOW, params={"lang": language}).text
+    assert f'<a href="{HOW}?lang={language}" aria-current="page">' in how
+    assert f'<a class="lp-name" href="/?lang={language}">' in how
+    for other in LANGUAGES:
+        assert f'<a href="{HOW}?lang={other}" lang="{other}"' in how
+
+
+def test_the_how_it_works_page_has_every_word_and_does_not_name_ai() -> None:
+    """The owner approved the words without naming AI (mockup 261221-how-it-works-page)."""
+    for language in LANGUAGES:
+        html = HOW_IT_WORKS_PAGES[language]
+        assert "$" not in html, language
+        text = re.sub(r"<[^>]+>", " ", html)
+        assert not re.search(r"\bAI\b|\bKI\b|artificial|kunstmatig", text), language
