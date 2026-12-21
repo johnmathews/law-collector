@@ -121,8 +121,9 @@ to them.
   - image: every push to `main` builds and pushes `ghcr.io/johnmathews/law-collector`
     (`latest` and `sha-<short sha>`) through `.github/workflows/release.yml`.
     Check: `gh run list --workflow release.yml --branch main --limit 1`
-  - home server: `deploy/compose.prod.yml` on the home server's `law_collector_vm`,
-    once the owner's steps are done (`docs/operations.md` §8); What's Up Docker then
-    deploys each new `latest`. Not live yet.
+  - home server: `deploy/compose.prod.yml` on the home server's `law_collector_vm`
+    (VM 122), running since 2026-12-16 and public at `https://law.itsa-pizza.com`. What's Up Docker
+    deploys each new `latest` on its own, a minute or so after the release build
+    (2026-12-21: release done 21:11 CET, the new policy live 21:11 CET).
     Check: `uv run pytest tests/deploy --no-cov -q` checks the file anywhere; on the VM,
     `docker compose -f compose.prod.yml ps --all`
