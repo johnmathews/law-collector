@@ -25,9 +25,15 @@ backfill route, F12), and one backfill-only route per part of `sparql.SCOPE` (W3
 pages its part by key as the sweep pages, through the same metadata, classification and
 references, and is a run of its own. All need SPARQL for the metadata. Every request
 goes to publications.europa.eu; no policy exists for EUR-Lex.
+
+`lawc reparse` (W38) pairs a stored Formex ZIP with a reference by the Official Journal
+key both carry (`stored_snapshot_key`, `ref_snapshot_key`; docs/sources/eu-cellar.md §4.2).
 """
 
+import io
 import logging
+import re
+import zipfile
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from dataclasses import replace
@@ -62,6 +68,7 @@ from lawc.collectors.eu_cellar.classify import (
 )
 from lawc.collectors.eu_cellar.document import declared_schema, parse_document
 from lawc.collectors.eu_cellar.feed import FeedEntry, latest_by_work, parse_feed_page
+from lawc.collectors.eu_cellar.formex import ZIP_MAGIC
 from lawc.collectors.eu_cellar.sparql import (
     METADATA_ROW_CAP,
     PAGE_SIZE,
@@ -92,8 +99,9 @@ SWEEP_WARN_PAGES = 100
 MAX_SWEEP_PAGES = 2000
 DOCUMENTS_PER_WORK = 3.9
 """References (one a language) a work averages: docs/sources/eu-cellar.md §7."""
-SECONDS_PER_DOCUMENT = 2.3
-"""A document's fetch, parse and staging, measured in run 2 on the home server (§7)."""
+SECONDS_PER_DOCUMENT = 4.1
+"""A document's fetch, parse and staging at 0.5 requests a second: production run 15 took
+517 s for 125 documents (docs/sources/eu-cellar.md §4.1)."""
 COUNT_SHORTFALL = 0.005
 """A scoped part that found more than this share fewer works than its count fails."""
 METADATA_BATCH = 40
@@ -103,6 +111,10 @@ SPARQL_JSON = "application/sparql-results+json"
 SQL_STATE = "x-sql-state"
 """Virtuoso's mark of a partial ("anytime") answer: HTTP 200 with the rows found so far."""
 _FALLBACK_STATUSES = frozenset({404, 406})
+_FORMEX_MEMBER = re.compile(r"^([A-Z]+)_(\d{4})(\d{5})([A-Z]{2})\.")
+"""A Formex member name of an OJ act since 2023: series, year, number, language."""
+_OJ_REFERENCE = re.compile(r"^(?:([A-Z]+)/)?(\d{4})/(\d+)$")
+OJ_COLLECTION_PREFIX = "OJ-"
 
 METADATA_HALVINGS = PrometheusCounter(
     "lawc_collector_metadata_batch_halvings",
@@ -114,6 +126,7 @@ METADATA_HALVINGS = PrometheusCounter(
 class EuCellarCollector(BaseCollector):
     documents_per_work = DOCUMENTS_PER_WORK  # with the next three: CountsWorks
     seconds_per_document = SECONDS_PER_DOCUMENT
+    stored_snapshot_media_type = "application/zip"  # with the next three: PairsStoredSnapshots
 
     def countable_routes(self) -> Sequence[str]:
         return tuple(SCOPED_ROUTES)
@@ -542,6 +555,59 @@ class EuCellarCollector(BaseCollector):
 
     def declared_schema_version(self, raw: RawSnapshot) -> str | None:
         return declared_schema(raw.body)
+
+    # --- pairing a stored file with its reference (lawc reparse) ---------------------- #
+
+    def stored_snapshot_key(self, body: bytes) -> str | None:
+        """The OJ key of a stored Formex ZIP: `L/2026/1695|NL` from member names such as
+        `L_202601695NL.002601.fmx.tif`, the number without its leading zeros. None for a
+        file that is not a ZIP, names no OJ act this way (pre-2023 issues are named
+        `L_2006367NL...`; a consolidation `CL...`) or names more than one. Reads only the
+        ZIP's directory; pure."""
+        if not body.startswith(ZIP_MAGIC):
+            return None
+        try:
+            names = zipfile.ZipFile(io.BytesIO(body)).namelist()
+        except (zipfile.BadZipFile, ValueError):
+            return None
+        keys = {
+            f"{found[1]}/{found[2]}/{int(found[3])}|{found[4]}"
+            for name in names
+            if (found := _FORMEX_MEMBER.match(name.rpartition("/")[2]))
+        }
+        return keys.pop() if len(keys) == 1 else None
+
+    def ref_snapshot_key(self, ref: DocRef) -> str | None:
+        """A reference's OJ key: its first `oj_reference` (`L/2026/1695`) and its language.
+        A reference without the series (`2026/1566`) takes it from its first
+        `oj_collection` (`.../OJ-L`). None when either is missing. Pure."""
+        metadata = ref.hints.get("metadata")
+        if not isinstance(metadata, dict) or ref.language is None:
+            return None
+        references = metadata.get("oj_reference")
+        if not isinstance(references, list) or not references:
+            return None
+        found = _OJ_REFERENCE.match(str(references[0]))
+        if found is None:
+            return None
+        series, year, number = found.groups()
+        if series is None:
+            collections = metadata.get("oj_collection")
+            if not isinstance(collections, list) or not collections:
+                return None
+            name = str(collections[0]).rpartition("/")[2]
+            if not name.startswith(OJ_COLLECTION_PREFIX) or len(name) <= len(OJ_COLLECTION_PREFIX):
+                return None
+            series = name.removeprefix(OJ_COLLECTION_PREFIX)
+        return f"{series}/{year}/{int(number)}|{ref.language.upper()}"
+
+    def stored_snapshot_ref(self, ref: DocRef, body: bytes) -> DocRef:
+        """The reference as a fetch of this stored file would have left it: its format
+        (`fmx4` for a ZIP, else `xhtml`) and Accept, as `_negotiate` sets them."""
+        fmt = "fmx4" if body.startswith(ZIP_MAGIC) else "xhtml"
+        return ref.model_copy(
+            update={"accept": MEDIA_TYPES[fmt], "hints": {**ref.hints, "format": fmt}}
+        )
 
     def parse(self, raw: RawSnapshot) -> NormalizedDocument:
         return parse_document(raw, schema_versions=self.config.schema_versions)

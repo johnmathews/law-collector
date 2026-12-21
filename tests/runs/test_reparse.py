@@ -1,0 +1,569 @@
+"""`reparse_run` (W38): a past run's parse failures, re-parsed from storage, as a new run.
+
+On a private Postgres database with the toy source. Run N is a backfill whose parser
+fails on one document (the toy parser is patched to fail on it, as a parser bug would);
+the patch is then removed, as a fix would be. The re-parse runs with a "network" that
+fails on any call, and with httpx's real network transport made to fail too, so a test
+passes only if no request leaves the process: discovery is answered from `fetch_state`
+and the blob store, the document from the raw file run N recorded.
+"""
+
+from collections.abc import Callable, Iterator
+from datetime import date
+from typing import TYPE_CHECKING, Any, cast
+
+import httpx2
+import pytest
+from prometheus_client import REGISTRY
+from sqlalchemy import func, insert, select, update
+
+from lawc.blobstore import BlobStoreError, InMemoryBlobStore
+from lawc.collectors.base import DocRef, ParseError, RawSnapshot
+from lawc.collectors.registry import RegisteredSource
+from lawc.db.models import Expression, FetchState, Run, RunKind, RunStatus, RunVerdict, Source
+from lawc.db.models import RawSnapshot as RawSnapshotRow
+from lawc.pipeline import DefaultVerdictProvider, run_pipeline
+from lawc.runs.locking import SourceBusyError, source_lock
+from lawc.runs.reparse import (
+    MAX_NAMED,
+    SNAPSHOT_MISSING,
+    NotStoredError,
+    ReadOnlyBlobStore,
+    ReparsePlan,
+    ReparseRefusedError,
+    StoredResponses,
+    reparse_run,
+)
+from lawc.runs.service import RunEnvironment, ensure_source, run_source
+
+if TYPE_CHECKING:
+    from tests.runs.conftest import ToyApi
+
+WINDOW = (date(2026, 1, 1), date(2026, 1, 31))
+TOY_HOST = "toy.example.test"
+FEED = "https://toy.example.test/all?from=2026-01-01&to=2026-01-31"
+B_VERSION = "B@2026-01-01"
+
+
+class NoNetwork(httpx2.AsyncBaseTransport):
+    """The network for a re-parse: any request fails the test."""
+
+    def __init__(self) -> None:
+        self.calls: list[httpx2.Request] = []
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        self.calls.append(request)
+        msg = f"a re-parse sent a request: {request.method} {request.url}"
+        raise AssertionError(msg)
+
+
+@pytest.fixture
+def no_network(monkeypatch: pytest.MonkeyPatch) -> NoNetwork:
+    """`NoNetwork` as the run's transport; httpx's own network transport fails too."""
+
+    async def refuse(self: object, request: httpx2.Request) -> httpx2.Response:
+        msg = f"a request reached the network: {request.url}"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", refuse)
+    return NoNetwork()
+
+
+BreakParser = Callable[[set[str]], None]
+
+
+@pytest.fixture
+def break_parser(toy: RegisteredSource, monkeypatch: pytest.MonkeyPatch) -> Iterator[BreakParser]:
+    """`break_parser({"B"})` makes the toy parser fail on those ids; `set()` fixes it."""
+    real = toy.collector_class.parse
+    broken: set[str] = set()
+
+    def parse(self: Any, raw: RawSnapshot) -> Any:
+        if raw.ref.native_id in broken:
+            msg = f"a parser bug on {raw.ref.native_id}"
+            raise ParseError(msg)
+        return real(self, raw)
+
+    monkeypatch.setattr(toy.collector_class, "parse", parse)
+
+    def set_broken(ids: set[str]) -> None:
+        broken.clear()
+        broken.update(ids)
+
+    yield set_broken
+
+
+async def _past_run(
+    env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi", break_parser: BreakParser
+) -> int:
+    """Run N: a backfill of A, B and C that fails to parse B and publishes A and C."""
+    for name in ("A", "B", "C"):
+        toy_api.add(name, version=f"{name}@2026-01-01")
+    break_parser({"B"})
+    outcome = await run_pipeline(
+        env,
+        toy,
+        kind=RunKind.BACKFILL,
+        window=WINDOW,
+        route="all",
+        verdicts=DefaultVerdictProvider(),  # publishes despite the failure
+    )
+    assert (outcome.run.parsed, outcome.run.failed) == (2, 1)
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
+    break_parser(set())  # the parser is fixed
+    return outcome.run.run_id
+
+
+async def _run(env: RunEnvironment, run_id: int) -> Run:
+    async with env.session_factory() as session:
+        run = await session.get(Run, run_id)
+    assert run is not None
+    return run
+
+
+async def _fetch_state(env: RunEnvironment) -> list[tuple[Any, ...]]:
+    async with env.session_factory() as session:
+        rows = await session.execute(select(FetchState).order_by(FetchState.url))
+        return [
+            (s.source_id, s.url, s.etag, s.raw_sha256, s.last_outcome, s.last_fetched_at)
+            for (s,) in rows
+        ]
+
+
+async def _count(env: RunEnvironment, model: Any) -> int:
+    async with env.session_factory() as session:
+        return int(await session.scalar(select(func.count()).select_from(model)) or 0)
+
+
+async def _set_stats(env: RunEnvironment, run_id: int, **changes: Any) -> None:
+    run = await _run(env, run_id)
+    async with env.session_factory.begin() as session:
+        await session.execute(
+            update(Run).where(Run.id == run_id).values(stats={**run.stats, **changes})
+        )
+
+
+def _metric(name: str, labels: dict[str, str]) -> float:
+    return REGISTRY.get_sample_value(name, labels) or 0.0
+
+
+# --- the re-parse ---------------------------------------------------------------------- #
+
+
+async def test_a_stored_failure_is_reparsed_and_published_with_no_request(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+    blobstore: InMemoryBlobStore,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    state_before = await _fetch_state(run_env)
+    snapshots_before, writes_before = await _count(run_env, RawSnapshotRow), blobstore.writes
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past)
+
+    assert no_network.calls == []
+    run = outcome.run
+    assert (run.kind, run.status, run.window) == (RunKind.BACKFILL, "succeeded", WINDOW)
+    assert (run.discovered, run.fetched, run.parsed, run.failed) == (1, 1, 1, 0)
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+    stats = (await _run(run_env, run.run_id)).stats
+    assert stats["reparse_of"] == past
+    assert stats["route"] == "all"
+    assert stats["reparse"] | {"unpaired": None} == {
+        "of_run": past,
+        "by_recorded_hash": 1,
+        "by_key": 0,
+        "missing": 0,
+        "ambiguous": 0,
+        "unpaired": None,
+        "already_published": 2,
+        "withdrawals_skipped": 0,
+        "candidates": None,
+        "keyless_candidates": 0,
+        "discovery_served": 1,
+        "discovery_newer_than_run": {"count": 0, "urls": []},
+    }
+    async with run_env.session_factory() as session:
+        published = (await session.execute(select(Expression.native_id, Expression.run_id))).all()
+    assert sorted(published) == sorted(
+        [("A@2026-01-01", past), (B_VERSION, run.run_id), ("C@2026-01-01", past)]
+    )
+    # condition 1: nothing about the source changed
+    assert await _fetch_state(run_env) == state_before
+    assert await _count(run_env, RawSnapshotRow) == snapshots_before
+    assert blobstore.writes == writes_before
+
+
+async def test_the_reparse_keeps_the_failed_document_s_provenance(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    [failed] = (await _run(run_env, past)).stats["failed_documents"]
+    run_env.transport = no_network
+
+    await reparse_run(run_env, toy, past)
+
+    async with run_env.session_factory() as session:
+        expression = await session.scalar(
+            select(Expression).where(Expression.native_id == B_VERSION)
+        )
+        stored = await session.get(RawSnapshotRow, failed["raw_sha256"])
+    assert expression is not None and stored is not None
+    assert expression.raw_sha256 == failed["raw_sha256"]
+    assert expression.retrieved_at == stored.created_at
+    assert expression.source_url == "https://toy.example.test/docs/B.json"
+
+
+async def test_a_reparse_sends_nothing_to_the_fetch_metrics(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    run_env.transport = no_network
+    requests = {"host": TOY_HOST, "status_class": "2xx"}
+    results = {"host": TOY_HOST, "outcome": "ok"}
+    before = (
+        _metric("lawc_fetch_requests_total", requests),
+        _metric("lawc_fetch_results_total", results),
+    )
+
+    outcome = await reparse_run(run_env, toy, past)
+
+    assert outcome.run.parsed == 1
+    assert (
+        _metric("lawc_fetch_requests_total", requests),
+        _metric("lawc_fetch_results_total", results),
+    ) == before
+
+
+async def test_the_new_run_is_judged_by_the_health_rules(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    break_parser({"B"})  # the parser is still broken
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past)
+
+    assert outcome.run.failed == 1
+    assert outcome.publish.verdict is RunVerdict.QUARANTINED
+    assert "failed to parse" in outcome.publish.reason
+    run = await _run(run_env, outcome.run.run_id)
+    assert run.stats["failures"] == {"parse": 1}
+    assert run.stats["failed_snapshots"] == [
+        [B_VERSION, run.stats["failed_documents"][0]["raw_sha256"]]
+    ]
+    async with run_env.session_factory() as session:
+        assert (
+            await session.scalar(select(Expression).where(Expression.native_id == B_VERSION))
+            is None
+        )
+
+
+async def test_a_snapshot_missing_from_storage_is_a_counted_failure(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    gone = "f" * 64
+    run = await _run(run_env, past)
+    documents = [{**item, "raw_sha256": gone} for item in run.stats["failed_documents"]]
+    await _set_stats(
+        run_env, past, failed_documents=documents, failed_snapshots=[[B_VERSION, gone]]
+    )
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past)
+
+    assert (outcome.run.discovered, outcome.run.fetched, outcome.run.failed) == (1, 0, 1)
+    stats = (await _run(run_env, outcome.run.run_id)).stats
+    assert stats["failures"] == {"snapshot_missing": 1}
+    [failed] = stats["failed_documents"]
+    assert (failed["expression_native_id"], failed["stage"]) == (B_VERSION, "snapshot_missing")
+    assert gone in failed["reason"]
+    assert stats["reparse"]["missing"] == 1
+    assert stats["reparse"]["unpaired"] == [
+        {"native_id": "B", "expression_native_id": B_VERSION, "stage": "snapshot_missing"}
+    ]
+    # 1 of 1 documents could not be had: the fetch-failure check quarantines the run
+    assert outcome.publish.verdict is RunVerdict.QUARANTINED
+    assert "could not be fetched" in outcome.publish.reason
+
+
+async def test_without_a_recorded_hash_or_a_pairing_key_the_document_is_missing(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    await _set_stats(run_env, past, failed_documents=[], failed_snapshots=[])
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past)
+
+    stats = (await _run(run_env, outcome.run.run_id)).stats
+    assert stats["failures"] == {"snapshot_missing": 1}
+    assert "has no pairing key" in stats["failed_documents"][0]["reason"]
+
+
+async def test_two_recorded_files_for_one_document_are_ambiguous(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    [failed] = (await _run(run_env, past)).stats["failed_documents"]
+    other = "e" * 64
+    await _set_stats(
+        run_env, past, failed_snapshots=[[B_VERSION, failed["raw_sha256"]], [B_VERSION, other]]
+    )
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past)
+
+    stats = (await _run(run_env, outcome.run.run_id)).stats
+    assert stats["failures"] == {"snapshot_ambiguous": 1}
+    [named] = stats["failed_documents"]
+    assert named["stage"] == "snapshot_ambiguous"
+    assert failed["raw_sha256"] in named["reason"] and other in named["reason"]
+    assert stats["reparse"]["ambiguous"] == 1
+
+
+async def test_a_discovery_response_stored_after_the_run_is_counted_and_named(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    async with run_env.session_factory.begin() as session:
+        await session.execute(
+            update(FetchState)
+            .where(FetchState.url == FEED)
+            .values(last_fetched_at=func.now() + func.make_interval(0, 0, 0, 1))
+        )
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past)
+
+    assert outcome.run.parsed == 1
+    stats = (await _run(run_env, outcome.run.run_id)).stats
+    assert stats["reparse"]["discovery_newer_than_run"] == {"count": 1, "urls": [FEED]}
+
+
+# --- refusals -------------------------------------------------------------------------- #
+
+
+async def _refused(env: RunEnvironment, toy: RegisteredSource, run_id: int, words: str) -> None:
+    runs = await _count(env, Run)
+    with pytest.raises(ReparseRefusedError, match=words):
+        await reparse_run(env, toy, run_id)
+    assert await _count(env, Run) == runs  # nothing written
+
+
+async def test_an_unknown_run_is_refused(run_env: RunEnvironment, toy: RegisteredSource) -> None:
+    await _refused(run_env, toy, 999, "there is no run 999")
+
+
+async def test_a_run_of_another_source_is_refused(
+    run_env: RunEnvironment, toy: RegisteredSource
+) -> None:
+    async with run_env.session_factory.begin() as session:
+        other = await session.scalar(
+            insert(Source).values(key="other", name="Other", jurisdiction="XX").returning(Source.id)
+        )
+        run_id = await session.scalar(
+            insert(Run)
+            .values(
+                source_id=other,
+                kind=RunKind.BACKFILL,
+                status=RunStatus.SUCCEEDED,
+                finished_at=func.now(),
+                stats={"failures": {"parse": 1}},
+            )
+            .returning(Run.id)
+        )
+    assert run_id is not None
+    await _refused(run_env, toy, run_id, "is a run of other, not of toy_source")
+
+
+async def test_an_unfinished_run_is_refused(run_env: RunEnvironment, toy: RegisteredSource) -> None:
+    source_id = await ensure_source(run_env, toy)
+    async with run_env.session_factory.begin() as session:
+        run_id = await session.scalar(
+            insert(Run)
+            .values(
+                source_id=source_id,
+                kind=RunKind.BACKFILL,
+                stats={"window": ["2026-01-01", "2026-01-31"], "failures": {"parse": 1}},
+            )
+            .returning(Run.id)
+        )
+    assert run_id is not None
+    await _refused(run_env, toy, run_id, "has not finished")
+
+
+async def test_a_run_without_parse_failures_is_refused(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("A", version="A@2026-01-01")
+    toy_api.add("GONE")
+    toy_api.statuses["GONE"] = 404  # a fetch failure is not a parse failure
+    outcome = await run_source(run_env, toy, kind=RunKind.BACKFILL, window=WINDOW)
+    assert outcome.failed == 1
+    await _refused(run_env, toy, outcome.run_id, "has no parse failures")
+
+
+async def test_a_run_without_a_window_is_refused(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("BROKEN", b"{not json")
+    outcome = await run_source(run_env, toy, kind=RunKind.MANUAL)
+    assert outcome.failed == 1
+    await _refused(run_env, toy, outcome.run_id, "has no window")
+
+
+async def test_a_reparse_cannot_be_reparsed(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    break_parser({"B"})
+    run_env.transport = no_network
+    first = await reparse_run(run_env, toy, past)
+    assert first.run.failed == 1  # it has a parse failure, and is still refused
+    await _refused(run_env, toy, first.run.run_id, f"itself a re-parse of run {past}")
+
+
+async def test_a_reparse_waits_for_no_one_while_the_source_is_busy(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    run_env.transport = no_network
+    source_id = await ensure_source(run_env, toy)
+    runs = await _count(run_env, Run)
+    async with source_lock(run_env.engine, source_id, toy.key):
+        with pytest.raises(SourceBusyError):
+            await reparse_run(run_env, toy, past)
+    assert await _count(run_env, Run) == runs
+
+
+# --- the pieces ------------------------------------------------------------------------ #
+
+
+async def test_stored_responses_answer_only_a_get_of_a_stored_url(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    run = await _run(run_env, past)
+    assert run.finished_at is not None
+    transport = StoredResponses(
+        run_env.session_factory, run.source_id, run_env.blobstore, run.finished_at
+    )
+    async with httpx2.AsyncClient(transport=transport) as client:
+        answer = await client.get(FEED)
+        assert answer.status_code == 200
+        assert answer.headers["content-type"] == "application/json"
+        assert [item["id"] for item in answer.json()["items"]] == ["A", "B", "C"]
+        with pytest.raises(NotStoredError, match="no stored response"):
+            await client.get("https://toy.example.test/all?from=2026-02-01&to=2026-02-28")
+        with pytest.raises(NotStoredError, match="refusing POST"):
+            await client.post(FEED, content=b"{}")
+    assert (transport.served, transport.newer, transport.newer_urls) == (1, 0, [])
+
+
+async def test_stored_responses_refuse_a_body_missing_from_the_blob_store(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    run = await _run(run_env, past)
+    assert run.finished_at is not None
+    empty = InMemoryBlobStore()
+    transport = StoredResponses(run_env.session_factory, run.source_id, empty, run.finished_at)
+    async with httpx2.AsyncClient(transport=transport) as client:
+        with pytest.raises(NotStoredError, match="not in the blob store"):
+            await client.get(FEED)
+
+
+async def test_the_read_only_store_reads_and_never_writes() -> None:
+    inner = InMemoryBlobStore()
+    stored = await inner.put(b"kept")
+    store = ReadOnlyBlobStore(inner)
+    again = await store.put(b"kept")
+    assert (again.sha256, again.created) == (stored.sha256, False)
+    assert await store.get(stored.sha256) == b"kept"
+    assert await store.head(stored.sha256) == again
+    assert store.key_for(stored.sha256) == inner.key_for(stored.sha256)
+    with pytest.raises(BlobStoreError, match="stores nothing"):
+        await store.put(b"new")
+    assert inner.writes == 1
+
+
+def test_the_unpaired_documents_named_are_capped() -> None:
+    plan = ReparsePlan(env=cast(Any, None), past=cast(Any, None), transport=cast(Any, None))
+    for number in range(MAX_NAMED + 3):
+        ref = DocRef(native_id=f"W{number}", url="https://toy.example.test/x")
+        error = plan._unavailable(ref, SNAPSHOT_MISSING, "gone")
+        assert error.stage == SNAPSHOT_MISSING
+    assert (plan.missing, len(plan.unpaired)) == (MAX_NAMED + 3, MAX_NAMED)
+
+
+async def test_a_run_whose_route_is_gone_is_refused(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi", break_parser: BreakParser
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    await _set_stats(run_env, past, route="retired")
+    await _refused(run_env, toy, past, "route 'retired' is not a route of toy_source")
+
+
+async def test_a_backfill_without_a_route_is_reparsed_through_the_default_one(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    await _set_stats(run_env, past, route="changes")  # what a backfill without --route records
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past)
+
+    assert outcome.run.parsed == 1
+    assert outcome.summary()["reparse_of"] == past

@@ -37,14 +37,18 @@ Sources:
     lawc release <run_id>        publish a run the pipeline held for review, and heal the
                                  source's open incident (docs/operations.md §2)
     lawc publish <run_id>        publish again a run whose publish died (docs/pipeline.md §8)
+    lawc reparse <source> --run N
+                                 re-parse a backfill's parse failures from the stored raw
+                                 files, with no request to the source, as a new run
+                                 (docs/collectors.md §6.1)
     lawc runs cancel <run_id> [--reason TEXT]
                                  mark a run stopped by hand `cancelled`, so nothing
                                  publishes it (docs/operations.md §2)
     lawc replay <source>         re-parse the golden fixtures and compare every field
     lawc new-source <name>       scaffold a source package from the template
 
-`run` and `backfill` go through the pipeline: the run is staged, judged and published
-only if publishable (docs/pipeline.md).
+`run`, `backfill` and `reparse` go through the pipeline: the run is staged, judged and
+published only if publishable (docs/pipeline.md).
 
 Exit codes: 0 success (for a run: published, or held for review); 1 a failed or
 quarantined run, a replay mismatch, a discovery or count that broke off, a release that
@@ -53,7 +57,7 @@ OpenAPI description that could not be built, or a `runs cancel`
 refused because the source's run lock is held (the run or its publish is still going);
 2 a usage error (an unknown source, run id or key prefix, a bad argument, a route that
 cannot count or that is for backfill only in `lawc run`, a run that is not held, a run
-already judged for `runs cancel`, `keys demo` without LAWC_ENV=local,
+already judged for `runs cancel`, a run `reparse` refuses, `keys demo` without LAWC_ENV=local,
 an account command refused: a taken email, an unknown one, a password too short or
 typed differently twice, `accounts demo` without LAWC_ENV=local); 3 the
 source is busy (a run is in progress or already queued).
@@ -121,14 +125,16 @@ from lawc.pipeline import (
     release_run,
     run_pipeline,
 )
+from lawc.pipeline.publish import PublishOutcome
 from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_retention
 from lawc.roles import run_api
 from lawc.runs.cancel import CancelRefusedError, UnknownRunError, cancel_run
 from lawc.runs.jobs import conninfo_from_url, create_app, defer_run
 from lawc.runs.locking import SourceBusyError
+from lawc.runs.reparse import reparse_run
 from lawc.runs.replay import FixtureError, format_report, replay_source
-from lawc.runs.service import RunEnvironment, check_arguments
+from lawc.runs.service import RunEnvironment, RunOutcome, check_arguments
 from lawc.runs.worker import run_worker
 
 log = logging.getLogger("lawc.cli")
@@ -274,6 +280,21 @@ def _parser() -> argparse.ArgumentParser:
     publish = commands.add_parser("publish", help="publish again a run whose publish died")
     publish.add_argument("run_id", type=int, help="the run's id: succeeded, with no verdict")
 
+    reparse = commands.add_parser(
+        "reparse",
+        help="re-parse a backfill's parse failures from the stored raw files, with no "
+        "request to the source, as a new run",
+    )
+    reparse.add_argument("source")
+    reparse.add_argument(
+        "--run",
+        dest="run_id",
+        type=int,
+        required=True,
+        metavar="N",
+        help="the finished backfill whose parse failures to re-parse",
+    )
+
     runs = commands.add_parser("runs", help="manage runs")
     run_commands = runs.add_subparsers(dest="runs_command", required=True)
     cancel = run_commands.add_parser(
@@ -411,21 +432,44 @@ async def _run_or_backfill(args: argparse.Namespace, settings: Settings) -> int:
         return EXIT_USAGE
     finally:
         await environment.aclose()
-    _print_json(outcome.summary())
-    verdict = outcome.publish.verdict
+    return _judged(source.key, outcome.summary(), outcome.run, outcome.publish)
+
+
+def _judged(key: str, summary: dict[str, Any], run: RunOutcome, publish: PublishOutcome) -> int:
+    """Print a pipeline run's summary and why it is not published; its exit code."""
+    _print_json(summary)
+    verdict = publish.verdict
     if verdict is RunVerdict.HELD:
-        run_id = outcome.run.run_id
         _error(
-            f"run {run_id} of {source.key} is held for review: {outcome.publish.reason}. "
-            f"Nothing is published until you run `lawc release {run_id}`"
+            f"run {run.run_id} of {key} is held for review: {publish.reason}. "
+            f"Nothing is published until you run `lawc release {run.run_id}`"
         )
         return EXIT_OK
     if verdict is not RunVerdict.PUBLISHABLE:
-        _error(
-            f"run {outcome.run.run_id} of {source.key} is {verdict.value}: {outcome.publish.reason}"
-        )
+        _error(f"run {run.run_id} of {key} is {verdict.value}: {publish.reason}")
         return EXIT_FAILED
-    return EXIT_OK if outcome.run.status == "succeeded" else EXIT_FAILED
+    return EXIT_OK if run.status == "succeeded" else EXIT_FAILED
+
+
+async def _reparse(args: argparse.Namespace, settings: Settings) -> int:
+    """Re-parse run N's parse failures from storage as a new run (`lawc.runs.reparse`)."""
+    try:
+        source = load_registry().get(args.source)
+    except UnknownSourceError as error:
+        _error(str(error.args[0]))
+        return EXIT_USAGE
+    environment = open_environment(settings)
+    try:
+        outcome = await reparse_run(environment, source, args.run_id)
+    except SourceBusyError as error:
+        _error(str(error))
+        return EXIT_BUSY
+    except ValueError as error:  # ReparseRefusedError, or the run's own argument check
+        _error(str(error))
+        return EXIT_USAGE
+    finally:
+        await environment.aclose()
+    return _judged(source.key, outcome.summary(), outcome.run, outcome.publish)
 
 
 def _plural(count: int, word: str) -> str:
@@ -1102,6 +1146,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await _run_or_backfill(args, settings)
     if args.command == "release":
         return await _release(args, settings)
+    if args.command == "reparse":
+        return await _reparse(args, settings)
     if args.command == "publish":
         return await _publish(args, settings)
     if args.command == "runs":

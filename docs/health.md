@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-18: the health tests, with [the unverified rule](../tests/health/test_health_unverified.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py) (§10). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-18: the health tests, with [the unverified rule](../tests/health/test_health_unverified.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py) (§10). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -37,7 +37,7 @@ change summary the pipeline computed; nothing is fetched again.
 | Volume baseline | earlier runs (section 4) | median and MAD of the volume of comparable earlier runs |
 | Null rate per required field | `run.stats["required_fields"]` | `blank / total` for each `health.required_fields` path |
 | Parse and schema failures | `run.stats["failures"]` | (`parse` + `invalid_document`) / `run.fetched_count` |
-| Fetch failures | `run.stats["failures"]` | (`fetch` + `hash_mismatch` + `host_not_allowed`) / documents the run tried to fetch |
+| Fetch failures | `run.stats["failures"]` | (`fetch` + `hash_mismatch` + `host_not_allowed` + `snapshot_missing` + `snapshot_ambiguous`) / documents the run tried to fetch. The last two come only from a re-parse, whose documents are read from storage ([collectors §6.1](collectors.md#61-re-parsing-a-runs-failures-lawc-reparse)) |
 | Unverified rate | `run.stats["unverified"]` | documents kept as `unverified` / `run.fetched_count`: their source declared a size and hash that both differ from the file it serves, a stale record ([fetch layer §4.1](fetch-layer.md#41-declared-hashes-and-integrity)). They were fetched, so they are not fetch failures |
 | Status-class mix | `run.stats["fetch_outcomes"]` | fetch-layer outcomes counted: `ok`, `not_modified`, `no_content`, `blocked`, `not_found`, `gone`, `throttled`, `error` |
 | Blocked | `fetch_outcomes["blocked"]` | requests refused by a WAF, a bot challenge or a 403 |
