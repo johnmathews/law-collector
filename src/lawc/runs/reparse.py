@@ -20,9 +20,13 @@ staged, judged by the usual rules and published only if publishable.
 - **Only run N's parse failures** (`ReparsePlan.wanted`). When `stats.failed_snapshots`
   names every one, exactly those expressions (`selection` `recorded`). Otherwise (a run
   from before W38, or past the cap) by elimination (`key`): every reference except
-  those run N staged and those its `failed_documents` names at another stage. An
-  expression the source already has is taken only as a new version, when its file
-  differs from the published one.
+  those run N staged, those published with a file stored during run N (what run N
+  staged, even once the retention has deleted its rows), and those its
+  `failed_documents` names at another stage. An expression the source already has is
+  taken only as a new version, when its file differs from the published one. Left: a
+  reference run N staged with bytes first stored before it, whose rows are gone, goes
+  through the published check, where another unreferenced file with its key stored
+  during run N would count as a new version.
 - **Pairing.** By the hash run N recorded for the expression, else by the collector's
   pairing key (`PairsStoredSnapshots`) over the stored files no published expression,
   and no staged item of a publishable or running run, refers to, stored no later than
@@ -433,6 +437,7 @@ class ReparsePlan:
     already_published: int = 0
     skipped_not_failed: int = 0
     skipped_staged_by_run: int = 0
+    skipped_published_by_run: int = 0
     skipped_other_failures: int = 0
     withdrawals_skipped: int = 0
     candidates: int | None = None
@@ -444,6 +449,7 @@ class ReparsePlan:
     _lost: set[tuple[str, str, str | None, str | None, str | None]] = field(default_factory=set)
     _published: dict[str, set[str]] = field(default_factory=dict)
     _staged: set[str] = field(default_factory=set)
+    _published_by_run: set[str] = field(default_factory=set)
     _pairs: PairsStoredSnapshots | None = None
     _index: dict[str, list[_Stored]] | None = None
 
@@ -454,18 +460,24 @@ class ReparsePlan:
 
     async def prepare(self, inner: BaseCollector) -> None:
         """Read the source's published expressions and, when selecting by elimination,
-        the expressions run N staged and the key index (which may raise
-        ReparseStorageError, failing the run)."""
+        the expressions run N staged, those published with a file stored during run N,
+        and the key index (which may raise ReparseStorageError, failing the run)."""
         self._pairs = inner if isinstance(inner, PairsStoredSnapshots) else None
         async with self.env.session_factory() as session:
             rows = await session.execute(
-                select(Expression.native_id, Expression.raw_sha256)
+                select(Expression.native_id, Expression.raw_sha256, RawSnapshotRow.created_at)
                 .join(Work, Work.id == Expression.work_id)
+                .outerjoin(RawSnapshotRow, RawSnapshotRow.sha256 == Expression.raw_sha256)
                 .where(Work.source_id == self.past.source_id, Expression.native_id.is_not(None))
             )
-            for native_id, sha256 in rows:
-                if native_id is not None:
-                    self._published.setdefault(native_id, set()).add(sha256)
+            for native_id, sha256, stored_at in rows:
+                if native_id is None:
+                    continue
+                self._published.setdefault(native_id, set()).add(sha256)
+                if stored_at is not None and (
+                    self.past.started_at <= stored_at <= self.past.finished_at
+                ):
+                    self._published_by_run.add(native_id)
             if not self.past.complete:
                 staged = await session.scalars(
                     select(StagedItem.expression_native_id).where(
@@ -483,7 +495,12 @@ class ReparsePlan:
 
         With a complete `failed_snapshots`, exactly its expressions. Otherwise every
         expression run N recorded a parse failure for, and every other reference except
-        those run N staged (while their rows last) or names as failed at another stage.
+        those run N staged (while their rows last), those published with a file stored
+        during run N, and those it names as failed at another stage. A published file
+        stored during run N means run N fetched those bytes: it staged them (its rows may
+        be gone, deleted by the retention), or a later run published the same bytes.
+        Either way there is nothing to re-parse, and pairing such a reference by key
+        could take another file with its key for a new version.
         Either way, an expression the source has published already is taken only as a
         new version: when the file run N recorded for it, or else the one its key pairs
         with (stored during run N), is not the published one. A recorded expression
@@ -500,6 +517,9 @@ class ReparsePlan:
                 return False
         elif not recorded and expression is not None and expression in self._staged:
             self.skipped_staged_by_run += 1
+            return False
+        elif not recorded and expression is not None and expression in self._published_by_run:
+            self.skipped_published_by_run += 1
             return False
         elif not recorded and expression is not None and expression in self.past.other_failures:
             self.skipped_other_failures += 1
@@ -742,6 +762,7 @@ class ReparsePlan:
                 "already_published": self.already_published,
                 "skipped_not_failed": self.skipped_not_failed,
                 "skipped_staged_by_run": self.skipped_staged_by_run,
+                "skipped_published_by_run": self.skipped_published_by_run,
                 "skipped_other_failures": self.skipped_other_failures,
                 "withdrawals_skipped": self.withdrawals_skipped,
                 "candidates": self.candidates,

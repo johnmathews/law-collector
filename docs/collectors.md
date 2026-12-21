@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 (§6 and §6.1 re-read against W38's diff; [the re-parse tests](../tests/runs/test_reparse.py), [the run tests](../tests/runs/test_run_service.py), [cancelling a run](../tests/runs/test_cli_cancel.py), [the jobs](../tests/runs/test_run_jobs.py), [stalled jobs](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 (§6 and §6.1 re-read against W38's diff, §6.1 against the re-parse's retention fix; [the re-parse tests](../tests/runs/test_reparse.py), [the run tests](../tests/runs/test_run_service.py), [cancelling a run](../tests/runs/test_cli_cancel.py), [the jobs](../tests/runs/test_run_jobs.py), [stalled jobs](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -300,8 +300,18 @@ checks and the hold) and published only if publishable.
    - `key`: otherwise (a run from before W38, or past the cap): every expression
      `failed_documents` names as a parse failure, and by elimination every other
      discovered reference except those run N staged (`skipped_staged_by_run`, read from
-     its `staged_item` rows while the retention job keeps them) and those its
-     `failed_documents` names at another stage (`skipped_other_failures`).
+     its `staged_item` rows while the retention job keeps them), those published with a
+     file stored during run N (`skipped_published_by_run`: what run N staged, once the
+     retention has deleted its rows, or the same bytes published since) and those its
+     `failed_documents` names at another stage (`skipped_other_failures`). Without the
+     second rule, a reference whose rows are gone would be paired by key, and another
+     file with its key stored during run N would count as a new version. Run N's
+     window is closed at both ends (`started_at` to `finished_at`). Left: a reference
+     run N staged with bytes first stored before it (an earlier run's), once its rows
+     are gone, still goes through the published check and can collide by key with an
+     unreferenced file stored during run N. Run 7 has 946 such references and 411
+     such files; a collision is one bogus parse failure among about 416, far under the
+     5% quarantine limit.
 
    Known limits of `key` mode, which a run with a complete `failed_snapshots` does not
    have:
@@ -357,7 +367,7 @@ checks and the hold) and published only if publishable.
 5. **Stats.** `stats.reparse_of` is N; `stats.reparse` holds `selection`,
    `by_recorded_hash`, `by_key`, `missing`, `ambiguous`, `unpaired`, `new_versions`,
    `already_published`, `skipped_not_failed`, `skipped_staged_by_run`,
-   `skipped_other_failures`, `withdrawals_skipped`, `not_rediscovered`, `candidates`
+   `skipped_published_by_run`, `skipped_other_failures`, `withdrawals_skipped`, `not_rediscovered`, `candidates`
    and `keyless_candidates` (the stored files read for a key, null when none was
    needed), `discovery_served` and
    `discovery_newer_than_run`. The command prints the run's outcome as `lawc backfill`

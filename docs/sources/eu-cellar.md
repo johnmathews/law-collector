@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 (§4.1, §4.2 and §7 against W38's diff; [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the OJ key](../../tests/collectors/eu_cellar/test_cellar_snapshot_keys.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py), [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 (§4.1, §4.2 and §7 against W38's diff, §4 against the re-parse's retention fix; [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the OJ key](../../tests/collectors/eu_cellar/test_cellar_snapshot_keys.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py), [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -457,6 +457,13 @@ run refers to, are read for a key. No such file is a
 hash and 411 by key (the W38 survey's read-only count, 2026-12-21). The re-parse sets the reference's format
 from the file (`stored_snapshot_ref`: a ZIP is `fmx4`, anything else `xhtml`), as a fetch
 would.
+
+Run 7's staged rows are past the 3-day staging retention. They stay only while run 16
+holds eu_cellar's run lock, and the retention deletes them in batches once it frees. The
+re-parse selects the same references whether the rows survive or not: 71,651 of
+run 7's 72,597 staged documents are published with a file stored during run 7, so they
+count as `skipped_published_by_run`. The other 946 were first stored by earlier runs and
+go through the published check (collectors §6.1; read-only counts, 2026-12-21).
 
 ## 5. From a Formex or XHTML file to a document
 
