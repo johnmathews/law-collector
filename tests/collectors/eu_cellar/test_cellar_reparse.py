@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx2
 import pytest
-from sqlalchemy import insert, select, update
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -28,6 +28,7 @@ from lawc.collectors.eu_cellar.collector import EuCellarCollector
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, FetchState, Run, RunKind, RunVerdict
 from lawc.db.models import RawSnapshot as RawSnapshotRow
+from lawc.db.models.staging import StagedItem
 from lawc.db.session import create_session_factory
 from lawc.fetch import ManualClock
 from lawc.pipeline import DefaultVerdictProvider, default_verdict_provider, run_pipeline
@@ -370,6 +371,7 @@ async def test_a_held_reparse_leaves_its_files_for_the_next_reparse(
     assert second.publish.verdict is RunVerdict.PUBLISHABLE, second.publish.reason
 
 
+@pytest.mark.parametrize("pruned", [False, True], ids=["rows-kept", "rows-pruned"])
 async def test_in_key_mode_a_failed_new_version_of_a_published_expression_is_reparsed(
     env: RunEnvironment,
     eu_cellar: RegisteredSource,
@@ -377,6 +379,7 @@ async def test_in_key_mode_a_failed_new_version_of_a_published_expression_is_rep
     kit: "type[Kit]",
     monkeypatch: pytest.MonkeyPatch,
     pin_now: Callable[..., None],
+    pruned: bool,
 ) -> None:
     first = await run_pipeline(env, eu_cellar, kind=RunKind.BACKFILL, window=(DAY, DAY))
     assert first.publish.verdict is RunVerdict.PUBLISHABLE, first.publish.reason
@@ -387,17 +390,30 @@ async def test_in_key_mode_a_failed_new_version_of_a_published_expression_is_rep
         for name in source.namelist():
             copy.writestr(name, source.read(name))
     api.files[NOTICE, "ENG", "fmx4"] = buffer.getvalue()
+    # pruned: a run N that published (the retention keeps a quarantined run's rows, and a
+    # re-parse by elimination refuses a run that did not publish once its rows go)
     past = await _past_run(
-        env, eu_cellar, monkeypatch, broken=frozenset({"en"}), verdicts=default_verdict_provider()
+        env,
+        eu_cellar,
+        monkeypatch,
+        broken=frozenset({"en"}),
+        verdicts=DefaultVerdictProvider() if pruned else default_verdict_provider(),
     )
+    if pruned:
+        await _prune_staged(env, past)
     env.transport = NoNetwork()
 
     outcome = await reparse_run(env, eu_cellar, past)
 
     assert (outcome.run.discovered, outcome.run.parsed, outcome.run.failed) == (1, 1, 0)
     reparse_stats = outcome.reparse["reparse"]
+    # English's published file predates run N, so it keeps the new-version path
     assert (reparse_stats["new_versions"], reparse_stats["by_key"]) == (1, 1)
-    assert reparse_stats["skipped_staged_by_run"] == 1  # the Dutch one, staged by run N
+    # Dutch, staged by run N with the bytes the first run published: by its row, or once
+    # the row is gone, by its expression, which run N's publish re-tagged
+    assert (reparse_stats["skipped_staged_by_run"], reparse_stats["skipped_published_by_run"]) == (
+        (0, 1) if pruned else (1, 0)
+    )
     assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
 
 
@@ -475,3 +491,174 @@ async def test_files_staged_by_a_run_whose_publish_is_pending_stay_out_of_the_ke
     assert stats["reparse"]["candidates"] == 0
     assert stats["failures"] == {"snapshot_missing": 2}
     assert second.publish.verdict is RunVerdict.QUARANTINED
+
+
+# --- run N's staged rows gone (the staging retention) ------------------------------------ #
+
+
+async def _prune_staged(env: RunEnvironment, run_id: int) -> None:
+    """Delete run N's staged rows, as the hourly retention does once N is past its cutoff
+    and is not its source's latest published run (eu_cellar's run 7 by 2026-12-22)."""
+    async with env.session_factory.begin() as session:
+        await session.execute(delete(StagedItem).where(StagedItem.run_id == run_id))
+
+
+async def _store_other_english_zip(env: RunEnvironment, kit: "type[Kit]", run_id: int) -> str:
+    """Another English file of the act, stored while run N ran, that nothing refers to."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as copy:
+        for name in zipfile.ZipFile(io.BytesIO(_zip(kit, "en"))).namelist():
+            copy.writestr(name, b"<other/>")
+    blob = await env.blobstore.put(buffer.getvalue())
+    async with env.session_factory() as session:
+        started = await session.scalar(select(Run.started_at).where(Run.id == run_id))
+    async with env.session_factory.begin() as session:
+        await session.execute(
+            insert(RawSnapshotRow).values(
+                sha256=blob.sha256,
+                blob_key=blob.key,
+                size_bytes=blob.size,
+                media_type="application/zip;charset=UTF-8",
+                created_at=started,
+            )
+        )
+    return blob.sha256
+
+
+@pytest.mark.parametrize("pruned", [False, True], ids=["rows-kept", "rows-pruned"])
+async def test_in_key_mode_a_published_run_s_documents_stay_out_with_or_without_its_rows(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    monkeypatch: pytest.MonkeyPatch,
+    pin_now: Callable[..., None],
+    pruned: bool,
+) -> None:
+    # run 7's shape: published despite its parse failures (English published, Dutch
+    # failed); then, or not, its staged rows deleted by the retention before the re-parse
+    past = await _past_run(env, eu_cellar, monkeypatch, broken=frozenset({"nl"}))
+    if pruned:
+        await _prune_staged(env, past)
+    env.transport = NoNetwork()
+
+    outcome = await reparse_run(env, eu_cellar, past)
+
+    assert (outcome.run.discovered, outcome.run.parsed, outcome.run.failed) == (1, 1, 0)
+    reparse_stats = outcome.reparse["reparse"]
+    assert reparse_stats["selection"] == "key"
+    # English is run N's own either way: by its staged row, or by its published file
+    # having been stored during run N
+    assert (reparse_stats["skipped_staged_by_run"], reparse_stats["skipped_published_by_run"]) == (
+        (0, 1) if pruned else (1, 0)
+    )
+    assert (reparse_stats["new_versions"], reparse_stats["by_key"]) == (0, 1)
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+    async with env.session_factory() as session:
+        published = (
+            await session.scalars(select(Expression.native_id).order_by(Expression.native_id))
+        ).all()
+    assert published == [f"{NOTICE}.en", f"{NOTICE}.nl"]
+
+
+@pytest.mark.parametrize("pruned", [False, True], ids=["rows-kept", "rows-pruned"])
+async def test_another_file_with_a_published_document_s_key_is_no_new_version_once_rows_go(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    kit: "type[Kit]",
+    monkeypatch: pytest.MonkeyPatch,
+    pin_now: Callable[..., None],
+    pruned: bool,
+) -> None:
+    # An unreferenced English file stored during run N shares the published English
+    # document's key. Before the fix, with run N's rows gone, the key paired English with
+    # it as a new version, which failed to parse and quarantined the whole re-parse.
+    past = await _past_run(env, eu_cellar, monkeypatch, broken=frozenset({"nl"}))
+    async with env.session_factory() as session:
+        published_english = await session.scalar(
+            select(Expression.raw_sha256).where(Expression.native_id == f"{NOTICE}.en")
+        )
+    await _store_other_english_zip(env, kit, past)
+    if pruned:
+        await _prune_staged(env, past)
+    env.transport = NoNetwork()
+
+    outcome = await reparse_run(env, eu_cellar, past)
+
+    assert (outcome.run.discovered, outcome.run.parsed, outcome.run.failed) == (1, 1, 0)
+    reparse_stats = outcome.reparse["reparse"]
+    assert reparse_stats["new_versions"] == 0
+    assert reparse_stats["skipped_published_by_run"] == (1 if pruned else 0)
+    assert reparse_stats["by_key"] == 1  # Dutch
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+    async with env.session_factory() as session:
+        english = await session.scalar(
+            select(Expression.raw_sha256).where(Expression.native_id == f"{NOTICE}.en")
+        )
+    assert english == published_english
+
+
+async def test_an_older_file_of_an_expression_updated_since_is_no_new_version(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    api: "CellarApi",
+    kit: "type[Kit]",
+    monkeypatch: pytest.MonkeyPatch,
+    pin_now: Callable[..., None],
+) -> None:
+    # Run N publishes English with file A (Dutch fails). A later run gets English in other
+    # bytes, C, and publishes them in place (Dutch still fails there). Run N's rows go.
+    # A is now unreferenced, stored during run N, with English's key; C is newer than run
+    # N, and English carries the later run's id. A must not be taken as a new version:
+    # a new version is newer than what is published.
+    past = await _past_run(env, eu_cellar, monkeypatch, broken=frozenset({"nl"}))
+    buffer = io.BytesIO()
+    source = zipfile.ZipFile(io.BytesIO(_zip(kit, "en")))
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as copy:
+        for name in source.namelist():
+            copy.writestr(name, source.read(name))
+    api.files[NOTICE, "ENG", "fmx4"] = buffer.getvalue()
+    real = EuCellarCollector.parse
+
+    def parse(self: EuCellarCollector, raw: RawSnapshot) -> Any:
+        if raw.ref.language == "nl":
+            msg = "still a parser bug"
+            raise ParseError(msg)
+        return real(self, raw)
+
+    monkeypatch.setattr(EuCellarCollector, "parse", parse)
+    later = await run_pipeline(
+        env,
+        eu_cellar,
+        kind=RunKind.BACKFILL,
+        window=(DAY, DAY),
+        route="sparql",
+        verdicts=DefaultVerdictProvider(),
+    )
+    monkeypatch.setattr(EuCellarCollector, "parse", real)
+    assert later.publish.verdict is RunVerdict.PUBLISHABLE, later.publish.reason
+    newer = hashlib.sha256(buffer.getvalue()).hexdigest()
+    async with env.session_factory() as session:
+        english = (
+            await session.execute(
+                select(Expression.raw_sha256, Expression.run_id).where(
+                    Expression.native_id == f"{NOTICE}.en"
+                )
+            )
+        ).one()
+    assert tuple(english) == (newer, later.run.run_id)  # updated in place
+    await _prune_staged(env, past)
+    env.transport = NoNetwork()
+
+    outcome = await reparse_run(env, eu_cellar, past)
+
+    reparse_stats = outcome.reparse["reparse"]
+    assert (reparse_stats["new_versions"], reparse_stats["already_published"]) == (0, 1)
+    assert reparse_stats["by_key"] == 1  # Dutch, still re-parsed
+    assert (outcome.run.discovered, outcome.run.parsed, outcome.run.failed) == (1, 1, 0)
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+    async with env.session_factory() as session:
+        assert (
+            await session.scalar(
+                select(Expression.raw_sha256).where(Expression.native_id == f"{NOTICE}.en")
+            )
+            == newer
+        )

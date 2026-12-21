@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 (§4.1, §4.2 and §7 against W38's diff; [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the OJ key](../../tests/collectors/eu_cellar/test_cellar_snapshot_keys.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py), [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 (§4.1, §4.2 and §7 against W38's diff, §4 against the re-parse's retention fix; [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the OJ key](../../tests/collectors/eu_cellar/test_cellar_snapshot_keys.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py), [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -457,6 +457,15 @@ run refers to, are read for a key. No such file is a
 hash and 411 by key (the W38 survey's read-only count, 2026-12-21). The re-parse sets the reference's format
 from the file (`stored_snapshot_ref`: a ZIP is `fmx4`, anything else `xhtml`), as a fetch
 would.
+
+Run 7's staged rows are past the 3-day staging retention. They stay only while run 16
+holds eu_cellar's run lock, and the retention deletes them in batches once it frees.
+Without them the re-parse skips run 7's documents by what is published (collectors
+§6.1). Read-only counts of 2026-12-21: 71,651 of the 72,597 files run 7 staged were
+first stored during run 7, and 72,581 of its expressions still carry run 7's id; run
+16's publish will re-tag those it observes. The 946 files first stored before run 7 all
+still carry run 7's id, and none shares a key with any of the 464 unreferenced ZIPs
+stored up to run 7's finish.
 
 ## 5. From a Formex or XHTML file to a document
 

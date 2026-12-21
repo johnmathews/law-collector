@@ -9,19 +9,20 @@ and the blob store, the document from the raw file run N recorded.
 """
 
 from collections.abc import Callable, Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
 import pytest
 from prometheus_client import REGISTRY
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 
 from lawc.blobstore import BlobStoreError, InMemoryBlobStore
 from lawc.collectors.base import DocRef, ParseError, RawSnapshot
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, FetchState, Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.db.models import RawSnapshot as RawSnapshotRow
+from lawc.db.models.staging import StagedItem
 from lawc.pipeline import DefaultVerdictProvider, run_pipeline
 from lawc.runs.locking import SourceBusyError, source_lock
 from lawc.runs.reparse import (
@@ -35,6 +36,7 @@ from lawc.runs.reparse import (
     StoredResponses,
     VirtualClock,
     _complete,
+    load_past_run,
     reparse_run,
 )
 from lawc.runs.service import MAX_FAILED_SNAPSHOTS, RunEnvironment, ensure_source, run_source
@@ -188,6 +190,7 @@ async def test_a_stored_failure_is_reparsed_and_published_with_no_request(
         "already_published": 0,
         "skipped_not_failed": 2,
         "skipped_staged_by_run": 0,
+        "skipped_published_by_run": 0,
         "skipped_other_failures": 0,
         "withdrawals_skipped": 0,
         "candidates": None,
@@ -828,3 +831,162 @@ def test_the_documents_not_rediscovered_named_are_capped() -> None:
     assert len(lost) == MAX_NAMED + 3
     assert all(ref.url is None and ref.native_id == ref.expression_native_id for ref in lost)
     assert (plan.not_rediscovered, len(plan.not_rediscovered_named)) == (MAX_NAMED + 3, MAX_NAMED)
+
+
+# --- run N's staged rows deleted by the retention ---------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "gone",
+    [set(), {"A@2026-01-01"}, {"A@2026-01-01", "C@2026-01-01"}],
+    ids=["none", "half", "all"],
+)
+async def test_in_key_mode_however_many_staged_rows_are_left_run_n_s_documents_stay_out(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+    gone: set[str],
+) -> None:
+    # The retention deletes a run's staged rows in batches, so a re-parse may start with
+    # some, all or none of run N's rows gone: the documents it selects are the same.
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    await _set_stats(run_env, past, failed_snapshots=[])  # selection by elimination
+    async with run_env.session_factory.begin() as session:
+        await session.execute(
+            delete(StagedItem).where(
+                StagedItem.run_id == past, StagedItem.expression_native_id.in_(gone)
+            )
+        )
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past)
+
+    assert (outcome.run.discovered, outcome.run.parsed, outcome.run.failed) == (1, 1, 0)
+    reparse = outcome.reparse["reparse"]
+    assert reparse["selection"] == "key"
+    assert reparse["skipped_staged_by_run"] == 2 - len(gone)
+    assert reparse["skipped_published_by_run"] == len(gone)
+    assert (reparse["new_versions"], reparse["already_published"]) == (0, 0)
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+    async with run_env.session_factory() as session:
+        published = (
+            await session.scalars(select(Expression.native_id).order_by(Expression.native_id))
+        ).all()
+    assert published == ["A@2026-01-01", B_VERSION, "C@2026-01-01"]
+
+
+async def test_in_key_mode_another_run_s_files_and_expressions_are_not_run_n_s_own(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    # A first run publishes A, B and C; run N fetches the same bytes and fails on B. Once
+    # run N's rows are gone and its expressions carry another run's id (a later run's
+    # re-tag, set by hand here), neither signal names A or C as run N's own: their files
+    # predate run N. They go through the published check, and so does B (recorded, with
+    # the bytes already published). The toy source pairs by recorded hash only.
+    for name in ("A", "B", "C"):
+        toy_api.add(name, version=f"{name}@2026-01-01")
+    first = await run_pipeline(run_env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all")
+    break_parser({"B"})
+    past = await run_pipeline(
+        run_env,
+        toy,
+        kind=RunKind.BACKFILL,
+        window=WINDOW,
+        route="all",
+        verdicts=DefaultVerdictProvider(),
+    )
+    break_parser(set())
+    await _set_stats(run_env, past.run.run_id, failed_snapshots=[])
+    async with run_env.session_factory.begin() as session:
+        await session.execute(delete(StagedItem).where(StagedItem.run_id == past.run.run_id))
+        await session.execute(update(Expression).values(run_id=first.run.run_id))
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past.run.run_id)
+
+    reparse = outcome.reparse["reparse"]
+    assert (reparse["skipped_staged_by_run"], reparse["skipped_published_by_run"]) == (0, 0)
+    assert (reparse["already_published"], reparse["new_versions"]) == (3, 0)
+    assert outcome.run.discovered == 0
+
+
+@pytest.mark.parametrize("bound", ["started_at", "finished_at"])
+async def test_run_n_s_window_is_closed_at_both_ends(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+    bound: str,
+) -> None:
+    # A file first stored exactly at run N's start or finish is its own; one a moment
+    # outside (an earlier or a later run's) is not. run_id is cleared so only the file's
+    # time decides.
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    await _set_stats(run_env, past, failed_snapshots=[])
+    run = await _run(run_env, past)
+    edge = getattr(run, bound)
+    outside = (
+        edge - timedelta(microseconds=1)
+        if bound == "started_at"
+        else edge + timedelta(microseconds=1)
+    )
+    async with run_env.session_factory.begin() as session:
+        await session.execute(delete(StagedItem).where(StagedItem.run_id == past))
+        await session.execute(update(Expression).values(run_id=None))
+        for version, stored_at in (("A@2026-01-01", edge), ("C@2026-01-01", outside)):
+            sha256 = await session.scalar(
+                select(Expression.raw_sha256).where(Expression.native_id == version)
+            )
+            await session.execute(
+                update(RawSnapshotRow)
+                .where(RawSnapshotRow.sha256 == sha256)
+                .values(created_at=stored_at)
+            )
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past)
+
+    reparse = outcome.reparse["reparse"]
+    assert reparse["skipped_published_by_run"] == 1  # A, stored at the edge
+    assert reparse["already_published"] == 1  # C, through the published check
+    assert (outcome.run.discovered, outcome.run.parsed) == (1, 1)  # B
+
+
+async def test_a_run_that_did_not_publish_and_lost_staged_rows_is_refused_by_elimination(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+) -> None:
+    # A blocked or never-judged run's good documents were never published: by
+    # elimination only its staged rows keep them out. With rows gone it is refused.
+    for name in ("A", "B", "C"):
+        toy_api.add(name, version=f"{name}@2026-01-01")
+    break_parser({"B"})
+    past = await run_pipeline(run_env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all")
+    assert past.publish.verdict is RunVerdict.QUARANTINED
+    break_parser(set())
+    run_id = past.run.run_id
+    await _set_stats(run_env, run_id, failed_snapshots=[])
+    async with run_env.session_factory.begin() as session:
+        await session.execute(
+            delete(StagedItem).where(
+                StagedItem.run_id == run_id, StagedItem.expression_native_id == "A@2026-01-01"
+            )
+        )
+        await session.execute(update(Run).where(Run.id == run_id).values(verdict=None))
+
+    await _refused(run_env, toy, run_id, "kept 1 of its 2 staged documents")
+
+    # with a complete failed_snapshots it selects exactly the recorded failures: allowed
+    run = await _run(run_env, run_id)
+    recorded = [[B_VERSION, run.stats["failed_documents"][0]["raw_sha256"]]]
+    await _set_stats(run_env, run_id, failed_snapshots=recorded)
+    assert (await load_past_run(run_env, toy, run_id)).complete
