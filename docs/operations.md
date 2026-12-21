@@ -339,7 +339,9 @@ Only the owner can do these; nothing in this repository does them.
 - **Branch protection on `main`.** One approving review, with a bypass for repository
   admins, and `ci-ok` required for everyone. GitHub applies a ruleset's bypass to all
   its rules, so use two rulesets: `ci-ok` with no bypass, and the review with the admin
-  bypass. The healer's GitHub App bypasses neither.
+  bypass. The healer's GitHub App bypasses neither. **Automatically delete head
+  branches** is on (since 2026-12-21), so a merged pull request's branch goes with it; a
+  later fix for the same incident makes its `heal/` branch again.
 
 ## 9. Garage in one page
 
