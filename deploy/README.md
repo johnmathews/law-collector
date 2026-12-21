@@ -54,7 +54,7 @@ deploy script runs `migrate` on its own first, so an upgrade stops there and the
 keeps serving. A plain `up` recreates the API and the worker before `migrate`, and they
 stay `Created`, with the API down ([operations §2](../docs/operations.md#2-deploying-and-upgrading)). The rest are optional,
 such as `LAWC_WEBHOOK_CONCURRENCY`, `LAWC_WORKER_STALLED_AFTER_SECONDS` or
-`LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` (3 during the first backfills,
+`LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` (3 days by default,
 [operations §10.5](../docs/operations.md#105-staging-retention))
 ([`src/lawc/config.py`](../src/lawc/config.py); `.env.example` lists them with their
 defaults). The values the Compose file sets win over it: `LAWC_ENV` (`production`), the

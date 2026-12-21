@@ -334,8 +334,8 @@ Only the owner can do these; nothing in this repository does them.
   fire without waiting 36 hours, test it on a temporary copy of the rule, as health §8
   describes; never ship a shorter threshold.
 - **Garage's blocks on the NAS.** The dataset and its share, the home server's mount and
-  alert, and the one-time move (§10.4); the staging retention for the backfills and its
-  restore (§10.5); growing the VM's disk when it runs short (§10.6).
+  alert, and the one-time move (§10.4); the staging retention's `lawc.env` line, which
+  now repeats the default (§10.5); growing the VM's disk when it runs short (§10.6).
 - **Branch protection on `main`.** One approving review, with a bypass for repository
   admins, and `ci-ok` required for everyone. GitHub applies a ruleset's bypass to all
   its rules, so use two rulesets: `ci-ok` with no bypass, and the review with the admin
@@ -558,21 +558,24 @@ read back as in step 6.
 ### 10.5 Staging retention
 
 A finished run's staged documents stay in Postgres (`staged_item`) for
-`LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS`, 14 by default; the hourly housekeeping then
+`LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS`, **3** by default; the hourly housekeeping then
 deletes them, 20,000 rows a job (§1). Each source's latest published run keeps its
 items whatever the value, and so do held, quarantined and running runs. A backfill run
 in windows leaves every earlier window's documents for the whole period.
 
-During the first backfills the home server sets it to **3** in `lawc.env`. W26's
-recovery needs minutes: the five-minute sweep publishes a dead publish again, and
-quarantines the run after its third attempt, within about half an hour. Three days also
-covers a weekend with the worker down. A run that finished more than 3 days ago and never
-published is past saving (`republish_run` skips it); run the source again.
+Three days is the owner's choice of 2026-12-21. The default was 14; the home server ran 3
+in `lawc.env` through the first backfills, and the value stays. W26's recovery needs
+minutes: the five-minute sweep publishes a dead publish again, and quarantines the run
+after its third attempt, within about half an hour. Three days also covers a weekend with
+the worker down. A run that finished more than 3 days ago and never published is past
+saving (`republish_run` skips it); run the source again. A longer value keeps more of the
+disk in staged documents nothing reads (§10.8).
 
 **Before lowering it**, two read-only queries
-(`docker compose -f compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`).
-Runs whose publish died that 3 days would put past saving: publish each first, under the
-old value, or collect its window again later.
+(`docker compose -f compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`),
+with the new value in place of `3 days`. Runs whose publish died that the new value
+would put past saving: publish each first, under the old value, or collect its window
+again later.
 
 ```sql
 select r.id, s.key, r.kind, r.finished_at
@@ -584,8 +587,7 @@ order by r.id;
 ```
 
 Backfill windows that were blocked or held. A held run keeps its staged documents whatever
-the value; a blocked one loses them after 3 days instead of 14, and its window is collected
-again anyway.
+the value; a blocked one loses them sooner, and its window is collected again anyway.
 
 ```sql
 select r.id, s.key, r.verdict, r.verdict_reason, r.started_at, r.finished_at,
@@ -597,14 +599,15 @@ order by r.id;
 
 **`lawc publish` reads the value too**: run it as
 `docker compose -f compose.prod.yml run --rm worker publish <run_id>`, which reads
-`lawc.env`. Started any other way, it uses the default of 14 days and would publish a run
-whose staged documents the housekeeping is already deleting. Postgres keeps
+`lawc.env`. Started any other way, it uses the default (3 days), so a `lawc.env` that sets
+another value would give it a cutoff the housekeeping does not use. Postgres keeps
 the space of deleted rows for its next writes rather than giving it back to the disk, so
 the disk stops growing rather than shrinking.
 
-**Restore the default** when the backfills are done: take the line out of `lawc.env` (the
-home server's settings for it) and recreate the API and the worker between runs
-(`up --detach --wait api worker`).
+The home server's `lawc.env` line for it (3) now repeats the default. It can stay, or go
+between runs; taking it out needs the API and the worker recreated
+(`up --detach --wait api worker`), and only once an image with the 3-day default is live,
+or retention would go back to 14 days.
 
 ### 10.6 The VM's disk
 
@@ -651,7 +654,10 @@ The VM's disk fills from four places that nothing empties on its own: an image l
 behind by every deploy, one-off containers that have exited, the package and journal
 caches, and staged documents that Postgres keeps. Do this check **weekly**, **after each
 backfill** and **before starting one**, and whenever `df -h /` shows less than 25 GB
-free. Note free space before and after in the hand-over or journal.
+free. Note free space before and after in the hand-over or journal. The owner approved
+a daily timer for step 2 on the home server, with a 500 MB journal cap and an alert below
+20 GiB free (2026-12-21); until the home server's documentation lists them as applied,
+run step 2 by hand too.
 
 **1. Take stock (read-only).**
 

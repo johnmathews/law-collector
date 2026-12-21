@@ -465,7 +465,7 @@ recover. Both are short, so triage waits seconds behind them at most.
   refuses while the lock is held, and a run that already has a verdict
   ([operations §2](operations.md#2-deploying-and-upgrading)).
 - `lawc.prune_staged_items`, every hour at minute 17. It deletes the staged items of
-  runs that finished more than `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` (14) ago, a
+  runs that finished more than `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` (3) ago, a
   thousand per transaction and at most twenty transactions per job, then logs how many
   are left for the next job: a backfill's backlog is worked off over a few hours. It
   keeps those of a run still `running`, `held` (`lawc release` publishes them) or
