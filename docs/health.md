@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-18: the health tests, with [the unverified rule](../tests/health/test_health_unverified.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py) (§10). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21: the fetch-failure row (§2) against W38's `FETCH_STAGES` and [the re-parse tests](../tests/runs/test_reparse.py); the rest by the health tests, with [the unverified rule](../tests/health/test_health_unverified.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >

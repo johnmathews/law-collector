@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-19 ([the eu_cellar tests](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the ZIP bounds](../../tests/collectors/eu_cellar/test_cellar_parse.py), [the scoped backfill](../../tests/collectors/eu_cellar/test_cellar_scoped_backfill.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py), [the host policy](../../tests/collectors/eu_cellar/test_cellar_hosts.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 (§4.1, §4.2 and §7 against W38's diff; [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the OJ key](../../tests/collectors/eu_cellar/test_cellar_snapshot_keys.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py), [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -426,8 +426,8 @@ A parser fix leaves the documents a backfill failed to parse unpublished, and re
 the backfill would request every document of its window again (about 147,000 requests for
 the two-year OJ window). `lawc reparse eu_cellar --run N` re-parses them from the stored
 raw files instead, with no request to CELLAR ([collectors §6.1](../collectors.md#61-re-parsing-a-runs-failures-lawc-reparse)):
-it replays run N's discovery against the stored SPARQL answers, keeps the references
-that are not published, and pairs each with its stored file.
+it replays run N's discovery against the stored SPARQL answers, keeps run N's parse
+failures, and pairs each with its stored file.
 
 A run keeps the raw hash of up to 10,000 parse failures (`stats.failed_snapshots`), and a
 re-parse pairs by that hash first. A run from before W38 kept 50 (run 7 of 2026-12-16
@@ -439,12 +439,18 @@ by the Official Journal key both carry:
   `L_202601695NL.002601.fmx.tif`, which gives `L/2026/1695|NL`. The number loses its
   leading zeros. A ZIP whose names give no key (the pre-2023 issue naming
   `L_2006367NL...`, a consolidation's `CL...`) or more than one has no key.
-- **The reference** (`ref_snapshot_key`): its first `oj_reference` from SPARQL, such as
+- **The reference** (`ref_snapshot_key`): its `oj_reference` from SPARQL, such as
   `L/2026/1695`, and its language upper-cased. An `oj_reference` without the series, such
-  as `2026/1566`, takes it from the first `oj_collection` (`.../OJ-L`, `.../OJ-C`).
+  as `2026/1566`, takes it from its `oj_collection` (`.../OJ-L`, `.../OJ-C`). A
+  reference whose metadata names more than one distinct `oj_reference` or
+  `oj_collection` has no key: the lists are sorted, so taking the first would pick the
+  smallest, not the right one. The re-parse counts it `snapshot_ambiguous`, with the
+  reason (`ref_snapshot_ambiguity`: "several OJ references: ..."). Every staged run 7
+  reference has exactly one `oj_reference`.
 
-Only stored files of type `application/zip` that no expression or staged item refers to,
-and that were stored no later than run N's finish, are read for a key. No such file is a
+Only stored files of type `application/zip`, stored no later than run N's finish, that
+no published expression and no staged item of a publishable or running run refers to,
+are read for a key. No such file is a
 `snapshot_missing` failure, two an ambiguous one. On run 7's data the key matched 300 of
 300 sampled parsed documents, and the 415 failures are expected to pair as 4 by recorded
 hash and 411 by key (the W38 survey's read-only count, 2026-12-21). The re-parse sets the reference's format

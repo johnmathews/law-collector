@@ -143,3 +143,37 @@ def test_the_stored_reference_names_the_format_of_the_stored_file(
     zipped_ref = collector.stored_snapshot_ref(stored, zipped("L_202601695NL.doc.fmx.xml"))
     assert zipped_ref.hints["format"] == "fmx4"
     assert zipped_ref.accept == "application/zip;mtype=fmx4"
+
+
+@pytest.mark.parametrize(
+    ("metadata", "reason"),
+    [
+        (
+            {"oj_reference": ["L/2026/1695", "L/2026/1696"]},
+            "several OJ references: L/2026/1695, L/2026/1696",
+        ),
+        (
+            {"oj_reference": ["2026/1566"], "oj_collection": [OJ_C, OJ_L]},
+            "several OJ collections: OJ-C, OJ-L",
+        ),
+        (
+            {"oj_reference": ["L/2026/1566"], "oj_collection": [OJ_C, OJ_L]},
+            "several OJ collections: OJ-C, OJ-L",
+        ),
+    ],
+)
+def test_a_reference_naming_several_acts_has_no_key_and_says_why(
+    collector: EuCellarCollector, metadata: dict[str, JsonValue], reason: str
+) -> None:
+    found = ref(metadata)
+    assert collector.ref_snapshot_key(found) is None
+    assert collector.ref_snapshot_ambiguity(found) == reason
+
+
+def test_a_repeated_reference_is_one_and_a_plain_reference_is_not_ambiguous(
+    collector: EuCellarCollector,
+) -> None:
+    found = ref({"oj_reference": ["L/2026/1695", "L/2026/1695"], "oj_collection": [OJ_L, OJ_L]})
+    assert collector.ref_snapshot_key(found) == "L/2026/1695|NL"
+    assert collector.ref_snapshot_ambiguity(found) is None
+    assert collector.ref_snapshot_ambiguity(ref({})) is None

@@ -32,9 +32,11 @@ from lawc.runs.reparse import (
     ReparsePlan,
     ReparseRefusedError,
     StoredResponses,
+    VirtualClock,
+    _complete,
     reparse_run,
 )
-from lawc.runs.service import RunEnvironment, ensure_source, run_source
+from lawc.runs.service import MAX_FAILED_SNAPSHOTS, RunEnvironment, ensure_source, run_source
 
 if TYPE_CHECKING:
     from tests.runs.conftest import ToyApi
@@ -175,12 +177,17 @@ async def test_a_stored_failure_is_reparsed_and_published_with_no_request(
     assert stats["route"] == "all"
     assert stats["reparse"] | {"unpaired": None} == {
         "of_run": past,
+        "selection": "recorded",
         "by_recorded_hash": 1,
         "by_key": 0,
         "missing": 0,
         "ambiguous": 0,
         "unpaired": None,
-        "already_published": 2,
+        "new_versions": 0,
+        "already_published": 0,
+        "skipped_not_failed": 2,
+        "skipped_staged_by_run": 0,
+        "skipped_other_failures": 0,
         "withdrawals_skipped": 0,
         "candidates": None,
         "keyless_candidates": 0,
@@ -567,3 +574,140 @@ async def test_a_backfill_without_a_route_is_reparsed_through_the_default_one(
 
     assert outcome.run.parsed == 1
     assert outcome.summary()["reparse_of"] == past
+
+
+# --- round 2: only run N's parse failures, new versions, a failed run, the clock -------- #
+
+
+async def test_a_quarantined_run_s_good_documents_are_not_reparsed(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    for name in ("A", "B", "C"):
+        toy_api.add(name, version=f"{name}@2026-01-01")
+    break_parser({"B"})
+    past = await run_pipeline(run_env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all")
+    # the real health rules: 1 of 3 failed to parse, so run N is quarantined; A and C
+    # stay staged, unpublished
+    assert past.publish.verdict is RunVerdict.QUARANTINED, past.publish.reason
+    break_parser(set())
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past.run.run_id)
+
+    assert (outcome.run.discovered, outcome.run.parsed, outcome.run.failed) == (1, 1, 0)
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+    reparse = outcome.reparse["reparse"]
+    assert reparse["selection"] == "recorded"
+    assert (reparse["by_recorded_hash"], reparse["skipped_not_failed"]) == (1, 2)
+    async with run_env.session_factory() as session:
+        published = (await session.scalars(select(Expression.native_id))).all()
+    assert published == [B_VERSION]
+
+
+async def test_a_failed_new_version_of_a_published_expression_is_reparsed(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    for name in ("A", "B", "C"):
+        toy_api.add(name, version=f"{name}@2026-01-01")
+    first = await run_pipeline(run_env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all")
+    assert first.publish.verdict is RunVerdict.PUBLISHABLE
+    toy_api.documents["B"] = toy_api.document("B", text="Nieuwe tekst.")  # same id, new bytes
+    break_parser({"B"})
+    past = await run_pipeline(
+        run_env,
+        toy,
+        kind=RunKind.BACKFILL,
+        window=WINDOW,
+        route="all",
+        verdicts=DefaultVerdictProvider(),
+    )
+    break_parser(set())
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past.run.run_id)
+
+    assert (outcome.run.discovered, outcome.run.parsed) == (1, 1)
+    reparse = outcome.reparse["reparse"]
+    assert (reparse["new_versions"], reparse["already_published"]) == (1, 0)
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+    assert outcome.publish.changes.changed == 1
+
+
+async def test_a_failure_published_since_with_the_same_file_is_not_reparsed(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    break_parser: BreakParser,
+    no_network: NoNetwork,
+) -> None:
+    for name in ("A", "B", "C"):
+        toy_api.add(name, version=f"{name}@2026-01-01")
+    await run_pipeline(run_env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all")
+    break_parser({"B"})  # the same bytes as published, failing in run N
+    past = await run_pipeline(
+        run_env,
+        toy,
+        kind=RunKind.BACKFILL,
+        window=WINDOW,
+        route="all",
+        verdicts=DefaultVerdictProvider(),
+    )
+    break_parser(set())
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, past.run.run_id)
+
+    assert outcome.run.discovered == 0
+    assert outcome.reparse["reparse"]["already_published"] == 1
+
+
+async def test_a_failed_run_is_refused(run_env: RunEnvironment, toy: RegisteredSource) -> None:
+    source_id = await ensure_source(run_env, toy)
+    async with run_env.session_factory.begin() as session:
+        run_id = await session.scalar(
+            insert(Run)
+            .values(
+                source_id=source_id,
+                kind=RunKind.BACKFILL,
+                status=RunStatus.FAILED,
+                finished_at=func.now(),
+                stats={"window": ["2026-01-01", "2026-01-31"], "failures": {"parse": 1}},
+            )
+            .returning(Run.id)
+        )
+    assert run_id is not None
+    await _refused(run_env, toy, run_id, "did not succeed")
+
+
+async def test_the_virtual_clock_moves_only_when_slept_on_and_keeps_no_list() -> None:
+    clock = VirtualClock()
+    start = clock.monotonic()
+    await clock.sleep(2.0)
+    await clock.sleep(-1.0)
+    assert clock.monotonic() - start == 2.0
+    assert not hasattr(clock, "sleeps")
+    assert VirtualClock.__slots__ == ("now",)
+
+
+@pytest.mark.parametrize(
+    ("snapshots", "parse_failures", "complete"),
+    [
+        ([["B", "a" * 64]], 1, True),
+        ([["B", "a" * 64]], 2, False),  # one failure not named: select by elimination
+        ([], 1, False),  # a run from before W38
+        ([[None, "a" * 64]], 1, False),  # a failure without an expression id
+        ([["B", "a" * 64]] * MAX_FAILED_SNAPSHOTS, MAX_FAILED_SNAPSHOTS, False),  # at the cap
+    ],
+)
+def test_failed_snapshots_are_complete_only_when_they_name_every_parse_failure(
+    snapshots: list[list[str | None]], parse_failures: int, complete: bool
+) -> None:
+    assert _complete({"failed_snapshots": snapshots}, parse_failures) is complete

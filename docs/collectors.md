@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-19 (re-read against W35's and W34's diffs; [the run tests](../tests/runs/test_run_service.py), [re-parsing a run](../tests/runs/test_reparse.py), [cancelling a run](../tests/runs/test_cli_cancel.py), [the run, triage and heal jobs](../tests/runs/test_run_jobs.py), [stalled jobs](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 (§6 and §6.1 re-read against W38's diff; [the re-parse tests](../tests/runs/test_reparse.py), [the run tests](../tests/runs/test_run_service.py), [cancelling a run](../tests/runs/test_cli_cancel.py), [the jobs](../tests/runs/test_run_jobs.py), [stalled jobs](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -274,7 +274,8 @@ sends **no request to the source**. It is a new run through `run_pipeline`: kind
 checks and the hold) and published only if publishable.
 
 1. **Refusals.** It reads run N's row and refuses, with exit `2` and nothing written:
-   an unknown run, a run of another source, a run that has not finished, a run with no
+   an unknown run, a run of another source, a run that has not finished or did not
+   succeed (its discovery broke off, so it cannot be replayed), a run with no
    window (a daily run: its discovery depends on the day it ran), a run with no `parse`
    or `invalid_document` failure, and a re-parse (`stats.reparse_of` set; re-parse the
    original run instead). A backfill started without `--route` records the source's
@@ -290,31 +291,52 @@ checks and the hold) and published only if publishable.
    URLs). Discovery runs through the normal fetcher, so the host allowlist applies, but
    on a virtual clock: there is no source to pace for, so a replay of hundreds of
    requests takes seconds. Real runs keep their pacing.
-3. **Only the failures.** The source's collector is wrapped (`StoredDocuments`): its
-   backfill yields only the references whose `expression_native_id` is not an
-   expression of the source yet (the `expression` table, tombstoned rows included;
-   never `staged_item`, which the retention job deletes), and skips withdrawals. Each
-   yielded document is paired with a stored file:
+3. **Only run N's parse failures.** The source's collector is wrapped
+   (`StoredDocuments`), and its backfill skips withdrawals and yields only run N's
+   `parse` and `invalid_document` failures (`stats.reparse.selection`):
+   - `recorded`: when `stats.failed_snapshots` names every one (one entry per parse
+     failure, under the 10,000 cap), exactly those expressions; the rest count as
+     `skipped_not_failed`.
+   - `key`: otherwise (a run from before W38, or past the cap), by elimination: every
+     discovered reference except those run N staged (`skipped_staged_by_run`, read from
+     its `staged_item` rows while the retention job keeps them) and those its
+     `failed_documents` names at another stage (`skipped_other_failures`). A failure
+     at another stage past the first 50 is not named, so it comes out
+     `snapshot_missing`.
+
+   An expression the source already has (the `expression` table, tombstoned rows
+   included) is taken only as a **new version** (`new_versions`): when the file run N
+   recorded for it, or else the one its key pairs with, stored during run N, is not the
+   published file. Otherwise it counts as `already_published`. Each yielded document is
+   paired with a stored file:
    - by the hash run N recorded for that expression (`stats.failed_snapshots`, then
      `stats.failed_documents`);
    - else by the collector's pairing key, when it has one (`PairsStoredSnapshots`, a
      `typing.Protocol`; [eu_cellar §4.2](sources/eu-cellar.md#42-re-parsing-failures-from-storage-w38)):
-     among the stored files of its media type that no expression or staged item refers
-     to, stored no later than run N's finish (earlier files count too: a hand run's).
-   No file is a `snapshot_missing` failure; two or more, `snapshot_ambiguous`. Both are
-   counted in `failures`, named in `failed_documents` and in `stats.reparse.unpaired`
-   (up to 1,000), never skipped, and health counts them as fetch failures. A source
-   without a pairing key re-parses only what run N recorded by hash: the first 50
-   failures before W38, up to 10,000 since. `parse` is the collector's own.
+     among the stored files of its media type stored no later than run N's finish
+     (earlier files count too: a hand run's). Left out are files a published
+     expression refers to and files staged by a run that is publishable or still
+     running. A held or quarantined run's files stay in, so a re-parse that was held
+     can be retried and still pairs them. The files are read once, before the first
+     document; a storage error other than a missing file fails the run.
+
+   No file is a `snapshot_missing` failure; two or more, or a reference that names
+   several acts (eu_cellar: several OJ references or collections), `snapshot_ambiguous`.
+   Both are counted in `failures`, named in `failed_documents` and in
+   `stats.reparse.unpaired` (up to 1,000), never skipped, and health counts them as
+   fetch failures. A source without a pairing key re-parses only what run N recorded by
+   hash: the first 50 failures before W38, up to 10,000 since. `parse` is the
+   collector's own.
 4. **Nothing about the source changes.** The run writes no `fetch_state` row
    (`RunEnvironment.fetch_state_store`), stores no blob and no `raw_snapshot` row (a
    read-only blob store), and counts its fetches in a private metrics registry
    (`RunEnvironment.fetch_metrics`) that no `/metrics` endpoint shows: `lawc_fetch_*`
    never reads a re-parse as requests to the source. Collector-level counters that
    discovery moves (such as `lawc_collector_skipped_items_total`) count again.
-5. **Stats.** `stats.reparse_of` is N; `stats.reparse` holds `by_recorded_hash`,
-   `by_key`, `missing`, `ambiguous`, `unpaired`, `already_published`,
-   `withdrawals_skipped`, `candidates` and `keyless_candidates` (the stored files read
+5. **Stats.** `stats.reparse_of` is N; `stats.reparse` holds `selection`,
+   `by_recorded_hash`, `by_key`, `missing`, `ambiguous`, `unpaired`, `new_versions`,
+   `already_published`, `skipped_not_failed`, `skipped_staged_by_run`,
+   `skipped_other_failures`, `withdrawals_skipped`, `candidates` and `keyless_candidates` (the stored files read
    for a key, null when none was needed), `discovery_served` and
    `discovery_newer_than_run`. The command prints the run's outcome as `lawc backfill`
    does, with `reparse_of` and `reparse` added.

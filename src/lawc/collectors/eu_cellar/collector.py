@@ -578,28 +578,40 @@ class EuCellarCollector(BaseCollector):
         return keys.pop() if len(keys) == 1 else None
 
     def ref_snapshot_key(self, ref: DocRef) -> str | None:
-        """A reference's OJ key: its first `oj_reference` (`L/2026/1695`) and its language.
-        A reference without the series (`2026/1566`) takes it from its first
-        `oj_collection` (`.../OJ-L`). None when either is missing. Pure."""
-        metadata = ref.hints.get("metadata")
-        if not isinstance(metadata, dict) or ref.language is None:
+        """A reference's OJ key: its `oj_reference` (`L/2026/1695`) and its language. A
+        reference without the series (`2026/1566`) takes it from its `oj_collection`
+        (`.../OJ-L`). None when either is missing, or when the metadata names more than
+        one distinct reference or collection (`ref_snapshot_ambiguity` says which): the
+        lists are sorted, so a first value is no choice. Pure."""
+        if self.ref_snapshot_ambiguity(ref) is not None or ref.language is None:
             return None
-        references = metadata.get("oj_reference")
-        if not isinstance(references, list) or not references:
+        references, collections = _oj_values(ref, "oj_reference"), _oj_values(ref, "oj_collection")
+        if len(references) != 1:
             return None
-        found = _OJ_REFERENCE.match(str(references[0]))
+        found = _OJ_REFERENCE.match(references[0])
         if found is None:
             return None
         series, year, number = found.groups()
         if series is None:
-            collections = metadata.get("oj_collection")
-            if not isinstance(collections, list) or not collections:
+            if not collections:
                 return None
-            name = str(collections[0]).rpartition("/")[2]
+            name = collections[0].rpartition("/")[2]
             if not name.startswith(OJ_COLLECTION_PREFIX) or len(name) <= len(OJ_COLLECTION_PREFIX):
                 return None
             series = name.removeprefix(OJ_COLLECTION_PREFIX)
         return f"{series}/{year}/{int(number)}|{ref.language.upper()}"
+
+    def ref_snapshot_ambiguity(self, ref: DocRef) -> str | None:
+        """Why a reference cannot be paired by one key: its metadata names several OJ
+        references or several OJ collections. None otherwise. Pure."""
+        references = _oj_values(ref, "oj_reference")
+        if len(references) > 1:
+            return f"several OJ references: {', '.join(references)}"
+        collections = _oj_values(ref, "oj_collection")
+        if len(collections) > 1:
+            names = ", ".join(value.rpartition("/")[2] for value in collections)
+            return f"several OJ collections: {names}"
+        return None
 
     def stored_snapshot_ref(self, ref: DocRef, body: bytes) -> DocRef:
         """The reference as a fetch of this stored file would have left it: its format
@@ -611,6 +623,15 @@ class EuCellarCollector(BaseCollector):
 
     def parse(self, raw: RawSnapshot) -> NormalizedDocument:
         return parse_document(raw, schema_versions=self.config.schema_versions)
+
+
+def _oj_values(ref: DocRef, key: str) -> list[str]:
+    """The distinct values of one SPARQL metadata field in a reference's hints, sorted."""
+    metadata = ref.hints.get("metadata")
+    values = metadata.get(key) if isinstance(metadata, dict) else None
+    if not isinstance(values, list):
+        return []
+    return sorted({str(value) for value in values})
 
 
 def _body(fetched: Fetched, what: str) -> bytes:

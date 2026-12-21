@@ -8,6 +8,7 @@ reference with its stored ZIP by the key both carry. The re-parse's network fail
 call, and its pacing runs on a virtual clock even though the run's own clock is real.
 """
 
+import hashlib
 import io
 import json
 import zipfile
@@ -21,7 +22,7 @@ from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from lawc.blobstore import InMemoryBlobStore
+from lawc.blobstore import BlobStore, BlobStoreError, InMemoryBlobStore, StoredBlob
 from lawc.collectors.base import ParseError, RawSnapshot
 from lawc.collectors.eu_cellar.collector import EuCellarCollector
 from lawc.collectors.registry import RegisteredSource
@@ -29,9 +30,10 @@ from lawc.db.models import Expression, FetchState, Run, RunKind, RunVerdict
 from lawc.db.models import RawSnapshot as RawSnapshotRow
 from lawc.db.session import create_session_factory
 from lawc.fetch import ManualClock
-from lawc.pipeline import DefaultVerdictProvider, run_pipeline
+from lawc.pipeline import DefaultVerdictProvider, default_verdict_provider, run_pipeline
+from lawc.pipeline.verdicts import RunReview, Verdict, VerdictProvider
 from lawc.runs import reparse
-from lawc.runs.reparse import reparse_run
+from lawc.runs.reparse import VirtualClock, reparse_run
 from lawc.runs.service import RunEnvironment
 
 if TYPE_CHECKING:
@@ -94,44 +96,89 @@ async def env(fresh_database_url: str, api: "CellarApi") -> AsyncIterator[RunEnv
 
 
 @pytest.fixture
-def clocks(monkeypatch: pytest.MonkeyPatch) -> list[ManualClock]:
+def clocks(monkeypatch: pytest.MonkeyPatch) -> list[VirtualClock]:
     """Every virtual clock a re-parse makes."""
-    made: list[ManualClock] = []
+    made: list[VirtualClock] = []
 
-    class Recorded(ManualClock):
+    class Recorded(VirtualClock):
+        __slots__ = ()
+
         def __init__(self) -> None:
             super().__init__()
             made.append(self)
 
-    monkeypatch.setattr(reparse, "ManualClock", Recorded)
+    monkeypatch.setattr(reparse, "VirtualClock", Recorded)
     return made
 
 
+class Held:
+    """A verdict provider that holds every run (a re-parse waiting for review)."""
+
+    async def judge(self, review: RunReview) -> Verdict:
+        return Verdict(RunVerdict.HELD, "held for the test")
+
+
+class FailingStore:
+    """The blob store, except that reading `broken` fails as an unreachable store would."""
+
+    def __init__(self, inner: BlobStore, broken: set[str]) -> None:
+        self.inner, self.broken = inner, broken
+
+    def key_for(self, sha256: str) -> str:
+        return self.inner.key_for(sha256)
+
+    async def put(self, data: bytes, *, content_type: str | None = None) -> StoredBlob:
+        return await self.inner.put(data, content_type=content_type)
+
+    async def head(self, sha256: str) -> StoredBlob | None:
+        return await self.inner.head(sha256)
+
+    async def get(self, sha256: str) -> bytes:
+        if sha256 in self.broken:
+            msg = "the store did not answer"
+            raise BlobStoreError(msg)
+        return await self.inner.get(sha256)
+
+
 async def _past_run(
-    env: RunEnvironment, eu_cellar: RegisteredSource, monkeypatch: pytest.MonkeyPatch
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    broken: frozenset[str] = frozenset({"en", "nl"}),
+    verdicts: VerdictProvider | None = None,
+    keep_other_failures: bool = True,
 ) -> int:
-    """Run N: both languages fail to parse; their raw hashes are then lost from its stats."""
+    """Run N: `broken` languages fail to parse. Its raw hashes are then lost from its
+    stats, as run 7's were past its first 50 failures, so a re-parse pairs by key.
+    `keep_other_failures` False drops the failures at other stages from its stats too."""
     real = EuCellarCollector.parse
 
-    def broken(self: EuCellarCollector, raw: RawSnapshot) -> Any:
-        msg = "a parser bug"
-        raise ParseError(msg)
+    def parse(self: EuCellarCollector, raw: RawSnapshot) -> Any:
+        if raw.ref.language in broken:
+            msg = "a parser bug"
+            raise ParseError(msg)
+        return real(self, raw)
 
-    monkeypatch.setattr(EuCellarCollector, "parse", broken)
+    monkeypatch.setattr(EuCellarCollector, "parse", parse)
     outcome = await run_pipeline(
         env,
         eu_cellar,
         kind=RunKind.BACKFILL,
         window=(DAY, DAY),
         route="sparql",
-        verdicts=DefaultVerdictProvider(),
+        verdicts=verdicts if verdicts is not None else DefaultVerdictProvider(),
     )
     monkeypatch.setattr(EuCellarCollector, "parse", real)  # the parser is fixed
     run_id = outcome.run.run_id
     async with env.session_factory() as session:
         run = await session.get(Run, run_id)
     assert run is not None
-    documents = [{**item, "raw_sha256": None} for item in run.stats["failed_documents"]]
+    documents = [
+        {**item, "raw_sha256": None}
+        for item in run.stats["failed_documents"]
+        if keep_other_failures or item["stage"] in {"parse", "invalid_document"}
+    ]
     async with env.session_factory.begin() as session:
         await session.execute(
             update(Run)
@@ -159,7 +206,7 @@ async def test_failures_pair_with_their_zips_by_the_oj_key_and_publish(
     eu_cellar: RegisteredSource,
     monkeypatch: pytest.MonkeyPatch,
     pin_now: Callable[..., None],
-    clocks: list[ManualClock],
+    clocks: list[VirtualClock],
 ) -> None:
     past = await _past_run(env, eu_cellar, monkeypatch)
     assert (await _stats(env, past))["failures"] == {"parse": 2}
@@ -188,7 +235,7 @@ async def test_failures_pair_with_their_zips_by_the_oj_key_and_publish(
     assert await _fetch_state(env) == state
     # pacing ran, at 0.5 a second, on virtual time only
     [clock] = clocks
-    assert sum(clock.sleeps) >= 2
+    assert clock.monotonic() >= 2
 
 
 async def test_two_stored_zips_with_one_key_are_ambiguous(
@@ -238,7 +285,8 @@ async def test_a_document_without_a_stored_zip_is_missing(
     pin_now: Callable[..., None],
 ) -> None:
     del api.files[NOTICE, "NLD", "fmx4"]  # run N could not fetch the Dutch file at all
-    past = await _past_run(env, eu_cellar, monkeypatch)
+    # ... and its stats do not name that failure (past the first 50)
+    past = await _past_run(env, eu_cellar, monkeypatch, keep_other_failures=False)
     assert (await _stats(env, past))["failures"] == {"parse": 1, "fetch": 1}
     env.transport = NoNetwork()
 
@@ -251,4 +299,151 @@ async def test_a_document_without_a_stored_zip_is_missing(
     assert named["expression_native_id"] == f"{NOTICE}.nl"
     assert "C/2026/6591|NL" in named["reason"]
     # 1 of 2 documents could not be had: above the fetch-failure limit
+    assert outcome.publish.verdict is RunVerdict.QUARANTINED
+
+
+# --- round 2 ----------------------------------------------------------------------------- #
+
+
+async def test_in_key_mode_documents_run_n_staged_are_not_reparsed(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    monkeypatch: pytest.MonkeyPatch,
+    pin_now: Callable[..., None],
+) -> None:
+    # the real health rules quarantine run N (1 of 2 failed to parse): English stays staged
+    past = await _past_run(
+        env, eu_cellar, monkeypatch, broken=frozenset({"nl"}), verdicts=default_verdict_provider()
+    )
+    async with env.session_factory() as session:
+        assert await session.scalar(select(Run.verdict).where(Run.id == past)) is (
+            RunVerdict.QUARANTINED
+        )
+    env.transport = NoNetwork()
+
+    outcome = await reparse_run(env, eu_cellar, past)
+
+    assert (outcome.run.discovered, outcome.run.parsed, outcome.run.failed) == (1, 1, 0)
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+    reparse_stats = outcome.reparse["reparse"]
+    assert reparse_stats["selection"] == "key"
+    assert (reparse_stats["by_key"], reparse_stats["skipped_staged_by_run"]) == (1, 1)
+    async with env.session_factory() as session:
+        published = (await session.scalars(select(Expression.native_id))).all()
+    assert published == [f"{NOTICE}.nl"]
+
+
+async def test_in_key_mode_a_failure_at_another_stage_is_not_reparsed(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    api: "CellarApi",
+    monkeypatch: pytest.MonkeyPatch,
+    pin_now: Callable[..., None],
+) -> None:
+    del api.files[NOTICE, "NLD", "fmx4"]  # run N's Dutch fetch failed, and its stats say so
+    past = await _past_run(env, eu_cellar, monkeypatch)
+    env.transport = NoNetwork()
+
+    outcome = await reparse_run(env, eu_cellar, past)
+
+    assert (outcome.run.discovered, outcome.run.parsed, outcome.run.failed) == (1, 1, 0)
+    assert outcome.reparse["reparse"]["skipped_other_failures"] == 1
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+
+
+async def test_a_held_reparse_leaves_its_files_for_the_next_reparse(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    monkeypatch: pytest.MonkeyPatch,
+    pin_now: Callable[..., None],
+) -> None:
+    past = await _past_run(env, eu_cellar, monkeypatch)
+    env.transport = NoNetwork()
+    first = await reparse_run(env, eu_cellar, past, verdicts=Held())
+    assert first.publish.verdict is RunVerdict.HELD
+    assert first.reparse["reparse"]["by_key"] == 2
+
+    second = await reparse_run(env, eu_cellar, past)
+
+    assert (second.run.parsed, second.run.failed) == (2, 0)
+    assert second.reparse["reparse"]["by_key"] == 2
+    assert second.publish.verdict is RunVerdict.PUBLISHABLE, second.publish.reason
+
+
+async def test_in_key_mode_a_failed_new_version_of_a_published_expression_is_reparsed(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    api: "CellarApi",
+    kit: "type[Kit]",
+    monkeypatch: pytest.MonkeyPatch,
+    pin_now: Callable[..., None],
+) -> None:
+    first = await run_pipeline(env, eu_cellar, kind=RunKind.BACKFILL, window=(DAY, DAY))
+    assert first.publish.verdict is RunVerdict.PUBLISHABLE, first.publish.reason
+    # CELLAR serves the English file again in other bytes (stored, not deflated)
+    buffer = io.BytesIO()
+    source = zipfile.ZipFile(io.BytesIO(_zip(kit, "en")))
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as copy:
+        for name in source.namelist():
+            copy.writestr(name, source.read(name))
+    api.files[NOTICE, "ENG", "fmx4"] = buffer.getvalue()
+    past = await _past_run(
+        env, eu_cellar, monkeypatch, broken=frozenset({"en"}), verdicts=default_verdict_provider()
+    )
+    env.transport = NoNetwork()
+
+    outcome = await reparse_run(env, eu_cellar, past)
+
+    assert (outcome.run.discovered, outcome.run.parsed, outcome.run.failed) == (1, 1, 0)
+    reparse_stats = outcome.reparse["reparse"]
+    assert (reparse_stats["new_versions"], reparse_stats["by_key"]) == (1, 1)
+    assert reparse_stats["skipped_staged_by_run"] == 1  # the Dutch one, staged by run N
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+
+
+async def test_a_reference_with_several_oj_references_is_ambiguous(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    api: "CellarApi",
+    kit: "type[Kit]",
+    monkeypatch: pytest.MonkeyPatch,
+    pin_now: Callable[..., None],
+) -> None:
+    work = {"type": "uri", "value": f"{kit.cellar}{NOTICE}"}
+    api.rows.append(
+        {
+            "work": work,
+            "k": {"type": "literal", "value": "oj_reference"},
+            "v": {"type": "literal", "value": "C/2026/6590"},
+        }
+    )
+    past = await _past_run(env, eu_cellar, monkeypatch)
+    env.transport = NoNetwork()
+
+    outcome = await reparse_run(env, eu_cellar, past)
+
+    stats = await _stats(env, outcome.run.run_id)
+    assert stats["failures"] == {"snapshot_ambiguous": 2}
+    assert all("several OJ references" in item["reason"] for item in stats["failed_documents"])
+    assert stats["reparse"]["ambiguous"] == 2
+
+
+async def test_a_storage_error_while_building_the_key_index_fails_the_run(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    kit: "type[Kit]",
+    monkeypatch: pytest.MonkeyPatch,
+    pin_now: Callable[..., None],
+) -> None:
+    past = await _past_run(env, eu_cellar, monkeypatch)
+    english = hashlib.sha256(_zip(kit, "en")).hexdigest()
+    env.blobstore = FailingStore(env.blobstore, {english})
+    env.transport = NoNetwork()
+
+    outcome = await reparse_run(env, eu_cellar, past)
+
+    assert outcome.run.status == "failed"
+    assert outcome.run.error is not None and "key index" in outcome.run.error
+    assert english in outcome.run.error
+    assert outcome.run.failed == 0  # no document came out snapshot_missing
     assert outcome.publish.verdict is RunVerdict.QUARANTINED
