@@ -76,10 +76,12 @@ whatever page started it. A `200` changes the action's words to "Open your accou
 status and headers, without a body. It is served with the web app's policy, the
 strictest on the origin:
 
-- `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self';
+- `Content-Security-Policy: default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self';
   img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none';
   base-uri 'none'; form-action 'self'`. Like `/docs` and `/guides`, no script runs
-  inline; unlike them, no style is inline either.
+  inline; unlike them, no style is inline either. The one other host is Cloudflare's Web
+  Analytics beacon, which Cloudflare adds to every HTML page and which reports to this
+  origin's `/cdn-cgi/rum`; the home server counts visits with it (since 2026-12-21).
 - `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
   `Cache-Control: no-cache`.
 

@@ -124,7 +124,10 @@ running on those pages cannot read the cookie, but it could call `/app/api` with
 the CSRF token from `GET /app/api/session` and act as the signed-in subscriber
 ([ADR-0017 §4](adr/0017-web-sign-in-server-side-sessions.md#4-consequences)). So no page
 on the origin runs an inline script: every Content-Security-Policy has
-`script-src 'self'`. The guides' build moves the theme's inline scripts into files
+`script-src 'self'`, and the web app's and the landing page's add only Cloudflare's
+Web Analytics beacon (`https://static.cloudflareinsights.com`, since 2026-12-21).
+Cloudflare proxies the origin and can change any response already, so this adds no new
+trust; `/docs` and `/guides` allow no other host. The guides' build moves the theme's inline scripts into files
 ([API §8.1](api.md#81-the-guides-at-guides)), and `/docs` (Scalar) has none. The landing page's own script
 asks `GET /app/api/session` only to choose the words of its action, and reads only the
 status ([landing page §4](landing-page.md#4-the-action-and-the-session-check)). What still runs there is this
@@ -262,7 +265,7 @@ the API serves that folder at `/app`:
   slash.
 - **Without a build,** every `/app` path is a `404` problem that says how to build:
   `cd web && npm ci && npm run build`. `/app/api` needs no build.
-- **Headers:** `Content-Security-Policy: default-src 'self'; script-src 'self';
+- **Headers:** `Content-Security-Policy: default-src 'self'; script-src 'self' https://static.cloudflareinsights.com;
   style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self';
   frame-ancestors 'none'; base-uri 'none'; form-action 'self'` (no inline script or
   style), `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
