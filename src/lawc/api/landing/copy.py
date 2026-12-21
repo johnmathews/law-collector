@@ -2,7 +2,8 @@
 (docs/landing-page.md §2).
 
 The owner approved the landing page's English on 2026-12-17 and the how-it-works page's
-(the `how_` keys) on 2026-12-21, without naming AI. The Dutch follows the design system's voice
+(the `how_` keys) on 2026-12-21, without naming AI, and its Dutch on the live page the same
+day. The Dutch follows the design system's voice
 (`brand/design-system/project/voice.md`): "je", and "(Engels)" beside every link to the
 English-only guides and reference. The values are trusted, fixed HTML: a few carry a
 `<code>` element or a link, and the page puts them in as they are.
