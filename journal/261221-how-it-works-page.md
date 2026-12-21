@@ -16,9 +16,9 @@
 ## Decisions
 
 - **The source of the words.** Both come from a summary the owner got from the
-  documentation server. Each claim was checked against `docs/` before use. One was
-  corrected: the summary says M1 runs on the home server, but that deployment is not
-  live yet (operations §8), so the README says so.
+  documentation server. Each claim was checked against `docs/` before use. The
+  README's status line adds what the summary leaves out: the stack runs on the home
+  server (operations §11), but the repair agent is switched off there (operations §7).
 - **Layout B** (mockup `261221-how-it-works-page`): the day as four numbered tiles and
   the breakdown story in a `tile` panel, over A's one-column list. The owner's pick.
 - **No naming of AI** on the public page. The repair agent appears as "We prepare a fix,
