@@ -701,13 +701,21 @@ journalctl --vacuum-size=100M
   week of merges is about 1 to 2 GB.
 
 **3. Staged documents nothing will use (the owner's yes).** The hourly retention (§10.5)
-deletes the staged documents of published, blocked and never-judged runs. It keeps
-those of `held` and `quarantined` runs **for ever**, because they may yet be released or
-reprocessed, and it skips a source whose run lock is held, so a long backfill delays
-its source's pruning. Ask the owner before deleting a held or quarantined run's staged
-documents. A good case is a run superseded by a later published run of the same window,
-and named by no planned `lawc reparse` (a re-parse reads its run's staged rows). Delete
-in batches, so that no transaction holds a run's staging for long:
+deletes the staged documents of published, blocked and never-judged runs. It keeps two
+kinds **for ever**:
+
+- `held` and `quarantined` runs' documents, because they may yet be released or
+  reprocessed;
+- each source's latest published run's documents. They are the repair agent's last-good
+  evidence (`lawc.healer.bundle.find_evidence`), so they are never candidates, and a run
+  keeping rows for this reason is not stuck.
+
+It also skips a source whose run lock is held, so a long backfill delays its source's
+pruning. Ask the owner before deleting a held or quarantined run's staged documents. A
+good case is a run superseded by a later published run of the same window, and named
+by no planned `lawc reparse` (a re-parse reads its run's staged rows). Delete only
+while that source's run lock is free (no run of the source is `running`), and in
+batches, so that no transaction holds a run's staging for long:
 
 ```sql
 -- repeat until it reports DELETE 0
@@ -734,8 +742,11 @@ watch their size (§10.7).
 before, 33 GB after). 15 exited one-offs went, then their 15 dangling images (2.9 GB),
 an unused older WUD image (0.66 GB), the build cache, the apt cache (0.57 GB) and the
 journal (from 385 MB to 72 MB). In Postgres, `staged_item` held 11 GB, all live rows
-(no dead rows). Most belonged to published windows waiting for the retention, and 3.6 GB
-to four quarantined runs that later runs had superseded.
+(no dead rows). Most belonged to published windows waiting for the retention, or to
+eu_cellar runs held back by run 16's lock. Each source's latest published run kept its
+rows as evidence. With the owner's yes, step 3 deleted the 96,583 staged rows of four
+quarantined runs that later runs had superseded. The vacuum freed about a third of the
+TOAST table for reuse, and the table stayed 11 GB on disk.
 
 ## 11. Verification
 
