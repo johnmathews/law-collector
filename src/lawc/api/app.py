@@ -158,11 +158,15 @@ GUIDES_HEADERS = {
     "Cache-Control": "no-cache",
 }
 
-# The web app loads only its own built files: no inline script or style, no other host.
+# The web app loads only its own built files: no inline script or style, no other host but
+# one. Cloudflare, which proxies the origin, adds its Web Analytics beacon to every HTML page
+# (an external script with an integrity hash, reporting to this origin's /cdn-cgi/rum), and
+# the home server counts visits with it. Cloudflare can already change any response, so
+# allowing its script host adds no new trust. The landing page uses this policy too.
 WEBAPP_CSP = "; ".join(
     [
         "default-src 'self'",
-        "script-src 'self'",
+        "script-src 'self' https://static.cloudflareinsights.com",
         "style-src 'self'",
         "img-src 'self' data:",
         "font-src 'self'",
