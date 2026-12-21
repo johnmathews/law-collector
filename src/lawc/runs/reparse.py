@@ -20,13 +20,15 @@ staged, judged by the usual rules and published only if publishable.
 - **Only run N's parse failures** (`ReparsePlan.wanted`). When `stats.failed_snapshots`
   names every one, exactly those expressions (`selection` `recorded`). Otherwise (a run
   from before W38, or past the cap) by elimination (`key`): every reference except
-  those run N staged, those published with a file stored during run N (what run N
-  staged, even once the retention has deleted its rows), and those its
-  `failed_documents` names at another stage. An expression the source already has is
-  taken only as a new version, when its file differs from the published one. Left: a
-  reference run N staged with bytes first stored before it, whose rows are gone, goes
-  through the published check, where another unreferenced file with its key stored
-  during run N would count as a new version.
+  those run N staged, those published by run N (`expression.run_id` is N) or with a
+  file first stored during run N (what run N staged, even once the retention has
+  deleted its rows), and those its `failed_documents` names at another stage. An
+  expression the source already has is taken only as a new version, when its file
+  differs from the published one and is newer than it. Left: a reference run N staged
+  with bytes first stored before it, whose rows are gone and whose expression a later
+  run has since re-tagged, goes through the published check, where another
+  unreferenced file with its key stored during run N would be taken as a new version
+  and could publish that file's text.
 - **Pairing.** By the hash run N recorded for the expression, else by the collector's
   pairing key (`PairsStoredSnapshots`) over the stored files no published expression,
   and no staged item of a publishable or running run, refers to, stored no later than
@@ -41,7 +43,10 @@ staged, judged by the usual rules and published only if publishable.
 
 Refused before anything is written (`ReparseRefusedError`): an unknown run, a run of
 another source, a run that has not finished or did not succeed, one without a window
-(not a backfill), one without parse failures, and a re-parse itself. The source's run
+(not a backfill), one without parse failures, a re-parse itself, and a run selected
+by elimination that did not publish and has lost staged rows to the retention (its
+good documents were never published, so the re-parse could not tell them from its
+failures). The source's run
 lock is taken as any run takes it: a re-parse fails with `SourceBusyError` while another
 run of the source goes.
 """
@@ -55,7 +60,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import httpx2
 from prometheus_client import CollectorRegistry
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.blobstore import BlobNotFoundError, BlobStore, BlobStoreError, StoredBlob, sha256_hex
@@ -302,6 +307,26 @@ async def load_past_run(env: RunEnvironment, source: RegisteredSource, run_id: i
     if parse_failures == 0:
         msg = f"run {run_id} has no parse failures: nothing to re-parse"
         raise ReparseRefusedError(msg)
+    complete = _complete(stats, parse_failures)
+    if not complete and run.verdict is not RunVerdict.PUBLISHABLE:
+        # By elimination, run N's good documents are skipped by their staged rows only:
+        # they were never published. Once the retention has deleted some, they would be
+        # re-parsed and published as if they were failures.
+        async with env.session_factory() as session:
+            staged = await session.scalar(
+                select(func.count())
+                .select_from(StagedItem)
+                .where(StagedItem.run_id == run.id, StagedItem.kind == StagedItemKind.DOCUMENT)
+            )
+        if (staged or 0) < run.parsed_count:
+            verdict = run.verdict.value if run.verdict is not None else "no verdict"
+            msg = (
+                f"run {run_id} ({verdict}) kept {staged or 0} of its {run.parsed_count} "
+                "staged documents: the staging retention has deleted the rest, and without "
+                "them a re-parse by elimination cannot tell its good documents from its "
+                "failures. Collect its window again instead"
+            )
+            raise ReparseRefusedError(msg)
     return PastRun(
         id=run.id,
         source_id=run.source_id,
@@ -311,7 +336,7 @@ async def load_past_run(env: RunEnvironment, source: RegisteredSource, run_id: i
         window=(date.fromisoformat(window[0]), date.fromisoformat(window[1])),
         parse_failures=parse_failures,
         recorded=_recorded(stats),
-        complete=_complete(stats, parse_failures),
+        complete=complete,
         other_failures=_other_failures(stats),
         named=_named(stats),
     )
@@ -450,6 +475,7 @@ class ReparsePlan:
     _published: dict[str, set[str]] = field(default_factory=dict)
     _staged: set[str] = field(default_factory=set)
     _published_by_run: set[str] = field(default_factory=set)
+    _published_at: dict[str, datetime] = field(default_factory=dict)
     _pairs: PairsStoredSnapshots | None = None
     _index: dict[str, list[_Stored]] | None = None
 
@@ -463,21 +489,32 @@ class ReparsePlan:
         the expressions run N staged, those published with a file stored during run N,
         and the key index (which may raise ReparseStorageError, failing the run)."""
         self._pairs = inner if isinstance(inner, PairsStoredSnapshots) else None
+        by_elimination = not self.past.complete
         async with self.env.session_factory() as session:
             rows = await session.execute(
-                select(Expression.native_id, Expression.raw_sha256, RawSnapshotRow.created_at)
+                select(
+                    Expression.native_id,
+                    Expression.raw_sha256,
+                    Expression.run_id,
+                    RawSnapshotRow.created_at,
+                )
                 .join(Work, Work.id == Expression.work_id)
-                .outerjoin(RawSnapshotRow, RawSnapshotRow.sha256 == Expression.raw_sha256)
+                .join(RawSnapshotRow, RawSnapshotRow.sha256 == Expression.raw_sha256)
                 .where(Work.source_id == self.past.source_id, Expression.native_id.is_not(None))
             )
-            for native_id, sha256, stored_at in rows:
+            for native_id, sha256, run_id, stored_at in rows:
                 if native_id is None:
                     continue
                 self._published.setdefault(native_id, set()).add(sha256)
-                if stored_at is not None and (
+                if not by_elimination:
+                    continue
+                if run_id == self.past.id or (
                     self.past.started_at <= stored_at <= self.past.finished_at
                 ):
                     self._published_by_run.add(native_id)
+                latest = self._published_at.get(native_id)
+                if latest is None or stored_at > latest:
+                    self._published_at[native_id] = stored_at
             if not self.past.complete:
                 staged = await session.scalars(
                     select(StagedItem.expression_native_id).where(
@@ -495,12 +532,13 @@ class ReparsePlan:
 
         With a complete `failed_snapshots`, exactly its expressions. Otherwise every
         expression run N recorded a parse failure for, and every other reference except
-        those run N staged (while their rows last), those published with a file stored
-        during run N, and those it names as failed at another stage. A published file
-        stored during run N means run N fetched those bytes: it staged them (its rows may
-        be gone, deleted by the retention), or a later run published the same bytes.
-        Either way there is nothing to re-parse, and pairing such a reference by key
-        could take another file with its key for a new version.
+        those run N staged (while their rows last), those published by run N or with a
+        file first stored during run N, and those it names as failed at another stage.
+        Either signal means run N had the document: it staged it (its rows may be gone,
+        deleted by the retention), or a later run published the same bytes. Either way
+        there is nothing to re-parse, and pairing such a reference by key could take
+        another file with its key for a new version. A file paired by key is a new
+        version only if it is newer than every published file of the expression.
         Either way, an expression the source has published already is taken only as a
         new version: when the file run N recorded for it, or else the one its key pairs
         with (stored during run N), is not the published one. A recorded expression
@@ -533,10 +571,12 @@ class ReparsePlan:
             new = not recorded <= published
         else:
             stored = self._keyed(ref)
+            latest = self._published_at.get(expression) if expression is not None else None
             new = (
                 stored is not None
                 and stored.sha256 not in published
                 and stored.created_at >= self.past.started_at
+                and (latest is None or stored.created_at > latest)
             )
         if new:
             self.new_versions += 1

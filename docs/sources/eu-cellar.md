@@ -459,11 +459,13 @@ from the file (`stored_snapshot_ref`: a ZIP is `fmx4`, anything else `xhtml`), a
 would.
 
 Run 7's staged rows are past the 3-day staging retention. They stay only while run 16
-holds eu_cellar's run lock, and the retention deletes them in batches once it frees. The
-re-parse selects the same references whether the rows survive or not: 71,651 of
-run 7's 72,597 staged documents are published with a file stored during run 7, so they
-count as `skipped_published_by_run`. The other 946 were first stored by earlier runs and
-go through the published check (collectors §6.1; read-only counts, 2026-12-21).
+holds eu_cellar's run lock, and the retention deletes them in batches once it frees.
+Without them the re-parse skips run 7's documents by what is published (collectors
+§6.1). Read-only counts of 2026-12-21: 71,651 of the 72,597 files run 7 staged were
+first stored during run 7, and 72,581 of its expressions still carry run 7's id; run
+16's publish will re-tag those it observes. The 946 files first stored before run 7 all
+still carry run 7's id, and none shares a key with any of the 464 unreferenced ZIPs
+stored up to run 7's finish.
 
 ## 5. From a Formex or XHTML file to a document
 

@@ -300,18 +300,18 @@ checks and the hold) and published only if publishable.
    - `key`: otherwise (a run from before W38, or past the cap): every expression
      `failed_documents` names as a parse failure, and by elimination every other
      discovered reference except those run N staged (`skipped_staged_by_run`, read from
-     its `staged_item` rows while the retention job keeps them), those published with a
-     file stored during run N (`skipped_published_by_run`: what run N staged, once the
-     retention has deleted its rows, or the same bytes published since) and those its
-     `failed_documents` names at another stage (`skipped_other_failures`). Without the
-     second rule, a reference whose rows are gone would be paired by key, and another
-     file with its key stored during run N would count as a new version. Run N's
-     window is closed at both ends (`started_at` to `finished_at`). Left: a reference
-     run N staged with bytes first stored before it (an earlier run's), once its rows
-     are gone, still goes through the published check and can collide by key with an
-     unreferenced file stored during run N. Run 7 has 946 such references and 411
-     such files; a collision is one bogus parse failure among about 416, far under the
-     5% quarantine limit.
+     its `staged_item` rows while the retention job keeps them), those run N had
+     (`skipped_published_by_run`: published by run N, `expression.run_id` = N, or with a
+     file first stored within run N, `started_at` to `finished_at` inclusive) and those
+     its `failed_documents` names at another stage (`skipped_other_failures`). The
+     second rule keeps the selection when the retention has deleted run N's rows: a
+     failure writes no expression and its file is referenced by none, so it is never
+     skipped by it. Without it, a reference whose rows are gone was paired by key, and
+     another file with its key stored during run N counted as a new version.
+   - Refused by elimination: a run that did not publish (blocked, never judged, or a
+     quarantined run whose rows were deleted by hand) once it holds fewer staged
+     documents than it parsed. Its good documents were never published, so nothing
+     else tells them from its failures. Collect its window again instead.
 
    Known limits of `key` mode, which a run with a complete `failed_snapshots` does not
    have:
@@ -321,11 +321,20 @@ checks and the hold) and published only if publishable.
    - A new version is recognised only by a file stored during run N. A new version
      whose bytes were first stored before run N (a hand run's, say) counts as
      `already_published`.
+   - Once run N's rows are gone, a reference run N staged with bytes first stored
+     before it, whose expression a later run has re-tagged, passes neither signal and
+     goes through the published check. If exactly one unreferenced file stored during
+     run N shares its key, that file is taken as a new version, and if it parses, its
+     text is published over the right one. On run 7 (2026-12-21, read-only, from
+     sha256-checked copies): 946 such references, still tagged run 7, and none shares a
+     key with any of the 464 unreferenced ZIPs stored up to its finish.
 
    An expression the source already has (the `expression` table, tombstoned rows
    included) is taken only as a **new version** (`new_versions`): when the file run N
    recorded for it, or else the one its key pairs with, stored during run N, is not the
-   published file. Otherwise it counts as `already_published`.
+   published file and is newer than every published file of the expression (a file an
+   in-place update has since replaced is no new version). Otherwise it counts as
+   `already_published`.
 
    **Nothing recorded is dropped.** Each expression run N recorded a raw file for (a
    complete `failed_snapshots`, or the parse failures `failed_documents` names) must be
@@ -367,7 +376,8 @@ checks and the hold) and published only if publishable.
 5. **Stats.** `stats.reparse_of` is N; `stats.reparse` holds `selection`,
    `by_recorded_hash`, `by_key`, `missing`, `ambiguous`, `unpaired`, `new_versions`,
    `already_published`, `skipped_not_failed`, `skipped_staged_by_run`,
-   `skipped_published_by_run`, `skipped_other_failures`, `withdrawals_skipped`, `not_rediscovered`, `candidates`
+   `skipped_published_by_run`, `skipped_other_failures`, `withdrawals_skipped`,
+   `not_rediscovered`, `candidates`
    and `keyless_candidates` (the stored files read for a key, null when none was
    needed), `discovery_served` and
    `discovery_newer_than_run`. The command prints the run's outcome as `lawc backfill`
