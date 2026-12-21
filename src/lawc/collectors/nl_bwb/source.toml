@@ -3,9 +3,10 @@
 key = "nl_bwb"
 name = "Basiswettenbestand (BWB)"
 jurisdiction = "NL"
-# Enable after the backfill (`lawc backfill nl_bwb --from 1800-01-01 --to 9999-12-30`),
-# so the hold rule measures daily changes against the whole collection.
-enabled = false
+# Enabled on 2026-12-21, after the backfill had published every version (runs 9, 11, 12
+# and 14; 47,177 regulations), so the hold rule measures daily changes against the whole
+# collection (docs/sources/nl-bwb.md §4.2).
+enabled = true
 description = "Dutch consolidated legislation: acts, decrees, regulations and treaties, every version."
 # The BWB-toestand XSD versions the parser understands (F15): read from each file's
 # xsi:noNamespaceSchemaLocation. The W35 survey (2026-12-19) found these two: files last

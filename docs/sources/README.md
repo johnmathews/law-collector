@@ -1,6 +1,6 @@
 # Onboarding a new source
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-14 ([the scaffold test](../../tests/collectors/test_scaffold.py)); the M1 collectors (W7 to W9) are built and each passes the contract suite. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 ([the scaffold test](../../tests/collectors/test_scaffold.py), [the nl_bwb source-config pins](../../tests/collectors/nl_bwb/test_bwb_source_config.py)); the M1 collectors (W7 to W9) are built and each passes the contract suite. **Supersedes:** none.
 
 > Purpose
 >
@@ -110,10 +110,11 @@ The 28-day baseline takes over once the source has history.
 
 ## 6. Sources
 
-The M1 sources, all planned:
+The M1 sources. Each is switched on (`enabled = true`) by its own pull request once its
+backfill is published:
 
-| Source | Package | Interfaces | Unit |
-| --- | --- | --- | --- |
-| NL consolidated legislation (BWB) | `nl_bwb` | event files, SRU, manifests with SHA-512 | W7 |
-| NL national gazettes and parliamentary papers | `nl_op` | event files, repository SRU | W8 |
-| EU legislation and Official Journal | `eu_cellar` | ingestion feed, SPARQL, content negotiation | W9 |
+| Source | Package | Interfaces | Unit | Daily runs |
+| --- | --- | --- | --- | --- |
+| NL consolidated legislation (BWB) | `nl_bwb` | event files, SRU, manifests with SHA-512 | W7 | on since 2026-12-21 ([nl_bwb §4.2](nl-bwb.md#42-the-backfill-and-the-switch-on)) |
+| NL national gazettes and parliamentary papers | `nl_op` | event files, repository SRU | W8 | off until its backfill |
+| EU legislation and Official Journal | `eu_cellar` | ingestion feed, SPARQL, content negotiation | W9 | off until its backfill |
