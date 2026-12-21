@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-21 ([the API tests](../tests/api/) against Postgres 17, after `WEBAPP_CSP` gained Cloudflare's beacon; §8's `/docs` and `/guides` policies re-read against `app.py`, unchanged); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >

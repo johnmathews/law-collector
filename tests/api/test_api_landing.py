@@ -237,9 +237,10 @@ def test_both_languages_have_the_same_words_to_fill(client: TestClient) -> None:
 def test_root_sends_the_web_apps_headers(client: TestClient) -> None:
     headers = client.get("/").headers
     assert headers["content-security-policy"] == WEBAPP_CSP
-    assert "script-src 'self' https://static.cloudflareinsights.com;" in headers[
-        "content-security-policy"
-    ]
+    assert (
+        "script-src 'self' https://static.cloudflareinsights.com;"
+        in headers["content-security-policy"]
+    )
     assert headers["x-content-type-options"] == "nosniff"
     assert headers["referrer-policy"] == "no-referrer"
     assert headers["cache-control"] == "no-cache"
