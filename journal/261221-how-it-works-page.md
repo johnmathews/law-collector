@@ -34,7 +34,9 @@
   `HowItWorks` card, and its previews (and the Landing card's) are now the served pages'
   HTML, rendered from the templates.
 
-## Still to do
+## After the merge
 
-- The owner checks the Dutch on the built page.
-- Republish the design system artifact's changed files after the merge (brand §3).
+- The owner read the Dutch on the live page and approved it on 2026-12-21 ("fine for
+  now").
+- The design system artifact got the HowItWorks and Landing cards and the index the same
+  evening (brand §3).

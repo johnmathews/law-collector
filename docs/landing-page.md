@@ -24,7 +24,7 @@ Beside it, `GET /how-it-works` explains the service to a business reader in plai
 words: what it does for them, the day's four steps, what happens when a source breaks,
 and what they can count on. It has the same top row, languages, action, headers and
 files as `/`. Its look is the `HowItWorks` card, and the owner picked its layout and
-approved its English on 2026-12-21
+approved its English and, on the live page, its Dutch on 2026-12-21
 ([mockup record](../brand/design-system/mockups/261221-how-it-works-page/README.md)).
 
 ## 2. What it says
