@@ -209,16 +209,18 @@ of a random sample:
 | 12 | 2000–2009 | 56,946 | 50,465 (89%) | 9,534 new regulations; 47,177 in all |
 | 14 | 1800–1999 | 8,855 | 8,521 (96%) | 108 older versions of 57 regulations; still 47,177 |
 
-Run 14 added little because the sweep takes every version of each regulation it reads,
-so run 12 had already published 8,747 of its 8,855 versions, byte for byte. No run had a
+Run 14 added little because a version valid before 2000 that was still in force in 2000
+or later also overlaps run 12's window, so run 12 had already published 8,747 of its
+8,855 versions, byte for byte. No run had a
 parse failure. The refusals (a file of the declared size with another hash) were 16 in
 all, 14 distinct versions, at most 0.02% of a run. The two that a later window asked for
 again failed again with the same two hashes.
 
 **The switch-on.** `enabled = true` from 2026-12-21, so the worker runs `events` at 06:30
 Amsterdam time every day. The first scheduled run's `since` is the start of the last
-successful run that is not a backfill, less `overlap_hours`: hand run 1 of 2026-12-14,
-so 2026-12-12. It rereads about nine days of event files and SRU records, which covers
+successful run that is not a backfill, less `overlap_hours`: hand run 1 started on
+2026-12-16 at 19:11 UTC, so 2026-12-14 at 19:11 UTC. Run at 06:30 CET on 2026-12-22, it
+rereads about seven and a half days of event files and SRU records, which covers
 what changed while the windows ran (window 1, the current law, was read on 2026-12-19).
 What the backfill already published comes back unchanged. Hand run 1 met 1 unverified
 file in 1,022, so the daily limit of 5% stays.

@@ -14,9 +14,9 @@ The owner said yes on 2026-12-21 to switching nl_bwb on (`enabled = true`), once
 
 ## 3. The first days
 
-- **Catch-up.** A scheduled run discovers from the last successful run that is not a backfill, less 48 hours. That is hand run 1 of 2026-12-14, so the first run rereads from 2026-12-12 and picks up what changed while the windows ran.
-- **The stale alert.** The last-good gauge is run 14's finish, 2026-12-21 13:29 CET, and the alert fires after 36 hours. If the image reaches the worker after 06:30 CET on 2026-12-22, start the first run by hand (`lawc run nl_bwb --defer`). Otherwise the alert fires before the 06:30 run on 2026-12-23.
-- **The volume band.** `volume_max` (5,000) is only noted, never a hold. So the nine-day catch-up and the peak around 1 January cannot hold a run for volume alone.
+- **Catch-up.** A scheduled run discovers from the last successful run that is not a backfill, less 48 hours. That is hand run 1, started on 2026-12-16 at 19:11 UTC, so the first run rereads from 2026-12-14 at 19:11 UTC (about seven and a half days, run at 06:30 CET on 2026-12-22) and picks up what changed while the windows ran.
+- **The stale alert.** The last-good gauge is run 14's finish, 2026-12-21 13:29 CET, and the alert fires after 36 hours. If the image reaches the worker after 06:30 CET on 2026-12-22, start the first run by hand (`lawc run nl_bwb --defer`); without that run the alert fires at 01:29 CET on 2026-12-23, before the 06:30 run.
+- **The volume band.** `volume_max` (5,000) is only noted, never a hold. So the catch-up and the peak around 1 January cannot hold a run for volume alone.
 
 ## 4. Also
 
