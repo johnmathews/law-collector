@@ -1,0 +1,292 @@
+<!-- @dsCard group="Layout" height=6200 subtitle="The public page at /how-it-works: what law-collector does for a business, the day in four steps, and what happens when a source breaks" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How it works</title>
+<style>
+/* The page's own stylesheet, src/lawc/api/static/landing/landing.css, as served. */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-sans); font-size: 15px; line-height: 24px; -webkit-font-smoothing: antialiased; }
+a { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+p { margin: 0; }
+h1, h2, h3 { margin: 0; text-wrap: balance; }
+
+.lp-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.lp-skip { position: absolute; left: var(--space-4); top: -100px; padding: var(--space-2) var(--space-3); background: var(--panel); color: var(--ink); border: 1px solid var(--control-border); border-radius: var(--radius-md); }
+.lp-skip:focus { top: var(--space-4); }
+
+.lp-wrap { max-width: 1040px; margin: 0 auto; padding: 0 var(--space-12); }
+
+/* Top row: the name, two quiet links, the language switch and the one primary action. */
+.lp-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-6); padding-block: var(--space-6); }
+.lp-name { font-size: 17px; line-height: 24px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.lp-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; margin-left: auto; gap: var(--space-3) var(--space-6); }
+.lp-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); }
+.lp-nav a { font: 600 14px/20px var(--font-sans); color: var(--ink); text-decoration: none; padding-block: var(--space-3); }
+.lp-nav a:hover { text-decoration: underline; }
+.lp-nav a[aria-current="page"] { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+
+.lp-btn { font: 600 15px/20px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 0 18px; border-radius: var(--radius-md); border: 1px solid transparent; text-decoration: none; white-space: nowrap; }
+.lp-btn--primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.lp-btn--primary:hover { background: var(--ink-secondary); border-color: var(--ink-secondary); }
+
+/* The language switch: two links, the current one filled (the LanguageSwitch card). */
+.lp-switch { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--control-border); border-radius: var(--radius-full); background: var(--panel); }
+.lp-switch a { font: 600 13px/18px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 32px; padding: 0 12px; border-radius: var(--radius-full); color: var(--ink-secondary); text-decoration: none; }
+.lp-switch a:hover { background: var(--tile); color: var(--ink); }
+.lp-switch a[aria-current="true"] { background: var(--ink); color: var(--on-ink); }
+
+/* The hero. */
+.lp-hero { padding-block: var(--space-12) var(--space-12); display: grid; gap: var(--space-4); max-width: 44rem; }
+.lp-kicker { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lp-hero h1 { font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.025em; }
+.lp-lead { font-size: 17px; line-height: 27px; color: var(--ink-secondary); max-width: 40rem; }
+.lp-more { font-weight: 600; }
+
+/* Sections. */
+.lp-section { padding-block: var(--space-8); border-top: 1px solid var(--line); display: grid; gap: var(--space-6); }
+.lp-section > h2 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.lp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
+
+/* Start here: each card is one link. */
+.lp-card { display: grid; gap: var(--space-2); align-content: start; height: 100%; padding: var(--space-6); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); color: var(--ink); text-decoration: none; }
+.lp-card:hover { background: var(--tile); }
+.lp-card h3 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; display: flex; align-items: center; gap: var(--space-2); }
+.lp-card h3 svg { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.lp-card p { color: var(--ink-secondary); }
+.lp-card .lp-path { font-family: var(--font-mono); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+
+/* What you get: plain facts, no cards. */
+.lp-fact h3 { font-size: 16px; line-height: 24px; font-weight: 600; margin-bottom: var(--space-1); }
+.lp-fact p { color: var(--ink-secondary); }
+code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
+
+/* How it works: a section's one-line intro, the day as four numbered tiles (two by two on
+   a tablet, stacked on a phone), and the breakdown story in a tile panel, two by two. */
+.lp-intro { color: var(--ink-secondary); max-width: 40rem; margin-top: calc(var(--space-4) * -1); }
+.lp-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); }
+.lp-steps li { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-5); display: grid; gap: var(--space-2); align-content: start; }
+.lp-num { width: 32px; height: 32px; margin-bottom: var(--space-2); border-radius: var(--radius-full); background: var(--ink); color: var(--on-ink); display: grid; place-items: center; font: 600 14px/20px var(--font-sans); font-variant-numeric: tabular-nums; }
+.lp-steps h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.lp-steps p { color: var(--ink-secondary); }
+.lp-panel { background: var(--tile); border-radius: var(--radius-lg); padding: var(--space-8); display: grid; gap: var(--space-6); }
+.lp-panel-lead { font-size: 17px; line-height: 27px; max-width: 40rem; }
+.lp-grid--two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+
+/* Coverage. */
+.lp-cover { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-3) var(--space-8); margin: 0; }
+.lp-cover dt { font-weight: 600; }
+.lp-cover dd { margin: 0; color: var(--ink-secondary); }
+
+.lp-foot { padding-block: var(--space-8) var(--space-12); border-top: 1px solid var(--line); display: grid; gap: var(--space-2); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+
+@media (prefers-reduced-motion: no-preference) { .lp-btn, .lp-card, a { transition: background-color .12s, text-decoration-thickness .12s; } }
+
+@media (max-width: 860px) { .lp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+@media (max-width: 640px) {
+  .lp-steps { grid-template-columns: minmax(0, 1fr); }
+  .lp-panel { padding: var(--space-5); }
+  .lp-wrap { padding: 0 var(--space-4); }
+  .lp-top { padding-block: var(--space-4); }
+  .lp-nav { display: none; }
+  .lp-tools { flex-wrap: nowrap; gap: var(--space-3); }
+  .lp-hero { padding-block: var(--space-8); }
+  .lp-hero h1 { font-size: 32px; line-height: 38px; }
+  .lp-card { padding: var(--space-5); }
+  .lp-cover { grid-template-columns: 1fr; gap: var(--space-1); }
+  .lp-cover dd { margin-bottom: var(--space-3); }
+}
+.lc-pad { padding: var(--space-5); display: grid; gap: var(--space-6); }
+.lc-frame { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--canvas); }
+.lc-lang { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+</style>
+</head>
+<body>
+<div class="lc-pad">
+  <p class="lc-lang">English, a visitor</p>
+  <div class="lc-frame" lang="en">
+<div class="lp-wrap">
+<header class="lp-top">
+  <a class="lp-name" href="/?lang=en">law-collector</a>
+  <div class="lp-tools">
+    <nav class="lp-nav" aria-label="Main">
+      <a href="/how-it-works?lang=en" aria-current="page">How it works</a>
+      <a href="/docs">API reference</a>
+      <a href="/guides/">Guides</a>
+    </nav>
+    <div class="lp-switch" role="group" aria-label="Language"><a href="/how-it-works?lang=en" lang="en" hreflang="en" aria-current="true"><span aria-hidden="true">EN</span><span class="lp-sr">English</span></a><a href="/how-it-works?lang=nl" lang="nl" hreflang="nl"><span aria-hidden="true">NL</span><span class="lp-sr">Nederlands</span></a></div>
+    <a class="lp-btn lp-btn--primary" href="/app/" data-account data-signed-in="Open your account">Sign in</a>
+  </div>
+</header>
+<main id="en-main">
+<section class="lp-hero" aria-labelledby="en-hero-h">
+  <p class="lp-kicker">How it works</p>
+  <h1 id="en-hero-h">Official law, checked and kept current for you</h1>
+  <p class="lp-lead">Government portals publish law in many formats, and they change without warning. We collect Dutch and EU law from the official sources every day, check it before it goes live, and give you one feed you can rely on.</p>
+</section>
+<section class="lp-section" aria-labelledby="en-do-h">
+  <h2 id="en-do-h">What we do for you</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>One place for Dutch and EU law</h3><p>Legislation and gazettes from the Netherlands and the European Union, in one format and from one service.</p></li>
+    <li class="lp-fact"><h3>Every version, kept</h3><p>Read a law as it stood on any date we hold. Nothing we publish is overwritten.</p></li>
+    <li class="lp-fact"><h3>Know what changed</h3><p>See which articles changed and when. Have each change sent to your own systems the day we find it.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="en-day-h">
+  <h2 id="en-day-h">What happens every day</h2>
+  <p class="lp-intro">Once a day, for each source, the same four steps.</p>
+  <ol class="lp-steps">
+    <li><span class="lp-num" aria-hidden="true">1</span><h3>We ask each source what changed</h3><p>Every day we ask the official services of the Dutch government and the EU for new and changed texts. We use the data services they publish for this, never their web pages.</p></li>
+    <li><span class="lp-num" aria-hidden="true">2</span><h3>We keep the original</h3><p>We store an exact copy of every document we collect, so we can always show where a text came from.</p></li>
+    <li><span class="lp-num" aria-hidden="true">3</span><h3>We check before we publish</h3><p>We compare each day with the four weeks before it. If something looks wrong, like far more changes than usual, we hold it back for a person to look at.</p></li>
+    <li><span class="lp-num" aria-hidden="true">4</span><h3>We publish and tell you</h3><p>Changes that pass go live, article by article. The change feed lists them in order, and your watches send them to you.</p></li>
+  </ol>
+</section>
+<section class="lp-section" aria-labelledby="en-breaks-h">
+  <h2 id="en-breaks-h">When a source breaks</h2>
+  <div class="lp-panel">
+    <p class="lp-panel-lead">Government portals change their formats, go offline or send bad data. This is what happens then.</p>
+    <ul class="lp-grid lp-grid--two">
+      <li class="lp-fact"><h3>You keep the last good data</h3><p>A day that fails its checks is never published. The service keeps serving what we last checked.</p></li>
+      <li class="lp-fact"><h3>We switch to another official route</h3><p>Where a source offers a second official way in, we use it. We never fall back to copying web pages.</p></li>
+      <li class="lp-fact"><h3>A fix is prepared, and a person approves it</h3><p>We prepare a fix, with the evidence for it. It is tested against known-good examples, and we review it before it goes live.</p></li>
+      <li class="lp-fact"><h3>We hear about it at once</h3><p>We get an alert when a source is blocked, when a fix is waiting, or when a source has gone 36 hours without a good update.</p></li>
+    </ul>
+  </div>
+</section>
+<section class="lp-section" aria-labelledby="en-count-h">
+  <h2 id="en-count-h">What you can count on</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>Official sources only</h3><p>We collect only through the interfaces governments publish for this. We never scrape a website or work around its protection.</p></li>
+    <li class="lp-fact"><h3>Every text names its source</h3><p>Each answer says where the text came from, its licence and where the authentic version is.</p></li>
+    <li class="lp-fact"><h3>A record you can show</h3><p>Every change is kept with the date we found it, so you can show what a law said and when.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="en-who-h">
+  <h2 id="en-who-h">Who it's for</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>Compliance and legal teams</h3><p>Follow the laws that matter to you and hear the day one of them changes.</p></li>
+    <li class="lp-fact"><h3>Legal software</h3><p>Build on clean, versioned law instead of keeping your own collectors running.</p></li>
+    <li class="lp-fact"><h3>Research and public bodies</h3><p>Study how the law changes over time, with every version and its source.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="en-cover-h">
+  <h2 id="en-cover-h">What we cover</h2>
+  <dl class="lp-cover">
+    <dt>Netherlands</dt><dd>Consolidated legislation (BWB), the national gazettes and the parliamentary papers</dd>
+    <dt>European Union</dt><dd>Legislation and the Official Journal</dd>
+  </dl>
+</section>
+<section class="lp-section" aria-labelledby="en-start-h">
+  <h2 id="en-start-h">Start here</h2>
+  <ul class="lp-grid">
+    <li><a class="lp-card" href="/guides/"><h3>Guides <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Your first requests, then versions, changes, webhooks and where each text comes from.</p><span class="lp-path">/guides</span></a></li>
+    <li><a class="lp-card" href="/docs"><h3>API reference <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Every endpoint, parameter and response.</p><span class="lp-path">/docs</span></a></li>
+    <li><a class="lp-card" href="/app/"><h3>Your account <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Sign in to manage your API keys, see your usage and choose the laws you follow.</p><span class="lp-path">/app</span></a></li>
+  </ul>
+</section>
+</main>
+<footer class="lp-foot">
+  <p>law-collector is in an invite-only beta. Accounts are by invitation.</p>
+  <p>Our copy of a text is never the authentic version. <a href="/guides/provenance.html">Read about provenance</a>.</p>
+</footer>
+</div>
+  </div>
+  <p class="lc-lang">Nederlands, a visitor</p>
+  <div class="lc-frame" lang="nl">
+<div class="lp-wrap">
+<header class="lp-top">
+  <a class="lp-name" href="/?lang=nl">law-collector</a>
+  <div class="lp-tools">
+    <nav class="lp-nav" aria-label="Hoofdmenu">
+      <a href="/how-it-works?lang=nl" aria-current="page">Zo werkt het</a>
+      <a href="/docs">API-referentie (Engels)</a>
+      <a href="/guides/">Handleidingen (Engels)</a>
+    </nav>
+    <div class="lp-switch" role="group" aria-label="Taal"><a href="/how-it-works?lang=en" lang="en" hreflang="en"><span aria-hidden="true">EN</span><span class="lp-sr">English</span></a><a href="/how-it-works?lang=nl" lang="nl" hreflang="nl" aria-current="true"><span aria-hidden="true">NL</span><span class="lp-sr">Nederlands</span></a></div>
+    <a class="lp-btn lp-btn--primary" href="/app/" data-account data-signed-in="Open je account">Inloggen</a>
+  </div>
+</header>
+<main id="nl-main">
+<section class="lp-hero" aria-labelledby="nl-hero-h">
+  <p class="lp-kicker">Zo werkt het</p>
+  <h1 id="nl-hero-h">Officieel recht, gecontroleerd en actueel voor je</h1>
+  <p class="lp-lead">Overheidsportalen publiceren wetgeving in veel formaten, en die veranderen zonder waarschuwing. Wij halen elke dag Nederlands en Europees recht op bij de officiële bronnen, controleren het voordat het live gaat en geven je één feed waar je op kunt bouwen.</p>
+</section>
+<section class="lp-section" aria-labelledby="nl-do-h">
+  <h2 id="nl-do-h">Wat we voor je doen</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>Eén plek voor Nederlands en Europees recht</h3><p>Wetgeving en officiële bekendmakingen uit Nederland en de Europese Unie, in één formaat en bij één dienst.</p></li>
+    <li class="lp-fact"><h3>Elke versie bewaard</h3><p>Lees een wet zoals die gold op elke datum die we hebben. Wat we publiceren, overschrijven we nooit.</p></li>
+    <li class="lp-fact"><h3>Weet wat er veranderde</h3><p>Zie welke artikelen veranderden en wanneer. Laat elke wijziging naar je eigen systemen sturen op de dag dat we die vinden.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="nl-day-h">
+  <h2 id="nl-day-h">Wat er elke dag gebeurt</h2>
+  <p class="lp-intro">Eén keer per dag, voor elke bron, dezelfde vier stappen.</p>
+  <ol class="lp-steps">
+    <li><span class="lp-num" aria-hidden="true">1</span><h3>We vragen elke bron wat er veranderde</h3><p>Elke dag vragen we de officiële diensten van de Nederlandse overheid en de EU naar nieuwe en gewijzigde teksten. We gebruiken de datadiensten die ze hiervoor publiceren, nooit hun webpagina's.</p></li>
+    <li><span class="lp-num" aria-hidden="true">2</span><h3>We bewaren het origineel</h3><p>We bewaren een exacte kopie van elk document dat we ophalen, zodat we altijd kunnen laten zien waar een tekst vandaan komt.</p></li>
+    <li><span class="lp-num" aria-hidden="true">3</span><h3>We controleren voordat we publiceren</h3><p>We vergelijken elke dag met de vier weken ervoor. Klopt er iets niet, zoals veel meer wijzigingen dan normaal, dan houden we het tegen tot iemand ernaar kijkt.</p></li>
+    <li><span class="lp-num" aria-hidden="true">4</span><h3>We publiceren en laten het je weten</h3><p>Wijzigingen die door de controle komen, gaan live, artikel voor artikel. De wijzigingenfeed zet ze op volgorde, en je volgopdrachten sturen ze naar je toe.</p></li>
+  </ol>
+</section>
+<section class="lp-section" aria-labelledby="nl-breaks-h">
+  <h2 id="nl-breaks-h">Als een bron hapert</h2>
+  <div class="lp-panel">
+    <p class="lp-panel-lead">Overheidsportalen veranderen hun formaat, gaan offline of sturen foute gegevens. Dit gebeurt er dan.</p>
+    <ul class="lp-grid lp-grid--two">
+      <li class="lp-fact"><h3>Je houdt de laatste goede gegevens</h3><p>Een dag die niet door de controle komt, publiceren we nooit. De dienst blijft leveren wat we het laatst controleerden.</p></li>
+      <li class="lp-fact"><h3>We stappen over op een andere officiële route</h3><p>Heeft een bron een tweede officiële toegang, dan gebruiken we die. We vallen nooit terug op het kopiëren van webpagina's.</p></li>
+      <li class="lp-fact"><h3>We maken een oplossing, en een mens keurt die goed</h3><p>We stellen een oplossing op, met het bewijs erbij. Die testen we op bekende goede voorbeelden, en we controleren hem voordat hij live gaat.</p></li>
+      <li class="lp-fact"><h3>We horen het meteen</h3><p>We krijgen een melding als een bron geblokkeerd is, als er een oplossing klaarstaat of als een bron 36 uur geen goede update had.</p></li>
+    </ul>
+  </div>
+</section>
+<section class="lp-section" aria-labelledby="nl-count-h">
+  <h2 id="nl-count-h">Waar je op kunt rekenen</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>Alleen officiële bronnen</h3><p>We halen alleen op via de koppelingen die overheden hiervoor publiceren. We scrapen nooit een website en omzeilen nooit de beveiliging ervan.</p></li>
+    <li class="lp-fact"><h3>Elke tekst noemt zijn bron</h3><p>Elk antwoord zegt waar de tekst vandaan komt, onder welke licentie en waar de authentieke versie staat.</p></li>
+    <li class="lp-fact"><h3>Een spoor dat je kunt laten zien</h3><p>We bewaren elke wijziging met de datum waarop we die vonden, zodat je kunt laten zien wat een wet zei en wanneer.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="nl-who-h">
+  <h2 id="nl-who-h">Voor wie</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>Compliance- en juridische teams</h3><p>Volg de wetten die voor jou belangrijk zijn en hoor het op de dag dat er een verandert.</p></li>
+    <li class="lp-fact"><h3>Juridische software</h3><p>Bouw op schoon recht met elke versie, in plaats van zelf verzamelaars draaiend te houden.</p></li>
+    <li class="lp-fact"><h3>Onderzoek en overheid</h3><p>Bestudeer hoe het recht door de tijd verandert, met elke versie en de bron ervan.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="nl-cover-h">
+  <h2 id="nl-cover-h">Wat we verzamelen</h2>
+  <dl class="lp-cover">
+    <dt>Nederland</dt><dd>Geconsolideerde wetgeving (BWB), de landelijke publicatiebladen en de Kamerstukken</dd>
+    <dt>Europese Unie</dt><dd>Wetgeving en het Publicatieblad</dd>
+  </dl>
+</section>
+<section class="lp-section" aria-labelledby="nl-start-h">
+  <h2 id="nl-start-h">Begin hier</h2>
+  <ul class="lp-grid">
+    <li><a class="lp-card" href="/guides/"><h3>Handleidingen (Engels) <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Je eerste verzoeken, daarna versies, wijzigingen, webhooks en waar elke tekst vandaan komt.</p><span class="lp-path">/guides</span></a></li>
+    <li><a class="lp-card" href="/docs"><h3>API-referentie (Engels) <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Elk endpoint, elke parameter en elk antwoord.</p><span class="lp-path">/docs</span></a></li>
+    <li><a class="lp-card" href="/app/"><h3>Je account <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Log in om je API-sleutels te beheren, je gebruik te zien en te kiezen welke wetten je volgt.</p><span class="lp-path">/app</span></a></li>
+  </ul>
+</section>
+</main>
+<footer class="lp-foot">
+  <p>Tijdens de bèta krijg je een account op uitnodiging.</p>
+  <p>Onze kopie van een tekst is nooit de authentieke versie. <a href="/guides/provenance.html" hreflang="en">Lees meer over herkomst (Engels)</a>.</p>
+</footer>
+</div>
+  </div>
+</div>
+</body>
+</html>

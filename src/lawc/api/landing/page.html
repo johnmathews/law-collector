@@ -12,24 +12,12 @@
 <script src="/static/landing/landing.js"></script>
 </head>
 <body>
-<a class="lp-skip" href="#main">$skip</a>
-<div class="lp-wrap">
-<header class="lp-top">
-  <a class="lp-name" href="/">law-collector</a>
-  <div class="lp-tools">
-    <nav class="lp-nav" aria-label="$nav_label">
-      <a href="/docs">$nav_reference</a>
-      <a href="/guides/">$nav_guides</a>
-    </nav>
-    <div class="lp-switch" role="group" aria-label="$switch_label">$switch</div>
-    <a class="lp-btn lp-btn--primary" href="/app/" data-account data-signed-in="$action_signed_in">$action_signed_out</a>
-  </div>
-</header>
-<main id="main">
+$top<main id="main">
 <section class="lp-hero" aria-labelledby="hero-h">
   <p class="lp-kicker">$kicker</p>
   <h1 id="hero-h">$headline</h1>
   <p class="lp-lead">$lead</p>
+  <p><a class="lp-more" href="/how-it-works?lang=$lang">$how_more</a></p>
 </section>
 <section class="lp-section" aria-labelledby="start-h">
   <h2 id="start-h">$start</h2>
@@ -55,10 +43,6 @@
   </dl>
 </section>
 </main>
-<footer class="lp-foot">
-  <p>$foot_beta</p>
-  <p>$foot_provenance</p>
-</footer>
-</div>
+$foot</div>
 </body>
 </html>

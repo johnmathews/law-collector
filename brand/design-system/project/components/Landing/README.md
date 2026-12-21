@@ -2,9 +2,9 @@ The landing page at `/`: the public front door that says what law-collector is a
 
 ## Use
 
-- **Top row:** the product name in the sans at 17px 700, linking to `/`. At the right: two quiet links in `type-label` ink ("API reference", "Guides"), the LanguageSwitch, and one primary Button, the page's only one. Below 640px the quiet links hide (the cards repeat them), and the switch and button wrap under the name together when they don't fit beside it.
+- **Top row:** the product name in the sans at 17px 700, linking to `/` in the page's language. At the right: three quiet links in `type-label` ink ("How it works", "API reference", "Guides"), the LanguageSwitch, and one primary Button, the page's only one. Below 640px the quiet links hide (the cards and the hero's link repeat them), and the switch and button wrap under the name together when they don't fit beside it.
 - **The action** goes to `/app/` and reads "Sign in" / "Inloggen". When the web app's session endpoint answers 200, it reads "Open your account" / "Open je account". It never says "Sign up": accounts are by invitation in the beta.
-- **Hero:** a `type-caption` kicker in `ink-secondary` ("Invite-only beta"), the headline in `type-display` ("Dutch and EU law, as data", the SignIn page's headline), and one `type-body-large` paragraph in `ink-secondary`. Below 640px the headline drops to `type-title-1` size.
+- **Hero:** a `type-caption` kicker in `ink-secondary` ("Invite-only beta"), the headline in `type-display` ("Dutch and EU law, as data", the SignIn page's headline), one `type-body-large` paragraph in `ink-secondary`, and under it a 600-weight `link` to the HowItWorks page ("How law-collector works", `/how-it-works?lang=`). Below 640px the headline drops to `type-title-1` size.
 - **Start here:** three link Cards in a grid (one column on a phone). Each whole card is the link: a `type-title-2` name with an arrow icon, one sentence in `ink-secondary`, and its path in `type-code`. A card takes a `tile` fill on hover.
 - **What you get** (three facts, `type-title-3` and one sentence each, no cards) and **What we cover** (a definition list: jurisdiction, then its sources).
 - **Footer** in `type-caption` `ink-secondary`: the beta, and a `link` to provenance in the guides.

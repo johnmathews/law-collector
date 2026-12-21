@@ -1,6 +1,7 @@
-// The landing page at / (docs/landing-page.md §6): the action's words for a visitor, with
-// scripts off and after signing in; both languages audited with axe in light and dark at
-// 1280px and 375px; no sideways scroll, no CSP violation, no request to another host.
+// The landing page at / and the how-it-works page (docs/landing-page.md §6): the action's
+// words for a visitor, with scripts off and after signing in; both pages in both languages
+// audited with axe in light and dark at 1280px and 375px; no sideways scroll, no CSP
+// violation, no request to another host.
 // It creates no key and no watch, and the one sign-in runs in its own browser context and
 // signs out, so flow.spec.ts passes whether this file runs before it or after it.
 import { expect, test, type Page } from '@playwright/test'
@@ -35,6 +36,30 @@ for (const lang of ['en', 'nl'] as const) {
       await expect(page.locator(`main a[href="${href}"]`)).toHaveCount(1)
     }
     await audit(page, `landing-${lang}`)
+    const origin = new URL(baseURL ?? '').origin
+    expect(requests.filter((url) => new URL(url).origin !== origin)).toEqual([])
+    expect(problems).toEqual([])
+  })
+}
+
+for (const lang of ['en', 'nl'] as const) {
+  const words =
+    lang === 'en'
+      ? { nav: 'How it works', more: 'How law-collector works', headline: 'Official law, checked and kept current for you' }
+      : { nav: 'Zo werkt het', more: 'Zo werkt law-collector', headline: 'Officieel recht, gecontroleerd en actueel voor je' }
+
+  test(`the ${lang} how-it-works page opens from the landing page and passes the audit`, async ({ page, baseURL }) => {
+    const problems = watchConsole(page)
+    const requests = watchRequests(page)
+    await page.goto(`/?lang=${lang}`)
+    // The link under the hero's paragraph: the one phones see, as the top row's links hide.
+    await page.locator('main').getByRole('link', { name: words.more }).click()
+    await expect(page).toHaveURL(new RegExp(`/how-it-works\\?lang=${lang}$`))
+    await expect(page.locator('html')).toHaveAttribute('lang', lang)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.headline)
+    await expect(page.getByRole('navigation').getByRole('link', { name: words.nav })).toHaveAttribute('aria-current', 'page')
+    await expect(page.locator('main ol li')).toHaveCount(4)
+    await audit(page, `how-it-works-${lang}`)
     const origin = new URL(baseURL ?? '').origin
     expect(requests.filter((url) => new URL(url).origin !== origin)).toEqual([])
     expect(problems).toEqual([])

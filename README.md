@@ -3,9 +3,88 @@
 A service that collects law documents from official public portals in several
 countries, monitors them for changes, and serves them through a paid API.
 
-Status: early build (milestone M1: Dutch and EU legislation and gazettes). The project
-scaffold, local stack and CI exist; the collectors and the API are being built.
-Design documents live in `docs/`, and the development log in `journal/`.
+Status: milestone M1 (Dutch and EU legislation and gazettes), an invite-only beta. The
+collectors, the API, webhooks, the health checks, the repair agent and the subscriber web
+app run on the local stack. The home-server deployment is not live yet
+([operations §8](docs/operations.md#8-owner-steps)). Design documents live in `docs/`, and
+the development log in `journal/`.
+
+## What it is
+
+law-collector turns messy, inconsistent government portals into one versioned, reliable
+data feed of primary law. It collects legislation from the official sources every day,
+normalises it, and republishes it through a stable API.
+
+- **Primary law, as data.** M1 covers the Netherlands and the European Union.
+- **Every version, every change.** Each law is a *work*; each point-in-time version of it is
+  an *expression*, split into *provisions* (articles and sections). Every change is an
+  append-only *change event*, so you can see exactly what changed in a law and when.
+- **A versioned HTTP API** (`/v1`), with an interactive reference at `/docs` (Scalar),
+  plus [Standard Webhooks](docs/webhooks.md) that send each change to a subscriber's URL.
+- **Self-healing.** When a portal changes its format, the system notices, keeps serving the
+  last good data, and has a repair agent propose a fix for the owner to review.
+- **Built to move.** M1 runs in its own VM on the owner's Proxmox home server, under Docker
+  Compose, but nothing ties it to that host.
+
+## How it works
+
+The stack: FastAPI for the API; Postgres as the single source of truth, for the data and
+the job queue ([procrastinate](https://procrastinate.readthedocs.io/), so no separate
+broker); Garage (S3-compatible) for the raw documents, keyed by SHA-256; httpx inside a
+[fetch layer](docs/fetch-layer.md) that adds politeness, retries and evidence hashes; and
+the Claude Agent SDK for the repair agent, in a locked-down container.
+
+### A daily run
+
+1. **Schedule.** procrastinate starts the source's periodic job, which takes the source's
+   lock.
+2. **Discover.** Ask the source what changed. The Dutch collector reads the daily event
+   files and queries SRU on `dcterms.modified`; the EU collector reads the CELLAR
+   ingestion feed and sweeps SPARQL for gaps.
+3. **Fetch.** Download each document and check any hash the source declares.
+4. **Store raw.** The bytes go to Garage under their SHA-256, so the same content is kept
+   once.
+5. **Parse and stage.** A pure `parse` function makes a normalised document. Nothing is
+   published yet.
+6. **Judge the run.** Compare the change set with a 28-day baseline. The
+   [health evaluator](docs/health.md) returns `publishable`, `held`, `quarantined` or
+   `blocked`.
+7. **Publish.** For a publishable run, write the new expressions and provision versions
+   (content hashes decide what changed) and append the change events. A withdrawn item
+   becomes a tombstone.
+8. **Deliver.** The change events feed the API's change cursor and the webhook delivery
+   jobs.
+
+A held or quarantined run stops at step 6. The API keeps serving the last good data, and
+the owner can publish a held run with `lawc release <run_id>`.
+
+### The self-healing loop
+
+Government portals break often, so the system tries to fix itself
+([repair agent](docs/repair-agent.md)):
+
+1. **Signals.** Each run records its volume, null rates, parse and schema failures, the mix
+   of HTTP statuses, the share of documents that changed and the declared schema version.
+2. **Detection.** Rules, and a robust z-score (median and MAD) over the 28-day baseline,
+   flag a run that is off trend.
+3. **Triage.** A transient error is retried. A `blocked` source backs off and alerts. Drift
+   quarantines the run, tries a fallback and opens an incident.
+4. **Fallback.** Try the source's next API route, for example SRU when the Dutch event
+   files fail. It never falls back to scraping.
+5. **Investigation.** The repair agent gets a bundle: the failing raw file, the last good
+   one, the collector's code, its fixtures and the logs.
+6. **Patch.** The agent replays the fixtures offline and proposes a patch with an evidence
+   report. Host code opens a pull request on `heal/<source>/<incident>`.
+7. **Gates.** CI replays the golden fixtures, comparing field values. The owner reviews and
+   merges.
+8. **Alerts.** Grafana sends a Pushover alert for each state that needs the owner:
+   `fix_proposed`, `partly_healed`, `unhealed`, a blocked source, no good run for 36 hours,
+   and others ([health §8](docs/health.md#8-grafana-dashboard-and-alert-rules)).
+
+The repair agent holds no secrets. Its only way out is a proxy that reaches
+`api.anthropic.com` and adds the API key on the way. It reads source pages only through a
+tool on the host, its only output is a patch, and its spend is capped at $50 a month
+([ADR-0010](docs/adr/0010-agent-budget-cap.md)).
 
 - [Documentation](docs/README.md): architecture, data model, ADRs (start at [decisions in force](docs/adr/in-force.md)), source onboarding and the docs CI gates.
 - [The subscriber web app](docs/web-app.md) at `/app`: sign-in, API keys, usage and watches (`web/`).

@@ -12,8 +12,8 @@
   "docs": { "sections": [] },
   "lastChange": {
     "by": "John",
-    "at": "2026-12-17T22:10:00Z",
+    "at": "2026-12-21T16:00:00Z",
     "via": "Claude Code",
-    "note": "Added the Landing card (the public page at /, mockup 261217-landing-page), and the LanguageSwitch drawn as links on that page."
+    "note": "Added the HowItWorks card (the public page at /how-it-works, mockup 261221-how-it-works-page, option B), and the Landing card's two links to it."
   }
 }

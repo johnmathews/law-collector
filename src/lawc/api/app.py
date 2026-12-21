@@ -2,8 +2,8 @@
 
 What it serves:
 
-- `/`: the landing page, in English or Dutch (`lawc.api.landing`, docs/landing-page.md),
-  under the web app's policy; its files are under `/static/landing/`.
+- `/`: the landing page, and `/how-it-works`, in English or Dutch (`lawc.api.landing`,
+  docs/landing-page.md), under the web app's policy; their files are under `/static/landing/`.
 - `/v1/...`: the data endpoints. Every module in `lawc.api.routes` that defines `router`
   or `routers` is included, in module-name order; build them with
   `lawc.api.metering.metered_router()`, so each route needs a key and counts against
@@ -61,7 +61,7 @@ from lawc.api.errors import (
     problem_page,
     status_problem,
 )
-from lawc.api.landing import PAGES, choose_language
+from lawc.api.landing import HOW_IT_WORKS_PAGES, HOW_IT_WORKS_PATH, PAGES, choose_language
 from lawc.api.metering import RateLimitHeaders
 from lawc.api.routes.account import NoStore, create_web_api
 from lawc.collectors.registry import Registry
@@ -458,6 +458,17 @@ def create_app(
         )
         return HTMLResponse(
             PAGES[language], headers={**LANDING_HEADERS, "Content-Language": language}
+        )
+
+    # The how-it-works page: the landing page's headers and languages (docs/landing-page.md §2).
+    @app.api_route(HOW_IT_WORKS_PATH, methods=["GET", "HEAD"], include_in_schema=False)
+    def how_it_works(request: Request) -> HTMLResponse:
+        language = choose_language(
+            request.query_params.get("lang"), request.headers.get("accept-language")
+        )
+        return HTMLResponse(
+            HOW_IT_WORKS_PAGES[language],
+            headers={**LANDING_HEADERS, "Content-Language": language},
         )
 
     @app.get("/healthz", include_in_schema=False)
