@@ -1262,5 +1262,7 @@ async def test_retention_is_an_hourly_job_on_the_triage_queue_using_the_setting(
     assert set(await _staged_runs(run_env)) == {latest}
 
 
-def test_staged_items_are_kept_two_weeks_by_default() -> None:
-    assert Settings(_env_file=None).worker_staged_item_retention_days == 14
+def test_staged_items_are_kept_three_days_by_default() -> None:
+    # The owner's choice on 2026-12-21 (docs/operations.md §10.5): the recovery of a dead
+    # publish needs minutes, and every finished backfill window's documents leave Postgres.
+    assert Settings(_env_file=None).worker_staged_item_retention_days == 3

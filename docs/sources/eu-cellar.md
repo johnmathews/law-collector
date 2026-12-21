@@ -406,7 +406,7 @@ shows):
   URL serves all four languages, section 5), so `fetch_state` saves nothing; a source
   that does send them would still make one request for a `304`.
 - **Staged items are not reused.** The stopped run's `staged_item` rows are never
-  published and never read by the next run; the retention job deletes them after 14 days.
+  published and never read by the next run; the retention job deletes them after 3 days.
   Only a run whose collection finished and whose publish died is published again from
   its staged rows (pipeline §8).
 - **What is not duplicated:** the bytes (the blob key is their SHA-256, so the blob

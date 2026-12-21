@@ -80,10 +80,11 @@ class Settings(BaseSettings):
     # The worker's housekeeping (W18): docs/collectors.md §7. A `doing` job whose worker
     # has sent no heartbeat for this long (procrastinate beats every 10 s) is retried
     # once, then failed, so its run lock is released. Staged items of finished runs older
-    # than the retention are deleted, except a held or quarantined run's and each
-    # source's latest published run's.
+    # than the retention (3 days, the owner's choice on 2026-12-21; docs/operations.md
+    # §10.5) are deleted, except a held or quarantined run's and each source's latest
+    # published run's.
     worker_stalled_after_seconds: int = Field(default=300, ge=60)
-    worker_staged_item_retention_days: int = Field(default=14, ge=1)
+    worker_staged_item_retention_days: int = Field(default=3, ge=1)
     # On SIGTERM the worker waits this long for the jobs in hand, then cuts them short: a
     # run is closed `cancelled` and queued again as a new job, which is not a stall.
     # Compose's stop_grace_period stays above it (deploy/compose.prod.yml).

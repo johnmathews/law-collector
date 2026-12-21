@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-16. **Last verified:** 2026-12-16 ([the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-16 ([the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -442,7 +442,7 @@ consumer that validates kinds.
   has published for the source's threshold.
 
   **Past the staging retention.** The retention job deletes a never-judged run's staged
-  items once it finished more than `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` (14) ago,
+  items once it finished more than `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` (3) ago,
   so what is left of them is not the run. The sweep, the publish job and `lawc publish`
   use the retention job's own cutoff (`staging_cutoff`, on `run.finished_at`), so they
   never publish such a run, and the retention job deletes nothing of a source whose run

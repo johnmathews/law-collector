@@ -1,6 +1,6 @@
 # Data model
 
-**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-15 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-15 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -187,8 +187,8 @@ database.
   events, so `as_of` reads keep serving the last good data. Its staged rows and raw
   files stay, and a `held` run can still be released ([held and quarantined
   runs](pipeline.md#8-held-and-quarantined-runs)). The worker deletes the staged rows of
-  runs that finished more than 14 days ago, except a held or quarantined run's and each
-  source's latest publishable run's
+  runs that finished more than 3 days ago (`LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS`),
+  except a held or quarantined run's and each source's latest publishable run's
   ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)); raw files and
   run rows stay.
 - **Unapplied effects** (`unapplied_effect`). Amendments a source knows about but has
@@ -213,7 +213,7 @@ database.
 | `unapplied_effect` | Known, unapplied amendments | Empty in M1 |
 | `tombstone` | Withdrawn works and expressions | Exactly one of `work_id`, `expression_id`; at most one per target |
 | `change_event` | The change feed | Append-only; `id` is the cursor; a withdrawal carries no provision text; a modification changes the version |
-| `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; deleted 14 days after the run finished, unless the run is held, quarantined or its source's latest publishable run |
+| `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; deleted 3 days after the run finished, unless the run is held, quarantined or its source's latest publishable run |
 | `api_key` | One API key: public `prefix`, `key_sha256` (the SHA-256 of the whole key, never the key), `owner`, `label`, `daily_quota` (NULL: the default), `created_at`, `revoked_at`, `account_id` (the account that manages it in the web app; NULL for an operator-issued key, which works on `/v1` all the same) | `prefix` unique, 12 of `a-z0-9`; `key_sha256` unique, lowercase hex; `owner` not empty; quota above 0; revoked no earlier than created; revoked, never deleted; `account_id` a foreign key to `account`, indexed |
 | `account` | A subscriber who signs in to the web app: `email`, `username`, `display_name`, `password_hash` (argon2id, a PHC string), `created_at`, `disabled_at` | `email` unique, lowercase and not empty; `username` unique or NULL, not empty; the hash starts `$argon2id$`; disabled, never deleted ([web app §2](web-app.md#2-accounts-and-the-operators-commands)) |
 | `account_session` | One signed-in browser: `account_id`, `token_sha256` (the SHA-256 of the cookie's token, never the token), `created_at`, `expires_at` (the absolute end), `last_seen_at` (written at most once a minute), `revoked_at`, `user_agent` | `token_sha256` unique, lowercase hex; ends after it starts; `user_agent` at most 200 characters; `account_id` indexed ([web app §4](web-app.md#4-sessions)) |
