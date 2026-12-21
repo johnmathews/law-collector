@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-17 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -8,7 +8,7 @@
 > and upgrades, migrations, backups and a test restore, rotating keys, stopping a
 > source, switching the repair agent on, and the steps only the owner can take. Read it
 > before touching the deployment. Garage, the snapshot store, is explained in §9, and
-> its blocks on the NAS, the VM's disk and staging retention in §10. The files are in
+> its blocks on the NAS, the VM's disk, staging retention and housekeeping in §10. The files are in
 > [`deploy/`](../deploy/README.md).
 
 ## 1. What runs where
@@ -644,6 +644,98 @@ refuse with 403 AccessDenied instead, but it counts Garage's inflated size.
 store nearly full" (free space under 20% of the dataset for 30 minutes). Act on it by
 raising the `refquota` or pausing backfills. The runbook for the share is the home
 server's `documentation/law-collector.md` §11.
+
+### 10.8 Housekeeping: reclaiming disk
+
+The VM's disk fills from four places that nothing empties on its own: an image left
+behind by every deploy, one-off containers that have exited, the package and journal
+caches, and staged documents that Postgres keeps. Do this check **weekly**, **after each
+backfill** and **before starting one**, and whenever `df -h /` shows less than 25 GB
+free. Note free space before and after in the hand-over or journal.
+
+**1. Take stock (read-only).**
+
+```sh
+df -h /
+docker system df
+journalctl --disk-usage
+du -sh /var/cache/apt
+```
+
+In Postgres (`docker compose -f compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`):
+
+```sql
+-- the largest tables, and whether they hold dead rows
+select c.relname, pg_size_pretty(pg_total_relation_size(c.oid)) as total,
+       s.n_live_tup, s.n_dead_tup
+from pg_class c join pg_stat_user_tables s on s.relid = c.oid
+order by pg_total_relation_size(c.oid) desc limit 8;
+
+-- staged documents per run, and why each run still has them
+select r.id, src.key, r.kind, r.status, r.verdict, r.finished_at, count(i.id) as staged
+from run r join source src on src.id = r.source_id
+join staged_item i on i.run_id = r.id
+group by r.id, src.key order by r.id;
+```
+
+`staged_item` is usually the only large table with space to win: its documents sit in
+its TOAST table. The published tables only grow with the collection.
+
+**2. Remove what nothing needs (no approval needed).** These touch no data:
+
+```sh
+# exited one-offs (hand runs, backfill windows); one at a time, never a running one
+docker ps -a --filter status=exited --filter name=^lawc- --format '{{.Names}}' | xargs -r -n1 docker rm
+# images no container uses and no tag names: one is left by every deploy
+docker image prune -f
+docker builder prune -f
+apt-get clean
+journalctl --vacuum-size=100M
+```
+
+- Never `docker image prune -a`, `docker volume prune`, `docker system prune --volumes`
+  or `docker compose down -v`. The volumes hold Postgres and Garage.
+- A running one-off keeps the image it started from, even after later deploys. Prune
+  leaves an image in use alone.
+- Each deploy leaves one dangling image of about 380 MB. Their layers overlap, so a
+  week of merges is about 1 to 2 GB.
+
+**3. Staged documents nothing will use (the owner's yes).** The hourly retention (§10.5)
+deletes the staged documents of published, blocked and never-judged runs. It keeps
+those of `held` and `quarantined` runs **for ever**, because they may yet be released or
+reprocessed, and it skips a source whose run lock is held, so a long backfill delays
+its source's pruning. Ask the owner before deleting a held or quarantined run's staged
+documents. A good case is a run superseded by a later published run of the same window,
+and named by no planned `lawc reparse` (a re-parse reads its run's staged rows). Delete
+in batches, so that no transaction holds a run's staging for long:
+
+```sql
+-- repeat until it reports DELETE 0
+delete from staged_item
+where id in (select id from staged_item where run_id = <run id> limit 20000);
+vacuum (verbose) staged_item;
+```
+
+The run row stays. Postgres keeps the space of deleted rows for its next writes rather
+than giving it back to the disk (§10.5), so the next backfill's staging fills it first.
+
+**4. Give Postgres's space back to the disk (only between runs).** `vacuum full
+staged_item` rewrites the table to its live size. It takes an exclusive lock, so every
+run's staging waits until it ends, and it needs free disk about the size of the live
+rows. Run it only when no run is `running`
+(`select id from run where status = 'running'`), away from the daily schedules (06:30,
+06:45 and 07:15 Amsterdam time), and only when the space is needed, not routinely.
+
+**Not part of housekeeping:** Garage's blocks. Raw snapshots are the evidence behind
+every published version, and `lawc reparse` reads them. The NAS quota and its alert
+watch their size (§10.7).
+
+**Measured on 2026-12-21**, after the nl_bwb backfill: step 2 freed about 5 GB (28 GB free
+before, 33 GB after). 15 exited one-offs went, then their 15 dangling images (2.9 GB),
+an unused older WUD image (0.66 GB), the build cache, the apt cache (0.57 GB) and the
+journal (from 385 MB to 72 MB). In Postgres, `staged_item` held 11 GB, all live rows
+(no dead rows). Most belonged to published windows waiting for the retention, and 3.6 GB
+to four quarantined runs that later runs had superseded.
 
 ## 11. Verification
 
