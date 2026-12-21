@@ -62,7 +62,7 @@ def test_eu_cellar_counts_its_scoped_routes(eu_cellar: RegisteredSource) -> None
     assert isinstance(collector, EuCellarCollector)
     assert isinstance(collector, CountsWorks)
     assert list(collector.countable_routes()) == list(SCOPED_ROUTES)
-    assert (collector.documents_per_work, collector.seconds_per_document) == (3.9, 2.3)
+    assert (collector.documents_per_work, collector.seconds_per_document) == (3.9, 4.1)
 
 
 async def test_count_of_every_scoped_route_gives_the_overlap_and_the_distinct_total(
@@ -71,14 +71,14 @@ async def test_count_of_every_scoped_route_gives_the_overlap_and_the_distinct_to
     assert await cli.main_async(["count", "eu_cellar", *WINDOW]) == 0
     out = capsys.readouterr().out
     lines = [" ".join(line.split()) for line in out.splitlines()]
-    # works, documents at 3.9 a work, days at 2.3 s a document
-    assert "sparql-consolidated-in-force 15,220 59,358 1.6" in lines
-    assert "sparql-acts-in-force 40,456 157,778 4.2" in lines
-    assert "sparql-oj-by-date 20,072 78,281 2.1" in lines
-    assert "sum 75,748 295,417 7.9" in lines
-    assert "overlap 3,956 15,428 0.4" in lines
-    assert "distinct 71,792 279,989 7.5" in lines
-    assert "3.9 documents a work, 2.3 s a document" in out
+    # works, documents at 3.9 a work, days at 4.1 s a document
+    assert "sparql-consolidated-in-force 15,220 59,358 2.8" in lines
+    assert "sparql-acts-in-force 40,456 157,778 7.5" in lines
+    assert "sparql-oj-by-date 20,072 78,281 3.7" in lines
+    assert "sum 75,748 295,417 14.0" in lines
+    assert "overlap 3,956 15,428 0.7" in lines
+    assert "distinct 71,792 279,989 13.3" in lines
+    assert "3.9 documents a work, 4.1 s a document" in out
     assert cellar.queries(COUNT) == [
         *(scope_count_query([part], FROM, TO) for part in SCOPE),
         scope_count_query(SCOPE, FROM, TO),
@@ -91,7 +91,7 @@ async def test_count_of_one_route_asks_one_count(
     args = ["count", "eu_cellar", "--route", "sparql-acts-in-force", *WINDOW]
     assert await cli.main_async(args) == 0
     lines = [" ".join(line.split()) for line in capsys.readouterr().out.splitlines()]
-    assert "sparql-acts-in-force 40,456 157,778 4.2" in lines
+    assert "sparql-acts-in-force 40,456 157,778 7.5" in lines
     assert not [line for line in lines if line.startswith(("sum", "overlap", "distinct"))]
     assert len(cellar.queries(COUNT)) == 1
 

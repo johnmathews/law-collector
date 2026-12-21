@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-19 (re-read against W35's and W34's diffs; [the run tests](../tests/runs/test_run_service.py), [cancelling a run](../tests/runs/test_cli_cancel.py), [the run, triage and heal jobs](../tests/runs/test_run_jobs.py), [stalled jobs](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 (§6 and §6.1 re-read against W38's diff; [the re-parse tests](../tests/runs/test_reparse.py), [the run tests](../tests/runs/test_run_service.py), [cancelling a run](../tests/runs/test_cli_cancel.py), [the jobs](../tests/runs/test_run_jobs.py), [stalled jobs](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -23,6 +23,7 @@
 | `lawc.collectors.scaffold`, `_template/` | `lawc new-source` and the package it copies |
 | `lawc.runs.replay` | golden-fixture replay, value comparison, the purity guard |
 | `lawc.runs.service` | `run_source`: one run of one source, recorded in `run` |
+| `lawc.runs.reparse` | `lawc reparse`: a backfill's parse failures, re-parsed from storage as a new run (section 6.1) |
 | `lawc.runs.locking`, `lawc.runs.fetch_state` | the per-source run lock; fetch state and raw rows in Postgres |
 | `lawc.runs.jobs`, `lawc.runs.worker` | the procrastinate app, the periodic jobs, the worker process |
 | `lawc.cli` | the `lawc` command, also the image's entry point |
@@ -243,8 +244,10 @@ run's items are discovered again.
 | `fetch_outcomes` | fetch-layer outcomes, counted (`ok`, `not_modified`, `blocked`, ...) |
 | `withdrawn`, `duplicates` | withdrawals seen; repeated `DocRef`s skipped |
 | `unverified` | documents fetched and kept as `unverified` (a stale declared size and hash); not failures. Health holds a run with too many ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
-| `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document` |
+| `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
 | `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256` |
+| `failed_snapshots` | every `parse` and `invalid_document` failure, up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
+| `reparse_of`, `reparse` | only for a re-parse: the run it re-parsed, and its pairing counts (section 6.1) |
 | `required_fields` | per `health.required_fields` path: `{"blank": n, "total": n}` over parsed documents |
 | `schema_drift` | only when present: `{"undeclared": {version: count}, "declared": [...]}` |
 | `cancelled` | only for a run cancelled by hand: `{"by": "operator", "reason", "at"}` (`lawc runs cancel`) |
@@ -261,6 +264,107 @@ out-of-scope collection or class, or an item with no text in a collected languag
 `lawc_collector_skipped_items_total{source,reason,collection}`. The counter lives in
 `lawc.collectors.metrics` so every source shares one registration; `nl_op` and
 `eu_cellar` count into it. Skips are not failures and do not appear in `run.stats`.
+
+### 6.1 Re-parsing a run's failures (`lawc reparse`)
+
+`lawc reparse <key> --run N` (`lawc.runs.reparse.reparse_run`) re-parses the documents
+backfill N failed to parse, after a parser fix, from the raw files already stored. It
+sends **no request to the source**. It is a new run through `run_pipeline`: kind
+`backfill`, run N's route and window, staged, judged by the usual rules (the health
+checks and the hold) and published only if publishable.
+
+1. **Refusals.** It reads run N's row and refuses, with exit `2` and nothing written:
+   an unknown run, a run of another source, a run that has not finished or did not
+   succeed (its discovery broke off, so it cannot be replayed), a run with no
+   window (a daily run: its discovery depends on the day it ran), a run with no `parse`
+   or `invalid_document` failure, and a re-parse (`stats.reparse_of` set; re-parse the
+   original run instead). A backfill started without `--route` records the source's
+   primary route; when that route cannot backfill, the re-parse uses the collector's
+   default backfill route, as run N did.
+2. **Discovery from storage.** The run's HTTP transport is `StoredResponses`. A GET is
+   answered with the body stored for that exact URL: `fetch_state(source, url)` names
+   its `raw_snapshot`, and the blob store holds the bytes. Any other request, a URL
+   without a stored body, or a blob missing from the store raises at once and fails the
+   run; the transport has no network code. A stored body whose `raw_snapshot` was
+   created, or whose URL was fetched, after run N finished is still used, and counted
+   and named in `stats.reparse.discovery_newer_than_run` (`count` and up to 1,000
+   URLs). Discovery runs through the normal fetcher, so the host allowlist applies, but
+   on a virtual clock: there is no source to pace for, so a replay of hundreds of
+   requests takes seconds. Real runs keep their pacing.
+3. **Only run N's parse failures.** The source's collector is wrapped
+   (`StoredDocuments`), and its backfill skips withdrawals and yields only run N's
+   `parse` and `invalid_document` failures (`stats.reparse.selection`):
+   - `recorded`: when `stats.failed_snapshots` names every one (one entry per parse
+     failure, under the 10,000 cap), exactly those expressions; the rest count as
+     `skipped_not_failed`.
+   - `key`: otherwise (a run from before W38, or past the cap): every expression
+     `failed_documents` names as a parse failure, and by elimination every other
+     discovered reference except those run N staged (`skipped_staged_by_run`, read from
+     its `staged_item` rows while the retention job keeps them) and those its
+     `failed_documents` names at another stage (`skipped_other_failures`).
+
+   Known limits of `key` mode, which a run with a complete `failed_snapshots` does not
+   have:
+   - `failed_documents` names only run N's first 50 failures. A fetch failure past
+     those cannot be told from a parse failure, so it is re-parsed and comes out
+     `snapshot_missing` (run N stored no file for it).
+   - A new version is recognised only by a file stored during run N. A new version
+     whose bytes were first stored before run N (a hand run's, say) counts as
+     `already_published`.
+
+   An expression the source already has (the `expression` table, tombstoned rows
+   included) is taken only as a **new version** (`new_versions`): when the file run N
+   recorded for it, or else the one its key pairs with, stored during run N, is not the
+   published file. Otherwise it counts as `already_published`.
+
+   **Nothing recorded is dropped.** Each expression run N recorded a raw file for (a
+   complete `failed_snapshots`, or the parse failures `failed_documents` names) must be
+   rediscovered and taken, or found published. Once discovery ends, every other one is a
+   `not_rediscovered` failure: its stored discovery response changed since run N, or
+   today's collector leaves it out. It is counted in `failures`, named in
+   `failed_documents` (with the work id and URL run N named, else the expression id and
+   no URL) and in `stats.reparse.not_rediscovered` (`count` and up to 1,000
+   `expressions`). Health counts it as a fetch failure, so the run is not publishable.
+
+   Each yielded document is paired with a stored file:
+   - by the hash run N recorded for that expression (`stats.failed_snapshots`, then
+     `stats.failed_documents`);
+   - else by the collector's pairing key, when it has one (`PairsStoredSnapshots`, a
+     `typing.Protocol`; [eu_cellar §4.2](sources/eu-cellar.md#42-re-parsing-failures-from-storage-w38)):
+     among the stored files of its media type stored no later than run N's finish
+     (earlier files count too: a hand run's). Left out are files a published
+     expression refers to and files staged by a run that is publishable, still
+     running, or succeeded and waits for its verdict (publish pending). A held or
+     quarantined run's files stay in, so a re-parse that was held can be retried and
+     still pairs them. The files are read once, before the first
+     document; a storage error other than a missing file fails the run.
+
+   No file is a `snapshot_missing` failure; two or more, or a reference that names
+   several acts (eu_cellar: several OJ references or collections, compared with the
+   series filled in, so `2026/1695` in OJ-L and `L/2026/1695` are one),
+   `snapshot_ambiguous`.
+   Both are counted in `failures`, named in `failed_documents` and in
+   `stats.reparse.unpaired` (up to 1,000), never skipped, and health counts them as
+   fetch failures. A source without a pairing key re-parses only what run N recorded by
+   hash: the first 50 failures before W38, up to 10,000 since. `parse` is the
+   collector's own.
+4. **Nothing about the source changes.** The run writes no `fetch_state` row
+   (`RunEnvironment.fetch_state_store`), stores no blob and no `raw_snapshot` row (a
+   read-only blob store), and counts its fetches in a private metrics registry
+   (`RunEnvironment.fetch_metrics`) that no `/metrics` endpoint shows: `lawc_fetch_*`
+   never reads a re-parse as requests to the source. Collector-level counters that
+   discovery moves (such as `lawc_collector_skipped_items_total`) count again.
+5. **Stats.** `stats.reparse_of` is N; `stats.reparse` holds `selection`,
+   `by_recorded_hash`, `by_key`, `missing`, `ambiguous`, `unpaired`, `new_versions`,
+   `already_published`, `skipped_not_failed`, `skipped_staged_by_run`,
+   `skipped_other_failures`, `withdrawals_skipped`, `not_rediscovered`, `candidates`
+   and `keyless_candidates` (the stored files read for a key, null when none was
+   needed), `discovery_served` and
+   `discovery_newer_than_run`. The command prints the run's outcome as `lawc backfill`
+   does, with `reparse_of` and `reparse` added.
+
+It takes the source's run lock as any run does, until its publish ends: while another
+run of the source goes, it fails at once with `SourceBusyError` (exit `3`).
 
 ## 7. Scheduling, locking and the job queue
 
@@ -425,6 +529,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc count <key> [--route R ...] [--from D --to D]` | counts, read-only, the works the routes would read in a backfill (default: every route that can count, and today for both dates), through the real fetch layer: per route the works, estimated documents and days, and with more than one route the sum, the overlap (sum less the distinct count of their union) and the distinct total. Only a `CountsWorks` collector's countable routes can count; anything else is exit `2` ([eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)) |
 | `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)), then heals the source's active incident as a publishable worker run does (left alone while a session is investigating it) and prints it as `incident` (key and state, or null); exit `1` if the run published but the heal failed |
 | `lawc publish <run_id>` | publishes a finished run that was never judged, because its publish died (the worker was killed mid-publish); the maintenance sweep does this on its own, at most twice ([held and quarantined runs](pipeline.md#8-held-and-quarantined-runs)); exit `3` while the source is busy |
+| `lawc reparse <key> --run N` | re-parses backfill N's parse failures from the stored raw files, with no request to the source, as a new backfill run through the pipeline, and prints its outcome as `backfill` does (section 6.1); exit `2` for a run it refuses, `3` while the source is busy |
 | `lawc runs cancel <run_id> [--reason TEXT]` | marks a run stopped by hand `cancelled`, so the dead-publish sweep never publishes it (section 7); exit `1` while the source's run lock is held (nothing changes), `2` for an unknown run or one that already has a verdict; a run already cancelled is left as it is |
 | `lawc replay <key> [--case C] [--update]` | replays golden fixtures (section 4) |
 | `lawc new-source <key> [--dest DIR]` | scaffolds a source package |
@@ -439,6 +544,6 @@ it; a quarantined one why it is quarantined. Exit codes:
 run, a replay mismatch, a discovery or count that broke off, a release that could
 not publish, or a `runs cancel` while the source's run lock is held; `2` a usage error,
 such as an unknown source or run id, a route that cannot count, a `lawc run` through a
-backfill-only route, a run that `release` cannot release or `runs cancel` cannot cancel
-(the message says why and what to do); `3` the source is busy. In the image the entry point is
+backfill-only route, a run that `release` cannot release, `runs cancel` cannot cancel
+or `reparse` cannot re-parse (the message says why and what to do); `3` the source is busy. In the image the entry point is
 `python -m lawc`, so `docker compose run --rm worker run nl_bwb` works too.

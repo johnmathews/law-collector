@@ -24,7 +24,14 @@ SCALE_FLOOR_DOCUMENTS = 1.0
 """... and at least one document (a median near zero)."""
 
 PARSE_STAGES = ("parse", "invalid_document")
-FETCH_STAGES = ("fetch", "hash_mismatch", "host_not_allowed")
+FETCH_STAGES = (
+    "fetch",
+    "hash_mismatch",
+    "host_not_allowed",
+    "snapshot_missing",  # a re-parse found no stored raw file (lawc reparse, W38)
+    "snapshot_ambiguous",  # ... or more than one
+    "not_rediscovered",  # ... or a recorded parse failure its replayed discovery left out
+)
 INTEGRITY_STAGES = ("hash_mismatch", "host_not_allowed")
 TRANSIENT_OUTCOMES = ("error", "throttled")
 PERSISTENT_OUTCOMES = ("not_found", "gone")

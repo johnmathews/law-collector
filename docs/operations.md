@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-20. **Last verified:** 2026-12-17 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-17 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -96,8 +96,8 @@ source gives validators, so a rerun re-downloads little, but it makes the same r
 at the source's request rate: a long run costs its whole duration again.
 
 **Long backfills** (hours, such as an `eu_cellar` re-ingestion of about 20 hours at the
-old rate of one request a second, and about twice that at 0.5 a second since W37, not yet
-measured) would
+old rate of one request a second, and about 42 hours at 0.5 a second since W37: 4.1 s a
+document, [eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)) would
 restart at every deploy. Run them in a one-off container, which `up` leaves alone:
 
 ```bash
@@ -133,6 +133,22 @@ incident, as a publishable worker run does, except while a heal session is inves
 (then the next publishable run closes it); it prints the incident's key and state, or null.
 A release does not heal an incident a newer run opened or joined: that incident stays open,
 and the output's `left_open` names the newer failing run.
+
+**Re-parsing a backfill's parse failures.** After a parser fix, `lawc reparse <source>
+--run <run id>` re-parses what the backfill failed to parse from the raw files already
+stored, with no request to the source, as a new run judged and published as any backfill
+([collectors §6.1](collectors.md#61-re-parsing-a-runs-failures-lawc-reparse)). It needs
+the source's run lock, so it fails (exit 3) while another run of the source goes; start
+it once that run has ended. Run it in a one-off container too:
+
+```bash
+docker compose -f compose.prod.yml run --rm --name lawc-reparse \
+  worker reparse <source> --run <run id>
+```
+
+The printed `reparse` block says how many documents paired with a stored file (by the
+hash the run recorded, or by the source's key), how many are `missing` or `ambiguous`,
+and which discovery answers were stored after the run (`discovery_newer_than_run`).
 
 **Rolling back.** Set `LAWC_IMAGE_TAG=sha-<short sha>` (a tag `release.yml` pushed) in
 `.env` and run `up` again. If the newer image added a migration, first downgrade with the

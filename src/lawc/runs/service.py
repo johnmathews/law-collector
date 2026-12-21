@@ -21,6 +21,10 @@ A run, in order:
    `stats` and `error`. `verdict` stays NULL: W10 judges the run. Nothing here writes
    expressions, provisions or change events: W6 does, as a `DocumentSink`.
 
+Every `parse` or `invalid_document` failure keeps `(expression_native_id, raw_sha256)`
+in `stats["failed_snapshots"]`, up to `MAX_FAILED_SNAPSHOTS`, so `lawc reparse`
+(`lawc.runs.reparse`) can pair it with its stored file by hash later.
+
 `status` says whether the run itself completed: `succeeded` when discovery finished
 (even if documents failed), `failed` when discovery broke off, `cancelled` when the
 process was stopped. Health is W10's verdict, from the counts and `stats`.
@@ -35,7 +39,7 @@ does not stop the run. The health checks (W10) and the healer (W12) read it from
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -54,6 +58,7 @@ from lawc.collectors.base import (
     DocRef,
     DocRefKind,
     FetchFailedError,
+    FetchStateStore,
     NormalizedDocument,
     RawSnapshot,
     SourceHttp,
@@ -65,6 +70,7 @@ from lawc.config import Settings
 from lawc.db.models import Run, RunKind, RunStatus, Source
 from lawc.db.session import create_engine, create_session_factory
 from lawc.fetch import Clock, Fetcher, HashMismatchError, HostNotAllowedError
+from lawc.fetch.metrics import FetchMetrics
 from lawc.fetch.result import Integrity
 from lawc.runs.fetch_state import DbFetchState
 from lawc.runs.locking import source_lock
@@ -84,22 +90,43 @@ UNVERIFIED = PromCounter(
     ["source"],
 )
 MAX_FAILED_DOCUMENTS = 50
+MAX_FAILED_SNAPSHOTS = 10_000
+"""Parse failures whose `(expression_native_id, raw_sha256)` a run keeps for a re-parse."""
+PARSE_STAGES = frozenset({"parse", "invalid_document"})
 ABANDONED = "abandoned: the process running it ended before it finished"
 
 
 # --- what a run needs and what it returns ------------------------------------------ #
 
 
+class DocumentUnavailableError(Exception):
+    """A collector's `fetch` could not produce the document, for a reason that names its
+    own failure stage (`lawc reparse`: `snapshot_missing`, `snapshot_ambiguous`)."""
+
+    def __init__(self, stage: str, reason: str) -> None:
+        self.stage = stage
+        super().__init__(reason)
+
+
 @dataclass
 class RunEnvironment:
     """The services a run uses. `transport` and `clock` exist for tests; production
-    leaves them None, so the fetch layer uses the network and real time."""
+    leaves them None, so the fetch layer uses the network and real time.
+
+    A re-parse (`lawc.runs.reparse`) sets the other hooks, which are None by default:
+    `fetch_state_store` replaces the `fetch_state` table (`DbFetchState`),
+    `fetch_metrics` replaces the process's fetch metrics, and `extra_stats` returns keys
+    added to the run's `stats` when it finishes.
+    """
 
     engine: AsyncEngine
     session_factory: async_sessionmaker[AsyncSession]
     blobstore: BlobStore
     transport: httpx2.AsyncBaseTransport | None = None
     clock: Clock | None = None
+    fetch_state_store: FetchStateStore | None = None
+    fetch_metrics: FetchMetrics | None = None
+    extra_stats: Callable[[], dict[str, Any]] | None = None
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
@@ -200,6 +227,7 @@ class _Tally:
     schema_versions: Counter[str] = field(default_factory=Counter)
     failures: Counter[str] = field(default_factory=Counter)
     failed_documents: list[dict[str, Any]] = field(default_factory=list)
+    failed_snapshots: list[list[str | None]] = field(default_factory=list)
     blanks: dict[str, list[int]] = field(default_factory=dict)
 
     @property
@@ -225,6 +253,12 @@ class _Tally:
                     "raw_sha256": raw_sha256,
                 }
             )
+        if (
+            stage in PARSE_STAGES
+            and raw_sha256 is not None
+            and len(self.failed_snapshots) < MAX_FAILED_SNAPSHOTS
+        ):
+            self.failed_snapshots.append([ref.expression_native_id, raw_sha256])
 
     def note_version(self, version: str | None) -> None:
         if version is not None:
@@ -255,6 +289,9 @@ class _Tally:
 
         try:
             raw = await collector.fetch(ref)
+        except DocumentUnavailableError as error:
+            self.fail(error.stage, ref, str(error))
+            return
         except HashMismatchError as error:
             self.fail("hash_mismatch", ref, str(error))
             return
@@ -436,6 +473,7 @@ async def _finish_run(
 
 
 def _stats(
+    env: RunEnvironment,
     tally: _Tally,
     http: SourceHttp | None,
     route: str,
@@ -452,6 +490,7 @@ def _stats(
         "unverified": tally.unverified,
         "failures": dict(tally.failures),
         "failed_documents": tally.failed_documents,
+        "failed_snapshots": tally.failed_snapshots,
         "required_fields": {
             path: {"blank": blank, "total": total} for path, (blank, total) in tally.blanks.items()
         },
@@ -462,6 +501,8 @@ def _stats(
             "undeclared": drift,
             "declared": list(tally.source.config.schema_versions),
         }
+    if env.extra_stats is not None:
+        stats.update(env.extra_stats())
     return stats
 
 
@@ -530,15 +571,15 @@ async def run_source(
                 env.blobstore,
                 transport=env.transport,
                 clock=env.clock,
+                metrics=env.fetch_metrics,
             ) as fetcher:
-                http = SourceHttp(
-                    fetcher, env.blobstore, DbFetchState(env.session_factory, source_id)
-                )
+                state = env.fetch_state_store or DbFetchState(env.session_factory, source_id)
+                http = SourceHttp(fetcher, env.blobstore, state)
                 collector = source.create(http)
                 async for ref in _references(collector, kind, since, window, route):
                     await tally.handle(collector, ref)
         except (asyncio.CancelledError, KeyboardInterrupt):
-            stats = _stats(tally, http, route_name, since, window)
+            stats = _stats(env, tally, http, route_name, since, window)
             await _finish_run(env, run_id, RunStatus.CANCELLED, tally, stats, "cancelled")
             RUNS.labels(source.key, kind.value, RunStatus.CANCELLED.value).inc()
             raise
@@ -546,7 +587,7 @@ async def run_source(
             status, error = RunStatus.FAILED, f"{type(caught).__name__}: {caught}"
             log.warning("run failed: %s", error, extra={"source": source.key, "run_id": run_id})
 
-        stats = _stats(tally, http, route_name, since, window)
+        stats = _stats(env, tally, http, route_name, since, window)
         await _finish_run(env, run_id, status, tally, stats, error)
 
     drift = tally.drift()
@@ -583,6 +624,7 @@ async def run_source(
 __all__ = [
     "CollectingSink",
     "DocumentSink",
+    "DocumentUnavailableError",
     "RunEnvironment",
     "RunOutcome",
     "check_arguments",

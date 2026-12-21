@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-19. **Last verified:** 2026-12-19 ([the eu_cellar tests](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the ZIP bounds](../../tests/collectors/eu_cellar/test_cellar_parse.py), [the scoped backfill](../../tests/collectors/eu_cellar/test_cellar_scoped_backfill.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py), [the host policy](../../tests/collectors/eu_cellar/test_cellar_hosts.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 (§4.1, §4.2 and §7 against W38's diff; [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the OJ key](../../tests/collectors/eu_cellar/test_cellar_snapshot_keys.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py), [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -369,19 +369,20 @@ same.
 14:54 UTC (official endpoint, one read-only COUNT a route of the patterns above and one
 of their union, through the fetch layer; it collects nothing):
 
-| Route | Works | Documents (3.9 a work) | At 2.3 s a document |
+| Route | Works | Documents (3.9 a work) | At 4.1 s a document |
 | --- | --- | --- | --- |
-| `sparql-consolidated-in-force` | 15,220 (of 5,779 base acts, so about 5,800 series) | 59,358 | 1.6 days |
-| `sparql-acts-in-force` | 40,456 | 157,778 | 4.2 days |
-| `sparql-oj-by-date`, 2024-12-17 to 2026-12-17 | 20,072 | 78,281 | 2.1 days |
-| the three runs | 75,748 | 295,417 | 7.9 days |
-| of which in two parts (the overlap) | 3,956 | 15,428 | 0.4 days |
-| distinct | 71,792 | 279,989 | 7.5 days |
+| `sparql-consolidated-in-force` | 15,220 (of 5,779 base acts, so about 5,800 series) | 59,358 | 2.8 days |
+| `sparql-acts-in-force` | 40,456 | 157,778 | 7.5 days |
+| `sparql-oj-by-date`, 2024-12-17 to 2026-12-17 | 20,072 | 78,281 | 3.7 days |
+| the three runs | 75,748 | 295,417 | 14.0 days |
+| of which in two parts (the overlap) | 3,956 | 15,428 | 0.7 days |
+| distinct | 71,792 | 279,989 | 13.3 days |
 
-The last column uses 2.3 s a document, measured at the old rate of one request a second
-(section 7). At 0.5 a second (W37) each run takes about twice as long; that is not yet
-measured. `lawc count`'s day estimate still uses 2.3 s a document until the small
-Official Journal run after 2026-12-21 measures the new rate.
+The last column uses 4.1 s a document: fetch at 0.5 requests a second (W37), parse and
+stage, measured on the home server in run 15, a small Official Journal run of
+2026-12-21 (517 s for 125 documents). `lawc count`'s day estimate uses the same figure
+(`SECONDS_PER_DOCUMENT`). At the old rate of one request a second it was 2.3 s
+(section 7).
 
 The acts part is 38,884 with the first pattern plus the 1,572 it missed. This count's OJ
 window ends on the day it ran; the backfill's ends the day before (above), one day of
@@ -412,12 +413,50 @@ shows):
   store writes them once and the `raw_snapshot` row once), and, at publish, documents
   already published (`unchanged`).
 
-So a restart costs that part's time again, up to 4.2 days for the acts in force at the
-old rate (about twice that at 0.5 a second, not yet measured); the OJ
+So a restart costs that part's time again, up to 7.5 days for the acts in force at 4.1 s
+a document; the OJ
 part can be cut into windows (a quarter at a time) to bound it. Where What's Up Docker
 deploys each new `latest` image ([operations §8](../operations.md)), a merge to `main`
 restarts the worker and with it the running backfill: merge nothing (or pause the
 watcher) while one runs. Making a backfill resume is a follow-up of its own.
+
+### 4.2 Re-parsing failures from storage (W38)
+
+A parser fix leaves the documents a backfill failed to parse unpublished, and rerunning
+the backfill would request every document of its window again (about 147,000 requests for
+the two-year OJ window). `lawc reparse eu_cellar --run N` re-parses them from the stored
+raw files instead, with no request to CELLAR ([collectors §6.1](../collectors.md#61-re-parsing-a-runs-failures-lawc-reparse)):
+it replays run N's discovery against the stored SPARQL answers, keeps run N's parse
+failures, and pairs each with its stored file.
+
+A run keeps the raw hash of up to 10,000 parse failures (`stats.failed_snapshots`), and a
+re-parse pairs by that hash first. A run from before W38 kept 50 (run 7 of 2026-12-16
+failed on 415). For the rest, the collector pairs a stored Formex ZIP with a reference
+by the Official Journal key both carry:
+
+- **The file** (`stored_snapshot_key`): the member names of a Formex ZIP of an OJ act
+  since 2023 start with series, year, number and language, such as
+  `L_202601695NL.002601.fmx.tif`, which gives `L/2026/1695|NL`. The number loses its
+  leading zeros. A ZIP whose names give no key (the pre-2023 issue naming
+  `L_2006367NL...`, a consolidation's `CL...`) or more than one has no key.
+- **The reference** (`ref_snapshot_key`): its `oj_reference` from SPARQL, such as
+  `L/2026/1695`, and its language upper-cased. An `oj_reference` without the series, such
+  as `2026/1566`, takes it from its `oj_collection` (`.../OJ-L`, `.../OJ-C`). The
+  references are compared after that, with leading zeros dropped, so `2026/1695` in
+  OJ-L and `L/2026/1695` are one. A reference whose metadata still names more than one
+  distinct `oj_reference`, or more than one `oj_collection`, has no key: the lists are sorted, so taking the first would pick the
+  smallest, not the right one. The re-parse counts it `snapshot_ambiguous`, with the
+  reason (`ref_snapshot_ambiguity`: "several OJ references: ..."). Every staged run 7
+  reference has exactly one `oj_reference`.
+
+Only stored files of type `application/zip`, stored no later than run N's finish, that
+no published expression and no staged item of a publishable, running or publish-pending
+run refers to, are read for a key. No such file is a
+`snapshot_missing` failure, two an ambiguous one. On run 7's data the key matched 300 of
+300 sampled parsed documents, and the 415 failures are expected to pair as 4 by recorded
+hash and 411 by key (the W38 survey's read-only count, 2026-12-21). The re-parse sets the reference's format
+from the file (`stored_snapshot_ref`: a ZIP is `fmx4`, anything else `xhtml`), as a fetch
+would.
 
 ## 5. From a Formex or XHTML file to a document
 
@@ -672,11 +711,10 @@ about 1,700 references. The live discovery from Friday 2026-12-11 to Monday even
 773 references for 198 works. Weekends and the OJ's holiday break bring nothing, so
 `volume_min` is 0. 5,000 leaves room for a busy week; a mass re-ingestion such as 2 and
 3 December (about 37,000 references) is above it, which the run notes. Such a run takes
-about 2.3 seconds a document (fetch at one request a second, parse and stage, measured in
-run 2 on the home server, 2026-12-16), so about a day: 37,000 × 2.3 s is about 24 hours,
-not the ten hours the request rate alone suggests. That was at the old rate of one
-request a second; the rate of 0.5 a second (W37) is not yet measured and makes such a run
-longer.
+about 4.1 seconds a document (fetch at 0.5 requests a second since W37, parse and stage,
+measured in run 15 on the home server, 2026-12-21), so 37,000 × 4.1 s is about 42 hours.
+At the old rate of one request a second it was 2.3 s a document (run 2, 2026-12-16), about
+24 hours.
 
 **The change threshold.** W6 holds a run when the works it changes or withdraws are more
 than the threshold's share of the works published before it. The collector never
