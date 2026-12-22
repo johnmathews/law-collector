@@ -1,0 +1,36 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE officiele-publicatie PUBLIC "-//Overheid//Officiele publicaties 1.0//NL" "http://standaarden.overheid.nl/op/dtd/offpublicatie.dtd"[]>
+<officiele-publicatie>
+  <metadata>
+    <meta name="OVERHEIDop.externMetadataRecord" scheme="" content="https://zoek.officielebekendmakingen.nl/kv-tk-2011Z11755/metadata.xml" />
+  </metadata>
+  <kamervragen>
+    <kamervraagkop>
+      <tekstregel inhoud="vergaderjaar">Vergaderjaar 2010-2011</tekstregel>
+      <tekstregel inhoud="kameraanduiding">Tweede Kamer der Staten-Generaal</tekstregel>
+      <tekstregel inhoud="kamernummer">2</tekstregel>
+      <tekstregel inhoud="documenttype">Kamervragen</tekstregel>
+      <tekstregel inhoud="overig">
+							Vragen gesteld door de leden der Kamer
+						</tekstregel>
+    </kamervraagkop>
+    <kamervraagnummer>2011Z11755</kamervraagnummer>
+    <kamervraagomschrijving type="vraag">Vragen van de leden <naam><achternaam>Van Hijum</achternaam></naam> en <naam><achternaam>De Rouwe</achternaam></naam> (beiden CDA) aan de minister van Infrastructuur en Milieu over <kamervraagonderwerp>de Hanzelijn</kamervraagonderwerp> (ingezonden <datum isodatum="2011-06-06">6 juni 2011</datum>).</kamervraagomschrijving>
+    <vraag>
+      <nr status="officieel">Vraag 1</nr>
+      <al>Is het waar dat de beoogde tijdwinst voor een reis van Amsterdam naar Zwolle (of andersom) van 15 minuten, die het gevolg zou moeten zijn van de aanleg van de Hanzelijn, wellicht niet wordt bereikt?<noot id="ID-2011Z11755-d29e99" type="voet"><noot.nr>1</noot.nr><noot.al>de Stentor, 28 mei 2011.</noot.al></noot></al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 2</nr>
+      <al>Van welke factoren is het afhankelijk of de beoogde reistijd van 55 minuten ook daadwerkelijk zal worden bereikt?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 3</nr>
+      <al>Bent u met ons van mening dat de investering in de Hanzelijn van ruim 1 miljard euro een zo groot mogelijk maatschappelijk rendement moet opleveren, onder meer in de vorm van een snellere verbinding van de regio Zwolle en het Noorden met de Randstad? Welk effect heeft een langere reistijd op de kosten-batenverhouding van de investering in de Hanzelijn?</al>
+    </vraag>
+    <vraag>
+      <nr status="officieel">Vraag 4</nr>
+      <al>Op welke wijze gaat u bevorderen dat de beoogde reistijd van 55 minuten ook daadwerkelijk wordt bereikt? Wanneer kan de Kamer hierover duidelijkheid verwachten?</al>
+    </vraag>
+  </kamervragen>
+</officiele-publicatie>

@@ -1,0 +1,256 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<officiele-publicatie xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://repository.officiele-overheidspublicaties.nl/Schema/OP/2012-04-13/xsd/op-xsd-2012-04-13.xsd">
+  <metadata>
+    <meta name="OVERHEIDop.externMetadataRecord" scheme="" content="https://zoek.officielebekendmakingen.nl/kst-37020-M-1/metadata.xml" />
+  </metadata>
+  <kamerstuk>
+    <kamerstukkop>
+      <tekstregel inhoud="vergaderjaar">Vergaderjaar 2026–2027</tekstregel>
+      <tekstregel inhoud="kameraanduiding">Tweede Kamer der Staten-Generaal</tekstregel>
+      <tekstregel inhoud="kamernummer">2</tekstregel>
+      <tekstregel inhoud="documenttype">Kamerstukken</tekstregel>
+    </kamerstukkop>
+    <dossier>
+      <dossiernummer>
+        <dossiernr>37 020</dossiernr>
+        <begrotingshoofdstuk>M</begrotingshoofdstuk>
+      </dossiernummer>
+      <titel>Vaststelling van de begrotingsstaat van het Klimaat- en energiefonds (M) voor het jaar 2027</titel>
+    </dossier>
+    <stuk>
+      <stuknr>Nr. <ondernummer kamer="2">1</ondernummer></stuknr>
+      <titel>VOORSTEL VAN WET</titel>
+      <datumtekst>Ontvangen <datum isodatum="2026-09-15">15 september 2026</datum></datumtekst>
+      <voorstel-wet>
+        <aanhef>
+          <wie>Wij Willem-Alexander, bij de gratie Gods, Koning der Nederlanden, Prins van Oranje-Nassau, enz. enz. enz.</wie>
+          <considerans>
+            <considerans.al>Allen, die deze zullen zien of horen lezen, saluut! doen te weten: </considerans.al>
+            <considerans.al>Alzo Wij in overweging genomen hebben, dat ingevolge artikel 105 van de <extref doc="https://wetten.overheid.nl/BWBR0001840/2018-12-21" soort="URL" status="actief">Grondwet</extref> de begroting van de uitgaven en de ontvangsten van het Rijk bij de wet moet worden vastgesteld en dat artikel 2.1 van de <extref doc="https://wetten.overheid.nl/BWBR0039429/2023-09-26" soort="URL" status="actief">Comptabiliteitswet 2016</extref> bepaalt welke begrotingen tot de rijksbegroting behoren;</considerans.al>
+            <considerans.al>Zo is het, dat Wij, de Afdeling advisering van de Raad van State gehoord, en met gemeen overleg der Staten-Generaal, hebben goedgevonden en verstaan, gelijk Wij goedvinden en verstaan bij deze:</considerans.al>
+          </considerans>
+        </aanhef>
+        <wettekst>
+          <artikel>
+            <kop>
+              <label>Artikel</label>
+              <nr>1</nr>
+            </kop>
+            <al>De bij deze wet behorende begrotingsstaat inzake het begrotingsfonds voor het jaar 2027 wordt vastgesteld.</al>
+          </artikel>
+          <artikel>
+            <kop>
+              <label>Artikel</label>
+              <nr>2</nr>
+            </kop>
+            <al>De vaststelling van de begrotingsstaat geschiedt in duizenden euro's.</al>
+          </artikel>
+          <artikel>
+            <kop>
+              <label>Artikel</label>
+              <nr>3</nr>
+            </kop>
+            <al>Deze wet treedt in werking met ingang van 1 januari van het onderhavige begrotingsjaar. Indien het Staatsblad waarin deze wet wordt geplaatst, wordt uitgegeven op of na deze datum van 1 januari, treedt zij in werking met ingang van de dag na de datum van uitgifte van dat Staatsblad en werkt zij terug tot en met 1 januari. </al>
+          </artikel>
+        </wettekst>
+        <voorstel-sluiting>
+          <slotformulering>
+            <al>Lasten en bevelen dat deze in het Staatsblad zal worden geplaatst en dat alle ministeries, autoriteiten, colleges en ambtenaren die zulks aangaat, aan de nauwkeurige uitvoering de hand zullen houden. </al>
+          </slotformulering>
+          <label>Gegeven</label>
+          <ondertekening>
+            <functie>De Minister van Klimaat en Groene Groei, </functie>
+          </ondertekening>
+        </voorstel-sluiting>
+      </voorstel-wet>
+      <algemeen>
+        <vrije-tekst>
+          <tekst>
+            <tussenkop kopopmaak="halfvet">Begrotingsstaat</tussenkop>
+            <table rowsep="0" colsep="0" tabstyle="kio2" frame="topbot" pgwide="2" pdf-table-positioning="volledig" tablebreak="no">
+              <title>Vastgestelde begrotingsstaat van het Klimaat- en energiefonds (M) voor het jaar 2027 (bedragen x € 1.000)</title>
+              <tgroup tgroupstyle="kio2" cols="5">
+                <colspec colnum="1" colname="col1" colwidth="2.6*" />
+                <colspec colnum="2" colname="col2" colwidth="58.4*" />
+                <colspec colnum="3" colname="col3" colwidth="13*" />
+                <colspec colnum="4" colname="col4" colwidth="13*" />
+                <colspec colnum="5" colname="col5" colwidth="13*" />
+                <thead>
+                  <row rowsep="1">
+                    <entry colsep="0" rotate="0" colname="col1" align="left" valign="middle">
+                      <al>Art.</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col2" align="left" valign="top">
+                      <al>Omschrijving</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" align="center" namest="col3" nameend="col4" valign="top">
+                      <al>Vastgestelde begroting</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col5" valign="top" />
+                  </row>
+                </thead>
+                <tbody>
+                  <row rowsep="1">
+                    <entry colsep="0" rotate="0" colname="col1" valign="top" />
+                    <entry colsep="0" rotate="0" colname="col2" valign="top" />
+                    <entry colsep="0" rotate="0" colname="col3" align="right" valign="top">
+                      <al>Verplichtingen</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col4" align="right" valign="top">
+                      <al>Uitgaven</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col5" align="right" valign="bottom">
+                      <al>Ontvangsten</al>
+                    </entry>
+                  </row>
+                  <row rowsep="1">
+                    <entry colsep="0" rotate="0" colname="col1" valign="top" />
+                    <entry colsep="0" rotate="0" colname="col2" valign="top">
+                      <al>
+                        <nadruk type="vet">Beleidsartikelen</nadruk>
+                      </al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col3" align="right" valign="top">
+                      <al>
+                        <nadruk type="vet">772.177</nadruk>
+                      </al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col4" align="right" valign="top">
+                      <al>
+                        <nadruk type="vet">772.177</nadruk>
+                      </al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col5" align="right" valign="top">
+                      <al>
+                        <nadruk type="vet">0</nadruk>
+                      </al>
+                    </entry>
+                  </row>
+                  <row rowsep="1">
+                    <entry colsep="0" rotate="0" colname="col1" align="right" valign="middle">
+                      <al>1</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col2" valign="bottom">
+                      <al>Kernenergie</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col3" align="right" valign="top">
+                      <al>616</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col4" align="right" valign="top">
+                      <al>616</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col5" align="right" valign="top">
+                      <al>0</al>
+                    </entry>
+                  </row>
+                  <row rowsep="1">
+                    <entry colsep="0" rotate="0" colname="col1" align="right" valign="middle">
+                      <al>2</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col2" valign="bottom">
+                      <al>CO<inf>2</inf>-vrije gascentrales</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col3" align="right" valign="top">
+                      <al>0</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col4" align="right" valign="top">
+                      <al>0</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col5" align="right" valign="top">
+                      <al>0</al>
+                    </entry>
+                  </row>
+                  <row rowsep="1">
+                    <entry colsep="0" rotate="0" colname="col1" align="right" valign="middle">
+                      <al>3</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col2" valign="bottom">
+                      <al>Energie-infrastructuur</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col3" align="right" valign="top">
+                      <al>228.595</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col4" align="right" valign="top">
+                      <al>228.595</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col5" align="right" valign="top">
+                      <al>0</al>
+                    </entry>
+                  </row>
+                  <row rowsep="1">
+                    <entry colsep="0" rotate="0" colname="col1" align="right" valign="middle">
+                      <al>4</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col2" valign="bottom">
+                      <al>Vroege fase opschaling</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col3" align="right" valign="top">
+                      <al>60.130</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col4" align="right" valign="top">
+                      <al>60.130</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col5" align="right" valign="top">
+                      <al>0</al>
+                    </entry>
+                  </row>
+                  <row rowsep="1">
+                    <entry colsep="0" rotate="0" colname="col1" align="right" valign="middle">
+                      <al>5</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col2" valign="bottom">
+                      <al>Verduurzaming industrie en innovatie mkb</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col3" align="right" valign="top">
+                      <al>482.836</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col4" align="right" valign="top">
+                      <al>482.836</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col5" align="right" valign="top">
+                      <al>0</al>
+                    </entry>
+                  </row>
+                  <row rowsep="1">
+                    <entry colsep="0" rotate="0" colname="col1" align="right" valign="middle">
+                      <al>6</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col2" valign="bottom">
+                      <al>Verduurzaming gebouwde omgeving</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col3" align="right" valign="top">
+                      <al>0</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col4" align="right" valign="top">
+                      <al>0</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col5" align="right" valign="top">
+                      <al>0</al>
+                    </entry>
+                  </row>
+                  <row rowsep="1">
+                    <entry colsep="0" rotate="0" colname="col1" align="right" valign="middle">
+                      <al>7</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col2" valign="bottom">
+                      <al>Onverdeeld</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col3" align="right" valign="top">
+                      <al>0</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col4" align="right" valign="top">
+                      <al>0</al>
+                    </entry>
+                    <entry colsep="0" rotate="0" colname="col5" align="right" valign="top">
+                      <al>0</al>
+                    </entry>
+                  </row>
+                </tbody>
+              </tgroup>
+            </table>
+          </tekst>
+        </vrije-tekst>
+      </algemeen>
+    </stuk>
+  </kamerstuk>
+</officiele-publicatie>

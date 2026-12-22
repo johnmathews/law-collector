@@ -620,28 +620,32 @@ def test_an_undeclared_or_missing_stop_version_is_drift_and_refused(
 
 
 @pytest.mark.parametrize(
-    ("old", "new", "name"),
+    ("replacements", "name"),
     [
         # Another version of the text model under the same delivery version.
         (
-            b'<Kennisgeving schemaversie="1.3.0">',
-            b'<Kennisgeving schemaversie="9.9.9">',
+            [(b'<Kennisgeving schemaversie="1.3.0">', b'<Kennisgeving schemaversie="9.9.9">')],
             "stop-uitlevering/1.2.0/Kennisgeving-9.9.9",
         ),
+        # Another text model, with a version and without one. (An unversioned Kennisgeving
+        # is declared since backfill run 20, W40, so an unknown model stands in for it.)
         (
-            b'<Kennisgeving schemaversie="1.3.0">',
-            b"<Kennisgeving>",
-            "stop-uitlevering/1.2.0/Kennisgeving",
+            [(b"Kennisgeving", b"BesluitOnbekend")],
+            "stop-uitlevering/1.2.0/BesluitOnbekend-1.3.0",
         ),
-        # Another text model.
-        (b"Kennisgeving", b"BesluitOnbekend", "stop-uitlevering/1.2.0/BesluitOnbekend-1.3.0"),
+        (
+            [(b' schemaversie="1.3.0"', b""), (b"Kennisgeving", b"MededelingOnbekend")],
+            "stop-uitlevering/1.2.0/MededelingOnbekend",
+        ),
     ],
 )
 def test_an_unknown_stop_text_model_is_drift_and_refused(
-    nl_op: RegisteredSource, old: bytes, new: bytes, name: str
+    nl_op: RegisteredSource, replacements: list[tuple[bytes, bytes]], name: str
 ) -> None:
-    notice = golden(nl_op, "stcrt_stop_kennisgeving")
-    raw = stop_snapshot(nl_op, notice.body.replace(old, new))
+    body = golden(nl_op, "stcrt_stop_kennisgeving").body
+    for old, new in replacements:
+        body = body.replace(old, new)
+    raw = stop_snapshot(nl_op, body)
     assert sniff(nl_op, raw) == name
     assert name not in nl_op.config.schema_versions
     with pytest.raises(ParseError, match=f"declares the schema '{name}'"):
@@ -653,7 +657,7 @@ def test_an_unknown_stop_text_model_is_drift_and_refused(
     [
         # A made-up text model in the shape of BesluitCompact.
         (b"BesluitOnbekend", "stop-uitlevering/1.2.0/BesluitOnbekend"),
-        # A version on BesluitCompact, which declares none today.
+        # A version on BesluitCompact other than the declared 1.3.0 (W40).
         (b'BesluitCompact schemaversie="9.9.9"', "stop-uitlevering/1.2.0/BesluitCompact-9.9.9"),
     ],
 )
@@ -706,7 +710,8 @@ def test_an_element_marked_as_inserted_is_read_as_text(nl_op: RegisteredSource) 
 @pytest.mark.parametrize("element", ["VerwijderdeTekst", "NieuweTekst"])
 def test_renvooi_text_is_refused(nl_op: RegisteredSource, element: str) -> None:
     """An amendment in renvooi shows deleted and inserted words in place. Read as plain
-    text, the deleted words would sit beside the new ones; no sample has been read."""
+    text, the deleted words would sit beside the new ones. Backfill run 20 brought ten
+    real samples (W40); they stay refused until a unit reads renvooi."""
     marked = _REGULATION.replace(
         "<Al>eerste;</Al>", f"<Al>eerste <{element}>woord</{element}>;</Al>"
     )

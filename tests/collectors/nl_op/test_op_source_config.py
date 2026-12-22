@@ -54,17 +54,25 @@ def test_pin_health_settings(nl_op: RegisteredSource) -> None:
 def test_pin_disabled_until_backfilled_and_declared_schemas(nl_op: RegisteredSource) -> None:
     assert nl_op.config.enabled is False
     assert nl_op.config.schema_versions == (
+        # XSD files. The Staatscourant formats hand run 3 met (2026-12-17, W31; nl-op.md §5),
+        # and backfill run 20's budget papers and SDU transitie URL (W40).
         "op-consolidated/op-consolidated_2014-05-15",
         "OP/2020-10-12",
-        # The Staatscourant formats hand run 3 met (2026-12-17, W31; nl-op.md §5).
+        "OP/2012-04-13",
         "oproepingen_schema_hoofdstroom/2014-04-22",
         "oproepingen_schema_hoofdstroom/2014-04-28",
         "op-xsd/2012-2",
         "op-xsd/2012-3",
+        "op-xsd-transitie/2014-05-15",
+        # STOP text models: run 3, the probe of 2026-12-17 (BesluitCompact, W39) and run 20
+        # (the unversioned Kennisgeving and BesluitCompact-1.3.0, W40).
         "stop-uitlevering/1.2.0/Kennisgeving-1.3.0",
+        "stop-uitlevering/1.2.0/Kennisgeving",
         "stop-uitlevering/1.2.0/BesluitKlassiek",
-        # The text model of the file that quarantined the backfill probe of 2026-12-17 (W39).
         "stop-uitlevering/1.2.0/BesluitCompact",
-        # A file that declares no schema, recognised as a court's insolvency list.
+        "stop-uitlevering/1.2.0/BesluitCompact-1.3.0",
+        # The one DTD-declared file shape nl_op accepts (W40), and a file that declares no
+        # schema, recognised as a court's insolvency list.
+        "op-dtd/offpublicatie-1.0",
         "op-undeclared/stcrt-insolventies",
     )

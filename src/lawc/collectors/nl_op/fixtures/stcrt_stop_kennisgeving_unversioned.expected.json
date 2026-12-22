@@ -1,0 +1,130 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stcrt-2026-31060",
+    "type": "staatscourant",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stcrt-2026-31060"
+      }
+    ],
+    "metadata": {
+      "collection": "stcrt",
+      "publication_name": "Staatscourant",
+      "document_types": {
+        "OVERHEIDop.Rubriek": "ruimtelijk plan of omgevingsdocument"
+      },
+      "creator": "Ministerie van Defensie"
+    }
+  },
+  "expression": {
+    "native_id": "stcrt-2026-31060",
+    "language": "nl",
+    "title": "Ontwerp projectbesluit ter inzage en zienswijzentermijn",
+    "valid_from": "2026-08-31",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-08-31",
+    "gazette_ref": "stcrt-2026-31060",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stcrt-2026-31060.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-31060/1/xml/stcrt-2026-31060.xml",
+    "retrieved_at": "2026-12-22T10:32:15.855692Z",
+    "raw_sha256": "0cc03d6bfb66895f164d26e28aec26ce8acb388649a029de5a6c78c30781191f",
+    "source_format": "stop-xml",
+    "schema_version": "stop-uitlevering/1.2.0/Kennisgeving",
+    "metadata": {
+      "available": "2026-08-31",
+      "group": "2026",
+      "version": "1",
+      "record": [
+        [
+          "DC.title",
+          "",
+          "Ontwerp projectbesluit ter inzage en zienswijzentermijn  "
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-08-31"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "31060"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-31060"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "ruimtelijk plan of omgevingsdocument"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Defensie"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEIDop.mededelingOver",
+          "",
+          "/akn/nl/officialGazette/stcrt/2026/30957/nld@2026-08-27"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Internationaal | Defensie"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM/1.23/xml/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM.xml"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Ontwerp projectbesluit ter inzage en zienswijzentermijn\nDe bestaande kazerne van het Korps Commandotroepen (KCT) voldoet onvoldoende aan de huidige en toekomstige eisen van het KCT. Daarom is een voorkeurslocatie aangewezen in de gemeente Roosendaal om de belangrijkste activiteiten van het KCT op een nieuw kazerneterrein samen te brengen. De nieuwe kazerne wordt planologisch mogelijk gemaakt met een projectbesluit. Daarnaast is het milieueffectenrapport (MER) met diverse onderzoeken voor de nieuwe kazerne afgerond.\nVan dinsdag 1 september tot en met maandag 12 oktober liggen het ontwerp projectbesluit inclusief de bijlagen en het MER ter inzage. Gedurende die termijn kunt u een zienswijze geven op het ontwerpprojectbesluit. Bijvoorbeeld of er naar uw mening onjuistheden in staan of dat bepaalde zaken door de Minister over het hoofd worden gezien. Ook kunt u aangeven hoe het projectbesluit uw eigen belangen raken en waarom. Natuurlijk kunt u ook andere zaken over dit project naar voren brengen. Vermeld in uw zienswijze altijd uw naam, adres en overige contactgegevens. Geef ook aan op welke onderdelen van het ontwerpprojectbesluit u reageert. Dit helpt ons om uw zienswijze op correcte wijze bij de definitieve besluitvorming te betrekken.\nZienswijze indienen\nEen zienswijze indienen kan op drie manieren. U ontvangt altijd een ontvangstbevestiging.\nBij voorkeur digitaal via ​https://www.defensie.nl/onderwerpen/v/vastgoed/kazerne-kct\nPer post d.m.v. een brief aan:\nMinisterie van Defensie\nt.a.v. afd. Leefomgeving\nNieuwe kazerne KCT\nPostbus 20701\n2500 ES Den Haag\nVoor het indienen van een mondelinge zienswijze kunt u (tijdig, dat wil zeggen ruim voor het einde van de inzagetermijn) een afspraak maken via kazernekct@mindef.nl.\nDocumenten inzien\nAlle documenten zijn digitaal te raadplegen via de webpagina ​https://www.defensie.nl/onderwerpen/v/vastgoed/kazerne-kct\nDaarnaast kunnen het ontwerpbesluit en de bijbehorende stukken van dinsdag 1 september tot en met maandag 12 oktober tijdens reguliere openingstijden worden geraadpleegd op het gemeentehuis van de gemeente Roosendaal, Stadserf 1 4701 NK Roosendaal.\nLet op: veel overheidsgebouwen zijn voor het inzien van stukken alleen op afspraak geopend. Neem tijdig contact op als u ergens stukken wilt komen inzien.\nInformatie en contacten\nVoor vragen over het ontwerp projectbesluit of het MER kunt u per mail contact opnemen met kazernekct@mindef.nl."
+    }
+  ]
+}

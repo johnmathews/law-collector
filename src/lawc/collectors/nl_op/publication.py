@@ -3,10 +3,13 @@
 A publication file is `<officiele-publicatie>` around a masthead `kop` and one body
 element named after the collection (`staatsblad`, `staatscourant`, `kamerstuk`,
 `handelingen`, `kamervragen`, `tractatenblad`). The XSD it declares is one of those in
-`source.toml` (`op-consolidated`, `OP`, the oproepingen and the 2012 `op-xsd`). Only one
-kind of file may declare none: a court's insolvency list, recognised by its metadata and
-named `op-undeclared/stcrt-insolventies`; any other file without a schema is `<none>`,
-which the run counts as drift, and `parse` refuses it. A Staatscourant publication
+`source.toml` (`op-consolidated`, `OP`, the oproepingen, the 2012 `op-xsd` and SDU's
+`op-xsd-transitie`). One older shape declares a DTD instead: exactly one DOCTYPE
+(`DTD_DOCTYPE`), named `op-dtd/offpublicatie-1.0`, is accepted in the prolog and removed
+before the hardened reader sees the file; any other DOCTYPE or ENTITY is still refused.
+Only one kind of file may declare nothing: a court's insolvency list, recognised by its
+metadata and named `op-undeclared/stcrt-insolventies`; any other file without a schema is
+`<none>`, which the run counts as drift, and `parse` refuses it. A Staatscourant publication
 delivered through the LVBB is in STOP instead; `stop.py` names its two layers and turns
 its text into the same vocabulary.
 
@@ -76,6 +79,7 @@ _INLINE = frozenset(
         "intref",
         "sup",
         "sub",
+        "inf",  # subscript in the OP vocabulary: CO<inf>2</inf> (W40)
         "naam",
         "voornaam",
         "achternaam",
@@ -166,6 +170,7 @@ def _date(value: str, what: str) -> date:
 # --- schema versions ---------------------------------------------------------------- #
 
 
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _DATED_FILE = re.compile(r"(?P<stem>[\w-]+?)_(?P<date>\d{4}-\d{2}-\d{2})_(?P<variant>[\w-]+)\.xsd")
 _NUMBERED = re.compile(r"(?P<name>[a-z][\w-]*?)-(?P<version>\d{4}-\d+)")
 
@@ -178,12 +183,24 @@ def schema_from_location(location: str) -> str:
     - a bare file name with a date, which is how the same repository files are named:
       `oproepingen_schema_2014-04-22_hoofdstroom.xsd` gives
       `oproepingen_schema_hoofdstroom/2014-04-22`, the name the URL of that file gives;
-    - a 2012 schema URL without a file: `.../schema/op-xsd-2012-3` gives `op-xsd/2012-3`.
+    - a 2012 schema URL without a file: `.../schema/op-xsd-2012-3` gives `op-xsd/2012-3`;
+    - an SDU "extern" URL with a dated directory:
+      `.../op-xsd-transitie/extern/2014-05-15/op-xsd-2014-05-15.xsd` gives
+      `op-xsd-transitie/2014-05-15`.
     """
     value = location.strip()
     parts = urlsplit(value).path.split("/")
     if len(parts) >= 4 and parts[-2] == "xsd" and parts[-4] and parts[-3]:
         return f"{parts[-4]}/{parts[-3]}"
+    if (
+        "://" in value
+        and len(parts) >= 4
+        and parts[-3] == "extern"
+        and parts[-4]
+        and _DATE.fullmatch(parts[-2])
+        and parts[-1].endswith(".xsd")
+    ):
+        return f"{parts[-4]}/{parts[-2]}"
     if dated := _DATED_FILE.fullmatch(value):
         return f"{dated['stem']}_{dated['variant']}/{dated['date']}"
     if "://" in value and (numbered := _NUMBERED.fullmatch(parts[-1])):
@@ -191,13 +208,47 @@ def schema_from_location(location: str) -> str:
     return value
 
 
-def declared_schema(body: bytes) -> str | None:
-    """The schema a publication file declares: its XSD, read from the first bytes, or a
-    STOP delivery's name (`stop.declared_version`); None when it declares none."""
-    match = _SCHEMA_BYTES.search(body[:_SNIFF_BYTES])
+DTD_SCHEMA = "op-dtd/offpublicatie-1.0"
+"""The name of a file that declares the officiele-publicaties DTD (`DTD_DOCTYPE`): its
+system file `offpublicatie.dtd` and the version in its public id."""
+DTD_DOCTYPE = (
+    b'<!DOCTYPE officiele-publicatie PUBLIC "-//Overheid//Officiele publicaties 1.0//NL" '
+    b'"http://standaarden.overheid.nl/op/dtd/offpublicatie.dtd"'
+)
+"""The one document type declaration nl_op accepts, byte for byte: that public id and that
+system id, closed by `>` or by an empty internal subset `[]>` (a 2011 kamervraag, W40)."""
+_DTD_PROLOG = re.compile(
+    rb"\A(?:\xef\xbb\xbf)?(?:<\?xml [^<>?]*\?>)?[ \t\r\n]*"
+    rb"(?P<doctype>" + re.escape(DTD_DOCTYPE) + rb"(?:\[\])?>)"
+)
+
+
+def without_dtd(body: bytes) -> tuple[bytes, bool]:
+    """`body` without the accepted DOCTYPE, and whether it had it.
+
+    Only `DTD_DOCTYPE` is removed, and only where a prolog may hold it: after an optional
+    BOM, XML declaration and whitespace, before anything else. It must close at once or
+    with an empty internal subset, so it declares no entity. The DTD is never read or
+    requested. Everything else goes on to `read_xml` unchanged, which still refuses any
+    other DOCTYPE and any ENTITY anywhere in the file, so a second declaration, an internal
+    subset, an XXE or a billion-laughs payload are refused as before.
+    """
+    match = _DTD_PROLOG.match(body)
     if match is None:
-        return stop.declared_version(body, _SNIFF_BYTES)
-    return schema_from_location(match.group(1).decode("utf-8", errors="replace"))
+        return body, False
+    return body[: match.start("doctype")] + body[match.end("doctype") :], True
+
+
+def declared_schema(body: bytes) -> str | None:
+    """The schema a publication file declares: its XSD, read from the first bytes,
+    `DTD_SCHEMA` for the accepted DOCTYPE, or a STOP delivery's name
+    (`stop.declared_version`); None when it declares none."""
+    match = _SCHEMA_BYTES.search(body[:_SNIFF_BYTES])
+    if match is not None:
+        return schema_from_location(match.group(1).decode("utf-8", errors="replace"))
+    if without_dtd(body)[1]:
+        return DTD_SCHEMA
+    return stop.declared_version(body, _SNIFF_BYTES)
 
 
 UNDECLARED = "<none>"
@@ -458,7 +509,8 @@ def parse_publication(raw: RawSnapshot, *, schema_versions: Names[str]) -> Norma
         msg = f"{ref.native_id}: collection {code!r} is not one nl_op collects"
         raise ParseError(msg)
 
-    root = read_xml(raw.body, "publication")
+    body, dtd_declared = without_dtd(raw.body)
+    root = read_xml(body, "publication")
     source_format = SOURCE_FORMAT
     if stop.is_stop(root):
         source_format, schema = STOP_FORMAT, stop.schema_name(root)
@@ -466,6 +518,8 @@ def parse_publication(raw: RawSnapshot, *, schema_versions: Names[str]) -> Norma
         location = root.get(XSI_LOCATION)
         if location:
             schema = schema_from_location(location)
+        elif dtd_declared:
+            schema = DTD_SCHEMA
         elif _is_insolvency_list(collection.code, record):
             schema = INSOLVENCY_LIST
         else:
