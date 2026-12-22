@@ -1,6 +1,6 @@
 # NL national gazettes and parliamentary papers (officiële publicaties)
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-17 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [the restore test](../../tests/e2e/test_restore_withdrawn.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-22. **Last verified:** 2026-12-22 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [the restore test](../../tests/e2e/test_restore_withdrawn.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -282,7 +282,7 @@ bytes: the `noNamespaceSchemaLocation` of an `officiele-publicatie` file, or for
 delivery its two versions (below). It never returns null: a file that declares nothing is
 named too (below), so every file is counted. A name `source.toml` does not list is
 counted as schema drift, which quarantines the run (W10), and `parse` refuses the file.
-`source.toml` lists nine, named by `schema_from_location` and `stop.py`:
+`source.toml` lists ten, named by `schema_from_location` and `stop.py`:
 
 | Version | Declared as | What uses it | In run 3 |
 | --- | --- | --- | --- |
@@ -294,6 +294,7 @@ counted as schema drift, which quarantines the run (W10), and `parse` refuses th
 | `op-xsd/2012-3` | `.../schema/op-xsd-2012-3` | agencies' and ministries' notices of permit applications, permits and reports under the Omgevingswet | 37 |
 | `stop-uitlevering/1.2.0/Kennisgeving-1.3.0` | STOP delivery 1.2.0 around a `<Kennisgeving schemaversie="1.3.0">` | LVBB notices of environmental decisions (here three nature-protection decisions) | 3 |
 | `stop-uitlevering/1.2.0/BesluitKlassiek` | STOP delivery 1.2.0 around a `<BesluitKlassiek>`, which carries no version | LVBB ministerial regulations | 1 |
+| `stop-uitlevering/1.2.0/BesluitCompact` | STOP delivery 1.2.0 around a `<BesluitCompact>`, which carries no version | LVBB decisions such as a ministry's draft project decision under the Omgevingswet | 0 (the backfill probe of 2026-12-17: 1) |
 | `op-undeclared/stcrt-insolventies` | nothing: recognised by its metadata (below) | the courts' insolvency lists | 21 |
 
 The bare file names are how the repository names the same XSD files, so they and the URL
@@ -331,22 +332,42 @@ Omgevingswet decisions and ministerial regulations, is delivered in STOP (Standa
 Officiële Publicaties), not as an `officiele-publicatie` file. Its root
 `<OfficielePublicatie schemaversie="1.2.0">` holds IMOP metadata and a text
 (`<tekst:OfficielePublicatie>`: the masthead `Bladaanduiding` and a `Kennisgeving`,
-`BesluitKlassiek` or the like). `stop.py` renames the text elements to their
-`officiele-publicatie` counterparts (`Artikel` and `WijzigArtikel` to `artikel`, `Kop`,
-`Nummer`, `Opschrift`, `Lid`, `Al`, `Lijst`, `Li`, `Noot`, `ExtRef`...) and leaves out the
-masthead; the same builder makes the provisions. So a regulation's articles are units
+`BesluitKlassiek`, `BesluitCompact` or the like). `stop.py` renames the text elements to
+their `officiele-publicatie` counterparts (`Artikel` and `WijzigArtikel` to `artikel`,
+`Kop`, `Nummer`, `Opschrift`, `Lid`, `Al`, `Lijst`, `Li`, `Noot`, `ExtRef`...) and leaves
+out the masthead; the same builder makes the provisions. Inline elements (`i`, `b`,
+`strong`, the references) continue their line. So a regulation's articles are units
 (`artikel-I`, `artikel-II`) between the preamble and the closing with its explanatory
 note, and a notice is one block. The work and expression come from the metadata record
 as for any publication; `source_format` is `stop-xml`.
+
+A `BesluitKlassiek` wraps the decision in a `RegelingKlassiek`; a `BesluitCompact` holds
+its parts directly: `RegelingOpschrift`, `Aanhef`, `Lichaam`, `Sluiting`, then the annex
+(`WijzigBijlage`) and the motivation (`Motivering`). The renaming does not depend on the
+text model, so both read the same way, and the decision's articles are units
+(`artikel-1`, `artikel-2`). What follows the closing depends on the annex:
+
+- **A free-text annex** (`RegelingVrijetekst`, as in `stcrt-2026-45465`, where it holds
+  the project decision itself): the closing, the annex and the motivation form one block
+  after the articles, as the explanatory note of a `BesluitKlassiek` does. A STOP
+  `Divisie` is not a unit, so their sections stay lines in that block.
+- **An annex that carries a regulation with articles** (an amendment decision): each of
+  its `Artikel` elements is a unit, so the block ends at the annex's first article and
+  the motivation starts a new one. An article whose number repeats one already taken
+  (the decision's own `Artikel 1`) is keyed by its position: `tekst-1`, `artikel-1`,
+  `artikel-2`, `tekst-2` (the closing and the annex heading), `artikel@3`, `artikel@4`,
+  `artikel-3`, `tekst-3` (the motivation). No such file has been read yet; an invented
+  one pins this.
 
 A STOP file has two layers, and both are in its name,
 `stop-uitlevering/<delivery>/<text model>`: the delivery's `schemaversie`, then the text
 model, which is the gazette's first element after the masthead, with its own
 `schemaversie` when it has one. Run 3's notices are `Kennisgeving` 1.3.0, and its
-regulation's `BesluitKlassiek` carries no version. A missing layer is `<none>`. So a new
-delivery version, a new version of a text model and a new text model (`BesluitCompact`,
-say) are each drift. The sniff reads a STOP file whole, because the text model comes
-after metadata of any length.
+regulation's `BesluitKlassiek` carries no version. `BesluitCompact` came next: one file
+of it quarantined the backfill probe of 2026-12-17, and since W39 it is listed. A missing
+layer is `<none>`. So a new delivery version, a new version of a text model and a new
+text model (a `Rectificatie`, say) are each drift. The sniff reads a STOP file whole,
+because the text model comes after metadata of any length.
 
 **Renvooi is refused.** An amendment can be published in renvooi, with the deleted words
 (`VerwijderdeTekst`) and the inserted ones (`NieuweTekst`) in place. `parse` refuses a
@@ -365,7 +386,8 @@ to check against. Run 3 had none; the failure shows up in the run when one comes
 `src/lawc/collectors/nl_op/fixtures/` holds one case per collection, recorded on
 2026-12-14 from the repository (the XML byte-identical; the metadata entries in the
 reference's `hints`, as `fetch` builds them), one case per Staatscourant format of hand
-run 3 (2026-12-17), plus cases that must fail:
+run 3 (2026-12-17), the `BesluitCompact` file of the backfill probe of 2026-12-17, plus
+cases that must fail:
 
 | Case | What it covers |
 | --- | --- |
@@ -379,6 +401,7 @@ run 3 (2026-12-17), plus cases that must fail:
 | `stcrt_omgevingsmelding` | `stcrt-2026-44850`, Rijkswaterstaat's notice of a dredging report (`op-xsd/2012-3`): one block with a list item and a logo |
 | `stcrt_stop_kennisgeving` | `stcrt-2026-45148`, the ministry's notice of a Natura 2000 designation, in STOP (`stop-uitlevering/1.2.0/Kennisgeving-1.3.0`): one block, no masthead, `source_format` `stop-xml` |
 | `stcrt_stop_regeling` | `stcrt-2026-45311`, a ministerial regulation amending the Omgevingsregeling, in STOP (`stop-uitlevering/1.2.0/BesluitKlassiek`), trimmed from 480 KB to 12 KB: preamble, `artikel-I` (the amending article), `artikel-II`, and the closing with the first section of the explanatory note |
+| `stcrt_stop_compact` | `stcrt-2026-45465`, a ministry's draft project decision, in STOP (`stop-uitlevering/1.2.0/BesluitCompact`), trimmed from 184 KB to 12 KB: preamble, `artikel-1` (the amending article), `artikel-2`, and one block with the closing, two sections of the annex and two of the motivation; `strong` continues its line |
 | `stcrt_oproeping_exploot` | invented (`stcrt-2026-90001`): a bailiff's public notice (`oproepingen_schema_hoofdstroom/2014-04-22`, the bare file name) |
 | `stcrt_oproeping_curatele` | invented (`stcrt-2026-90002`): a court's guardianship notice (`oproepingen_schema_hoofdstroom/2014-04-28`, the repository URL) |
 | `stcrt_onderscheidingen` | invented (`stcrt-2026-90003`): royal honours (`op-xsd/2012-2`): an `artikel` with a table |
@@ -393,10 +416,14 @@ repository: their identifier (`stcrt-2026-9000x`, a number the Staatscourant has
 reached in 2026), every name, address, date of birth, case number and dossier number in
 the XML and in the metadata record is made up, and the rest follows the structure and
 metadata of a notice of run 3. Their XML is not byte-identical to any publication, and
-each reference's `note` says so. The three recorded cases name no private person. The
+each reference's `note` says so. The four recorded cases name no private person. The
 dredging report and the Natura 2000 notice are byte-identical. The regulation keeps only
 the source's bytes, in order, with the rest cut out (its `note` says which parts); it
-names only the signing minister.
+names only the signing minister. The draft project decision is trimmed the same way, and
+the signing official's name in its closing is replaced by a placeholder ("Mevrouw mr. X.
+Voorbeeld"). Its file came without the repository's metadata record, so that record was
+recorded on 2026-12-22 with one request through the fetch layer, the same
+`metadata/metadata.xml` that `fetch` reads; its `note` says so.
 
 The discovery tests replay recorded event files of 2026-12-11 and 2026-12-14, trimmed to
 the events of a few dozen publications (every kept line is byte-identical), and the
@@ -445,8 +472,8 @@ hundred works make one day's replacements a large share.
 
 ## 8. Verification
 
-Verified on 2026-12-14, the parser and replay again on 2026-12-15, and the Staatscourant
-formats on 2026-12-17:
+Verified on 2026-12-14, the parser and replay again on 2026-12-15, the Staatscourant
+formats on 2026-12-17, and `BesluitCompact` on 2026-12-22:
 
 - Hand run 3 on the home server (2026-12-17, 08:06 to 08:21 CET, a two-day lookback)
   fetched 648 publications, parsed 431 and failed 217 (33%), all Staatscourant, and was
@@ -459,7 +486,12 @@ formats on 2026-12-17:
   the 648 names a schema outside `source.toml`: the 21 insolvency lists are
   `op-undeclared/stcrt-insolventies`, and the STOP files are 3 `Kennisgeving-1.3.0` and 1
   `BesluitKlassiek`.
-- `uv run lawc replay nl_op`: 17/17 fixtures match (2026-12-17).
+- `BesluitCompact` (W39, 2026-12-22): the backfill probe of 2026-12-17 discovered 315
+  publications, parsed 314, and was quarantined by the one `BesluitCompact` file,
+  `stcrt-2026-45465`. Its raw file (sha256 checked) parses with this parser into four
+  provisions, none blank (`tekst-1`, `artikel-1`, `artikel-2`, and a `tekst-2` of 115,000
+  characters), and the sniff names it `stop-uitlevering/1.2.0/BesluitCompact`.
+- `uv run lawc replay nl_op`: 18/18 fixtures match (2026-12-22).
 - `uv run pytest tests/collectors/nl_op`: event-file and SRU readers, discovery on every
   route, the skipped-items counter, `fetch` with its metadata, the parser, the backfill,
   and the stack-backed test that a recorded `Verwijderd` withdraws a published

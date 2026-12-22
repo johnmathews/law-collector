@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 (§6 and §6.1 re-read against W38's diff, §6.1 against the re-parse's retention fix; [the re-parse tests](../tests/runs/test_reparse.py), [the run tests](../tests/runs/test_run_service.py), [cancelling a run](../tests/runs/test_cli_cancel.py), [the jobs](../tests/runs/test_run_jobs.py), [stalled jobs](../tests/runs/test_stalled_jobs.py), [dead publishes](../tests/runs/test_dead_publish.py); §8 against `lawc --help`). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-22 (re-read against W39's diff: nl_op's schema list, STOP renames, `stop.py` docstring and the `stcrt_stop_compact` fixture; framework, runs and CLI unchanged; [the nl_op tests](../tests/collectors/nl_op/test_op_staatscourant_formats.py), [the re-parse tests](../tests/runs/test_reparse.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
