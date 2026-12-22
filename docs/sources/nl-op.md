@@ -354,6 +354,9 @@ and the version in its public id. The shared reader's hardening is unchanged:
   comment, an external entity (XXE) and a billion-laughs payload
   (`test_op_run20_formats.py`).
 - The DTD is never read, resolved or requested.
+- A file with the accepted declaration followed by another one is still named
+  `op-dtd/offpublicatie-1.0` when its schema is sniffed, and is then refused when parsed.
+  It counts as a parse failure, not as drift, so it never publishes.
 
 Older files resurface whenever their record is modified (§4), so later windows may bring
 more of them. Any other DTD shape is drift and needs its own decision.
