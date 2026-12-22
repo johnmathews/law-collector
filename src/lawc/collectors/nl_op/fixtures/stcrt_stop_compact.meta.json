@@ -1,0 +1,110 @@
+{
+  "ref": {
+    "native_id": "stcrt-2026-45465",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-45465/1/xml/stcrt-2026-45465.xml",
+    "expression_native_id": "stcrt-2026-45465",
+    "language": "nl",
+    "route": "sru",
+    "hints": {
+      "collection": "stcrt",
+      "group": "2026",
+      "version": "1",
+      "metadata": [
+        [
+          "DC.title",
+          "",
+          "Ontwerp-Projectbesluit KRW IJssel, maatregelen Fraterwaard  "
+        ],
+        [
+          "DCTERMS.alternative",
+          "",
+          "Ontwerp-Projectbesluit KRW IJssel, maatregelen Fraterwaard"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-17"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "45465"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-45465"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "ruimtelijk plan of omgevingsdocument"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Infrastructuur en Waterstaat"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Ruimte en infrastructuur | Ruimtelijke ordening"
+        ],
+        [
+          "OVERHEIDop.steltVast",
+          "",
+          "/join/id/regdata/mnre1130/2026/pb_KRW_Fraterwaard_projectgebied/nld@2026-08-28"
+        ],
+        [
+          "OVERHEIDop.betreftProefversie",
+          "",
+          "/akn/nl/act/mnre1130/2026/000051/nld@2026-12-17"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM/1.29/xml/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM.xml"
+        ],
+        [
+          "OVERHEIDop.isOntwerp",
+          "",
+          "ja"
+        ]
+      ]
+    },
+    "note": "The one file that quarantined the backfill probe of 2026-12-17 (W39), trimmed from 184,434 to 11,520 bytes: the annex (WijzigBijlage) keeps section 1 with its introduction, 1.1 with its introduction and 1.1.2, and Bijlage I; the motivation (Motivering) keeps the introduction of section 1 and 2.2. Every other kept byte is the source's, in its order, except the signing official's name in the closing, replaced by the placeholder 'Mevrouw mr. X. Voorbeeld'. The metadata entries in hints are the repository's metadata record (metadata/metadata.xml, the record nl_op's fetch reads), recorded on 2026-12-22 through the fetch layer and parsed by parse_metadata, unedited. retrieved_at is when the XML was copied out of the blob store."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-45465/1/xml/stcrt-2026-45465.xml",
+  "retrieved_at": "2026-12-22T07:42:30+00:00",
+  "media_type": "application/xml"
+}

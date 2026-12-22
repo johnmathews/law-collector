@@ -63,6 +63,8 @@ def test_pin_disabled_until_backfilled_and_declared_schemas(nl_op: RegisteredSou
         "op-xsd/2012-3",
         "stop-uitlevering/1.2.0/Kennisgeving-1.3.0",
         "stop-uitlevering/1.2.0/BesluitKlassiek",
+        # The text model of the file that quarantined the backfill probe of 2026-12-17 (W39).
+        "stop-uitlevering/1.2.0/BesluitCompact",
         # A file that declares no schema, recognised as a court's insolvency list.
         "op-undeclared/stcrt-insolventies",
     )
