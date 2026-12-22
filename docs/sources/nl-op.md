@@ -306,7 +306,7 @@ bytes: the `noNamespaceSchemaLocation` of an `officiele-publicatie` file, or for
 delivery its two versions (below). It never returns null: a file that declares nothing is
 named too (below), so every file is counted. A name `source.toml` does not list is
 counted as schema drift, which quarantines the run (W10), and `parse` refuses the file.
-`source.toml` lists fifteen, named by `schema_from_location` and `stop.py` and grouped
+`source.toml` lists sixteen, named by `schema_from_location` and `stop.py` and grouped
 there by kind (XSD, STOP, none), so a new one is one line in its group:
 
 | Version | Declared as | What uses it | In run 3 |
@@ -316,9 +316,10 @@ there by kind (XSD, STOP, none), so a new one is one line in its group:
 | `OP/2012-04-13` | `.../OP/2012-04-13/xsd/op-xsd-2012-04-13.xsd` | the budget papers: the Miljoenennota, each chapter's bill and memorandum (37020, Prinsjesdag 2027), and the Najaarsnota with each chapter's supplementary budget (37060) | 0 (backfill run 20: 104) |
 | `oproepingen_schema_hoofdstroom/2014-04-22` | the bare file name `oproepingen_schema_2014-04-22_hoofdstroom.xsd` | oproepingen: bailiffs' notices | 85 |
 | `oproepingen_schema_hoofdstroom/2014-04-28` | the bare file name `oproepingen_schema_2014-04-28_hoofdstroom.xsd` (48), or its repository URL `.../oproepingen_schema_hoofdstroom/2014-04-28/xsd/oproepingen_schema_2014-04-28_hoofdstroom.xsd` (20) | oproepingen: courts, estates, the tax authorities' notices | 68 |
+| `op-xsd/2012-1` | `http://technische-documentatie.oep.overheid.nl/schema/op-xsd-2012-1` | older Handelingen items (sittings of 2019 to 2024) | 0 (run 21: 58) |
 | `op-xsd/2012-2` | `http://technische-documentatie.oep.overheid.nl/schema/op-xsd-2012-2` | royal honours | 2 |
 | `op-xsd/2012-3` | `.../schema/op-xsd-2012-3` | agencies' and ministries' notices of permit applications, permits and reports under the Omgevingswet | 37 |
-| `op-xsd-transitie/2014-05-15` | `http://schema.sdu.nl/schemas/koop/xsd/op-xsd-transitie/extern/2014-05-15/op-xsd-2014-05-15.xsd` | older Staatscourant `circulaire` and `regeling` files (2019 to 2026) | 0 (run 20: 7) |
+| `op-xsd-transitie/2014-05-15` | `http://schema.sdu.nl/schemas/koop/xsd/op-xsd-transitie/extern/2014-05-15/op-xsd-2014-05-15.xsd`, or the same path on `schema.acceptatie.sdu.nl` | older Staatscourant `circulaire` and `regeling` files (2019 to 2026) | 0 (run 20: 7; run 21: 4) |
 | `stop-uitlevering/1.2.0/Kennisgeving-1.3.0` | STOP delivery 1.2.0 around a `<Kennisgeving schemaversie="1.3.0">` | LVBB notices of environmental decisions (here three nature-protection decisions) | 3 |
 | `stop-uitlevering/1.2.0/Kennisgeving` | STOP delivery 1.2.0 around a `<Kennisgeving>` without a version | the same notices (a ministry's draft project decision open for comment) | 0 (run 20: 8) |
 | `stop-uitlevering/1.2.0/BesluitKlassiek` | STOP delivery 1.2.0 around a `<BesluitKlassiek>`, which carries no version | LVBB ministerial regulations | 1 |
@@ -334,7 +335,10 @@ parser needed no change for them; only the list in `source.toml` did. The same h
 run 20's `OP/2012-04-13` and transitie files, with two small changes: `inf` (a subscript,
 as in `CO<inf>2</inf>`) now continues its line, and `schema_from_location` knows SDU's
 `<name>/extern/<date>/<file>.xsd` shape, so that URL is named `op-xsd-transitie/2014-05-15`
-rather than kept whole.
+rather than kept whole. One file of run 21 declares the same path on
+`schema.acceptatie.sdu.nl`, an SDU test-host URL found in a published file; the same rule
+names it `op-xsd-transitie/2014-05-15`. Run 21's `op-xsd/2012-1` Handelingen items use
+the `handelingen` elements of `OP/2020-10-12`, so for them only the list changed.
 
 **One DTD.** `kv-tk-2011Z11755`, a written question of 2011 in the op-consolidated
 vocabulary, declares a DTD instead of an XSD:
@@ -444,8 +448,10 @@ say something the regulation does not. Dropping the deleted words would need a s
 to check against. Run 3 had none. Backfill run 20 had 14 such files, and they stay
 refused: 10 `BesluitKlassiek` files (7 with renvooi, 3 with `wijzigactie="verwijder"` on
 an `Al` or `Li`) and 4 `BesluitCompact-1.3.0` files (3 with renvooi, 1 with a removed
-`row`). Since W40 declares their text model, all 14 are parse failures, not drift. With
-14 real samples, a unit that reads renvooi can now be planned.
+`row`). Since W40 declares their text model, all 14 are parse failures, not drift. Backfill run 21 had 33 more: 25 `BesluitCompact-1.3.0` files with renvooi, 7
+`BesluitKlassiek` and 1 `BesluitCompact`, one of them with `wijzigactie="nieuweContainer"`
+(a new container), which is refused like any value other than `voegtoe`. With 47 real
+samples, a unit that reads renvooi can now be planned.
 
 ## 6. Golden fixtures
 
@@ -453,7 +459,7 @@ an `Al` or `Li`) and 4 `BesluitCompact-1.3.0` files (3 with renvooi, 1 with a re
 2026-12-14 from the repository (the XML byte-identical; the metadata entries in the
 reference's `hints`, as `fetch` builds them), one case per Staatscourant format of hand
 run 3 (2026-12-17), the `BesluitCompact` file of the backfill probe of 2026-12-17, one
-case per new format of backfill run 20 (W40), plus cases that must fail:
+case per new format of backfill runs 20 and 21 (W40), plus cases that must fail:
 
 | Case | What it covers |
 | --- | --- |
@@ -473,6 +479,7 @@ case per new format of backfill run 20 (W40), plus cases that must fail:
 | `stcrt_stop_kennisgeving_unversioned` | `stcrt-2026-31060`, the Defence ministry's notice of a draft project decision (`stop-uitlevering/1.2.0/Kennisgeving`, no text-model version): one block, `br` ends a line |
 | `stcrt_circulaire_transitie` | `stcrt-2019-66458-n1`, a 2021 rectification of a 2019 notice (`op-xsd-transitie/2014-05-15`): one block |
 | `kv_tk_questions_dtd` | `kv-tk-2011Z11755`, four written questions of 2011 that declare the DTD (`op-dtd/offpublicatie-1.0`) |
+| `h_tk_handelingen_2012_1` | `h-tk-20192020-28-6`, a 2019 plenary item holding over three motions (`op-xsd/2012-1`): the item title and three speaker turns |
 | `stcrt_oproeping_exploot` | invented (`stcrt-2026-90001`): a bailiff's public notice (`oproepingen_schema_hoofdstroom/2014-04-22`, the bare file name) |
 | `stcrt_oproeping_curatele` | invented (`stcrt-2026-90002`): a court's guardianship notice (`oproepingen_schema_hoofdstroom/2014-04-28`, the repository URL) |
 | `stcrt_onderscheidingen` | invented (`stcrt-2026-90003`): royal honours (`op-xsd/2012-2`): an `artikel` with a table |
@@ -503,7 +510,10 @@ banned, so the 1.6 KB rectification, which names nobody, was chosen instead. Fou
 byte-identical. The Natura 2000 amendment is trimmed by whole elements, and the
 signing official's name is replaced by "drs. X. Voorbeeld" in both closings. Their
 metadata records are the ones run 20 fetched and stored, read from the blob store, not
-requested again.
+requested again. Run 21's Handelingen case is byte-identical and names only the chair and
+one member of parliament, both speaking in office in a plenary sitting whose record the
+Tweede Kamer publishes itself, so no private person appears. Its metadata record is the
+one run 21 stored.
 
 The discovery tests replay recorded event files of 2026-12-11 and 2026-12-14, trimmed to
 the events of a few dozen publications (every kept line is byte-identical), and the
@@ -577,7 +587,14 @@ formats on 2026-12-17, `BesluitCompact` on 2026-12-22, and run 20's formats on 2
   none is drift: every sniffed name is in `source.toml`. The largest provision has
   954,211 characters. The 18 fixtures that existed before W40 replay unchanged with
   the change in place, before `--update`.
-- `uv run lawc replay nl_op`: 23/23 fixtures match (2026-12-22).
+- Run 21's formats (W40, 2026-12-22): the 110 raw files backfill run 21 (window 2) failed
+  to parse (sha256 checked) were parsed again the same way. 76 parse: 58 `op-xsd/2012-1`
+  Handelingen items, 12 `BesluitCompact-1.3.0`, 4 transitie and 2 `Kennisgeving`. 33 are
+  refused (renvooi or a `wijzigactie` other than `voegtoe`). One is still drift:
+  `stcrt-2008-16-p33-SC84272`, in the pre-2009 Staatscourant markup (root `<stcart>`, no
+  declared schema), which nl_op does not read yet, so run 21 stays quarantined until it
+  is taught.
+- `uv run lawc replay nl_op`: 24/24 fixtures match (2026-12-22).
 - `uv run pytest tests/collectors/nl_op`: event-file and SRU readers, discovery on every
   route, the skipped-items counter, `fetch` with its metadata, the parser, the backfill,
   and the stack-backed test that a recorded `Verwijderd` withdraws a published

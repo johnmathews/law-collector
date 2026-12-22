@@ -61,6 +61,7 @@ def test_pin_disabled_until_backfilled_and_declared_schemas(nl_op: RegisteredSou
         "OP/2012-04-13",
         "oproepingen_schema_hoofdstroom/2014-04-22",
         "oproepingen_schema_hoofdstroom/2014-04-28",
+        "op-xsd/2012-1",
         "op-xsd/2012-2",
         "op-xsd/2012-3",
         "op-xsd-transitie/2014-05-15",

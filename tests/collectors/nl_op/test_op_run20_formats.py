@@ -3,8 +3,10 @@
 Run 20 failed 143 files (docs/sources/nl-op.md §5): the 2012-04-13 OP schema of the
 budget papers, STOP `BesluitCompact-1.3.0`, a STOP `Kennisgeving` without a version, the
 SDU `op-xsd-transitie` URL, one 2011 kamervraag that declares the officiele-publicaties
-DTD, and ten deliberate refusals (renvooi and `wijzigactie="verwijder"`). Each new shape
-has a golden fixture; its `note` says what was trimmed or replaced.
+DTD, and ten deliberate refusals (renvooi and `wijzigactie="verwijder"`). Run 21 (window 2)
+added the 2012-1 op-xsd schema of older Handelingen items and the transitie URL on SDU's
+acceptance host. Each new shape has a golden fixture; its `note` says what was trimmed or
+replaced.
 
 The DTD is accepted narrowly: only `DTD_DOCTYPE`, byte for byte, in the prolog, with no
 internal subset, is removed before the hardened reader (`nl_bwb/_xml.read_xml`, which is
@@ -31,6 +33,7 @@ BUDGET = "OP/2012-04-13"
 COMPACT_1_3 = "stop-uitlevering/1.2.0/BesluitCompact-1.3.0"
 NOTICE = "stop-uitlevering/1.2.0/Kennisgeving"
 TRANSITIE = "op-xsd-transitie/2014-05-15"
+HANDELINGEN_2012_1 = "op-xsd/2012-1"
 UNDECLARED = "<none>"
 REFUSED = "DOCTYPE or ENTITY"
 
@@ -72,6 +75,7 @@ def lines(document: NormalizedDocument, path: str) -> list[str]:
         ("stcrt_stop_kennisgeving_unversioned", NOTICE),
         ("stcrt_circulaire_transitie", TRANSITIE),
         ("kv_tk_questions_dtd", DTD_SCHEMA),
+        ("h_tk_handelingen_2012_1", HANDELINGEN_2012_1),
     ],
 )
 def test_the_run_names_each_new_format_and_it_is_declared(
@@ -231,6 +235,12 @@ def test_an_unversioned_stop_notice_is_one_block(nl_op: RegisteredSource) -> Non
             "op-xsd-2014-05-15.xsd",
             TRANSITIE,
         ),
+        # SDU's acceptance (test) host, as one published file of run 21 declares it.
+        (
+            "http://schema.acceptatie.sdu.nl/schemas/koop/xsd/op-xsd-transitie/extern/"
+            "2014-05-15/op-xsd-2014-05-15.xsd",
+            TRANSITIE,
+        ),
         # The shape needs a URL, the "extern" directory, a date and an XSD file.
         (
             "op-xsd-transitie/extern/2014-05-15/op-xsd-2014-05-15.xsd",
@@ -267,6 +277,31 @@ def test_a_transitie_circulaire_is_one_block(nl_op: RegisteredSource) -> None:
     assert document.work.metadata["requires"] == "stcrt-2019-66458"
     assert [p.path for p in document.provisions] == ["tekst-1"]
     assert lines(document, "tekst-1")[1].startswith("In de Staatscourant van 2 december 2019")
+
+
+# --- op-xsd/2012-1: older Handelingen items (run 21) ------------------------------------ #
+
+
+def test_the_2012_1_location_names_op_xsd_2012_1() -> None:
+    location = "http://technische-documentatie.oep.overheid.nl/schema/op-xsd-2012-1"
+    assert schema_from_location(location) == HANDELINGEN_2012_1
+
+
+def test_a_2012_1_handelingen_item_has_one_block_per_turn(nl_op: RegisteredSource) -> None:
+    """h-tk-20192020-28-6, a 2019 plenary item: the item title, then one block per speaker's
+    turn, each led by the speaker line."""
+    document = parse(nl_op, "h_tk_handelingen_2012_1")
+    assert document.work.type == "handelingen"
+    assert document.expression.published_on == date(2020, 1, 16)
+    assert document.expression.authoritative is False
+    assert [p.path for p in document.provisions] == [
+        "tekst-1",
+        "spreekbeurt@1",
+        "spreekbeurt@2",
+        "spreekbeurt@3",
+    ]
+    assert lines(document, "spreekbeurt@2")[0] == "De heer Van Raan (PvdD):"
+    assert lines(document, "spreekbeurt@3")[-1] == "Daartoe wordt besloten."
 
 
 # --- the one DTD-declared file ----------------------------------------------------------- #

@@ -92,10 +92,31 @@ So run 20's window, 2026-06-16 to 2026-12-21, returned some older publications w
 
 Older formats come with them. This is documented in `docs/sources/nl-op.md` §4.
 
-## 7. Next
+## 7. Run 21 (window 2)
 
-- Release, then rerun window 1 on the server. Expect 14 refusals and no drift from this list.
-- Windows 2-4 may add formats. Each new STOP version or XSD URL with a known vocabulary is one `source.toml` line, one pinned name and ideally one fixture.
+Backfill run 21 (2025-12-16 to 2026-06-15) failed 110 of 16,862 files and was quarantined
+by schema drift only. Parsed again with this branch:
+
+- 58 Handelingen items of 2019 to 2024 declare `op-xsd/2012-1`. Their markup is the
+  `handelingen` vocabulary the parser already reads, so one `source.toml` line and a
+  byte-identical fixture (`h_tk_handelingen_2012_1`) cover them.
+- One transitie file names SDU's acceptance host (`schema.acceptatie.sdu.nl`). The
+  "extern" rule already names it `op-xsd-transitie/2014-05-15`; a test pins that.
+- 12 `BesluitCompact-1.3.0`, 4 transitie and 2 `Kennisgeving` files already parse.
+- 33 are refused (renvooi, or a `wijzigactie` other than `voegtoe`, including a new
+  `nieuweContainer`).
+- One file, `stcrt-2008-16-p33-SC84272`, is in the pre-2009 Staatscourant markup (root
+  `<stcart>`, no declaration). It is not taught here: the owner decides after windows 3
+  and 4 show how many there are.
+
+The speaker line of this fixture reads `De voorzitter :`, with a space, because the
+source breaks the line inside `<naam>` before the colon. The text is otherwise exact;
+whitespace handling is unchanged.
+
+## 8. Next
+
+- Release, then re-read windows 1 and 2 on the server (`lawc reparse nl_op --run N --all`). Expect 14 and 33 refusals, and no drift except run 21's one `<stcart>` file.
+- Windows 3 and 4 may add formats. Each new STOP version or XSD URL with a known vocabulary is one `source.toml` line, one pinned name and ideally one fixture.
 - Open owner questions:
   - a renvooi unit;
   - splitting long memoranda.
