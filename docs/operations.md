@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-22. **Last verified:** 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -134,6 +134,24 @@ incident, as a publishable worker run does, except while a heal session is inves
 A release does not heal an incident a newer run opened or joined: that incident stays open,
 and the output's `left_open` names the newer failing run.
 
+**Before `lawc release` of a re-parse run** (a run whose `stats.reparse_of` is set, held
+by the unverified or hold rule), check that no later run of the source withdrew
+anything: `lawc release` and the republish do not repeat the re-parse's withdrawal
+check. Every run of the source with a higher id than the re-parse run must be finished
+and have `stats.withdrawn` 0, or be `publishable` with `stats.publish.unknown_withdrawals`
+0 (the criteria of `refuse_later_runs`,
+[collectors §6.1](collectors.md#61-re-parsing-a-runs-failures-lawc-reparse), step 1):
+
+```sql
+select id, status, verdict, stats->'withdrawn' as withdrawn,
+       stats->'publish'->'unknown_withdrawals' as unknown_withdrawals
+from run where source_id = (select source_id from run where id = <run id>)
+  and id > <run id> order by id;
+```
+
+If any row fails that test, do not release: collect the window again. The same check in
+the release itself is a follow-up.
+
 **Re-parsing a backfill's parse failures.** After a parser fix, `lawc reparse <source>
 --run <run id>` re-parses what the backfill failed to parse from the raw files already
 stored, with no request to the source, as a new run judged and published as any backfill
@@ -148,7 +166,75 @@ docker compose -f compose.prod.yml run --rm --name lawc-reparse \
 
 The printed `reparse` block says how many documents paired with a stored file (by the
 hash the run recorded, or by the source's key), how many are `missing` or `ambiguous`,
-and which discovery answers were stored after the run (`discovery_newer_than_run`).
+and which discovery answers were stored after the run (`discovery_newer_than_run`). For
+nl_op it also counts the `metadata.xml` files read from storage (`companion_served`),
+and names those fetched again since the run (`companion_newer_than_run`).
+
+It refuses (exit 2, nothing written) while it could publish something the source
+withdrew: when a later run of the source is still running or has no withdrawal count
+(wait for it), when a later run withdrew works and was not published with every
+withdrawal tombstoned (`publishable` with `unknown_withdrawals` 0), and when the run
+itself withdrew works that way. It checks the later runs again under the source's
+run lock when it starts reading. Collect the window again instead
+([collectors §6.1](collectors.md#61-re-parsing-a-runs-failures-lawc-reparse), step 1).
+
+**Re-reading a quarantined backfill (`--all`).** When a backfill window was quarantined
+as a whole (too many parse failures, or schema drift), its good documents never
+published either. Once the parser or `source.toml` is fixed and deployed, `lawc reparse
+<source> --run <run id> --all` re-reads every document of that window from storage, its
+staged documents from their rows and its failures from the stored files, as a new run
+judged and published as any backfill
+([collectors §6.2](collectors.md#62-re-reading-a-whole-quarantined-run-lawc-reparse---all)).
+It sends no request to the source and leaves the quarantined run as it is. Run it in a
+one-off container, as above:
+
+```bash
+docker compose -f compose.prod.yml run --rm --name lawc-reparse \
+  worker reparse <source> --run <run id> --all
+```
+
+- It refuses (exit 2, nothing written) a run that is not quarantined, a run with
+  parse failures that its `failed_snapshots` does not name completely (a run from before
+  W38, or past the 10,000 cap), a run that has lost staged rows, a run that staged or
+  recorded any withdrawal, and a run the source refused (any blocked request, whatever
+  its verdict: wait for the next run, never work around a block). Like a re-parse
+  without `--all`, it also refuses while any later run of the source is still running
+  or has no withdrawal count (wait for it), or withdrew works without being published
+  with every withdrawal tombstoned (`publishable`, `unknown_withdrawals` 0). An
+  abandoned later run keeps refusing: collect the window again. The message names the
+  run ids and the command that fits instead.
+- The documents the run could not fetch, or that failed an integrity check, are not
+  re-read but carried: the new run counts them as the quarantined run did
+  (`carried_failures` in the printed `reparse` block), so a window quarantined for too
+  many fetch failures stays quarantined. Collect such a window again. A quarantined
+  run's staged rows stay until someone deletes them (§10.8), so do not delete the rows of
+  a run you mean to re-read.
+- Run it soon after the fix lands. The staged documents do not depend on timing, but
+  the failures are found through the stored discovery answers, and the daily run fetches
+  the last days of a recent window again: a failure missing from a newer answer comes
+  out `not_rediscovered`, and the run is quarantined again. Then collect that window
+  again instead.
+- **nl_op before its enabling PR.** Re-read each quarantined nl_op backfill window with
+  `--all` **before** the PR that enables nl_op's daily schedule lands: the daily run
+  rereads the last two days with the same SRU URLs and would overwrite the stored answers
+  the failures need.
+- **Re-parse before a source's daily schedule is enabled.** The withdrawal rule blocks
+  every re-parse of a source's earlier runs, with or without `--all`, for good, once any
+  later run of that source has `unknown_withdrawals` above 0 (or did not finish). Daily
+  runs see withdrawals, so enabling a schedule soon closes the door. Today nl_bwb has
+  three such runs, so its earlier windows can only be collected again; eu_cellar and
+  nl_op have none, so the planned re-parses (eu_cellar run 7 without `--all`, the nl_op
+  windows with `--all`) cost nothing **if they run before eu_cellar's and nl_op's daily
+  schedules are enabled**. The way out afterwards is a follow-up: an owner override that
+  names the later run ids the owner has checked.
+- Measured on the local stack: 3,000 documents in about 73 s, with a peak of about
+  120 MB of memory; the memory does not grow with the window (rows are read 500 at a
+  time), the time does, roughly linearly.
+- **Afterwards**, once the new run has published, the quarantined run's staged rows
+  are a housekeeping candidate (§10.8 step 3), and deleting them needs the owner's yes,
+  like any held or quarantined run's. A re-parse refused under the lock, or failing
+  part-way, ends quarantined and keeps the staged rows it wrote before it stopped. They
+  cost disk only, never a publish, and go with the same owner-approved cleanup.
 
 **Rolling back.** Set `LAWC_IMAGE_TAG=sha-<short sha>` (a tag `release.yml` pushed) in
 `.env` and run `up` again. If the newer image added a migration, first downgrade with the
@@ -253,7 +339,11 @@ set `enabled = false` in a pull request; once merged, the next image's worker no
 schedules it, and a run in progress finishes. To stop all collection at once, without a
 release: `docker compose -f compose.prod.yml stop worker`. That stops webhook deliveries
 too; the API keeps serving. A source that blocks us is never worked around (`CLAUDE.md`).
-Switching a source on: [sources §5](sources/README.md#5-launch).
+Switching a source on: [sources §5](sources/README.md#5-launch). **First run every
+planned `lawc reparse` of that source's earlier windows** (for eu_cellar, run 7's
+failures; for nl_op, each quarantined window with `--all`): once its daily runs see a
+withdrawal of a work never published, the re-parse refuses them for good (§2,
+"Re-parse before a source's daily schedule is enabled").
 
 ## 7. The repair agent
 
@@ -721,7 +811,8 @@ kinds **for ever**:
 It also skips a source whose run lock is held, so a long backfill delays its source's
 pruning. Ask the owner before deleting a held or quarantined run's staged documents. A
 good case is a run superseded by a later published run of the same window, and named
-by no planned `lawc reparse` (a re-parse reads its run's staged rows). Delete only
+by no planned `lawc reparse` (a re-parse reads its run's staged rows; `--all` needs
+every one), or a quarantined run whose `lawc reparse --all` has since published. Delete only
 while that source's run lock is free (no run of the source is `running`), and in
 batches, so that no transaction holds a run's staging for long:
 

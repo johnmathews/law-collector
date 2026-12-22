@@ -79,7 +79,8 @@ class ToyApi:
 
     `feed_gate`, when set, makes the feed wait until the test opens it (to hold a run
     open while a second one starts). `requests` records every request; `etags` answers
-    conditional requests for a document with 304.
+    conditional requests for a document with 304; `last_modified` sends a document's
+    Last-Modified header.
     """
 
     items: list[dict[str, Any]] = field(default_factory=list)
@@ -87,6 +88,7 @@ class ToyApi:
     statuses: dict[str, int] = field(default_factory=dict)
     feed_status: int = 200
     etags: dict[str, str] = field(default_factory=dict)
+    last_modified: dict[str, str] = field(default_factory=dict)
     feed_gate: asyncio.Event | None = None
     feed_entered: asyncio.Event = field(default_factory=asyncio.Event)
     requests: list[httpx2.Request] = field(default_factory=list)
@@ -120,6 +122,8 @@ class ToyApi:
         headers = {"Content-Type": "application/json"}
         if etag is not None:
             headers["ETag"] = etag
+        if native_id in self.last_modified:
+            headers["Last-Modified"] = self.last_modified[native_id]
         return httpx2.Response(200, content=self.documents[native_id], headers=headers)
 
     def transport(self) -> httpx2.MockTransport:
@@ -134,6 +138,43 @@ def toy_api() -> ToyApi:
 @pytest.fixture
 def blobstore() -> InMemoryBlobStore:
     return InMemoryBlobStore()
+
+
+class NoNetwork(httpx2.AsyncBaseTransport):
+    """A run's transport that records every request and fails it."""
+
+    def __init__(self) -> None:
+        self.calls: list[httpx2.Request] = []
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        self.calls.append(request)
+        msg = f"a request was sent: {request.method} {request.url}"
+        raise AssertionError(msg)
+
+
+@pytest.fixture
+def real_network(monkeypatch: pytest.MonkeyPatch) -> list[httpx2.Request]:
+    """Every request that reaches httpx's real network transport, recorded, then failed.
+
+    A re-parse swaps the run's transport for `StoredResponses`, so a request that leaves
+    the process could only go through httpx's own network transport. Raising alone is not
+    enough to see it: a run counts an exception in a fetch as a fetch failure and goes on.
+    So the request is recorded first; a test asserts the list is empty after the run."""
+    calls: list[httpx2.Request] = []
+
+    async def record(self: object, request: httpx2.Request) -> httpx2.Response:
+        calls.append(request)
+        msg = f"a request reached the network: {request.method} {request.url}"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", record)
+    return calls
+
+
+@pytest.fixture
+def no_network(real_network: list[httpx2.Request]) -> NoNetwork:
+    """`NoNetwork`, for a re-parse's environment; httpx's real network is recorded too."""
+    return NoNetwork()
 
 
 MakeEnvironment = Callable[..., RunEnvironment]
