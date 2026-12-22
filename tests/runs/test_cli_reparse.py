@@ -168,3 +168,98 @@ async def test_reparse_exits_3_while_the_source_is_busy(
     async with source_lock(cli_env.engine, source_id, toy.key):
         assert await cli.main_async(["reparse", "toy_source", "--run", str(past)]) == 3
     assert "toy_source" in capsys.readouterr().err
+
+
+# --- --all (W41) ----------------------------------------------------------------------- #
+
+
+async def _quarantined_past_run(
+    env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> int:
+    """A backfill the health rules quarantine (it fails to parse B, 1 of 2); A stays
+    staged. The parser is fixed afterwards."""
+    real = toy.collector_class.parse
+
+    def broken(self: Any, raw: RawSnapshot) -> Any:
+        if raw.ref.native_id == "B":
+            msg = "a parser bug"
+            raise ParseError(msg)
+        return real(self, raw)
+
+    for name in ("A", "B"):
+        toy_api.add(name, version=f"{name}@2026-01-01")
+    monkeypatch.setattr(toy.collector_class, "parse", broken)
+    outcome = await run_pipeline(env, toy, kind=RunKind.BACKFILL, window=WINDOW)
+    assert outcome.publish.verdict is RunVerdict.QUARANTINED
+    monkeypatch.setattr(toy.collector_class, "parse", real)
+    env.transport = NoNetwork()
+    return outcome.run.run_id
+
+
+async def test_reparse_all_exits_0_when_every_document_is_published(
+    cli_env: RunEnvironment,
+    toy_registry: Registry,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    real_network: list[httpx2.Request],
+) -> None:
+    past = await _quarantined_past_run(cli_env, toy, toy_api, monkeypatch)
+    capsys.readouterr()
+
+    assert await cli.main_async(["reparse", "toy_source", "--run", str(past), "--all"]) == 0
+    assert real_network == []  # nothing left the process
+
+    printed = json.loads(capsys.readouterr().out)
+    assert (printed["parsed"], printed["failed"]) == (2, 0)
+    assert printed["verdict"] == RunVerdict.PUBLISHABLE.value
+    assert printed["reparse"]["selection"] == "all"
+    assert (printed["reparse"]["from_staged"], printed["reparse"]["by_recorded_hash"]) == (1, 1)
+
+
+async def test_reparse_all_exits_1_when_the_new_run_is_quarantined(
+    cli_env: RunEnvironment,
+    toy_registry: Registry,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    real_network: list[httpx2.Request],
+) -> None:
+    past = await _quarantined_past_run(cli_env, toy, toy_api, monkeypatch)
+    real = toy.collector_class.parse
+
+    def still_broken(self: Any, raw: RawSnapshot) -> Any:
+        if raw.ref.native_id == "B":
+            msg = "still broken"
+            raise ParseError(msg)
+        return real(self, raw)
+
+    monkeypatch.setattr(toy.collector_class, "parse", still_broken)
+    capsys.readouterr()
+
+    assert await cli.main_async(["reparse", "toy_source", "--run", str(past), "--all"]) == 1
+    assert real_network == []  # nothing left the process
+    assert "quarantined" in capsys.readouterr().err
+
+
+async def test_reparse_all_exits_2_for_a_run_that_is_not_quarantined(
+    cli_env: RunEnvironment,
+    toy_registry: Registry,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    real_network: list[httpx2.Request],
+) -> None:
+    past = await _past_run(cli_env, toy, toy_api, monkeypatch)  # publishable
+    capsys.readouterr()
+
+    assert await cli.main_async(["reparse", "toy_source", "--run", str(past), "--all"]) == 2
+    assert real_network == []  # nothing left the process
+    err = capsys.readouterr().err
+    assert "is publishable" in err and f"lawc reparse toy_source --run {past}" in err

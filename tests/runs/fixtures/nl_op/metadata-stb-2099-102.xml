@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<metadata_gegevens>
+  <metadata name="DC.identifier" content="stb-2099-102" />
+  <metadata name="DC.title" content="Synthetisch besluit 102" />
+  <metadata name="DC.type" scheme="OVERHEIDop.Staatsblad" content="Besluit" />
+  <metadata name="DCTERMS.language" scheme="XSD.language" content="nl" />
+  <metadata name="DCTERMS.available" scheme="OVERHEID.Datum" content="2026-12-11" />
+  <metadata name="DCTERMS.issued" scheme="OVERHEID.Datum" content="2026-12-10" />
+  <metadata name="OVERHEIDop.publicationName" content="Staatsblad" />
+</metadata_gegevens>

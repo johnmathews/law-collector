@@ -37,9 +37,10 @@ Sources:
     lawc release <run_id>        publish a run the pipeline held for review, and heal the
                                  source's open incident (docs/operations.md §2)
     lawc publish <run_id>        publish again a run whose publish died (docs/pipeline.md §8)
-    lawc reparse <source> --run N
+    lawc reparse <source> --run N [--all]
                                  re-parse a backfill's parse failures from the stored raw
-                                 files, with no request to the source, as a new run
+                                 files, with no request to the source, as a new run; with
+                                 --all, every document of a quarantined backfill
                                  (docs/collectors.md §6.1)
     lawc runs cancel <run_id> [--reason TEXT]
                                  mark a run stopped by hand `cancelled`, so nothing
@@ -294,6 +295,13 @@ def _parser() -> argparse.ArgumentParser:
         metavar="N",
         help="the finished backfill whose parse failures to re-parse",
     )
+    reparse.add_argument(
+        "--all",
+        dest="all_documents",
+        action="store_true",
+        help="re-read every document of the quarantined backfill N from storage (its "
+        "staged documents and its parse failures), not only its failures",
+    )
 
     runs = commands.add_parser("runs", help="manage runs")
     run_commands = runs.add_subparsers(dest="runs_command", required=True)
@@ -452,7 +460,8 @@ def _judged(key: str, summary: dict[str, Any], run: RunOutcome, publish: Publish
 
 
 async def _reparse(args: argparse.Namespace, settings: Settings) -> int:
-    """Re-parse run N's parse failures from storage as a new run (`lawc.runs.reparse`)."""
+    """Re-parse run N's parse failures (with --all, every document) from storage as a new
+    run (`lawc.runs.reparse`)."""
     try:
         source = load_registry().get(args.source)
     except UnknownSourceError as error:
@@ -460,7 +469,9 @@ async def _reparse(args: argparse.Namespace, settings: Settings) -> int:
         return EXIT_USAGE
     environment = open_environment(settings)
     try:
-        outcome = await reparse_run(environment, source, args.run_id)
+        outcome = await reparse_run(
+            environment, source, args.run_id, all_documents=args.all_documents
+        )
     except SourceBusyError as error:
         _error(str(error))
         return EXIT_BUSY

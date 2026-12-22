@@ -41,19 +41,56 @@ staged, judged by the usual rules and published only if publishable.
   since run N, or today's collector leaves it out) is a `not_rediscovered` failure,
   counted and named, and a fetch failure to the health rules (`ReparsePlan.lost`).
 
+- **A collector whose `fetch` reads more than the document** (nl_op: the publication's
+  `metadata.xml`, put in `hints["metadata"]`) re-fetches a failure through its own
+  `fetch`, with the document's URL pinned to the file run N recorded
+  (`StoredResponses.pinned`); every other URL it asks for (a companion) is answered from
+  `fetch_state`, and one stored after run N is counted and named in
+  `companion_newer_than_run`, apart from discovery's. `retrieved_at` is then set back to
+  the recorded file's `raw_snapshot.created_at`, never the fetch's "now". A collector
+  with the default `fetch`, or with a pairing key (eu_cellar), is read from the blob
+  store directly, as before.
+
+**`--all` (W41, `all_documents`).** Every document of a quarantined backfill, not only
+its failures, into a new run, still with no request: the documents run N staged are
+read back from their `staged_item` rows (by id, in batches, never all at once), each
+from `blob(raw_sha256)` with its staged reference, as run N's fetch left it (hints
+included), its staged `retrieved_at` and its integrity record (so a source that
+declares digests keeps `expression.metadata["integrity"]`). These need no discovery and
+no `fetch_state`. Its parse failures then go through the replay above, leaving out any
+expression already read from staging; a run without parse failures does no replay.
+Run N's failures at every other stage (fetch, integrity) are **carried**: each comes
+back as a reference whose fetch fails at its original stage, so the new run counts it
+in `failures` (and in the health rules' fetch and integrity rates, over the same
+denominator as run N) and names it as run N did (`ReparsePlan.carried`). Refused for
+`--all`, besides the refusals below: a run whose verdict is not `quarantined`
+(publishable, held, blocked or not judged: each message names the command that fits),
+a run with parse failures that `failed_snapshots` does not name completely, a run that
+no longer holds one staged document row per parsed document, a run that staged a
+withdrawal (re-staging its documents without it could publish withdrawn text), and a
+run the source refused (`fetch_outcomes.blocked`).
+
+Both modes refuse a run whose own withdrawals are not all tombstoned
+(`_refuse_own_withdrawals`), and refuse while a later run of the source is unfinished
+or could have withdrawn what the re-parse would publish (`refuse_later_runs`), checked
+once before anything is written and again under the source's run lock when the
+re-parse's backfill starts (a refusal there fails the new run before it reads
+anything).
+
 Refused before anything is written (`ReparseRefusedError`): an unknown run, a run of
 another source, a run that has not finished or did not succeed, one without a window
-(not a backfill), one without parse failures, a re-parse itself, and a run selected
-by elimination that did not publish and has lost staged rows to the retention (its
-good documents were never published, so the re-parse could not tell them from its
-failures). The source's run
+(not a backfill), one without parse failures (without `--all`), a re-parse itself, and
+a run selected by elimination that did not publish and has lost staged rows to the
+retention (its good documents were never published, so the re-parse could not tell
+them from its failures). The source's run
 lock is taken as any run takes it: a re-parse fails with `SourceBusyError` while another
 run of the source goes.
 """
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, date, datetime
 from typing import Any, Protocol, runtime_checkable
@@ -80,7 +117,9 @@ from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, FetchState, Run, RunKind, RunStatus, RunVerdict, Source, Work
 from lawc.db.models import RawSnapshot as RawSnapshotRow
 from lawc.db.models.staging import StagedItem, StagedItemKind
+from lawc.fetch.fetcher import verify_body
 from lawc.fetch.metrics import FetchMetrics
+from lawc.fetch.result import Integrity, IntegrityMismatch
 from lawc.pipeline.publish import PublishOutcome
 from lawc.pipeline.service import PipelineOutcome, run_pipeline
 from lawc.pipeline.verdicts import VerdictProvider
@@ -101,6 +140,8 @@ MAX_NAMED = 1000
 SNAPSHOT_MISSING, SNAPSHOT_AMBIGUOUS = "snapshot_missing", "snapshot_ambiguous"
 NOT_REDISCOVERED = "not_rediscovered"
 """The failure stage of a parse failure run N recorded that the replay did not list."""
+STAGED_BATCH = 500
+"""Staged rows `--all` reads per query: memory stays bounded however large run N."""
 
 
 class ReparseRefusedError(ValueError):
@@ -185,6 +226,14 @@ class PastRun:
     named: dict[str, tuple[str, str | None]]
     """expression_native_id -> (native_id, url), for the parse failures
     `stats.failed_documents` names (the first 50)."""
+    all_documents: bool = False
+    """`--all`: re-read every document run N staged, then its parse failures."""
+    carried: dict[str, int] = field(default_factory=dict)
+    """`--all`: run N's failure counts at every stage other than parsing."""
+    carried_named: tuple[dict[str, Any], ...] = ()
+    """`--all`: the `failed_documents` entries of those failures (run N's first 50)."""
+    staged_rows: int = 0
+    """`--all`: run N's staged document rows when it was loaded (its `parsed_count`)."""
 
 
 def _complete(stats: dict[str, Any], parse_failures: int) -> bool:
@@ -262,8 +311,221 @@ def _backfill_route(source: RegisteredSource, run_id: int, name: object) -> str 
     return route.name if route.backfill else None
 
 
-async def load_past_run(env: RunEnvironment, source: RegisteredSource, run_id: int) -> PastRun:
-    """Run N as a re-parse needs it; ReparseRefusedError when it cannot be re-parsed."""
+async def _staged_counts(env: RunEnvironment, run_id: int) -> dict[StagedItemKind, int]:
+    """Run N's staged rows by kind (documents, withdrawals)."""
+    async with env.session_factory() as session:
+        rows = await session.execute(
+            select(StagedItem.kind, func.count())
+            .where(StagedItem.run_id == run_id)
+            .group_by(StagedItem.kind)
+        )
+        return {kind: int(count) for kind, count in rows}
+
+
+async def _staged_documents(env: RunEnvironment, run_id: int) -> int:
+    return (await _staged_counts(env, run_id)).get(StagedItemKind.DOCUMENT, 0)
+
+
+def _carried(stats: dict[str, Any]) -> dict[str, int]:
+    """Run N's failure counts at every stage other than parsing (fetch, integrity, ...),
+    from `stats.failures`, as the health rules read them."""
+    failures = stats.get("failures") or {}
+    return {
+        stage: int(count)
+        for stage, count in sorted(failures.items())
+        if stage not in PARSE_STAGES and isinstance(count, int) and count > 0
+    }
+
+
+def _carried_named(stats: dict[str, Any]) -> tuple[dict[str, Any], ...]:
+    """The failures `stats.failed_documents` names at a stage other than parsing."""
+    return tuple(
+        item
+        for item in stats.get("failed_documents") or ()
+        if isinstance(item, dict)
+        and isinstance(item.get("stage"), str)
+        and item["stage"] not in PARSE_STAGES
+    )
+
+
+MAX_LISTED = 20
+"""Later run ids a refusal names, at most."""
+
+
+def _refuse_blocked_for_all(run_id: int, stats: dict[str, Any]) -> None:
+    """`--all` never re-reads a run the source refused, whatever its stored verdict: its
+    collection is incomplete, and the blocked rule's answer is to wait, never to work
+    around the block."""
+    outcomes = stats.get("fetch_outcomes")
+    blocked = outcomes.get("blocked", 0) if isinstance(outcomes, dict) else 0
+    if isinstance(blocked, int) and blocked > 0:
+        requests = "request" if blocked == 1 else "requests"
+        msg = (
+            f"run {run_id}: the source refused {blocked} {requests} (a WAF, a bot challenge "
+            "or HTTP 403), so the run is incomplete and --all cannot re-read it. Never work "
+            "around a block: wait for the next run, and if it persists, ask the source's owner"
+        )
+        raise ReparseRefusedError(msg)
+
+
+async def refuse_later_runs(
+    env: RunEnvironment,
+    key: str,
+    past_id: int,
+    source_id: int,
+    window: tuple[str, str],
+    *,
+    own_run: bool = False,
+) -> None:
+    """Refuse a re-parse of run N (both modes) while a later run of the source could have
+    withdrawn something it would publish. One coarse rule, closed on missing data.
+
+    A later run is every run of the source with a higher id than run N: ids only
+    increase, and run rows are written one at a time under the source's run lock
+    (`run_source`), so id order is start order without trusting the database clock. A
+    withdrawal of a work that was never published writes no tombstone
+    (publish only counts it in `unknown_withdrawals`), and a quarantined or held run
+    applies none of its withdrawals, so no row can be trusted to say what a later run
+    withdrew. Each later run refuses unless it is finished and either withdrew nothing
+    (`stats.withdrawn` is 0) or was published with every withdrawal tombstoned (verdict
+    `publishable` and `stats.publish.unknown_withdrawals` exactly 0): a tombstoned
+    work stays withdrawn, and publish refuses an older copy (`stale`). So it refuses:
+
+    - a run still running, or one without a whole-number `stats.withdrawn` (unfinished,
+      abandoned or failed before its stats were written): wait for it;
+    - a run with `stats.withdrawn` above 0 that is not publishable, or whose
+      `unknown_withdrawals` is missing or not 0: collect the window again.
+
+    Run once before anything is written (`load_past_run`) and again under the source's
+    run lock at the start of the re-parse's backfill (`own_run`), so no run can start
+    between the check and the publish. There the re-parse's own run, which is running,
+    is left out: it is the source's newest run, since every run row is written under
+    that lock (`run_source`), so it is left out only while it is the newest and running.
+    """
+    withdrawn = Run.stats["withdrawn"]
+    unknown = Run.stats["publish"]["unknown_withdrawals"]
+    async with env.session_factory() as session:
+        rows = (
+            await session.execute(
+                select(Run.id, Run.status, Run.finished_at, Run.verdict, withdrawn, unknown)
+                .where(Run.source_id == source_id, Run.id > past_id)
+                .order_by(Run.id)
+            )
+        ).all()
+        newest = await session.scalar(select(func.max(Run.id)).where(Run.source_id == source_id))
+    waiting: list[int] = []
+    withdrew: list[int] = []
+    for run_id, status, finished_at, verdict, count, unknown_count in rows:
+        if own_run and run_id == newest and status is RunStatus.RUNNING:
+            continue
+        if status is RunStatus.RUNNING or finished_at is None or not _whole(count):
+            waiting.append(run_id)
+        elif count > 0 and not (
+            verdict is RunVerdict.PUBLISHABLE and _whole(unknown_count) and unknown_count == 0
+        ):
+            withdrew.append(run_id)
+    if not waiting and not withdrew:
+        return
+    parts = []
+    if waiting:
+        parts.append(
+            f"later run(s) {_ids(waiting)} of {key} are still running or recorded no "
+            "withdrawal count: wait for them to finish"
+        )
+    if withdrew:
+        parts.append(
+            f"later run(s) {_ids(withdrew)} of {key} withdrew works and were not published "
+            "with every withdrawal tombstoned (not publishable, or unknown withdrawals not "
+            "0), so the re-parse could publish withdrawn text"
+        )
+    msg = (
+        f"run {past_id}: {'; '.join(parts)}. Collect its window again: "
+        f"`lawc backfill {key} --from {window[0]} --to {window[1]}`"
+    )
+    raise ReparseRefusedError(msg)
+
+
+def _refuse_own_withdrawals(
+    key: str,
+    run_id: int,
+    verdict: RunVerdict | None,
+    stats: dict[str, Any],
+    window: tuple[str, str],
+) -> None:
+    """Run N's own withdrawals, by `refuse_later_runs`'s rule (both modes): a re-parse
+    re-stages none of them, so they must all be tombstoned already (run N publishable,
+    `unknown_withdrawals` exactly 0) or there must be none. A quarantined, held or
+    unjudged run applied none, and a failure the source withdrew within the window would
+    publish withdrawn text. A missing `withdrawn` count refuses too."""
+    count = stats.get("withdrawn")
+    publish = stats.get("publish")
+    unknown = publish.get("unknown_withdrawals") if isinstance(publish, dict) else None
+    tombstoned = verdict is RunVerdict.PUBLISHABLE and _whole(unknown) and unknown == 0
+    if _whole(count) and (count == 0 or tombstoned):
+        return
+    seen = f"withdrew {count} work(s)" if _whole(count) else "recorded no withdrawal count"
+    msg = (
+        f"run {run_id} {seen}, and they are not all tombstoned (it is not publishable, or "
+        "its unknown withdrawals are not 0): a re-parse re-stages no withdrawal, so it "
+        f"could publish withdrawn text. Collect its window again: `lawc backfill {key} "
+        f"--from {window[0]} --to {window[1]}`"
+    )
+    raise ReparseRefusedError(msg)
+
+
+def _whole(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _ids(run_ids: list[int]) -> str:
+    named = ", ".join(str(run_id) for run_id in run_ids[:MAX_LISTED])
+    more = len(run_ids) - MAX_LISTED
+    return f"{named} and {more} more" if more > 0 else named
+
+
+def _refuse_verdict_for_all(
+    source: RegisteredSource, run_id: int, verdict: RunVerdict | None, window: list[str]
+) -> None:
+    """`--all` re-reads a quarantined run only; any other verdict has its own command."""
+    if verdict is RunVerdict.QUARANTINED:
+        return
+    key = source.key
+    if verdict is RunVerdict.PUBLISHABLE:
+        msg = (
+            f"run {run_id} is publishable: its good documents are published already, and "
+            f"--all re-reads a quarantined run only. `lawc reparse {key} --run {run_id}` "
+            "(without --all) re-parses its parse failures"
+        )
+    elif verdict is RunVerdict.HELD:
+        msg = (
+            f"run {run_id} is held for review, not quarantined: `lawc release {run_id}` "
+            f"publishes it, and `lawc reparse {key} --run {run_id}` (without --all) then "
+            "re-parses its parse failures"
+        )
+    elif verdict is RunVerdict.BLOCKED:
+        msg = (
+            f"run {run_id} is blocked: the source refused it, so its collection is "
+            f"incomplete and --all cannot re-read it. Collect its window again: "
+            f"`lawc backfill {key} --from {window[0]} --to {window[1]}`"
+        )
+    else:
+        msg = (
+            f"run {run_id} has no verdict (its publish has not run, or died): "
+            f"`lawc publish {run_id}` judges and publishes it; --all re-reads a "
+            "quarantined run only"
+        )
+    raise ReparseRefusedError(msg)
+
+
+async def load_past_run(
+    env: RunEnvironment, source: RegisteredSource, run_id: int, *, all_documents: bool = False
+) -> PastRun:
+    """Run N as a re-parse needs it; ReparseRefusedError when it cannot be re-parsed.
+
+    `all_documents` (`--all`) adds its own refusals: a run that is not quarantined, one
+    whose parse failures `failed_snapshots` does not name completely, and one that holds
+    fewer (or more) staged document rows than it parsed. It accepts a run without parse
+    failures (its other failures are carried), and refuses one that staged a withdrawal."""
     async with env.session_factory() as session:
         row = (
             await session.execute(
@@ -304,29 +566,60 @@ async def load_past_run(env: RunEnvironment, source: RegisteredSource, run_id: i
         raise ReparseRefusedError(msg)
     failures = stats.get("failures") or {}
     parse_failures = sum(int(failures.get(stage, 0)) for stage in PARSE_STAGES)
-    if parse_failures == 0:
+    complete = _complete(stats, parse_failures)
+    if all_documents:
+        _refuse_blocked_for_all(run_id, stats)
+        _refuse_verdict_for_all(source, run_id, run.verdict, window)
+        if parse_failures and not complete:
+            named = stats.get("failed_snapshots")
+            count = len(named) if isinstance(named, list) else 0
+            msg = (
+                f"run {run_id} has {parse_failures} parse failures, and its "
+                f"failed_snapshots names {count} of them (a run from before W38, or past "
+                f"the {MAX_FAILED_SNAPSHOTS:,} cap): --all needs every failure named. "
+                f"`lawc reparse {source.key} --run {run_id}` (without --all) re-parses its "
+                "failures by elimination; or collect its window again"
+            )
+            raise ReparseRefusedError(msg)
+        counts = await _staged_counts(env, run.id)
+        withdrawals = counts.get(StagedItemKind.WITHDRAWAL, 0)
+        if withdrawals:
+            msg = (
+                f"run {run_id} staged {withdrawals} withdrawal(s): --all re-stages its "
+                "documents, and a document the source withdrew within the window would "
+                "come back without its withdrawal, publishing withdrawn text. Collect its "
+                f"window again: `lawc backfill {source.key} --from {window[0]} --to "
+                f"{window[1]}`"
+            )
+            raise ReparseRefusedError(msg)
+        staged = counts.get(StagedItemKind.DOCUMENT, 0)
+        if staged != run.parsed_count:
+            msg = (
+                f"run {run_id} holds {staged} staged documents for the {run.parsed_count} it "
+                "parsed (the staging retention, or a hand delete, removed some): --all "
+                "re-reads every document from its staged rows, so it cannot re-read this "
+                "run. Collect its window again instead"
+            )
+            raise ReparseRefusedError(msg)
+    elif parse_failures == 0:
         msg = f"run {run_id} has no parse failures: nothing to re-parse"
         raise ReparseRefusedError(msg)
-    complete = _complete(stats, parse_failures)
-    if not complete and run.verdict is not RunVerdict.PUBLISHABLE:
+    elif not complete and run.verdict is not RunVerdict.PUBLISHABLE:
         # By elimination, run N's good documents are skipped by their staged rows only:
         # they were never published. Once the retention has deleted some, they would be
         # re-parsed and published as if they were failures.
-        async with env.session_factory() as session:
-            staged = await session.scalar(
-                select(func.count())
-                .select_from(StagedItem)
-                .where(StagedItem.run_id == run.id, StagedItem.kind == StagedItemKind.DOCUMENT)
-            )
-        if (staged or 0) < run.parsed_count:
+        staged = await _staged_documents(env, run.id)
+        if staged < run.parsed_count:
             verdict = run.verdict.value if run.verdict is not None else "no verdict"
             msg = (
-                f"run {run_id} ({verdict}) kept {staged or 0} of its {run.parsed_count} "
+                f"run {run_id} ({verdict}) kept {staged} of its {run.parsed_count} "
                 "staged documents: the staging retention has deleted the rest, and without "
                 "them a re-parse by elimination cannot tell its good documents from its "
                 "failures. Collect its window again instead"
             )
             raise ReparseRefusedError(msg)
+    _refuse_own_withdrawals(source.key, run.id, run.verdict, stats, (window[0], window[1]))
+    await refuse_later_runs(env, source.key, run.id, run.source_id, (window[0], window[1]))
     return PastRun(
         id=run.id,
         source_id=run.source_id,
@@ -339,10 +632,22 @@ async def load_past_run(env: RunEnvironment, source: RegisteredSource, run_id: i
         complete=complete,
         other_failures=_other_failures(stats),
         named=_named(stats),
+        all_documents=all_documents,
+        carried=_carried(stats) if all_documents else {},
+        carried_named=_carried_named(stats) if all_documents else (),
+        staged_rows=run.parsed_count if all_documents else 0,
     )
 
 
 # --- storage as the network -------------------------------------------------------- #
+
+
+@dataclass(frozen=True, slots=True)
+class _Stored:
+    sha256: str
+    blob_key: str
+    media_type: str | None
+    created_at: datetime
 
 
 class StoredResponses(httpx2.AsyncBaseTransport):
@@ -353,6 +658,12 @@ class StoredResponses(httpx2.AsyncBaseTransport):
     missing from the store raises NotStoredError: nothing is ever sent anywhere. A body
     stored, or a URL fetched, after `not_after` (run N's finish) is still served, and
     counted in `newer` (the first `MAX_NAMED` URLs named in `newer_urls`).
+
+    While a document is fetched through its collector's own `fetch` (`pinned`), its URL
+    is answered with the raw file run N recorded instead, and every other URL is a
+    companion of the document (nl_op's `metadata.xml`): served from `fetch_state` as
+    above, but counted in `companion_served` and `companion_newer`, apart from
+    discovery's.
     """
 
     def __init__(
@@ -366,15 +677,45 @@ class StoredResponses(httpx2.AsyncBaseTransport):
         self._source_id = source_id
         self._store = blobstore
         self._not_after = not_after
+        # One pin for the whole transport, not one per request: safe only because a run
+        # handles its documents one at a time (`_Tally.handle` awaits each fetch before
+        # discovery yields the next reference), so no other fetch, and no discovery
+        # request, runs while a pin is set. Concurrent fetches would need a pin per task.
+        self._pin: tuple[str, _Stored] | None = None
         self.served = 0
         self.newer = 0
         self.newer_urls: list[str] = []
+        self.companion_served = 0
+        self.companion_newer = 0
+        self.companion_newer_urls: list[str] = []
+
+    @contextmanager
+    def pinned(self, url: str, stored: _Stored) -> Iterator[None]:
+        """Answer `url` with `stored`'s bytes, and count every other URL as a companion,
+        until the block ends."""
+        self._pin = (str(httpx2.URL(url)), stored)
+        try:
+            yield
+        finally:
+            self._pin = None
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         url = str(request.url)
         if request.method != "GET":
             msg = f"a re-parse sends no requests; refusing {request.method} {url}"
             raise NotStoredError(msg)
+        if self._pin is not None and url == self._pin[0]:
+            stored = self._pin[1]
+            try:
+                body = await self._store.get(stored.sha256)
+            except BlobNotFoundError as error:
+                msg = f"the recorded raw file for {url} ({stored.sha256}) is not in the blob store"
+                raise NotStoredError(msg) from error
+            headers = {"Content-Type": stored.media_type} if stored.media_type else {}
+            if (modified := await self.last_modified(url, stored.sha256)) is not None:
+                headers["Last-Modified"] = modified
+            return httpx2.Response(200, content=body, headers=headers, request=request)
+        companion = self._pin is not None
         async with self._sessions() as session:
             row = (
                 await session.execute(
@@ -383,6 +724,7 @@ class StoredResponses(httpx2.AsyncBaseTransport):
                         FetchState.last_fetched_at,
                         RawSnapshotRow.media_type,
                         RawSnapshotRow.created_at,
+                        FetchState.last_modified,
                     )
                     .join(RawSnapshotRow, RawSnapshotRow.sha256 == FetchState.raw_sha256)
                     .where(FetchState.source_id == self._source_id, FetchState.url == url)
@@ -391,19 +733,43 @@ class StoredResponses(httpx2.AsyncBaseTransport):
         if row is None:
             msg = f"no stored response for {url}; a re-parse sends no requests"
             raise NotStoredError(msg)
-        sha256, fetched_at, media_type, created_at = row
+        sha256, fetched_at, media_type, created_at, last_modified = row
         try:
             body = await self._store.get(sha256)
         except BlobNotFoundError as error:
             msg = f"the stored response for {url} ({sha256}) is not in the blob store"
             raise NotStoredError(msg) from error
         if fetched_at > self._not_after or created_at > self._not_after:
-            self.newer += 1
-            if len(self.newer_urls) < MAX_NAMED:
-                self.newer_urls.append(url)
-        self.served += 1
+            if companion:
+                self.companion_newer += 1
+                if len(self.companion_newer_urls) < MAX_NAMED:
+                    self.companion_newer_urls.append(url)
+            else:
+                self.newer += 1
+                if len(self.newer_urls) < MAX_NAMED:
+                    self.newer_urls.append(url)
+        if companion:
+            self.companion_served += 1
+        else:
+            self.served += 1
         headers = {"Content-Type": media_type} if media_type else {}
+        if last_modified is not None:  # the header the fetch that stored this body saw
+            headers["Last-Modified"] = last_modified
         return httpx2.Response(200, content=body, headers=headers, request=request)
+
+    async def last_modified(self, url: str, sha256: str) -> str | None:
+        """The `Last-Modified` header the source sent with `sha256` at `url`, from
+        `fetch_state`; None when that row now names another file (a later fetch) or the
+        source sent none. The fetch layer takes `source_last_modified` from this header."""
+        async with self._sessions() as session:
+            modified: str | None = await session.scalar(
+                select(FetchState.last_modified).where(
+                    FetchState.source_id == self._source_id,
+                    FetchState.url == str(httpx2.URL(url)),
+                    FetchState.raw_sha256 == sha256,
+                )
+            )
+        return modified
 
 
 class ReadOnlyBlobStore:
@@ -434,11 +800,53 @@ class ReadOnlyBlobStore:
 
 
 @dataclass(frozen=True, slots=True)
-class _Stored:
+class _StagedFile:
+    """What `--all` needs to rebuild a staged document's raw snapshot as run N had it."""
+
+    item_id: int
     sha256: str
-    blob_key: str
+    stored: bool
+    """The `raw_snapshot` row exists (the foreign key says it must)."""
+    blob_key: str | None
     media_type: str | None
-    created_at: datetime
+    source_url: str
+    retrieved_at: datetime
+    integrity: Integrity
+    mismatch: IntegrityMismatch | None
+    source_last_modified: str | None
+
+
+def _integrity(
+    record: object,
+) -> tuple[Integrity, IntegrityMismatch | None, str | None]:
+    """The raw snapshot's integrity, back from the record `with_integrity` stored
+    (`RawSnapshot.integrity_record`): `with_integrity` then writes the same record again."""
+    if not isinstance(record, dict):
+        return Integrity.NONE, None, None
+    integrity = Integrity(str(record.get("status")))
+    if record.get("algorithm") is None:
+        return integrity, None, None
+    mismatch = IntegrityMismatch(
+        algorithm=str(record["algorithm"]),
+        declared_hash=str(record["declared_hash"]),
+        served_hash=str(record["served_hash"]),
+        declared_size=int(record["declared_size"]),
+        served_size=int(record["served_size"]),
+    )
+    modified = record.get("source_last_modified")
+    return integrity, mismatch, modified if isinstance(modified, str) else None
+
+
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def _fetches_companions(inner: BaseCollector) -> bool:
+    """A collector whose own `fetch` may read more than the document's URL (nl_op), and
+    that pairs by recorded hash only: its failures are re-fetched through that `fetch`."""
+    return (
+        not isinstance(inner, PairsStoredSnapshots) and type(inner).fetch is not BaseCollector.fetch
+    )
 
 
 @dataclass
@@ -470,6 +878,18 @@ class ReparsePlan:
     not_rediscovered: int = 0
     not_rediscovered_named: list[str] = field(default_factory=list)
     unpaired: list[dict[str, str | None]] = field(default_factory=list)
+    from_staged: int = 0
+    staged_missing: int = 0
+    carried_counts: dict[str, int] = field(default_factory=dict)
+    carried_documents: list[str] = field(default_factory=list)
+    _carried: dict[
+        tuple[str, str, str | None, str | None, str | None], DocumentUnavailableError
+    ] = field(default_factory=dict)
+    failures_already_staged: int = 0
+    _pending: dict[tuple[str, str, str | None, str | None, str | None], _StagedFile] = field(
+        default_factory=dict
+    )
+    _staged_expressions: set[str] = field(default_factory=set)
     _accounted: set[str] = field(default_factory=set)
     _lost: set[tuple[str, str, str | None, str | None, str | None]] = field(default_factory=set)
     _published: dict[str, set[str]] = field(default_factory=dict)
@@ -481,8 +901,163 @@ class ReparsePlan:
 
     @property
     def selection(self) -> str:
-        """`recorded`: run N named every parse failure; `key`: by elimination."""
+        """`all`: every document (`--all`); `recorded`: run N named every parse failure;
+        `key`: by elimination."""
+        if self.past.all_documents:
+            return "all"
         return "recorded" if self.past.complete else "key"
+
+    async def staged(self) -> AsyncIterator[DocRef]:
+        """`--all`: run N's staged documents, as run N's fetch left their references.
+
+        Read by keyset on `(run_id, id)`, `STAGED_BATCH` rows a query, only the columns
+        needed (the reference, the hash, and the staged document's `retrieved_at`,
+        `source_url` and integrity record, not the whole document). Each reference's file
+        waits in `_pending` until `staged_snapshot` takes it, so at most a batch is held.
+        A run that staged a withdrawal is refused before it starts."""
+        expression = StagedItem.document["expression"]
+        last = 0
+        while True:
+            async with self.env.session_factory() as session:
+                rows = (
+                    await session.execute(
+                        select(
+                            StagedItem.id,
+                            StagedItem.kind,
+                            StagedItem.ref,
+                            StagedItem.raw_sha256,
+                            expression["retrieved_at"].astext.label("retrieved_at"),
+                            expression["source_url"].astext.label("source_url"),
+                            expression["metadata"]["integrity"].label("integrity"),
+                            RawSnapshotRow.sha256.label("stored"),
+                            RawSnapshotRow.blob_key,
+                            RawSnapshotRow.media_type,
+                        )
+                        .outerjoin(RawSnapshotRow, RawSnapshotRow.sha256 == StagedItem.raw_sha256)
+                        .where(StagedItem.run_id == self.past.id, StagedItem.id > last)
+                        .order_by(StagedItem.id)
+                        .limit(STAGED_BATCH)
+                    )
+                ).all()
+            if not rows:
+                return
+            last = rows[-1].id
+            for row in rows:
+                if row.kind is StagedItemKind.WITHDRAWAL:  # refused before the run
+                    msg = f"run {self.past.id} staged a withdrawal (item {row.id})"
+                    raise CollectorError(msg)
+                ref = DocRef.model_validate(row.ref)
+                if not (isinstance(row.retrieved_at, str) and row.raw_sha256):
+                    msg = f"staged item {row.id} of run {self.past.id} has no retrieved_at or file"
+                    raise CollectorError(msg)
+                integrity, mismatch, modified = _integrity(row.integrity)
+                self._pending[ref.dedup_key] = _StagedFile(
+                    item_id=row.id,
+                    sha256=row.raw_sha256,
+                    stored=row.stored is not None,
+                    blob_key=row.blob_key,
+                    media_type=row.media_type,
+                    source_url=row.source_url or ref.url or "",
+                    retrieved_at=_utc(datetime.fromisoformat(row.retrieved_at)),
+                    integrity=integrity,
+                    mismatch=mismatch,
+                    source_last_modified=modified,
+                )
+                if ref.expression_native_id is not None:
+                    self._staged_expressions.add(ref.expression_native_id)
+                yield ref
+            del rows
+
+    def carried(self) -> list[DocRef]:
+        """`--all`: run N's failures at every stage other than parsing, carried into the new
+        run. Each comes back as a reference whose fetch fails at its original stage
+        (`carried_failure`), so the run counts it in `failures` as run N did and the
+        health rules judge the same fetch and integrity rates over the same denominator
+        (documents fetched plus fetch failures). A failure run N named in
+        `failed_documents` keeps its work and expression ids, URL, language (when named)
+        and reason, so two failures of one expression at different URLs stay two, as
+        their keys were unique in run N. The rest (past run N's first 50), and a named
+        failure whose key `failed_documents` cannot tell from an earlier one (it records
+        no language), get a unique placeholder id: no failure is ever dropped. A carried
+        reference is told apart by `is_carried` before any other fetch."""
+        named: dict[str, list[dict[str, Any]]] = {}
+        for entry in self.past.carried_named:
+            named.setdefault(entry["stage"], []).append(entry)
+        refs: list[DocRef] = []
+        for stage, count in self.past.carried.items():
+            items = named.get(stage, [])
+            for number in range(count):
+                placeholder = f"run-{self.past.id}-{stage}-{number + 1}"
+                item: dict[str, Any] | None = items[number] if number < len(items) else None
+                ref: DocRef | None = None
+                if item is not None and isinstance(item.get("native_id"), str):
+                    expression, url, language = (
+                        item.get(key) for key in ("expression_native_id", "url", "language")
+                    )
+                    ref = DocRef.model_construct(
+                        native_id=item["native_id"],
+                        url=url if isinstance(url, str) else None,
+                        expression_native_id=expression if isinstance(expression, str) else None,
+                        language=language if isinstance(language, str) else None,
+                    )
+                    reason = (
+                        f"carried from run {self.past.id}, which failed it at {stage} "
+                        f"({item.get('url')}): {item.get('reason')}"
+                    )
+                    if ref.dedup_key in self._carried:
+                        ref = None  # not told apart by what run N named: a placeholder
+                        reason = f"{reason} (carried as {placeholder})"
+                else:
+                    reason = (
+                        f"carried from run {self.past.id}, which failed a document at {stage} "
+                        "(not named: a run names only its first 50 failures)"
+                    )
+                if ref is None:
+                    ref = DocRef.model_construct(native_id=placeholder, url=None)
+                self._carried[ref.dedup_key] = DocumentUnavailableError(stage, reason)
+                self.carried_counts[stage] = self.carried_counts.get(stage, 0) + 1
+                if len(self.carried_documents) < MAX_NAMED:
+                    self.carried_documents.append(ref.native_id)
+                refs.append(ref)
+        return refs
+
+    def is_carried(self, ref: DocRef) -> bool:
+        return ref.dedup_key in self._carried
+
+    def carried_failure(self, ref: DocRef) -> DocumentUnavailableError:
+        return self._carried[ref.dedup_key]
+
+    def is_staged(self, ref: DocRef) -> bool:
+        return ref.dedup_key in self._pending
+
+    async def staged_snapshot(self, ref: DocRef) -> RawSnapshot:
+        """A staged document's raw snapshot, exactly as run N parsed it: the stored bytes,
+        its staged reference, `retrieved_at`, source URL and integrity. A file missing from
+        storage is a `snapshot_missing` failure, counted in `staged_missing`."""
+        staged = self._pending.pop(ref.dedup_key)
+        try:
+            if not staged.stored:
+                raise BlobNotFoundError(staged.sha256)
+            body = await self.env.blobstore.get(staged.sha256)
+        except BlobNotFoundError:
+            self.staged_missing += 1
+            reason = (
+                f"run {self.past.id} staged it (item {staged.item_id}) from raw file "
+                f"{staged.sha256}, which is not stored"
+            )
+            raise DocumentUnavailableError(SNAPSHOT_MISSING, reason) from None
+        self.from_staged += 1
+        return RawSnapshot.from_bytes(
+            ref,
+            body,
+            source_url=staged.source_url,
+            retrieved_at=staged.retrieved_at,
+            media_type=staged.media_type,
+            blob_key=staged.blob_key,
+            integrity=staged.integrity,
+            mismatch=staged.mismatch,
+            source_last_modified=staged.source_last_modified,
+        )
 
     async def prepare(self, inner: BaseCollector) -> None:
         """Read the source's published expressions and, when selecting by elimination,
@@ -549,6 +1124,11 @@ class ReparsePlan:
             return False
         expression = ref.expression_native_id
         recorded = self.past.recorded.get(expression or "")
+        if recorded and expression is not None and expression in self._staged_expressions:
+            # --all read this expression from run N's staging already
+            self._accounted.add(expression)
+            self.failures_already_staged += 1
+            return False
         if self.past.complete:
             if not recorded:
                 self.skipped_not_failed += 1
@@ -593,7 +1173,12 @@ class ReparsePlan:
 
         A reference carries the work id and URL run N named, if it named the failure in
         `failed_documents`; else the expression id and no URL (it never reaches the
-        fetch layer)."""
+        fetch layer). With `--all`, a recorded failure whose expression was read from
+        run N's staging is not lost, whether or not the replay listed it: it counts in
+        `failures_already_staged` instead."""
+        already = (set(self.past.recorded) & self._staged_expressions) - self._accounted
+        self.failures_already_staged += len(already)
+        self._accounted |= already
         refs: list[DocRef] = []
         for expression in sorted(set(self.past.recorded) - self._accounted):
             native_id, url = self.past.named.get(expression, (expression, None))
@@ -741,6 +1326,8 @@ class ReparsePlan:
             if stored is None:
                 reason = f"run {self.past.id} recorded raw file {sha256}, which is not stored"
                 raise self._unavailable(ref, SNAPSHOT_MISSING, reason)
+            if _fetches_companions(inner):
+                return await self._fetch_pinned(inner, ref, stored)
         elif pairs is not None:
             if (ambiguity := pairs.ref_snapshot_ambiguity(ref)) is not None:
                 reason = f"no raw file recorded for it, and the reference is ambiguous: {ambiguity}"
@@ -770,6 +1357,11 @@ class ReparsePlan:
         except BlobNotFoundError:
             reason = f"raw file {stored.sha256} is not in the blob store"
             raise self._unavailable(ref, SNAPSHOT_MISSING, reason) from None
+        paired = pairs.stored_snapshot_ref(ref, body) if pairs is not None else ref
+        # The fetch layer's own check, as a fresh fetch of the URL would run it: a hash
+        # that differs with the size (or no size) declared raises HashMismatchError, which
+        # the run counts as `hash_mismatch`; a stale declaration comes out `unverified`.
+        checked = verify_body(ref.url or "", body, paired.expected_digests())
         if how == "by_key":
             self.by_key += 1
         else:
@@ -778,44 +1370,91 @@ class ReparsePlan:
         if retrieved_at.tzinfo is None:  # pragma: no cover - the column has a timezone
             retrieved_at = retrieved_at.replace(tzinfo=UTC)
         return RawSnapshot.from_bytes(
-            pairs.stored_snapshot_ref(ref, body) if pairs is not None else ref,
+            paired,
             body,
             source_url=ref.url or "",
             retrieved_at=retrieved_at,
             media_type=stored.media_type,
             blob_key=stored.blob_key,
+            integrity=checked.integrity,
+            mismatch=checked.mismatch,
+            source_last_modified=(
+                await self.transport.last_modified(ref.url, stored.sha256) if ref.url else None
+            ),
         )
 
+    async def _fetch_pinned(
+        self, inner: BaseCollector, ref: DocRef, stored: _Stored
+    ) -> RawSnapshot:
+        """The failure through the collector's own `fetch`, its URL answered with the file
+        run N recorded and its companions from `fetch_state`; `retrieved_at` set back to
+        the file's `raw_snapshot.created_at` (the fetch stamps "now", which would make
+        this copy look newer than versions published since)."""
+        if await self.env.blobstore.head(stored.sha256) is None:
+            reason = f"raw file {stored.sha256} is not in the blob store"
+            raise self._unavailable(ref, SNAPSHOT_MISSING, reason)
+        with self.transport.pinned(ref.url or "", stored):
+            raw = await inner.fetch(ref)
+        if raw.sha256 != stored.sha256:
+            reason = (
+                f"{inner.config.key}'s fetch read {raw.sha256}, not the raw file run "
+                f"{self.past.id} recorded ({stored.sha256}) at {ref.url}"
+            )
+            raise self._unavailable(ref, SNAPSHOT_MISSING, reason)
+        self.by_recorded_hash += 1
+        return replace(raw, retrieved_at=_utc(stored.created_at))
+
     def stats(self) -> dict[str, Any]:
-        """The keys a re-parse adds to its run's `stats`."""
+        """The keys a re-parse adds to its run's `stats`. `--all` adds its own counts, and
+        the companion counts appear with `--all` or once a companion URL was read."""
+        reparse = self._w38_stats()
+        if self.past.all_documents:
+            reparse |= {
+                "from_staged": self.from_staged,
+                "staged_missing": self.staged_missing,
+                "carried_failures": {
+                    "count": sum(self.carried_counts.values()),
+                    "stages": dict(self.carried_counts),
+                    "documents": self.carried_documents,
+                },
+                "failures_already_staged": self.failures_already_staged,
+            }
+        if self.past.all_documents or self.transport.companion_served:
+            reparse |= {
+                "companion_served": self.transport.companion_served,
+                "companion_newer_than_run": {
+                    "count": self.transport.companion_newer,
+                    "urls": self.transport.companion_newer_urls,
+                },
+            }
+        return {REPARSE_OF: self.past.id, "reparse": reparse}
+
+    def _w38_stats(self) -> dict[str, Any]:
         return {
-            REPARSE_OF: self.past.id,
-            "reparse": {
-                "of_run": self.past.id,
-                "selection": self.selection,
-                "by_recorded_hash": self.by_recorded_hash,
-                "by_key": self.by_key,
-                "missing": self.missing,
-                "ambiguous": self.ambiguous,
-                "unpaired": self.unpaired,
-                "new_versions": self.new_versions,
-                "already_published": self.already_published,
-                "skipped_not_failed": self.skipped_not_failed,
-                "skipped_staged_by_run": self.skipped_staged_by_run,
-                "skipped_published_by_run": self.skipped_published_by_run,
-                "skipped_other_failures": self.skipped_other_failures,
-                "withdrawals_skipped": self.withdrawals_skipped,
-                "candidates": self.candidates,
-                "keyless_candidates": self.keyless_candidates,
-                "not_rediscovered": {
-                    "count": self.not_rediscovered,
-                    "expressions": self.not_rediscovered_named,
-                },
-                "discovery_served": self.transport.served,
-                "discovery_newer_than_run": {
-                    "count": self.transport.newer,
-                    "urls": self.transport.newer_urls,
-                },
+            "of_run": self.past.id,
+            "selection": self.selection,
+            "by_recorded_hash": self.by_recorded_hash,
+            "by_key": self.by_key,
+            "missing": self.missing,
+            "ambiguous": self.ambiguous,
+            "unpaired": self.unpaired,
+            "new_versions": self.new_versions,
+            "already_published": self.already_published,
+            "skipped_not_failed": self.skipped_not_failed,
+            "skipped_staged_by_run": self.skipped_staged_by_run,
+            "skipped_published_by_run": self.skipped_published_by_run,
+            "skipped_other_failures": self.skipped_other_failures,
+            "withdrawals_skipped": self.withdrawals_skipped,
+            "candidates": self.candidates,
+            "keyless_candidates": self.keyless_candidates,
+            "not_rediscovered": {
+                "count": self.not_rediscovered,
+                "expressions": self.not_rediscovered_named,
+            },
+            "discovery_served": self.transport.served,
+            "discovery_newer_than_run": {
+                "count": self.transport.newer,
+                "urls": self.transport.newer_urls,
             },
         }
 
@@ -841,9 +1480,12 @@ class ReparseOutcome:
 
 
 class StoredDocuments(BaseCollector):
-    """The source's collector, re-parsing from storage: its backfill yields only run N's
-    parse failures still to do (`ReparsePlan.wanted`), then those it did not rediscover
-    (`ReparsePlan.lost`); its fetch reads the stored file, its parse is the real one."""
+    """The source's collector, re-parsing from storage: its backfill yields, with `--all`,
+    run N's staged documents first (`ReparsePlan.staged`); then, when run N has parse
+    failures, those still to do (`ReparsePlan.wanted`) and those it did not rediscover
+    (`ReparsePlan.lost`); then, with `--all`, run N's other failures, carried
+    (`ReparsePlan.carried`). Its fetch reads the stored file (or fails a carried one at
+    its stage), its parse is the real one."""
 
     def __init__(self, inner: BaseCollector, plan: ReparsePlan) -> None:
         super().__init__(inner.config, inner.http)
@@ -860,14 +1502,44 @@ class StoredDocuments(BaseCollector):
     async def backfill(
         self, start: date, end: date, *, route: str | None = None
     ) -> AsyncIterator[DocRef]:
-        await self.plan.prepare(self.inner)
-        async for ref in self.inner.backfill(start, end, route=route):
-            if self.plan.wanted(ref):
+        # under the source's run lock now: no run can start before the publish ends
+        past = self.plan.past
+        await refuse_later_runs(
+            self.plan.env,
+            self.config.key,
+            past.id,
+            past.source_id,
+            (past.window[0].isoformat(), past.window[1].isoformat()),
+            own_run=True,
+        )
+        if self.plan.past.all_documents:
+            rows = 0
+            async for ref in self.plan.staged():
+                rows += 1
                 yield ref
-        for ref in self.plan.lost():
-            yield ref
+            if rows != past.staged_rows:  # a delete while the re-parse ran: fail, not part
+                msg = (
+                    f"run {past.id} held {past.staged_rows} staged documents when the "
+                    f"re-parse began and {rows} now: rows were deleted during the re-parse. "
+                    "Collect its window again"
+                )
+                raise ReparseStorageError(msg)
+        if self.plan.past.parse_failures or not self.plan.past.all_documents:
+            await self.plan.prepare(self.inner)
+            async for ref in self.inner.backfill(start, end, route=route):
+                if self.plan.wanted(ref):
+                    yield ref
+            for ref in self.plan.lost():
+                yield ref
+        if self.plan.past.all_documents:
+            for ref in self.plan.carried():
+                yield ref
 
     async def fetch(self, ref: DocRef) -> RawSnapshot:
+        if self.plan.is_carried(ref):
+            raise self.plan.carried_failure(ref)
+        if self.plan.is_staged(ref):
+            return await self.plan.staged_snapshot(ref)
         return await self.plan.snapshot(self.inner, ref)
 
     def parse(self, raw: RawSnapshot) -> NormalizedDocument:
@@ -894,14 +1566,16 @@ async def reparse_run(
     run_id: int,
     *,
     verdicts: VerdictProvider | None = None,
+    all_documents: bool = False,
 ) -> ReparseOutcome:
-    """Re-parse run `run_id`'s parse failures from storage as a new run of `source`.
+    """Re-parse run `run_id`'s parse failures from storage as a new run of `source`;
+    with `all_documents` (`--all`), every document of the quarantined run.
 
     Raises ReparseRefusedError before anything is written when the run cannot be
     re-parsed, and what `run_pipeline` raises (SourceBusyError while another run of the
     source holds its lock). `verdicts` is `run_pipeline`'s (default: the health rules).
     """
-    past = await load_past_run(env, source, run_id)
+    past = await load_past_run(env, source, run_id, all_documents=all_documents)
     transport = StoredResponses(
         env.session_factory, past.source_id, env.blobstore, past.finished_at
     )
@@ -919,9 +1593,10 @@ async def reparse_run(
         **{item.name: getattr(source, item.name) for item in fields(source)}, plan=plan
     )
     log.info(
-        "re-parsing run %d of %s from storage",
+        "re-parsing run %d of %s from storage (%s)",
         past.id,
         source.key,
+        "every document" if all_documents else "its parse failures",
         extra={"source": source.key, "run_id": past.id, "route": past.route},
     )
     outcome = await run_pipeline(
@@ -941,6 +1616,7 @@ __all__ = [
     "REPARSE_OF",
     "SNAPSHOT_AMBIGUOUS",
     "SNAPSHOT_MISSING",
+    "STAGED_BATCH",
     "NotStoredError",
     "PairsStoredSnapshots",
     "PastRun",
@@ -953,5 +1629,6 @@ __all__ = [
     "StoredResponses",
     "VirtualClock",
     "load_past_run",
+    "refuse_later_runs",
     "reparse_run",
 ]
