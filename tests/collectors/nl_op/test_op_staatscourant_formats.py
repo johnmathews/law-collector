@@ -7,8 +7,10 @@ format of publications delivered through the LVBB (docs/sources/nl-op.md §5). T
 fixtures of the invented cases hold made-up names; their `note` says so.
 
 Drift detection is how the service notices a format change, so every file must name what
-it is: a file that declares nothing is accepted only as a recognised insolvency list, and
-anything else counts as drift under `<none>` (attempt 2 of W31).
+it is: a file that declares nothing is accepted as a recognised insolvency list, and a file
+that is only partly one counts as drift under `<none>` (attempt 2 of W31). Since W43 any
+other `officiele-publicatie` that declares nothing has a name of its own
+(`test_op_w43_shapes.py`).
 """
 
 from datetime import date

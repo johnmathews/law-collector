@@ -30,10 +30,12 @@ in `stats["failed_snapshots"]`, up to `MAX_FAILED_SNAPSHOTS`, so `lawc reparse`
 process was stopped. Health is W10's verdict, from the counts and `stats`.
 
 Schema drift (F15): every file's declared schema version is counted in
-`run.schema_versions`. A version that `source.toml` does not list is recorded in
-`run.stats["schema_drift"]`, logged as a warning, counted in the
-`lawc_run_schema_drift_total` metric, and returned in `RunOutcome.schema_drift`. It
-does not stop the run. The health checks (W10) and the healer (W12) read it from there.
+`run.schema_versions`. A version that `source.toml` lists in neither `schema_versions` nor
+`refused_schema_versions` is recorded in `run.stats["schema_drift"]`, logged as a warning,
+counted in the `lawc_run_schema_drift_total` metric, and returned in
+`RunOutcome.schema_drift`. It does not stop the run. The health checks (W10) and the healer
+(W12) read it from there. A refused version is known, not drift: its file fails `parse`
+and counts as a parse failure (`failures`, `failed_snapshots`) and in `schema_versions`.
 """
 
 import asyncio
@@ -272,8 +274,10 @@ class _Tally:
             counts[1] += total
 
     def drift(self) -> dict[str, int]:
-        declared = set(self.source.config.schema_versions)
-        return {v: n for v, n in sorted(self.schema_versions.items()) if v not in declared}
+        """The counted versions `source.toml` neither declares nor refuses."""
+        config = self.source.config
+        known = set(config.schema_versions) | set(config.refused_schema_versions)
+        return {v: n for v, n in sorted(self.schema_versions.items()) if v not in known}
 
     async def handle(self, collector: BaseCollector, ref: DocRef) -> None:
         if ref.dedup_key in self.seen:
