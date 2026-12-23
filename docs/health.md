@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21: the fetch-failure row (§2) against W38's `FETCH_STAGES` and [the re-parse tests](../tests/runs/test_reparse.py); the rest by the health tests, with [the unverified rule](../tests/health/test_health_unverified.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-23. **Last verified:** 2026-12-23 by the health tests, with [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against W38's `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -295,13 +295,32 @@ whichever path stored it:
   whose transaction failed).
 
 **After a restart** the gauges are empty until each source is judged again: the
-values live in the process. `lawc.health.restore_last_good(session_factory, sources)`
-sets the last-good gauge from the database, and the worker calls it at start for its
-enabled sources (W18, `lawc.runs.worker.restore_last_good_gauges`), so the stale alert
-still fires for a source that is never judged after a restart. A source with no
-publishable run yet keeps no gauge. If the database cannot be read then, the worker
-logs `last-good gauge not restored` and starts anyway. The home server's scrape-target
-alert covers a worker that is down altogether.
+values live in the process. Every merge to `main` restarts the worker (What's Up Docker
+rolls it), so the worker sets two of them from the database at start, for its enabled
+sources:
+
+- the last-good gauge, by `lawc.health.restore_last_good(session_factory, sources)`
+  (W18, `lawc.runs.worker.restore_last_good_gauges`), so the stale alert still fires for
+  a source that is never judged after a restart. A source with no publishable run yet
+  keeps no gauge.
+- the verdict gauge, by `lawc.health.restore_verdicts(session_factory, sources)` (W42,
+  `restore_verdict_gauges`): the verdict of the source's latest judged run, which is
+  the run with the highest id and a stored verdict, of any kind. A failed run counts,
+  stored `quarantined`, and a released run counts as `publishable`. Runs of one source
+  are serialised by its lock, so the highest id is normally the run judged last; the
+  exception is the dead-publish recovery, where the stalled run job's retry (a newer id)
+  can be judged before the dead, older run is republished, and the newer run's verdict
+  is shown. Without this restore, a restart drops a firing quarantine, held or blocked
+  alert's series. The rules treat no data as normal, so Grafana would resolve the alert,
+  a false all-clear, until the source is judged again. A `lawc release` from the CLI
+  reaches the worker's gauge at the source's next judgement or the worker's next start,
+  which restores `publishable`.
+
+The volume, baseline, changes and last-run gauges are not restored. They hold what the
+evaluator measured and when, which is not stored, so their dashboard panels are empty
+until the next judged run. If the database cannot be read at start, the worker logs
+`last-good gauge not restored` or `verdict gauge not restored` and starts anyway. The
+home server's scrape-target alert covers a worker that is down altogether.
 
 ### 7.2 Metrics from other parts, on the dashboard
 
@@ -404,6 +423,12 @@ at 36 hours: never commit a shorter threshold.
   it: there is no minimum count.
 - **Triage acts only on runs the worker runs** (section 6): an inline `lawc run` is
   judged and published, but no retry, fallback or incident follows from it.
+- **A run outside the worker raises no alert either,** such as a one-off backfill
+  container ([operations §2](operations.md#2-deploying-and-upgrading)), `lawc run` or `lawc reparse`. Its process sets
+  its own gauges, but Prometheus does not scrape it, and it exits when the run ends. So a
+  quarantined or failed one-off backfill sends no Pushover notification: watch its log
+  and its run row. Its verdict reaches the alerts only if it is the source's latest
+  judged run when the worker next starts (section 7.1), and only for an enabled source.
 
 ## 10. Verification
 
@@ -435,3 +460,10 @@ Verified on 2026-12-14 against Postgres 17 in the local stack with
   shows `quarantined` and the last-good gauge stays; a transaction that fails moves
   nothing; a published run, and a released held run, advance the last good run, and
   releasing an older run leaves a newer run's verdict shown
+- 2026-12-23 (W42), a restarted worker's gauges: `test_health_restore_verdicts.py` (the
+  latest judged run's verdict is shown, by id, a failed run counts, a run with no verdict
+  is skipped, a source with none gets no series, and an in-worker release of a restored
+  held run shows `publishable`), the worker's restore tests in `tests/runs/test_worker.py`
+  (the start order, enabled sources only for the verdict and the last-good gauges, and a
+  restore that fails is logged while the worker keeps starting), and the last-good
+  restore in `test_health_baseline.py`

@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-22. **Last verified:** 2026-12-22 (re-read against W41's diff: `lawc reparse --all`, the pinned fetch and their stats; [the `--all` tests](../tests/runs/test_reparse_all.py), [the nl_op re-parse tests](../tests/runs/test_reparse_nl_op.py), [the re-parse tests](../tests/runs/test_reparse.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-23. **Last verified:** 2026-12-23 (§7's worker start re-read against W42's diff, [the worker's restore tests](../tests/runs/test_worker.py); W41's `lawc reparse --all`, the pinned fetch and their stats on 2026-12-22: [the `--all` tests](../tests/runs/test_reparse_all.py), [the nl_op re-parse tests](../tests/runs/test_reparse_nl_op.py), [the re-parse tests](../tests/runs/test_reparse.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -679,9 +679,9 @@ The worker serves `/metrics` on `LAWC_METRICS_PORT` (9100). Started before the
 migrations (a fresh `make up`), it waits, logging `run make migrate`, until
 procrastinate's tables exist, then moves any incident whose repair session was lost with
 the last worker (a deploy killed it mid-session) to `unhealed`, sets the incident
-gauges from the `incident` table, restores each enabled source's last-good gauge from
-the database ([health §7.1](health.md#71-the-health-evaluators-metrics)), and recovers
-stalled jobs. A step that fails logs a warning and the worker starts anyway.
+gauges from the `incident` table, restores each enabled source's last-good gauge and
+the verdict of its latest judged run from the database
+([health §7.1](health.md#71-the-health-evaluators-metrics)), and recovers stalled jobs. A step that fails logs a warning and the worker starts anyway.
 On SIGTERM or SIGINT all five of its workers take no new job and give the jobs in hand
 `LAWC_WORKER_SHUTDOWN_GRACE_SECONDS` (30) to finish. Then procrastinate cancels the
 rest: a run is closed `cancelled`, and its job queues the same run again as a new job

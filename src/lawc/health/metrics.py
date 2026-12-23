@@ -8,7 +8,8 @@ and tests make their own on a fresh `CollectorRegistry`.
 
 Every value is set from a verdict the pipeline has already stored (`record_outcome`,
 `record_release`, called after the publish transaction commits), so the verdict gauge
-and the last-good gauge never disagree with the database.
+and the last-good gauge never disagree with the database. A restarted worker sets both
+from the database (`restore_last_good`, `restore_verdicts`).
 """
 
 from collections.abc import Iterable, Mapping
@@ -160,6 +161,12 @@ class HealthMetrics:
         for source, finished_at in last_good.items():
             self.last_good.labels(source).set(finished_at.timestamp())
 
+    def set_verdicts(self, verdicts: Mapping[str, tuple[int, RunVerdict]]) -> None:
+        """Show each source's latest stored verdict, `{source: (run id, verdict)}` (at
+        start). The run is remembered, so releasing it later shows `publishable`."""
+        for source, (run_id, verdict) in verdicts.items():
+            self._show(source, run_id, verdict)
+
     def _show(self, source: str, run_id: int, verdict: RunVerdict) -> None:
         for name in RunVerdict:
             self.verdict.labels(source, name.value).set(1 if name is verdict else 0)
@@ -220,4 +227,51 @@ async def restore_last_good(
     async with session_factory() as session:
         found = await last_good_runs(session, sources)
     (metrics or HEALTH_METRICS).set_last_good(found)
+    return found
+
+
+async def latest_verdicts(
+    session: AsyncSession, sources: Iterable[str]
+) -> dict[str, tuple[int, RunVerdict]]:
+    """Each named source's latest judged run, `{source: (run id, verdict)}`: the run with
+    the highest id whose verdict is stored, of any kind (sources without one: absent).
+
+    Runs of one source are serialised by its lock, so the highest id is normally the
+    run judged last. The exception is the dead-publish recovery (`recover_task`): the
+    stalled run job's retry, a newer run, can be judged before `republish_run` judges the
+    dead, older run. Then the newer run's verdict is shown, which is what the newest data
+    says. A failed run counts: the pipeline stores it `quarantined`.
+    """
+    latest = (
+        select(Run.source_id, func.max(Run.id).label("run_id"))
+        .where(Run.verdict.is_not(None))
+        .group_by(Run.source_id)
+        .subquery()
+    )
+    rows = await session.execute(
+        select(Source.key, Run.id, Run.verdict)
+        .join(latest, latest.c.source_id == Source.id)
+        .join(Run, Run.id == latest.c.run_id)
+        .where(Source.key.in_(list(sources)))
+    )
+    return {key: (run_id, verdict) for key, run_id, verdict in rows if verdict is not None}
+
+
+async def restore_verdicts(
+    session_factory: async_sessionmaker[AsyncSession],
+    sources: Iterable[str],
+    metrics: HealthMetrics | None = None,
+) -> dict[str, tuple[int, RunVerdict]]:
+    """Set the verdict gauge of each named source from the database; return what it set.
+
+    The quarantine, held and blocked alerts read this gauge. It lives in the process, so
+    without this a restart (every deploy) drops a firing alert's series and Grafana
+    resolves it until the source is judged again. Call this at start with the enabled
+    sources, next to `restore_last_good` (docs/health.md §7.1). The volume, baseline and
+    changes gauges are not restored: they are what the evaluator measured, which is not
+    stored, so they stay absent until the next judged run.
+    """
+    async with session_factory() as session:
+        found = await latest_verdicts(session, sources)
+    (metrics or HEALTH_METRICS).set_verdicts(found)
     return found

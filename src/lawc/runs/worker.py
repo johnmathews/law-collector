@@ -20,9 +20,11 @@ Prometheus.
 At start, once the queue's tables exist, it moves any incident whose repair session
 was lost with the last worker (`investigating` past twice the session timeout: a deploy
 killed it mid-session) to `unhealed` (`IncidentTracker.sweep_stale`), then sets the
-incident gauges from the `incident` table (`IncidentTracker.refresh_metrics`) and the
-last-good gauge of each enabled source from its runs (`restore_last_good`), so they are
-right after a restart and the stale alert can fire. Before it takes jobs it retries, or
+incident gauges from the `incident` table (`IncidentTracker.refresh_metrics`), the
+last-good gauge of each enabled source from its runs (`restore_last_good`) and its verdict
+gauge from its latest judged run (`restore_verdicts`, W42), so they are right after a
+restart: the stale alert can fire, and a firing quarantine, held or blocked alert keeps
+firing instead of resolving. Before it takes jobs it retries, or
 fails, the `doing` jobs whose worker has sent no heartbeat for
 `LAWC_WORKER_STALLED_AFTER_SECONDS` (`recover_stalled_jobs`, W18), and the same pass
 runs every five minutes. Right after a deploy the old worker's last heartbeat is seconds
@@ -50,7 +52,7 @@ from lawc import __version__
 from lawc.collectors.registry import Registry
 from lawc.config import Settings
 from lawc.healer.incidents import IncidentTracker
-from lawc.health.metrics import restore_last_good
+from lawc.health.metrics import restore_last_good, restore_verdicts
 from lawc.metrics import start_metrics_server
 from lawc.runs.jobs import (
     HEAL_QUEUE,
@@ -156,6 +158,22 @@ async def restore_last_good_gauges(
         log.warning("last-good gauge not restored: %s", error)
         return
     log.info("last-good gauge restored", extra={"sources": sorted(restored)})
+
+
+async def restore_verdict_gauges(
+    sessions: async_sessionmaker[AsyncSession], sources: Iterable[str]
+) -> None:
+    """Set `lawc_health_run_verdict` from each of `sources`' latest judged run, so a firing
+    quarantine, held or blocked alert survives a restart; a failure is logged, not raised."""
+    try:
+        restored = await restore_verdicts(sessions, sources)
+    except Exception as error:  # the worker still collects; each judgement sets it again
+        log.warning("verdict gauge not restored: %s", error)
+        return
+    log.info(
+        "verdict gauge restored",
+        extra={"verdicts": {key: verdict.value for key, (_, verdict) in sorted(restored.items())}},
+    )
 
 
 async def recover_stalled_jobs_at_start(app: RunApp, settings: Settings) -> None:
@@ -279,9 +297,9 @@ async def run_worker(
         await wait_for_queue_schema(conninfo_from_url(settings.database_url))
         await sweep_lost_sessions(healer.tracker)
         await refresh_incident_metrics(healer.tracker)
-        await restore_last_good_gauges(
-            environment.session_factory, [source.key for source in registry.enabled()]
-        )
+        enabled = [source.key for source in registry.enabled()]
+        await restore_last_good_gauges(environment.session_factory, enabled)
+        await restore_verdict_gauges(environment.session_factory, enabled)
         async with app.open_async():
             await recover_stalled_jobs_at_start(app, settings)
             await _run_queue_workers(

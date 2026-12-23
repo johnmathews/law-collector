@@ -4,7 +4,8 @@
 - `baseline`: earlier comparable runs, read from Postgres;
 - `checks`: the checks and the order of the rules (`assess`), composed with W6's;
 - `triage`: the actions a judged run calls for;
-- `metrics`: the `lawc_health_*` metrics, and `restore_last_good` for a restarted worker;
+- `metrics`: the `lawc_health_*` metrics, and `restore_last_good` and `restore_verdicts`
+  for a restarted worker;
 - `evaluator`: `HealthEvaluator`, the pipeline's default verdict provider, and
   `record_judged`/`record_released`, which the pipeline calls once a verdict is stored.
 """
@@ -17,7 +18,9 @@ from lawc.health.metrics import (
     HealthMetrics,
     Judgement,
     last_good_runs,
+    latest_verdicts,
     restore_last_good,
+    restore_verdicts,
 )
 from lawc.health.signals import Baseline, FieldRate, Signals, VolumeBasis, VolumeSignal, measure
 from lawc.health.thresholds import HealthThresholds
@@ -42,10 +45,12 @@ __all__ = [
     "VolumeSignal",
     "assess",
     "last_good_runs",
+    "latest_verdicts",
     "load_baseline",
     "measure",
     "record_judged",
     "record_released",
     "restore_last_good",
+    "restore_verdicts",
     "triage",
 ]
