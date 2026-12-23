@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-22. **Last verified:** 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-23. **Last verified:** 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -107,7 +107,9 @@ docker logs --follow lawc-backfill
 ```
 
 The source's lock keeps the worker's scheduled runs of that source out meanwhile (they
-end `busy`), and a run outside the worker is not triaged, so watch its log.
+end `busy`). A run outside the worker is not triaged and raises no alert: no incident,
+and no Pushover notification, because Prometheus does not scrape the one-off container
+([health §9](health.md#9-known-limits)). So watch its log and its run's verdict.
 
 **Stopping a backfill.** Stopping the container ends the process, not the run: a run
 stopped after discovery stays `succeeded` with no verdict and its staged items, and

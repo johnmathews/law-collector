@@ -139,6 +139,9 @@ async def test_the_worker_sets_the_incident_gauge_after_the_schema_wait(
     async def restored(*args: Any) -> None:
         order.append("last_good")
 
+    async def verdicts(*args: Any) -> None:
+        order.append("verdict")
+
     async def recovered(*args: Any) -> None:
         order.append("stalled")
 
@@ -147,13 +150,14 @@ async def test_the_worker_sets_the_incident_gauge_after_the_schema_wait(
     monkeypatch.setattr(worker_module, "refresh_incident_metrics", refreshed)
     monkeypatch.setattr(worker_module, "sweep_lost_sessions", swept)
     monkeypatch.setattr(worker_module, "restore_last_good_gauges", restored)
+    monkeypatch.setattr(worker_module, "restore_verdict_gauges", verdicts)
     monkeypatch.setattr(worker_module, "recover_stalled_jobs_at_start", recovered)
     settings = Settings(
         _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
     )
     await worker_module.run_worker(settings, Registry([]), wait=False)
 
-    assert order == ["schema", "sweep", "gauge", "last_good", "stalled"]
+    assert order == ["schema", "sweep", "gauge", "last_good", "verdict", "stalled"]
     assert INCIDENT_METRICS.value(source_key, IncidentState.UNHEALED) == 1
     assert INCIDENT_METRICS.value(source_key, IncidentState.OPEN) == 0
 
@@ -266,7 +270,12 @@ def _toy_copy(toy_dir: Path, target: Path, key: str, *, enabled: bool) -> Regist
     return load_source_package(target)
 
 
-async def _published_run(database_url: str, key: str, finished_at: datetime) -> None:
+async def _published_run(
+    database_url: str,
+    key: str,
+    finished_at: datetime,
+    verdict: RunVerdict = RunVerdict.PUBLISHABLE,
+) -> None:
     engine = create_async_engine(database_url, poolclass=NullPool)
     try:
         async with async_sessionmaker(engine).begin() as session:
@@ -277,7 +286,7 @@ async def _published_run(database_url: str, key: str, finished_at: datetime) -> 
                 Run(
                     source_id=source.id,
                     status=RunStatus.SUCCEEDED,
-                    verdict=RunVerdict.PUBLISHABLE,
+                    verdict=verdict,
                     started_at=finished_at - timedelta(minutes=10),
                     finished_at=finished_at,
                 )
@@ -327,6 +336,87 @@ async def test_a_last_good_gauge_that_cannot_be_read_does_not_stop_the_worker(
     finally:
         await engine.dispose()
     assert "last-good gauge not restored" in caplog.text
+
+
+# --- W42: the verdict gauge at start ------------------------------------------------- #
+
+VERDICT = "lawc_health_run_verdict"
+
+
+async def test_the_worker_restores_the_verdict_gauge_of_its_enabled_sources(
+    fresh_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    toy: RegisteredSource,
+) -> None:
+    # The quarantine, held and blocked alerts read this gauge. Without it a roll makes
+    # a firing alert's series vanish, and Grafana resolves it (noData OK) for a day.
+    key = f"verdict_{uuid.uuid4().hex[:8]}"  # this process's gauge is shared
+    enabled = _toy_copy(toy.path, tmp_path / key, key, enabled=True)
+    off = _toy_copy(toy.path, tmp_path / f"{key}_off", f"{key}_off", enabled=False)
+    finished = datetime(2026, 12, 14, 4, 40, 7, tzinfo=UTC)
+    await _published_run(fresh_database_url, key, finished, RunVerdict.QUARANTINED)
+    await _published_run(fresh_database_url, f"{key}_off", finished, RunVerdict.QUARANTINED)
+
+    async def schema_ready(conninfo: str) -> None:
+        return None
+
+    monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: _NoWorkers())
+    monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
+    settings = Settings(
+        _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
+    )
+    await worker_module.run_worker(settings, Registry([enabled, off]), wait=False)
+
+    labels = {"source": key, "verdict": RunVerdict.QUARANTINED.value}
+    assert REGISTRY.get_sample_value(VERDICT, labels) == 1
+    labels = {"source": key, "verdict": RunVerdict.PUBLISHABLE.value}
+    assert REGISTRY.get_sample_value(VERDICT, labels) == 0
+    # A disabled source is not scheduled: its old verdict would alert with nothing to fix.
+    labels = {"source": f"{key}_off", "verdict": RunVerdict.QUARANTINED.value}
+    assert REGISTRY.get_sample_value(VERDICT, labels) is None
+
+
+async def test_a_verdict_gauge_that_cannot_be_read_does_not_stop_the_worker(
+    caplog: pytest.LogCaptureFixture, empty_database_url: str
+) -> None:
+    engine = create_async_engine(empty_database_url, poolclass=NullPool)
+    try:
+        with caplog.at_level(logging.WARNING, logger="lawc.worker"):
+            await worker_module.restore_verdict_gauges(async_sessionmaker(engine), ["toy"])
+    finally:
+        await engine.dispose()
+    assert "verdict gauge not restored" in caplog.text
+
+
+async def test_the_worker_keeps_starting_when_the_verdict_restore_fails(
+    caplog: pytest.LogCaptureFixture,
+    fresh_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The restore raises: the worker logs it and still recovers jobs and runs its queues.
+    reached: list[str] = []
+
+    async def schema_ready(conninfo: str) -> None:
+        return None
+
+    async def broken(*args: Any) -> None:
+        raise RuntimeError("database gone")
+
+    async def recovered(*args: Any) -> None:
+        reached.append("stalled")
+
+    monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: _NoWorkers())
+    monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
+    monkeypatch.setattr(worker_module, "restore_verdicts", broken)
+    monkeypatch.setattr(worker_module, "recover_stalled_jobs_at_start", recovered)
+    settings = Settings(
+        _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
+    )
+    with caplog.at_level(logging.WARNING, logger="lawc.worker"):
+        await worker_module.run_worker(settings, Registry([]), wait=False)
+    assert "verdict gauge not restored: database gone" in caplog.text
+    assert reached == ["stalled"]
 
 
 # --- W18: stalled jobs at start ----------------------------------------------------- #
