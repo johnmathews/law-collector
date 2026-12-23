@@ -1,0 +1,59 @@
+<OfficielePublicatie schemaversie="1.2.0" xmlns="https://standaarden.overheid.nl/lvbb/stop/uitlevering/">
+  <ExpressionIdentificatie xmlns="https://standaarden.overheid.nl/stop/imop/data/">
+    <FRBRWork>/akn/nl/officialGazette/stcrt/2026/31060</FRBRWork>
+    <FRBRExpression>/akn/nl/officialGazette/stcrt/2026/31060/nld@2026-08-31</FRBRExpression>
+    <soortWork>/join/id/stop/work_015</soortWork>
+  </ExpressionIdentificatie>
+  <OfficielePublicatieVersieMetadata xmlns="https://standaarden.overheid.nl/stop/imop/data/">
+    <gepubliceerdOp>2026-08-31</gepubliceerdOp>
+  </OfficielePublicatieVersieMetadata>
+  <OfficielePublicatieMetadata xmlns="https://standaarden.overheid.nl/stop/imop/data/">
+    <eindverantwoordelijke>/tooi/id/ministerie/mnre1018</eindverantwoordelijke>
+    <jaargang>2026</jaargang>
+    <maker>/tooi/id/ministerie/mnre1018</maker>
+    <officieleTitel>Ontwerp projectbesluit ter inzage en zienswijzentermijn  </officieleTitel>
+    <onderwerpen>
+      <onderwerp>/tooi/def/concept/c_daaa67b3</onderwerp>
+    </onderwerpen>
+    <publicatieIdentifier>stcrt-2026-31060</publicatieIdentifier>
+    <publicatienaam>Staatscourant 2026, 31060</publicatienaam>
+    <publicatieblad>/tooi/def/concept/c_0670bae1</publicatieblad>
+    <publicatienummer>31060</publicatienummer>
+    <publiceert>/akn/nl/doc/mnre1018/2026/000019/nld@2026-08-26</publiceert>
+    <uitgever>/tooi/id/ministerie/mnre1034</uitgever>
+    <soortPublicatie>/join/id/stop/soortpublicatie_002</soortPublicatie>
+  </OfficielePublicatieMetadata>
+  <OfficielePublicatie xmlns="https://standaarden.overheid.nl/stop/imop/tekst/">
+    <Staatscourant>
+      <Bladaanduiding>
+	<Titelregel>Staatscourant</Titelregel>
+	<Titelregel>Officiële uitgave van het Koninkrijk der Nederlanden sinds 1814.</Titelregel>
+      </Bladaanduiding>
+      <Kennisgeving>
+	<RegelingOpschrift eId="longTitle_o_1" wId="longTitle_o_1">
+	  <Al>Ontwerp projectbesluit ter inzage en zienswijzentermijn</Al>
+	</RegelingOpschrift>
+	<Lichaam eId="body" wId="body">
+	  <Divisietekst eId="content_1" wId="mnre1018_1__content_1">
+	    <Inhoud>
+	      <Al>De bestaande kazerne van het Korps Commandotroepen (KCT) voldoet onvoldoende aan de huidige en toekomstige eisen van het KCT. Daarom is een voorkeurslocatie aangewezen in de gemeente Roosendaal om de belangrijkste activiteiten van het KCT op een nieuw kazerneterrein samen te brengen. De nieuwe kazerne wordt planologisch mogelijk gemaakt met een projectbesluit. Daarnaast is het milieueffectenrapport (MER) met diverse onderzoeken voor de nieuwe kazerne afgerond. </Al>
+	      <Al>Van dinsdag 1 september tot en met maandag 12 oktober liggen het ontwerp projectbesluit inclusief de bijlagen en het MER ter inzage. Gedurende die termijn kunt u een zienswijze geven op het ontwerpprojectbesluit. Bijvoorbeeld of er naar uw mening onjuistheden in staan of dat bepaalde zaken door de Minister over het hoofd worden gezien. Ook kunt u aangeven hoe het projectbesluit uw eigen belangen raken en waarom. Natuurlijk kunt u ook andere zaken over dit project naar voren brengen. Vermeld in uw zienswijze altijd uw naam, adres en overige contactgegevens. Geef ook aan op welke onderdelen van het ontwerpprojectbesluit u reageert. Dit helpt ons om uw zienswijze op correcte wijze bij de definitieve besluitvorming te betrekken. </Al>
+	      <Al><strong>Zienswijze indienen  </strong></Al>
+	      <Al>Een zienswijze indienen kan op drie manieren. U ontvangt altijd een ontvangstbevestiging.  </Al>
+	      <Al>Bij voorkeur digitaal via ​<ExtRef soort="URL" ref="https://www.defensie.nl/onderwerpen/v/vastgoed/kazerne-kct">https://www.defensie.nl/onderwerpen/v/vastgoed/kazerne-kct</ExtRef></Al>
+	      <Al>Per post d.m.v. een brief aan:</Al>
+	      <Al>Ministerie van Defensie<br/>t.a.v. afd. Leefomgeving<br/>Nieuwe kazerne KCT<br/>Postbus 20701<br/>2500 ES Den Haag</Al>
+	      <Al>Voor het indienen van een mondelinge zienswijze kunt u (tijdig, dat wil zeggen ruim voor het einde van de inzagetermijn) een afspraak maken via kazernekct@mindef.nl.</Al>
+	      <Al><strong>Documenten inzien  </strong></Al>
+	      <Al>Alle documenten zijn digitaal te raadplegen via de webpagina ​<ExtRef soort="URL" ref="https://www.defensie.nl/onderwerpen/v/vastgoed/kazerne-kct">https://www.defensie.nl/onderwerpen/v/vastgoed/kazerne-kct</ExtRef></Al>
+	      <Al>Daarnaast kunnen het ontwerpbesluit en de bijbehorende stukken van dinsdag 1 september tot en met maandag 12 oktober tijdens reguliere openingstijden worden geraadpleegd op het gemeentehuis van de gemeente Roosendaal, Stadserf 1 4701 NK Roosendaal.</Al>
+	      <Al>Let op: veel overheidsgebouwen zijn voor het inzien van stukken alleen op afspraak geopend. Neem tijdig contact op als u ergens stukken wilt komen inzien. </Al>
+	      <Al><strong>Informatie en contacten</strong></Al>
+	      <Al>Voor vragen over het ontwerp projectbesluit of het MER kunt u per mail contact opnemen met kazernekct@mindef.nl.</Al>
+	    </Inhoud>
+	  </Divisietekst>
+	</Lichaam>
+      </Kennisgeving>
+    </Staatscourant>
+  </OfficielePublicatie>
+</OfficielePublicatie>

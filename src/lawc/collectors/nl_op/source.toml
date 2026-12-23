@@ -19,17 +19,31 @@ description = "Staatsblad, Staatscourant, Tractatenblad, Kamerstukken, Handeling
 # declares nothing is named op-undeclared/stcrt-insolventies when it is a court's
 # insolvency list, else <none>, which is never listed: drift. BesluitCompact, a draft
 # project decision's text model, quarantined the backfill probe of 2026-12-17 (W39).
+# Backfill run 20 (window 1, W40) met the 2012-04-13 OP schema of the budget papers,
+# BesluitCompact 1.3.0, a Kennisgeving without a version, SDU's op-xsd-transitie URL and one
+# file that declares the officiele-publicaties DTD (publication.DTD_SCHEMA): one line each,
+# grouped by kind below so a later window adds a line to its group. Run 21 (window 2) added
+# op-xsd/2012-1, the schema of older Handelingen items.
 # docs/sources/nl-op.md §5.
 schema_versions = [
+  # XSD files: <directory>/<version>.
   "op-consolidated/op-consolidated_2014-05-15",
   "OP/2020-10-12",
+  "OP/2012-04-13",
   "oproepingen_schema_hoofdstroom/2014-04-22",
   "oproepingen_schema_hoofdstroom/2014-04-28",
+  "op-xsd/2012-1",
   "op-xsd/2012-2",
   "op-xsd/2012-3",
+  "op-xsd-transitie/2014-05-15",
+  # STOP deliveries: stop-uitlevering/<delivery version>/<text model>[-<its version>].
   "stop-uitlevering/1.2.0/Kennisgeving-1.3.0",
+  "stop-uitlevering/1.2.0/Kennisgeving",
   "stop-uitlevering/1.2.0/BesluitKlassiek",
   "stop-uitlevering/1.2.0/BesluitCompact",
+  "stop-uitlevering/1.2.0/BesluitCompact-1.3.0",
+  # Files without an XSD: the one DTD nl_op accepts, and the insolvency lists.
+  "op-dtd/offpublicatie-1.0",
   "op-undeclared/stcrt-insolventies",
 ]
 

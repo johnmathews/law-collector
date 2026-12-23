@@ -1,0 +1,182 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "h-tk-20192020-28-6",
+    "type": "handelingen",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "h-tk-20192020-28-6"
+      }
+    ],
+    "metadata": {
+      "collection": "h-tk",
+      "publication_name": "Handelingen",
+      "document_types": {
+        "OVERHEIDop.HandelingTypen": "Regeling van werkzaamheden",
+        "OVERHEIDop.Parlementair": "Handeling"
+      },
+      "vergaderjaar": "2019-2020",
+      "creator": "Tweede Kamer der Staten-Generaal"
+    }
+  },
+  "expression": {
+    "native_id": "h-tk-20192020-28-6",
+    "language": "nl",
+    "title": "Regeling van werkzaamheden (stemmingen)",
+    "valid_from": "2020-01-16",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2020-01-16",
+    "gazette_ref": "h-tk-20192020-28-6",
+    "source_declared": false,
+    "authoritative": false,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/h-tk-20192020-28-6.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/h-tk/20192020/h-tk-20192020-28-6/1/xml/h-tk-20192020-28-6.xml",
+    "retrieved_at": "2026-12-22T16:16:25.666805Z",
+    "raw_sha256": "f48a8d34e99c3f3eea2003caab7bf89c210a5db4f003c765b3ca4ed08235f22a",
+    "source_format": "op-xml",
+    "schema_version": "op-xsd/2012-1",
+    "metadata": {
+      "issued": "2019-11-26",
+      "available": "2020-01-16",
+      "group": "20192020",
+      "version": "1",
+      "document_status": "Onopgemaakt",
+      "record": [
+        [
+          "OVERHEIDop.documentStatus",
+          "",
+          "Onopgemaakt"
+        ],
+        [
+          "DC.title",
+          "",
+          "Regeling van werkzaamheden (stemmingen)"
+        ],
+        [
+          "OVERHEIDop.behandeldDossier",
+          "",
+          "35300-XIII;70"
+        ],
+        [
+          "OVERHEIDop.behandeldDossier",
+          "",
+          "35300-XIII;72"
+        ],
+        [
+          "OVERHEIDop.behandeldDossier",
+          "",
+          "35300-XIII;73"
+        ],
+        [
+          "OVERHEIDop.handelingenItemNummer",
+          "",
+          "6"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "28"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Handelingen"
+        ],
+        [
+          "OVERHEIDop.vergaderjaar",
+          "",
+          "2019-2020"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2020-01-16"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2019-11-26"
+        ],
+        [
+          "OVERHEIDop.datumVergadering",
+          "DCTERMS.W3CDTF",
+          "2019-11-26"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "staten generaal"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.StatenGeneraal",
+          "Tweede Kamer der Staten-Generaal"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Bestuur | Parlement"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.HandelingTypen",
+          "Regeling van werkzaamheden"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Parlementair",
+          "Handeling"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.ParlID",
+          "h-tk-20192020-28-6"
+        ],
+        [
+          "DCTERMS.isReplacedBy",
+          "OVERHEIDop.ParlID",
+          "h-tk-20192020-28-6-n1"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "6 Regeling van werkzaamheden (stemmingen)"
+    },
+    {
+      "path": "spreekbeurt@1",
+      "number": null,
+      "heading": null,
+      "text": "De voorzitter :\nVoordat we gaan stemmen, geef ik het woord aan de heer Van Raan namens de Partij voor de Dieren."
+    },
+    {
+      "path": "spreekbeurt@2",
+      "number": null,
+      "heading": null,
+      "text": "De heer Van Raan (PvdD):\nVoorzitter, dank u wel. Bij agendapunt 8, de stemmingen over de moties ingediend bij de Vaststelling van de begrotingsstaten van het ministerie van Economische Zaken en Klimaat (XIII) voor het jaar 2020, zouden wij graag de moties op de stukken nrs. 70, 72 en 73 (35300-XIII) willen aanhouden."
+    },
+    {
+      "path": "spreekbeurt@3",
+      "number": null,
+      "heading": null,
+      "text": "De voorzitter :\nOp verzoek van de heer Van Raan stel ik voor zijn moties (35300-XIII, nrs. 70, 72 en 73) aan te houden.\nDaartoe wordt besloten."
+    }
+  ]
+}
