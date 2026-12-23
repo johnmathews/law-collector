@@ -1,6 +1,6 @@
 # NL national gazettes and parliamentary papers (officiële publicaties)
 
-**Status:** active. **Last updated:** 2026-12-22. **Last verified:** 2026-12-22 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [the restore test](../../tests/e2e/test_restore_withdrawn.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-23. **Last verified:** 2026-12-23 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [the restore test](../../tests/e2e/test_restore_withdrawn.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -450,8 +450,10 @@ refused: 10 `BesluitKlassiek` files (7 with renvooi, 3 with `wijzigactie="verwij
 an `Al` or `Li`) and 4 `BesluitCompact-1.3.0` files (3 with renvooi, 1 with a removed
 `row`). Since W40 declares their text model, all 14 are parse failures, not drift. Backfill run 21 had 33 more: 25 `BesluitCompact-1.3.0` files with renvooi, 7
 `BesluitKlassiek` and 1 `BesluitCompact`, one of them with `wijzigactie="nieuweContainer"`
-(a new container), which is refused like any value other than `voegtoe`. With 47 real
-samples, a unit that reads renvooi can now be planned.
+(a new container), which is refused like any value other than `voegtoe`. Backfill run 22
+had 39 more (25 `BesluitCompact-1.3.0`, 14 `BesluitKlassiek`) and run 25 had 7 (6
+`BesluitKlassiek`, 1 `BesluitCompact-1.3.0` with a removed `Al`). With 93 real samples, a
+unit that reads renvooi can now be planned.
 
 ## 6. Golden fixtures
 
@@ -594,6 +596,15 @@ formats on 2026-12-17, `BesluitCompact` on 2026-12-22, and run 20's formats on 2
   `stcrt-2008-16-p33-SC84272`, in the pre-2009 Staatscourant markup (root `<stcart>`, no
   declared schema), which nl_op does not read yet, so run 21 stays quarantined until it
   is taught.
+- Runs 22 and 25 (windows 3 and 4, W40, 2026-12-23): the 48 and 49 raw files they failed
+  to parse (sha256 checked) were parsed again the same way, and need no new name. Run 22:
+  8 parse (7 transitie, 1 `op-xsd/2012-1`), 39 are refused, and one is drift:
+  `stcrt-2025-33221`, a root `<officiele-publicatie>` in the `op-consolidated` vocabulary
+  with no declaration. Run 25: 40 parse (31 `BesluitCompact-1.3.0`, 6 transitie, 3
+  `Kennisgeving`), 7 are refused, and two are drift: `stb-2006-390`, in the pre-2009
+  Staatsblad markup (root `<staatsbl>`), and `kst-36625-1`, a budget paper exported from a
+  ministry's editing tool (root `<tan:document>`). Runs 22 and 25 stay quarantined until
+  these are read or accepted.
 - `uv run lawc replay nl_op`: 24/24 fixtures match (2026-12-22).
 - `uv run pytest tests/collectors/nl_op`: event-file and SRU readers, discovery on every
   route, the skipped-items counter, `fetch` with its metadata, the parser, the backfill,

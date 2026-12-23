@@ -113,10 +113,23 @@ The speaker line of this fixture reads `De voorzitter :`, with a space, because 
 source breaks the line inside `<naam>` before the colon. The text is otherwise exact;
 whitespace handling is unchanged.
 
-## 8. Next
+## 8. Runs 22 and 25 (windows 3 and 4)
 
-- Release, then re-read windows 1 and 2 on the server (`lawc reparse nl_op --run N --all`). Expect 14 and 33 refusals, and no drift except run 21's one `<stcart>` file.
-- Windows 3 and 4 may add formats. Each new STOP version or XSD URL with a known vocabulary is one `source.toml` line, one pinned name and ideally one fixture.
+Backfill run 22 (2025-06-16 to 2025-12-15) failed 48 files and run 25 (2024-09-17 to 2025-06-15, the relaunch of window 4) failed 49. Both were quarantined by schema drift only. Parsed again with this branch, neither needs a new `source.toml` name:
+
+- Run 22: 8 parse (7 transitie, 1 `op-xsd/2012-1`) and 39 are refused (25 `BesluitCompact-1.3.0`, 14 `BesluitKlassiek`).
+- Run 25: 40 parse (31 `BesluitCompact-1.3.0`, 6 transitie, 3 `Kennisgeving`) and 7 are refused (6 `BesluitKlassiek` with renvooi, 1 `BesluitCompact-1.3.0` with a removed `Al`).
+- Three files are still drift, none taught here:
+  - `stcrt-2025-33221` (run 22): the `op-consolidated` vocabulary under a root `<officiele-publicatie>` with no declaration;
+  - `stb-2006-390` (run 25): the pre-2009 Staatsblad markup (root `<staatsbl>`), a sibling of run 21's `<stcart>`;
+  - `kst-36625-1` (run 25): the Najaarsnota 2024 exported from a ministry's editing tool (root `<tan:document>`, HTML-like tags).
+
+Windows 1 to 4 cover every publication whose record changed from 2024-09-17 to 2026-12-21. Four files across them are in a shape nl_op does not read. The owner decides whether they are taught in W40, in a separate W40b, or left, in which case runs 21, 22 and 25 stay quarantined.
+
+## 9. Next
+
+- Release, then re-read windows 1 to 4 on the server (`lawc reparse nl_op --run N --all` for runs 20, 21, 22 and 25). Expect 14, 33, 39 and 7 refusals. Run 20 then has no drift; runs 21, 22 and 25 keep the drift of their four files unless the owner's decision covers them.
+- Later windows may add formats. Each new STOP version or XSD URL with a known vocabulary is one `source.toml` line, one pinned name and ideally one fixture.
 - Open owner questions:
   - a renvooi unit;
   - splitting long memoranda.
