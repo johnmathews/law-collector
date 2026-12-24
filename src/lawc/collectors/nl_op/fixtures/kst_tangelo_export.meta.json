@@ -1,0 +1,45 @@
+{
+  "ref": {
+    "native_id": "kst-36625-1",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/kst/36625/kst-36625-1/1/xml/kst-36625-1.xml",
+    "expression_native_id": "kst-36625-1",
+    "language": "nl",
+    "route": "sru",
+    "hints": {
+      "collection": "kst",
+      "group": "36625",
+      "version": "1",
+      "metadata": [
+        [
+          "DC.title",
+          "",
+          "Najaarsnota 2024"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Kamerstuk"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2024-11-29"
+        ],
+        [
+          "DC.identifier",
+          "",
+          "kst-36625-1"
+        ]
+      ]
+    },
+    "note": "Invented and minimal (W43): the shape of a ministry's editing-tool export, as kst-36625-1 of backfill run 25 was delivered (root document in the http://www.tangelo.nl namespace, HTML-like content, a BOM and CRLF line ends). No text, attribute or value of that file is copied: its root carries an official's user name, so the file is not kept. nl_op names the shape op-refused/tangelo-document and refuses it. The metadata entries in hints are a minimal invented record, the url follows the repository's path pattern, and retrieved_at is nominal."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/kst/36625/kst-36625-1/1/xml/kst-36625-1.xml",
+  "retrieved_at": "2026-12-23T00:00:00+00:00",
+  "media_type": "application/xml"
+}

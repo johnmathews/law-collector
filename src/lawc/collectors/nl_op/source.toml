@@ -23,7 +23,11 @@ description = "Staatsblad, Staatscourant, Tractatenblad, Kamerstukken, Handeling
 # BesluitCompact 1.3.0, a Kennisgeving without a version, SDU's op-xsd-transitie URL and one
 # file that declares the officiele-publicaties DTD (publication.DTD_SCHEMA): one line each,
 # grouped by kind below so a later window adds a line to its group. Run 21 (window 2) added
-# op-xsd/2012-1, the schema of older Handelingen items.
+# op-xsd/2012-1, the schema of older Handelingen items. Runs 21, 22 and 25 (windows 2 to 4,
+# W43) added the pre-2009 SDU markup (op-sdu/<root>/<dtd>, sdu.py) and an officiele-publicatie
+# that declares nothing (op-undeclared/officiele-publicatie), and one shape nl_op names
+# but refuses: a ministry's editing-tool export (refused_schema_versions below), which
+# counts as a parse failure, not drift.
 # docs/sources/nl-op.md §5.
 schema_versions = [
   # XSD files: <directory>/<version>.
@@ -42,9 +46,20 @@ schema_versions = [
   "stop-uitlevering/1.2.0/BesluitKlassiek",
   "stop-uitlevering/1.2.0/BesluitCompact",
   "stop-uitlevering/1.2.0/BesluitCompact-1.3.0",
-  # Files without an XSD: the one DTD nl_op accepts, and the insolvency lists.
+  # Pre-2009 SDU markup: op-sdu/<root>/<dtd>, by the root and its frontm/versie/@dtd.
+  "op-sdu/stcart/1.5",
+  "op-sdu/staatsbl/axml_1.8",
+  # Files without an XSD: the one DTD nl_op accepts, the insolvency lists, and any other
+  # officiele-publicatie that declares nothing.
   "op-dtd/offpublicatie-1.0",
   "op-undeclared/stcrt-insolventies",
+  "op-undeclared/officiele-publicatie",
+]
+# Named but refused on purpose: parse raises, so a file counts as a parse failure, not as
+# drift. Each has a parse_error fixture.
+refused_schema_versions = [
+  # An editing-tool export (root tan:document), not the publication markup.
+  "op-refused/tangelo-document",
 ]
 
 [endpoints]

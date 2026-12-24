@@ -26,7 +26,7 @@ Backfill run 20 failed 143 files. The approved survey grouped them by declared s
   | Fixture | Source |
   | --- | --- |
   | `kst_budget_bill` | kst-37020-M-1, whole |
-  | `stcrt_stop_compact_1_3` | stcrt-2026-33728, trimmed by whole lines from 91,218 to 12,422 bytes. The signing official's name is replaced by "drs. X. Voorbeeld". |
+  | `stcrt_stop_compact_1_3` | stcrt-2026-33728, trimmed by whole elements from 91,218 to 12,422 bytes. The signing official's name is replaced by "drs. X. Voorbeeld". |
   | `stcrt_stop_kennisgeving_unversioned` | stcrt-2026-31060, whole |
   | `stcrt_circulaire_transitie` | stcrt-2019-66458-n1, whole |
   | `kv_tk_questions_dtd` | kv-tk-2011Z11755, whole |
@@ -44,7 +44,7 @@ The file declares this DOCTYPE, with an empty internal subset:
 <!DOCTYPE officiele-publicatie PUBLIC "-//Overheid//Officiele publicaties 1.0//NL" "http://standaarden.overheid.nl/op/dtd/offpublicatie.dtd"[]>
 ```
 
-The shared reader (`nl_bwb/_xml.read_xml`) refuses any `<!DOCTYPE` or `<!ENTITY` anywhere in a file. That reader is unchanged. nl_op handles the DTD in `publication.without_dtd`, which removes one declaration before the reader sees the file. It removes it only when all of these hold:
+The shared reader (`nl_bwb/_xml.read_xml`) refuses any `<!DOCTYPE` or `<!ENTITY` anywhere in a file in an ASCII-compatible encoding. Its byte search misses a UTF-16 body, a gap that predates W40; a follow-up, "Refuse DOCTYPE and ENTITY in the shared XML reader at the parser", is filed to close it. That reader is unchanged. nl_op handles the DTD in `publication.without_dtd`, which removes one declaration before the reader sees the file. It removes it only when all of these hold:
 
 - It matches `DTD_DOCTYPE` byte for byte: that public id and that system id.
 - It closes at once with `>`, or after an empty `[]`. So it can declare no entity.
@@ -105,7 +105,7 @@ by schema drift only. Parsed again with this branch:
 - 12 `BesluitCompact-1.3.0`, 4 transitie and 2 `Kennisgeving` files already parse.
 - 33 are refused (renvooi, or a `wijzigactie` other than `voegtoe`, including a new
   `nieuweContainer`).
-- One file, `stcrt-2008-16-p33-SC84272`, is in the pre-2009 Staatscourant markup (root
+- One file, a 2008 Staatscourant article, is in the pre-2009 Staatscourant markup (root
   `<stcart>`, no declaration). It is not taught here: the owner decides after windows 3
   and 4 show how many there are.
 

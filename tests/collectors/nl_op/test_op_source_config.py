@@ -72,8 +72,15 @@ def test_pin_disabled_until_backfilled_and_declared_schemas(nl_op: RegisteredSou
         "stop-uitlevering/1.2.0/BesluitKlassiek",
         "stop-uitlevering/1.2.0/BesluitCompact",
         "stop-uitlevering/1.2.0/BesluitCompact-1.3.0",
-        # The one DTD-declared file shape nl_op accepts (W40), and a file that declares no
-        # schema, recognised as a court's insolvency list.
+        # The pre-2009 SDU markup of runs 21 and 25 (W43).
+        "op-sdu/stcart/1.5",
+        "op-sdu/staatsbl/axml_1.8",
+        # The one DTD-declared file shape nl_op accepts (W40), a file that declares no
+        # schema, recognised as a court's insolvency list, and any other officiele-publicatie
+        # that declares none (run 22, W43).
         "op-dtd/offpublicatie-1.0",
         "op-undeclared/stcrt-insolventies",
+        "op-undeclared/officiele-publicatie",
     )
+    # Named and refused on purpose: a parse failure, not drift (run 25, W43).
+    assert nl_op.config.refused_schema_versions == ("op-refused/tangelo-document",)

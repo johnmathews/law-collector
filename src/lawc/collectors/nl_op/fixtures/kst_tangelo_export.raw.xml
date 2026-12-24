@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<tan:document xmlns:tan="http://www.tangelo.nl" locale="nl-NL">
+  <metadata><meta name="vergaderjaar" content="2024-2025"/></metadata>
+  <tan:version/>
+  <tan:node>
+    <tan:xmldata>
+      <section>
+        <h1>1. Inleiding</h1>
+        <p>Een <strong>verzonnen</strong> alinea in de vorm van een export.</p>
+        <table><tr><th>Post</th><th>Bedrag</th></tr><tr><td>Voorbeeld</td><td>1</td></tr></table>
+      </section>
+    </tan:xmldata>
+  </tan:node>
+</tan:document>

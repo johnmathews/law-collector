@@ -1,6 +1,6 @@
 # NL national gazettes and parliamentary papers (officiële publicaties)
 
-**Status:** active. **Last updated:** 2026-12-23. **Last verified:** 2026-12-23 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [the restore test](../../tests/e2e/test_restore_withdrawn.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-24. **Last verified:** 2026-12-24 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [W43's shapes](../../tests/collectors/nl_op/test_op_w43_shapes.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -208,6 +208,9 @@ DOCTYPE or ENTITY, as for BWB). The one exception is a single DOCTYPE, removed b
 parsing (see "One DTD" below). The root must be `<officiele-publicatie>`; its first
 child that is not `metadata` or the masthead `kop` is the body (`<staatsblad>`,
 `<staatscourant>`, `<kamerstuk>`, `<handelingen>`, `<kamervragen>`, `<tractatenblad>`).
+Two other roots are read: a STOP delivery (below) and the pre-2009 SDU markup, `<stcart>`
+and `<staatsbl>` (below). One more is named and refused: an editing-tool export,
+`<tan:document>` (below).
 
 **Work.**
 
@@ -233,9 +236,9 @@ and a treaty number are shared by several publications, and an alias names one w
 | `valid_to` | none: a publication is never superseded, only withdrawn |
 | `gazette_ref` | the identifier |
 | `source_declared` | false: the source states a publication date, not a validity period |
-| `authoritative` | true for the three gazettes, the Staatsblad, the Staatscourant and the Tractatenblad; false for the parliamentary papers, the Kamerstukken, Handelingen, Aanhangsel and Kamervragen (below) |
+| `authoritative` | true for the three gazettes, the Staatsblad, the Staatscourant and the Tractatenblad, when published on or after 1 July 2009, and false before it; false for the parliamentary papers, the Kamerstukken, Handelingen, Aanhangsel and Kamervragen (below) |
 | `authentic_url` | `https://zoek.officielebekendmakingen.nl/<identifier>.html` (a link, never requested) |
-| `schema_version` | the name of what the file declares, one of the versions below (`op-undeclared/stcrt-insolventies` for an insolvency list, which declares none) |
+| `schema_version` | the name of what the file declares, one of the versions below; for a file that declares none, the name of its kind (`op-undeclared/stcrt-insolventies` for an insolvency list, `op-sdu/staatsbl/axml_1.8` for a pre-2009 Staatsblad file) |
 | `metadata` | `issued`, `available`, `group`, `version`, `document_status` (`Onopgemaakt`, `Opgemaakt na onopgemaakt`), and `record`: every metadata entry as `[name, scheme, content]` |
 | `source_format` | `op-xml`, or `stop-xml` for a STOP delivery |
 
@@ -243,14 +246,19 @@ and a treaty number are shared by several publications, and an alias names one w
 source states that the text has legal force ([API §6](../api.md#6-provenance)), so it
 follows what the publication is, not where it appears:
 
-- **The gazettes: true.** Under the Constitution an act and an order in council bind
+- **The gazettes: true from 1 July 2009.** Under the Constitution an act and an order in council bind
   only once promulgated (Grondwet art. 88 and 89), and the Bekendmakingswet names the
   Staatsblad and the Staatscourant as where that happens. Since 1 July 2009, when the
   Wet elektronische bekendmaking amended the Bekendmakingswet, both are issued
   electronically, and the electronic edition on officielebekendmakingen.nl is the
   authentic, legally binding one; paper is no longer the official edition. The
   Tractatenblad, where treaties are published under the Rijkswet goedkeuring en
-  bekendmaking verdragen, went electronic on the same terms on the same date.
+  bekendmaking verdragen, went electronic on the same terms on the same date. A gazette
+  publication from before that date is false: its paper edition was the authentic one,
+  and the repository's XML of it is a later rendering (the owner's decision, John,
+  2026-12-24). The publication date decides (`published_on`, from `DCTERMS.available` or
+  `DCTERMS.issued`), not when the file was fetched: `ELECTRONIC_AUTHENTIC_FROM` in
+  `publication.py`.
 - **The parliamentary papers: false.** Kamerstukken, Handelingen, the Aanhangsel and
   Kamervragen are the States General's own record of their work: bills as introduced,
   explanatory memoranda, motions, the verbatim debates and written questions. They are
@@ -302,12 +310,16 @@ child divisies would change the provision model across nl_op, with its own revie
 every expected file. That is a possible follow-up, not done.
 
 **Schema versions.** `declared_schema_version` reads what a file declares from its first
-bytes: the `noNamespaceSchemaLocation` of an `officiele-publicatie` file, or for a STOP
+bytes: the `noNamespaceSchemaLocation` of an `officiele-publicatie` file (either quote
+style, spaces around `=` allowed), or for a STOP
 delivery its two versions (below). It never returns null: a file that declares nothing is
 named too (below), so every file is counted. A name `source.toml` does not list is
 counted as schema drift, which quarantines the run (W10), and `parse` refuses the file.
-`source.toml` lists sixteen, named by `schema_from_location` and `stop.py` and grouped
-there by kind (XSD, STOP, none), so a new one is one line in its group:
+`source.toml` lists nineteen, named by `schema_from_location`, `stop.py` and the rules for
+files that declare nothing, grouped there by kind (XSD, STOP, SDU, none), so a new one is
+one line in its group. It also lists one name under `refused_schema_versions`: a shape
+nl_op names only to refuse it, so its file is a parse failure, not drift
+([collectors §2](../collectors.md#2-a-source-package)):
 
 | Version | Declared as | What uses it | In run 3 |
 | --- | --- | --- | --- |
@@ -326,7 +338,11 @@ there by kind (XSD, STOP, none), so a new one is one line in its group:
 | `stop-uitlevering/1.2.0/BesluitCompact` | STOP delivery 1.2.0 around a `<BesluitCompact>`, which carries no version | LVBB decisions such as a ministry's draft project decision under the Omgevingswet | 0 (the backfill probe of 2026-12-17: 1) |
 | `stop-uitlevering/1.2.0/BesluitCompact-1.3.0` | STOP delivery 1.2.0 around a `<BesluitCompact schemaversie="1.3.0">` | Natura 2000 designation decisions (aanwijzingsbesluiten) | 0 (run 20: 13) |
 | `op-dtd/offpublicatie-1.0` | no XSD: the DOCTYPE with public id `-//Overheid//Officiele publicaties 1.0//NL` and system id `http://standaarden.overheid.nl/op/dtd/offpublicatie.dtd` (below) | a 2011 written question | 0 (run 20: 1) |
+| `op-sdu/stcart/1.5` | nothing: the root `<stcart>` and `frontm/versie/@dtd` 1.5 (below) | a pre-2009 Staatscourant article | 0 (run 21: 1) |
+| `op-sdu/staatsbl/axml_1.8` | nothing: the root `<staatsbl>` and `frontm/versie/@dtd` axml_1.8 (below) | a pre-2009 Staatsblad issue | 0 (run 25: 1) |
 | `op-undeclared/stcrt-insolventies` | nothing: recognised by its metadata (below) | the courts' insolvency lists | 21 |
+| `op-undeclared/officiele-publicatie` | nothing: any other `<officiele-publicatie>` (below) | a 2025 municipal notice in the op-consolidated vocabulary | 0 (run 22: 1) |
+| `op-refused/tangelo-document` (refused) | nothing: the root `document` in the `http://www.tangelo.nl` namespace (below) | a budget paper exported from a ministry's editing tool | 0 (run 25: 1) |
 
 The bare file names are how the repository names the same XSD files, so they and the URL
 give one version. The oproepingen and 2012 schemas use the elements of the 2014 schema
@@ -352,8 +368,10 @@ and the version in its public id. The shared reader's hardening is unchanged:
   after an empty internal subset (`[]>`), and sit in the prolog: after an optional BOM,
   XML declaration and whitespace, before anything else.
 - The rest of the file goes to `nl_bwb/_xml.read_xml` unchanged, and that reader is not
-  modified. It still refuses any other DOCTYPE and any ENTITY anywhere in the file. So
-  these are all refused: that DOCTYPE with a non-empty internal subset or an entity in
+  modified. It still refuses any other DOCTYPE and any ENTITY anywhere in a file in an
+  ASCII-compatible encoding. (Its byte search misses a UTF-16 body, a gap of the shared
+  reader that predates W40; the follow-up "Refuse DOCTYPE and ENTITY in the shared XML
+  reader at the parser" is filed to close it.) So these are all refused: that DOCTYPE with a non-empty internal subset or an entity in
   it, a second declaration after it, any other public or system id, a DOCTYPE after a
   comment, an external entity (XXE) and a billion-laughs payload
   (`test_op_run20_formats.py`).
@@ -367,28 +385,96 @@ more of them. Any other DTD shape is drift and needs its own decision.
 
 **No declared schema.** The courts' weekly insolvency lists ("Faillissementen,
 surseances en schuldsaneringen", one per court, 21 in run 3) are `officiele-publicatie`
-files with no `noNamespaceSchemaLocation`. Only they may declare nothing. A file is
-named `op-undeclared/stcrt-insolventies` (listed in `source.toml`), and parsed, when all
-of these hold:
+files with no `noNamespaceSchemaLocation`. A file is named
+`op-undeclared/stcrt-insolventies` (listed in `source.toml`), and parsed, when all of
+these hold:
 
-- its first element is `<officiele-publicatie>`, read from the first bytes;
+- its root is `<officiele-publicatie>`, read from the first 4096 bytes: after a BOM, only
+  whitespace, processing instructions and comments may precede it, so a root name in a
+  comment, a CDATA section or text is never taken for the real one;
 - its collection is `stcrt`;
 - it has at least one `DC.type` of scheme `OVERHEIDop.Rubriek`, and every one of them is
   "faillissement, surseance van betaling of schuldsanering". The rule is not the first
   or the last entry: a list that also carries another rubriek is a new shape;
 - it has an `OVERHEIDop.configuratie` under the master configuration
-  `MC-OEP-StcrtOprofJurKenFail-Web`.
+  `MC-OEP-StcrtOprofJurKenFail-Web`;
+- its root start tag closes within the first 4096 bytes and carries no schema location in
+  any form (W43; `parse` checks the same).
 
-These hold for exactly those 21 of run 3's 648 files. Any other file that declares
-nothing is named `<none>`. That includes a stray body under an insolvency list's
-metadata: an HTML error page, other XML, the body without its root, another root. The
-run counts `<none>` as drift and quarantines, so a list the repository breaks cannot
-fail every run below the 5% failure limit unnoticed. `parse` refuses the file ("declares
-no schema", or for a wrong root "not an officiele-publicatie").
-So a format change that drops the declaration is never accepted silently. (The run
-service ignores a null name, which is why the collector never returns one.) Each
-top-level `divisie` of an insolvency list (a kind of decision: bankruptcies declared,
-ended, debt restructurings...) is a provision, `divisie@<n>`, headed by its title.
+These hold for exactly those 21 of run 3's 648 files. Each top-level `divisie` of an
+insolvency list (a kind of decision: bankruptcies declared, ended, debt
+restructurings...) is a provision, `divisie@<n>`, headed by its title.
+
+Run 22 brought another `officiele-publicatie` with no declaration: `stcrt-2025-33221`, a
+municipality's 2025 notice in the op-consolidated vocabulary (a comment in it reads
+`modified: 2013-03-15`). Since W43 such a file is named
+`op-undeclared/officiele-publicatie` (listed) and parsed by the same reader, when its
+first element is `<officiele-publicatie>`, its collection is `stcrt`, its start tag
+closes within the first 4096 bytes and carries no schema location in any form, it has a
+metadata record, and it is no part of an insolvency list. The insolvency rule comes first. The rest
+stays narrow; these are named `<none>`:
+
+- a file of the same shape in any other collection (a Kamerstuk, a Staatsblad file...):
+  only the Staatscourant has brought one; `parse` refuses it ("only a Staatscourant
+  publication may");
+
+- a file that is partly an insolvency list: an insolvency rubriek or the insolvency
+  configuration, but not the whole rule above (a list the repository changed or broke);
+  `parse` refuses it ("partly a Staatscourant insolvency list");
+- a body whose first element is something else, and a body that is not XML (an HTML
+  error page, other XML, the body without its root, another root); `parse` refuses it
+  ("not an officiele-publicatie" or "not well-formed");
+- a file with a DOCTYPE other than the accepted one, or an ENTITY: it does not declare
+  "nothing", and `read_xml` refuses it.
+
+The run counts `<none>` as drift and quarantines, so a list the repository breaks cannot
+fail every run below the 5% failure limit unnoticed, and a format change that drops the
+declaration from another root is never accepted silently. (The run service ignores a
+null name, which is why the collector never returns one.)
+
+**The pre-2009 SDU markup.** Before the officiële-publicaties XML of 2009, SDU marked up
+the gazettes in its own vocabulary, and files of that time resurface when their record is
+modified (§4). Two roots came back: a 2008 Staatscourant article with root `<stcart>`
+(run 21), and `stb-2006-390` (run 25), a Staatsblad issue with root `<staatsbl>`. They
+declare no schema, but name their DTD version in `frontm/versie/@dtd`; the root and that
+version name them `op-sdu/stcart/1.5` and `op-sdu/staatsbl/axml_1.8` (listed), with
+rule C's gates (an un-namespaced root whose start tag closes within the first 4096 bytes
+and carries no schema location in any form), else `<none>`:
+
+- `op-sdu/stcart/1.5` only in the `stcrt` collection, with `dtd="1.5"`;
+- `op-sdu/staatsbl/axml_1.8` only in the `stb` collection, with `dtd="axml_1.8"`;
+- the `versie` is the first one, within the first 4096 bytes, with no comment, processing
+  instruction, CDATA section or namespace declaration before it. Another version, or none,
+  is `<none>`: it may name its elements otherwise (an article not called `art` would
+  become a text block).
+
+`parse` checks the same and refuses the rest. The names are the old short names of the
+vocabulary the parser reads, so `sdu.py` renames the few that differ and the same builder
+makes the provisions:
+
+- `art`, and `wart` (an article that amends other acts), become `artikel` units:
+  `artikel-<n>` from `kop/nr`, with their `lid` members numbered by `nr` (`1. ...`);
+- the front matter (`intitule`, `aanhef`; for an article the ministry `mincodes` and the
+  `titel`) and the back matter (closing formula, signature, issue line, annexes,
+  explanatory note) become `tekst` blocks before and after the articles;
+- `tuskop` is a heading line, `al` a paragraph, and `witreg` (a blank line) gives no
+  line; `soort` (in the intitule) and `grslag` (a legal basis cited in the preamble)
+  continue their line; CALS tables read as before;
+- the masthead `kop`, the DTD version `versie`, the issue data (`stcgeg`, `stb`,
+  `ordernr`, `artcode`) and the issue line's date parts (`uitdag`, `uitmaand`, `uitjaar`,
+  which repeat the line) are left out.
+
+Both were published before 1 July 2009, so they are not authoritative (above).
+
+**An editing-tool export is refused.** Run 25 also brought `kst-36625-1`, the Najaarsnota
+2024, as exported from a ministry's editing tool: root `document` in the
+`http://www.tangelo.nl` namespace, HTML-like content (`section`, `h1`, `p`) and 70 tables
+of `tr`/`td`, not CALS. The owner chose to name it and not read it: teaching it would
+take a second table reader for one file. A file whose root is `document` in that
+namespace (by prefix or as the default namespace, bound in the root's own start tag) is named `op-refused/tangelo-document`,
+listed under `refused_schema_versions`, and `parse` refuses it ("an editing-tool export,
+not the publication markup: not read"). It counts as a parse failure, so a run judges it
+against the 5% parse-failure limit (run 25: 9 of about 27,980 files), not as drift.
 
 **STOP.** A Staatscourant publication made through the LVBB, the national facility for
 Omgevingswet decisions and ministerial regulations, is delivered in STOP (Standaard
@@ -448,7 +534,9 @@ say something the regulation does not. Dropping the deleted words would need a s
 to check against. Run 3 had none. Backfill run 20 had 14 such files, and they stay
 refused: 10 `BesluitKlassiek` files (7 with renvooi, 3 with `wijzigactie="verwijder"` on
 an `Al` or `Li`) and 4 `BesluitCompact-1.3.0` files (3 with renvooi, 1 with a removed
-`row`). Since W40 declares their text model, all 14 are parse failures, not drift. Backfill run 21 had 33 more: 25 `BesluitCompact-1.3.0` files with renvooi, 7
+`row`). The 10 `BesluitKlassiek` files were parse failures already, since that text model
+was declared before W40; the 4 `BesluitCompact-1.3.0` files moved from drift to parse
+failures when W40 declared their text model. So all 14 are parse failures, not drift. Backfill run 21 had 33 more: 25 `BesluitCompact-1.3.0` files with renvooi, 7
 `BesluitKlassiek` and 1 `BesluitCompact`, one of them with `wijzigactie="nieuweContainer"`
 (a new container), which is refused like any value other than `voegtoe`. Backfill run 22
 had 39 more (25 `BesluitCompact-1.3.0`, 14 `BesluitKlassiek`) and run 25 had 7 (6
@@ -461,7 +549,8 @@ unit that reads renvooi can now be planned.
 2026-12-14 from the repository (the XML byte-identical; the metadata entries in the
 reference's `hints`, as `fetch` builds them), one case per Staatscourant format of hand
 run 3 (2026-12-17), the `BesluitCompact` file of the backfill probe of 2026-12-17, one
-case per new format of backfill runs 20 and 21 (W40), plus cases that must fail:
+case per new format of backfill runs 20 and 21 (W40) and of runs 21, 22 and 25 (W43),
+plus cases that must fail:
 
 | Case | What it covers |
 | --- | --- |
@@ -482,6 +571,9 @@ case per new format of backfill runs 20 and 21 (W40), plus cases that must fail:
 | `stcrt_circulaire_transitie` | `stcrt-2019-66458-n1`, a 2021 rectification of a 2019 notice (`op-xsd-transitie/2014-05-15`): one block |
 | `kv_tk_questions_dtd` | `kv-tk-2011Z11755`, four written questions of 2011 that declare the DTD (`op-dtd/offpublicatie-1.0`) |
 | `h_tk_handelingen_2012_1` | `h-tk-20192020-28-6`, a 2019 plenary item holding over three motions (`op-xsd/2012-1`): the item title and three speaker turns |
+| `stcrt_sdu_article` | invented (`stcrt-2008-99-p1-SC00001`): an article in the pre-2009 Staatscourant markup (`op-sdu/stcart/1.5`): two blocks around `artikel-1` and `artikel-2` (with `lid`), a `tuskop` heading line, `witreg` giving no line, `authoritative` false |
+| `stb_sdu_besluit` | `stb-2006-390`, the Besluit landbouw milieubeheer (`op-sdu/staatsbl/axml_1.8`), trimmed by whole elements from 493 KB to 11 KB: the preamble, `artikel-2` (`art` with two `lid`), `artikel-12`, `-14` and `-15` (`wart`, with `wond` and `arttkst`), `artikel-19`, and one block with the closing, the signature, the issue line and the annex's Tabel I |
+| `stcrt_undeclared_aanwijzing` | `stcrt-2025-33221`, a municipality's designation of special investigating officers that declares no schema (`op-undeclared/officiele-publicatie`): one block; the signer's name replaced |
 | `stcrt_oproeping_exploot` | invented (`stcrt-2026-90001`): a bailiff's public notice (`oproepingen_schema_hoofdstroom/2014-04-22`, the bare file name) |
 | `stcrt_oproeping_curatele` | invented (`stcrt-2026-90002`): a court's guardianship notice (`oproepingen_schema_hoofdstroom/2014-04-28`, the repository URL) |
 | `stcrt_onderscheidingen` | invented (`stcrt-2026-90003`): royal honours (`op-xsd/2012-2`): an `artikel` with a table |
@@ -489,6 +581,7 @@ case per new format of backfill runs 20 and 21 (W40), plus cases that must fail:
 | `unknown_schema` | the Staatsblad file declaring an XSD of 2099 (edited): refused |
 | `event_file` | an event file passed to the parser: refused |
 | `without_metadata` | the Staatsblad file with no metadata in its reference: refused |
+| `kst_tangelo_export` | invented: a minimal editing-tool export (`op-refused/tangelo-document`): refused |
 
 **Invented values.** The repository is public, and the oproepingen, the honours and the
 insolvency lists name private people. Those four cases are therefore written for the
@@ -516,6 +609,15 @@ requested again. Run 21's Handelingen case is byte-identical and names only the 
 one member of parliament, both speaking in office in a plenary sitting whose record the
 Tweede Kamer publishes itself, so no private person appears. Its metadata record is the
 one run 21 stored.
+
+W43's cases have no stored metadata record, so each reference carries a minimal one,
+and its `note` says so. The Staatscourant article case is an invented article in the
+pre-2009 Staatscourant markup. The Staatsblad case keeps only the source's bytes, in order, cut by whole
+elements; it names the Queen and the ministers who signed. The 2025 notice is
+byte-identical except for its signer's name, replaced by "drs. X. Voorbeeld", so the
+fixture names no person. The editing-tool case is invented and minimal, a `tan:document`
+root with a few HTML-like children: the real file's root carries an official's user name
+as an attribute, so no part of that file is kept.
 
 The discovery tests replay recorded event files of 2026-12-11 and 2026-12-14, trimmed to
 the events of a few dozen publications (every kept line is byte-identical), and the
@@ -565,7 +667,8 @@ hundred works make one day's replacements a large share.
 ## 8. Verification
 
 Verified on 2026-12-14, the parser and replay again on 2026-12-15, the Staatscourant
-formats on 2026-12-17, `BesluitCompact` on 2026-12-22, and run 20's formats on 2026-12-22:
+formats on 2026-12-17, `BesluitCompact` on 2026-12-22, run 20's formats on 2026-12-22, and
+the last shapes of runs 21, 22 and 25 on 2026-12-24:
 
 - Hand run 3 on the home server (2026-12-17, 08:06 to 08:21 CET, a two-day lookback)
   fetched 648 publications, parsed 431 and failed 217 (33%), all Staatscourant, and was
@@ -592,10 +695,9 @@ formats on 2026-12-17, `BesluitCompact` on 2026-12-22, and run 20's formats on 2
 - Run 21's formats (W40, 2026-12-22): the 110 raw files backfill run 21 (window 2) failed
   to parse (sha256 checked) were parsed again the same way. 76 parse: 58 `op-xsd/2012-1`
   Handelingen items, 12 `BesluitCompact-1.3.0`, 4 transitie and 2 `Kennisgeving`. 33 are
-  refused (renvooi or a `wijzigactie` other than `voegtoe`). One is still drift:
-  `stcrt-2008-16-p33-SC84272`, in the pre-2009 Staatscourant markup (root `<stcart>`, no
-  declared schema), which nl_op does not read yet, so run 21 stays quarantined until it
-  is taught.
+  refused (renvooi or a `wijzigactie` other than `voegtoe`). One is still drift: a 2008
+  Staatscourant article in the pre-2009 markup (root `<stcart>`, no declared schema),
+  which W43 taught (below).
 - Runs 22 and 25 (windows 3 and 4, W40, 2026-12-23): the 48 and 49 raw files they failed
   to parse (sha256 checked) were parsed again the same way, and need no new name. Run 22:
   8 parse (7 transitie, 1 `op-xsd/2012-1`), 39 are refused, and one is drift:
@@ -603,9 +705,17 @@ formats on 2026-12-17, `BesluitCompact` on 2026-12-22, and run 20's formats on 2
   with no declaration. Run 25: 40 parse (31 `BesluitCompact-1.3.0`, 6 transitie, 3
   `Kennisgeving`), 7 are refused, and two are drift: `stb-2006-390`, in the pre-2009
   Staatsblad markup (root `<staatsbl>`), and `kst-36625-1`, a budget paper exported from a
-  ministry's editing tool (root `<tan:document>`). Runs 22 and 25 stay quarantined until
-  these are read or accepted.
-- `uv run lawc replay nl_op`: 24/24 fixtures match (2026-12-22).
+  ministry's editing tool (root `<tan:document>`). W43 reads the first and refuses the
+  second (below).
+- The last shapes (W43, 2026-12-24): the four files above were parsed again with this
+  parser and a minimal metadata record. The two SDU files and `stcrt-2025-33221` parse,
+  none with a blank provision: 1 provision for the article, 21 for the Staatsblad issue
+  (`tekst-1`, `artikel-1` to `artikel-19`, `tekst-2`), 1 for the notice. `kst-36625-1` is
+  refused (`ParseError`, "an editing-tool export"). Each sniffs to a name in
+  `schema_versions` or `refused_schema_versions`, so none is drift. A `lawc reparse --all`
+  of runs 21, 22 and 25 should then find no undeclared schema.
+- `uv run lawc replay nl_op`: 28/28 fixtures match (2026-12-24); the 24 that existed
+  before W43 replay unchanged.
 - `uv run pytest tests/collectors/nl_op`: event-file and SRU readers, discovery on every
   route, the skipped-items counter, `fetch` with its metadata, the parser, the backfill,
   and the stack-backed test that a recorded `Verwijderd` withdraws a published

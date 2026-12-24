@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<stcart soort="reg" status="bewerkt" publtype="stct">
+  <metadata>
+    <meta name="OVERHEIDop.externMetadataRecord" scheme="" content="https://zoek.officielebekendmakingen.nl/stcrt-2008-99-p1-SC00001/metadata.xml"/>
+  </metadata>
+  <frontm>
+    <versie dtd="1.5" conv="$Revision: 1.5 $__0" markup="hxa"/>
+    <artcode>099-0101</artcode>
+    <stcgeg>
+      <tekst>Uit: Staatscourant 2 juni 2008, nr. 99</tekst>
+      <dag>Maandag</dag>
+      <datum>2 juni 2008</datum>
+      <nummer>99</nummer>
+    </stcgeg>
+    <chapeau>
+      <mincodes>Gemeente Voorbeeldstad</mincodes>
+    </chapeau>
+    <titel>Verordening op het gebruik van de
+gemeentelijke fietsenstalling</titel>
+  </frontm>
+  <body>
+    <al>De raad van de gemeente Voorbeeldstad;</al>
+    <al>gelet op het voorstel van burgemeester en wethouders;</al>
+    <witreg/>
+    <tuskop letat="vet">Besluit:</tuskop>
+    <al>vast te stellen de volgende verordening.</al>
+    <witreg/>
+    <art>
+      <kop>
+        <nr>Artikel 1</nr>
+      </kop>
+      <al>In deze verordening wordt verstaan onder stalling: de
+fietsenstalling aan het Stationsplein.</al>
+    </art>
+    <art>
+      <kop>
+        <nr>Artikel 2</nr>
+      </kop>
+      <lid>
+        <nr>1.</nr>
+        <al>De stalling is dagelijks open van 6.00 uur tot 24.00 uur.</al>
+      </lid>
+      <lid>
+        <nr>2.</nr>
+        <al>Een fiets die langer dan 28 dagen in de stalling staat, mag worden
+verwijderd.</al>
+      </lid>
+    </art>
+    <tuskop letat="vet">Slotbepaling</tuskop>
+    <al>Deze verordening treedt in werking op 1 juli 2008.</al>
+    <witreg/>
+    <ondertek>
+      <ondplts>Voorbeeldstad, </ondplts>
+      <onddatum>20 mei 2008</onddatum>
+      <naam>A. Voorbeeld</naam>
+    </ondertek>
+  </body>
+</stcart>

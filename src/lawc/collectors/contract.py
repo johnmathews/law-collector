@@ -51,17 +51,27 @@ def check_discovery_is_streamed(source: RegisteredSource) -> None:
 
 
 def check_fixtures(source: RegisteredSource) -> None:
-    """At least one fixture parses to a document, and each declared schema version has one."""
+    """At least one fixture parses to a document, each declared schema version has one, and
+    each refused schema version has a `parse_error` fixture that the sniff names with it."""
     collector = source.create()
+    refused = set(source.config.refused_schema_versions)
     seen: set[str | None] = set()
+    refused_seen: set[str | None] = set()
     for fixture in fixtures_of(source):
         expected = fixture.expected()
         if isinstance(expected, dict) and "parse_error" in expected:
+            if refused:
+                refused_seen.add(collector.declared_schema_version(fixture.raw_snapshot()))
             continue
         seen.add(collector.parse(fixture.raw_snapshot()).expression.schema_version)
     _require(bool(seen), f"{source.fixtures_dir} needs at least one golden fixture that parses")
     missing = sorted(set(source.config.schema_versions) - seen)
     _require(not missing, f"no fixture covers the declared schema versions {missing}")
+    unrefused = sorted(refused - refused_seen)
+    _require(
+        not unrefused,
+        f"no parse_error fixture covers the refused schema versions {unrefused}",
+    )
 
 
 def check_golden_replay(source: RegisteredSource) -> None:

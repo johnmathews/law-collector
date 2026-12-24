@@ -1,0 +1,45 @@
+{
+  "ref": {
+    "native_id": "stcrt-2025-33221",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2025/stcrt-2025-33221/1/xml/stcrt-2025-33221.xml",
+    "expression_native_id": "stcrt-2025-33221",
+    "language": "nl",
+    "route": "sru",
+    "hints": {
+      "collection": "stcrt",
+      "group": "2025",
+      "version": "1",
+      "metadata": [
+        [
+          "DC.title",
+          "",
+          "Aanwijzingsbesluit Buitengewoon Opsporingsambtenaren Scheepsvaartverkeerswet voor Domein II groen (en optioneel voor Domein I)"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2025-08-14"
+        ],
+        [
+          "DC.identifier",
+          "",
+          "stcrt-2025-33221"
+        ]
+      ]
+    },
+    "note": "A 2025 Staatscourant notice by a municipality in the op-consolidated vocabulary whose root declares no schema (W43, backfill run 22). Edited: the signer's name in the second ondertekening is replaced by an invented one (drs. X. Voorbeeld), so the fixture names no person; every other byte is the stored publication's (8,536 bytes). No stored metadata record was available for this file, so the metadata entries in hints are a minimal record built for the fixture from the file itself: its title and the date in its dagtekening (as DCTERMS.issued: the publication date is not in the file). The url follows the repository's path pattern, and retrieved_at is nominal."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2025/stcrt-2025-33221/1/xml/stcrt-2025-33221.xml",
+  "retrieved_at": "2026-12-23T00:00:00+00:00",
+  "media_type": "application/xml"
+}

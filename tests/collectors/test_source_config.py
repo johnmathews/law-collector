@@ -175,3 +175,30 @@ def test_the_model_validates_dicts_too() -> None:
     config = SourceConfig.model_validate(data)
     assert config.enabled is False
     assert config.health.change_threshold == 0.2
+
+
+# --- refused schema versions (W43) ------------------------------------------------------ #
+
+
+def test_refused_schema_versions_default_to_none_and_load(tmp_path: Path) -> None:
+    assert load_source_config(write(tmp_path, VALID)).refused_schema_versions == ()
+    text = VALID.replace(
+        'schema_versions = ["demo-1"]',
+        'schema_versions = ["demo-1"]\nrefused_schema_versions = ["demo-export"]',
+    )
+    config = load_source_config(write(tmp_path, text))
+    assert config.schema_versions == ("demo-1",)
+    assert config.refused_schema_versions == ("demo-export",)
+
+
+def test_a_version_both_declared_and_refused_is_refused_at_load(tmp_path: Path) -> None:
+    """A name is either read or refused: in both lists it would need a fixture that parses
+    and one that does not, and the drift check could not say which it is."""
+    text = VALID.replace(
+        'schema_versions = ["demo-1"]',
+        'schema_versions = ["demo-1", "demo-2"]\nrefused_schema_versions = ["demo-2", "demo-x"]',
+    )
+    with pytest.raises(SourceConfigError, match="both declared and refused") as error:
+        load_source_config(write(tmp_path, text))
+    assert "demo-2" in str(error.value)
+    assert "demo-x" not in str(error.value)

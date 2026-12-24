@@ -1,0 +1,50 @@
+{
+  "ref": {
+    "native_id": "stcrt-2008-99-p1-SC00001",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2008/stcrt-2008-99-p1-SC00001/1/xml/stcrt-2008-99-p1-SC00001.xml",
+    "expression_native_id": "stcrt-2008-99-p1-SC00001",
+    "language": "nl",
+    "route": "sru",
+    "hints": {
+      "collection": "stcrt",
+      "group": "2008",
+      "version": "1",
+      "metadata": [
+        [
+          "DC.title",
+          "",
+          "Verordening op het gebruik van de gemeentelijke fietsenstalling"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2008-06-02"
+        ],
+        [
+          "DC.creator",
+          "",
+          "Gemeente Voorbeeldstad"
+        ],
+        [
+          "DC.identifier",
+          "",
+          "stcrt-2008-99-p1-SC00001"
+        ]
+      ]
+    },
+    "note": "An invented article in the pre-2009 Staatscourant markup (root stcart, no declared schema; W43). Its identifier, text, names and metadata record are made up; the url follows the repository's path pattern, and retrieved_at is nominal."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2008/stcrt-2008-99-p1-SC00001/1/xml/stcrt-2008-99-p1-SC00001.xml",
+  "retrieved_at": "2026-12-24T00:00:00+00:00",
+  "media_type": "application/xml"
+}

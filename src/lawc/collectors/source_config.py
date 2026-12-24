@@ -4,8 +4,8 @@ Each collector package holds a `source.toml` next to its code. It says where the
 is (`endpoints`), how politely to talk to each host (`hosts`, mapped one to one onto the
 fetch layer's `HostPolicy`), when to run (`schedule`), what a normal run looks like
 (`health`), the licence and takedown duties (`licence`), and the file-format versions
-the collector understands (`schema_versions`, F15). docs/collectors.md has an annotated
-example.
+the collector understands (`schema_versions`, F15) and those it names but deliberately
+refuses (`refused_schema_versions`). docs/collectors.md has an annotated example.
 """
 
 import tomllib
@@ -128,6 +128,10 @@ class SourceConfig(BaseModel):
     enabled: bool = True
     description: str | None = None
     schema_versions: tuple[str, ...] = Field(min_length=1)
+    refused_schema_versions: tuple[str, ...] = ()
+    """Versions the collector names but refuses on purpose: `parse` raises for them, so a
+    file counts as a parse failure, not as drift. Each needs a `parse_error` fixture
+    (`contract.check_fixtures`), and no name may be in both lists."""
     endpoints: dict[str, str] = Field(default_factory=dict)
     hosts: dict[str, HostPolicy] = Field(min_length=1)
     schedule: Schedule
@@ -149,6 +153,17 @@ class SourceConfig(BaseModel):
             msg = f"host names must be lowercase: {', '.join(upper)}"
             raise ValueError(msg)
         return hosts
+
+    @model_validator(mode="after")
+    def _refused_versions_are_not_declared(self) -> Self:
+        both = sorted(set(self.schema_versions) & set(self.refused_schema_versions))
+        if both:
+            msg = (
+                "schema versions both declared and refused (schema_versions and "
+                f"refused_schema_versions): {', '.join(both)}"
+            )
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _endpoints_have_policies(self) -> Self:

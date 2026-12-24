@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-23. **Last verified:** 2026-12-23 (§7's worker start re-read against W42's diff, [the worker's restore tests](../tests/runs/test_worker.py); W41's `lawc reparse --all`, the pinned fetch and their stats on 2026-12-22: [the `--all` tests](../tests/runs/test_reparse_all.py), [the nl_op re-parse tests](../tests/runs/test_reparse_nl_op.py), [the re-parse tests](../tests/runs/test_reparse.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-24. **Last verified:** 2026-12-24 (W43's refused schema versions: [the config tests](../tests/collectors/test_source_config.py), [the contract tests](../tests/collectors/test_contract_refused.py), [the run-level tests](../tests/runs/test_refused_schema_versions.py); §7 re-read against W42 on 2026-12-23). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -55,6 +55,7 @@ name = "Basiswettenbestand"
 jurisdiction = "NL"
 enabled = false                    # the worker schedules enabled sources only
 schema_versions = ["bwb-1.0"]      # every file format version parse understands (F15)
+refused_schema_versions = []       # versions named only to be refused: parse failures, not drift
 
 [endpoints]                        # named URLs; collectors use config.endpoint("sru")
 sru = "https://zoekservice.overheid.nl/sru/Search"
@@ -85,7 +86,11 @@ takedown = "Withdrawn regulations become tombstones in the next run."
 ```
 
 Every endpoint's host must have a `[hosts]` policy, and the fetch layer refuses any
-other host. `required_fields` takes paths from `REQUIRED_FIELD_PATHS` in
+other host. `refused_schema_versions` (default empty) lists versions the collector names
+but refuses on purpose, such as nl_op's editing-tool export
+([nl-op §5](sources/nl-op.md#5-from-a-publication-to-a-document)): `parse` raises for
+them, so such a file counts as a parse failure, not as schema drift. A name in both
+lists is an error at load. `required_fields` takes paths from `REQUIRED_FIELD_PATHS` in
 `lawc.collectors.base`: `work.*`, `expression.*`, `provisions` and `provisions.*`.
 
 ## 3. The collector contract
@@ -179,8 +184,9 @@ on every source package, the template, and a toy source that lives in
    that have a `[hosts]` policy;
 3. `discover` (and `backfill`, if overridden) are async generators, and `backfill` is
    overridden exactly when a route says `backfill=True`;
-4. it has at least one document fixture, and fixtures cover every declared schema
-   version;
+4. it has at least one document fixture, a fixture that parses covers every declared
+   schema version, and a `parse_error` fixture that `declared_schema_version` names with
+   it covers every refused one;
 5. every fixture replays cleanly (section 4);
 6. built without a fetch layer (replay, the repair sandbox), `self.http.get` raises
    `NetworkDisabledError`.
@@ -253,11 +259,13 @@ run's items are discovered again.
 | `cancelled` | only for a run cancelled by hand: `{"by": "operator", "reason", "at"}` (`lawc runs cancel`) |
 
 **Schema drift (F15).** Every document's declared schema version is counted in
-`run.schema_versions`, even when parsing fails. A version missing from
-`schema_versions` in `source.toml` goes into `stats.schema_drift`, a warning log line,
-the `lawc_run_schema_drift_total{source,schema_version}` counter and
+`run.schema_versions`, even when parsing fails. A version that `source.toml` lists in
+neither `schema_versions` nor `refused_schema_versions` goes into `stats.schema_drift`, a
+warning log line, the `lawc_run_schema_drift_total{source,schema_version}` counter and
 `RunOutcome.schema_drift`. It does not stop the run: the health checks and the healer
-(W12) act on it. Finished runs also count in `lawc_runs_total{source,kind,status}`.
+(W12) act on it. A refused version is known: its file fails `parse`, so it counts in
+`failures.parse` and `failed_snapshots` (and in `schema_versions`), never in
+`schema_drift`. Finished runs also count in `lawc_runs_total{source,kind,status}`.
 
 **Skipped items.** Items a source's discovery sees and deliberately leaves out, such as an
 out-of-scope collection or class, or an item with no text in a collected language, count in
