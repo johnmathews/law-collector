@@ -6,10 +6,10 @@
 key = "nl_op"
 name = "Officiële publicaties: national gazettes and parliamentary papers"
 jurisdiction = "NL"
-# Enable after a backfill of at least two parliamentary years
-# (`lawc backfill nl_op --from 2025-01-01 --to <today>`), so the hold rule measures daily
-# replacements and withdrawals against the collection, not against a few days of it.
-enabled = false
+# Enabled after the backfill (2024-09-17 to 2026-12-21, 86,928 publications) and a hand
+# run from 2026-12-21, so the hold rule measures daily replacements and withdrawals against
+# the collection, not against a few days of it. docs/sources/nl-op.md §4.1.
+enabled = true
 description = "Staatsblad, Staatscourant, Tractatenblad, Kamerstukken, Handelingen and Kamervragen of the Tweede Kamer."
 # The schema each publication file declares, as <directory>/<version>
 # (publication.schema_from_location reads every spelling). The repository served the first
