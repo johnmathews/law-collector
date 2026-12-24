@@ -1,6 +1,6 @@
 # NL national gazettes and parliamentary papers (officiële publicaties)
 
-**Status:** active. **Last updated:** 2026-12-24. **Last verified:** 2026-12-24 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [W43's shapes](../../tests/collectors/nl_op/test_op_w43_shapes.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-24. **Last verified:** 2026-12-24 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [W43's shapes](../../tests/collectors/nl_op/test_op_w43_shapes.py), [the source-config pins](../../tests/collectors/nl_op/test_op_source_config.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -191,7 +191,7 @@ a DTD (§5). Each one is a normal document of its collection, published under it
 `DCTERMS.available` date.
 
 Run a backfill of at least the last two parliamentary years **before** enabling the
-daily schedule (`enabled = false` until then). The pipeline's hold rule measures a run's
+daily schedule (section 4.1 records the one that ran). The pipeline's hold rule measures a run's
 changed and withdrawn works against the works already published
 ([pipeline §2](../pipeline.md#2-verdicts)). With a small collection, one day's
 replacements and withdrawals of works already collected are a large share of it, and the
@@ -200,6 +200,58 @@ run is held.
 `lawc discover nl_op --date D [--route R]` runs discovery alone through the real fetch
 layer: it reads the event files and SRU slices, prints every reference and the counts,
 and downloads no publication.
+
+### 4.1 The backfill and the switch-on
+
+**The backfill** ran in four windows of `dt.modified` days, newest first, after a probe of
+one day (run 19, 2026-12-17: 315 publications, published). Each window was quarantined
+at first by formats the parser did not read yet. W40 and W43 taught them, and
+`lawc reparse` read each window again from its stored raw files, with no request to the
+repository. Each re-read was publishable and published itself:
+
+| Window | Backfill run | Re-read | Documents | New works | Refused | Works after |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-06-16 to 2026-12-21 | 20 | 26 | 23,869 | 23,554 (6 corrections of run 19's) | 14 | 23,869 |
+| 2025-12-16 to 2026-06-15 | 21 | 27 | 16,829 | 16,829 | 33 | 40,698 |
+| 2025-06-16 to 2025-12-15 | 22 | 28 | 18,258 | 18,258 | 39 | 58,956 |
+| 2024-09-17 to 2025-06-15 | 25 | 29 | 27,972 | 27,972 | 8 | 86,928 |
+
+The refused files are renvooi items, deletion instructions and one editing-tool export
+(section 5). None of the re-reads changed a version already published or met an
+undeclared schema. The windows hold no withdrawals: the backfill reads SRU only. Five
+publications whose download failed (2 in window 3, 3 in window 4) are not collected; a
+daily run picks one up when its record changes again.
+
+**The catch-up run.** The schedule takes its first `since` from the last publishable run
+that is not a backfill, less `overlap_hours`; with none it reads only
+`initial_lookback_days` (2). Every publishable run so far was a backfill or a re-read
+(kind `backfill`), so a first scheduled run would have missed what changed from
+2026-12-22 to two days before it, withdrawals included. So a hand run read from the
+backfill's last day, `lawc run nl_op --since 2026-12-21T00:00:00+01:00`:
+
+- Run 31 (route `events`, 2026-12-24 09:39 CET) failed in discovery: the repository's SRU
+  answered `504` to the 2026-12-23 slice after the fetch layer's retries. It staged
+  nothing.
+- Run 32 (route `event-files`, 10:45 to 11:11 CET), with SRU still answering `500`, read
+  the event files from 2026-12-21: 1,250 documents, 1,249 parsed and 1 refused (a
+  `wijzigactie="verwijder"`), no undeclared schema. It published 811 new works, 394
+  unchanged and 44 metadata updates, with no change to a published version: 87,739 works.
+- **Blind spot.** The `event-files` route misses a change to the metadata alone (section
+  4). The first scheduled run reads SRU from 2026-12-22 10:45 CET, so such a change
+  between 2026-12-21 00:00 and then is not collected until the record changes again.
+- **Withdrawals not applied.** The event files listed 298 Staatscourant publications as
+  last `Verwijderd`, 274 of them in the collection. Each one's XML answered `204`, which
+  the withdrawal check counts as `withdrawal_check_failed`, so none was withdrawn
+  (section 3).
+
+**The switch-on.** `enabled = true` from 2026-12-24, so the worker runs `events` at 06:45
+Amsterdam time every day. The first scheduled run, on 2026-12-25, reads from run 32's
+start less 48 hours: 2026-12-22 10:45 CET.
+
+**The stale alert.** The last-good gauge is restored at worker start, for enabled
+sources only, from the finish of the latest publishable run of any kind: run 32's,
+2026-12-24 11:11 CET. `law-collector: source stale` fires 36 hours later, at 23:11 CET on
+2026-12-25, after the first scheduled run at 06:45 CET.
 
 ## 5. From a publication to a document
 
@@ -668,7 +720,7 @@ hundred works make one day's replacements a large share.
 
 Verified on 2026-12-14, the parser and replay again on 2026-12-15, the Staatscourant
 formats on 2026-12-17, `BesluitCompact` on 2026-12-22, run 20's formats on 2026-12-22, and
-the last shapes of runs 21, 22 and 25 on 2026-12-24:
+the last shapes of runs 21, 22 and 25 on 2026-12-24, and the switch-on on 2026-12-24:
 
 - Hand run 3 on the home server (2026-12-17, 08:06 to 08:21 CET, a two-day lookback)
   fetched 648 publications, parsed 431 and failed 217 (33%), all Staatscourant, and was
@@ -714,6 +766,10 @@ the last shapes of runs 21, 22 and 25 on 2026-12-24:
   refused (`ParseError`, "an editing-tool export"). Each sniffs to a name in
   `schema_versions` or `refused_schema_versions`, so none is drift. A `lawc reparse --all`
   of runs 21, 22 and 25 should then find no undeclared schema.
+- The switch-on (W44, 2026-12-24): `test_op_source_config.py` pins `enabled = true` and
+  the schedule, and `test_bwb_source_config.py` pins nl_bwb and nl_op as the enabled
+  sources. The section 4.1 table was read from the production database's runs
+  (read-only) after run 32.
 - `uv run lawc replay nl_op`: 28/28 fixtures match (2026-12-24); the 24 that existed
   before W43 replay unchanged.
 - `uv run pytest tests/collectors/nl_op`: event-file and SRU readers, discovery on every

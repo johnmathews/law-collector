@@ -18,9 +18,10 @@ def test_pin_enabled_after_the_backfill() -> None:
     assert _nl_bwb().config.enabled is True
 
 
-def test_pin_nl_bwb_is_the_only_enabled_source() -> None:
-    # nl_op and eu_cellar are switched on by their own pull requests, after their backfills.
-    assert [source.key for source in Registry.discover().enabled()] == ["nl_bwb"]
+def test_pin_the_enabled_sources() -> None:
+    # nl_op was switched on by W44 (nl-op.md section 4.1); eu_cellar is switched on by its
+    # own pull request, after its backfill.
+    assert sorted(source.key for source in Registry.discover().enabled()) == ["nl_bwb", "nl_op"]
 
 
 def test_pin_daily_schedule_and_first_run_lookback() -> None:

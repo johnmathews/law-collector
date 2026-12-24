@@ -1,6 +1,6 @@
 # Onboarding a new source
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 ([the scaffold test](../../tests/collectors/test_scaffold.py), [the nl_bwb source-config pins](../../tests/collectors/nl_bwb/test_bwb_source_config.py)); the M1 collectors (W7 to W9) are built and each passes the contract suite. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-24. **Last verified:** 2026-12-24 ([the scaffold test](../../tests/collectors/test_scaffold.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins); the M1 collectors (W7 to W9) are built and each passes the contract suite. **Supersedes:** none.
 
 > Purpose
 >
@@ -102,6 +102,13 @@ The 28-day baseline takes over once the source has history.
 
 1. Run the source once by hand (`uv run lawc run <key>`), then set `enabled = true` in
    `source.toml`: the worker schedules it with its `[schedule]` cron from then on.
+   - Before that, a source parsed again after a backfill (`lawc reparse`) has every
+     re-read finished and published: for nl_op, runs 26 to 29.
+   - After a backfill, give the hand run `--since` the backfill's last day. The first
+     scheduled run reads from the last publishable run that is not a backfill, less
+     `overlap_hours`; with none it reads only `initial_lookback_days`, and what changed in
+     between is never collected. nl_op's catch-up run 32 is that anchor
+     ([nl_op §4.1](nl-op.md#41-the-backfill-and-the-switch-on)).
 2. Check the source's coverage page in the API guides: `docs-site/build.py`
    generates it from the `[licence]` table of `source.toml`, and the build fails if the
    licence or the attribution text is missing (`uv run python docs-site/build.py`).
@@ -116,5 +123,5 @@ backfill is published:
 | Source | Package | Interfaces | Unit | Daily runs |
 | --- | --- | --- | --- | --- |
 | NL consolidated legislation (BWB) | `nl_bwb` | event files, SRU, manifests with SHA-512 | W7 | on since 2026-12-21 ([nl_bwb §4.2](nl-bwb.md#42-the-backfill-and-the-switch-on)) |
-| NL national gazettes and parliamentary papers | `nl_op` | event files, repository SRU | W8 | off until its backfill |
+| NL national gazettes and parliamentary papers | `nl_op` | event files, repository SRU | W8 | on since 2026-12-24 ([nl_op §4.1](nl-op.md#41-the-backfill-and-the-switch-on)) |
 | EU legislation and Official Journal | `eu_cellar` | ingestion feed, SPARQL, content negotiation | W9 | off until its backfill |

@@ -1,6 +1,6 @@
-"""Pins on nl_op's `source.toml`: the hosts it may contact and its health settings.
+"""Pins on nl_op's `source.toml`: the hosts it may contact, its schedule and health settings.
 
-These pin values, not behaviour; docs/sources/nl-op.md §2 and §7 explain each one. A
+These pin values, not behaviour; docs/sources/nl-op.md §2, §4.1 and §7 explain each one. A
 change here is a decision: update the doc with it.
 """
 
@@ -51,8 +51,16 @@ def test_pin_health_settings(nl_op: RegisteredSource) -> None:
     }
 
 
-def test_pin_disabled_until_backfilled_and_declared_schemas(nl_op: RegisteredSource) -> None:
-    assert nl_op.config.enabled is False
+def test_pin_daily_schedule_and_first_run_lookback(nl_op: RegisteredSource) -> None:
+    schedule = nl_op.config.schedule
+    assert (schedule.cron, schedule.timezone) == ("45 6 * * *", "Europe/Amsterdam")
+    assert schedule.overlap_hours == 48
+    assert schedule.initial_lookback_days == 2
+
+
+def test_pin_enabled_after_the_backfill_and_declared_schemas(nl_op: RegisteredSource) -> None:
+    # Switched on by W44 (nl-op.md section 4.1), after the backfill and the catch-up run.
+    assert nl_op.config.enabled is True
     assert nl_op.config.schema_versions == (
         # XSD files. The Staatscourant formats hand run 3 met (2026-12-17, W31; nl-op.md §5),
         # and backfill run 20's budget papers and SDU transitie URL (W40).
