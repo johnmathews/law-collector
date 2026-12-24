@@ -153,6 +153,16 @@ async def test_a_day_without_an_event_file_is_quiet_not_an_error(
     assert ids(refs, DocRefKind.DOCUMENT) == EVENT_DOCUMENTS | SRU_ONLY
 
 
+async def test_a_missing_event_file_whose_root_fails_breaks_the_route(
+    online: "MakeCollector", day_api: "OpApi", pin_today: Callable[[date], None]
+) -> None:
+    # The redirect alone does not mean "no file": the root must answer its empty 204.
+    pin_today(date(2026, 12, 12))  # no file for the 12th: 301 to the root
+    day_api.root_status = 503
+    with pytest.raises(FetchFailedError):
+        await discover(online, day_api)
+
+
 @pytest.mark.parametrize("status", [500, 403, 429])
 async def test_an_event_file_that_fails_otherwise_breaks_the_route(
     online: "MakeCollector", day_api: "OpApi", pin_today: Callable[[date], None], status: int

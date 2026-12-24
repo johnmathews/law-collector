@@ -6,11 +6,12 @@ mock of the repository, and `run_pipeline` stages, judges (W10's health evaluato
 default provider) and publishes (W6), twice.
 
 - **Run 1, 2026-12-10.** A synthesised event file publishes `stcrt-2026-29643` and 29
-  other Staatscourant notices. The source withdrew 29643's text on 2026-12-11 and its XML
-  now answers 404, so the mock serves a stand-in under its identifier: the Staatscourant
-  fixture's XML, and the fixture's recorded metadata with the identifier changed. In run 2
-  it answers 404 again, as the source does: discovery confirms a withdrawal that way
-  (W20). Thirty works make the one withdrawal 3% of the collection, under nl_op's change
+  other Staatscourant notices. The source withdrew 29643's text on 2026-12-11 and its
+  XML now answers 404, so the mock serves a stand-in under its identifier: the
+  Staatscourant fixture's XML, and the fixture's recorded metadata with the identifier
+  changed. In run 2 it answers 404 again, or redirects to the host root as the live
+  repository does (2026-12-24): discovery confirms a withdrawal either way (W20, W45).
+  Thirty works make the one withdrawal 3% of the collection, under nl_op's change
   threshold of 5%, so the hold rule is exercised with its real setting.
 - **Run 2, 2026-12-11.** The recorded (trimmed) event file of 2026-12-11. It removes the
   XML of `stcrt-2026-29643` (and of `stcrt-2026-32012`, which run 1 never saw) and adds
@@ -79,12 +80,22 @@ async def env(fresh_database_url: str, api: "OpApi") -> AsyncIterator[RunEnviron
         await engine.dispose()
 
 
+@pytest.mark.parametrize(
+    ("gone", "how"),
+    [
+        ("404", "its XML answers 404"),
+        # How the live repository answers a removed file (2026-12-24, W45).
+        ("redirect-to-root", "its XML redirects to the repository root, which answers 204"),
+    ],
+)
 async def test_a_recorded_verwijderd_tombstones_the_publication_with_one_withdrawn_event(
     env: RunEnvironment,
     api: "OpApi",
     kit: "type[Kit]",
     nl_op: RegisteredSource,
     pin_today: Callable[[date], None],
+    gone: str,
+    how: str,
 ) -> None:
     # Run 1: thirty Staatscourant notices are published.
     pin_today(date(2026, 12, 10))
@@ -97,10 +108,12 @@ async def test_a_recorded_verwijderd_tombstones_the_publication_with_one_withdra
         assert victim is not None
         assert (await session.scalars(select(Tombstone))).all() == []
 
-    # Run 2: the recorded event file of 2026-12-11 withdraws it, and its XML is gone (404),
-    # which discovery checks before it withdraws (W20).
+    # Run 2: the recorded event file of 2026-12-11 withdraws it, and its XML is gone (404,
+    # or a redirect to the host root), which discovery checks before it withdraws (W20, W45).
     pin_today(date(2026, 12, 11))
     del api.files[VICTIM]
+    if gone == "redirect-to-root":
+        api.file_redirects[VICTIM] = "/"
     api.events["2026-12-11"] = kit.recorded("events-2026-12-11.xml")
     second = await run_pipeline(env, nl_op, since=datetime(2026, 12, 11, tzinfo=UTC))
 
@@ -124,6 +137,7 @@ async def test_a_recorded_verwijderd_tombstones_the_publication_with_one_withdra
     assert tombstone.reason == "source_withdrawn"
     assert tombstone.run_id == second.run.run_id
     assert tombstone.note is not None and "Verwijderd" in tombstone.note
+    assert how in tombstone.note
     assert len(withdrawn) == 1
     [event] = withdrawn
     assert (event.work_id, event.run_id) == (victim.id, second.run.run_id)

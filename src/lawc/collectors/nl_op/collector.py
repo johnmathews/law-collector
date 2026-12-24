@@ -10,7 +10,8 @@ Discovery reads two signals (signals.py) and merges them per publication:
   one slice is split into one query per collection.
 
 A `Verwijderd` becomes a withdrawal only once the fetch layer confirms the XML is gone
-(404 or 410): the repository replaces a publication by removing and re-adding it, and a
+(404 or 410, or a redirect to the host root, which is how the repository answers a
+removed file): the repository replaces a publication by removing and re-adding it, and a
 run between the two events must not tombstone a live work.
 
 The routes: `events` (both signals, the primary), `sru` (SRU only, no withdrawals; also
@@ -77,7 +78,6 @@ ALL_NAMES = tuple(collection.publication_name for collection in IN_SCOPE.values(
 # event file (the schedule's overlap rereads the days before) asks again.
 WITHDRAWAL_UNCONFIRMED = "withdrawal_unconfirmed"
 WITHDRAWAL_CHECK_FAILED = "withdrawal_check_failed"
-GONE = (FetchOutcome.NOT_FOUND, FetchOutcome.GONE)
 SERVED = (FetchOutcome.OK, FetchOutcome.NOT_MODIFIED)
 
 
@@ -246,12 +246,18 @@ class NlOpCollector(BaseCollector):
         )
 
     async def _confirmed_withdrawal(self, ref: DocRef) -> DocRef | None:
-        """The withdrawal, once the publication's XML answers 404 or 410; else None, counted.
+        """The withdrawal, once the publication's XML is absent; else None, counted.
 
-        The request goes through the fetch layer (host policy, politeness, conditional
-        validators). A text still served (200, or 304) is a replacement in progress; any
-        other answer leaves the question open. Neither is withdrawn; a later run that reads
-        the same event file asks again.
+        Absent is `_absent`'s test, the one event files use: 404 or 410 from the repository's host,
+        or a redirect to its root that answers an empty 204. The repository answers a
+        removed file that way, 301 to its root, which answers 204, exactly as it answers an
+        identifier that never existed; it answers no 404 (2026-12-24, W45). A live file
+        answers 200 directly. The request goes through the fetch layer (host policy,
+        politeness, conditional validators). A text still served at its own URL (200, or
+        304) is a replacement in progress; any other answer (a 5xx, a 429, a 403, a redirect
+        elsewhere or to a root that does not answer 204, a network error) leaves the
+        question open. Neither is withdrawn; a later run that reads the same event file asks
+        again.
         """
         collection, group, version = (
             ref.hints.get(key) for key in ("collection", "group", "version")
@@ -262,11 +268,19 @@ class NlOpCollector(BaseCollector):
             msg = f"{ref.native_id}: the withdrawal's hints lack its collection and group"
             raise CollectorError(msg)
         url = self._xml_url(collection, group, ref.native_id, version)
-        result = (await self.http.get(url)).result
-        if result.outcome in GONE:
-            note = f"{ref.note}; its XML answers {result.status}"
-            return ref.model_copy(update={"note": note})
-        reason = WITHDRAWAL_UNCONFIRMED if result.outcome in SERVED else WITHDRAWAL_CHECK_FAILED
+        fetched = await self.http.get(url)
+        result = fetched.result
+        if _absent(fetched, url):
+            if result.final_url == url:
+                how = f"its XML answers {result.status}"
+            elif result.outcome is FetchOutcome.NO_CONTENT:
+                how = f"its XML redirects to the repository root, which answers {result.status}"
+            else:
+                how = f"its XML redirects to a page that answers {result.status}"
+            return ref.model_copy(update={"note": f"{ref.note}; {how}"})
+        # Still served means served at the XML's own URL, not a page it redirects to.
+        served = result.outcome in SERVED and result.final_url == url
+        reason = WITHDRAWAL_UNCONFIRMED if served else WITHDRAWAL_CHECK_FAILED
         SKIPPED.labels(
             source=self.config.key, reason=reason, collection=metric_label(collection)
         ).inc()
@@ -394,12 +408,25 @@ def _days(first: date, last: date) -> Iterable[date]:
 
 
 def _absent(fetched: Fetched, url: str) -> bool:
-    """The repository has no such file: a 404 or 410, or a redirect to its root.
+    """The repository has no such file: a 404 or 410 from its own host, or a redirect to
+    its own root that answers an empty 204.
 
     A missing event file (a day without one, or today until it is written) answers 301
-    to the repository root, which answers 204 (recorded 2026-12-14).
+    to the repository root, which answers 204 (recorded 2026-12-14), and so does a
+    removed publication's XML, or one that never existed (2026-12-24, W45). Anything
+    else at the root, or on another host, is not absence.
     """
     result = fetched.result
+    final, asked = urlsplit(result.final_url), urlsplit(url)
+    # Only the host asked speaks for its files: SRU's host has a fetch policy too.
+    if final.netloc != asked.netloc:
+        return False
     if result.outcome in (FetchOutcome.NOT_FOUND, FetchOutcome.GONE):
         return True
-    return result.final_url != url and urlsplit(result.final_url).path in ("", "/")
+    # The redirect alone is not the answer: a root that fails, refuses or serves a page
+    # leaves the question open. Only its empty 204 says "no such file".
+    return (
+        result.final_url != url
+        and final.path in ("", "/")
+        and result.outcome is FetchOutcome.NO_CONTENT
+    )

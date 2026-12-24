@@ -1,6 +1,6 @@
 # NL national gazettes and parliamentary papers (officiële publicaties)
 
-**Status:** active. **Last updated:** 2026-12-24. **Last verified:** 2026-12-24 ([the nl_op tests](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [W43's shapes](../../tests/collectors/nl_op/test_op_w43_shapes.py), [the source-config pins](../../tests/collectors/nl_op/test_op_source_config.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-24. **Last verified:** 2026-12-24 ([discovery](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [W43's shapes](../../tests/collectors/nl_op/test_op_w43_shapes.py), [config pins](../../tests/collectors/nl_op/test_op_source_config.py), [withdrawals](../../tests/collectors/nl_op/test_op_withdrawal_confirmed.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -113,7 +113,7 @@ keeps each manifestation's last action. Then:
 
 | The `xml` manifestation... | Becomes |
 | --- | --- |
-| was last `Verwijderd` | a **withdrawal** of the work once a request for its XML, through the fetch layer, answers 404 or 410. The event file wins over SRU, which is older. If the XML still answers 200 or 304 (a replacement caught between its `Verwijderd` and its `Toegevoegd`), the item is skipped as `withdrawal_unconfirmed`; any other answer skips it as `withdrawal_check_failed`. A skipped withdrawal is found again by the next run's overlap |
+| was last `Verwijderd` | a **withdrawal** of the work once a request for its XML, through the fetch layer, finds it absent: a 404 or 410 from the repository's host, or a redirect to that host's root that answers an empty 204 (see the quirk below). The event file wins over SRU, which is older. If the XML still answers 200 or 304 (a replacement caught between its `Verwijderd` and its `Toegevoegd`), the item is skipped as `withdrawal_unconfirmed`; any other answer skips it as `withdrawal_check_failed`. A skipped withdrawal is found again by the next run's overlap |
 | was last `Toegevoegd` (a new publication, or one removed and added again) | a **document** reference. If a run inside a replacement's gap withdrew the work (its XML answered 404 between the `Verwijderd` and the `Toegevoegd`), the pipeline restores it when it publishes this document: the tombstone is lifted, the text is applied as usual, and one `added` event of scope `work` follows the `withdrawn` one ([pipeline §7](../pipeline.md#7-withdrawals-and-tombstones)). A publication the owner took down stays down |
 | has no event, and SRU lists the publication with an XML | a **document** reference (a metadata-only change) |
 | has no event, and SRU lists none, or lists one without an XML | skipped as `no_xml` (an onopgemaakt paper, or a publication whose text was withdrawn earlier) |
@@ -126,9 +126,10 @@ publication is counted once per discovery in the Prometheus counter
 - `reason="out_of_scope_collection"` for the other national collections;
 - `reason="no_xml"` for an in-scope publication without an XML;
 - `reason="withdrawal_unconfirmed"` for a `Verwijderd` whose XML is still served;
-- `reason="withdrawal_check_failed"` for a `Verwijderd` whose XML check got neither a
-  404 or 410 nor a 200 or 304: a server error, a rate limit, a network error or timeout
-  after the fetch layer's retries, or a 403. A 403 is `blocked`, so the fetch layer asks
+- `reason="withdrawal_check_failed"` for a `Verwijderd` whose XML check found it
+  neither absent nor served: a server error, a rate limit, a redirect to a page other
+  than the host root, a network error or timeout after the fetch layer's retries, or a
+  403. A 403 is `blocked`, so the fetch layer asks
   the host nothing more in that run and the withdrawals checked after it are counted
   here too.
 
@@ -148,6 +149,14 @@ group and the version. Withdrawals name the work alone.
   stored by the fetch layer like any other download.
 - **A day without an event file** is treated as nl_bwb does: a `404`, or a redirect to
   the repository root (which answers `204`), means no events that day.
+- **A missing file answers with a redirect, never a 404.** A removed publication's XML
+  answers `301` to the host root, which answers `204`; an identifier that never existed
+  answers the same, and a live XML answers `200` directly (2026-12-24, W45). So a
+  withdrawal is confirmed by the same test as a missing event file. A redirect to any
+  other page or host, or a root that answers anything but its empty `204` (an error,
+  a refusal, a page), leaves the question open, and for an event file breaks the route. A removal takes the text manifestations (`xml`, `html`,
+  `odt`) and keeps the `pdf` and the metadata, which is removed and added again: SRU
+  still lists the publication, without an XML.
 - **Events in a file are not in time order**, and a publication can be removed and added
   again within minutes (on 2026-12-11, 100 national publications: mostly written
   questions and answers whose formatted version replaced the provisional one). The
@@ -240,9 +249,10 @@ backfill's last day, `lawc run nl_op --since 2026-12-21T00:00:00+01:00`:
   4). The first scheduled run reads SRU from 2026-12-22 10:45 CET, so such a change
   between 2026-12-21 00:00 and then is not collected until the record changes again.
 - **Withdrawals not applied.** The event files listed 298 Staatscourant publications as
-  last `Verwijderd`, 274 of them in the collection. Each one's XML answered `204`, which
-  the withdrawal check counts as `withdrawal_check_failed`, so none was withdrawn
-  (section 3).
+  last `Verwijderd`, 274 of them in the collection. Each one's XML redirected to the host
+  root, which answered `204`. The withdrawal check then confirmed only a 404 or 410, so
+  none was withdrawn. W45 confirms that answer (section 3). A hand run from 2026-12-21
+  after its release applies them, within the event files' 31 days.
 
 **The switch-on.** `enabled = true` from 2026-12-24, so the worker runs `events` at 06:45
 Amsterdam time every day. The first scheduled run, on 2026-12-25, reads from run 32's
@@ -720,7 +730,7 @@ hundred works make one day's replacements a large share.
 
 Verified on 2026-12-14, the parser and replay again on 2026-12-15, the Staatscourant
 formats on 2026-12-17, `BesluitCompact` on 2026-12-22, run 20's formats on 2026-12-22, and
-the last shapes of runs 21, 22 and 25 on 2026-12-24, and the switch-on on 2026-12-24:
+the last shapes of runs 21, 22 and 25 on 2026-12-24, the switch-on on 2026-12-24, and the missing-file answer on 2026-12-24:
 
 - Hand run 3 on the home server (2026-12-17, 08:06 to 08:21 CET, a two-day lookback)
   fetched 648 publications, parsed 431 and failed 217 (33%), all Staatscourant, and was
@@ -776,10 +786,24 @@ the last shapes of runs 21, 22 and 25 on 2026-12-24, and the switch-on on 2026-1
   route, the skipped-items counter, `fetch` with its metadata, the parser, the backfill,
   and the stack-backed test that a recorded `Verwijderd` withdraws a published
   publication with exactly one tombstone and one `withdrawn` event
-  (`test_op_withdrawal_tombstone.py`); its second run ends `publishable`: "1 of 30
+  (`test_op_withdrawal_tombstone.py`, with the XML answering 404 or redirecting to the
+  host root); its second run ends `publishable`: "1 of 30
   published works changed or withdrawn (3%), within the change threshold of 5%".
-- The withdrawal check (`test_op_withdrawal_confirmed.py`, 2026-12-15): 404 and 410
-  withdraw; 200 and 304 count `withdrawal_unconfirmed`; 500, 503, 429, a refused
+- The repository's answer for a missing file (W45, 2026-12-24, 31 requests through the
+  fetch layer from the home server, nothing stored). 10 of the 298 removed XMLs of
+  section 4.1 answer `301` to the host root, then `204`. An identifier that never
+  existed answers the same, and a live Staatscourant XML answers `200` directly. SRU
+  lists a removed publication with only `metadata`, `metadataowms` and `pdf`, and the
+  event files show, for 297 of the 298, `xml`, `html` and `odt` removed and the metadata
+  removed and added again in the nightly batch, with no later `Toegevoegd`. The 274 in
+  the collection are notices, most of them about private persons, in the rubrieken
+  overige overheidsinformatie (156), deurwaardersexploot (73), insolvency (17),
+  guardianship (15), court summonses (8), the healthcare professionals register (3) and
+  divorce (2).
+- The withdrawal check (`test_op_withdrawal_confirmed.py`, 2026-12-15, and W45 on
+  2026-12-24): 404 and 410 withdraw, and so does a redirect to the host root (seen red
+  before W45); a redirect elsewhere, to SRU's host, or to a root that answers 503,
+  403, 200 or not at all counts `withdrawal_check_failed`; 200 and 304 count `withdrawal_unconfirmed`; 500, 503, 429, a refused
   connection, a timeout and a 403 count `withdrawal_check_failed` and withdraw nothing,
   and after a 403 the next withdrawal is counted without a request.
 - The replacement gap (`tests/e2e/test_restore_withdrawn.py`, 2026-12-16), end to end
