@@ -5,6 +5,7 @@ extends its table, so `provision_version` staying at 0 bytes shows that nothing 
 written, not only that nothing was kept.
 """
 
+from collections.abc import Coroutine
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -245,3 +246,16 @@ async def test_screening_can_only_reject(harness: "PipelineHarness", verdict: Ru
     outcome = await harness.publish(await _run(harness, {}), Eager())
     assert outcome.verdict is RunVerdict.QUARANTINED
     assert "only reject" in outcome.reason
+
+
+async def test_a_judge_that_raises_when_called_quarantines_the_run(
+    harness: "PipelineHarness",
+) -> None:
+    class NotAsync:
+        def judge(self, review: RunReview) -> Coroutine[Any, Any, Verdict]:
+            raise RuntimeError("broken before it is awaited")
+
+    outcome = await harness.publish(await _run(harness, {}), NotAsync())
+    assert outcome.verdict is RunVerdict.QUARANTINED
+    assert "broken before it is awaited" in outcome.reason
+    assert (await harness.the_run(outcome.run_id)).verdict is RunVerdict.QUARANTINED

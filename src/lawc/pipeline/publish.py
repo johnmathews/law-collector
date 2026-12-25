@@ -34,7 +34,7 @@ request, outside any run. docs/pipeline.md §3, §6 and §7 give the rules.
 """
 
 import logging
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -263,11 +263,11 @@ async def _screen(provider: VerdictProvider, screening: RunScreening) -> Verdict
 
 
 async def _fail_closed[V: Verdict | None](
-    asked: Awaitable[V], run_id: int
+    ask: Callable[[], Awaitable[V]], run_id: int
 ) -> tuple[V | Verdict, FailedClosed | None]:
     """The provider's answer; `quarantined`, and why, when it raises instead of answering."""
     try:
-        return await asked, None
+        return await ask(), None
     except Exception as error:  # fail closed: no verdict, no publication
         log.exception("the verdict provider failed", extra={"run_id": run_id})
         verdict = Verdict(
@@ -373,7 +373,7 @@ async def publish_run(
         publisher = Applier(session, run, changes)
         savepoint = await session.begin_nested()
         screening = RunScreening(run=run, config=config, session=session)
-        rejected, failed_closed = await _fail_closed(_screen(provider, screening), run_id)
+        rejected, failed_closed = await _fail_closed(lambda: _screen(provider, screening), run_id)
         if rejected is not None:
             verdict = rejected
         else:
@@ -387,7 +387,7 @@ async def publish_run(
                 )
             else:
                 review = RunReview(run=run, config=config, changes=changes, session=session)
-                verdict, failed_closed = await _fail_closed(provider.judge(review), run_id)
+                verdict, failed_closed = await _fail_closed(lambda: provider.judge(review), run_id)
         if verdict.verdict is RunVerdict.PUBLISHABLE:
             await savepoint.commit()
         else:
