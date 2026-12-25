@@ -4,7 +4,8 @@
 
 1. lock the run's row (`FOR UPDATE`), check it finished and has no verdict yet, and take
    the source's publish lock (`pg_advisory_xact_lock(PUBLISH_LOCK_CLASS, source_id)`),
-   so two publishes of one source never interleave;
+   so two publishes of one source never interleave; then raise two settings for this
+   transaction only (`_raise_write_settings`), so it writes less to disk;
 2. in a savepoint, apply every staged item in staging order against the state current
    now (`lawc.pipeline.apply`): works, aliases, expressions, provisions, versions,
    tombstones. This yields the change set (`ChangeSummary`) and the change events it
@@ -18,7 +19,8 @@
 
 After the commit, and only then, it counts the verdict and sets the `lawc_health_*`
 gauges from the verdict it stored (`lawc.health.record_judged`), so they never show a
-verdict the database does not hold (docs/health.md §7.1).
+verdict the database does not hold (docs/health.md §7.1). Last, it merges the full-text
+index's pending list (`_merge_pending_list`), so searches stay fast (docs/pipeline.md §1.2).
 
 `release_run` publishes a held run the same way, against the state current at release,
 without asking for a verdict again. `quarantine_unpublished` gives the verdict
@@ -33,7 +35,8 @@ from datetime import datetime
 from typing import Any, Literal
 
 from prometheus_client import Counter as PromCounter
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import cast, func, insert, select, update
+from sqlalchemy.dialects.postgresql import REGCLASS
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.collectors.source_config import SourceConfig
@@ -65,6 +68,16 @@ log = logging.getLogger("lawc.pipeline")
 
 PUBLISH_LOCK_CLASS = 0x6C617770
 """The first key of the per-source publish lock ("lawp"); the second is the source id."""
+
+TEXT_SEARCH_INDEX = "ix_provision_version_text_search"
+"""The full-text (GIN) index a publish fills: the largest index, far larger than the cache."""
+
+WRITE_SETTINGS = {"gin_pending_list_limit": "64MB", "work_mem": "64MB"}
+"""Postgres settings raised for a transaction that applies a run (docs/pipeline.md §1.2).
+
+New full-text entries wait in the index's pending list, and each time the list is full
+they are merged into the index, `work_mem` at a time. Small batches rewrite the same index
+pages many times over. Both are needed: one large and one small saves far less."""
 
 CHANGE_EVENTS = PromCounter(
     "lawc_pipeline_change_events", "Change events published by runs.", ["source", "kind"]
@@ -162,6 +175,37 @@ async def _lock_run(session: AsyncSession, run_id: int) -> _LockedRun | None:
 
 async def _source_lock(session: AsyncSession, source_id: int) -> None:
     await session.execute(select(func.pg_advisory_xact_lock(PUBLISH_LOCK_CLASS, source_id)))
+
+
+async def _raise_write_settings(session: AsyncSession) -> None:
+    """Set `WRITE_SETTINGS` until this transaction ends, as `SET LOCAL` would."""
+    await session.execute(
+        select(*(func.set_config(name, value, True) for name, value in WRITE_SETTINGS.items()))
+    )
+
+
+async def _merge_pending_list(
+    session_factory: async_sessionmaker[AsyncSession], *, source_key: str, run_id: int
+) -> None:
+    """Merge the full-text index's pending list, in a transaction of its own.
+
+    Every search reads the whole list, so a full one slows them all. Call it after the
+    transaction that applied a run ends, rolled back or not: a rollback leaves its entries
+    in the list. The run's outcome is already stored, so a merge that fails is only logged;
+    autovacuum merges the list later.
+    """
+    try:
+        async with session_factory.begin() as session:
+            await session.execute(
+                select(func.gin_clean_pending_list(cast(TEXT_SEARCH_INDEX, REGCLASS)))
+            )
+    except Exception:
+        log.warning(
+            "could not merge the full-text index's pending list: searches are slower until "
+            "autovacuum merges it",
+            exc_info=True,
+            extra={"source": source_key, "run_id": run_id},
+        )
 
 
 async def _published_works(session: AsyncSession, source_id: int) -> int:
@@ -283,6 +327,7 @@ async def publish_run(
         if locked.verdict is not None:
             raise RunAlreadyJudgedError(run_id, locked.verdict.value)
         await _source_lock(session, run.source_id)
+        await _raise_write_settings(session)
 
         changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
         publisher = Applier(session, run, changes)
@@ -327,6 +372,7 @@ async def publish_run(
     from lawc.health import record_judged
 
     record_judged(outcome, finished_at=finished_at, provider=provider, failed_closed=failed_closed)
+    await _merge_pending_list(session_factory, source_key=run.source_key, run_id=run_id)
     return outcome
 
 
@@ -417,24 +463,29 @@ async def release_run(
     `ReleaseRefusedError` for a run that is not held, and `PublishFailedError` when a
     staged item cannot be applied (the run stays held, nothing is published).
     """
-    async with session_factory() as session, session.begin():
-        locked = await _lock_run(session, run_id)
-        refusal = _refusal(locked, run_id)
-        if refusal is not None or locked is None:
-            raise ReleaseRefusedError(run_id, refusal or "")
-        run = locked.facts
-        await _source_lock(session, run.source_id)
+    try:
+        async with session_factory() as session, session.begin():
+            locked = await _lock_run(session, run_id)
+            refusal = _refusal(locked, run_id)
+            if refusal is not None or locked is None:
+                raise ReleaseRefusedError(run_id, refusal or "")
+            run = locked.facts
+            await _source_lock(session, run.source_id)
+            await _raise_write_settings(session)
 
-        changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
-        publisher = Applier(session, run, changes)
-        failure = await _apply_all(publisher, run_id)
-        if failure is not None:
-            raise PublishFailedError(run_id, failure)
-        released = f"released by hand: {reason}" if reason else "released by hand"
-        verdict = Verdict(
-            RunVerdict.PUBLISHABLE, f"{released}; it was held: {locked.verdict_reason}"
-        )
-        written, finished_at = await _record(session, run, verdict, changes, publisher.events)
+            changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
+            publisher = Applier(session, run, changes)
+            failure = await _apply_all(publisher, run_id)
+            if failure is not None:
+                raise PublishFailedError(run_id, failure)
+            released = f"released by hand: {reason}" if reason else "released by hand"
+            verdict = Verdict(
+                RunVerdict.PUBLISHABLE, f"{released}; it was held: {locked.verdict_reason}"
+            )
+            written, finished_at = await _record(session, run, verdict, changes, publisher.events)
+    except PublishFailedError:  # rolled back, but its entries are still in the list
+        await _merge_pending_list(session_factory, source_key=run.source_key, run_id=run_id)
+        raise
 
     outcome = PublishOutcome(
         run_id=run_id,
@@ -449,6 +500,7 @@ async def release_run(
     from lawc.health import record_released  # not at the top: see publish_run
 
     record_released(outcome, finished_at=finished_at)
+    await _merge_pending_list(session_factory, source_key=run.source_key, run_id=run_id)
     return outcome
 
 

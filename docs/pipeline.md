@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-16 ([the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-25. **Last verified:** 2026-12-25 ([the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py), [disk writes](../tests/pipeline/test_publish_writes.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -82,6 +82,46 @@ every version, so collect a large history in windows: a million events would tak
 800 MB. `tests/pipeline/test_publish_memory.py` publishes runs of 8 and 80 documents,
 each with 40 provisions of 1.5 kB, and compares the heap's peaks (tracemalloc): before
 W26 they were 1.41 MB and 8.26 MB; now they are 0.78 MB and 0.87 MB.
+
+### 1.2 Publishing with few disk writes
+
+The full-text index on provision text (`ix_provision_version_text_search`) is several
+times larger than Postgres's cache: 732 MB against 128 MB on 2026-12-24. Each provision
+adds an entry for every distinct word in it, all over the index. Postgres first collects
+new entries in the index's *pending list* and merges them when the list is full. With
+Postgres's defaults (a 4 MB list, merged with 4 MB of `work_mem`) a large run rewrote the
+same index pages many times, and wrote up to 42 GB to the home server's disk in an hour
+(issue #81). So:
+
+- **Two settings are raised to 64 MB for the transaction that applies a run**
+  (`WRITE_SETTINGS` in `lawc.pipeline.publish`): `gin_pending_list_limit` and `work_mem`.
+  `publish_run` (which `republish_run` uses) and `release_run` set them with
+  `set_config(..., true)`, so they end with the transaction. Every other connection keeps
+  the defaults, the API's included. Both are needed: in a benchmark the larger list alone
+  saved 1% and `work_mem` alone 41%, together 81%.
+- **The list is merged right after that transaction ends** (`gin_clean_pending_list`, in a
+  transaction of its own), whether the run was published, held or failed: a rollback
+  leaves its entries in the list. If the merge fails, the verdict stands, a warning is
+  logged, and autovacuum merges the list later.
+- **Searches slow down a little while a large run publishes,** because every search reads
+  the whole list, uncommitted entries included. With a full 64 MB list a search took 18
+  to 23 ms (median), against 1 ms with a 4 MB list and under 1 ms after the merge, which
+  took 3 s. Measured on 2026-12-24 in a scratch Postgres with production's cache size.
+
+**Measured** on 2026-12-25 with production's own data: run 28 (18,258 gazette documents)
+published by the old and by the new code, from identical copies of a scratch database with
+production's tables and memory settings.
+
+| | Before | After |
+| --- | --- | --- |
+| Table and index pages written | 13.5 GB | 3.7 GB |
+| Write-ahead log | 3.3 GB | 2.2 GB |
+| Total per published document | 0.92 MB | 0.32 MB (65% less) |
+| Time | 345 s | 299 s |
+
+Production's figure before the change was the same: 42.3 GB for the 46,282 documents of
+runs 28 and 29, or 0.91 MB each. The saving is smaller than the benchmark's because a
+publish also writes the tables and their other indexes, which these settings do not help.
 
 ## 2. Verdicts
 
@@ -535,6 +575,11 @@ publishes (W26) on 2026-12-16:
   publishing 80 documents stays within 1.5 times that of 8 (0.87 MB against 0.78 MB;
   1.41 MB against 8.26 MB before), and no ORM object is carried from one item to the
   next
+- few disk writes (`test_publish_writes.py`, 2026-12-25): both settings read 64 MB while a
+  publish and a release apply their items, and the defaults afterwards on the same
+  connection and during a takedown; the pending list is empty after a publish, a held run,
+  a release and a release that fails; a merge that fails leaves the run published and logs
+  a warning. The figures in section 1.2 come from a one-off measurement
 - dead publishes (W26, `tests/runs/test_dead_publish.py`, `tests/runs/test_cli_publish.py`):
   the maintenance job queues a run left `succeeded` with no verdict and staged items, and
   the publish job publishes it and counts the attempt; it finds nothing while a session
