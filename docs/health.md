@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-25. **Last verified:** 2026-12-25 by the health tests, with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against W38's `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-25. **Last verified:** 2026-12-25 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
