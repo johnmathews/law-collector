@@ -19,10 +19,12 @@ backfill` goes through `lawc.pipeline.run_pipeline`:
 1. **Stage.** `run_source` hands each parsed document and each withdrawal to
    `StagingSink`, which writes one `staged_item` row per item, in order, in its own
    short transaction. Nothing else is written.
-2. **Judge.** When the run ends, `publish_run` opens one transaction, takes the run's
-   row (`FOR UPDATE`) and the source's publish lock, and applies every staged item, in
-   order, inside a savepoint. That computes the run's change set against the state
-   published at that moment. It then asks a **verdict provider** for the verdict.
+2. **Judge.** When the run ends, `publish_run` opens one transaction and takes the run's
+   row (`FOR UPDATE`) and the source's publish lock. It first asks the **verdict
+   provider** whether the run's own statistics are enough to reject it (section 2.1). If
+   they are, nothing is applied. Otherwise it applies every staged item, in order, inside
+   a savepoint, which computes the run's change set against the state published at that
+   moment, and asks the provider for the verdict.
 3. **Publish or discard.** For `publishable` it keeps the savepoint's writes, writes
    the verdict, and only then appends the change events, at the end of the
    transaction. For any other verdict it rolls the savepoint back and writes only the
@@ -100,9 +102,10 @@ same index pages many times, and wrote up to 42 GB to the home server's disk in 
   the defaults, the API's included. Both are needed: in a benchmark the larger list alone
   saved 1% and `work_mem` alone 41%, together 81%.
 - **The list is merged right after that transaction ends** (`gin_clean_pending_list`, in a
-  transaction of its own), whether the run was published, held or failed: a rollback
-  leaves its entries in the list. If the merge fails, the verdict stands, a warning is
-  logged, and autovacuum merges the list later.
+  transaction of its own), whether the run was published, held or could not be applied: a
+  rollback leaves its entries in the list. If the merge fails, the verdict stands and a
+  warning is logged. Then, and when the process dies while publishing, autovacuum merges
+  the list later.
 - **Searches slow down a little while a large run publishes,** because every search reads
   the whole list, uncommitted entries included. With a full 64 MB list a search took 18
   to 23 ms (median), against 1 ms with a 4 MB list and under 1 ms after the merge, which
@@ -173,7 +176,11 @@ fails closed: the run is `quarantined` and the reason names the error.
 `run.verdict`, `run.verdict_reason`, `run.changed_count` (changed documents plus
 withdrawals applied) and
 `run.stats["publish"]` (the change summary) are written for every verdict, so a held
-run shows what it would change.
+run shows what it would change. `run.stats["publish"]["computed"]` says whether the
+summary covers the whole run. It is `false` for a run that was not applied, whose
+counts are 0 because they are not known (`published_works` still is), and for one whose
+apply failed part-way. Runs judged before this
+was added on 2026-12-25 have no `computed`.
 
 Metrics follow the stored verdict. After the transaction commits, and only then,
 `publish_run` and `release_run` count the verdict (`lawc_pipeline_verdicts_total`) and
@@ -181,6 +188,26 @@ hand it to `lawc.health` (`record_judged`, `record_released`), which sets the
 `lawc_health_*` gauges from it, a fail-closed `quarantined` included
 ([health checks §7.1](health.md#71-the-health-evaluators-metrics)). A transaction that
 fails moves no metric.
+
+### 2.1 Rejecting a run before it is applied
+
+Applying a run writes all of it, and rolling it back does not take the disk writes back.
+Four gazette runs quarantined for an undeclared schema version wrote about 73 GB for
+nothing (issue #82). So a provider that also has `async screen(screening: RunScreening)
+-> Verdict | None` (`lawc.pipeline.verdicts.ScreeningProvider`) is asked first:
+
+- `RunScreening` is a `RunReview` without `changes`, so the type checker refuses a rule
+  that needs the change summary.
+- A verdict of `quarantined` or `blocked` is final: nothing is applied, `judge` is not
+  asked, and the full-text index has nothing to merge.
+- None means the run is applied and `judge` decides, as section 1 says.
+- `screen` can only reject. Any other verdict, or an exception, quarantines the run.
+
+The health evaluator screens with its first three rules ([health
+§3](health.md#3-checks-and-the-order-of-the-rules)), and `DefaultVerdictProvider` with
+`completion_rule`. A `held` run is still applied and rolled back, because its change
+summary is what the owner reviews before `lawc release`. When a run is rejected here and
+also has an item that cannot be applied, the verdict and reason are the rejecting rule's.
 
 ## 3. Publishing a staged document
 
@@ -575,6 +602,11 @@ publishes (W26) on 2026-12-16:
   publishing 80 documents stays within 1.5 times that of 8 (0.87 MB against 0.78 MB;
   1.41 MB against 8.26 MB before), and no ORM object is carried from one item to the
   next
+- rejecting before applying (`test_publish_screen.py`, 2026-12-25): for a blocked run, a
+  failed run and each health check, `provision_version` stays at 0 bytes, no work or
+  event exists, the staged items stay, and triage runs once; an `unverified` run is still
+  applied and held with its summary; a screening that raises, or gives another verdict,
+  quarantines the run
 - few disk writes (`test_publish_writes.py`, 2026-12-25): both settings read 64 MB while a
   publish and a release apply their items, and the defaults afterwards on the same
   connection and during a takedown; the pending list is empty after a publish, a held run,

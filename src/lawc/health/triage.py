@@ -10,7 +10,7 @@ from enum import StrEnum
 
 from lawc.db.models import RunVerdict
 from lawc.health.checks import Assessment, Check
-from lawc.pipeline.verdicts import RunReview
+from lawc.pipeline.verdicts import RunScreening
 
 
 class Action(StrEnum):
@@ -46,7 +46,7 @@ class TriageDecision:
     transient: bool
 
 
-def triage(assessment: Assessment, review: RunReview) -> TriageDecision:
+def triage(assessment: Assessment, review: RunScreening) -> TriageDecision:
     """The actions for a judged run: none, a release, a back-off, a retry, or drift's three."""
     verdict = assessment.verdict.verdict
     causes = assessment.causes

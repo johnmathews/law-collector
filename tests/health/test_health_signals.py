@@ -94,13 +94,10 @@ def test_failure_rates_and_the_status_mix(
     assert (signals.integrity_failures, signals.blocked) == (1, 0)
 
 
-def test_schema_drift_and_the_changed_share_are_read(
-    make_review: "MakeReview", make_stats: "MakeStats"
-) -> None:
-    review = make_review(stats=make_stats(schema_drift={"toy-3": 4}), changed=50)
+def test_schema_drift_is_read(make_review: "MakeReview", make_stats: "MakeStats") -> None:
+    review = make_review(stats=make_stats(schema_drift={"toy-3": 4}))
     signals = measure(review, STEADY, HealthThresholds())
     assert signals.schema_drift == {"toy-3": 4}
-    assert signals.changed_share == pytest.approx(0.05)
 
 
 def test_missing_statistics_read_as_nothing_happened(make_review: "MakeReview") -> None:

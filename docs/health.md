@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-23. **Last verified:** 2026-12-23 by the health tests, with [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against W38's `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-25. **Last verified:** 2026-12-25 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -28,8 +28,9 @@ quarantined or held.
 
 ## 2. Signals
 
-A signal is one measurement of a run. All of them come from the `run` row and the
-change summary the pipeline computed; nothing is fetched again.
+A signal is one measurement of a run. All of them come from the `run` row, except the
+share of documents changed, which comes from the change summary the pipeline computes by
+applying the run; nothing is fetched again.
 
 | Signal | Read from | What it is |
 | --- | --- | --- |
@@ -70,6 +71,14 @@ through `first_verdict`, in this order; the first rule that objects decides the 
 
 The checks in row 3 form one rule: all of them run, and the reason lists every one
 that failed, so the healer sees the whole picture.
+
+**Rules 1 to 3 are decided before the run is applied.** They read only the run's own
+statistics and the baseline, so `HealthEvaluator.screen` judges them first, and a run
+they reject writes none of its documents ([pipeline
+§2.1](pipeline.md#21-rejecting-a-run-before-it-is-applied)). Every other run is applied,
+and `HealthEvaluator.judge` then goes through all five rules, because the summary of a
+`held` run is what the owner reviews. Both use the same functions (`screen` and `assess`
+in `lawc.health.checks`), so the order and the reason text are the same either way.
 
 Why this order:
 
@@ -249,7 +258,7 @@ All carry the `lawc_health_` prefix and a `source` label (the source key).
 | `lawc_health_last_good_run_timestamp_seconds` | gauge | `source` | when the source's latest published run finished; the lag is `time() - this` |
 | `lawc_health_run_documents` | gauge | `source` | the volume of the latest run the evaluator measured |
 | `lawc_health_volume_baseline` | gauge | `source` | the baseline median it was compared with; absent while the band applies |
-| `lawc_health_run_changes` | gauge | `source` | that run's changed documents plus withdrawals (`run.changed_count`) |
+| `lawc_health_run_changes` | gauge | `source` | that run's changed documents plus withdrawals (`run.changed_count`); absent when that run was rejected before it was applied |
 | `lawc_health_quarantines_total` | counter | `source`, `check` | quarantined runs, once per cause: each check that decided it (`completion`, `schema_drift`, `parse_failures`, `null_rate`, `fetch_failures`, `volume`), or `apply` (a staged item could not be applied) or `provider_error` (the provider or its hook raised) |
 | `lawc_health_triage_actions_total` | counter | `source`, `action` | triage actions of the evaluator's stored verdicts (section 6) |
 
@@ -269,8 +278,8 @@ whichever path stored it:
 
 | The verdict was stored by | Verdict gauge and `last_run` | Last-good gauge | Volume, baseline, changes | Counted |
 | --- | --- | --- | --- | --- |
-| the evaluator | its verdict | this run's `finished_at` if published, else the latest good run the database knew | what it measured | each deciding check; each triage action |
-| an apply failure (the evaluator is never asked) | `quarantined` | unchanged | unchanged: the last run measured | `check="apply"` |
+| the evaluator | its verdict | this run's `finished_at` if published, else the latest good run the database knew | what it measured; no changes for a run rejected before it was applied | each deciding check; each triage action |
+| an apply failure (the evaluator is not asked for its final verdict), or a run whose publish died too often | `quarantined` | unchanged | unchanged: the last run measured | `check="apply"` |
 | a provider that raised (the baseline query, say) | `quarantined` | unchanged | unchanged | `check="provider_error"` |
 | a hook that raised (section 6) | `quarantined` | the latest good run the database knew, never this run | what it measured | `check="provider_error"` alone; no actions |
 | another provider (`DefaultVerdictProvider`, a test's) | its verdict | this run's `finished_at` if published | unchanged | `apply` or `provider_error` only |
@@ -440,6 +449,9 @@ Verified on 2026-12-14 against Postgres 17 in the local stack with
   `blocked` (even when the run failed), and a busy day of four times the median with
   field rates intact is `publishable`; the same through `publish_run` against
   Postgres, with a baseline the evaluator reads from the database
+- early rejection (`test_health_screening.py`, 2026-12-25): for each check of rules 1 to
+  3, `screen` gives the same verdict, reason, causes and triage as `assess`, whatever the
+  changed share; it says nothing about a publishable or held run
 - each signal and check (`test_health_signals.py`, `test_health_checks.py`), the
   baseline query and the triage hook (`test_health_baseline.py`), triage
   (`test_health_triage.py`), metrics (`test_health_metrics.py`), the thresholds against

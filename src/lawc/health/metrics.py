@@ -26,7 +26,7 @@ from lawc.health.checks import Assessment, Finding
 from lawc.health.signals import VolumeBasis
 from lawc.health.triage import TriageDecision
 from lawc.pipeline.publish import FailedClosed, PublishOutcome
-from lawc.pipeline.verdicts import RunReview
+from lawc.pipeline.verdicts import RunReview, RunScreening
 
 LAST_GOOD = "lawc_health_last_good_run_timestamp_seconds"
 
@@ -37,9 +37,10 @@ class Judgement:
 
     `last_good_at` is when the source's latest publishable run other than this one
     finished, read from the database (`load_baseline`), as `last_good_runs` reads it.
+    `review` is a `RunReview` unless the run was rejected before it was applied.
     """
 
-    review: RunReview
+    review: RunScreening
     assessment: Assessment
     decision: TriageDecision
     last_good_at: datetime | None
@@ -117,6 +118,8 @@ class HealthMetrics:
           knew (`judgement.last_good_at`), and to `finished_at` if this run was published.
         - The volume, baseline and changes gauges show what the evaluator measured
           (`judgement`); without one (it was never asked) they keep the last measured run.
+          A run rejected before it was applied has no changes to show, so the changes
+          gauge drops the source until its next run that was applied.
         - A quarantined run counts once per cause: `failed_closed` when the pipeline
           quarantined it, else each check that decided it. Triage actions count only
           when the evaluator's own verdict was stored.
@@ -186,12 +189,17 @@ class HealthMetrics:
         if volume.basis is VolumeBasis.BASELINE and volume.median is not None:
             self.baseline.labels(source).set(volume.median)
         else:
-            self._forget_baseline(source)
-        self.changes.labels(source).set(judgement.review.changes.changed_items)
+            _forget(self.baseline, source)
+        if isinstance(judgement.review, RunReview):
+            self.changes.labels(source).set(judgement.review.changes.changed_items)
+        else:
+            _forget(self.changes, source)
 
-    def _forget_baseline(self, source: str) -> None:
-        with suppress(KeyError):  # never set for this source (older prometheus_client)
-            self.baseline.remove(source)
+
+def _forget(gauge: Gauge, source: str) -> None:
+    """Drop the source's series: it has no value for the latest run."""
+    with suppress(KeyError):  # never set for this source (older prometheus_client)
+        gauge.remove(source)
 
 
 def _checks(causes: Iterable[Finding]) -> list[str]:

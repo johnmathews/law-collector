@@ -4,6 +4,10 @@ After a run, the pipeline computes the run's change set against the published st
 asks a `VerdictProvider` for the verdict (`publishable`, `quarantined`, `held` or
 `blocked`) with a reason. Only `publishable` publishes.
 
+Some verdicts need no change set: a failed run is `quarantined` whatever it would change.
+A provider that is also a `ScreeningProvider` is asked for those first, before anything
+is applied, so a run it rejects then writes none of its documents.
+
 - `completion_rule`: a run that did not succeed is `quarantined`.
 - `hold_rule`: a run whose changed share is above the source's
   `health.change_threshold` is `held` for review (`lawc release`).
@@ -63,7 +67,9 @@ class ChangeSummary:
     that differ from their predecessor, and corrections. Withdrawals: `withdrawn`
     (tombstoned now), `already_withdrawn`, `unknown_withdrawals`, and
     `superseded_withdrawals` (the source served the item again after withdrawing it).
-    `events` counts change events by kind.
+    `events` counts change events by kind. `computed` is whether the whole run was applied
+    to get these counts: False for a run rejected without applying it, whose counts are 0,
+    and for one whose apply failed part-way.
 
     The changed share, which the hold rule reads, is measured against the source's whole
     published collection: the works changed or withdrawn by this run (each counted once,
@@ -91,6 +97,7 @@ class ChangeSummary:
     superseded_withdrawals: int = 0
     alias_conflicts: int = 0
     published_works: int = 0
+    computed: bool = False
     events: Counter[str] = field(default_factory=Counter)
     changed_work_ids: set[int] = field(default_factory=set, repr=False)
     created_work_ids: set[int] = field(default_factory=set, repr=False)
@@ -138,18 +145,28 @@ class ChangeSummary:
         return values
 
 
-@dataclass(frozen=True, slots=True)
-class RunReview:
-    """Everything a verdict provider is given.
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RunScreening:
+    """What is known about a run before its staged items are applied.
 
-    `session` is the publish transaction's session, with the change set applied inside a
-    savepoint: read from it (a 28-day baseline, say), but do not commit or roll it back.
+    There is no change summary yet, so a rule that takes a `RunScreening` cannot need one.
+    `session` is the publish transaction's session, inside a savepoint: read from it (a
+    28-day baseline, say), but do not commit or roll it back.
     """
 
     run: RunFacts
     config: SourceConfig
-    changes: ChangeSummary
     session: AsyncSession
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RunReview(RunScreening):
+    """Everything a verdict provider is given: the run, and what publishing it would change.
+
+    `session` sees the change set applied, inside the savepoint.
+    """
+
+    changes: ChangeSummary
 
 
 @runtime_checkable
@@ -161,11 +178,27 @@ class VerdictProvider(Protocol):
         ...
 
 
+@runtime_checkable
+class ScreeningProvider(VerdictProvider, Protocol):
+    """A provider that can reject some runs before their change set is computed."""
+
+    async def screen(self, screening: RunScreening) -> Verdict | None:
+        """`quarantined` or `blocked` for a run that needs no change summary to be rejected.
+
+        None for every other run: it is applied, and `judge` decides. For a run this
+        rejects, `judge` is never asked, so both must agree on the verdict. Raising, or
+        any other verdict, quarantines the run (fail closed).
+        """
+        ...
+
+
+ScreeningRule = Callable[[RunScreening], Verdict | None]
+"""A rule that reads only what is known before the run is applied."""
 VerdictRule = Callable[[RunReview], Verdict | None]
 """A rule gives a verdict, or None when it has nothing against the run."""
 
 
-def completion_rule(review: RunReview) -> Verdict | None:
+def completion_rule(review: RunScreening) -> Verdict | None:
     """`quarantined` when the run did not succeed (it failed or was cancelled)."""
     run = review.run
     if run.status is RunStatus.SUCCEEDED:
@@ -199,7 +232,9 @@ def hold_rule(review: RunReview) -> Verdict | None:
     )
 
 
-def first_verdict(review: RunReview, *rules: VerdictRule) -> Verdict | None:
+def first_verdict[R: RunScreening](
+    review: R, *rules: Callable[[R], Verdict | None]
+) -> Verdict | None:
     """The verdict of the first rule that gives one, or None."""
     for rule in rules:
         verdict = rule(review)
@@ -231,6 +266,9 @@ class DefaultVerdictProvider(RulesVerdictProvider):
 
     def __init__(self) -> None:
         super().__init__(completion_rule, hold_rule)
+
+    async def screen(self, screening: RunScreening) -> Verdict | None:
+        return completion_rule(screening)
 
 
 def default_verdict_provider() -> VerdictProvider:
