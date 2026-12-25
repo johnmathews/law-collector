@@ -4,23 +4,27 @@
 
 1. lock the run's row (`FOR UPDATE`), check it finished and has no verdict yet, and take
    the source's publish lock (`pg_advisory_xact_lock(PUBLISH_LOCK_CLASS, source_id)`),
-   so two publishes of one source never interleave; then raise two settings for this
-   transaction only (`_raise_write_settings`), so it writes less to disk;
-2. in a savepoint, apply every staged item in staging order against the state current
+   so two publishes of one source never interleave;
+2. in a savepoint, ask a `ScreeningProvider` whether the run's own statistics are enough
+   to reject it (`quarantined` or `blocked`). If so, go to step 6: nothing is applied;
+3. raise two settings for this transaction only (`_raise_write_settings`), so it writes
+   less to disk, then apply every staged item in staging order against the state current
    now (`lawc.pipeline.apply`): works, aliases, expressions, provisions, versions,
    tombstones. This yields the change set (`ChangeSummary`) and the change events it
    would emit;
-3. ask the `VerdictProvider`, inside the savepoint (it may read the applied state). An
-   item that cannot be applied, or a provider that raises, makes the run `quarantined`;
-4. keep the savepoint only for `publishable`, else roll it back;
-5. write `run.verdict`, `verdict_reason`, `changed_count` and `stats["publish"]`, then,
+4. ask the `VerdictProvider`, inside the savepoint (it may read the applied state). An
+   item that cannot be applied, or a provider that raises (here or in step 2), makes the
+   run `quarantined`;
+5. keep the savepoint only for `publishable`, else roll it back;
+6. write `run.verdict`, `verdict_reason`, `changed_count` and `stats["publish"]`, then,
    for a publishable run only, append the change events, last, so the change-event
    triggers (one writer at a time, publishable runs only) hold their lock briefly.
 
 After the commit, and only then, it counts the verdict and sets the `lawc_health_*`
 gauges from the verdict it stored (`lawc.health.record_judged`), so they never show a
-verdict the database does not hold (docs/health.md §7.1). Last, it merges the full-text
-index's pending list (`_merge_pending_list`), so searches stay fast (docs/pipeline.md §1.2).
+verdict the database does not hold (docs/health.md §7.1). Last, if the run was applied,
+it merges the full-text index's pending list (`_merge_pending_list`), so searches stay
+fast (docs/pipeline.md §1.2).
 
 `release_run` publishes a held run the same way, against the state current at release,
 without asking for a verdict again. `quarantine_unpublished` gives the verdict
@@ -30,6 +34,7 @@ request, outside any run. docs/pipeline.md §3, §6 and §7 give the rules.
 """
 
 import logging
+from collections.abc import Awaitable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -62,7 +67,15 @@ from lawc.pipeline.errors import (
     UnknownRunError,
 )
 from lawc.pipeline.staging import StagedItemError, stream_staged
-from lawc.pipeline.verdicts import ChangeSummary, RunFacts, RunReview, Verdict, VerdictProvider
+from lawc.pipeline.verdicts import (
+    ChangeSummary,
+    RunFacts,
+    RunReview,
+    RunScreening,
+    ScreeningProvider,
+    Verdict,
+    VerdictProvider,
+)
 
 log = logging.getLogger("lawc.pipeline")
 
@@ -234,7 +247,35 @@ async def _apply_all(publisher: Applier, run_id: int) -> str | None:
         return f"could not compute the change set: {error}"
     except Exception as error:  # reading the staged rows: no single item to name
         return f"could not compute the change set: {short_error(error)}"
+    publisher.changes.computed = True
     return None
+
+
+async def _screen(provider: VerdictProvider, screening: RunScreening) -> Verdict | None:
+    """The provider's verdict on a run it can reject before it is applied, else None."""
+    if not isinstance(provider, ScreeningProvider):
+        return None
+    verdict = await provider.screen(screening)
+    if verdict is not None and verdict.verdict not in (RunVerdict.QUARANTINED, RunVerdict.BLOCKED):
+        msg = f"screening can only reject a run, not find it {verdict.verdict.value}"
+        raise ValueError(msg)
+    return verdict
+
+
+async def _fail_closed[V: Verdict | None](
+    asked: Awaitable[V], run_id: int
+) -> tuple[V | Verdict, FailedClosed | None]:
+    """The provider's answer; `quarantined`, and why, when it raises instead of answering."""
+    try:
+        return await asked, None
+    except Exception as error:  # fail closed: no verdict, no publication
+        log.exception("the verdict provider failed", extra={"run_id": run_id})
+        verdict = Verdict(
+            RunVerdict.QUARANTINED,
+            f"the verdict provider failed ({short_error(error)}), so the run is "
+            "quarantined; nothing was published",
+        )
+        return verdict, "provider_error"
 
 
 async def _record(
@@ -312,11 +353,11 @@ async def publish_run(
     """Judge a finished run and publish its staged items if the verdict is publishable.
 
     Raises `UnknownRunError`, `RunNotFinishedError` or `RunAlreadyJudgedError` (nothing
-    is written then). A staged item that cannot be applied, or a provider that raises,
-    gives the verdict `quarantined`. The health gauges are set from the stored verdict
-    after the commit; a transaction that fails moves none of them.
+    is written then). A run that a `ScreeningProvider` rejects on its own statistics is
+    never applied. A staged item that cannot be applied, or a provider that raises, gives
+    the verdict `quarantined`. The health gauges are set from the stored verdict after the
+    commit; a transaction that fails moves none of them.
     """
-    failed_closed: FailedClosed | None = None
     async with session_factory() as session, session.begin():
         locked = await _lock_run(session, run_id)
         if locked is None:
@@ -327,31 +368,26 @@ async def publish_run(
         if locked.verdict is not None:
             raise RunAlreadyJudgedError(run_id, locked.verdict.value)
         await _source_lock(session, run.source_id)
-        await _raise_write_settings(session)
 
         changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
         publisher = Applier(session, run, changes)
         savepoint = await session.begin_nested()
-        failure = await _apply_all(publisher, run_id)
-        if failure is not None:
-            failed_closed = "apply"
-            verdict = Verdict(
-                RunVerdict.QUARANTINED,
-                f"{failure}; nothing was published and the raw data stays staged",
-            )
+        screening = RunScreening(run=run, config=config, session=session)
+        rejected, failed_closed = await _fail_closed(_screen(provider, screening), run_id)
+        if rejected is not None:
+            verdict = rejected
         else:
-            try:
-                verdict = await provider.judge(
-                    RunReview(run=run, config=config, changes=changes, session=session)
-                )
-            except Exception as error:  # fail closed: no verdict, no publication
-                log.exception("the verdict provider failed", extra={"run_id": run_id})
-                failed_closed = "provider_error"
+            await _raise_write_settings(session)
+            failure = await _apply_all(publisher, run_id)
+            if failure is not None:
+                failed_closed = "apply"
                 verdict = Verdict(
                     RunVerdict.QUARANTINED,
-                    f"the verdict provider failed ({short_error(error)}), so the run is "
-                    "quarantined; nothing was published",
+                    f"{failure}; nothing was published and the raw data stays staged",
                 )
+            else:
+                review = RunReview(run=run, config=config, changes=changes, session=session)
+                verdict, failed_closed = await _fail_closed(provider.judge(review), run_id)
         if verdict.verdict is RunVerdict.PUBLISHABLE:
             await savepoint.commit()
         else:
@@ -372,7 +408,8 @@ async def publish_run(
     from lawc.health import record_judged
 
     record_judged(outcome, finished_at=finished_at, provider=provider, failed_closed=failed_closed)
-    await _merge_pending_list(session_factory, source_key=run.source_key, run_id=run_id)
+    if rejected is None:
+        await _merge_pending_list(session_factory, source_key=run.source_key, run_id=run_id)
     return outcome
 
 

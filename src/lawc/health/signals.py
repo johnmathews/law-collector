@@ -1,8 +1,8 @@
 """Signals: what the health evaluator measures about one run (docs/health.md §2 and §4).
 
 Everything here is pure. The inputs are the run's row (`RunFacts`: counts and `stats`,
-as `lawc.runs.service` writes them), the change summary the pipeline computed, and a
-`Baseline` that `lawc.health.baseline` reads from earlier runs.
+as `lawc.runs.service` writes them) and a `Baseline` that `lawc.health.baseline` reads
+from earlier runs.
 """
 
 from collections.abc import Mapping, Sequence
@@ -14,7 +14,7 @@ from typing import Any
 
 from lawc.db.models import RunKind
 from lawc.health.thresholds import HealthThresholds
-from lawc.pipeline.verdicts import RunReview
+from lawc.pipeline.verdicts import RunScreening
 
 MAD_TO_SIGMA = 1.4826
 """Scales a MAD to a standard deviation's size for normally distributed data."""
@@ -103,7 +103,6 @@ class Signals:
     integrity_failures: int
     outcomes: Mapping[str, int]
     schema_drift: Mapping[str, int]
-    changed_share: float
     unverified: int = 0
 
     @property
@@ -212,8 +211,9 @@ def _drift(stats: Mapping[str, Any]) -> dict[str, int]:
     return _counts(drift.get("undeclared")) if isinstance(drift, Mapping) else {}
 
 
-def measure(review: RunReview, baseline: Baseline, thresholds: HealthThresholds) -> Signals:
-    """Every signal of the run under review."""
+def measure(review: RunScreening, baseline: Baseline, thresholds: HealthThresholds) -> Signals:
+    """Every signal of the run. None needs its change summary, so a run can be measured
+    before it is applied."""
     run, health = review.run, review.config.health
     stats = run.stats
     failures = _counts(stats.get("failures"))
@@ -234,6 +234,5 @@ def measure(review: RunReview, baseline: Baseline, thresholds: HealthThresholds)
         integrity_failures=sum(failures.get(stage, 0) for stage in INTEGRITY_STAGES),
         outcomes=_counts(stats.get("fetch_outcomes")),
         schema_drift=_drift(stats),
-        changed_share=review.changes.changed_share,
         unverified=_count(stats.get("unverified")),
     )

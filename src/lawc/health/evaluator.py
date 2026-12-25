@@ -1,8 +1,11 @@
 """`HealthEvaluator`: the verdict provider `lawc.pipeline.default_verdict_provider()` returns.
 
-For each run it reads the baseline (`load_baseline`, on the publish session), assesses
-the run (`assess`: W10's checks composed with W6's rules), triages it, logs the decision
-and hands it to the `on_triage` hook. It does not catch errors: a failure here makes the
+The pipeline asks it up to twice about a run: `screen`, before the run is applied, rejects
+a run whose own statistics are enough (blocked, failed, or a failed health check); `judge`
+decides about every other run, with its change summary. Each reads the baseline
+(`load_baseline`, on the publish session) and applies the checks (`lawc.health.checks`).
+Whichever decides triages the run, logs the decision and hands it to the `on_triage`
+hook, so that happens once. It does not catch errors: a failure here makes the
 pipeline quarantine the run (fail closed).
 
 It sets no metric while judging. The pipeline stores the verdict, commits, and only then
@@ -18,12 +21,13 @@ from typing import Self
 
 from lawc.config import Settings
 from lawc.health.baseline import load_baseline
-from lawc.health.checks import assess
+from lawc.health.checks import Assessment, assess, screen
 from lawc.health.metrics import HEALTH_METRICS, HealthMetrics, Judgement
+from lawc.health.signals import Baseline
 from lawc.health.thresholds import HealthThresholds
 from lawc.health.triage import TriageDecision, triage
 from lawc.pipeline.publish import FailedClosed, PublishOutcome
-from lawc.pipeline.verdicts import RunReview, Verdict, VerdictProvider
+from lawc.pipeline.verdicts import RunReview, RunScreening, Verdict, VerdictProvider
 
 log = logging.getLogger("lawc.health")
 
@@ -49,8 +53,8 @@ class HealthEvaluator:
       If it raises, the run is stored `quarantined` (docs/health.md §6).
     - `clock`: when a run counts as judged, for `lawc_health_last_run_timestamp_seconds`.
 
-    `judge` keeps what it measured for the run (a `Judgement`) until the pipeline calls
-    `record_outcome` with the stored verdict.
+    The one that decides keeps what it measured for the run (a `Judgement`) until the
+    pipeline calls `record_outcome` with the stored verdict.
     """
 
     def __init__(
@@ -72,12 +76,31 @@ class HealthEvaluator:
         """An evaluator with the thresholds the settings configure."""
         return cls(HealthThresholds.from_settings(settings))
 
+    async def screen(self, screening: RunScreening) -> Verdict | None:
+        """The verdict on a run that needs no change summary to be rejected, else None.
+
+        Raises as `judge` does.
+        """
+        baseline = await self._baseline(screening)
+        assessment = screen(screening, baseline, self.thresholds)
+        if assessment is None:
+            return None
+        return await self._decide(screening, assessment, baseline)
+
     async def judge(self, review: RunReview) -> Verdict:
         """The run's verdict. Raises on a database error: the pipeline then quarantines it."""
-        baseline = await load_baseline(
+        baseline = await self._baseline(review)
+        return await self._decide(review, assess(review, baseline, self.thresholds), baseline)
+
+    async def _baseline(self, review: RunScreening) -> Baseline:
+        return await load_baseline(
             review.session, review.run, review.config, days=self.thresholds.baseline_days
         )
-        assessment = assess(review, baseline, self.thresholds)
+
+    async def _decide(
+        self, review: RunScreening, assessment: Assessment, baseline: Baseline
+    ) -> Verdict:
+        """Triage a decided run, keep what was measured, log it and call the hook."""
         decision = triage(assessment, review)
         self._keep(Judgement(review, assessment, decision, baseline.last_good_at))
         volume = assessment.signals.volume
@@ -111,7 +134,8 @@ class HealthEvaluator:
     ) -> None:
         """Set the metrics from the verdict the pipeline stored for a run this evaluator saw.
 
-        With what `judge` measured, if it got that far (`HealthMetrics.record_outcome`).
+        With what `screen` or `judge` measured, if one got that far
+        (`HealthMetrics.record_outcome`).
         """
         self.metrics.record_outcome(
             outcome,

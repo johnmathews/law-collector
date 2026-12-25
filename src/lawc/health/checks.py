@@ -11,9 +11,10 @@ five rules with W6's `first_verdict`, and the first that objects decides:
    size and hash) -> `held`;
 5. W6's `hold_rule`: too much of the collection changed -> `held`.
 
-Otherwise the run is `publishable`. W6's rules are called, never re-implemented, so a
-run without unverified documents is `held` exactly when `hold_rule` says so and no
-earlier rule objects.
+Otherwise the run is `publishable`. Rules 1 to 3 need no change summary: `screen` decides
+with them alone, before the run is applied, and gives the verdict `assess` would. W6's
+rules are called, never re-implemented, so a run without unverified documents is `held`
+exactly when `hold_rule` says so and no earlier rule objects.
 """
 
 import calendar
@@ -27,6 +28,8 @@ from lawc.health.signals import Baseline, Signals, VolumeBasis, VolumeSignal, me
 from lawc.health.thresholds import HealthThresholds
 from lawc.pipeline.verdicts import (
     RunReview,
+    RunScreening,
+    ScreeningRule,
     Verdict,
     VerdictRule,
     completion_rule,
@@ -91,7 +94,8 @@ class Assessment:
     """The verdict on a run, its signals, and every check that failed.
 
     `findings` lists all failed checks in rule order, including those of rules after the
-    deciding one (a failed run's blank fields, say). `causes` are the deciding rule's
+    deciding one (a failed run's blank fields, say), but not of rules 4 and 5 for a run
+    rejected by `screen`, which does not reach them. `causes` are the deciding rule's
     own findings: what triage and the quarantine counter act on.
     """
 
@@ -134,7 +138,7 @@ def _thin(volume: VolumeSignal, baseline: Baseline, thresholds: HealthThresholds
 
 
 def _volume(
-    review: RunReview, signals: Signals, baseline: Baseline, thresholds: HealthThresholds
+    review: RunScreening, signals: Signals, baseline: Baseline, thresholds: HealthThresholds
 ) -> list[Finding]:
     volume = signals.volume
     key = review.run.source_key
@@ -158,7 +162,7 @@ def _volume(
 
 
 def _health(
-    review: RunReview, signals: Signals, baseline: Baseline, thresholds: HealthThresholds
+    review: RunScreening, signals: Signals, baseline: Baseline, thresholds: HealthThresholds
 ) -> list[Finding]:
     """Rule 3: every quarantine check, in the order the reason lists them."""
     found: list[Finding] = []
@@ -209,7 +213,7 @@ def _health(
     return found
 
 
-def _unverified(review: RunReview, signals: Signals, limits: UnverifiedLimits) -> list[Finding]:
+def _unverified(review: RunScreening, signals: Signals, limits: UnverifiedLimits) -> list[Finding]:
     """Rule 4: too many documents kept as `unverified` hold the run for review."""
     kind = review.run.kind
     limit = limits.for_kind(kind)
@@ -275,10 +279,10 @@ def _as_finding(check: Check, verdict: Verdict | None, *, transient: bool = Fals
     return [] if verdict is None else [Finding(check, verdict.verdict, verdict.reason, transient)]
 
 
-def _joined(findings: list[Finding]) -> VerdictRule:
+def _joined(findings: list[Finding]) -> ScreeningRule:
     """A rule that objects with every finding's reason, or not at all."""
 
-    def rule(review: RunReview) -> Verdict | None:
+    def rule(review: RunScreening) -> Verdict | None:
         if not findings:
             return None
         if findings[0].verdict is RunVerdict.BLOCKED:
@@ -289,15 +293,51 @@ def _joined(findings: list[Finding]) -> VerdictRule:
     return rule
 
 
-def _holding(findings: list[Finding]) -> VerdictRule:
+def _holding(findings: list[Finding]) -> ScreeningRule:
     """A rule that holds the run with every finding's reason, or does not object."""
 
-    def rule(review: RunReview) -> Verdict | None:
+    def rule(review: RunScreening) -> Verdict | None:
         if not findings:
             return None
         return Verdict(RunVerdict.HELD, "; ".join(finding.reason for finding in findings))
 
     return rule
+
+
+def _rejecting(
+    review: RunScreening, signals: Signals, baseline: Baseline, thresholds: HealthThresholds
+) -> list[tuple[ScreeningRule, list[Finding]]]:
+    """Rules 1 to 3, in order, each with its findings: those that need no change summary."""
+    blocked = _blocked(signals)
+    completion = _as_finding(Check.COMPLETION, completion_rule(review), transient=signals.transient)
+    health = _health(review, signals, baseline, thresholds)
+    return [
+        (_joined(blocked), blocked),
+        (completion_rule, completion),
+        (_joined(health), health),
+    ]
+
+
+def screen(
+    screening: RunScreening, baseline: Baseline, thresholds: HealthThresholds | None = None
+) -> Assessment | None:
+    """The verdict of rules 1 to 3 on a run not applied yet, or None if none objects.
+
+    The rules, their order and their reasons are `assess`'s, so for a run this rejects both
+    give the same verdict and causes.
+    """
+    thresholds = thresholds or HealthThresholds()
+    signals = measure(screening, baseline, thresholds)
+    rules = _rejecting(screening, signals, baseline, thresholds)
+    verdict = first_verdict(screening, *(rule for rule, _ in rules))
+    if verdict is None:
+        return None
+    return Assessment(
+        verdict=verdict,
+        signals=signals,
+        findings=tuple(finding for _, found in rules for finding in found),
+        causes=tuple(next(found for rule, found in rules if rule(screening) == verdict)),
+    )
 
 
 def assess(
@@ -314,16 +354,11 @@ def assess(
     thresholds = thresholds or HealthThresholds()
     limits = limits or UnverifiedLimits.from_settings()
     signals = measure(review, baseline, thresholds)
-    blocked = _blocked(signals)
-    health = _health(review, signals, baseline, thresholds)
-    completion = _as_finding(Check.COMPLETION, completion_rule(review), transient=signals.transient)
     unverified = _unverified(review, signals, limits)
     held = _as_finding(Check.HOLD, hold_rule(review))
 
     rules: list[tuple[VerdictRule, list[Finding]]] = [
-        (_joined(blocked), blocked),
-        (completion_rule, completion),
-        (_joined(health), health),
+        *_rejecting(review, signals, baseline, thresholds),
         (_holding(unverified), unverified),
         (hold_rule, held),
     ]
@@ -336,6 +371,6 @@ def assess(
     return Assessment(
         verdict=verdict,
         signals=signals,
-        findings=tuple(blocked + completion + health + unverified + held),
+        findings=tuple(finding for _, found in rules for finding in found),
         causes=tuple(causes),
     )
