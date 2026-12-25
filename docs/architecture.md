@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** active. **Last updated:** 2026-12-17. **Last verified:** 2026-12-15: §5 against the healer and triage code ([incident lifecycle](../src/lawc/healer/incidents.py), [triage](../src/lawc/health/triage.py), [heal-status alerts](../deploy/grafana/alerts/healer.json)); §6 against [its Compose file's tests](../tests/deploy/test_compose_prod.py); the rest describes the M1 design and was not re-verified. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-25. **Last verified:** 2026-12-15: §5 against the healer and triage code ([incident lifecycle](../src/lawc/healer/incidents.py), [triage](../src/lawc/health/triage.py), [heal-status alerts](../deploy/grafana/alerts/healer.json)); §6 against [its Compose file's tests](../tests/deploy/test_compose_prod.py); the rest describes the M1 design and was not re-verified. **Supersedes:** none.
 
 > Purpose
 >
@@ -107,9 +107,10 @@ A daily run of one source goes through these steps:
 5. **Parse and stage.** The collector's pure `parse` turns the raw file into a
    normalised document: work, expression, provisions and dates. The pipeline stages it;
    nothing is published during the run.
-6. **Judge the run.** The pipeline computes the run's change set against the published
-   state, and the health evaluator gives its verdict from that and the run's 28-day
-   baseline. A run that changes too much at once is held for the owner.
+6. **Judge the run.** The health evaluator first compares the run's own statistics with
+   its source's 28-day baseline, and rejects a run that fails there. For any other run the
+   pipeline computes the change set against the published state, and the evaluator gives
+   its verdict from both. A run that changes too much at once is held for the owner.
 7. **Publish.** For a `publishable` run, the pipeline stores new expressions and
    provision versions, decides changes by content hash, and appends change events.
    Withdrawn items become tombstones and emit a `withdrawn` event.
@@ -125,8 +126,8 @@ Portals change, so the collectors break. The loop below detects that, tries to f
 it, and tells the owner what it could not fix.
 
 1. **Signals.** Each run records volume, null rate per required field, parse and
-   schema failures, the mix of HTTP status classes, the share of documents changed,
-   and any change in the declared schema version.
+   schema failures, the mix of HTTP status classes, the share of documents changed
+   (unless step 6 rejected the run first), and any change in the declared schema version.
 2. **Detection.** Rules plus a robust z-score (median and MAD) against a 28-day
    baseline flag a run that is off trend.
 3. **Triage.** Transient errors are retried. A `blocked` source backs off and alerts.

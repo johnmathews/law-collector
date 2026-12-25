@@ -48,9 +48,9 @@ the Claude Agent SDK for the repair agent, in a locked-down container.
    once.
 5. **Parse and stage.** A pure `parse` function makes a normalised document. Nothing is
    published yet.
-6. **Judge the run.** Compare the change set with a 28-day baseline. The
-   [health evaluator](docs/health.md) returns `publishable`, `held`, `quarantined` or
-   `blocked`.
+6. **Judge the run.** Compare the run's statistics with a 28-day baseline, then check how
+   much of the collection it would change. The [health evaluator](docs/health.md) returns
+   `publishable`, `held`, `quarantined` or `blocked`.
 7. **Publish.** For a publishable run, write the new expressions and provision versions
    (content hashes decide what changed) and append the change events. A withdrawn item
    becomes a tombstone.
@@ -66,7 +66,8 @@ Government portals break often, so the system tries to fix itself
 ([repair agent](docs/repair-agent.md)):
 
 1. **Signals.** Each run records its volume, null rates, parse and schema failures, the mix
-   of HTTP statuses, the share of documents that changed and the declared schema version.
+   of HTTP statuses, the declared schema version and, unless step 6 rejects it on those,
+   the share of documents that changed.
 2. **Detection.** Rules, and a robust z-score (median and MAD) over the 28-day baseline,
    flag a run that is off trend.
 3. **Triage.** A transient error is retried. A `blocked` source backs off and alerts. Drift

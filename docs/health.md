@@ -279,7 +279,7 @@ whichever path stored it:
 | The verdict was stored by | Verdict gauge and `last_run` | Last-good gauge | Volume, baseline, changes | Counted |
 | --- | --- | --- | --- | --- |
 | the evaluator | its verdict | this run's `finished_at` if published, else the latest good run the database knew | what it measured; no changes for a run rejected before it was applied | each deciding check; each triage action |
-| an apply failure (the evaluator screened the run and did not object, and is not asked again) | `quarantined` | unchanged | unchanged: the last run measured | `check="apply"` |
+| an apply failure (the evaluator is not asked for its final verdict), or a run whose publish died too often | `quarantined` | unchanged | unchanged: the last run measured | `check="apply"` |
 | a provider that raised (the baseline query, say) | `quarantined` | unchanged | unchanged | `check="provider_error"` |
 | a hook that raised (section 6) | `quarantined` | the latest good run the database knew, never this run | what it measured | `check="provider_error"` alone; no actions |
 | another provider (`DefaultVerdictProvider`, a test's) | its verdict | this run's `finished_at` if published | unchanged | `apply` or `provider_error` only |

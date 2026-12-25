@@ -212,7 +212,7 @@
       "id": 6,
       "type": "timeseries",
       "title": "Changes per run",
-      "description": "Changed documents plus withdrawals in the latest run, and change events published per day.",
+      "description": "Changed documents plus withdrawals in the latest run, and change events published per day. No value for a run that was rejected before it was applied.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

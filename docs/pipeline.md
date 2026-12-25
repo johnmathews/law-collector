@@ -102,9 +102,10 @@ same index pages many times, and wrote up to 42 GB to the home server's disk in 
   the defaults, the API's included. Both are needed: in a benchmark the larger list alone
   saved 1% and `work_mem` alone 41%, together 81%.
 - **The list is merged right after that transaction ends** (`gin_clean_pending_list`, in a
-  transaction of its own), whether the run was published, held or failed: a rollback
-  leaves its entries in the list. If the merge fails, the verdict stands, a warning is
-  logged, and autovacuum merges the list later.
+  transaction of its own), whether the run was published, held or could not be applied: a
+  rollback leaves its entries in the list. If the merge fails, the verdict stands and a
+  warning is logged. Then, and when the process dies while publishing, autovacuum merges
+  the list later.
 - **Searches slow down a little while a large run publishes,** because every search reads
   the whole list, uncommitted entries included. With a full 64 MB list a search took 18
   to 23 ms (median), against 1 ms with a 4 MB list and under 1 ms after the merge, which
@@ -178,7 +179,8 @@ withdrawals applied) and
 run shows what it would change. `run.stats["publish"]["computed"]` says whether the
 summary covers the whole run. It is `false` for a run that was not applied, whose
 counts are 0 because they are not known (`published_works` still is), and for one whose
-apply failed part-way. Runs judged before 2026-12-25 have no `computed`.
+apply failed part-way. Runs judged before this
+was added on 2026-12-25 have no `computed`.
 
 Metrics follow the stored verdict. After the transaction commits, and only then,
 `publish_run` and `release_run` count the verdict (`lawc_pipeline_verdicts_total`) and
