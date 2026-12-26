@@ -6,8 +6,9 @@ annex. Those ids are the provision paths, the same the Formex reader gives. The 
 outside them (title, citations, final formula, a short notice) goes to `txt`.
 
 An OJ page can hold several documents: the act, then each annex, protocol or agreement in
-an `eli-container` of its own. The first is the act; each later one becomes one `anx`
-provision, as the Formex reader makes of each annex file of a ZIP (W47).
+an `eli-container` of its own. The first is the act. Each later one becomes one provision:
+`anx_<n>` for an annex, by its own number, and `doc_<n>` for any other, by its place on the
+page, so a protocol never takes an annex's number (W47).
 
 Page furniture is left out: the OJ header table (`oj-hd-*`, `hd-*` on pages of before
 about 2013), a consolidation's reference line
@@ -21,9 +22,11 @@ from dataclasses import dataclass
 
 from lawc.collectors.base import ParseError
 from lawc.collectors.eu_cellar._xml import local, read_xml
-from lawc.collectors.eu_cellar.formex import annex_number
 from lawc.collectors.eu_cellar.text import Units, collapse
 
+MAX_BYTES = 40 * 1024 * 1024
+"""Above the largest page accepted (35 MB): a page of few elements and much text passes the
+element bound, and its text costs many times its size to read (eu-cellar.md §5)."""
 _UNIT_ID = re.compile(r"^(art|rct|anx)_([^.]+)$")
 _MARKERS = re.compile(r"[►▼◄](?:[A-Z]+\d*)?")
 _SKIP_TAGS = frozenset({"head", "script", "style", "img", "hr", "col", "colgroup"})
@@ -33,9 +36,22 @@ _INLINE = frozenset(
 )
 _BLOCK_HEAD = ("eli-title", "sti-art", "stitle-article")
 _TITLE_ART = ("ti-art", "title-article")
+# `Article 5`, and no more: `Article 5 (SAA Article 8)` is text.
+_ARTICLE_NUMBER = re.compile(r"\S+(?: \S+)?$")
 _CONTAINER = "eli-container"
 _MAIN_TITLE = "eli-main-title"
 _DOC_TITLE = "oj-doc-ti"
+# An annex's title, in the four languages: the annex word, then its number or letter, and
+# the letter of a part (`II(a)`, `IIa`, `II a)`, all `IIa`).
+_ANNEX_TITLE = re.compile(
+    r"(?i:annexe?|anhang|bijlage)\s+(?:N[or]?[.°]?\s*)?"
+    r"(?:([IVXLCDM]+|\d+)(?:([a-z])\b|\s?\(([A-Za-z])\)|\s([A-Za-z])\))?|([A-Z]))"
+    r"(?=[\s:.,)\u2013-]|$)"
+)
+# A letter in the id can be the end of a plural (`BIJLAGEN` is `anx_N`), so only a number.
+_ANNEX_ID = re.compile(r"(?:^|\.)anx_\s*([IVX]+|\d+)$")
+# The foot of an OJ page, outside its documents: the page's own ELI and the ISSN.
+_FOOTER = re.compile(r"(?:ELI: https?://\S+|ISSN \d{4}-\d{3}[\dX]\b.*)$")
 _HEADER_LANGUAGE = frozenset({"oj-hd-lg", "hd-lg"})
 
 
@@ -109,54 +125,134 @@ def _has_units(element: ET.Element) -> bool:
     )
 
 
+def _run(text: str | None) -> ET.Element:
+    """An empty block that starts with `text`: its children are read as one run."""
+    run = ET.Element("div")
+    run.text = text
+    return run
+
+
+def _without(element: ET.Element, left_out: list[ET.Element]) -> list[str]:
+    """The element's lines, its own text and every tail included, but not the children in
+    `left_out`; each of those ends a line."""
+    run = _run(element.text)
+    for child in element:
+        if any(child is other for other in left_out):
+            gap = ET.SubElement(run, "div")
+            gap.tail = child.tail
+        else:
+            run.append(child)
+    return _lines(run)
+
+
 def _unit(element: ET.Element, kind: str, number: str, units: Units) -> None:
     heading: str | None = None
-    body: list[str] = []
+    left_out: list[ET.Element] = []
     for child in element:
         classes = _classes(child)
         if kind == "art" and any(marker in classes for marker in _BLOCK_HEAD):
             heading = " ".join(_lines(child)) or None
-            continue
-        if kind == "art" and any(marker in classes for marker in _TITLE_ART):
-            continue
-        if _skipped(child):
-            continue
-        body += _lines(child)
-    units.add(kind, number, heading, body, [])
+            left_out.append(child)
+        elif (
+            kind == "art"
+            and any(marker in classes for marker in _TITLE_ART)
+            and _ARTICLE_NUMBER.match(" ".join(_lines(child)))
+        ):
+            left_out.append(child)  # the path says it
+    units.add(kind, number, heading, _without(element, left_out), [])
 
 
 def _walk(element: ET.Element, units: Units) -> None:
+    """The units in an element, and the text around them, in order."""
+    run = _run(element.text)
     for child in element:
-        if _skipped(child):
+        match = None if _skipped(child) else _UNIT_ID.match(child.get("id") or "")
+        if match is None and (_skipped(child) or not _has_units(child)):
+            run.append(child)
             continue
-        match = _UNIT_ID.match(child.get("id") or "")
+        units.text(_lines(run), [])
         if match is not None:
             _unit(child, match.group(1), match.group(2), units)
-        elif _has_units(child):
+        else:
             _walk(child, units)
+        run = _run(child.tail)
+    units.text(_lines(run), [])
+
+
+def _is_container(element: ET.Element) -> bool:
+    return local(element.tag) == "div" and _CONTAINER in _classes(element).split()
+
+
+class _Page:
+    """The documents of a page, each in a container, and the text around them, in order. A
+    container inside another is part of it; a page without one is one document."""
+
+    def __init__(self, page: ET.Element, units: Units) -> None:
+        self.units = units
+        self.containers = 0
+        self.title: str | None = None
+        if any(_is_container(element) for element in page.iter()):
+            self._read(page)
         else:
-            units.text(_lines(child), [])
+            self._document(page)
+
+    def _read(self, element: ET.Element) -> None:
+        run = _run(element.text)
+        for child in element:
+            if not any(_is_container(inner) for inner in child.iter()):
+                run.append(child)
+                continue
+            self._around(run)
+            if _is_container(child):
+                self._document(child)
+            else:
+                self._read(child)
+            run = _run(child.tail)
+        self._around(run)
+
+    def _around(self, run: ET.Element) -> None:
+        self.units.text([line for line in _lines(run) if not _FOOTER.match(line)], [])
+
+    def _document(self, element: ET.Element) -> None:
+        self.containers += 1
+        if self.containers > 1:
+            _later_document(element, self.units, self.containers - 1)
+            return
+        title = next((e for e in element.iter() if _MAIN_TITLE in _classes(e)), None)
+        if title is not None:
+            self.title = " ".join(_lines(title)) or None
+        _walk(element, self.units)
 
 
-def _containers(element: ET.Element) -> list[ET.Element]:
-    """The documents of a page, in order; one inside another is part of it."""
-    found: list[ET.Element] = []
-    for child in element:
-        if local(child.tag) == "div" and _CONTAINER in _classes(child).split():
-            found.append(child)
-        else:
-            found += _containers(child)
-    return found
+def _later_document(container: ET.Element, units: Units, position: int) -> None:
+    """One provision for a document after the first: `anx_<n>` for an annex, with its own
+    number or letter, else `doc_<position>`, which no annex can have. Its first run of
+    titles is its heading."""
+    titles: list[ET.Element] = []
+    for child in container:
+        if _skipped(child):
+            continue
+        if {_DOC_TITLE, _MAIN_TITLE} & set(_classes(child).split()):
+            titles.append(child)
+        elif titles or local(child.tag) != "p":
+            break  # only a paragraph (a "TRANSLATION" line) can stand before the title
+    lines = [line for title in titles for line in _lines(title)]
+    number = _annex_number(container.get("id") or "", lines)
+    kind = "doc" if number is None else "anx"
+    units.add(
+        kind, number or str(position), " ".join(lines) or None, _without(container, titles), []
+    )
 
 
-def _annex(container: ET.Element, units: Units, position: int) -> None:
-    """A later document of the page: one `anx`, its leading titles as the heading."""
-    children = [child for child in container if not _skipped(child)]
-    title: list[str] = []
-    while children and {_DOC_TITLE, _MAIN_TITLE} & set(_classes(children[0]).split()):
-        title += _lines(children.pop(0))
-    lines = [line for child in children for line in _lines(child)]
-    units.add("anx", annex_number(title, position), " ".join(title) or None, lines, [])
+def _annex_number(container_id: str, title: list[str]) -> str | None:
+    """An annex's own number or letter, from its title (`ANNEX II`, `BIJLAGE B`), else from
+    its container's id (`agr_1.anx_1`). None for any other document, and for an annex that
+    states neither."""
+    if title and (found := _ANNEX_TITLE.match(title[0])):
+        number, *parts, letter = found.groups()
+        return letter or number + next((part.lower() for part in parts if part), "")
+    found = _ANNEX_ID.search(container_id)
+    return found.group(1) if found else None
 
 
 def _header_language(text: str) -> str:
@@ -167,6 +263,9 @@ def _header_language(text: str) -> str:
 
 def read_xhtml(body: bytes) -> XhtmlText:
     """Read CELLAR's XHTML into its language, title and provisions."""
+    if len(body) > MAX_BYTES:
+        msg = f"the XHTML is {len(body):,} bytes, more than {MAX_BYTES:,}"
+        raise ParseError(msg)
     root = read_xml(body, "XHTML", allow_doctype=True)
     if local(root.tag) != "html":
         msg = f"not XHTML (root element {root.tag!r})"
@@ -186,14 +285,6 @@ def read_xhtml(body: bytes) -> XhtmlText:
         if "reference" in classes.split() and text.count("—") >= 2:
             language = text.split("—")[1].strip()
             break
-    container, *annexes = _containers(page) or [page]
-    title_element = next(
-        (div for div in container.iter(f"{namespace}div") if _MAIN_TITLE in _classes(div)),
-        None,
-    )
-    title = " ".join(_lines(title_element)) if title_element is not None else None
     units = Units()
-    _walk(container, units)
-    for position, annex in enumerate(annexes, start=1):
-        _annex(annex, units, position)
-    return XhtmlText(language, title or None, units)
+    document = _Page(page, units)
+    return XhtmlText(language, document.title, units)

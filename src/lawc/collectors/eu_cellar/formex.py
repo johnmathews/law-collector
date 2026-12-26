@@ -40,8 +40,10 @@ ZIP_MAGIC = b"PK\x03\x04"
 # `read()` inflates up to 1 GiB before it truncates to the declared size. So members are
 # read in chunks of `CHUNK`, and the bytes read are counted against the same bounds.
 MAX_MEMBERS = 2_000
-MAX_MEMBER_SIZE = 64 * 1024 * 1024
-MAX_UNCOMPRESSED = 256 * 1024 * 1024
+# W47 halved the first and quartered the second: 64 MiB of text in one member peaked at
+# 1,026 MB, 32 MiB at 465 MB, and the most XML in an accepted ZIP is 5.2 MB.
+MAX_MEMBER_SIZE = 32 * 1024 * 1024
+MAX_UNCOMPRESSED = 64 * 1024 * 1024
 MAX_RATIO = 100
 MIN_RATIO_SIZE = 1024 * 1024  # a member up to this size is harmless whatever its ratio
 # The members the parser reads: the descriptor and the act's XML files. Only these are
@@ -312,18 +314,13 @@ def _recital_number(element: ET.Element) -> str | None:
     return number.text.strip().strip("()").strip() or None
 
 
-def annex_number(title_lines: list[str], position: int) -> str:
-    """The numeral that ends an annex's first title line (`ANNEX II`), else its position."""
-    numeral = title_lines[0].split()[-1] if title_lines and title_lines[0].split() else ""
-    return numeral if _ROMAN_OR_NUMBER.match(numeral) else str(position)
-
-
 def _annex(element: ET.Element, units: Units, position: int) -> None:
     title_element = element.find("TITLE")
     if title_element is None:
         title_element = next(element.iter("TITLE"), None)
     title_lines = render(title_element) if title_element is not None else []
-    number = annex_number(title_lines, position)
+    numeral = title_lines[0].split()[-1] if title_lines and title_lines[0].split() else ""
+    number = numeral if _ROMAN_OR_NUMBER.match(numeral) else str(position)
     lines: list[str] = []
     notes: list[str] = []
     for child in element:

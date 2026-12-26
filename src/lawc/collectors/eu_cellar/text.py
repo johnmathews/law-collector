@@ -43,11 +43,18 @@ INLINE = frozenset(
 _PREFIXES = frozenset({"NO.P", "NO.PARAG"})
 _LIST_MARKS = {"DASH": "—", "NDASH": "\u2013", "BULLET": "•"}
 TXT = "txt"
+WORDS = 100_000
 
 
 def collapse(text: str) -> str:
-    """Whitespace collapsed to single spaces, trimmed."""
-    return " ".join(text.split())
+    """Whitespace collapsed to single spaces, trimmed. `WORDS` at a time: a list of every
+    word of a text costs ten times the text (W47)."""
+    done: list[str] = []
+    while len(words := text.split(None, WORDS)) > WORDS:
+        text = words.pop()
+        done.append(" ".join(words))
+    done.append(" ".join(words))
+    return " ".join(part for part in done if part)
 
 
 class _Renderer:

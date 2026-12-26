@@ -14,10 +14,12 @@ No published text was affected: every live EU text comes from Formex.
 
 ## 2. What was decided
 
-- **Later documents of a page are annexes**, as the annex files of a Formex ZIP are. Their articles stay lines of the annex, so an agreement's Article 1 never collides with the act's.
+- **Each later document of a page is one provision.** Its articles stay lines of its text, so an agreement's Article 1 never collides with the act's. An annex keeps its own number (`anx_II`); a protocol, an agreement or an unnumbered annex is `doc_<n>`, by its place. The first version numbered them all as annexes, and the review found a protocol serving as `anx_1` while Annex 1 became `anx_1@2`.
+- **No text node is dropped.** The review also found loose text in a container lost. The reader now takes every text node outside the page furniture.
 - **The first language of a header is the edition's.** `DE EN EN EN` stands beside the German journal title.
 - **At most 450,000 elements a file, or a whole ZIP**, counted from the tags before a tree is built. That peaks near 470 MB. Five files of two acts are over it and count as failures. Dropping unused attributes saved only 15%, so it was not worth the code.
 - **Images no longer count towards a ZIP's size bounds.** W36 had kept them in; that refused 47 files of 12 acts with at most 2 MB of XML. The reader refuses to open an image, so its size costs nothing.
+- **Byte bounds** too: 40 MiB for an XHTML page, 32 MiB for one XML file of a ZIP and 64 MiB for all of them. Few elements can still hold much text.
 - **One-off commands log to stderr**, without a line for each request.
 
 ## 3. How it was checked
@@ -25,7 +27,7 @@ No published text was affected: every live EU text comes from Formex.
 - The fixed reader parsed all 11,825 stored files, as 13,357 documents, offline. Of 6,689 XHTML documents, 4 failed (0.06%); of 6,668 documents refused before, 27 (0.40%). The result was the same in a container limited to 1 GiB.
 - The 31 failures: 15 files in a language nobody asked for, 8 ZIPs with one XML file over 64 MiB, 4 without a date, 4 over the element limit.
 - The whole path peaked at 608 MB in 1 GiB, on a run holding the largest files.
-- No document lost more than a fifth of its text. Two scored low by words because each letter has its own tag; by characters both are whole.
+- Every character of every text node outside the page furniture is in a provision, in all 5,161 XHTML files read. Left out on purpose: article lines that only repeat the number. No Formex file lost more than a fifth of its words.
 - Old and new reader agree on 400 accepted Formex files. On 590 single-document pages only the journal's header line went.
 - Every one of 5,150 table rows with footnotes kept its cells, and all but 4 of 268,130 without.
 

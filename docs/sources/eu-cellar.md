@@ -542,8 +542,13 @@ XHTML give the same paths:
 - **Annexes** (each annex file of the ZIP, or `CONS.ANNEX`, or `anx_N`): `anx_<n>`, the
   numeral at the end of the annex title (`ANNEX II` gives `anx_II`), else its position.
   An OJ page in XHTML can hold several documents, each in an `eli-container`: the act,
-  then its annexes, protocols and agreements. The first is the act; each later one is an
-  annex in the same way, its articles lines of its text, as in an annex file of a ZIP.
+  then its annexes, protocols and agreements. The first is the act. Each later one is one
+  provision, its articles lines of its text: `anx_<n>` for an annex.
+- **Other documents of an XHTML page** (a protocol, an agreement, an appendix, an annex
+  that states no number): `doc_<n>`, by its place among the later documents of the page.
+  An annex is a document whose title starts with the annex word in one of the four
+  languages and then a number or letter (`ANNEX II(a)` gives `anx_IIa`), or whose
+  container id says so (`agr_1.anx_1`). A protocol so never takes an annex's number.
 - **Everything else** (the preamble's citations, chapter and section titles, the final
   formula and signatures, the whole text of a short notice) becomes one provision `txt`,
   in document order.
@@ -595,6 +600,11 @@ act's tree is still held while its annexes are read. The count comes from the ta
 | an XHTML act of 72 MB, refused | 856,000 | 909 MB |
 | an XHTML act of 130 MB, refused | 1,550,000 | about 1,560 MB; it had the backfill killed at 1 GiB |
 
+**XHTML byte bound (W47).** An XHTML file over 40 MiB is a `ParseError` too: a page of few
+elements and much text passes the element bound. The largest page accepted is 34.7 MB. A
+synthetic 40 MiB page of one text node peaks at 452 MB, or 654 MB when it holds a
+character outside Latin-1, which is the usual case.
+
 Over the whole path (fetch, store, parse, stage, publish) in a 1 GiB container, a run of
 428 documents with the largest files peaked at 493 MB on the accepted 35 MB pages and at
 608 MB on a 112 MB ZIP, starting from 116 MB. The refused 72 MB pages added 26 MB.
@@ -609,8 +619,8 @@ formulas and characters), 2.4 MB unpacked, the largest member 0.9 MB, the XML de
 | Bound | Value | Why |
 | --- | --- | --- |
 | members | 2,000 | five times the 389 of the largest act seen; a ZIP of thousands of tiny members is not an act |
-| one XML member, unpacked | 64 MiB | 70 times the largest seen (0.9 MB for a 136-page act), room for an act of several thousand pages |
-| all XML members, unpacked | 256 MiB | a hundred times the largest seen |
+| one XML member, unpacked | 32 MiB | six times the most XML in an accepted ZIP (5.2 MB); text of this size peaks at 465 MB, and 64 MiB at 1,026 MB (W47) |
+| all XML members, unpacked | 64 MiB | twelve times the most seen |
 | expansion of one XML member over 1 MiB | 100 times | Formex XML deflates under 10 times; a zip bomb expands a thousand times or more. Images are not checked (below) |
 
 **Only the XML members are bounded in size and expansion (W36, W47).** The parser reads the descriptor
@@ -632,7 +642,7 @@ read. The collector therefore:
 - accepts only stored and deflated members, the methods CELLAR uses; any other method
   is a `ParseError` naming the member;
 - reads each member through `zipfile`'s stream in 64 KiB chunks, counting the bytes:
-  more than the member declares, or than 64 MiB, or than 256 MiB across the members read,
+  more than the member declares, or than 32 MiB, or than 64 MiB across the members read,
   is a `ParseError`. `zipfile` itself stops a deflated member at its declared size and
   then fails the CRC, so a member that lies is refused having inflated no more than a
   chunk at a time.
@@ -654,6 +664,9 @@ refused both consolidations.
 - Two acts of the 2026-12-21 backfill are over the element bound (5 files): Council
   Decision 2012/196/EC and one more with tariff tables of up to 130 MB. They count as
   parse failures and are not collected in those languages.
+- The languages of an act usually give the same paths, not always: of 408 acts with
+  several documents on an XHTML page, 389 do. The others are worded differently (German
+  `ANLAGE I` where the rest say annex I).
 - Images are not text. A formula, a character the OJ typesets as an image (the
   consolidation of Regulation (EU) No 36/2012 has 696 such inline references) or a
   figure is an `INCL.ELEMENT` pointing at a TIFF in the ZIP; the text has nothing in its
@@ -679,7 +692,7 @@ reference's `hints`, as discovery builds it):
 | `formex03_regulation_en` | Regulation (EC) No 1950/2006, `32006R1950`, English Formex `formex-03`: 11 recitals, 6 articles and an annex file holding one long table with block titles (`TI.BLK`) |
 | `formex01_regulation_en` | Regulation (EC) No 2059/2004, `32004R2059`, English Formex `formex-01`: 7 recitals with footnotes, 1 article and an annex table |
 | `formex04_decision_en` | Decision 2008/331/EC, `32008D0331`, English Formex `formex-04`: 5 recitals, 2 articles and an annex table |
-| `xhtml_decision_with_agreement_en` | Decision 2006/914/EC, `32006D0914`, English XHTML of three documents: the decision, the agreement with Norway (`anx_1`) and its annex (`anx_2`) |
+| `xhtml_decision_with_agreement_en` | Decision 2006/914/EC, `32006D0914`, English XHTML of three documents: the decision, the agreement with Norway (`doc_1`) and its annex (`anx_1`) |
 
 The last three cases were added on 2026-12-26 (W47) from the files the backfill of
 2026-12-21 stored, with the references that run built from its SPARQL answers.

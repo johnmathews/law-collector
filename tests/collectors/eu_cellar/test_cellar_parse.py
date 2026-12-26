@@ -337,15 +337,15 @@ def test_an_xhtml_decision_keeps_the_agreement_and_the_annex_attached_to_it() ->
         "txt",
         *(f"rct_{n}" for n in range(1, 6)),
         *(f"art_{n}" for n in range(1, 5)),
+        "doc_1",
         "anx_1",
-        "anx_2",
     ]
-    agreement = provision(document, "anx_1")
+    agreement = provision(document, "doc_1")
     assert agreement.heading is not None
     assert agreement.heading.startswith("AGREEMENT between the European Community and the Kin")
     assert "THE KINGDOM OF NORWAY (hereinafter referred to as Norway)" in agreement.text
-    assert provision(document, "anx_2").heading == "ANNEX"
-    assert provision(document, "anx_2").text.startswith("Norway's financial contribution\n1. |")
+    assert provision(document, "anx_1").heading == "ANNEX"
+    assert provision(document, "anx_1").text.startswith("Norway's financial contribution\n1. |")
 
 
 def test_a_formex_02_directive_reads_like_a_formex_05_act() -> None:

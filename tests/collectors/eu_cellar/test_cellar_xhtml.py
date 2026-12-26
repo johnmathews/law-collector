@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from lawc.collectors.base import ParseError
-from lawc.collectors.eu_cellar import _xml
+from lawc.collectors.eu_cellar import _xml, xhtml
 from lawc.collectors.eu_cellar.xhtml import read_xhtml
 
 PAGE = """<?xml version="1.0" encoding="UTF-8"?>
@@ -95,19 +95,114 @@ PARTS = """<html xmlns="http://www.w3.org/1999/xhtml"><head><title>L</title></he
 </body></html>"""
 
 
-def test_every_part_of_a_page_is_read_in_order_as_the_formex_annex_files_are() -> None:
+def test_every_part_of_a_page_is_read_in_order() -> None:
     text = read_xhtml(PARTS.format(languages="EN").encode())
     assert text.title == "Council Decision 2099/1"
     provisions = {p.path: p for p in text.units.provisions()}
-    # The later parts are annexes: numbered by their title, else by their position.
-    assert list(provisions) == ["txt", "art_1", "anx_I", "anx_2", "anx_II", "anx_4"]
+    # An annex keeps its number; any other later part is a `doc`, by its place on the page.
+    assert list(provisions) == ["txt", "art_1", "anx_I", "doc_2", "anx_II", "doc_4"]
     assert provisions["art_1"].text == "Approved."
     assert provisions["anx_I"].heading == "ANNEX I Framework Convention"
     assert provisions["anx_I"].text == "Article 1\nUse of terms.\nA | 12"
-    assert provisions["anx_2"].heading == "PROTOCOL on trade"
-    assert provisions["anx_2"].text == "The Parties agree."
+    assert provisions["doc_2"].heading == "PROTOCOL on trade"
+    assert provisions["doc_2"].text == "The Parties agree."
     assert provisions["anx_II"].text == "Tariffs."
-    assert (provisions["anx_4"].heading, provisions["anx_4"].text) == (None, "A declaration.")
+    assert (provisions["doc_4"].heading, provisions["doc_4"].text) == (None, "A declaration.")
+
+
+def _page(*parts: str) -> bytes:
+    act = '<div class="eli-container"><p>Decision.</p></div>'
+    return (
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+        + act
+        + "".join(parts)
+        + "</body></html>"
+    ).encode()
+
+
+def _part(title: str, id_: str = "", css: str = "oj-doc-ti") -> str:
+    identity = f' id="{id_}"' if id_ else ""
+    return f'<div class="eli-container"{identity}><p class="{css}">{title}</p><p>Text.</p></div>'
+
+
+@pytest.mark.parametrize(
+    ("part", "path"),
+    [
+        (_part("ANNEX II"), "anx_II"),
+        (_part("ANNEXE 3"), "anx_3"),
+        (_part("ANHANG IV"), "anx_IV"),
+        (_part("BIJLAGE B"), "anx_B"),
+        (_part("Annex V to the Agreement"), "anx_V"),
+        (_part("ANNEX", "agr_1.anx_1"), "anx_1"),
+        (_part("LIST OF GOODS", "anx_VI"), "anx_VI"),
+        (_part("LIST OF GOODS", "agr_1.anx_\u00a0VII"), "anx_VII"),
+        (_part("ANNEX II(a) (SAA Annex II(a)) TARIFFS"), "anx_IIa"),
+        (_part("ANHANG IIa ZOLL"), "anx_IIa"),
+        (_part("BIJLAGE II a) (SAO Bijlage II a))"), "anx_IIa"),
+        (_part("ANNEXE II A) CONCESSIONS"), "anx_IIa"),
+        (_part("ANNEX 3 a list of goods"), "anx_3"),
+        (_part("BIJLAGEN", "agr_1.anx_N"), "doc_1"),
+        (_part("ANNEX"), "doc_1"),  # it states no number
+        (_part("ANNEXE D'ACCORD"), "doc_1"),
+        (_part("COFFEE AGREEMENT 2007"), "doc_1"),
+        (_part("PROTOCOL 1", "pro_1"), "doc_1"),
+        (_part("Appendix II", "pro_1.anx_1.app_II"), "doc_1"),
+        (_part("ANNEXATION OF LANDS"), "doc_1"),
+    ],
+)
+def test_only_a_real_annex_takes_an_annex_number(part: str, path: str) -> None:
+    provisions = read_xhtml(_page(part)).units.provisions()
+    assert [p.path for p in provisions] == ["txt", path]
+
+
+def test_a_protocol_before_an_annex_does_not_take_its_number() -> None:
+    page = _page(_part("PROTOCOL", "pro_1"), _part("ANNEXE 1", "pro_1.anx_1"))
+    paths = [p.path for p in read_xhtml(page).units.provisions()]
+    assert paths == ["txt", "doc_1", "anx_1"]
+
+
+def test_a_line_before_the_title_is_text_and_the_title_is_still_the_heading() -> None:
+    """The German, French and Dutch pages mark a translated agreement; the English does not."""
+    part = '<div class="eli-container"><p>\u00dcBERSETZUNG</p>' + _part("ABKOMMEN")[27:]
+    provision = read_xhtml(_page(part)).units.provisions()[1]
+    assert (provision.path, provision.heading) == ("doc_1", "ABKOMMEN")
+    assert provision.text == "\u00dcBERSETZUNG\nText."
+
+
+@pytest.mark.parametrize(
+    ("line", "text"),
+    [
+        ("Article 5", "Rule."),
+        ("Article premier", "Rule."),
+        ("Article 5 (SAA Article 8)", "Article 5 (SAA Article 8)\nRule."),
+    ],
+)
+def test_an_article_line_that_says_more_than_its_number_is_kept(line: str, text: str) -> None:
+    page = _page().replace(
+        b"<p>Decision.</p>",
+        f'<div id="art_5"><p class="oj-ti-art">{line}</p><p>Rule.</p></div>'.encode(),
+    )
+    assert [(p.path, p.text) for p in read_xhtml(page).units.provisions()] == [("art_5", text)]
+
+
+LOOSE = """<html xmlns="http://www.w3.org/1999/xhtml"><body>b0
+<div class="eli-container">t1<p class="oj-normal">p1</p>t2 <i>t3</i> t4<img src="x"/>t5
+ <div class="eli-subdivision" id="cpt_1">c1
+  <div class="eli-subdivision" id="art_1">a1<p class="oj-ti-art">Article 1</p>a2
+   <div class="eli-title"><p class="oj-sti-art">Scope</p></div>a3<p>p2</p>a4<img src="x"/>a5
+  </div>c2</div>t6</div>b1
+<div>w1<div class="eli-container">u1<p class="oj-doc-ti">ANNEX I</p>u2<p>p3</p>u3<hr/>u4</div>w2
+</div>b2</body></html>"""
+
+
+def test_text_directly_in_a_container_a_unit_or_the_page_is_kept_in_order() -> None:
+    provisions = {p.path: p for p in read_xhtml(LOOSE.encode()).units.provisions()}
+    assert list(provisions) == ["txt", "art_1", "anx_I"]
+    assert " ".join(provisions["txt"].text.split()) == "b0 t1 p1 t2 t3 t4t5 c1 c2 t6 b1 w1 w2 b2"
+    assert provisions["art_1"].heading == "Scope"
+    assert provisions["art_1"].text == "a1\na2\na3\np2\na4a5"
+    assert provisions["anx_I"].heading == "ANNEX I"
+    assert provisions["anx_I"].text == "u1\nu2\np3\nu3u4"
 
 
 @pytest.mark.parametrize(("header", "language"), [("EN", "EN"), ("EN FR FR", "EN")])
@@ -144,3 +239,17 @@ def test_closing_tags_do_not_count_as_elements(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(_xml, "MAX_ELEMENTS", 4)
     page = b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>a</p><p>b</p></body></html>'
     assert [p.text for p in read_xhtml(page).units.provisions()] == ["a\nb"]
+
+
+def test_a_page_of_too_many_bytes_is_refused_before_a_tree_is_built(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Few elements, much text: the element bound does not see it."""
+
+    def no_tree(_body: bytes) -> None:
+        pytest.fail("the tree was built")
+
+    monkeypatch.setattr(ET, "fromstring", no_tree)
+    body = b"<html><body><p>" + b"a" * xhtml.MAX_BYTES + b"</p></body></html>"
+    with pytest.raises(ParseError, match=r"the XHTML is [\d,]+ bytes, more than [\d,]+"):
+        read_xhtml(body)
