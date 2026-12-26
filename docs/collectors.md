@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-26. **Last verified:** 2026-12-26 (§8's one-off logging against W47's diff; W43's refused schema versions: [the config tests](../tests/collectors/test_source_config.py), [the contract tests](../tests/collectors/test_contract_refused.py), [the run-level tests](../tests/runs/test_refused_schema_versions.py); §7 re-read against W42 on 2026-12-23). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-26. **Last verified:** 2026-12-26 (§6.3 and the withdrawal declaration: [the reuse tests](../tests/runs/test_reuse_run.py); §8's one-off logging against W47's diff; W43's refused schema versions: [the config tests](../tests/collectors/test_source_config.py), [the contract tests](../tests/collectors/test_contract_refused.py), [the run-level tests](../tests/runs/test_refused_schema_versions.py); §7 re-read against W42 on 2026-12-23). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -24,6 +24,7 @@
 | `lawc.runs.replay` | golden-fixture replay, value comparison, the purity guard |
 | `lawc.runs.service` | `run_source`: one run of one source, recorded in `run` |
 | `lawc.runs.reparse` | `lawc reparse`: a backfill's parse failures, or with `--all` every document of a quarantined backfill, re-parsed from storage as a new run (section 6.1) |
+| `lawc.runs.reuse` | `lawc backfill --reuse-run`: a backfill that died, run again with the files it stored (section 6.3) |
 | `lawc.runs.locking`, `lawc.runs.fetch_state` | the per-source run lock; fetch state and raw rows in Postgres |
 | `lawc.runs.jobs`, `lawc.runs.worker` | the procrastinate app, the periodic jobs, the worker process |
 | `lawc.cli` | the `lawc` command, also the image's entry point |
@@ -123,6 +124,11 @@ count (`countable_routes()`), `count_works(routes, start, end)` (the distinct wo
 those routes' parts together, by a read-only query) and its measured
 `documents_per_work` and `seconds_per_document`. `lawc count` (section 8) uses it;
 eu_cellar's scoped routes are the only ones today.
+
+`emits_withdrawals` is a class attribute, true by default. A source with no signal for a
+withdrawal at all sets it to false (eu_cellar only). It is a promise, and the run holds the
+source to it: a `WITHDRAWN` reference from such a source fails the run. In return, a later
+run that died without a withdrawal count does not block a re-parse (section 6.1).
 
 A `DocRef` names one item: `native_id`, the document `url`, optionally the
 `expression_native_id`, `language`, `route`, expected `sha256`/`sha512` and `hints`
@@ -254,9 +260,14 @@ run's items are discovered again.
 | `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256` |
 | `failed_snapshots` | every `parse` and `invalid_document` failure, up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
 | `reparse_of`, `reparse` | only for a re-parse: the run it re-parsed, and its pairing and `--all` counts (section 6.1) |
+| `reuse` | only for a rerun with `--reuse-run`: the run whose files it took, and how many (section 6.3) |
 | `required_fields` | per `health.required_fields` path: `{"blank": n, "total": n}` over parsed documents |
 | `schema_drift` | only when present: `{"undeclared": {version: count}, "declared": [...]}` |
 | `cancelled` | only for a run cancelled by hand: `{"by": "operator", "reason", "at"}` (`lawc runs cancel`) |
+
+**Progress.** `stats` is written when the run ends. Until then a run logs one INFO line
+every 1,000 discovered documents, with the failures by stage:
+`progress: 12000 discovered, 11950 files (11400 reused), 11940 parsed, 60 failed (fetch 50, parse 10)`.
 
 **Schema drift (F15).** Every document's declared schema version is counted in
 `run.schema_versions`, even when parsing fails. A version that `source.toml` lists in
@@ -303,7 +314,8 @@ checks and the hold) and published only if publishable.
    publish lifts a tombstone only for a copy retrieved after the withdrawal, and a
    re-parse's copies keep run N's time. So the re-parse is refused while a later run is
    still running or recorded no whole-number `withdrawn` (an abandoned run, closed
-   with no stats, counts: collect the window again); when a later run withdrew works
+   with no stats, counts: collect the window again; except for a source that declares
+   `emits_withdrawals = False`, whose finished run without a count withdrew nothing); when a later run withdrew works
    and is not publishable (quarantined, held, blocked, failed, never judged) or its
    `unknown_withdrawals` is missing or above 0; and when run N itself did. The message
    names up to 20 run ids and the `lawc backfill` that collects the window again. The
@@ -560,6 +572,51 @@ process after its imports; a second `--all` of the same run, with everything pub
 already, took 34 s and peaked at 118 MB. Most of the time is staging and publishing the
 new run. Memory does not grow with the run: rows are read 500 at a time.
 
+### 6.3 Running a dead backfill again with its files (`--reuse-run`)
+
+`lawc backfill <key> --route R --from D --to D --reuse-run N`
+(`lawc.runs.reuse.rerun_reusing`) is for a backfill whose process died, such as a run of
+days killed near its end. It is an ordinary backfill: a new run, live discovery, fresh
+metadata, the source's own completeness checks, the usual health rules and publish. Only
+`fetch` differs. A document's file comes from the blob store, with no request, when all of
+this holds:
+
+- run N staged the same expression;
+- both references have a `source_modified`, and it is the same;
+- URL, language and `accept` are the same. A staged reference holds the format fetched, so
+  a document run N got in a fallback format is asked for again in the first one;
+- the file is there, matches its SHA-256, and matches any hash the source now declares.
+
+Everything else is fetched. **A reused file is always parsed again**, with today's parser and
+the new reference. The staged document is read only for when and where its file was fetched,
+so `retrieved_at` keeps that time and publish's `stale` rule still works.
+
+`stats.reuse` holds `of_run`, `staged` (documents run N staged), `reused`, and `fetched`: the
+documents asked of the source, by reason (`not_staged`, `changed`, `undated`, `other_format`,
+`missing`, `damaged`, `hash_mismatch`). Reused files count in the run's `fetched` total, and
+`fetch_outcomes` counts requests only.
+
+**Refusals**, with exit `2` and nothing written:
+
+- an unknown run, or another source's;
+- a run still going: its status is `running` and the source's lock is held;
+- a run with a verdict, or one that succeeded and waits for it (`lawc publish N`);
+- a run without staged documents, or collected through another route;
+- a source whose `fetch` reads companion files (nl_op);
+- no `--route`, or `--defer`.
+
+**Run N's rows.** The rerun closes run N as abandoned, as any run of the source would, which
+starts the staging retention (3 days). The hourly retention job skips every source whose lock
+is held, and the rerun holds it until its publish ends.
+
+**Measured** (2026-12-26, the image in a 1 GiB container, Postgres 17 in another, on an
+Apple-silicon laptop): 100,028 eu_cellar documents, 95,174 of them reused, made by copying
+4,028 real files under new ids. The peak RSS was 669 MB, reached on the largest files (24
+were accepted, from downloads of 34 to 118 MB); before those it was 258 MB. Reading and
+parsing took 15 minutes and the publish 28. The database grew by 5.3 GB: 1.8 GB staged and
+3.5 GB published. The largest page we hold (130 MB) is over the reader's limit: it was
+fetched, stored and refused at a peak of 421 MB.
+
 ## 7. Scheduling, locking and the job queue
 
 The worker (`lawc worker`) runs procrastinate on Postgres. `lawc.runs.jobs` defines
@@ -718,7 +775,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc worker` | runs scheduled and queued jobs until stopped |
 | `lawc sources` | lists sources: key, enabled, cron, timezone, routes |
 | `lawc run <key> [--since T] [--route R] [--defer]` | runs a source now through the pipeline and prints the outcome, verdict and change summary as JSON; `--defer` queues it |
-| `lawc backfill <key> --from D --to D [--route R] [--defer]` | collects a date window (inclusive) |
+| `lawc backfill <key> --from D --to D [--route R] [--defer]` | collects a date window (inclusive); with `--reuse-run N`, runs dead backfill N again with the files it stored (section 6.3) |
 | `lawc discover <key> --date D [--route R]` | runs discovery alone, from the start of day D (UTC) to now, through the real fetch layer with the source's host policies: prints each reference (kind, native id, version id) and the counts; downloads no document and writes nothing to the database or the blob store |
 | `lawc count <key> [--route R ...] [--from D --to D]` | counts, read-only, the works the routes would read in a backfill (default: every route that can count, and today for both dates), through the real fetch layer: per route the works, estimated documents and days, and with more than one route the sum, the overlap (sum less the distinct count of their union) and the distinct total. Only a `CountsWorks` collector's countable routes can count; anything else is exit `2` ([eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)) |
 | `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)), then heals the source's active incident as a publishable worker run does (left alone while a session is investigating it) and prints it as `incident` (key and state, or null); exit `1` if the run published but the heal failed |
@@ -742,5 +799,5 @@ run, a replay mismatch, a discovery or count that broke off, a release that coul
 not publish, or a `runs cancel` while the source's run lock is held; `2` a usage error,
 such as an unknown source or run id, a route that cannot count, a `lawc run` through a
 backfill-only route, a run that `release` cannot release, `runs cancel` cannot cancel
-or `reparse` cannot re-parse (the message says why and what to do); `3` the source is busy. In the image the entry point is
+or `reparse` cannot re-parse, or that `--reuse-run` cannot reuse (the message says why and what to do); `3` the source is busy. In the image the entry point is
 `python -m lawc`, so `docker compose run --rm worker run nl_bwb` works too.

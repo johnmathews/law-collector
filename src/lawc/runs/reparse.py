@@ -376,6 +376,7 @@ async def refuse_later_runs(
     window: tuple[str, str],
     *,
     own_run: bool = False,
+    emits_withdrawals: bool = True,
 ) -> None:
     """Refuse a re-parse of run N (both modes) while a later run of the source could have
     withdrawn something it would publish. One coarse rule, closed on missing data.
@@ -395,6 +396,11 @@ async def refuse_later_runs(
       abandoned or failed before its stats were written): wait for it;
     - a run with `stats.withdrawn` above 0 that is not publishable, or whose
       `unknown_withdrawals` is missing or not 0: collect the window again.
+
+    A source whose collector declares `emits_withdrawals = False` (eu_cellar) has nothing
+    to withdraw, and a run that saw a withdrawal from it fails with the count recorded. So
+    for `emits_withdrawals` false, a finished later run without a count (abandoned: its
+    process died) withdrew nothing. One still running refuses as before.
 
     Run once before anything is written (`load_past_run`) and again under the source's
     run lock at the start of the re-parse's backfill (`own_run`), so no run can start
@@ -418,8 +424,11 @@ async def refuse_later_runs(
     for run_id, status, finished_at, verdict, count, unknown_count in rows:
         if own_run and run_id == newest and status is RunStatus.RUNNING:
             continue
-        if status is RunStatus.RUNNING or finished_at is None or not _whole(count):
+        if status is RunStatus.RUNNING or finished_at is None:
             waiting.append(run_id)
+        elif not _whole(count):
+            if emits_withdrawals or count is not None:
+                waiting.append(run_id)
         elif count > 0 and not (
             verdict is RunVerdict.PUBLISHABLE and _whole(unknown_count) and unknown_count == 0
         ):
@@ -619,7 +628,14 @@ async def load_past_run(
             )
             raise ReparseRefusedError(msg)
     _refuse_own_withdrawals(source.key, run.id, run.verdict, stats, (window[0], window[1]))
-    await refuse_later_runs(env, source.key, run.id, run.source_id, (window[0], window[1]))
+    await refuse_later_runs(
+        env,
+        source.key,
+        run.id,
+        run.source_id,
+        (window[0], window[1]),
+        emits_withdrawals=source.collector_class.emits_withdrawals,
+    )
     return PastRun(
         id=run.id,
         source_id=run.source_id,
@@ -816,7 +832,7 @@ class _StagedFile:
     source_last_modified: str | None
 
 
-def _integrity(
+def stored_integrity(
     record: object,
 ) -> tuple[Integrity, IntegrityMismatch | None, str | None]:
     """The raw snapshot's integrity, back from the record `with_integrity` stored
@@ -841,7 +857,7 @@ def _utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-def _fetches_companions(inner: BaseCollector) -> bool:
+def fetches_companions(inner: BaseCollector) -> bool:
     """A collector whose own `fetch` may read more than the document's URL (nl_op), and
     that pairs by recorded hash only: its failures are re-fetched through that `fetch`."""
     return (
@@ -950,7 +966,7 @@ class ReparsePlan:
                 if not (isinstance(row.retrieved_at, str) and row.raw_sha256):
                     msg = f"staged item {row.id} of run {self.past.id} has no retrieved_at or file"
                     raise CollectorError(msg)
-                integrity, mismatch, modified = _integrity(row.integrity)
+                integrity, mismatch, modified = stored_integrity(row.integrity)
                 self._pending[ref.dedup_key] = _StagedFile(
                     item_id=row.id,
                     sha256=row.raw_sha256,
@@ -1326,7 +1342,7 @@ class ReparsePlan:
             if stored is None:
                 reason = f"run {self.past.id} recorded raw file {sha256}, which is not stored"
                 raise self._unavailable(ref, SNAPSHOT_MISSING, reason)
-            if _fetches_companions(inner):
+            if fetches_companions(inner):
                 return await self._fetch_pinned(inner, ref, stored)
         elif pairs is not None:
             if (ambiguity := pairs.ref_snapshot_ambiguity(ref)) is not None:
@@ -1511,6 +1527,7 @@ class StoredDocuments(BaseCollector):
             past.source_id,
             (past.window[0].isoformat(), past.window[1].isoformat()),
             own_run=True,
+            emits_withdrawals=self.inner.emits_withdrawals,
         )
         if self.plan.past.all_documents:
             rows = 0

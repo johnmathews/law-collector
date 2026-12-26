@@ -28,7 +28,7 @@ from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
+from typing import TYPE_CHECKING, ClassVar, Protocol, Self, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
@@ -605,7 +605,15 @@ class BaseCollector(ABC):
     `SourceHttp`. Implement `routes`, `discover` and `parse`; override `fetch` when a
     document needs more than one GET, and `backfill` when the source has a deep-history
     route. `parse` must stay pure: it may read only its argument and `self.config`.
+
+    `emits_withdrawals`: whether discovery can ever yield a `DocRefKind.WITHDRAWN`. A
+    source that sets it False promises none: a run that sees one fails, and a later run
+    that died without recording its withdrawal count does not block a re-parse
+    (`lawc.runs.reparse.refuse_later_runs`). Leave it True unless the source has no signal
+    for a withdrawal at all.
     """
+
+    emits_withdrawals: ClassVar[bool] = True
 
     def __init__(self, config: "SourceConfig", http: SourceHttp) -> None:
         self.config = config

@@ -139,6 +139,32 @@ which the sweep and `lawc publish` never touch, and refuses a run that already h
 verdict (exit 2). Its staged items go with the staging retention (§10.5). To collect the
 window after all, start the backfill again.
 
+**A backfill that died.** When its container was killed (`docker inspect` says `OOMKilled`)
+or the VM went down, run it again with the files it stored
+([collectors §6.3](collectors.md#63-running-a-dead-backfill-again-with-its-files---reuse-run)).
+Only new, changed and never-staged documents are downloaded:
+
+```bash
+docker compose -f compose.prod.yml run --detach --name lawc-backfill-again \
+  worker backfill <source> --route <the same route> --from <DATE> --to <DATE> --reuse-run <run id>
+docker logs lawc-backfill-again 2>&1 | grep '"progress: ' | tail -1
+```
+
+- **Start no other run of that source first**, not even a re-parse. Any run closes the dead
+  one, and the housekeeping deletes its staged documents 3 days later (§10.5). While the
+  rerun goes, they are safe.
+- **If the rerun dies too**, both runs hold rows. Reuse the run with the most staged
+  documents; the other's are not read. The first run has what is left of its 3 days:
+
+  ```sql
+  select run_id, count(*) from staged_item
+  where run_id in (<first>, <second>) group by run_id;
+  ```
+
+- **Disk**: allow 8 GB for 100,000 EU documents, staged and published, on top of what the
+  dead run holds. Check `df -h /` first (§10.6). The dead run's rows need not go first
+  while that leaves 15 GB free.
+
 **Releasing a held run.** `lawc release <run id>` publishes it and heals the source's open
 incident, as a publishable worker run does, except while a heal session is investigating it
 (then the next publishable run closes it); it prints the incident's key and state, or null.
@@ -212,8 +238,8 @@ docker compose -f compose.prod.yml run --rm --name lawc-reparse \
   without `--all`, it also refuses while any later run of the source is still running
   or has no withdrawal count (wait for it), or withdrew works without being published
   with every withdrawal tombstoned (`publishable`, `unknown_withdrawals` 0). An
-  abandoned later run keeps refusing: collect the window again. The message names the
-  run ids and the command that fits instead.
+  abandoned later run keeps refusing (collect the window again), except for eu_cellar,
+  which never withdraws. The message names the run ids and the command that fits instead.
 - The documents the run could not fetch, or that failed an integrity check, are not
   re-read but carried: the new run counts them as the quarantined run did
   (`carried_failures` in the printed `reparse` block), so a window quarantined for too

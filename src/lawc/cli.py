@@ -29,7 +29,9 @@ Accounts for the web app (docs/web-app.md §2):
 Sources:
     lawc sources                 list the registered sources and their schedules
     lawc run <source>            run a source now, in this process (or --defer to queue it)
-    lawc backfill <source> --from DATE --to DATE [--route R]
+    lawc backfill <source> --from DATE --to DATE [--route R] [--reuse-run N]
+                                 collect a window; with --reuse-run, a backfill that died
+                                 again, from the files it stored (docs/collectors.md §6.3)
     lawc discover <source> --date DATE
     lawc count <source> [--route R ...] [--from DATE --to DATE]
                                  count the works a backfill's routes would read, and
@@ -58,10 +60,10 @@ OpenAPI description that could not be built, or a `runs cancel`
 refused because the source's run lock is held (the run or its publish is still going);
 2 a usage error (an unknown source, run id or key prefix, a bad argument, a route that
 cannot count or that is for backfill only in `lawc run`, a run that is not held, a run
-already judged for `runs cancel`, a run `reparse` refuses, `keys demo` without LAWC_ENV=local,
-an account command refused: a taken email, an unknown one, a password too short or
-typed differently twice, `accounts demo` without LAWC_ENV=local); 3 the
-source is busy (a run is in progress or already queued).
+already judged for `runs cancel`, a run `reparse` or `backfill --reuse-run` refuses,
+`keys demo` without LAWC_ENV=local, an account command refused: a taken email, an
+unknown one, a password too short or typed differently twice, `accounts demo` without
+LAWC_ENV=local); 3 the source is busy (a run is in progress or already queued).
 """
 
 import argparse
@@ -110,7 +112,7 @@ from lawc.collectors.base import (
     SourceHttp,
     UnknownRouteError,
 )
-from lawc.collectors.registry import Registry, RegistryError, UnknownSourceError
+from lawc.collectors.registry import RegisteredSource, Registry, RegistryError, UnknownSourceError
 from lawc.collectors.scaffold import ScaffoldError, scaffold_source
 from lawc.config import Settings, get_settings
 from lawc.db.models import Run, RunKind, RunVerdict, Source
@@ -135,6 +137,7 @@ from lawc.runs.jobs import conninfo_from_url, create_app, defer_run
 from lawc.runs.locking import SourceBusyError
 from lawc.runs.reparse import reparse_run
 from lawc.runs.replay import FixtureError, format_report, replay_source
+from lawc.runs.reuse import rerun_reusing
 from lawc.runs.service import RunEnvironment, RunOutcome, check_arguments
 from lawc.runs.worker import run_worker
 
@@ -233,6 +236,14 @@ def _parser() -> argparse.ArgumentParser:
         "sparql-oj-by-date window yesterday (docs/sources/eu-cellar.md)",
     )
     backfill.add_argument("--defer", action="store_true", help="queue it for the worker instead")
+    backfill.add_argument(
+        "--reuse-run",
+        type=int,
+        metavar="N",
+        help="take the files of unmodified documents from backfill N, which died before its "
+        "verdict, and ask the source for the rest only; needs --route, the one N went "
+        "through, and runs in this process (docs/collectors.md §6.3)",
+    )
 
     discover = commands.add_parser(
         "discover", help="list what a source's discovery finds for a day; fetches no document"
@@ -407,6 +418,12 @@ async def _run_or_backfill(args: argparse.Namespace, settings: Settings) -> int:
     window = (args.start, args.end) if backfill else None
     since = None if backfill else args.since
 
+    if backfill and args.reuse_run is not None:
+        if args.defer or args.route is None:
+            _error("--reuse-run needs --route, and cannot be queued with --defer")
+            return EXIT_USAGE
+        return await _reusing_backfill(args, settings, source)
+
     if args.defer:
         try:  # what the worker's run would refuse, refused before anything is queued
             check_arguments(source, kind, since, window, args.route)
@@ -441,6 +458,31 @@ async def _run_or_backfill(args: argparse.Namespace, settings: Settings) -> int:
     finally:
         await environment.aclose()
     return _judged(source.key, outcome.summary(), outcome.run, outcome.publish)
+
+
+async def _reusing_backfill(
+    args: argparse.Namespace, settings: Settings, source: RegisteredSource
+) -> int:
+    """A backfill that takes a dead run's stored files (`lawc.runs.reuse`)."""
+    environment = open_environment(settings)
+    try:
+        outcome, reuse = await rerun_reusing(
+            environment,
+            source,
+            args.reuse_run,
+            window=(args.start, args.end),
+            route=args.route,
+        )
+    except SourceBusyError as error:
+        _error(str(error))
+        return EXIT_BUSY
+    except ValueError as error:  # ReuseRefusedError, or the run's own argument check
+        _error(str(error))
+        return EXIT_USAGE
+    finally:
+        await environment.aclose()
+    summary = {**outcome.summary(), "reuse": reuse}
+    return _judged(source.key, summary, outcome.run, outcome.publish)
 
 
 def _judged(key: str, summary: dict[str, Any], run: RunOutcome, publish: PublishOutcome) -> int:

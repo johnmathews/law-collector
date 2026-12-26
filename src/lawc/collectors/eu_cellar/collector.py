@@ -124,6 +124,7 @@ METADATA_HALVINGS = PrometheusCounter(
 
 
 class EuCellarCollector(BaseCollector):
+    emits_withdrawals = False  # CELLAR's `delete` notifications are skipped (F4)
     documents_per_work = DOCUMENTS_PER_WORK  # with the next three: CountsWorks
     seconds_per_document = SECONDS_PER_DOCUMENT
     stored_snapshot_media_type = "application/zip"  # with the next three: PairsStoredSnapshots
