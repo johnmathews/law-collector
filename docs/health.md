@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-25. **Last verified:** 2026-12-25 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-26. **Last verified:** 2026-12-25 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -47,8 +47,9 @@ applying the run; nothing is fetched again.
 
 The fetch layer's outcomes stand in for HTTP status classes: `ok` is a 200 or a status
 the host declares in `accept_statuses`, `no_content` a 204 the host does not declare,
-`throttled` a 429, `not_found`/`gone` a 404/410, `error` a 5xx, a network error or an
-undeclared status ([fetch layer §4](fetch-layer.md#4-outcomes)). The run's statistics keep the
+`throttled` a 429 or a 5xx whose `Retry-After` was too long to wait for,
+`not_found`/`gone` a 404/410, `error` any other 5xx, a network error or an undeclared
+status ([fetch layer §4](fetch-layer.md#4-outcomes)). The run's statistics keep the
 outcomes, not the raw status codes.
 
 ## 3. Checks and the order of the rules

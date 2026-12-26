@@ -96,6 +96,12 @@ The documents and formats:
   stays published until the owner takes it down (`lawc.pipeline.takedown`).
 - **Rate (W37).** The policy for `publications.europa.eu` is 0.5 requests a second,
   burst 1, one request at a time, for every run (section 2.1).
+- **When CELLAR is down (W49).** It answers `503` and says when to come back; on
+  2026-12-26 a page of the acts part got `Retry-After: 1800`. A run waits as long as it
+  asks, up to an hour at a time and three hours in all, and then asks again, three tries a
+  request ([fetch layer §3.1](../fetch-layer.md#31-long-waits)). An outage that outlasts
+  that still fails the run at its next SPARQL request. A WAF challenge or a 403 is never
+  waited out.
 - **Volume.** Section 7.
 
 ### 2.1 The WAF block of 2026-12-19 and the halved rate (W37)
@@ -343,7 +349,7 @@ in silence, and neither lets one bad answer end a run of days:
   sweep's pages, each part's, the metadata, the counts) names `x-sql-state` to the fetch
   layer as a mark of a cut answer (`incomplete_if`), which then retries it as it retries
   a `5xx`: the host's retry policy, three tries with full-jitter backoff of up to 5 s,
-  then up to 10 s (`source.toml`). A whole answer on a later try is read and the run
+  then up to 10 s, or as long as a `Retry-After` asks (`source.toml`). A whole answer on a later try is read and the run
   goes on; the run's fetch outcomes count that request once, as `ok` (one fetch, one
   outcome, as for a `503` then `200`). Cut on all three tries, it is one `error` fetch,
   and the collector raises `FetchFailedError` naming the attempts, the state and the

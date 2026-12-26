@@ -28,8 +28,18 @@ class RetryPolicy(BaseModel):
     """Retries with full-jitter exponential backoff: wait rng() * min(max, base * 2**(n-1)).
 
     Network errors and `retry_statuses` are retried; a `Retry-After` header replaces the
-    computed wait, and one longer than `max_delay_seconds` ends the retries. A blocked
-    response (WAF or challenge) is never retried.
+    computed wait. A blocked response (WAF or challenge) is never retried.
+
+    A `Retry-After` longer than `max_delay_seconds` ends the retries, unless the host has
+    long waits and the Fetcher was built with `long_waits` (a run's is). Then:
+
+    - one of up to `max_long_wait_seconds` is waited out, as one of the `max_attempts`;
+    - the Fetcher, so a run, spends at most `long_wait_budget_seconds` in such waits on
+      the host. A wait that does not fit in what is left is not started. A failed
+      document does not end a run, so without this a host that keeps answering 503 would
+      hold it for hours per document.
+
+    Both are 0 by default: no long waits.
     """
 
     model_config = _FROZEN
@@ -37,12 +47,27 @@ class RetryPolicy(BaseModel):
     max_attempts: int = Field(default=3, ge=1, le=10)
     base_delay_seconds: float = Field(default=1.0, gt=0)
     max_delay_seconds: float = Field(default=60.0, gt=0)
+    max_long_wait_seconds: float = Field(default=0.0, ge=0)
+    long_wait_budget_seconds: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     retry_statuses: frozenset[int] = frozenset({429, 500, 502, 503, 504})
 
     @model_validator(mode="after")
     def _base_within_max(self) -> Self:
         if self.base_delay_seconds > self.max_delay_seconds:
             msg = "base_delay_seconds must not exceed max_delay_seconds"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _long_waits_within_a_budget(self) -> Self:
+        longest, budget = self.max_long_wait_seconds, self.long_wait_budget_seconds
+        if longest == budget == 0:
+            return self
+        if longest <= self.max_delay_seconds:
+            msg = "max_long_wait_seconds must be longer than max_delay_seconds"
+            raise ValueError(msg)
+        if budget < longest:
+            msg = "long_wait_budget_seconds must hold at least one wait of max_long_wait_seconds"
             raise ValueError(msg)
         return self
 

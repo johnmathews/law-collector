@@ -27,7 +27,7 @@ from lawc.fetch.classify import classify
 from lawc.fetch.clock import Clock, SystemClock
 from lawc.fetch.errors import HashMismatchError, HostNotAllowedError
 from lawc.fetch.metrics import FetchMetrics, default_metrics
-from lawc.fetch.policy import HostPolicy
+from lawc.fetch.policy import HostPolicy, RetryPolicy
 from lawc.fetch.ratelimit import HostLimiter
 from lawc.fetch.result import (
     ExpectedDigests,
@@ -65,6 +65,10 @@ class Fetcher:
 
     Use one per run, as an async context manager (or call `aclose`). `transport`,
     `clock`, `rng` and `metrics` exist for tests; production passes none of them.
+
+    `long_waits` lets a host's policy wait out a long `Retry-After` (`RetryPolicy`), which
+    can keep a fetch silent for an hour. Only a run asks for it: the repair agent's tools
+    and the interactive commands get the answer at once.
     """
 
     def __init__(
@@ -77,6 +81,7 @@ class Fetcher:
         rng: Callable[[], float] = random.random,
         metrics: FetchMetrics | None = None,
         max_redirects: int = 5,
+        long_waits: bool = False,
     ) -> None:
         self._clock = clock or SystemClock()
         self._policies = {host.lower(): policy for host, policy in policies.items()}
@@ -88,6 +93,10 @@ class Fetcher:
         self._metrics = metrics or default_metrics()
         self._max_redirects = max_redirects
         self._blocked: dict[str, str] = {}
+        self._long_waits = long_waits
+        self._long_waits_left = {
+            host: policy.retry.long_wait_budget_seconds for host, policy in self._policies.items()
+        }
         self._client = httpx2.AsyncClient(
             transport=transport,
             follow_redirects=False,  # followed by hand, so every hop is checked and paced
@@ -237,11 +246,27 @@ class Fetcher:
                 cap = min(retry.max_delay_seconds, retry.base_delay_seconds * 2 ** (attempt - 1))
                 delay = cap * self._rng()
             elif delay > retry.max_delay_seconds:
-                response.reason += (
-                    f"; Retry-After {delay:.0f}s exceeds the {retry.max_delay_seconds:.0f}s "
-                    "maximum delay, so not retried"
+                refusal = self._refuse_long_wait(host, retry, delay)
+                if refusal is not None:
+                    response.outcome = FetchOutcome.THROTTLED
+                    response.reason += f"; Retry-After {delay:.0f}s {refusal}, so not retried"
+                    return response
+                # Taken before the wait, so requests at the same time share one budget.
+                self._long_waits_left[host] -= delay
+                logger.warning(
+                    "waiting %.0fs, as %s asks (%s); %.0fs left of the run's %.0fs for such waits",
+                    delay,
+                    host,
+                    response.reason,
+                    self._long_waits_left[host],
+                    retry.long_wait_budget_seconds,
+                    extra={
+                        "host": host,
+                        "attempt": attempt,
+                        "status": response.status,
+                        "wait_seconds": round(delay),
+                    },
                 )
-                return response
             logger.info(
                 "retrying %s in %.2fs (%s)",
                 url,
@@ -250,6 +275,20 @@ class Fetcher:
                 extra={"host": host, "attempt": attempt, "status": response.status},
             )
             await self._clock.sleep(delay)
+
+    def _refuse_long_wait(self, host: str, retry: RetryPolicy, delay: float) -> str | None:
+        """Why a `Retry-After` beyond `max_delay_seconds` is not waited out, or None."""
+        if not self._long_waits or not retry.max_long_wait_seconds:
+            return f"exceeds the {retry.max_delay_seconds:.0f}s maximum delay"
+        if delay > retry.max_long_wait_seconds:
+            return f"exceeds the {retry.max_long_wait_seconds:.0f}s longest wait"
+        left = self._long_waits_left[host]
+        if delay > left:
+            return (
+                f"does not fit in the {left:.0f}s left of the run's "
+                f"{retry.long_wait_budget_seconds:.0f}s for long waits"
+            )
+        return None
 
     @staticmethod
     def _retry_after(response: _Response) -> float | None:

@@ -1,6 +1,6 @@
 # Fetch layer and raw snapshot store
 
-**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-18 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-26. **Last verified:** 2026-12-26 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -76,15 +76,39 @@ left out of the result's equality and repr, and nothing stores or logs it.
 | `accept_statuses` | none | Statuses other than 200 that this host's API uses for real content. |
 | `max_body_bytes` | 512 MiB | A larger body is an `error`, and is not stored. |
 | `timeouts` | 10 / 60 / 30 / 30 s | Connect, read, write and pool timeouts. |
-| `retry` | 3 attempts | Retry policy: 1 s base, 60 s cap, retrying statuses 429, 500, 502, 503 and 504. |
+| `retry` | 3 attempts | Retry policy: 1 s base, 60 s cap, retrying statuses 429, 500, 502, 503 and 504. No long waits ([§3.1](#31-long-waits)). |
 
 Retries use full-jitter exponential backoff: before attempt *n*+1 the Fetcher waits
 a random fraction of `min(cap, base × 2^(n−1))`. A `Retry-After` header replaces that
 wait. If the server asks for longer than the cap, the Fetcher stops retrying and
-reports the outcome instead. Network errors are retried too.
+reports `throttled`, unless the host has long waits (§3.1). Network errors are retried
+too.
 
 Every request carries the same honest User-Agent:
 `law-collector/<version> (+https://github.com/johnmathews/law-collector)`.
+
+### 3.1 Long waits
+
+A server that is down can say when to come back: on 2026-12-26 CELLAR answered a page of
+discovery with `503` and `Retry-After: 1800`, which ended a backfill after 3.5 hours. Two
+settings of a host's `retry` let a run wait that long. Both are 0 (off) by default, and
+only eu_cellar sets them.
+
+| Field | eu_cellar | Meaning |
+| --- | --- | --- |
+| `max_long_wait_seconds` | 3600 | The longest `Retry-After` above the 60 s cap that is waited out. It uses up one of the 3 attempts. |
+| `long_wait_budget_seconds` | 10800 | The most one run spends in such waits on this host. |
+
+- **The budget bounds a run.** A failed document does not end a run, so without a budget a
+  host that keeps answering 503 would cost two hours a document. A wait that does not fit
+  in what is left is not started: the answer is `throttled`, and each later document is
+  asked once. Waits of up to 60 s do not use the budget.
+- **Only a run waits.** `run_source` builds its Fetcher with `long_waits=True`. The repair
+  agent's page tool, `lawc discover` and `lawc count` use the same policies without it,
+  and get the answer at once.
+- **A blocked answer is never waited out**, whatever its status or `Retry-After`.
+- **The log says so**, at WARNING: `waiting 1800s, as <host> asks (...); 9000s left of the
+  run's 10800s for such waits`.
 
 ## 4. Outcomes
 
@@ -94,7 +118,7 @@ Every request carries the same honest User-Agent:
 | `not_modified` | 304 to a conditional request | the prior blob is returned |
 | `blocked` | a WAF or bot challenge (`x-amzn-waf-action`, `cf-mitigated: challenge`, the "Even geduld" page), whatever its status; or a 403 | no |
 | `not_found`, `gone` | 404, 410 | no |
-| `throttled` | 429 once the retries are spent, or a Retry-After longer than the cap | no |
+| `throttled` | 429 once the retries are spent, or a retried status (a 503, say) whose Retry-After is not waited out: over the cap, over the longest long wait, or over what is left of the budget | no |
 | `no_content` | 204 from a host that does not list `204` in `accept_statuses`; not retried | no |
 | `error` | anything else: another status (such as a 406 the host does not declare), a network error, an oversize body, a redirect to a host without a policy, too many redirects | no |
 
