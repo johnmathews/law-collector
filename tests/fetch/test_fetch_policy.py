@@ -76,6 +76,26 @@ def test_retry_policy_bounds() -> None:
         RetryPolicy(base_delay_seconds=2, max_delay_seconds=1)
 
 
+def test_long_waits_are_off_by_default() -> None:
+    retry = RetryPolicy()
+    assert (retry.max_long_wait_seconds, retry.long_wait_budget_seconds) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("longest", "budget"),
+    [
+        (60, 600),  # not longer than max_delay_seconds: it would never be used
+        (3600, 0),  # no budget: a long wait could never start
+        (3600, 3599),  # the longest wait does not fit in the budget
+        (0, 3600),  # a budget for nothing
+        (float("inf"), float("inf")),  # no bound at all
+    ],
+)
+def test_long_waits_need_a_limit_that_works(longest: float, budget: float) -> None:
+    with pytest.raises(ValidationError):
+        RetryPolicy(max_long_wait_seconds=longest, long_wait_budget_seconds=budget)
+
+
 def test_policy_is_immutable() -> None:
     policy = HostPolicy(accept="*/*")
     with pytest.raises(ValidationError):

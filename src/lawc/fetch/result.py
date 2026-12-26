@@ -19,7 +19,8 @@ class FetchOutcome(StrEnum):
     - `blocked`: a WAF or bot challenge, or 403. Never retried; the host is not contacted
       again by this Fetcher. Not `gone`: the document may well exist.
     - `not_found`: 404. `gone`: 410.
-    - `throttled`: 429 after the retries, or a Retry-After too long to wait for.
+    - `throttled`: 429 after the retries, or any retried status (a 503, say) whose
+      Retry-After is too long to wait for.
     - `no_content`: 204 from a host that does not declare 204 in `accept_statuses`. Not a
       success: nothing is stored, and it is not retried. The BWB repository answers it at
       its root, where a day without an event file redirects (plan §10).

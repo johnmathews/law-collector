@@ -609,6 +609,7 @@ async def run_source(
                 transport=env.transport,
                 clock=env.clock,
                 metrics=env.fetch_metrics,
+                long_waits=True,
             ) as fetcher:
                 state = env.fetch_state_store or DbFetchState(env.session_factory, source_id)
                 http = SourceHttp(fetcher, env.blobstore, state)

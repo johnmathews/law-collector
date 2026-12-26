@@ -111,6 +111,17 @@ end `busy`). A run outside the worker is not triaged and raises no alert: no inc
 and no Pushover notification, because Prometheus does not scrape the one-off container
 ([health §9](health.md#9-known-limits)). So watch its log and its run's verdict.
 
+**A run that goes quiet** may be waiting because the source asked it to. eu_cellar waits up
+to an hour at a time and three hours a run ([fetch layer §3.1](fetch-layer.md#31-long-waits)),
+and each wait starts with a warning:
+
+```bash
+docker logs lawc-backfill 2>&1 | grep '"msg": "waiting ' | tail -1
+```
+
+Leave it: the run keeps its lock and its staged documents, and goes on by itself. In the
+worker, which runs one source at a time, the other sources' queued runs wait too.
+
 `lawc run`, `backfill`, `release`, `reparse` and `publish` log JSON lines on stderr at
 `LAWC_LOG_LEVEL`, as the worker does; stdout carries only the outcome. The HTTP client's
 line for each request is left out: over a long backfill it would rotate every other line
@@ -162,9 +173,10 @@ docker logs lawc-backfill-again 2>&1 | grep '"progress: ' | tail -1
   ```
 
 - **If the rerun fails** (it ends `quarantined` with status `failed`, for instance because
-  the source was down), it cannot be reused, and `lawc reparse --all` refuses it. Run the
-  same command again with the **first** run's id, within 3 days of the rerun's start: that
-  is when the first run was closed. Its rows are deleted once no run of the source is going.
+  the source was down for longer than a run waits), it cannot be reused, and
+  `lawc reparse --all` refuses it. Run the same command again with the **first** run's id,
+  within 3 days of the rerun's start: that is when the first run was closed. Its rows are
+  deleted once no run of the source is going.
 - **Disk**: allow 8 GB for 100,000 EU documents, staged and published, on top of what the
   dead run holds. Check `df -h /` first (§10.6). The dead run's rows need not go first
   while that leaves 15 GB free.
