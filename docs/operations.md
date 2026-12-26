@@ -161,6 +161,10 @@ docker logs lawc-backfill-again 2>&1 | grep '"progress: ' | tail -1
   where run_id in (<first>, <second>) group by run_id;
   ```
 
+- **If the rerun fails** (it ends `quarantined` with status `failed`, for instance because
+  the source was down), it cannot be reused, and `lawc reparse --all` refuses it. Run the
+  same command again with the **first** run's id, within 3 days of the rerun's start: that
+  is when the first run was closed. Its rows are deleted once no run of the source is going.
 - **Disk**: allow 8 GB for 100,000 EU documents, staged and published, on top of what the
   dead run holds. Check `df -h /` first (§10.6). The dead run's rows need not go first
   while that leaves 15 GB free.

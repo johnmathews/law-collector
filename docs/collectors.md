@@ -593,14 +593,15 @@ so `retrieved_at` keeps that time and publish's `stale` rule still works.
 
 `stats.reuse` holds `of_run`, `staged` (documents run N staged), `reused`, and `fetched`: the
 documents asked of the source, by reason (`not_staged`, `changed`, `undated`, `other_format`,
-`missing`, `damaged`, `hash_mismatch`). Reused files count in the run's `fetched` total, and
+`missing`, `damaged`, `storage_error`, `hash_mismatch`). Reused files count in the run's `fetched` total, and
 `fetch_outcomes` counts requests only.
 
 **Refusals**, with exit `2` and nothing written:
 
 - an unknown run, or another source's;
 - a run still going: its status is `running` and the source's lock is held;
-- a run with a verdict, or one that succeeded and waits for it (`lawc publish N`);
+- a run with a verdict, or one that succeeded and waits for it (`lawc publish N`). A rerun
+  that failed has a verdict too: reuse the first run again;
 - a run without staged documents, or collected through another route;
 - a source whose `fetch` reads companion files (nl_op);
 - no `--route`, or `--defer`.

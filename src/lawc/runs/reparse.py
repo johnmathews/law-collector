@@ -832,7 +832,7 @@ class _StagedFile:
     source_last_modified: str | None
 
 
-def stored_integrity(
+def _integrity(
     record: object,
 ) -> tuple[Integrity, IntegrityMismatch | None, str | None]:
     """The raw snapshot's integrity, back from the record `with_integrity` stored
@@ -966,7 +966,7 @@ class ReparsePlan:
                 if not (isinstance(row.retrieved_at, str) and row.raw_sha256):
                     msg = f"staged item {row.id} of run {self.past.id} has no retrieved_at or file"
                     raise CollectorError(msg)
-                integrity, mismatch, modified = stored_integrity(row.integrity)
+                integrity, mismatch, modified = _integrity(row.integrity)
                 self._pending[ref.dedup_key] = _StagedFile(
                     item_id=row.id,
                     sha256=row.raw_sha256,

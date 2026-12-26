@@ -11,7 +11,7 @@ The EU backfill of acts in force died on 2026-12-26 after 98,592 documents and n
 - **An ordinary backfill, with another `fetch`.** Discovery, metadata, the completeness count, the health rules and publish are the ones every run has.
 - **Files are reused, parsed documents never.** Every file goes through today's reader.
 - **`source_modified` decides.** It must be there on both sides, and equal. So must the URL, the language and the `accept` header. The last one is the format: a document that fell back from Formex to XHTML is asked for in Formex again.
-- **When in doubt, download.** A file that is missing, damaged or fails the hash now declared is fetched, and counted by reason.
+- **When in doubt, download.** A file that is missing, damaged, unreadable just now or fails the hash now declared is fetched, and counted by reason.
 - **Unstaged files are not paired by their timestamps.** It would have saved about 7 hours of machine time once, for code that would never run again.
 - **A source can declare that it never withdraws** (`emits_withdrawals = False`, eu_cellar only). A run that died has no withdrawal count, and that blocked every re-parse of the runs before it for good, run 7's 415 acts included. The Dutch sources keep the strict rule. A source that breaks its declaration fails the run.
 - **A progress line every 1,000 documents.** The dead run had refused 6% of its files for five days and nothing showed it.

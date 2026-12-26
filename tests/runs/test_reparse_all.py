@@ -36,8 +36,8 @@ from lawc.runs.reparse import (
     PastRun,
     ReparsePlan,
     ReparseRefusedError,
+    _integrity,
     reparse_run,
-    stored_integrity,
 )
 from lawc.runs.service import RunEnvironment
 
@@ -631,7 +631,7 @@ async def test_the_staged_integrity_record_is_kept(
     ],
 )
 def test_an_integrity_record_round_trips(record: dict[str, Any] | None) -> None:
-    integrity, mismatch, modified = stored_integrity(record)
+    integrity, mismatch, modified = _integrity(record)
     raw = RawSnapshot.from_bytes(
         DocRef(native_id="X", url="https://x.test/x"),
         b"x",

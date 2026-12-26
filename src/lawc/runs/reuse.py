@@ -13,12 +13,13 @@ differs (`ReusingCollector`):
   run N got in its fallback format is asked for again (eu_cellar: Formex, then XHTML).
 - Every other document is fetched, and `ReusePlan.fetched` counts why: run N never staged
   it, it changed, either side has no `source_modified`, the format differs, or the stored
-  file is missing, damaged or no longer matches the hash the source declares.
+  file is missing, damaged, unreadable just now (the store did not answer) or no longer
+  matches the hash the source declares.
 
 A reused file is **parsed again** with today's parser and the new reference. The staged
-document is read for three facts about the file only: when and where it was fetched, and
-the integrity record's Last-Modified header. So `retrieved_at` stays the fetch's own time,
-and publish's `stale` rule works as for any older copy (docs/pipeline.md).
+document is read only for when and where its file was fetched. So `retrieved_at` stays the
+fetch's own time, and publish's `stale` rule works as for any older copy
+(docs/pipeline.md).
 
 Refused before anything is written (`ReuseRefusedError`): an unknown run, another
 source's, one that is still going (its status says `running` and the source's run lock is
@@ -41,7 +42,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-from lawc.blobstore import BlobIntegrityError, BlobNotFoundError
+from lawc.blobstore import BlobIntegrityError, BlobNotFoundError, BlobStoreError
 from lawc.collectors.base import (
     BaseCollector,
     CollectorError,
@@ -61,7 +62,7 @@ from lawc.fetch.result import Integrity
 from lawc.pipeline.service import PipelineOutcome, run_pipeline
 from lawc.pipeline.verdicts import VerdictProvider
 from lawc.runs.jobs import run_lock_held
-from lawc.runs.reparse import fetches_companions, stored_integrity
+from lawc.runs.reparse import fetches_companions
 from lawc.runs.service import RunEnvironment
 
 log = logging.getLogger("lawc.runs.reuse")
@@ -173,7 +174,6 @@ class ReusePlan:
                         StagedItem.raw_sha256,
                         expression["retrieved_at"].astext.label("retrieved_at"),
                         expression["source_url"].astext.label("source_url"),
-                        expression["metadata"]["integrity"].label("integrity"),
                         RawSnapshotRow.blob_key,
                         RawSnapshotRow.media_type,
                     )
@@ -192,6 +192,9 @@ class ReusePlan:
             return "missing"
         except BlobIntegrityError:
             return "damaged"
+        except BlobStoreError as error:  # the store did not answer: the source can
+            log.warning("a stored file could not be read, so it is fetched: %s", error)
+            return "storage_error"
         except HashMismatchError:
             return "hash_mismatch"
         if checked.integrity is Integrity.UNVERIFIED:
@@ -206,8 +209,6 @@ class ReusePlan:
             media_type=row.media_type,
             blob_key=row.blob_key,
             integrity=checked.integrity,
-            mismatch=checked.mismatch,
-            source_last_modified=stored_integrity(row.integrity)[2],
         )
 
     def progress(self) -> dict[str, int]:
@@ -228,6 +229,12 @@ class ReusePlan:
 
 def _refusal(run_id: int, status: RunStatus, verdict: RunVerdict | None) -> str | None:
     """Why a run in this state is not one that died before it was judged, or None."""
+    if verdict is not None and status is not RunStatus.SUCCEEDED:
+        return (
+            f"run {run_id} is {verdict.value}: it failed and was judged. If it was a rerun "
+            "itself, reuse the run it reused again (its `stats.reuse.of_run`), within the "
+            "staging retention; otherwise collect the window again"
+        )
     if verdict is not None:
         return (
             f"run {run_id} is {verdict.value}: only a run that died before its verdict can be "

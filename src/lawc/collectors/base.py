@@ -100,8 +100,9 @@ class DocRef(BaseModel):
     - `accept`: an Accept header for this request only (content negotiation).
     - `route`: the route that discovered it. `note`: a human-readable remark, such as a
       withdrawal reason. `hints`: source-specific JSON the collector passes to itself.
-    - `source_modified`: the source's own last-modified time. Information only: it never
-      decides whether anything changed (F4).
+    - `source_modified`: the source's own last-modified time. It never decides whether a
+      published text changed (F4). A rerun with `--reuse-run` does use it, to decide
+      whether a stored file still stands (`lawc.runs.reuse`).
     """
 
     model_config = _FROZEN

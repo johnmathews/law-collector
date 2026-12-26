@@ -19,7 +19,7 @@ import httpx2
 import pytest
 from sqlalchemy import func, select, update
 
-from lawc.blobstore import InMemoryBlobStore, sha256_hex
+from lawc.blobstore import BlobStoreError, InMemoryBlobStore, sha256_hex
 from lawc.collectors.base import (
     DocRef,
     DocRefKind,
@@ -30,11 +30,12 @@ from lawc.collectors.registry import RegisteredSource, load_source_package
 from lawc.db.models import Expression, Run, RunKind, RunStatus, RunVerdict
 from lawc.db.models.staging import StagedItem
 from lawc.fetch import ManualClock
+from lawc.pipeline.service import run_pipeline
 from lawc.pipeline.staging import StagingSink
 from lawc.runs import reuse, service
 from lawc.runs.jobs import prune_staged_items
 from lawc.runs.locking import SourceBusyError, source_lock
-from lawc.runs.reparse import ReparseRefusedError, refuse_later_runs
+from lawc.runs.reparse import ReparseRefusedError, refuse_later_runs, reparse_run
 from lawc.runs.reuse import ReuseRefusedError, rerun_reusing
 from lawc.runs.service import RunEnvironment, run_source
 
@@ -86,6 +87,11 @@ def _add(api: "ToyApi", name: str, **item: Any) -> None:
 
 def _change(api: "ToyApi", name: str, **item: Any) -> None:
     next(entry for entry in api.items if entry["id"] == name).update(item)
+
+
+def _refuse_to_parse(self: Any, raw: RawSnapshot) -> Any:
+    msg = f"a parser bug on {raw.ref.native_id}"
+    raise ParseError(msg)
 
 
 async def _dead_run(env: RunEnvironment, source: RegisteredSource) -> int:
@@ -258,6 +264,48 @@ async def test_a_missing_or_damaged_file_is_fetched(
     assert (outcome.run.parsed, outcome.run.failed) == (1, 0)
 
 
+async def test_a_file_the_store_cannot_read_is_fetched(
+    run_env: RunEnvironment,
+    dated: RegisteredSource,
+    toy_api: "ToyApi",
+    blobstore: InMemoryBlobStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _add(toy_api, "A")
+    dead = await _dead_run(run_env, dated)
+
+    async def get(sha256: str) -> bytes:
+        msg = f"get {sha256} failed: InternalError"
+        raise BlobStoreError(msg)
+
+    monkeypatch.setattr(blobstore, "get", get)
+    toy_api.requests.clear()
+
+    outcome, stats = await rerun_reusing(run_env, dated, dead, window=WINDOW, route="all")
+
+    assert _asked(toy_api) == ["A"]
+    assert (stats["reused"], stats["fetched"]) == (0, {"storage_error": 1})
+    assert (outcome.run.parsed, outcome.run.failed) == (1, 0)
+
+
+async def test_the_index_reads_every_batch(
+    run_env: RunEnvironment,
+    dated: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(reuse, "INDEX_BATCH", 2)
+    for name in "ABCDE":
+        _add(toy_api, name)
+    dead = await _dead_run(run_env, dated)
+    toy_api.requests.clear()
+
+    _, stats = await rerun_reusing(run_env, dated, dead, window=WINDOW, route="all")
+
+    assert _asked(toy_api) == []
+    assert (stats["staged"], stats["reused"], stats["fetched"]) == (5, 5, {})
+
+
 @pytest.mark.parametrize("sized", [False, True], ids=["hash", "hash-and-size"])
 async def test_a_file_that_fails_the_hash_now_declared_is_fetched(
     run_env: RunEnvironment, dated: RegisteredSource, toy_api: "ToyApi", sized: bool
@@ -397,6 +445,24 @@ async def test_a_run_that_cannot_be_reused_is_refused_and_nothing_is_written(
     await refused("has no staged documents")
 
 
+async def test_after_a_rerun_that_failed_the_first_run_is_reused_again(
+    run_env: RunEnvironment, silent: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    _add(toy_api, "A")
+    dead = await _dead_run(run_env, silent)
+    toy_api.withdraw("B")  # discovery breaks off: this source declares no withdrawals
+    failed, _ = await rerun_reusing(run_env, silent, dead, window=WINDOW, route="all")
+    assert (failed.run.status, failed.publish.verdict) == ("failed", RunVerdict.QUARANTINED)
+    toy_api.items.pop()
+
+    with pytest.raises(ReuseRefusedError, match="reuse the run it reused again"):
+        await rerun_reusing(run_env, silent, failed.run.run_id, window=WINDOW, route="all")
+    outcome, stats = await rerun_reusing(run_env, silent, dead, window=WINDOW, route="all")
+
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+    assert (stats["of_run"], stats["reused"], stats["fetched"]) == (dead, 1, {})
+
+
 async def test_a_run_still_alive_is_refused_by_its_lock(
     run_env: RunEnvironment, dated: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
@@ -479,6 +545,32 @@ async def test_an_abandoned_later_run_blocks_a_reparse_unless_the_source_never_w
     await _set(run_env, later, stats={"withdrawn": 1})  # the declaration was untrue
     with pytest.raises(ReparseRefusedError, match="withdrew works"):
         await refuse_later_runs(*args, emits_withdrawals=False)
+
+
+async def test_a_failed_document_is_reparsed_after_a_later_run_of_such_a_source_died(
+    run_env: RunEnvironment,
+    silent: RegisteredSource,
+    dated: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """eu_cellar's run 7, after run 16: through both checks, before and under the lock."""
+    _add(toy_api, "A")
+    with monkeypatch.context() as patch:
+        patch.setattr(silent.collector_class, "parse", _refuse_to_parse)
+        past = (
+            await run_pipeline(run_env, silent, kind=RunKind.BACKFILL, window=WINDOW, route="all")
+        ).run
+    assert (past.status, past.parsed, past.failed) == ("succeeded", 0, 1)
+    later = await _dead_run(run_env, silent)
+    await _set(run_env, later, status=RunStatus.FAILED, finished_at=datetime.now(UTC))
+
+    with pytest.raises(ReparseRefusedError, match="still running or recorded no"):
+        await reparse_run(run_env, dated, past.run_id)
+    outcome = await reparse_run(run_env, silent, past.run_id)
+
+    assert (outcome.run.status, outcome.run.error) == ("succeeded", None)
+    assert (outcome.run.parsed, outcome.run.failed) == (1, 0)
 
 
 async def test_a_withdrawal_from_a_source_that_declares_none_fails_the_run(
