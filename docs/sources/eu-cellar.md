@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 (§4.1, §4.2 and §7 against W38's diff, §4 against the re-parse's retention fix; [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the OJ key](../../tests/collectors/eu_cellar/test_cellar_snapshot_keys.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py), [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-26. **Last verified:** 2026-12-26 (§5 and §6: [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [XHTML](../../tests/collectors/eu_cellar/test_cellar_xhtml.py), [W47](../../journal/261226-w47-eu-reader-whole-files.md); §4 and §7 on 2026-12-21: [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -491,14 +491,14 @@ grouped into series (below).
 | Field | From |
 | --- | --- |
 | `native_id` | `<uuid>.<language>`, the UUID of the CELLAR work fetched, so a re-ingest updates the same row |
-| `language` | the reference's language; the language the file states (Formex `LG.DOC`; in XHTML the OJ header's language line or a consolidation's reference line) must agree, or `parse` refuses it |
+| `language` | the reference's language; the language the file states (Formex `LG.DOC`; in XHTML the OJ header's language line, the first code when it names several, or a consolidation's reference line) must agree, or `parse` refuses it |
 | `title` | the expression's title in SPARQL, else the file's title |
 | `valid_from` | consolidation: its date (`act_consolidated_date`, else the Formex `START.DATE`; `source_declared` true); OJ act: its publication date; sector-3 act: its OJ issue's publication date, else the date of the document (`source_declared` false) |
 | `valid_to` | the end of validity SPARQL declares, plus one day; none when it is `9999-12-31` or absent, and none for a consolidation (below) |
 | `published_on`, `gazette_ref` | the OJ publication date and reference (`C/2026/6591`, or the OJ id of an older act); none for a consolidation |
 | `authoritative` | **true** for an OJ act and a sector-3 act: the Official Journal is the publication with legal force, and since 1 July 2013 its electronic edition is the authentic one (Regulation (EU) No 216/2013 on the electronic publication of the Official Journal). **False** for a consolidation, which has no legal value (F17). True or not, the text served is the Formex or XHTML rendering; the authentic edition is the OJ's signed PDF, which `authentic_url` names |
 | `authentic_url` | the OJ PDF through ELI, `<ELI of the act as published>/<language>/pdf` (for a consolidation, its base act's); a link, never requested |
-| `source_format`, `schema_version` | `formex` and `formex-02`, `formex-03`, `formex-05` or `formex-06` (the family of the schema file the main XML declares), or `xhtml` and `xhtml` |
+| `source_format`, `schema_version` | `formex` and `formex-01` to `formex-06` (the family of the schema file the main XML declares), or `xhtml` and `xhtml` |
 | `metadata` | `schema_file` (the full Formex schema name); for a consolidation also which one it is: `cellar`, `celex` (`02016R0679-20160504`), `eli`, `consolidation_number`, `consolidation_date`, `date_document`, `dates_entry_into_force`, `amending_acts` (the CELEX of every act it merges, besides the base act) and the `consolidation_period` Formex states |
 
 **Consolidation series.** CELLAR makes every consolidated version a work of its own,
@@ -541,6 +541,9 @@ XHTML give the same paths:
 - **Recitals** (`CONSID`, `rct_N`): `rct_<n>`, the number from `(1)`.
 - **Annexes** (each annex file of the ZIP, or `CONS.ANNEX`, or `anx_N`): `anx_<n>`, the
   numeral at the end of the annex title (`ANNEX II` gives `anx_II`), else its position.
+  An OJ page in XHTML can hold several documents, each in an `eli-container`: the act,
+  then its annexes, protocols and agreements. The first is the act; each later one is an
+  annex in the same way, its articles lines of its text, as in an annex file of a ZIP.
 - **Everything else** (the preamble's citations, chapter and section titles, the final
   formula and signatures, the whole text of a short notice) becomes one provision `txt`,
   in document order.
@@ -552,8 +555,7 @@ are taken out of the running text and follow the provision's text as `note <n>: 
 In XHTML the consolidation markers (`►B`, `►M1`, `◄`) and the page furniture (the OJ
 header, the disclaimer) are left out. A file with no text is refused (`ParseError`).
 
-**Schema versions.** `source.toml` lists `formex-02`, `formex-03`, `formex-05`,
-`formex-06` and `xhtml`. The Formex schema file changes with each minor release
+**Schema versions.** `source.toml` lists `formex-01` to `formex-06` and `xhtml`. The Formex schema file changes with each minor release
 (`formex-05.55-20141201`, `formex-06.02.3-20250123`, `formex-06.02.4-20260721` were all
 served on 2026-12-14); those are compatible, so the family is the declared version and
 the full name is metadata. A family not listed is schema drift (W10 quarantines the run)
@@ -569,8 +571,28 @@ four languages, the directive gives 12 recitals and 33 articles, the regulation
 11 recitals, 6 articles and its annex. Their only elements not in the `formex-05` and `formex-06`
 fixtures are `ANNEX` (an annex file's root), `BLK`, `TI.BLK` and `GR.SEQ`, which
 render as lines like any block. Neither act has article subtitles (`STI.ART`), so their
-articles have no heading. `formex-01` and `formex-04` have not been seen; a file that
-declares one is schema drift until a sample has been read.
+articles have no heading.
+
+`formex-01` (`formex-01.01-20040501`, `formex-01.02-20040901`; the OJ of 2004 and 2005)
+and `formex-04` (`formex-04.00-20061031`; 2007 to 2009) were added on 2026-12-26 (W47),
+after the backfill that began on 2026-12-21 refused 6,582 files of them. All were read
+offline first: no error, a title in each, the same paths across the languages of 1,626 of
+1,643 acts, and the cells of all but 4 of 268,130 table rows without footnotes intact.
+
+**One header, several languages.** A page whose annexes are in other languages names
+those after its own: `DE EN EN EN` stands next to "Amtsblatt der Europäischen Union". The
+first code is the edition's, and it must match the reference.
+
+**Element bound (W47).** A parsed tree costs about 1 KB an element, whatever the file's
+size, so an XML or XHTML file of more than 450,000 elements is a `ParseError` before a
+tree is built. The count comes from the tags alone. Measured on 2026-12-26, parser only:
+
+| File | Elements | Peak memory |
+| --- | --- | --- |
+| the largest Formex file read | 174,000 | not measured |
+| an XHTML act of 35 MB, accepted | 423,000 | 466 MB |
+| an XHTML act of 72 MB, refused | 856,000 | 909 MB |
+| an XHTML act of 130 MB, refused | 1,550,000 | about 1,560 MB; it had the backfill killed at 1 GiB |
 
 **ZIP bounds.** A Formex ZIP is opened within bounds, so a hostile or broken archive is a
 `ParseError` naming the member before it can exhaust a worker's memory. The largest
@@ -622,6 +644,11 @@ refused both consolidations.
 - A consolidation that changes its base act (CELLAR corrects `based_on`) moves to
   another series; the expression under the old series stays until the owner takes it
   down.
+- Two acts of the 2026-12-21 backfill are over the element bound (5 files): Council
+  Decision 2012/196/EC and one more with tariff tables of up to 130 MB. They count as
+  parse failures and are not collected in those languages.
+- A ZIP whose images unpack to more than the bounds is refused, although the images are
+  never read: 47 files of 12 acts in the 2026-12-21 backfill.
 - Images are not text. A formula, a character the OJ typesets as an image (the
   consolidation of Regulation (EU) No 36/2012 has 696 such inline references) or a
   figure is an `INCL.ELEMENT` pointing at a TIFF in the ZIP; the text has nothing in its
@@ -645,8 +672,14 @@ reference's `hints`, as discovery builds it):
 | `feed_page` | a feed page passed to the parser: refused |
 | `formex02_directive_en` | Directive 2005/28/EC, `32005L0028`, English Formex `formex-02`: 12 recitals, 33 articles in chapters and sections, no article subtitles |
 | `formex03_regulation_en` | Regulation (EC) No 1950/2006, `32006R1950`, English Formex `formex-03`: 11 recitals, 6 articles and an annex file holding one long table with block titles (`TI.BLK`) |
+| `formex01_regulation_en` | Regulation (EC) No 2059/2004, `32004R2059`, English Formex `formex-01`: 7 recitals with footnotes, 1 article and an annex table |
+| `formex04_decision_en` | Decision 2008/331/EC, `32008D0331`, English Formex `formex-04`: 5 recitals, 2 articles and an annex table |
+| `xhtml_decision_with_agreement_en` | Decision 2006/914/EC, `32006D0914`, English XHTML of three documents: the decision, the agreement with Norway (`anx_1`) and its annex (`anx_2`) |
 
-The two older-schema cases were added on 2026-12-17 (W27) from run 2 on the home server
+The last three cases were added on 2026-12-26 (W47) from the files the backfill of
+2026-12-21 stored, with the references that run built from its SPARQL answers.
+
+The `formex-02` and `formex-03` cases were added on 2026-12-17 (W27) from run 2 on the home server
 (2026-12-16): the raw files are the bytes that run stored, byte-identical (sha256
 checked). No SPARQL answer was recorded with them and no live request was made, so their
 hints hold only what the Formex files state (the CELEX from `NO.DOC` and `LEGAL.VALUE`,

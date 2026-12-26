@@ -10,7 +10,8 @@ no test touches the network.
 import asyncio
 import importlib.util
 import json
-from collections.abc import AsyncIterator, Callable
+import logging
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -30,6 +31,18 @@ TESTS = Path(__file__).resolve().parents[1]
 TOY_DIR = TESTS / "collectors" / "toy_source"
 TOY_FIXTURES = TOY_DIR / "fixtures"
 TOY_HOST = "toy.example.test"
+
+
+@pytest.fixture(autouse=True)
+def restored_logging() -> Iterator[None]:
+    """Undo the log set-up of a one-off command (`lawc run` and the like): its handler
+    writes to the test's own stderr, which is closed when the test ends."""
+    root, client = logging.getLogger(), logging.getLogger("httpx2")
+    handlers, level, client_level = list(root.handlers), root.level, client.level
+    yield
+    root.handlers[:] = handlers
+    root.setLevel(level)
+    client.setLevel(client_level)
 
 
 def _load_db_conftest() -> ModuleType:

@@ -276,12 +276,76 @@ def test_a_reference_without_its_metadata_is_refused() -> None:
         parse("oj_c_notice_en", hints={})
 
 
-# --- the older Formex schemas: formex-02 (2005) and formex-03 (2006) ------------------- #
+# --- the older Formex schemas: formex-01 (2004) to formex-04 (2007 to 2009) ------------- #
 
 
 def test_source_toml_declares_every_formex_family_cellar_served() -> None:
-    """W27: run 2 on 2026-12-16 met formex-02 and formex-03; both read like formex-05."""
-    assert SCHEMAS == ("formex-02", "formex-03", "formex-05", "formex-06", "xhtml")
+    """W27 added formex-02 and formex-03; W47 formex-01 and formex-04, which the backfill
+    of 2026-12-21 refused 6,582 times. All read like formex-05."""
+    assert (*(f"formex-0{n}" for n in range(1, 7)), "xhtml") == SCHEMAS
+
+
+def test_a_formex_01_regulation_reads_its_articles_notes_and_annex_table() -> None:
+    document = parse("formex01_regulation_en")
+    assert document.expression.schema_version == "formex-01"
+    assert document.expression.metadata["schema_file"] == "formex-01.01-20040501"
+    assert document.expression.valid_from == date(2004, 12, 2)  # OJ L 357 of 2.12.2004
+    assert [p.path for p in document.provisions] == [
+        "txt",
+        *(f"rct_{n}" for n in range(1, 8)),
+        "art_1",
+        "anx_1",
+    ]
+    assert provision(document, "rct_1").text.endswith("\nnote 1: OJ L 196, 28.7.1999, p. 3.")
+    annex = provision(document, "anx_1")
+    assert annex.heading == "ANNEX"
+    assert annex.text.splitlines() == [
+        "QUANTITATIVE LIMITS",
+        "(tonnes)",
+        "Products | 2004",
+        "SA (flat products)",
+        "SA1 (coils) | 55228",
+        "SA1a (coils for re-rolling) | 5500",
+        "SA2 (heavy plate) | 852",
+        "SA3 (other flat products) | 80082",
+    ]
+
+
+def test_a_formex_04_decision_reads_its_articles_and_annex_table() -> None:
+    document = parse("formex04_decision_en")
+    assert document.expression.schema_version == "formex-04"
+    assert document.expression.metadata["schema_file"] == "formex-04.00-20061031"
+    assert document.expression.valid_from == date(2008, 4, 26)  # OJ L 114 of 26.4.2008
+    assert [p.path for p in document.provisions] == [
+        "txt",
+        *(f"rct_{n}" for n in range(1, 6)),
+        "art_1",
+        "art_2",
+        "anx_1",
+    ]
+    assert provision(document, "art_2").text == "This Decision is addressed to the Member States."
+    assert provision(document, "anx_1").text.splitlines()[-1] == (
+        "10. | BG 2612047 | \u2018Balgarsko sirene\u2019 OOD | "
+        "gr. Haskovo bul. \u2018Saedinenie\u2019 94"
+    )
+
+
+def test_an_xhtml_decision_keeps_the_agreement_and_the_annex_attached_to_it() -> None:
+    """A recorded page of three `eli-container`s (W47): the reader once kept the first."""
+    document = parse("xhtml_decision_with_agreement_en")
+    assert [p.path for p in document.provisions] == [
+        "txt",
+        *(f"rct_{n}" for n in range(1, 6)),
+        *(f"art_{n}" for n in range(1, 5)),
+        "anx_1",
+        "anx_2",
+    ]
+    agreement = provision(document, "anx_1")
+    assert agreement.heading is not None
+    assert agreement.heading.startswith("AGREEMENT between the European Community and the Kin")
+    assert "THE KINGDOM OF NORWAY (hereinafter referred to as Norway)" in agreement.text
+    assert provision(document, "anx_2").heading == "ANNEX"
+    assert provision(document, "anx_2").text.startswith("Norway's financial contribution\n1. |")
 
 
 def test_a_formex_02_directive_reads_like_a_formex_05_act() -> None:
@@ -612,8 +676,11 @@ def test_declared_schema_reads_the_main_document_of_each_fixture() -> None:
         "future_consolidation_en": "formex-06",
         "oj_c_notice_en": "formex-06",
         "oj_c_notice_xhtml": "xhtml",
+        "xhtml_decision_with_agreement_en": "xhtml",
+        "formex01_regulation_en": "formex-01",
         "formex02_directive_en": "formex-02",
         "formex03_regulation_en": "formex-03",
+        "formex04_decision_en": "formex-04",
         "feed_page": None,
     }
     for case, family in expected.items():

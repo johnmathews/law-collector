@@ -1135,6 +1135,18 @@ async def main_async(argv: Sequence[str] | None = None) -> int:
     return await _dispatch(args)
 
 
+LOGGED_ONE_OFFS = frozenset({"run", "backfill", "release", "reparse", "publish"})
+"""The commands that do a run's work in their own process, as a one-off container does."""
+
+
+def _log_to_stderr(settings: Settings) -> None:
+    """Log a one-off's work as JSON lines on stderr: stdout is its outcome alone. The HTTP
+    client's line a request is left out, or a backfill of 100,000 documents would push
+    everything else out of the container's rotated log."""
+    configure_logging(settings.log_level, sys.stderr)
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
+
+
 async def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "replay":
         return _replay(args)
@@ -1153,6 +1165,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         configure_logging(settings.log_level)
         await run_worker(settings)
         return EXIT_OK
+    if args.command in LOGGED_ONE_OFFS:
+        _log_to_stderr(settings)
     if args.command in {"run", "backfill"}:
         return await _run_or_backfill(args, settings)
     if args.command == "release":

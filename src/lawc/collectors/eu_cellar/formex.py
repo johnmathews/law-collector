@@ -301,13 +301,18 @@ def _recital_number(element: ET.Element) -> str | None:
     return number.text.strip().strip("()").strip() or None
 
 
+def annex_number(title_lines: list[str], position: int) -> str:
+    """The numeral that ends an annex's first title line (`ANNEX II`), else its position."""
+    numeral = title_lines[0].split()[-1] if title_lines and title_lines[0].split() else ""
+    return numeral if _ROMAN_OR_NUMBER.match(numeral) else str(position)
+
+
 def _annex(element: ET.Element, units: Units, position: int) -> None:
     title_element = element.find("TITLE")
     if title_element is None:
         title_element = next(element.iter("TITLE"), None)
     title_lines = render(title_element) if title_element is not None else []
-    numeral = title_lines[0].split()[-1] if title_lines and title_lines[0].split() else ""
-    number = numeral if _ROMAN_OR_NUMBER.match(numeral) else str(position)
+    number = annex_number(title_lines, position)
     lines: list[str] = []
     notes: list[str] = []
     for child in element:

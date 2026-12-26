@@ -1,0 +1,104 @@
+{
+  "ref": {
+    "native_id": "e0008971-2e6f-4bbf-9091-d755bf30e5d0",
+    "kind": "document",
+    "url": "https://publications.europa.eu/resource/cellar/e0008971-2e6f-4bbf-9091-d755bf30e5d0",
+    "expression_native_id": "e0008971-2e6f-4bbf-9091-d755bf30e5d0.en",
+    "language": "en",
+    "route": "sparql-acts-in-force",
+    "sha256": null,
+    "sha512": null,
+    "size": null,
+    "accept": "application/zip;mtype=fmx4",
+    "source_modified": "2026-11-12T23:57:39.322000Z",
+    "note": "Raw file stored by the EU backfill of 2026-12-21 to 2026-12-26 on the home server (byte-identical, sha256 checked); the hints are the reference that run built from its SPARQL answers.",
+    "hints": {
+      "cellar_id": "e0008971-2e6f-4bbf-9091-d755bf30e5d0",
+      "class": "resource_legal",
+      "language_code": "ENG",
+      "format": "fmx4",
+      "formats": [
+        "fmx4",
+        "xhtml"
+      ],
+      "metadata": {
+        "celex": [
+          "32004R2059"
+        ],
+        "date_document": [
+          "2004-10-04"
+        ],
+        "date_end_of_validity": [
+          "9999-12-31"
+        ],
+        "date_entry_into_force": [
+          "2004-12-05"
+        ],
+        "eli": [
+          "http://data.europa.eu/eli/reg/2004/2059/oj"
+        ],
+        "format": [
+          "DEU|fmx4",
+          "DEU|xhtml",
+          "ENG|fmx4",
+          "ENG|xhtml",
+          "FRA|fmx4",
+          "FRA|xhtml",
+          "NLD|fmx4",
+          "NLD|xhtml"
+        ],
+        "id_document": [
+          "celex:32004R2059",
+          "oj:JOL_2004_357_R_0001_01"
+        ],
+        "issue_collection": [
+          "http://publications.europa.eu/resource/authority/document-collection/OJ-L"
+        ],
+        "issue_date": [
+          "2004-12-02",
+          "2006-06-07"
+        ],
+        "modified": [
+          "2026-11-13T00:57:39.322+01:00"
+        ],
+        "sector": [
+          "3"
+        ],
+        "title": [
+          "BUL|Регламент (EO) № 2059/2004 на Съвета от 4 октомври 2004 година относно изменение на Решение № 1469/2002/ЕОВС на Комисията за администриране на някои ограничения върху вноса на някои стоманени изделия от Казахстан",
+          "CES|Nařízení Rady (ES) č. 2059/2004 ze dne 4. října 2004, kterým se mění rozhodnutí Komise č. 1469/2002/ESUO o uplatňování některých omezení dovozu určitých výrobků z oceli z Kazachstánu",
+          "DAN|Rådets forordning (EF) nr. 2059/2004 af 4. oktober 2004 om ændring af Kommissionens beslutning nr. 1469/2002/EKSF om forvaltning af visse restriktioner for indførslen af visse stålprodukter fra Kasakhstan",
+          "DEU|Verordnung (EG) Nr. 2059/2004 des Rates vom 4. Oktober 2004 zur Änderung des Beschlusses Nr. 1469/2002/EGKS der Kommission über Einfuhrbeschränkungen für bestimmte Eisen- und Stahlerzeugnisse aus Kasachstan",
+          "ELL|Κανονισμός (ΕΚ) αριθ. 2059/2004 του Συμβουλίου, της 4ης Οκτωβρίου 2004, για την τροποποίηση της απόφασης αριθ. 1469/2002/ΕΚΑΧ της Επιτροπής για τη διαχείριση ορισμένων περιορισμών κατά την εισαγωγή ορισμένων προϊόντων χάλυβα από το Καζακστάν",
+          "ENG|Council Regulation (EC) No 2059/2004 of 4 October 2004 amending Commission Decision No 1469/2002/ECSC on administering certain restrictions on imports of certain steel products from Kazakhstan",
+          "EST|Nõukogu määrus (EÜ) nr 2059/2004, 4. oktoober 2004, millega muudetakse komisjoni otsust nr 1469/2002/ESTÜ Kasahstanist pärinevate teatavate terasetoodete impordi suhtes kehtestatud teatavate piirangute haldamise kohta",
+          "FIN|Neuvoston asetus (EY) N:o 2059/2004, annettu 4 päivänä lokakuuta 2004, Kazakstanista tuotavia tiettyjä terästuotteita koskevien tiettyjen rajoitusten hallinnoinnista tehdyn komission päätöksen N:o 1469/2002/EHTY muuttamisesta",
+          "FRA|Règlement (CE) n° 2059/2004 du Conseil du 4 octobre 2004 modifiant la décision n° 1469/2002/CECA de la Commission relative ` l'administration de certaines restrictions ` l'importation de certains produits sidérurgiques en provenance du Kazakhstan",
+          "HRV|Uredba Vijeća (EZ) br. 2059/2004 od 4. listopada 2004. o izmjeni Odluke Komisije br. 1469/2002/EZUČ o upravljanju određenim ograničenjima na uvoz određenih proizvoda od čelika iz Kazakstana",
+          "HUN|A Tanács 2059/2004/EK rendelete (2004. október 4.) a Kazahsztánból származó egyes acéltermékek behozatalára vonatkozó korlátozásokról szóló 1469/2002/ESZAK bizottsági határozat módosításáról",
+          "ITA|Regolamento (CE) n. 2059/2004 del Consiglio, del 4 ottobre 2004, che modifica la decisione n. 1469/2002/CECA della Commissione relativa alla gestione di alcune restrizioni all'importazione di determinati prodotti di acciaio dal Kazakistan",
+          "LAV|Padomes Regula (EK) Nr. 2059/2004 (2004. gada 4. oktobris), ar ko groza Komisijas Lēmumu Nr. 1469/2002/EOTK par dažu ierobežojumu noteikšanu konkrētu tērauda produktu importam no Kazahstānas",
+          "LIT|2004 m. spalio 4 d. Tarybos reglamentas (EB) Nr. 2059/2004, iš dalies keičiantis Komisijos sprendimą Nr. 1469/2002/EAPB dėl tam tikrų plieno gaminių iš Kazachstano importui taikomų tam tikrų apribojimų administravimo",
+          "MLT|Ir-Regolament tal-Kunsill (KE) Nru 2059/2004 ta' l- 4 ta' Ottubru 2004 li jemenda d-Deċiżjoni tal-Kummissjoni Nru 1469/2002/KEFA dwar l-amministrazzjoni ta' ċerti restrizzjonijiet fuq l-importazzjoni ta' ċerti prodotti ta' l-azzar mill-Kazakastan",
+          "NLD|Verordening (EG) nr. 2059/2004 van de Raad van 4 oktober 2004 tot wijziging van Besluit 2002/1469/EGKS van de Commissie betreffende het beheer van bepaalde beperkingen op de invoer van bepaalde ijzer- en staalproducten uit Kazachstan",
+          "POL|Rozporządzenie Rady (WE) nr 2059/2004 z dnia 4 października 2004 r. zmieniające decyzję Komisji nr 1469/2002/EWWiS w sprawie ograniczeń przywozu niektórych wyrobów stalowych z Kazachstanu",
+          "POR|Regulamento (CE) n.° 2059/2004 do Conselho, de 4 de Outubro de 2004, que altera a Decisão n.° 1469/2002/CECA da Comissão relativa ` gestão de certas restrições `s importações de determinados produtos siderúrgicos originários do Cazaquistão",
+          "RON|Regulamentul (CE) nr. 2059/2004 al Consiliului din 4 octombrie 2004 de modificare a Deciziei nr. 1469/2002/CECO a Comisiei privind administrarea anumitor restricții la importul anumitor produse siderurgice din Kazahstan",
+          "SLK|Nariadenie Rady (ES) č. 2059/2004 zo 4. októbra 2004, ktorým sa mení a dopĺňa rozhodnutie Komisie č. 1469/2002/ESUO o zavedení určitých obmedzení na dovoz určitých výrobkov z ocele z Kazachstanu",
+          "SLV|Uredba Sveta (ES) št. 2059/2004 z dne 4. oktobra 2004 o spremembi Sklepa Komisije št. 1469/2002/ESPJ o upravljanju z nekaterimi omejitvami za uvoz nekaterih izdelkov iz jekla iz Kazahstana",
+          "SPA|Reglamento (CE) n° 2059/2004 del Consejo, de 4 de octubre de 2004, por el que se modifica la Decisión n° 1469/2002/CECA de la Comisión relativa a la gestión de determinadas restricciones a la importación de determinados productos siderúrgicos de Kazajstán",
+          "SWE|Rådets förordning (EG) nr 2059/2004 av den 4 oktober 2004 om ändring av kommissionens beslut nr 1469/2002/EKSG om förvaltning av vissa importbegränsningar för vissa stålprodukter från Kazakstan"
+        ],
+        "type": [
+          "http://publications.europa.eu/ontology/cdm#legislation_secondary",
+          "http://publications.europa.eu/ontology/cdm#regulation",
+          "http://publications.europa.eu/ontology/cdm#resource_legal",
+          "http://publications.europa.eu/ontology/cdm#work"
+        ]
+      }
+    }
+  },
+  "source_url": "https://publications.europa.eu/resource/cellar/e0008971-2e6f-4bbf-9091-d755bf30e5d0",
+  "retrieved_at": "2026-12-26T00:00:00+00:00",
+  "media_type": "application/zip"
+}
