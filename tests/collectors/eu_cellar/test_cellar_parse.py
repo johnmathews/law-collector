@@ -23,7 +23,7 @@ from lawc.collectors.base import (
     ParseError,
     RawSnapshot,
 )
-from lawc.collectors.eu_cellar import formex
+from lawc.collectors.eu_cellar import _xml, formex
 from lawc.collectors.eu_cellar.document import declared_schema, parse_document
 from lawc.collectors.registry import load_source_package
 from lawc.runs.replay import FixtureMeta
@@ -522,20 +522,29 @@ def test_the_member_count_is_bounded_far_above_real_acts() -> None:
         parse("oj_c_notice_en", _act(ARTICLE, extra=_images(limit - 1)))
 
 
-def test_a_member_over_the_size_bound_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", len(TIFF))
-    assert parse("oj_c_notice_en", _act(ARTICLE, extra={"a.tif": TIFF})).provisions
-    body = _act(ARTICLE, extra={"a.tif": TIFF + b"!"})
-    with pytest.raises(ParseError, match=f"a.tif unpacks to {len(TIFF) + 1} bytes, more than"):
+def test_an_xml_member_over_the_size_bound_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An XML member (W47): W36's version of this test used an image, which no longer counts."""
+    filler = bytes(2000)
+    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", len(filler))
+    assert parse("oj_c_notice_en", _act(ARTICLE, extra={"a.xml": filler})).provisions
+    body = _act(ARTICLE, extra={"a.xml": filler + b"!"})
+    with pytest.raises(ParseError, match=rf"a\.xml unpacks to {len(filler) + 1} bytes, more than"):
         parse("oj_c_notice_en", body)
     assert declared_schema(body) is None  # refused, not guessed
 
 
-def test_a_zip_over_the_total_bound_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_zip_whose_xml_is_over_the_total_bound_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The XML members alone make the total; the images next to them do not count (W47)."""
     body = _act(ARTICLE, extra=_images(3))
-    total = sum(info.file_size for info in zipfile.ZipFile(io.BytesIO(body)).infolist())
+    members = zipfile.ZipFile(io.BytesIO(body)).infolist()
+    total = sum(info.file_size for info in members if info.filename.endswith(".xml"))
+    monkeypatch.setattr(formex, "MAX_UNCOMPRESSED", total)
+    assert parse("oj_c_notice_en", body).provisions
     monkeypatch.setattr(formex, "MAX_UNCOMPRESSED", total - 1)
-    with pytest.raises(ParseError, match=f"unpacks to {total} bytes in all, more than {total - 1}"):
+    match = f"unpacks to {total} bytes of XML in all, more than {total - 1}"
+    with pytest.raises(ParseError, match=match):
         parse("oj_c_notice_en", body)
 
 
@@ -567,18 +576,32 @@ def test_an_image_over_the_ratio_no_longer_refuses_the_act() -> None:
     assert [(p.path, p.text) for p in document.provisions] == [("art_1", "In force.")]
 
 
-def test_an_image_over_the_ratio_still_counts_against_the_absolute_caps(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The size of each member and of all members are still checked for every member."""
+def test_images_do_not_count_against_the_size_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """W36 kept images inside the size bounds; W47 took them out. No image is ever
+    unpacked, and the rule refused 47 files of 12 acts whose XML was at most 2 MB."""
     image = bytes(2 * 1024 * 1024)
-    body = _act(ARTICLE, extra={"a.fmx.tif": image})
-    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", len(image) - 1)
-    with pytest.raises(ParseError, match=rf"a\.fmx\.tif unpacks to {len(image)} bytes, more than"):
-        parse("oj_c_notice_en", body)
-    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", 64 * 1024 * 1024)
-    monkeypatch.setattr(formex, "MAX_UNCOMPRESSED", len(image))
-    with pytest.raises(ParseError, match="bytes in all, more than"):
+    body = _act(ARTICLE, extra={"a.fmx.tif": image, "b.fmx.tif": image})
+    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", len(image) - 1)  # each image is over it
+    monkeypatch.setattr(formex, "MAX_UNCOMPRESSED", len(image))  # and so are both together
+    document = parse("oj_c_notice_en", body)
+    assert [(p.path, p.text) for p in document.provisions] == [("art_1", "In force.")]
+    with pytest.raises(ParseError, match=r"a\.fmx\.tif is not an XML member"):
+        formex.FormexZip(body).read("a.fmx.tif")
+
+
+def test_the_element_bound_covers_all_the_files_of_a_zip(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The act's tree is still held while each annex is read, so the bound is on the ZIP:
+    files each under it can be over it together."""
+    row = "<P>1</P>" * 30
+    descriptor = (
+        f'<DOC {SCHEMA}><FMX><DOC.MAIN.PUB><REF.PHYS FILE="X.xml"/></DOC.MAIN.PUB>'
+        '<DOC.SUB.PUB><REF.PHYS FILE="Y.xml"/></DOC.SUB.PUB></FMX></DOC>'
+    )
+    annex = f"<ANNEX><CONTENTS>{row}</CONTENTS></ANNEX>"
+    body = _act(ARTICLE + row, extra={"X.doc.fmx.xml": descriptor, "Y.xml": annex})
+    assert [p.path for p in parse("oj_c_notice_en", body).provisions] == ["art_1", "txt", "anx_1"]
+    monkeypatch.setattr(_xml, "MAX_ELEMENTS", 60)  # each file holds under 45
+    with pytest.raises(ParseError, match=r"the Formex ZIP holds about \d+ elements, more than 60"):
         parse("oj_c_notice_en", body)
 
 

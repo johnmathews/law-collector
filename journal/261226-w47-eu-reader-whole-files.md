@@ -16,7 +16,8 @@ No published text was affected: every live EU text comes from Formex.
 
 - **Later documents of a page are annexes**, as the annex files of a Formex ZIP are. Their articles stay lines of the annex, so an agreement's Article 1 never collides with the act's.
 - **The first language of a header is the edition's.** `DE EN EN EN` stands beside the German journal title.
-- **At most 450,000 elements a file**, counted from the tags before a tree is built. That peaks near 470 MB. Five files of two acts are over it and count as failures. Dropping unused attributes saved only 15%, so it was not worth the code.
+- **At most 450,000 elements a file, or a whole ZIP**, counted from the tags before a tree is built. That peaks near 470 MB. Five files of two acts are over it and count as failures. Dropping unused attributes saved only 15%, so it was not worth the code.
+- **Images no longer count towards a ZIP's size bounds.** W36 had kept them in; that refused 47 files of 12 acts with at most 2 MB of XML. The reader refuses to open an image, so its size costs nothing.
 - **One-off commands log to stderr**, without a line for each request.
 
 ## 3. How it was checked

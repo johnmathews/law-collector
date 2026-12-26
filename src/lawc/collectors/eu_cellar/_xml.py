@@ -23,10 +23,14 @@ MAX_ELEMENTS = 450_000
 """About 470 MB at the peak of parsing; docs/sources/eu-cellar.md §5 has the measurements."""
 
 
-def _check_elements(body: bytes, what: str) -> None:
-    """Refuse a file of too many elements, from its tags alone. Comments, declarations and
-    a `<` in CDATA count too, so the count is never below the true one."""
-    elements = body.count(b"<") - body.count(b"</")
+def count_elements(body: bytes) -> int:
+    """About how many elements a file holds, from its tags alone. Comments, declarations
+    and a `<` in CDATA count too."""
+    return body.count(b"<") - body.count(b"</")
+
+
+def check_elements(elements: int, what: str) -> None:
+    """Refuse more than `MAX_ELEMENTS`, before a tree is built."""
     if elements > MAX_ELEMENTS:
         msg = f"the {what} holds about {elements:,} elements, more than {MAX_ELEMENTS:,}"
         raise ParseError(msg)
@@ -34,7 +38,7 @@ def _check_elements(body: bytes, what: str) -> None:
 
 def read_xml(body: bytes, what: str, *, allow_doctype: bool = False) -> ET.Element:
     """The root element of `body`, or ParseError. `what` names the file in messages."""
-    _check_elements(body, what)
+    check_elements(count_elements(body), what)
     if _ENTITY.search(body):
         msg = f"refusing the {what}: it declares an ENTITY (entity expansion)"
         raise ParseError(msg)

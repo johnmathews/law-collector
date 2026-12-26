@@ -585,11 +585,12 @@ first code is the edition's, and it must match the reference.
 
 **Element bound (W47).** A parsed tree costs about 1 KB an element, whatever the file's
 size, so an XML or XHTML file of more than 450,000 elements is a `ParseError` before a
-tree is built. The count comes from the tags alone. Measured on 2026-12-26, parser only:
+tree is built. In a Formex ZIP the bound is on all the files read together, because the
+act's tree is still held while its annexes are read. The count comes from the tags alone. Measured on 2026-12-26, parser only:
 
 | File | Elements | Peak memory |
 | --- | --- | --- |
-| the largest Formex file read | 174,000 | not measured |
+| the largest Formex ZIP read | 174,000 | not measured |
 | an XHTML act of 35 MB, accepted | 423,000 | 466 MB |
 | an XHTML act of 72 MB, refused | 856,000 | 909 MB |
 | an XHTML act of 130 MB, refused | 1,550,000 | about 1,560 MB; it had the backfill killed at 1 GiB |
@@ -604,17 +605,19 @@ formulas and characters), 2.4 MB unpacked, the largest member 0.9 MB, the XML de
 | Bound | Value | Why |
 | --- | --- | --- |
 | members | 2,000 | five times the 389 of the largest act seen; a ZIP of thousands of tiny members is not an act |
-| one member, unpacked | 64 MiB | 70 times the largest seen (0.9 MB for a 136-page act), room for an act of several thousand pages |
-| all members, unpacked | 256 MiB | a hundred times the largest seen |
+| one XML member, unpacked | 64 MiB | 70 times the largest seen (0.9 MB for a 136-page act), room for an act of several thousand pages |
+| all XML members, unpacked | 256 MiB | a hundred times the largest seen |
 | expansion of one XML member over 1 MiB | 100 times | Formex XML deflates under 10 times; a zip bomb expands a thousand times or more. Images are not checked (below) |
 
-**Only the XML members get the expansion check (W36).** The parser reads the descriptor
+**Only the XML members are bounded in size and expansion (W36, W47).** The parser reads the descriptor
 and the act's XML files and nothing else, so only `.xml` members are ever decompressed.
 An image can deflate far more than 100 times: a mostly blank TIFF over 1 MiB reached 101
 to 202 times. The OJ backfill of 2026-12-19 (run 7) had 415 parse failures (0.56%), and
-the 50 its stats keep were all this guard on such an image, before this rule. Images still count against the member-size and total
-bounds, and `FormexZip.read` refuses a member that is not XML, so an unchecked member is
-never inflated.
+the 50 its stats keep were all this guard on such an image, before this rule. W36 kept images inside the size bounds; W47 took them out, because the
+sizes images declare had refused 47 files of 12 acts whose XML was at most 2 MB (one ZIP
+declares 4.7 GB of images). `FormexZip.read` refuses a member that is not XML, so an
+unchecked member is never inflated. The member count and the compression method are
+checked for every member, and the fetch layer bounds the archive itself.
 
 The sizes a ZIP declares are checked first, before anything is unpacked, as a cheap
 filter. A header can lie, though: a member that declares 1,000 bytes can inflate to far
@@ -647,8 +650,6 @@ refused both consolidations.
 - Two acts of the 2026-12-21 backfill are over the element bound (5 files): Council
   Decision 2012/196/EC and one more with tariff tables of up to 130 MB. They count as
   parse failures and are not collected in those languages.
-- A ZIP whose images unpack to more than the bounds is refused, although the images are
-  never read: 47 files of 12 acts in the 2026-12-21 backfill.
 - Images are not text. A formula, a character the OJ typesets as an image (the
   consolidation of Regulation (EU) No 36/2012 has 696 such inline references) or a
   figure is an `INCL.ELEMENT` pointing at a TIFF in the ZIP; the text has nothing in its
@@ -820,7 +821,7 @@ Verified on 2026-12-14:
   answers; run live on 2026-12-17, it printed the table in section 4.1.
 - **ZIP bounds (W36, 2026-12-19).** `test_cellar_parse.py`: an image over the expansion
   ratio no longer refuses its act; an XML member over it still does (seen red with the
-  check switched off); an image still counts against the member and total size bounds;
+  check switched off); an image still counted against the size bounds (until W47);
   a non-XML member is never read. `lawc replay eu_cellar`: 10/10, unchanged.
 - **Live discovery against SPARQL.** `uv run lawc discover eu_cellar --date 2026-12-11`
   (run on 2026-12-14 at 22:14 CET, so the window ran to Monday evening) found 773
