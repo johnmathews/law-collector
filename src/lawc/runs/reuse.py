@@ -57,6 +57,7 @@ from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.fetch import HashMismatchError
 from lawc.fetch.fetcher import verify_body
+from lawc.fetch.result import Integrity
 from lawc.pipeline.service import PipelineOutcome, run_pipeline
 from lawc.pipeline.verdicts import VerdictProvider
 from lawc.runs.jobs import run_lock_held
@@ -192,6 +193,10 @@ class ReusePlan:
         except BlobIntegrityError:
             return "damaged"
         except HashMismatchError:
+            return "hash_mismatch"
+        if checked.integrity is Integrity.UNVERIFIED:
+            # Hash and size both differ. Fresh from the source that is a stale declaration;
+            # for a stored file it means the source has other bytes now.
             return "hash_mismatch"
         return RawSnapshot.from_bytes(
             ref,

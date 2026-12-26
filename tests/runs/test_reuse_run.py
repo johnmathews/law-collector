@@ -63,6 +63,7 @@ def dated(toy: RegisteredSource, toy_api: "ToyApi") -> RegisteredSource:
                     update={
                         "source_modified": datetime.fromisoformat(modified) if modified else None,
                         "accept": item.get("accept"),
+                        "size": item.get("size"),
                     }
                 )
 
@@ -257,14 +258,18 @@ async def test_a_missing_or_damaged_file_is_fetched(
     assert (outcome.run.parsed, outcome.run.failed) == (1, 0)
 
 
+@pytest.mark.parametrize("sized", [False, True], ids=["hash", "hash-and-size"])
 async def test_a_file_that_fails_the_hash_now_declared_is_fetched(
-    run_env: RunEnvironment, dated: RegisteredSource, toy_api: "ToyApi"
+    run_env: RunEnvironment, dated: RegisteredSource, toy_api: "ToyApi", sized: bool
 ) -> None:
+    """With the size declared too, a fetch would keep such bytes as `unverified`: they are
+    what the source serves now. A stored file is not, so it is never reused."""
     _add(toy_api, "A")
     dead = await _dead_run(run_env, dated)
     new = toy_api.document("A", text="Nieuwe tekst.")
     toy_api.documents["A"] = new
-    _change(toy_api, "A", sha256=sha256_hex(new))  # the date did not move
+    declared = {"size": len(new)} if sized else {}
+    _change(toy_api, "A", sha256=sha256_hex(new), **declared)  # the date did not move
     toy_api.requests.clear()
 
     outcome, stats = await rerun_reusing(run_env, dated, dead, window=WINDOW, route="all")
