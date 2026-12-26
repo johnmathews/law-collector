@@ -1,0 +1,182 @@
+{
+  "work": {
+    "jurisdiction": "EU",
+    "native_id": "f516335b-bd75-43db-bad5-ec03de8b88c2",
+    "type": "resource_legal",
+    "aliases": [
+      {
+        "scheme": "cellar",
+        "value": "f516335b-bd75-43db-bad5-ec03de8b88c2"
+      },
+      {
+        "scheme": "celex",
+        "value": "32006D0914"
+      },
+      {
+        "scheme": "eli",
+        "value": "http://data.europa.eu/eli/dec/2006/914/oj"
+      }
+    ],
+    "metadata": {
+      "class": "resource_legal",
+      "cdm_types": [
+        "decision",
+        "legislation_secondary",
+        "resource_legal"
+      ],
+      "titles": {
+        "BUL": "Решение на Съвета от 13 ноември 2006 година относно сключването на Споразумението между Европейската общност и Кралство Норвегия относно ревизирането на размера на финансовата вноска на Норвегия, предвиден в Споразумението между Европейската общност и Кралство Норвегия за участието на Норвегия в работата на Европейския център за мониторинг на наркотици и наркомании (ЕЦМНН)",
+        "CES": "2006/914/ES: Rozhodnutí Rady ze dne 13. listopadu 2006 o uzavření Dohody mezi Evropským společenstvím a Norským královstvím o revizi výše finančního příspěvku Norska stanoveného v Dohodě mezi Evropským společenstvím a Norským královstvím o účasti Norska na práci Evropského monitorovacího centra pro drogy a drogovou závislost",
+        "DAN": "2006/914/EF: Rådets afgørelse af 13. november 2006 om indgåelse af en aftale mellem Det Europæiske Fællesskab og Kongeriget Norge om revision af størrelsen af Norges finansielle bidrag, der er fastsat i aftalen mellem Det Europæiske Fællesskab og Kongeriget Norge om Norges deltagelse i arbejdet inden for Det Europæiske Overvågningscenter for Narkotika og Narkotikamisbrug (EONN)",
+        "DEU": "2006/914/EG: Beschluss des Rates vom 13. November 2006 über den Abschluss eines Abkommens zwischen der Europäischen Gemeinschaft und dem Königreich Norwegen zur Änderung des Finanzbeitrags Norwegens gemäß dem Abkommen zwischen der Europäischen Gemeinschaft und dem Königreich Norwegen über die Beteiligung Norwegens an der Arbeit der Europäischen Beobachtungsstelle für Drogen und Drogensucht (EBDD)",
+        "ELL": "2006/914/ΕΚ: Απόφαση του Συμβουλίου, της 13ης Νοεμβρίου 2006 , σχετικά με τη σύναψη της συμφωνίας μεταξύ της Ευρωπαϊκής Κοινότητας και του Βασιλείου της Νορβηγίας για την επανεξέταση του ύψους της χρηματοδοτικής συνεισφοράς της Νορβηγίας που προβλέπεται στη συμφωνία μεταξύ της Ευρωπαϊκής Κοινότητας και του Βασιλείου της Νορβηγίας για τη συμμετοχή της Νορβηγίας στις εργασίες του Ευρωπαϊκού Κέντρου Παρακολούθησης Ναρκωτικών και Τοξικομανίας (ΕΚΠΝΤ)",
+        "ENG": "2006/914/EC: Council Decision of 13 November 2006 concerning the conclusion of the Agreement between the European Community and Kingdom of Norway on the revision of the amount of the financial contribution from Norway provided for in the Agreement between the European Community and the Kingdom of Norway on the participation of Norway in the work of the European Monitoring Centre for Drugs and Drug Addiction (EMCDDA)",
+        "EST": "2006/914/EÜ: Nõukogu otsus, 13. november 2006 , kokkuleppes Euroopa Ühenduse ja Norra Kuningriigi vahel (Norra osalemise kohta Narkootikumide ja Narkomaania Euroopa Järelevalvekeskuse töös) sätestatud Norra osamaksu suuruse läbivaatamist käsitleva Euroopa Ühenduse ja Norra Kuningriigi vahelise kokkuleppe sõlmimise kohta",
+        "FIN": "2006/914/EY: Neuvoston päätös, tehty 13 päivänä marraskuuta 2006 , Norjan osallistumisesta Euroopan huumausaineiden ja niiden väärinkäytön seurantakeskuksen toimintaan Euroopan yhteisön ja Norjan välillä tehdyssä sopimuksessa määrätyn Norjan rahoitusosuuden tarkistamista koskevan Euroopan yhteisön ja Norjan välisen sopimuksen tekemisestä",
+        "FRA": "2006/914/CE: Décision du Conseil du 13 novembre 2006 relative à la conclusion de l'accord entre la Communauté européenne et le Royaume de Norvège sur la révision du montant de la contribution financière de la Norvège prévue dans l'accord entre la Communauté européenne et le Royaume de Norvège concernant la participation de la Norvège aux travaux de l'Observatoire européen des drogues et des toxicomanies (OEDT)",
+        "HRV": "2006/914/EZ: Odluka Vijeća od 13. studenoga 2006. u vezi sa sklapanjem Sporazuma između Europske zajednice i Kraljevine Norveške o reviziji iznosa financijskog doprinosa Kraljevine Norveške predviđenog Sporazumom između Europske zajednice i Kraljevine Norveške o sudjelovanju Norveške u radu Europskog centra za praćenje droga i ovisnosti o drogama (EMCDDA)",
+        "HUN": "2006/914/EK: A Tanács határozata ( 2006. november 13. ) az Európai Közösség és a Norvég Királyság között létrejött, Norvégiának a Kábítószerek és a Kábítószer-függőség Európai Megfigyelőközpontja (KKEM) munkájában történő részvételéről szóló megállapodás szerinti norvégiai pénzügyi hozzájárulás összegének felülvizsgálatáról szóló, az Európai Közösség és a Norvég Királyság közötti megállapodás megkötéséről",
+        "ITA": "2006/914/CE: Decisione del Consiglio, del 13 novembre 2006 , relativa alla conclusione di un accordo tra la Comunità europea e la Norvegia sulla revisione dell’importo del contributo finanziario della Norvegia previsto dall’accordo tra la Comunità europea e il Regno di Norvegia sulla partecipazione della Norvegia all’attività dell’Osservatorio europeo delle droghe e delle tossicodipendenze (OEDT)",
+        "LAV": "2006/914/EK: Padomes Lēmums ( 2006. gada 13. novembris ) par to, lai noslēgtu Nolīgumu starp Eiropas Kopienu un Norvēģijas Karalisti par Norvēģijas finansiālā ieguldījuma summas pārskatīšanu, kas paredzēta Nolīgumā starp Eiropas Kopienu un Norvēģijas Karalisti par Norvēģijas līdzdalību Eiropas Narkotiku un narkomānijas uzraudzības centra ( EMCDDA ) darbā",
+        "LIT": "2006/914/EB: 2006 m. lapkričio 13 d. Tarybos sprendimas dėl Europos bendrijos ir Norvegijos Karalystės susitarimo dėl Norvegijos finansinio įnašo sumos, numatytos Europos bendrijos ir Norvegijos Karalystės susitarime dėl Norvegijos dalyvavimo Europos narkotikų ir narkomanijos stebėsenos centro (EMCDDA) veikloje, pakeitimo sudarymo",
+        "MLT": "Deċiżjoni tal-Kunsill tat- 13 ta’ Novembru 2006 dwar il-konklużjoni tal-Ftehim bejn il-Komunità Ewropea u r-Renju tan-Norveġja dwar ir-reviżjoni ta' l-ammont tal-kontribuzzjoni finanzjarja min-Norveġja prevista fil-Ftehim bejn il-Komunità Ewropea u r-Renju tan-Norveġja dwar il-parteċipazzjoni tan-Norveġja fix-xogħol taċ-Ċentru Ewropew għall-Monitoraġġ tad-Droga u d-Dipendenza fuq id-Droga (EMCDDA)",
+        "NLD": "2006/914/EG: Besluit van de Raad van 13 november 2006 betreffende het sluiten van een overeenkomst tussen de Europese Gemeenschap en het Koninkrijk Noorwegen over de herziening van het bedrag van de financiële bijdrage van Noorwegen uit hoofde van de Overeenkomst tussen de Europese Gemeenschap en het Koninkrijk Noorwegen betreffende de deelneming van Noorwegen aan de werkzaamheden van het Europees Waarnemingscentrum voor drugs en drugsverslaving (EWDD)",
+        "POL": "2006/914/WE: Decyzja Rady z dnia 13 listopada 2006 r. dotycząca zawarcia Porozumienia między Wspólnotą Europejską a Królestwem Norwegii w sprawie zmiany kwoty wkładu finansowego Norwegii przewidzianej w Porozumieniu między Wspólnotą Europejską a Królestwem Norwegii w sprawie udziału Norwegii w pracach Europejskiego Centrum Monitorowania Narkotyków i Narkomanii (ECMNiN)",
+        "POR": "2006/914/CE: Decisão do Conselho, de 13 de Novembro de 2006 , relativa à celebração do Acordo entre a Comunidade Europeia e o Reino da Noruega sobre a revisão do montante da contribuição financeira da Noruega prevista no Acordo entre a Comunidade Europeia e o Reino da Noruega relativo à participação da Noruega nos trabalhos do Observatório Europeu da Droga e da Toxicodependência (OEDT)",
+        "RON": "Decizia Consiliului din 13 noiembrie 2006 referitoare la încheierea Acordului între Comunitatea Europeană și Regatul Norvegiei privind revizuirea valorii contribuției financiare a Norvegiei prevăzută în Acordul între Comunitatea Europeană și Regatul Norvegiei privind participarea Norvegiei la lucrările Observatorului European pentru Droguri și Toxicomanie (OEDT)",
+        "SLK": "2006/914/ES: Rozhodnutie Rady z 13. novembra 2006 o uzavretí Dohody medzi Európskym spoločenstvom a Nórskym kráľovstvom o úprave výšky finančného príspevku Nórska stanoveného v Dohode medzi Európskym spoločenstvom a Nórskym kráľovstvom o účasti Nórska na práci Európskeho monitorovacieho centra pre drogy a drogovú závislosť (EMCDDZ)",
+        "SLV": "2006/914/ES: Sklep Sveta z dne 13. novembra 2006 o sklenitvi Sporazuma med Evropsko skupnostjo in Kraljevino Norveško o popravku zneska finančnega prispevka Norveške, predvidenega v Sporazumu med Evropsko skupnostjo in Kraljevino Norveško o udeležbi Kraljevine Norveške pri delu Evropskega centra za spremljanje drog in zasvojenosti z drogami (EMCDDA)",
+        "SPA": "2006/914/CE: Decisión del Consejo, de 13 de noviembre de 2006 , relativa a la celebración del Acuerdo entre la Comunidad Europea y el Reino de Noruega sobre la revisión del importe de la contribución financiera de Noruega prevista en el Acuerdo entre la Comunidad Europea y el Reino de Noruega relativo a la participación de Noruega en las actividades del Observatorio Europeo de la Droga y las Toxicomanías (OEDT)",
+        "SWE": "2006/914/EG: Rådets beslut av den 13 november 2006 om ingående av ett avtal mellan Europeiska gemenskapen och Konungariket Norge om översyn av Norges ekonomiska bidrag enligt avtalet mellan Europeiska gemenskapen och Konungariket Norge om Norges deltagande i arbetet vid Europeiska centrumet för kontroll av narkotika och narkotikamissbruk (ECNN)"
+      },
+      "languages": [
+        "BUL",
+        "CES",
+        "DAN",
+        "DEU",
+        "ELL",
+        "ENG",
+        "EST",
+        "FIN",
+        "FRA",
+        "HRV",
+        "HUN",
+        "ITA",
+        "LAV",
+        "LIT",
+        "MLT",
+        "NLD",
+        "POL",
+        "POR",
+        "RON",
+        "SLK",
+        "SLV",
+        "SPA",
+        "SWE"
+      ],
+      "sector": "3",
+      "celex": "32006D0914",
+      "date_document": "2006-11-13",
+      "dates_entry_into_force": [
+        "2006-11-13"
+      ],
+      "oj_collection": "OJ-L"
+    }
+  },
+  "expression": {
+    "native_id": "f516335b-bd75-43db-bad5-ec03de8b88c2.en",
+    "language": "en",
+    "title": "2006/914/EC: Council Decision of 13 November 2006 concerning the conclusion of the Agreement between the European Community and Kingdom of Norway on the revision of the amount of the financial contribution from Norway provided for in the Agreement between the European Community and the Kingdom of Norway on the participation of Norway in the work of the European Monitoring Centre for Drugs and Drug Addiction (EMCDDA)",
+    "valid_from": "2006-12-12",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2006-12-12",
+    "gazette_ref": null,
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "http://data.europa.eu/eli/dec/2006/914/oj/eng/pdf",
+    "source_url": "https://publications.europa.eu/resource/cellar/f516335b-bd75-43db-bad5-ec03de8b88c2",
+    "retrieved_at": "2026-12-26T00:00:00Z",
+    "raw_sha256": "ebb735d285ff4a9878314248e53289ad13482f50953718fd6c43e71be0ce372f",
+    "source_format": "xhtml",
+    "schema_version": "xhtml",
+    "metadata": {
+      "format": "xhtml"
+    }
+  },
+  "provisions": [
+    {
+      "path": "txt",
+      "number": null,
+      "heading": null,
+      "text": "COUNCIL DECISION\nof 13 November 2006\nconcerning the conclusion of the Agreement between the European Community and Kingdom of Norway on the revision of the amount of the financial contribution from Norway provided for in the Agreement between the European Community and the Kingdom of Norway on the participation of Norway in the work of the European Monitoring Centre for Drugs and Drug Addiction (EMCDDA)\n(2006/914/EC)\nTHE COUNCIL OF THE EUROPEAN UNION,\nHaving regard to the Treaty establishing the European Community, and in particular Article 152 in conjunction with the first sentence of the first subparagraph of Article 300(2) and the first subparagraph of Article 300(3) thereof,\nHaving regard to the proposal from the Commission,\nHaving regard to the opinion of the European Parliament (1),\nWhereas:\nHAS DECIDED AS FOLLOWS:\nDone at Brussels, 13 November 2006.\nFor the Council\nThe President\nE. TUOMIOJA\n(1) Opinion delivered on 24 October 2006 (not yet published in the Official Journal).\n(2) OJ L 36, 12.2.1993, p. 1. Regulation as last amended by Regulation (EC) No 1651/2003 (OJ L 245, 29.9.2003, p. 30).\n(3) OJ L 257, 11.10.2000, p. 24."
+    },
+    {
+      "path": "rct_1",
+      "number": "1",
+      "heading": null,
+      "text": "(1) | Council Regulation (EEC) No 302/93 of 8 February 1993 on the establishment of a European Monitoring Centre for Drugs and Drug Addiction (2) provides, in Article 13 thereof, that the Centre is to be open to the participation of non-Community countries which share the Community's interests and those of its Member States in the Centre's objectives and work."
+    },
+    {
+      "path": "rct_2",
+      "number": "2",
+      "heading": null,
+      "text": "(2) | The Agreement between the European Community and the Kingdom of Norway on the participation of Norway in the work of the European Monitoring Centre for Drugs and Drug Addiction (3) was signed on 19 October 2000 and entered into force on 1 January 2001. Article 5 of that Agreement provides for the financial contribution from Norway to the work of the European Monitoring Centre for Drugs and Drug Addiction (EMCDDA)."
+    },
+    {
+      "path": "rct_3",
+      "number": "3",
+      "heading": null,
+      "text": "(3) | Norway has requested the revision of its financial contribution to the work of the EMCDDA, following the enlargement of the European Union."
+    },
+    {
+      "path": "rct_4",
+      "number": "4",
+      "heading": null,
+      "text": "(4) | The Commission has negotiated on behalf of the Community an Agreement with Norway on the revision of the amount of the financial contribution from Norway provided for in the Agreement between the European Community and the Kingdom of Norway on the participation of Norway in the work of the European Monitoring Centre for Drugs and Drug Addiction."
+    },
+    {
+      "path": "rct_5",
+      "number": "5",
+      "heading": null,
+      "text": "(5) | The Agreement initialled on 11 November 2005 should be approved,"
+    },
+    {
+      "path": "art_1",
+      "number": "1",
+      "heading": null,
+      "text": "The Agreement between the European Community and the Kingdom of Norway on the revision of the amount of the financial contribution from Norway provided for in the Agreement between the European Community and the Kingdom of Norway on the participation of Norway in the work of the European Monitoring Centre for Drugs and Drug Addiction (EMCDDA) is hereby approved on behalf of the Community.\nThe text of the Agreement is attached to this Decision."
+    },
+    {
+      "path": "art_2",
+      "number": "2",
+      "heading": null,
+      "text": "The President of the Council is hereby authorised to designate the person(s) empowered to sign the Agreement in order to bind the Community."
+    },
+    {
+      "path": "art_3",
+      "number": "3",
+      "heading": null,
+      "text": "The President of the Council is hereby authorised to designate the person(s) empowered to transmit the diplomatic note provided for in Article 3 of the Agreement."
+    },
+    {
+      "path": "art_4",
+      "number": "4",
+      "heading": null,
+      "text": "This Decision shall be published in the Official Journal of the European Union."
+    },
+    {
+      "path": "doc_1",
+      "number": null,
+      "heading": "AGREEMENT between the European Community and the Kingdom of Norway on the revision of the amount of the financial contribution from Norway provided for in the Agreement between the European Community and the Kingdom of Norway on the participation of Norway in the work of the European Monitoring Centre for Drugs and Drug Addiction (EMCDDA)",
+      "text": "THE EUROPEAN COMMUNITY (hereinafter referred to as the Community),\nof the one part,\nAND THE KINGDOM OF NORWAY (hereinafter referred to as Norway),\nof the other part,\nRECALLING the Agreement between the European Community and the Kingdom of Norway on the participation of Norway in the work of the European Monitoring Centre for Drugs and Drug Addiction (EMCDDA), which was signed on 19 October 2000 and entered into force on 1 January 2001, and in particular Article 5 thereof which lays down Norway's financial contribution to the work of the EMCDDA;\nCONSIDERING THAT Norway has requested the revision of its financial contribution to the work of the EMCDDA in view of the enlargement of the European Union;\nHAVE DECIDED TO CONCLUDE THIS AGREEMENT:\nArticle 1\nArticle 5 of the Agreement between the European Community and the Kingdom of Norway on the participation of Norway in the work of the EMCDDA shall be replaced by the following:\n‘Article 5\nNorway shall contribute financially to the activities of the Centre in accordance with the provisions laid down in the Annex to this Agreement, which shall form an integral part thereof.’.\nArticle 2\nThe Annex to this Agreement shall become the Annex to the Agreement between the European Community and the Kingdom of Norway on the participation of Norway in the work of the EMCDDA.\nThe formula set out in the Annex shall apply to the calculation of Norway's financial contribution to the EMCDDA's budget as from the beginning of the year in which this Agreement enters into force.\nArticle 3\nThis Agreement shall enter into force on the first day of the second month following the date of receipt of the latter diplomatic note confirming that legal requirements of the respective Contracting Party concerning the entry into force of the Agreement have been fulfilled."
+    },
+    {
+      "path": "anx_1",
+      "number": "1",
+      "heading": "ANNEX",
+      "text": "Norway's financial contribution\n1. | In order to take account of possible future enlargement of the European Union and to avoid further adjustments, the formula for the calculation of Norway's contribution will be as follows: Amount of the Community subsidy excluding Reitox financing/(Number of Member States of the European Union + 1) – 10 %.\n2. | The financial contribution from Norway must not be less than EUR 271 000 (2004 prices) irrespective of the number of Member States of the Union. This amount corresponds to the cost of enlargement per country as estimated by the EMCDDA in 2001. That amount will be subject to a technical adjustment each year based on price trends and gross national income (GNI) in the European Union."
+    }
+  ]
+}

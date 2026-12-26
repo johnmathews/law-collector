@@ -1,7 +1,8 @@
 """Formex 4, as CELLAR serves it: a ZIP of a descriptor and the act's XML files.
 
 `read_formex` opens the ZIP as a `FormexZip`, which keeps it within bounds (members,
-compression method, size of each and in all, how far each XML member expands) and reads
+compression method, and for the XML members their size, each and in all, and how far each
+expands) and reads
 only the XML members, in chunks, counting what they unpack, so a hostile or broken
 archive is a `ParseError` before it can exhaust memory. It reads the descriptor
 (`*.doc.xml` or `*.doc.fmx.xml`) for the main file and the annex files in order, and
@@ -27,7 +28,7 @@ import zlib
 from dataclasses import dataclass, field
 
 from lawc.collectors.base import ParseError
-from lawc.collectors.eu_cellar._xml import read_xml
+from lawc.collectors.eu_cellar._xml import check_elements, count_elements, read_xml
 from lawc.collectors.eu_cellar.text import Units, render, render_notes
 
 ZIP_MAGIC = b"PK\x03\x04"
@@ -39,15 +40,18 @@ ZIP_MAGIC = b"PK\x03\x04"
 # `read()` inflates up to 1 GiB before it truncates to the declared size. So members are
 # read in chunks of `CHUNK`, and the bytes read are counted against the same bounds.
 MAX_MEMBERS = 2_000
-MAX_MEMBER_SIZE = 64 * 1024 * 1024
-MAX_UNCOMPRESSED = 256 * 1024 * 1024
+# W47 halved the first and quartered the second: 64 MiB of text in one member peaked at
+# 1,026 MB, 32 MiB at 465 MB, and the most XML in an accepted ZIP is 5.2 MB.
+MAX_MEMBER_SIZE = 32 * 1024 * 1024
+MAX_UNCOMPRESSED = 64 * 1024 * 1024
 MAX_RATIO = 100
 MIN_RATIO_SIZE = 1024 * 1024  # a member up to this size is harmless whatever its ratio
 # The members the parser reads: the descriptor and the act's XML files. Only these are
-# decompressed, so only these get the expansion check; an image (`.fmx.tif`) can deflate
-# far more than 100 times (run 7 of 2026-12-19 had 415 parse failures, and the 50 its
-# stats keep were all this guard on an image, W36) and is never read. Every member still
-# counts against the size bounds above.
+# decompressed (`read` refuses any other), so only these are bounded in size and
+# expansion. An image (`.fmx.tif`) can deflate far more than 100 times: W36 took images out
+# of the expansion check and kept them in the size bounds. W47 took them out of those too:
+# the sizes images declare had refused 47 files of 12 acts whose XML was at most 2 MB. The
+# member count and the compression method are still checked for every member.
 _READ_SUFFIX = ".xml"
 CHUNK = 64 * 1024
 _METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})  # what CELLAR uses
@@ -98,11 +102,15 @@ class FormexZip:
             raise ParseError(msg)
         for info in infos:
             _check_member(info)
-        total = sum(info.file_size for info in infos)
+        total = sum(info.file_size for info in infos if _is_read(info.filename))
         if total > MAX_UNCOMPRESSED:
-            msg = f"the Formex ZIP unpacks to {total} bytes in all, more than {MAX_UNCOMPRESSED}"
+            msg = (
+                f"the Formex ZIP unpacks to {total} bytes of XML in all, "
+                f"more than {MAX_UNCOMPRESSED}"
+            )
             raise ParseError(msg)
         self._unpacked = 0  # bytes read so far, across members
+        self._elements = 0  # elements parsed so far, across members
 
     def names(self) -> list[str]:
         return self._zip.namelist()
@@ -139,7 +147,12 @@ class FormexZip:
         return b"".join(chunks)
 
     def xml(self, name: str) -> ET.Element:
-        return read_xml(self.read(name), f"Formex file {name}")
+        """The member's tree. The element bound is on the ZIP, not on each file: the act's
+        tree is still held while its annexes are read."""
+        body = self.read(name)
+        self._elements += count_elements(body)
+        check_elements(self._elements, "Formex ZIP")
+        return read_xml(body, f"Formex file {name}")
 
 
 def _is_read(name: str) -> bool:
@@ -147,8 +160,8 @@ def _is_read(name: str) -> bool:
 
 
 def _check_member(info: zipfile.ZipInfo) -> None:
-    """One member's header within the method and size bounds, and for a member the parser
-    reads within the expansion bound, or ParseError."""
+    """One member's header within the method bound, and for a member the parser reads
+    within the size and expansion bounds, or ParseError."""
     name, size = info.filename, info.file_size
     if info.compress_type not in _METHODS:
         msg = (
@@ -156,11 +169,11 @@ def _check_member(info: zipfile.ZipInfo) -> None:
             "only stored (0) and deflated (8) are read"
         )
         raise ParseError(msg)
+    if not _is_read(name):
+        return
     if size > MAX_MEMBER_SIZE:
         msg = f"the Formex ZIP member {name} unpacks to {size} bytes, more than {MAX_MEMBER_SIZE}"
         raise ParseError(msg)
-    if not _is_read(name):
-        return
     if size > MIN_RATIO_SIZE and size > MAX_RATIO * max(info.compress_size, 1):
         msg = (
             f"the Formex ZIP member {name} expands {size // max(info.compress_size, 1)} times "

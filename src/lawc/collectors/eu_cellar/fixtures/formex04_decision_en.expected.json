@@ -1,0 +1,167 @@
+{
+  "work": {
+    "jurisdiction": "EU",
+    "native_id": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c",
+    "type": "resource_legal",
+    "aliases": [
+      {
+        "scheme": "cellar",
+        "value": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c"
+      },
+      {
+        "scheme": "celex",
+        "value": "32008D0331"
+      },
+      {
+        "scheme": "eli",
+        "value": "http://data.europa.eu/eli/dec/2008/331/oj"
+      },
+      {
+        "scheme": "oj",
+        "value": "JOL_2008_114_R_0097_01"
+      }
+    ],
+    "metadata": {
+      "class": "resource_legal",
+      "cdm_types": [
+        "decision",
+        "legislation_secondary",
+        "resource_legal"
+      ],
+      "titles": {
+        "BUL": "2008/331/ЕО: Решение на Комисията от 23 април 2008 година за изменение на допълнението към приложение VI към Акта за присъединяване на България и Румъния по отношение на определени млекопреработвателни предприятия в България (нотифицирано под номер C(2008) 1572) (Текст от значение за ЕИП)",
+        "CES": "2008/331/ES: Rozhodnutí Komise ze dne 23. dubna 2008, kterým se mění dodatek k příloze VI aktu o přistoupení Bulharska a Rumunska, pokud jde o některá zařízení na zpracování mléka v Bulharsku (oznámeno pod číslem K(2008) 1572) (Text s významem pro EHP)",
+        "DAN": "2008/331/EF: Kommissionens beslutning af 23. april 2008 om ændring af tillægget til bilag VI til akten vedrørende Bulgariens og Rumæniens tiltrædelse for så vidt angår visse mejerivirksomheder i Bulgarien (meddelt under nummer K(2008) 1572) (EØS-relevant tekst)",
+        "DEU": "2008/331/EG: Entscheidung der Kommission vom 23. April 2008 zur Änderung der Anlage zu Anhang VI der Akte über den Beitritt Bulgariens und Rumäniens hinsichtlich bestimmter milchverarbeitender Betriebe in Bulgarien (Bekannt gegeben unter Aktenzeichen K(2008) 1572) (Text von Bedeutung für den EWR)",
+        "ELL": "2008/331/ΕΚ: Απόφαση της Επιτροπής της 23ης Απριλίου 2008 για την τροποποίηση του προσαρτήματος του παραρτήματος VI της πράξης προσχώρησης της Βουλγαρίας και της Ρουμανίας όσον αφορά ορισμένες εγκαταστάσεις μεταποίησης γάλακτος στη Βουλγαρία [κοινοποιηθείσα υπό τον αριθμό Ε(2008) 1572] (Κείμενο που παρουσιάζει ενδιαφέρον για τον ΕΟΧ)",
+        "ENG": "2008/331/EC: Commission Decision of 23 April 2008 amending the Appendix to Annex VI to the Act of Accession of Bulgaria and Romania as regards certain milk processing establishments in Bulgaria (notified under document number C(2008) 1572) (Text with EEA relevance)",
+        "EST": "2008/331/EÜ: Komisjoni otsus, 23. aprill 2008, millega muudetakse Bulgaaria ja Rumeenia ühinemisakti VI lisa liidet seoses teatavate Bulgaaria piimatöötlemisettevõtetega (teatavaks tehtud numbri K(2008) 1572 all) (EMPs kohaldatav tekst)",
+        "FIN": "2008/331/EY: Komission päätös , tehty 23 päivänä huhtikuuta 2008, Bulgarian ja Romanian liittymisasiakirjan liitteen VI lisäyksen muuttamisesta tiettyjen Bulgariassa sijaitsevien maidonjalostamoiden osalta (tiedoksiannettu numerolla K(2008) 1572) (ETA:n kannalta merkityksellinen teksti)",
+        "FRA": "2008/331/CE: Décision de la Commission du 23 avril 2008 modifiant l’appendice à l’annexe VI de l’acte d’adhésion de la Bulgarie et de la Roumanie en ce qui concerne certains établissements de transformation du lait situés en Bulgarie [notifiée sous le numéro C(2008) 1572] (Texte présentant de l'intérêt pour l'EEE)",
+        "HUN": "2008/331/EK: A Bizottság határozata (2008. április 23.) Bulgária és Románia csatlakozási okmánya VI. melléklete függelékének egyes bolgár tejfeldolgozó létesítmények tekintetében történő módosításáról (az értesítés a C(2008) 1572. számú dokumentummal történt) (EGT-vonatkozású szöveg)",
+        "ITA": "2008/331/CE: Decisione della Commissione del 23 aprile 2008 che modifica l’appendice dell’allegato VI dell’atto di adesione della Bulgaria e della Romania per quanto riguarda alcuni stabilimenti di trasformazione del latte in Bulgaria [notificata con il numero C(2008) 1572] (Testo rilevante ai fini del SEE)",
+        "LAV": "2008/331/EK: Komisijas Lēmums (2008. gada 23. aprīlis), ar ko groza Bulgārijas un Rumānijas Pievienošanās akta VI pielikuma papildinājumu attiecībā uz dažiem piena pārstrādes uzņēmumiem Bulgārijā (izziņots ar dokumenta numuru K(2008) 1572) (Dokuments attiecas uz EEZ)",
+        "LIT": "2008/331/EB: Komisijos sprendimas 2008 m. balandžio 23 d. iš dalies keičiantis Bulgarijos ir Rumunijos stojimo akto VI priedo priedėlio nuostatas, taikomas tam tikroms Bulgarijos pieno perdirbimo įmonėms (pranešta dokumentu Nr. C(2008) 1572) (Tekstas svarbus EEE)",
+        "MLT": "2008/331/KE: Deċiżjoni tal-Kummissjoni tat-23 ta’ April 2008 li temenda l-Appendiċi ta’ l-Anness VI ta’ l-Att ta’ Adeżjoni tal-Bulgarija u r-Rumanija f’dak li għandu x’jaqsam ma’ stabbilimenti ta’ l-ipproċessar tal-ħalib fil-Bulgarija (notifikata taħt id-dokument numru C(2008) 1572) (Test b’relevanza għaż-ŻEE)",
+        "NLD": "2008/331/EG: Beschikking van de Commissie van 23 april 2008 tot wijziging van het aanhangsel bij bijlage VI bij de Akte van toetreding van Bulgarije en Roemenië wat bepaalde melkverwerkingsinrichtingen in Bulgarije betreft (Kennisgeving geschied onder nummer C(2008) 1572) (Voor de EER relevante tekst)",
+        "POL": "2008/331/WE: Decyzja Komisji z dnia 23 kwietnia 2008 r.zmieniająca dodatek do załącznika VI do Aktu przystąpienia Bułgarii i Rumunii w odniesieniu do niektórych zakładów mleczarskich w Bułgarii (notyfikowana jako dokument nr C(2008) 1572) (Tekst mający znaczenie dla EOG)",
+        "POR": "2008/331/CE: Decisão da Comissão de 23 de Abril de 2008 que altera o apêndice ao anexo VI do Acto de Adesão da Bulgária e da Roménia no que se refere a determinados estabelecimentos de transformação de leite na Bulgária [notificada com o número C(2008) 1572] (Texto relevante para efeitos do EEE)",
+        "RON": "2008/331/CE: Decizia Comisiei din 23 aprilie 2008 de modificare a apendicelui la anexa VI la Actul de aderare a Bulgariei și a României în ceea ce privește anumite unități de prelucrare a laptelui din Bulgaria [notificată cu numărul C(2008) 1572] (Text cu relevanță pentru SEE)",
+        "SLK": "2008/331/ES: Rozhodnutie Komisie z 23. apríla 2008, ktorým sa mení a dopĺňa dodatok k prílohe VI k Aktu o pristúpení Bulharska a Rumunska, pokiaľ ide o určité prevádzkarne na spracovanie mlieka v Bulharsku [oznámené pod číslom K(2008) 1572] (Text s významom pre EHP)",
+        "SLV": "2008/331/ES: Odločba Komisije z dne 23. aprila 2008 o spremembi Dodatka k Prilogi VI k Aktu o pristopu Bolgarije in Romunije v zvezi z nekaterimi obrati za predelavo mleka v Bolgariji (notificirano pod dokumentarno številko C(2008) 1572) (Besedilo velja za EGP)",
+        "SPA": "2008/331/CE: Decisión de la Comisión de 23 de abril de 2008 por la que se modifica el apéndice del anexo VI del Acta de adhesión de Bulgaria y Rumanía por lo que se refiere a determinados establecimientos de transformación de leche en Bulgaria [notificada con el número C(2008) 1572] (Texto pertinente a efectos del EEE)",
+        "SWE": "2008/331/EG: Kommissionens beslut av den 23 april 2008 om ändring av tillägget till bilaga VI till anslutningsakten för Bulgarien och Rumänien när det gäller vissa mjölkbearbetningsanläggningar i Bulgarien [delgivet med nr K(2008) 1572] (Text av betydelse för EES)"
+      },
+      "languages": [
+        "BUL",
+        "CES",
+        "DAN",
+        "DEU",
+        "ELL",
+        "ENG",
+        "EST",
+        "FIN",
+        "FRA",
+        "HUN",
+        "ITA",
+        "LAV",
+        "LIT",
+        "MLT",
+        "NLD",
+        "POL",
+        "POR",
+        "RON",
+        "SLK",
+        "SLV",
+        "SPA",
+        "SWE"
+      ],
+      "sector": "3",
+      "celex": "32008D0331",
+      "date_document": "2008-04-23",
+      "dates_entry_into_force": [
+        "2008-04-22"
+      ],
+      "oj_collection": "OJ-L"
+    }
+  },
+  "expression": {
+    "native_id": "3120c714-9a00-49e8-bc93-4d6dbe2a8f6c.en",
+    "language": "en",
+    "title": "2008/331/EC: Commission Decision of 23 April 2008 amending the Appendix to Annex VI to the Act of Accession of Bulgaria and Romania as regards certain milk processing establishments in Bulgaria (notified under document number C(2008) 1572) (Text with EEA relevance)",
+    "valid_from": "2008-04-26",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2008-04-26",
+    "gazette_ref": "JOL_2008_114_R_0097_01",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "http://data.europa.eu/eli/dec/2008/331/oj/eng/pdf",
+    "source_url": "https://publications.europa.eu/resource/cellar/3120c714-9a00-49e8-bc93-4d6dbe2a8f6c",
+    "retrieved_at": "2026-12-26T00:00:00Z",
+    "raw_sha256": "448b9b7e06b6940c7499f6a4627b64fef495cd77809f4a703710134138e1ea89",
+    "source_format": "formex",
+    "schema_version": "formex-04",
+    "metadata": {
+      "format": "fmx4",
+      "schema_file": "formex-04.00-20061031"
+    }
+  },
+  "provisions": [
+    {
+      "path": "txt",
+      "number": null,
+      "heading": null,
+      "text": "Commission Decision\nof 23 April 2008\namending the Appendix to Annex VI to the Act of Accession of Bulgaria and Romania as regards certain milk processing establishments in Bulgaria\n(notified under document number C(2008) 1572)\n(Text with EEA relevance)\n(2008/331/EC)\nTHE COMMISSION OF THE EUROPEAN COMMUNITIES,\nHaving regard to the Treaty establishing the European Community,\nHaving regard to the Act of Accession of Bulgaria and Romania, and in particular the first subparagraph of paragraph (f) of Section B of Chapter 4 of Annex VI thereto,\nWhereas:\nHAS ADOPTED THIS DECISION:\nDone at Brussels, 23 April 2008.\nFor the Commission\nAndroulla Vassiliou\nMember of the Commission"
+    },
+    {
+      "path": "rct_1",
+      "number": "1",
+      "heading": null,
+      "text": "(1) Bulgaria has been granted transitional periods by the Act of Accession of Bulgaria and Romania for compliance by certain milk processing establishments with the requirements of Regulation (EC) No 853/2004 of the European Parliament and of the Council of 29 April 2004 laying down specific hygiene rules for food of animal origin.\nnote 1: OJ L 139, 30.4.2004, p. 55, as corrected by OJ L 226, 25.6.2004, p. 22. Regulation as last amended by Commission Regulation (EC) No 1243/2007 (OJ L 281, 25.10.2007, p. 8)."
+    },
+    {
+      "path": "rct_2",
+      "number": "2",
+      "heading": null,
+      "text": "(2) The Appendix to Annex VI to the Act of Accession has been amended by Commission Decisions 2007/26/EC, 2007/689/EC and 2008/209/EC.\nnote 1: OJ L 8, 13.1.2007, p. 35.\nnote 2: OJ L 282, 26.10.2007, p. 60.\nnote 3: OJ L 65, 8.3.2008, p. 18."
+    },
+    {
+      "path": "rct_3",
+      "number": "3",
+      "heading": null,
+      "text": "(3) Bulgaria has provided guarantees that one milk processing establishment will be delivered only with compliant raw milk. This establishment should therefore be deleted from Chapter II of the Appendix to Annex VI."
+    },
+    {
+      "path": "rct_4",
+      "number": "4",
+      "heading": null,
+      "text": "(4) The Appendix to Annex VI to the Act of Accession of Bulgaria and Romania should therefore be amended accordingly."
+    },
+    {
+      "path": "rct_5",
+      "number": "5",
+      "heading": null,
+      "text": "(5) The measures provided for in this Decision are in accordance with the opinion of the Standing Committee on the Food Chain and Animal Health,"
+    },
+    {
+      "path": "art_1",
+      "number": "1",
+      "heading": null,
+      "text": "The establishment listed in the Annex to this Decision is deleted from Chapter II of the Appendix to Annex VI to the Act of Accession of Bulgaria and Romania."
+    },
+    {
+      "path": "art_2",
+      "number": "2",
+      "heading": null,
+      "text": "This Decision is addressed to the Member States."
+    },
+    {
+      "path": "anx_1",
+      "number": "1",
+      "heading": "ANNEX",
+      "text": "Milk establishment to be deleted from Chapter II of the Appendix to Annex VI to the Act of Accession of Bulgaria and Romania\nHaskovo Region — No 26\n10. | BG 2612047 | ‘Balgarsko sirene’ OOD | gr. Haskovo bul. ‘Saedinenie’ 94"
+    }
+  ]
+}

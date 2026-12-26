@@ -1,0 +1,175 @@
+{
+  "work": {
+    "jurisdiction": "EU",
+    "native_id": "e0008971-2e6f-4bbf-9091-d755bf30e5d0",
+    "type": "resource_legal",
+    "aliases": [
+      {
+        "scheme": "cellar",
+        "value": "e0008971-2e6f-4bbf-9091-d755bf30e5d0"
+      },
+      {
+        "scheme": "celex",
+        "value": "32004R2059"
+      },
+      {
+        "scheme": "eli",
+        "value": "http://data.europa.eu/eli/reg/2004/2059/oj"
+      },
+      {
+        "scheme": "oj",
+        "value": "JOL_2004_357_R_0001_01"
+      }
+    ],
+    "metadata": {
+      "class": "resource_legal",
+      "cdm_types": [
+        "legislation_secondary",
+        "regulation",
+        "resource_legal"
+      ],
+      "titles": {
+        "BUL": "Регламент (EO) № 2059/2004 на Съвета от 4 октомври 2004 година относно изменение на Решение № 1469/2002/ЕОВС на Комисията за администриране на някои ограничения върху вноса на някои стоманени изделия от Казахстан",
+        "CES": "Nařízení Rady (ES) č. 2059/2004 ze dne 4. října 2004, kterým se mění rozhodnutí Komise č. 1469/2002/ESUO o uplatňování některých omezení dovozu určitých výrobků z oceli z Kazachstánu",
+        "DAN": "Rådets forordning (EF) nr. 2059/2004 af 4. oktober 2004 om ændring af Kommissionens beslutning nr. 1469/2002/EKSF om forvaltning af visse restriktioner for indførslen af visse stålprodukter fra Kasakhstan",
+        "DEU": "Verordnung (EG) Nr. 2059/2004 des Rates vom 4. Oktober 2004 zur Änderung des Beschlusses Nr. 1469/2002/EGKS der Kommission über Einfuhrbeschränkungen für bestimmte Eisen- und Stahlerzeugnisse aus Kasachstan",
+        "ELL": "Κανονισμός (ΕΚ) αριθ. 2059/2004 του Συμβουλίου, της 4ης Οκτωβρίου 2004, για την τροποποίηση της απόφασης αριθ. 1469/2002/ΕΚΑΧ της Επιτροπής για τη διαχείριση ορισμένων περιορισμών κατά την εισαγωγή ορισμένων προϊόντων χάλυβα από το Καζακστάν",
+        "ENG": "Council Regulation (EC) No 2059/2004 of 4 October 2004 amending Commission Decision No 1469/2002/ECSC on administering certain restrictions on imports of certain steel products from Kazakhstan",
+        "EST": "Nõukogu määrus (EÜ) nr 2059/2004, 4. oktoober 2004, millega muudetakse komisjoni otsust nr 1469/2002/ESTÜ Kasahstanist pärinevate teatavate terasetoodete impordi suhtes kehtestatud teatavate piirangute haldamise kohta",
+        "FIN": "Neuvoston asetus (EY) N:o 2059/2004, annettu 4 päivänä lokakuuta 2004, Kazakstanista tuotavia tiettyjä terästuotteita koskevien tiettyjen rajoitusten hallinnoinnista tehdyn komission päätöksen N:o 1469/2002/EHTY muuttamisesta",
+        "FRA": "Règlement (CE) n° 2059/2004 du Conseil du 4 octobre 2004 modifiant la décision n° 1469/2002/CECA de la Commission relative ` l'administration de certaines restrictions ` l'importation de certains produits sidérurgiques en provenance du Kazakhstan",
+        "HRV": "Uredba Vijeća (EZ) br. 2059/2004 od 4. listopada 2004. o izmjeni Odluke Komisije br. 1469/2002/EZUČ o upravljanju određenim ograničenjima na uvoz određenih proizvoda od čelika iz Kazakstana",
+        "HUN": "A Tanács 2059/2004/EK rendelete (2004. október 4.) a Kazahsztánból származó egyes acéltermékek behozatalára vonatkozó korlátozásokról szóló 1469/2002/ESZAK bizottsági határozat módosításáról",
+        "ITA": "Regolamento (CE) n. 2059/2004 del Consiglio, del 4 ottobre 2004, che modifica la decisione n. 1469/2002/CECA della Commissione relativa alla gestione di alcune restrizioni all'importazione di determinati prodotti di acciaio dal Kazakistan",
+        "LAV": "Padomes Regula (EK) Nr. 2059/2004 (2004. gada 4. oktobris), ar ko groza Komisijas Lēmumu Nr. 1469/2002/EOTK par dažu ierobežojumu noteikšanu konkrētu tērauda produktu importam no Kazahstānas",
+        "LIT": "2004 m. spalio 4 d. Tarybos reglamentas (EB) Nr. 2059/2004, iš dalies keičiantis Komisijos sprendimą Nr. 1469/2002/EAPB dėl tam tikrų plieno gaminių iš Kazachstano importui taikomų tam tikrų apribojimų administravimo",
+        "MLT": "Ir-Regolament tal-Kunsill (KE) Nru 2059/2004 ta' l- 4 ta' Ottubru 2004 li jemenda d-Deċiżjoni tal-Kummissjoni Nru 1469/2002/KEFA dwar l-amministrazzjoni ta' ċerti restrizzjonijiet fuq l-importazzjoni ta' ċerti prodotti ta' l-azzar mill-Kazakastan",
+        "NLD": "Verordening (EG) nr. 2059/2004 van de Raad van 4 oktober 2004 tot wijziging van Besluit 2002/1469/EGKS van de Commissie betreffende het beheer van bepaalde beperkingen op de invoer van bepaalde ijzer- en staalproducten uit Kazachstan",
+        "POL": "Rozporządzenie Rady (WE) nr 2059/2004 z dnia 4 października 2004 r. zmieniające decyzję Komisji nr 1469/2002/EWWiS w sprawie ograniczeń przywozu niektórych wyrobów stalowych z Kazachstanu",
+        "POR": "Regulamento (CE) n.° 2059/2004 do Conselho, de 4 de Outubro de 2004, que altera a Decisão n.° 1469/2002/CECA da Comissão relativa ` gestão de certas restrições `s importações de determinados produtos siderúrgicos originários do Cazaquistão",
+        "RON": "Regulamentul (CE) nr. 2059/2004 al Consiliului din 4 octombrie 2004 de modificare a Deciziei nr. 1469/2002/CECO a Comisiei privind administrarea anumitor restricții la importul anumitor produse siderurgice din Kazahstan",
+        "SLK": "Nariadenie Rady (ES) č. 2059/2004 zo 4. októbra 2004, ktorým sa mení a dopĺňa rozhodnutie Komisie č. 1469/2002/ESUO o zavedení určitých obmedzení na dovoz určitých výrobkov z ocele z Kazachstanu",
+        "SLV": "Uredba Sveta (ES) št. 2059/2004 z dne 4. oktobra 2004 o spremembi Sklepa Komisije št. 1469/2002/ESPJ o upravljanju z nekaterimi omejitvami za uvoz nekaterih izdelkov iz jekla iz Kazahstana",
+        "SPA": "Reglamento (CE) n° 2059/2004 del Consejo, de 4 de octubre de 2004, por el que se modifica la Decisión n° 1469/2002/CECA de la Comisión relativa a la gestión de determinadas restricciones a la importación de determinados productos siderúrgicos de Kazajstán",
+        "SWE": "Rådets förordning (EG) nr 2059/2004 av den 4 oktober 2004 om ändring av kommissionens beslut nr 1469/2002/EKSG om förvaltning av vissa importbegränsningar för vissa stålprodukter från Kazakstan"
+      },
+      "languages": [
+        "BUL",
+        "CES",
+        "DAN",
+        "DEU",
+        "ELL",
+        "ENG",
+        "EST",
+        "FIN",
+        "FRA",
+        "HRV",
+        "HUN",
+        "ITA",
+        "LAV",
+        "LIT",
+        "MLT",
+        "NLD",
+        "POL",
+        "POR",
+        "RON",
+        "SLK",
+        "SLV",
+        "SPA",
+        "SWE"
+      ],
+      "sector": "3",
+      "celex": "32004R2059",
+      "date_document": "2004-10-04",
+      "dates_entry_into_force": [
+        "2004-12-05"
+      ],
+      "oj_collection": "OJ-L"
+    }
+  },
+  "expression": {
+    "native_id": "e0008971-2e6f-4bbf-9091-d755bf30e5d0.en",
+    "language": "en",
+    "title": "Council Regulation (EC) No 2059/2004 of 4 October 2004 amending Commission Decision No 1469/2002/ECSC on administering certain restrictions on imports of certain steel products from Kazakhstan",
+    "valid_from": "2004-12-02",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2004-12-02",
+    "gazette_ref": "JOL_2004_357_R_0001_01",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "http://data.europa.eu/eli/reg/2004/2059/oj/eng/pdf",
+    "source_url": "https://publications.europa.eu/resource/cellar/e0008971-2e6f-4bbf-9091-d755bf30e5d0",
+    "retrieved_at": "2026-12-26T00:00:00Z",
+    "raw_sha256": "8b4023d4111a6c374524c570b52ed2bf99ed341d2af17d506091ae8ef1a2e4c0",
+    "source_format": "formex",
+    "schema_version": "formex-01",
+    "metadata": {
+      "format": "fmx4",
+      "schema_file": "formex-01.01-20040501"
+    }
+  },
+  "provisions": [
+    {
+      "path": "txt",
+      "number": null,
+      "heading": null,
+      "text": "Council Regulation (EC) No 2059/2004\nof 4 October 2004\namending Commission Decision No 1469/2002/ECSC on administering certain restrictions on imports of certain steel products from Kazakhstan\nTHE COUNCIL OF THE EUROPEAN UNION,\nHaving regard to the Treaty establishing the European Community, and in particular Article 133 thereof,\nHaving regard to the proposal from the Commission,\nWhereas:\nHAS ADOPTED THIS REGULATION:\nThis Regulation shall be binding in its entirety and directly applicable in all Member States.\nDone at Luxembourg, 4 October 2004.\nFor the Council\nThe President\nA. J. de Geus"
+    },
+    {
+      "path": "rct_1",
+      "number": "1",
+      "heading": null,
+      "text": "(1) The Partnership and Cooperation Agreement between the European Communities and their Member States and the Republic of Kazakhstan entered into force on 1 July 1999.\nnote 1: OJ L 196, 28.7.1999, p. 3."
+    },
+    {
+      "path": "rct_2",
+      "number": "2",
+      "heading": null,
+      "text": "(2) Article 17(1) of the Partnership and Cooperation Agreement provides for trade in European Coal and Steel Community (hereinafter referred to as the ECSC) products to be governed by Title III of that Agreement, save for Article 11 thereof, and by the provisions of an agreement on quantitative arrangements concerning exchanges of ECSC steel products."
+    },
+    {
+      "path": "rct_3",
+      "number": "3",
+      "heading": null,
+      "text": "(3) On 22 July 2002 the ECSC and the Government of the Republic of Kazakhstan concluded such an Agreement on trade in certain steel products (hereinafter referred to as the Agreement), approved on behalf of the ECSC by Commission Decision 2002/654/ECSC.\nnote 1: OJ L 222, 19.8.2002, p. 20.\nnote 2: OJ L 222, 19.8.2002, p. 19."
+    },
+    {
+      "path": "rct_4",
+      "number": "4",
+      "heading": null,
+      "text": "(4) The ECSC Treaty expired on 23 July 2002 and the European Community took over all rights and obligations contracted by the ECSC."
+    },
+    {
+      "path": "rct_5",
+      "number": "5",
+      "heading": null,
+      "text": "(5) The Parties agreed pursuant to Article 11(2) of the Agreement that the latter was to be continued and that all rights and obligations of the Parties under it were to be maintained after such expiry."
+    },
+    {
+      "path": "rct_6",
+      "number": "6",
+      "heading": null,
+      "text": "(6) The Parties entered into consultations as provided for in Article 2(6) of the Agreement and agreed to increase the quantitative limits set out therein to take into account the enlargement of the European Union. The increases have been the subject of a new agreement that entered into force on the day of its signature.\nnote 1: See page 23 of this Official Journal."
+    },
+    {
+      "path": "rct_7",
+      "number": "7",
+      "heading": null,
+      "text": "(7) Commission Decision No 1469/2002/ECSC of 8 July 2002 on administering certain restrictions on imports of certain steel products from Kazakhstan should be amended accordingly,\nnote 1: OJ L 222, 19.8.2002, p. 1."
+    },
+    {
+      "path": "art_1",
+      "number": "1",
+      "heading": null,
+      "text": "In Annex IV to Decision No 1469/2002/ECSC, the quantitative limits set out for the year 2004 are replaced by the quantitative limits appearing in the Annex to this Regulation.\nThis Regulation shall enter into force on the third day following that of its publication in the Official Journal of the European Union."
+    },
+    {
+      "path": "anx_1",
+      "number": "1",
+      "heading": "ANNEX",
+      "text": "QUANTITATIVE LIMITS\n(tonnes)\nProducts | 2004\nSA (flat products)\nSA1 (coils) | 55228\nSA1a (coils for re-rolling) | 5500\nSA2 (heavy plate) | 852\nSA3 (other flat products) | 80082"
+    }
+  ]
+}

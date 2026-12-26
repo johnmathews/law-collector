@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-24. **Last verified:** 2026-12-24 (W43's refused schema versions: [the config tests](../tests/collectors/test_source_config.py), [the contract tests](../tests/collectors/test_contract_refused.py), [the run-level tests](../tests/runs/test_refused_schema_versions.py); §7 re-read against W42 on 2026-12-23). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-26. **Last verified:** 2026-12-26 (§8's one-off logging against W47's diff; W43's refused schema versions: [the config tests](../tests/collectors/test_source_config.py), [the contract tests](../tests/collectors/test_contract_refused.py), [the run-level tests](../tests/runs/test_refused_schema_versions.py); §7 re-read against W42 on 2026-12-23). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -730,6 +730,9 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc keys create --owner O [--label L] [--quota N]` | issues an API key and prints it once; `lawc keys list` lists keys without their secrets, `lawc keys revoke <prefix>` revokes one at once ([keys from the command line](api.md#9-keys-from-the-command-line)) |
 | `lawc keys demo` | seeds the local demo API key once and prints it; refused unless `LAWC_ENV=local` is set explicitly ([the demo key](api.md#9-keys-from-the-command-line)) |
 | `lawc openapi [--output FILE]` | writes the API's OpenAPI description (stdout by default); CI runs it so a description that cannot be built fails the build ([the API](api.md#8-the-reference-at-docs-and-openapijson)) |
+
+`run`, `backfill`, `release`, `reparse` and `publish` log their work on stderr as the
+JSON lines the worker writes; stdout carries the outcome alone.
 
 `--since` takes a date (midnight UTC) or an ISO date-time with a timezone. A held run
 also prints, on stderr, why it is held and the `lawc release <run_id>` that publishes

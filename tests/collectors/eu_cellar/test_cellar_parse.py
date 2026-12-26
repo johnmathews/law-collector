@@ -23,7 +23,7 @@ from lawc.collectors.base import (
     ParseError,
     RawSnapshot,
 )
-from lawc.collectors.eu_cellar import formex
+from lawc.collectors.eu_cellar import _xml, formex
 from lawc.collectors.eu_cellar.document import declared_schema, parse_document
 from lawc.collectors.registry import load_source_package
 from lawc.runs.replay import FixtureMeta
@@ -276,12 +276,76 @@ def test_a_reference_without_its_metadata_is_refused() -> None:
         parse("oj_c_notice_en", hints={})
 
 
-# --- the older Formex schemas: formex-02 (2005) and formex-03 (2006) ------------------- #
+# --- the older Formex schemas: formex-01 (2004) to formex-04 (2007 to 2009) ------------- #
 
 
 def test_source_toml_declares_every_formex_family_cellar_served() -> None:
-    """W27: run 2 on 2026-12-16 met formex-02 and formex-03; both read like formex-05."""
-    assert SCHEMAS == ("formex-02", "formex-03", "formex-05", "formex-06", "xhtml")
+    """W27 added formex-02 and formex-03; W47 formex-01 and formex-04, which the backfill
+    of 2026-12-21 refused 6,582 times. All read like formex-05."""
+    assert (*(f"formex-0{n}" for n in range(1, 7)), "xhtml") == SCHEMAS
+
+
+def test_a_formex_01_regulation_reads_its_articles_notes_and_annex_table() -> None:
+    document = parse("formex01_regulation_en")
+    assert document.expression.schema_version == "formex-01"
+    assert document.expression.metadata["schema_file"] == "formex-01.01-20040501"
+    assert document.expression.valid_from == date(2004, 12, 2)  # OJ L 357 of 2.12.2004
+    assert [p.path for p in document.provisions] == [
+        "txt",
+        *(f"rct_{n}" for n in range(1, 8)),
+        "art_1",
+        "anx_1",
+    ]
+    assert provision(document, "rct_1").text.endswith("\nnote 1: OJ L 196, 28.7.1999, p. 3.")
+    annex = provision(document, "anx_1")
+    assert annex.heading == "ANNEX"
+    assert annex.text.splitlines() == [
+        "QUANTITATIVE LIMITS",
+        "(tonnes)",
+        "Products | 2004",
+        "SA (flat products)",
+        "SA1 (coils) | 55228",
+        "SA1a (coils for re-rolling) | 5500",
+        "SA2 (heavy plate) | 852",
+        "SA3 (other flat products) | 80082",
+    ]
+
+
+def test_a_formex_04_decision_reads_its_articles_and_annex_table() -> None:
+    document = parse("formex04_decision_en")
+    assert document.expression.schema_version == "formex-04"
+    assert document.expression.metadata["schema_file"] == "formex-04.00-20061031"
+    assert document.expression.valid_from == date(2008, 4, 26)  # OJ L 114 of 26.4.2008
+    assert [p.path for p in document.provisions] == [
+        "txt",
+        *(f"rct_{n}" for n in range(1, 6)),
+        "art_1",
+        "art_2",
+        "anx_1",
+    ]
+    assert provision(document, "art_2").text == "This Decision is addressed to the Member States."
+    assert provision(document, "anx_1").text.splitlines()[-1] == (
+        "10. | BG 2612047 | \u2018Balgarsko sirene\u2019 OOD | "
+        "gr. Haskovo bul. \u2018Saedinenie\u2019 94"
+    )
+
+
+def test_an_xhtml_decision_keeps_the_agreement_and_the_annex_attached_to_it() -> None:
+    """A recorded page of three `eli-container`s (W47): the reader once kept the first."""
+    document = parse("xhtml_decision_with_agreement_en")
+    assert [p.path for p in document.provisions] == [
+        "txt",
+        *(f"rct_{n}" for n in range(1, 6)),
+        *(f"art_{n}" for n in range(1, 5)),
+        "doc_1",
+        "anx_1",
+    ]
+    agreement = provision(document, "doc_1")
+    assert agreement.heading is not None
+    assert agreement.heading.startswith("AGREEMENT between the European Community and the Kin")
+    assert "THE KINGDOM OF NORWAY (hereinafter referred to as Norway)" in agreement.text
+    assert provision(document, "anx_1").heading == "ANNEX"
+    assert provision(document, "anx_1").text.startswith("Norway's financial contribution\n1. |")
 
 
 def test_a_formex_02_directive_reads_like_a_formex_05_act() -> None:
@@ -458,20 +522,29 @@ def test_the_member_count_is_bounded_far_above_real_acts() -> None:
         parse("oj_c_notice_en", _act(ARTICLE, extra=_images(limit - 1)))
 
 
-def test_a_member_over_the_size_bound_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", len(TIFF))
-    assert parse("oj_c_notice_en", _act(ARTICLE, extra={"a.tif": TIFF})).provisions
-    body = _act(ARTICLE, extra={"a.tif": TIFF + b"!"})
-    with pytest.raises(ParseError, match=f"a.tif unpacks to {len(TIFF) + 1} bytes, more than"):
+def test_an_xml_member_over_the_size_bound_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An XML member (W47): W36's version of this test used an image, which no longer counts."""
+    filler = bytes(2000)
+    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", len(filler))
+    assert parse("oj_c_notice_en", _act(ARTICLE, extra={"a.xml": filler})).provisions
+    body = _act(ARTICLE, extra={"a.xml": filler + b"!"})
+    with pytest.raises(ParseError, match=rf"a\.xml unpacks to {len(filler) + 1} bytes, more than"):
         parse("oj_c_notice_en", body)
     assert declared_schema(body) is None  # refused, not guessed
 
 
-def test_a_zip_over_the_total_bound_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_zip_whose_xml_is_over_the_total_bound_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The XML members alone make the total; the images next to them do not count (W47)."""
     body = _act(ARTICLE, extra=_images(3))
-    total = sum(info.file_size for info in zipfile.ZipFile(io.BytesIO(body)).infolist())
+    members = zipfile.ZipFile(io.BytesIO(body)).infolist()
+    total = sum(info.file_size for info in members if info.filename.endswith(".xml"))
+    monkeypatch.setattr(formex, "MAX_UNCOMPRESSED", total)
+    assert parse("oj_c_notice_en", body).provisions
     monkeypatch.setattr(formex, "MAX_UNCOMPRESSED", total - 1)
-    with pytest.raises(ParseError, match=f"unpacks to {total} bytes in all, more than {total - 1}"):
+    match = f"unpacks to {total} bytes of XML in all, more than {total - 1}"
+    with pytest.raises(ParseError, match=match):
         parse("oj_c_notice_en", body)
 
 
@@ -503,18 +576,32 @@ def test_an_image_over_the_ratio_no_longer_refuses_the_act() -> None:
     assert [(p.path, p.text) for p in document.provisions] == [("art_1", "In force.")]
 
 
-def test_an_image_over_the_ratio_still_counts_against_the_absolute_caps(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The size of each member and of all members are still checked for every member."""
+def test_images_do_not_count_against_the_size_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """W36 kept images inside the size bounds; W47 took them out. No image is ever
+    unpacked, and the rule refused 47 files of 12 acts whose XML was at most 2 MB."""
     image = bytes(2 * 1024 * 1024)
-    body = _act(ARTICLE, extra={"a.fmx.tif": image})
-    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", len(image) - 1)
-    with pytest.raises(ParseError, match=rf"a\.fmx\.tif unpacks to {len(image)} bytes, more than"):
-        parse("oj_c_notice_en", body)
-    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", 64 * 1024 * 1024)
-    monkeypatch.setattr(formex, "MAX_UNCOMPRESSED", len(image))
-    with pytest.raises(ParseError, match="bytes in all, more than"):
+    body = _act(ARTICLE, extra={"a.fmx.tif": image, "b.fmx.tif": image})
+    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", len(image) - 1)  # each image is over it
+    monkeypatch.setattr(formex, "MAX_UNCOMPRESSED", len(image))  # and so are both together
+    document = parse("oj_c_notice_en", body)
+    assert [(p.path, p.text) for p in document.provisions] == [("art_1", "In force.")]
+    with pytest.raises(ParseError, match=r"a\.fmx\.tif is not an XML member"):
+        formex.FormexZip(body).read("a.fmx.tif")
+
+
+def test_the_element_bound_covers_all_the_files_of_a_zip(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The act's tree is still held while each annex is read, so the bound is on the ZIP:
+    files each under it can be over it together."""
+    row = "<P>1</P>" * 30
+    descriptor = (
+        f'<DOC {SCHEMA}><FMX><DOC.MAIN.PUB><REF.PHYS FILE="X.xml"/></DOC.MAIN.PUB>'
+        '<DOC.SUB.PUB><REF.PHYS FILE="Y.xml"/></DOC.SUB.PUB></FMX></DOC>'
+    )
+    annex = f"<ANNEX><CONTENTS>{row}</CONTENTS></ANNEX>"
+    body = _act(ARTICLE + row, extra={"X.doc.fmx.xml": descriptor, "Y.xml": annex})
+    assert [p.path for p in parse("oj_c_notice_en", body).provisions] == ["art_1", "txt", "anx_1"]
+    monkeypatch.setattr(_xml, "MAX_ELEMENTS", 60)  # each file holds under 45
+    with pytest.raises(ParseError, match=r"the Formex ZIP holds about \d+ elements, more than 60"):
         parse("oj_c_notice_en", body)
 
 
@@ -612,8 +699,11 @@ def test_declared_schema_reads_the_main_document_of_each_fixture() -> None:
         "future_consolidation_en": "formex-06",
         "oj_c_notice_en": "formex-06",
         "oj_c_notice_xhtml": "xhtml",
+        "xhtml_decision_with_agreement_en": "xhtml",
+        "formex01_regulation_en": "formex-01",
         "formex02_directive_en": "formex-02",
         "formex03_regulation_en": "formex-03",
+        "formex04_decision_en": "formex-04",
         "feed_page": None,
     }
     for case, family in expected.items():

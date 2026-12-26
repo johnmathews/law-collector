@@ -43,11 +43,18 @@ INLINE = frozenset(
 _PREFIXES = frozenset({"NO.P", "NO.PARAG"})
 _LIST_MARKS = {"DASH": "—", "NDASH": "\u2013", "BULLET": "•"}
 TXT = "txt"
+WORDS = 100_000
 
 
 def collapse(text: str) -> str:
-    """Whitespace collapsed to single spaces, trimmed."""
-    return " ".join(text.split())
+    """Whitespace collapsed to single spaces, trimmed. `WORDS` at a time: a list of every
+    word of a text costs ten times the text (W47)."""
+    done: list[str] = []
+    while len(words := text.split(None, WORDS)) > WORDS:
+        text = words.pop()
+        done.append(" ".join(words))
+    done.append(" ".join(words))
+    return " ".join(part for part in done if part)
 
 
 class _Renderer:
@@ -138,6 +145,7 @@ class _Unit:
     kind: str
     number: str | None
     heading: str | None
+    path: str | None = None
     lines: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -156,8 +164,12 @@ class Units:
         heading: str | None,
         lines: list[str],
         notes: list[str],
+        *,
+        path: str | None = None,
     ) -> None:
-        self._units.append(_Unit(kind, number, heading, list(lines), list(notes)))
+        """`number` is the one the text shows; `path` is for a unit that shows none but
+        still has a fixed place."""
+        self._units.append(_Unit(kind, number, heading, path, list(lines), list(notes)))
 
     def text(self, lines: list[str], notes: list[str]) -> None:
         if not lines and not notes:
@@ -182,6 +194,8 @@ class Units:
                 continue
             if unit.kind == TXT:
                 base = TXT
+            elif unit.path:
+                base = unit.path
             elif unit.number:
                 base = f"{unit.kind}_{unit.number}"
             else:

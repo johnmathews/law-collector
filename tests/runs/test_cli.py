@@ -114,6 +114,22 @@ async def test_run_runs_inline_and_prints_the_outcome(
     assert run.verdict == "publishable"
 
 
+async def test_a_one_off_logs_to_stderr_and_keeps_stdout_for_its_outcome(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    toy_api.add("A")
+    assert await cli.main_async(["run", "toy_source", "--since", "2026-12-01"]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out)["status"] == "succeeded"  # stdout is the outcome alone
+    logged = [json.loads(line) for line in err.splitlines() if line.startswith("{")]
+    assert "run started" in [record["msg"] for record in logged]
+    # A line a request would fill the container's log within a backfill.
+    assert not [record for record in logged if record["logger"] == "httpx2"]
+
+
 async def test_a_failed_run_exits_1(
     toy_registry: Registry, cli_env: RunEnvironment, toy_api: "ToyApi"
 ) -> None:

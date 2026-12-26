@@ -13,10 +13,10 @@ jurisdiction = "EU"
 # the collector's (`routes()`), not keys here; docs/sources/eu-cellar.md §4.1.
 enabled = false
 description = "OJ L and C acts, sector-3 legislation and consolidated texts from CELLAR: metadata in all 24 languages, text in Dutch, English, German and French."
-# The Formex schema families the main XML declares (formex-02.xx and formex-03.xx in acts
-# of 2005 and 2006, formex-05.xx, formex-06.xx), and the XHTML fallback (F15).
+# The Formex schema families the main XML declares (formex-01.xx to formex-04.xx in acts of
+# 2004 to 2009, formex-05.xx, formex-06.xx), and the XHTML fallback (F15).
 # docs/sources/eu-cellar.md §5.
-schema_versions = ["formex-02", "formex-03", "formex-05", "formex-06", "xhtml"]
+schema_versions = ["formex-01", "formex-02", "formex-03", "formex-04", "formex-05", "formex-06", "xhtml"]
 
 [endpoints]
 # The ingestion notification feed (Atom, 1,000 work notifications a page).
