@@ -22,12 +22,13 @@ No published text was affected: every live EU text comes from Formex.
 
 ## 3. How it was checked
 
-- The fixed reader parsed all 11,825 stored files, as 13,357 documents, offline. Of 6,689 XHTML documents, 4 failed (0.06%); of 6,668 documents refused before, 74 (1.11%).
-- The 78 failures: 55 ZIPs over the size bounds, 15 files in a language nobody asked for, 4 without a date, 4 over the element limit.
+- The fixed reader parsed all 11,825 stored files, as 13,357 documents, offline. Of 6,689 XHTML documents, 4 failed (0.06%); of 6,668 documents refused before, 27 (0.40%). The result was the same in a container limited to 1 GiB.
+- The 31 failures: 15 files in a language nobody asked for, 8 ZIPs with one XML file over 64 MiB, 4 without a date, 4 over the element limit.
+- The whole path peaked at 608 MB in 1 GiB, on a run holding the largest files.
 - No document lost more than a fifth of its text. Two scored low by words because each letter has its own tag; by characters both are whole.
 - Old and new reader agree on 400 accepted Formex files. On 590 single-document pages only the journal's header line went.
 - Every one of 5,150 table rows with footnotes kept its cells, and all but 4 of 268,130 without.
 
 ## 4. Left open
 
-Of the 55 ZIPs, 47 (12 acts) hold little text and many large images. The reader never opens the images, yet they count towards the size bound. Whether they should is a separate decision.
+Three acts are too large for a reader that builds a tree: 32019R0439, 32018R0688 and 32012D0196. So is one 130 MB page. They need a streaming reader.

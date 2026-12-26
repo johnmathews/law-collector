@@ -595,6 +595,10 @@ act's tree is still held while its annexes are read. The count comes from the ta
 | an XHTML act of 72 MB, refused | 856,000 | 909 MB |
 | an XHTML act of 130 MB, refused | 1,550,000 | about 1,560 MB; it had the backfill killed at 1 GiB |
 
+Over the whole path (fetch, store, parse, stage, publish) in a 1 GiB container, a run of
+428 documents with the largest files peaked at 493 MB on the accepted 35 MB pages and at
+608 MB on a 112 MB ZIP, starting from 116 MB. The refused 72 MB pages added 26 MB.
+
 **ZIP bounds.** A Formex ZIP is opened within bounds, so a hostile or broken archive is a
 `ParseError` naming the member before it can exhaust a worker's memory. The largest
 archives seen are two consolidations of run 2 (Regulation (EU) No 36/2012 and Decision

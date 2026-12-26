@@ -117,7 +117,7 @@ line for each request is left out: over a long backfill it would rotate every ot
 out of the container's log. To see the documents a source's parser refused so far:
 
 ```bash
-docker logs lawc-backfill 2>&1 | grep -c '"level": "WARNING"'
+docker logs lawc-backfill 2>&1 | grep -c 'document failed at parse'
 ```
 
 **Stopping a backfill.** Stopping the container ends the process, not the run: a run
