@@ -18,6 +18,7 @@ allowed; an ENTITY is not (`_xml.read_xml`).
 
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from lawc.collectors.base import ParseError
@@ -36,17 +37,25 @@ _INLINE = frozenset(
 )
 _BLOCK_HEAD = ("eli-title", "sti-art", "stitle-article")
 _TITLE_ART = ("ti-art", "title-article")
-# `Article 5`, and no more: `Article 5 (SAA Article 8)` is text.
-_ARTICLE_NUMBER = re.compile(r"\S+(?: \S+)?$")
 _CONTAINER = "eli-container"
 _MAIN_TITLE = "eli-main-title"
 _DOC_TITLE = "oj-doc-ti"
-# An annex's title, in the four languages: the annex word, then its number or letter, and
-# the letter of a part (`II(a)`, `IIa`, `II a)`, all `IIa`).
+# An annex's title, in the four languages: the annex word, then its number or letter and its
+# part. `ANNEXE A L'ACCORD` is "annex to the agreement", and `ANNEX 3 a list` has no part a.
 _ANNEX_TITLE = re.compile(
-    r"(?i:annexe?|anhang|bijlage)\s+(?:N[or]?[.°]?\s*)?"
-    r"(?:([IVXLCDM]+|\d+)(?:([a-z])\b|\s?\(([A-Za-z])\)|\s([A-Za-z])\))?|([A-Z]))"
-    r"(?=[\s:.,)\u2013-]|$)"
+    r"""(?i:annexe?|anhang|bijlage)\s+
+    (?:N(?:[ORor](?:\.\s*|\s+)|[.°º]\s*))?
+    (?!A\s+(?i:l['\u2019]|las?\s|les?\s))
+    (?P<number>(?:[IVX]+|\d+)[a-h]\b|[IVXLCDM]+|\d+|[A-Z])
+    (?:
+        \s?\((?P<bracket>[A-Za-z])\)                               # II(a), II (A)
+        |\s(?P<half>[A-Za-z])\)                                    # II a)
+        |(?P<hyphen>(?:-(?:[A-Z]|\d{1,2})\b)+)                     # 2-A, 7-A-1
+        |\s(?P<space>[B-Zb-z](?=\s|$)                              # III B
+            |[Aa](?=\s*$|\s+(?i:to|of|du|des|zu[mr]?|bij|van)\s))  # III A
+    )?
+    (?=[\s:.,()\u2013-]|$)""",
+    re.VERBOSE,
 )
 # A letter in the id can be the end of a plural (`BIJLAGEN` is `anx_N`), so only a number.
 _ANNEX_ID = re.compile(r"(?:^|\.)anx_\s*([IVX]+|\d+)$")
@@ -132,12 +141,13 @@ def _run(text: str | None) -> ET.Element:
     return run
 
 
-def _without(element: ET.Element, left_out: list[ET.Element]) -> list[str]:
+def _without(element: ET.Element, left_out: Iterable[ET.Element]) -> list[str]:
     """The element's lines, its own text and every tail included, but not the children in
     `left_out`; each of those ends a line."""
     run = _run(element.text)
+    out = {id(child) for child in left_out}
     for child in element:
-        if any(child is other for other in left_out):
+        if id(child) in out:
             gap = ET.SubElement(run, "div")
             gap.tail = child.tail
         else:
@@ -145,21 +155,32 @@ def _without(element: ET.Element, left_out: list[ET.Element]) -> list[str]:
     return _lines(run)
 
 
+def _states_only(line: str, number: str) -> bool:
+    """Whether an article line says no more than the number in the path: `Article 5` for
+    `art_5`, `Artikel 1.1` for `art_1_1`. Any other line (`Article 5 (SAA Article 8)`,
+    `Final provisions`) is text."""
+    word, *rest = line.lower().split() or [""]
+    stated = "".join(rest).replace(".", "_")
+    return word.startswith("art") and stated in (
+        (number.lower(), "premier") if number == "1" else (number.lower(),)
+    )
+
+
 def _unit(element: ET.Element, kind: str, number: str, units: Units) -> None:
-    heading: str | None = None
+    headings: list[str] = []
     left_out: list[ET.Element] = []
     for child in element:
         classes = _classes(child)
         if kind == "art" and any(marker in classes for marker in _BLOCK_HEAD):
-            heading = " ".join(_lines(child)) or None
+            headings += _lines(child)
             left_out.append(child)
         elif (
             kind == "art"
             and any(marker in classes for marker in _TITLE_ART)
-            and _ARTICLE_NUMBER.match(" ".join(_lines(child)))
+            and _states_only(" ".join(_lines(child)), number)
         ):
-            left_out.append(child)  # the path says it
-    units.add(kind, number, heading, _without(element, left_out), [])
+            left_out.append(child)
+    units.add(kind, number, " ".join(headings) or None, _without(element, left_out), [])
 
 
 def _walk(element: ET.Element, units: Units) -> None:
@@ -238,10 +259,11 @@ def _later_document(container: ET.Element, units: Units, position: int) -> None:
             break  # only a paragraph (a "TRANSLATION" line) can stand before the title
     lines = [line for title in titles for line in _lines(title)]
     number = _annex_number(container.get("id") or "", lines)
-    kind = "doc" if number is None else "anx"
-    units.add(
-        kind, number or str(position), " ".join(lines) or None, _without(container, titles), []
-    )
+    heading, text = " ".join(lines) or None, _without(container, titles)
+    if number is None:
+        units.add("doc", None, heading, text, [], path=f"doc_{position}")
+    else:
+        units.add("anx", number, heading, text, [])
 
 
 def _annex_number(container_id: str, title: list[str]) -> str | None:
@@ -249,8 +271,8 @@ def _annex_number(container_id: str, title: list[str]) -> str | None:
     its container's id (`agr_1.anx_1`). None for any other document, and for an annex that
     states neither."""
     if title and (found := _ANNEX_TITLE.match(title[0])):
-        number, *parts, letter = found.groups()
-        return letter or number + next((part.lower() for part in parts if part), "")
+        part = (found["bracket"] or found["half"] or "").lower()
+        return found["number"] + (part or found["hyphen"] or found["space"] or "")
     found = _ANNEX_ID.search(container_id)
     return found.group(1) if found else None
 

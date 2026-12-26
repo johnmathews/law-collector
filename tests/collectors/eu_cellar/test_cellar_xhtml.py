@@ -6,6 +6,7 @@ subdivisions, a reference line, a disclaimer and amendment markers).
 """
 
 import xml.etree.ElementTree as ET
+from collections.abc import Iterator
 
 import pytest
 
@@ -141,6 +142,18 @@ def _part(title: str, id_: str = "", css: str = "oj-doc-ti") -> str:
         (_part("BIJLAGE II a) (SAO Bijlage II a))"), "anx_IIa"),
         (_part("ANNEXE II A) CONCESSIONS"), "anx_IIa"),
         (_part("ANNEX 3 a list of goods"), "anx_3"),
+        (_part("ANNEX III A"), "anx_IIIA"),
+        (_part("ANHANG V B des Protokolls II"), "anx_VB"),
+        (_part("BIJLAGE IV f"), "anx_IVf"),
+        (_part("ANNEXE I-B"), "anx_I-B"),
+        (_part("BIJLAGE 7-A-1"), "anx_7-A-1"),
+        (_part("ANNEX 2 - LIST"), "anx_2"),
+        (_part("ANNEXE III A LA DÉCISION"), "anx_III"),
+        (_part("ANNEXE A L'ACCORD"), "doc_1"),
+        (_part("ANNEXE A ÉLIMINATION"), "anx_A"),
+        (_part("BIJLAGE De lijst"), "doc_1"),
+        (_part("ANNEX In accordance with Article 2"), "doc_1"),
+        (_part("ANNEXE N° 3"), "anx_3"),
         (_part("BIJLAGEN", "agr_1.anx_N"), "doc_1"),
         (_part("ANNEX"), "doc_1"),  # it states no number
         (_part("ANNEXE D'ACCORD"), "doc_1"),
@@ -157,8 +170,13 @@ def test_only_a_real_annex_takes_an_annex_number(part: str, path: str) -> None:
 
 def test_a_protocol_before_an_annex_does_not_take_its_number() -> None:
     page = _page(_part("PROTOCOL", "pro_1"), _part("ANNEXE 1", "pro_1.anx_1"))
-    paths = [p.path for p in read_xhtml(page).units.provisions()]
-    assert paths == ["txt", "doc_1", "anx_1"]
+    provisions = read_xhtml(page).units.provisions()
+    # `number` is what the text shows; a `doc`'s place on the page is in its path alone.
+    assert [(p.path, p.number) for p in provisions] == [
+        ("txt", None),
+        ("doc_1", None),
+        ("anx_1", "1"),
+    ]
 
 
 def test_a_line_before_the_title_is_text_and_the_title_is_still_the_heading() -> None:
@@ -170,19 +188,53 @@ def test_a_line_before_the_title_is_text_and_the_title_is_still_the_heading() ->
 
 
 @pytest.mark.parametrize(
-    ("line", "text"),
+    ("number", "line", "kept"),
     [
-        ("Article 5", "Rule."),
-        ("Article premier", "Rule."),
-        ("Article 5 (SAA Article 8)", "Article 5 (SAA Article 8)\nRule."),
+        ("5", "Article 5", False),
+        ("1", "Article premier", False),
+        ("1_1", "Artikel 1.1", False),
+        ("4", "Article IV", True),
+        ("5", "Article 5 (SAA Article 8)", True),
+        ("9", "Final provisions", True),
+        ("3", "Article 4", True),
     ],
 )
-def test_an_article_line_that_says_more_than_its_number_is_kept(line: str, text: str) -> None:
+def test_an_article_line_is_left_out_only_when_the_path_says_the_same(
+    number: str, line: str, *, kept: bool
+) -> None:
     page = _page().replace(
         b"<p>Decision.</p>",
-        f'<div id="art_5"><p class="oj-ti-art">{line}</p><p>Rule.</p></div>'.encode(),
+        f'<div id="art_{number}"><p class="oj-ti-art">{line}</p><p>Rule.</p></div>'.encode(),
     )
-    assert [(p.path, p.text) for p in read_xhtml(page).units.provisions()] == [("art_5", text)]
+    [article] = read_xhtml(page).units.provisions()
+    assert (article.path, article.text) == (f"art_{number}", f"{line}\nRule." if kept else "Rule.")
+
+
+def test_an_article_with_two_headings_keeps_both() -> None:
+    page = _page().replace(
+        b"<p>Decision.</p>",
+        b'<div id="art_1"><p class="oj-sti-art">Scope</p><p class="oj-sti-art">and aim</p>'
+        b"<p>Rule.</p></div>",
+    )
+    [article] = read_xhtml(page).units.provisions()
+    assert (article.heading, article.text) == ("Scope and aim", "Rule.")
+
+
+def test_the_lines_left_out_are_gone_through_once_not_once_per_child() -> None:
+    """Counted, not timed: 20,000 article lines took 3.7 s when each child was compared
+    with each of them."""
+    passes = 0
+
+    class Titles(list[ET.Element]):
+        def __iter__(self) -> Iterator[ET.Element]:
+            nonlocal passes
+            passes += 1
+            return super().__iter__()
+
+    article = ET.Element("div")
+    titles = Titles(ET.SubElement(article, "p") for _ in range(50))
+    assert xhtml._without(article, titles) == []
+    assert passes == 1
 
 
 LOOSE = """<html xmlns="http://www.w3.org/1999/xhtml"><body>b0

@@ -14,7 +14,7 @@ No published text was affected: every live EU text comes from Formex.
 
 ## 2. What was decided
 
-- **Each later document of a page is one provision.** Its articles stay lines of its text, so an agreement's Article 1 never collides with the act's. An annex keeps its own number (`anx_II`); a protocol, an agreement or an unnumbered annex is `doc_<n>`, by its place. The first version numbered them all as annexes, and the review found a protocol serving as `anx_1` while Annex 1 became `anx_1@2`.
+- **Each later document of a page is one provision.** Its articles stay lines of its text, so an agreement's Article 1 never collides with the act's. An annex keeps its own number (`anx_II`); a protocol, an agreement or an unnumbered annex is `doc_<n>`, by its place. That place is in the path only, not in `number`, and a part stays in the label (`anx_IIIB`, `anx_7-A-1`). The first version numbered them all as annexes, and the review found a protocol serving as `anx_1` while Annex 1 became `anx_1@2`.
 - **No text node is dropped.** The review also found loose text in a container lost. The reader now takes every text node outside the page furniture.
 - **The first language of a header is the edition's.** `DE EN EN EN` stands beside the German journal title.
 - **At most 450,000 elements a file, or a whole ZIP**, counted from the tags before a tree is built. That peaks near 470 MB. Five files of two acts are over it and count as failures. Dropping unused attributes saved only 15%, so it was not worth the code.

@@ -145,6 +145,7 @@ class _Unit:
     kind: str
     number: str | None
     heading: str | None
+    path: str | None = None
     lines: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -163,8 +164,12 @@ class Units:
         heading: str | None,
         lines: list[str],
         notes: list[str],
+        *,
+        path: str | None = None,
     ) -> None:
-        self._units.append(_Unit(kind, number, heading, list(lines), list(notes)))
+        """`number` is the one the text shows; `path` is for a unit that shows none but
+        still has a fixed place."""
+        self._units.append(_Unit(kind, number, heading, path, list(lines), list(notes)))
 
     def text(self, lines: list[str], notes: list[str]) -> None:
         if not lines and not notes:
@@ -189,6 +194,8 @@ class Units:
                 continue
             if unit.kind == TXT:
                 base = TXT
+            elif unit.path:
+                base = unit.path
             elif unit.number:
                 base = f"{unit.kind}_{unit.number}"
             else:

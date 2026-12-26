@@ -531,13 +531,17 @@ it ([pipeline](../pipeline.md)): `modified`, `added` and `removed` provisions, n
   not aliases of the series: they name the act as published, and an alias names one work.
   `base_act` in the work's metadata links the two.
 
-**Provisions.** Paths follow the ELI subdivision ids CELLAR's XHTML uses, so Formex and
-XHTML give the same paths:
+**Provisions.** Paths follow the ELI subdivision ids CELLAR's XHTML uses, so articles,
+recitals and most annexes have the same path in Formex and XHTML. The other documents of
+a file do not: Formex numbers every further file of the ZIP as an annex, a protocol
+included, and XHTML gives such a document a `doc_<n>`.
 
 - **Articles** (`ARTICLE` in Formex, `div id="art_N"` in XHTML): `art_<n>`, the number
   from the Formex `IDENTIFIER` without leading zeros (`001` gives `1`, `004a` gives
   `4a`); the heading is the article's subtitle (`STI.ART`). Articles quoted inside an
-  amendment (`QUOT.S`) are text of the article that quotes them, not provisions.
+  amendment (`QUOT.S`) are text of the article that quotes them, not provisions. An XHTML
+  article line that says anything but the number in the path (`Article 5 (SAA Article 8)`,
+  `Article IV`) stays in the text.
 - **Recitals** (`CONSID`, `rct_N`): `rct_<n>`, the number from `(1)`.
 - **Annexes** (each annex file of the ZIP, or `CONS.ANNEX`, or `anx_N`): `anx_<n>`, the
   numeral at the end of the annex title (`ANNEX II` gives `anx_II`), else its position.
@@ -546,8 +550,12 @@ XHTML give the same paths:
   provision, its articles lines of its text: `anx_<n>` for an annex.
 - **Other documents of an XHTML page** (a protocol, an agreement, an appendix, an annex
   that states no number): `doc_<n>`, by its place among the later documents of the page.
+  The place is in the path only; the provision's `number` is null, as its text shows none.
+  It would move if a page gained an earlier document, but an OJ page is not edited after
+  publication.
   An annex is a document whose title starts with the annex word in one of the four
-  languages and then a number or letter (`ANNEX II(a)` gives `anx_IIa`), or whose
+  languages and then a number or letter (`ANNEX II(a)` gives `anx_IIa`,
+  `ANNEX III B` `anx_IIIB`, `ANNEX 7-A-1` `anx_7-A-1`), or whose
   container id says so (`agr_1.anx_1`). A protocol so never takes an annex's number.
 - **Everything else** (the preamble's citations, chapter and section titles, the final
   formula and signatures, the whole text of a short notice) becomes one provision `txt`,
