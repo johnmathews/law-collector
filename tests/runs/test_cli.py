@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 import pytest
 from prometheus_client import CollectorRegistry
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -32,6 +32,7 @@ from lawc.healer.incidents import (
 from lawc.health.checks import Check
 from lawc.health.triage import Action, TriageDecision
 from lawc.runs import worker as worker_module
+from lawc.runs.locking import source_lock
 from lawc.runs.service import RunEnvironment, check_arguments
 
 if TYPE_CHECKING:
@@ -128,6 +129,56 @@ async def test_a_one_off_logs_to_stderr_and_keeps_stdout_for_its_outcome(
     assert "run started" in [record["msg"] for record in logged]
     # A line a request would fill the container's log within a backfill.
     assert not [record for record in logged if record["logger"] == "httpx2"]
+
+
+async def test_a_backfill_reuses_the_files_of_a_dead_run(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    toy_api.add("A", version="A@2026-01-01")
+    window = ["backfill", "toy_source", "--from", "2026-01-01", "--to", "2026-01-01"]
+    assert await cli.main_async([*window, "--route", "all"]) == 0
+    [first] = await _runs(cli_env)
+    capsys.readouterr()
+
+    # published: refused, on stderr, with nothing written
+    reuse = [*window, "--reuse-run", str(first.id)]
+    assert await cli.main_async([*reuse, "--route", "all"]) == cli.EXIT_USAGE
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert f"run {first.id} is publishable" in err
+    # it runs here, through a named route
+    for refused in (reuse, [*reuse, "--route", "all", "--defer"]):
+        assert await cli.main_async(refused) == cli.EXIT_USAGE
+        assert "--reuse-run needs --route" in capsys.readouterr().err
+    assert len(await _runs(cli_env)) == 1
+
+    async with cli_env.session_factory.begin() as session:  # as if it had died
+        await session.execute(
+            update(Run).values(status="running", finished_at=None, verdict=None, stats={})
+        )
+    assert await cli.main_async([*reuse, "--route", "all"]) == 0
+    out, err = capsys.readouterr()
+    printed = json.loads(out)  # stdout is the outcome alone
+    assert printed["verdict"] == "publishable"
+    # the toy's references carry no date, so its file is asked for again
+    assert printed["reuse"] == {
+        "of_run": first.id,
+        "staged": 1,
+        "reused": 0,
+        "fetched": {"undated": 1},
+    }
+    assert "reusing the stored files" in err
+
+    source_id = first.source_id
+    async with source_lock(cli_env.engine, source_id, "toy_source"):
+        async with cli_env.session_factory.begin() as session:
+            await session.execute(
+                update(Run).where(Run.id == first.id).values(status="failed", verdict=None)
+            )
+        assert await cli.main_async([*reuse, "--route", "all"]) == cli.EXIT_BUSY
 
 
 async def test_a_failed_run_exits_1(

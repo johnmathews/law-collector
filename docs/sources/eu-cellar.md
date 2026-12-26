@@ -402,11 +402,15 @@ shows):
   the same backfill again as a new job; a killed worker's job is retried once by the
   stalled-job recovery; a failed run (SPARQL down) is quarantined, and the triage never
   reruns a backfill. Every rerun starts at its part's first page.
-- **Every document is fetched again.** eu_cellar never sends a conditional request (one
+- **Every document is fetched again**, unless the backfill is run by hand with
+  `--reuse-run` (next point). eu_cellar never sends a conditional request (one
   URL serves all four languages, section 5), so `fetch_state` saves nothing; a source
   that does send them would still make one request for a `304`.
-- **Staged items are not reused.** The stopped run's `staged_item` rows are never
-  published and never read by the next run; the retention job deletes them after 3 days.
+- **Staged items are never published, and reused only on request.** `lawc backfill ...
+  --reuse-run N` takes the files of unmodified documents from a run that died and parses
+  them again ([collectors §6.3](../collectors.md#63-running-a-dead-backfill-again-with-its-files---reuse-run)).
+  No other run reads the stopped run's `staged_item` rows; the retention job deletes them
+  after 3 days.
   Only a run whose collection finished and whose publish died is published again from
   its staged rows (pipeline §8).
 - **What is not duplicated:** the bytes (the blob key is their SHA-256, so the blob

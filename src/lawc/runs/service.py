@@ -57,6 +57,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from lawc.blobstore import BlobStore, S3BlobStore
 from lawc.collectors.base import (
     BaseCollector,
+    CollectorError,
     DocRef,
     DocRefKind,
     FetchFailedError,
@@ -94,6 +95,8 @@ UNVERIFIED = PromCounter(
 MAX_FAILED_DOCUMENTS = 50
 MAX_FAILED_SNAPSHOTS = 10_000
 """Parse failures whose `(expression_native_id, raw_sha256)` a run keeps for a re-parse."""
+PROGRESS_EVERY = 1000
+"""Discovered documents between two progress lines of a run."""
 PARSE_STAGES = frozenset({"parse", "invalid_document"})
 ABANDONED = "abandoned: the process running it ended before it finished"
 
@@ -118,7 +121,9 @@ class RunEnvironment:
     A re-parse (`lawc.runs.reparse`) sets the other hooks, which are None by default:
     `fetch_state_store` replaces the `fetch_state` table (`DbFetchState`),
     `fetch_metrics` replaces the process's fetch metrics, and `extra_stats` returns keys
-    added to the run's `stats` when it finishes.
+    added to the run's `stats` when it finishes. A rerun that reuses a dead run's files
+    (`lawc.runs.reuse`) sets `extra_stats` and `progress`, whose counts (`reused`) go into
+    the run's progress lines.
     """
 
     engine: AsyncEngine
@@ -129,6 +134,7 @@ class RunEnvironment:
     fetch_state_store: FetchStateStore | None = None
     fetch_metrics: FetchMetrics | None = None
     extra_stats: Callable[[], dict[str, Any]] | None = None
+    progress: Callable[[], dict[str, int]] | None = None
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
@@ -231,6 +237,7 @@ class _Tally:
     failed_documents: list[dict[str, Any]] = field(default_factory=list)
     failed_snapshots: list[list[str | None]] = field(default_factory=list)
     blanks: dict[str, list[int]] = field(default_factory=dict)
+    progress_logged: int = 0
 
     @property
     def failed(self) -> int:
@@ -279,6 +286,26 @@ class _Tally:
         known = set(config.schema_versions) | set(config.refused_schema_versions)
         return {v: n for v, n in sorted(self.schema_versions.items()) if v not in known}
 
+    def log_progress(self, extra_counts: Callable[[], dict[str, int]] | None) -> None:
+        """One INFO line each `PROGRESS_EVERY` discovered documents: a run of days shows
+        how far it is, and a rising failure count, long before its stats are written."""
+        if self.discovered < self.progress_logged + PROGRESS_EVERY:
+            return
+        self.progress_logged = self.discovered
+        more = extra_counts() if extra_counts is not None else {}
+        added = f" ({', '.join(f'{n} {name}' for name, n in more.items())})" if more else ""
+        stages = ", ".join(f"{stage} {n}" for stage, n in sorted(self.failures.items()))
+        log.info(
+            "progress: %d discovered, %d files%s, %d parsed, %d failed%s",
+            self.discovered,
+            self.fetched,
+            added,
+            self.parsed,
+            self.failed,
+            f" ({stages})" if stages else "",
+            extra={"source": self.source.key, "run_id": self.run_id},
+        )
+
     async def handle(self, collector: BaseCollector, ref: DocRef) -> None:
         if ref.dedup_key in self.seen:
             self.duplicates += 1
@@ -287,6 +314,12 @@ class _Tally:
         self.discovered += 1
         if ref.kind is DocRefKind.WITHDRAWN:
             self.withdrawn += 1
+            if not self.source.collector_class.emits_withdrawals:
+                msg = (
+                    f"{self.source.key} declares that it never withdraws a document "
+                    f"(emits_withdrawals), and discovery yielded the withdrawal of {ref.native_id}"
+                )
+                raise CollectorError(msg)
             if self.sink is not None:
                 await self.sink.withdrawal(self.run_id, ref)
             return
@@ -582,6 +615,7 @@ async def run_source(
                 collector = source.create(http)
                 async for ref in _references(collector, kind, since, window, route):
                     await tally.handle(collector, ref)
+                    tally.log_progress(env.progress)
         except (asyncio.CancelledError, KeyboardInterrupt):
             stats = _stats(env, tally, http, route_name, since, window)
             await _finish_run(env, run_id, RunStatus.CANCELLED, tally, stats, "cancelled")

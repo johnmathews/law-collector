@@ -28,7 +28,7 @@ from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
+from typing import TYPE_CHECKING, ClassVar, Protocol, Self, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
@@ -100,8 +100,9 @@ class DocRef(BaseModel):
     - `accept`: an Accept header for this request only (content negotiation).
     - `route`: the route that discovered it. `note`: a human-readable remark, such as a
       withdrawal reason. `hints`: source-specific JSON the collector passes to itself.
-    - `source_modified`: the source's own last-modified time. Information only: it never
-      decides whether anything changed (F4).
+    - `source_modified`: the source's own last-modified time. It never decides whether a
+      published text changed (F4). A rerun with `--reuse-run` does use it, to decide
+      whether a stored file still stands (`lawc.runs.reuse`).
     """
 
     model_config = _FROZEN
@@ -605,7 +606,15 @@ class BaseCollector(ABC):
     `SourceHttp`. Implement `routes`, `discover` and `parse`; override `fetch` when a
     document needs more than one GET, and `backfill` when the source has a deep-history
     route. `parse` must stay pure: it may read only its argument and `self.config`.
+
+    `emits_withdrawals`: whether discovery can ever yield a `DocRefKind.WITHDRAWN`. A
+    source that sets it False promises none: a run that sees one fails, and a later run
+    that died without recording its withdrawal count does not block a re-parse
+    (`lawc.runs.reparse.refuse_later_runs`). Leave it True unless the source has no signal
+    for a withdrawal at all.
     """
+
+    emits_withdrawals: ClassVar[bool] = True
 
     def __init__(self, config: "SourceConfig", http: SourceHttp) -> None:
         self.config = config
