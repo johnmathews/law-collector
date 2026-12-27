@@ -7,6 +7,7 @@ the agreement it signs, and their images (trimmed to 2 of 29).
 
 import io
 import json
+import re
 import tracemalloc
 import zipfile
 from collections.abc import Callable
@@ -150,6 +151,21 @@ async def test_a_zip_request_that_fails_is_a_failed_fetch_and_is_not_repeated(
     assert [r.headers["accept"] for r in api.requests] == [XHTML, XHTML_ZIP]
 
 
+@pytest.mark.parametrize("status", [404, 406])
+async def test_only_a_300_to_the_xhtml_request_asks_for_the_zip(
+    status: int,
+    online: "MakeCollector",
+    kit: "type[Kit]",
+    pin_now: Callable[[datetime], None],
+) -> None:
+    api = kit.Api(files={(WORK, "NLD", "xhtml-zip"): RECORDED}, statuses={(WORK, XHTML): status})
+    async with online(api) as collector:
+        with pytest.raises(FetchFailedError) as caught:
+            await collector.fetch(fixture_ref())
+    assert caught.value.result.status == status
+    assert [r.headers["accept"] for r in api.requests] == [XHTML]
+
+
 async def test_a_300_to_the_formex_request_asks_for_nothing_more(
     online: "MakeCollector", kit: "type[Kit]", pin_now: Callable[[datetime], None]
 ) -> None:
@@ -214,6 +230,7 @@ def test_the_documents_of_a_page_are_counted_on_across_files() -> None:
     [
         ([ACT, ("bijlage.html", page("x"))], r"order of its files .*bijlage\.html"),
         ([ACT, (html("0100120"), page("x"))], r"order of its files .*0100120"),
+        ([ACT, (html("01001201") + ".html", page("x"))], r"order of its files .*\.html\.html"),
         ([ACT, (html("01001201", "L_2010284NL"), page("x"))], "files of 2 issues"),
         ([ACT, ("oj.css", "p {}")], r"\.css file, neither HTML nor an image: oj\.css"),
         ([ACT, ("README", "x")], "file without a type, neither HTML nor an image: README"),
@@ -227,6 +244,32 @@ def test_a_zip_that_could_lose_or_misplace_text_is_refused(
     with pytest.raises(ParseError, match=message):
         parse(body)
     assert declared_schema(body) == "xhtml"
+
+
+IMAGE_ONLY = page('<img src="L_2010283NL.01001601.tif.jpg" alt="Image"/>')
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        [(ACT[0], IMAGE_ONLY), TREATY],  # else the agreement stands without its act
+        [ACT, (TREATY[0], IMAGE_ONLY), (html("01001301"), page("Regels.", title="PROTOCOL"))],
+    ],
+    ids=["the act", "a later document"],
+)
+def test_a_file_that_gives_no_text_is_refused_and_named(members: list[tuple[str, str]]) -> None:
+    empty = next(name for name, data in members if data == IMAGE_ONLY)
+    with pytest.raises(ParseError, match=f"no text in its file {re.escape(empty)}"):
+        parse(zipped(*members))
+
+
+def test_the_older_title_class_makes_a_heading_only_on_a_page_without_containers() -> None:
+    """Pages with containers have titles of their own class; a `doc-ti` there stays text."""
+    contained = (
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><div class="eli-container">'
+        '<p class="doc-ti">PROTOCOL</p><p>Regels.</p></div></body></html>'
+    )
+    assert texts(zipped(ACT, (TREATY[0], contained)))[1] == ("doc_1", None, "PROTOCOL\nRegels.")
 
 
 def test_two_files_of_one_name_are_refused() -> None:

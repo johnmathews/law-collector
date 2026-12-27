@@ -654,8 +654,9 @@ Over the whole path (fetch, store, parse, stage, publish) in a 1 GiB container, 
 document on that page. In the three `300` answers read on 2026-12-27 that order was
 CELLAR's own; the order inside the ZIP was not reliable. Whatever leaves the order or a
 file's text in doubt is a `ParseError`, never a guess: a name of another shape, two files
-of one name, files of two OJ issues or in two languages, and a member that is neither HTML
-nor an image (the message names its type). The ZIP stays stored, so `lawc reparse` can read
+of one name, files of two OJ issues or in two languages, a file without text (an act that is
+only an image would leave its agreement standing alone), and a member that is neither HTML nor
+an image (the message names its type). The ZIP stays stored, so `lawc reparse` can read
 it after a fix.
 
 **ZIP bounds.** A Formex ZIP is opened within bounds, so a hostile or broken archive is a
@@ -689,7 +690,7 @@ would have passed unseen and its entities would have been expanded.
 
 **An XHTML ZIP has the same bounds**, for its `.html` members, and one more: all its HTML
 together has the 40 MiB of a single page. The element bound is on all its files together
-too. At 40 MiB of text in two files the reader peaks at 387 MB, against 374 MB for one page
+too. At 40 MiB of text in two files the reader peaks at 388 MB, against 374 MB for one page
 of that size (macOS, reader only, 2026-12-27).
 
 The sizes a ZIP declares are checked first, before anything is unpacked, as a cheap

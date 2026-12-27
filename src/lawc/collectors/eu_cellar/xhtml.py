@@ -224,9 +224,9 @@ class _Page:
     container inside another is part of it; a page without one is one document. `read` takes
     the files of an XHTML ZIP one after the other, as if they were one page."""
 
-    def __init__(self, units: Units) -> None:
+    def __init__(self, units: Units, containers: int = 0) -> None:
         self.units = units
-        self.containers = 0
+        self.containers = containers
         self.title: str | None = None
 
     def read(self, page: ET.Element) -> None:
@@ -407,6 +407,12 @@ def read_xhtml_zip(body: bytes) -> XhtmlText:
     languages: set[str] = set()
     for name in _files_in_order(archive.names()):
         page = _body(archive.xml(name))
+        # Read by itself first: a file that adds nothing (only an image) would leave no trace.
+        alone = _Page(Units(), document.containers)
+        alone.read(page)
+        if not alone.units.provisions():
+            msg = f"the XHTML ZIP holds no text in its file {name}"
+            raise ParseError(msg)
         document.read(page)
         if (language := _language(page)) is not None:
             languages.add(language)

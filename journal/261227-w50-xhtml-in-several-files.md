@@ -12,16 +12,16 @@ Eight requests on 2026-12-27 showed the way out. The end-user manual documents a
 
 - **One extra request, only after a 300** to the XHTML request. A second 300 is a failure.
 - **The files are read as one page**: the first is the act, each later one a provision (`anx_<n>` or `doc_<n>`), as W47 reads several documents on one page.
-- **The order comes from the file names**, which carry the OJ page. The ZIP's own order was wrong in the recorded example. A ZIP that leaves the order in doubt is refused, as is one with a member that is neither HTML nor an image. The refused file stays stored for a re-parse.
+- **The order comes from the file names**, which carry the OJ page. The ZIP's own order was wrong in the recorded example. A ZIP that leaves the order in doubt is refused, as is one with a member that is neither HTML nor an image, or with a file that gives no text. The review found the last case: an act that is only an image would have vanished, and its agreement stood alone. The refused file stays stored for a re-parse.
 - **The reference still says `application/xhtml+xml`.** Reuse of a dead run (W48) matches on it, and the ZIP is only the way CELLAR delivers that format.
 - **One bounded ZIP reader for both kinds.** The Formex reader's class became `BoundedZip`, with the suffix it reads and its name in messages as parameters. A second copy of the zip-bomb checks would have been one to forget.
 - **A file with a NUL byte is refused.** A security review of the change found that the entity check reads bytes while the parser reads characters, so a UTF-16 file could declare entities unseen. Formex files had the same gap. No EU file is known to have used it.
 
 ## 3. How it was checked
 
-- 34 new tests, 32 of them seen failing first; the other two guard behaviour that had to stay. The Formex tests pass unedited, and the 13 earlier golden files give the same result.
+- 40 new tests, 34 of them seen failing first; the others guard behaviour that had to stay or was already right. The Formex tests pass unedited, and the 13 earlier golden files give the same result.
 - In the real ZIP, all 17,429 characters outside the page headers are in the provisions, in order.
-- At the size limit the reader peaks at 387 MB, against 374 MB for a single page.
+- At the size limit the reader peaks at 388 MB, against 374 MB for a single page.
 - Not checked: the other 112 documents. Three listings were read and one ZIP was downloaded. A name of another shape will show as a parse failure.
 
 ## 4. Left open
