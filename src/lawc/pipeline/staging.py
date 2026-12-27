@@ -12,8 +12,10 @@ their own `now`.
 
 A document is refused (`DocumentRefusedError`, one failed document of the run) when
 Postgres does not take its row, and also when the publish could not store it: an id over
-`MAX_ID_BYTES`, or a provision too large for the full-text index. One such document would
-fail the publish, and with it the whole run, after days of collecting (W54).
+`MAX_ID_BYTES`, more than `MAX_PROVISIONS` provisions, or one too large for the full-text
+index. One such document would fail the publish, and with it the whole run, after days of
+collecting (W54). A withdrawal Postgres does not take ends the run; only its note is mended
+(`storable`).
 
 `stream_staged` reads a run's rows back, in staging order, as `StagedDocument` and
 `StagedWithdrawal`, one row at a time, so publishing holds one document however large the
@@ -38,7 +40,7 @@ from lawc.db.models.core import TEXT_SEARCH_SQL
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.db.search import search_config_for
 from lawc.pipeline.normalize import normalize_text
-from lawc.runs.service import DocumentRefusedError, refusal
+from lawc.runs.service import DocumentRefusedError, refusal, storable
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,8 +88,12 @@ class _StagedRow(Protocol):
 
 
 MAX_ID_BYTES = 2000
-"""The longest id or path a document may have. Each is in a unique index of the published
+"""The longest id, type or path a document may have. Each is in an index of the published
 tables, whose rows Postgres limits to 2,704 bytes."""
+MAX_PROVISIONS = 5_000
+"""The most provisions, and aliases, a document may have. The publish looks each kind up in
+one statement of pairs, and Postgres runs out of stack at about 7,250 pairs (measured with
+its default `max_stack_depth`, 2 MB). The largest published document has 2,561."""
 LONG_PROVISION = 100_000
 """Characters from which a provision's full-text index is tried before it is staged. The
 index holds at most 1 MB, which a shorter text cannot reach."""
@@ -150,6 +156,7 @@ class StagingSink:
         )
 
     async def withdrawal(self, run_id: int, ref: DocRef) -> None:
+        ref = ref.model_copy(update={"note": storable(ref.note)})
         await self._add(
             StagedItem(
                 run_id=run_id,
@@ -204,9 +211,19 @@ _SEARCH_INDEX_SIZE = sql_text(
 
 
 def _check_ids(document: NormalizedDocument) -> None:
-    """Refuse an id or path the unique indexes of the published tables cannot hold."""
+    """Refuse more ids than the publish can look up, and an id, type or path the indexes of
+    the published tables cannot hold. The reason leaves the value out: one this long is text
+    of the document."""
+    for name, count in (
+        ("provisions", len(document.provisions)),
+        ("aliases", len(document.work.aliases)),
+    ):
+        if count > MAX_PROVISIONS:
+            msg = f"it has {count:,} {name}, more than {MAX_PROVISIONS:,}"
+            raise DocumentRefusedError(msg)
     ids = [
         ("the work id", document.work.native_id),
+        ("the work type", document.work.type),
         ("the version id", document.expression.native_id),
         *((f"the {alias.scheme} alias", alias.value) for alias in document.work.aliases),
         *(("the path of a provision", provision.path) for provision in document.provisions),
@@ -214,7 +231,7 @@ def _check_ids(document: NormalizedDocument) -> None:
     for name, value in ids:
         size = len((value or "").encode(errors="replace"))
         if size > MAX_ID_BYTES:
-            msg = f"{name} is {size:,} bytes, more than {MAX_ID_BYTES:,}: {(value or '')[:80]}..."
+            msg = f"{name} is {size:,} bytes, more than {MAX_ID_BYTES:,}"
             raise DocumentRefusedError(msg)
 
 

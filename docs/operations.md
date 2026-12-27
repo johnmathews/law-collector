@@ -174,17 +174,20 @@ docker logs lawc-backfill-again 2>&1 | grep '"progress: ' | tail -1
   one, and the housekeeping deletes its staged documents 3 days later (§10.5). While the
   rerun goes, they are safe.
 - **If the rerun dies or fails too**, both runs hold rows. Reuse the run with the most staged
-  documents; the other's are not read. A killed run has what is left of its 3 days; the rows
-  of a `failed` run stay:
+  documents; the other's are not read. A killed run has what is left of its 3 days, and so
+  has a `failed` run with verdict `blocked`. The rows of a `failed`, `quarantined` run stay:
 
   ```sql
   select run_id, count(*) from staged_item
   where run_id in (<first>, <second>) group by run_id;
   ```
 
-- **A run that failed** (status `failed`, verdict `quarantined`): read its `error` first
-  (`select error from run where id = <id>`). A rerun that meets the same fault stops at the
-  same place.
+- **A run that failed** (status `failed`): read its `error` first
+  (`select verdict, error from run where id = <id>`). A rerun that meets the same fault stops
+  at the same place.
+- **Verdict `blocked`:** the source refused a request (a 403 or a bot challenge). Ask the
+  owner before you run it again, and never work around the block. Its rows are gone 3 days
+  after it ended.
 - **Disk**: allow 8 GB for 100,000 EU documents, staged and published, on top of what the
   dead run holds. Check the database's disk first (§10.6). The dead run's rows need not go first
   while that leaves 15 GB free.

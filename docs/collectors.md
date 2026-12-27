@@ -617,7 +617,8 @@ documents asked of the source, by reason (`not_staged`, `changed`, `undated`, `o
 - an unknown run, or another source's;
 - a run still going: its status is `running` and the source's lock is held;
 - a run that finished: it has a verdict, or waits for it (`lawc publish N`). A `failed` run
-  is quarantined at once, but it did not finish, so it can be reused (W54);
+  is judged at once, `quarantined` or `blocked`, but it did not finish, so it can be reused
+  (W54);
 - a run without staged documents, or collected through another route;
 - a source whose `fetch` reads companion files (nl_op);
 - no `--route`, or `--defer`.
@@ -627,9 +628,10 @@ from run N, and what it fetched itself. If it stopped before it had read all of 
 documents, run N may still hold more. Reuse the one with the most staged documents; the
 other's are not read.
 
-**Run N's rows.** Those of a failed run stay, as for any quarantined run. The rerun closes a
-killed run as abandoned, as any run of the source would, which starts the staging retention
-(3 days). The hourly retention job skips every source whose lock is held, and the rerun
+**Run N's rows.** Those of a failed run stay if its verdict is `quarantined`. If it is
+`blocked` (the source refused a request), they are deleted 3 days after the run ended. The
+rerun closes a killed run as abandoned, as any run of the source would, which starts the same
+staging retention. The hourly retention job skips every source whose lock is held, and the rerun
 holds it until its publish ends.
 
 **Measured** (2026-12-26, the image in a 1 GiB container, Postgres 17 in another, on an

@@ -20,7 +20,15 @@ lost in the file: only the style of one closing mark.
   collecting and then quarantined the whole run. The full-text index is the real risk: it
   holds 1 MB, and run 44 already had a provision at 0.69 MB.
 - **A failed run can be reused.** `--reuse-run` refused every run with a verdict, and a failed
-  run always has one. So an error on the second day would have cost both days.
+  run always has one. So an error on the second day would have cost both days. That includes
+  a `blocked` one, after the owner's yes; its rows last 3 days.
+- **A refused withdrawal still ends the run.** Counting it as a failure would publish the run
+  and leave a withdrawn text public.
+- **At most 5,000 provisions.** The review expected the publish to fail at about 32,000, the
+  limit on parameters. Trying it showed that Postgres runs out of stack at about 7,250 pairs
+  in one `IN`.
+- **The reason holds no text of the document.** Postgres quotes the row in its CONTEXT, and
+  SQLAlchemy adds the values. Gazette notices name private people.
 - **A lost database connection stops the run during a download too.** Before, each document
   counted as a failed download, and the run went through the rest of its list.
 
@@ -28,4 +36,5 @@ lost in the file: only the style of one closing mark.
 
 - A provision over the index's limit is missing from the collection, and counted. Indexing it
   in parts would need a change of the schema.
+- The publish could look provisions up in batches, and take a document of any number.
 - When the store for raw files is down, every document still counts as a failed download.

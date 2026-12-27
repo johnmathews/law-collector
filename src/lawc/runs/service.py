@@ -117,9 +117,10 @@ class DocumentUnavailableError(Exception):
 
 
 class DocumentRefusedError(Exception):
-    """A sink cannot store this one document or withdrawal; the message says why. It counts
-    as one failure (`invalid_document`) and the run goes on. Any other error of a sink
-    ends the run."""
+    """A sink cannot store this one document or withdrawal; the message says why. A document
+    counts as one failure (`invalid_document`) and the run goes on. A withdrawal ends the
+    run, as any other error of a sink does: a run published without it would leave a
+    withdrawn text public."""
 
 
 def refusal(error: BaseException) -> str | None:
@@ -136,8 +137,32 @@ def refusal(error: BaseException) -> str | None:
         return None
     state = getattr(error.orig, "sqlstate", None) or ""
     if isinstance(error, DataError) or state.startswith("54"):
-        return str(error.orig)
+        return database_message(error)
     return None
+
+
+_SAFE_DETAIL = re.compile(r"\\u0000 cannot be converted|Unicode (high|low) surrogate")
+
+
+def database_message(error: DBAPIError) -> str:
+    """What the database said, without the text it was given: a document may name private
+    people, and this goes into the run's record and the log.
+
+    So no statement and values (SQLAlchemy's own message), no CONTEXT (it quotes the JSON),
+    no value quoted after a colon, and only the details known to hold no text.
+    """
+    diag = getattr(error.orig, "diag", None)
+    primary = getattr(diag, "message_primary", None)
+    if primary is None:  # the driver's own error: no answer from the server
+        return str(error.orig)
+    message = str(primary).partition(': "')[0]
+    detail = getattr(diag, "message_detail", None) or ""
+    return f"{message}: {detail}" if _SAFE_DETAIL.match(detail) else message
+
+
+def _describe(error: Exception) -> str:
+    text = database_message(error) if isinstance(error, DBAPIError) else str(error)
+    return f"{type(error).__name__}: {text}"
 
 
 _UNSTORABLE = re.compile("[\0\ud800-\udfff]")
@@ -195,7 +220,7 @@ class RunEnvironment:
 class DocumentSink(Protocol):
     """Where a run hands what it found. W6's pipeline implements it.
 
-    Raises DocumentRefusedError for one it cannot store."""
+    Raises DocumentRefusedError for a document or withdrawal it cannot store."""
 
     async def document(self, run_id: int, raw: RawSnapshot, document: NormalizedDocument) -> None:
         """One parsed document, with the raw snapshot it came from."""
@@ -366,10 +391,7 @@ class _Tally:
                 )
                 raise CollectorError(msg)
             if self.sink is not None:
-                try:
-                    await self.sink.withdrawal(self.run_id, ref)
-                except DocumentRefusedError as error:
-                    self.fail("invalid_document", ref, str(error))
+                await self.sink.withdrawal(self.run_id, ref)
             return
 
         try:
@@ -389,7 +411,7 @@ class _Tally:
         except Exception as error:  # a bug in a collector's fetch must not end the run
             if isinstance(error, SQLAlchemyError) and refusal(error) is None:
                 raise  # the database (`fetch_state`): every later document would fail too
-            self.fail("fetch", ref, f"{type(error).__name__}: {error}")
+            self.fail("fetch", ref, _describe(error))
             return
         self.fetched += 1
         if raw.integrity is Integrity.UNVERIFIED:
@@ -738,7 +760,7 @@ async def run_source(
             RUNS.labels(source.key, kind.value, RunStatus.CANCELLED.value).inc()
             raise
         except Exception as caught:
-            status, error = RunStatus.FAILED, storable(f"{type(caught).__name__}: {caught}")
+            status, error = RunStatus.FAILED, storable(_describe(caught))
             log.warning("run failed: %s", error, extra={"source": source.key, "run_id": run_id})
 
         stats = _stats(env, tally, http, route_name, since, window, works)
@@ -783,6 +805,7 @@ __all__ = [
     "RunEnvironment",
     "RunOutcome",
     "check_arguments",
+    "database_message",
     "ensure_source",
     "holding_source",
     "refusal",

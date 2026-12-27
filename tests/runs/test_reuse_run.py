@@ -432,6 +432,8 @@ async def test_a_run_that_cannot_be_reused_is_refused_and_nothing_is_written(
     await refused(f"lawc publish {dead}")
     await _set(run_env, dead, verdict=RunVerdict.QUARANTINED)
     await refused("is quarantined")
+    await _set(run_env, dead, verdict=RunVerdict.BLOCKED)
+    await refused("is blocked")
     await _set(run_env, dead, status=RunStatus.FAILED, verdict=None)
     async with run_env.session_factory.begin() as session:
         await session.execute(
@@ -443,6 +445,33 @@ async def test_a_run_that_cannot_be_reused_is_refused_and_nothing_is_written(
     async with run_env.session_factory.begin() as session:
         await session.execute(StagedItem.__table__.delete())  # type: ignore[attr-defined]
     await refused("has no staged documents")
+
+
+@pytest.mark.parametrize(
+    ("status", "verdict"),
+    [
+        (RunStatus.FAILED, RunVerdict.QUARANTINED),
+        (RunStatus.FAILED, RunVerdict.BLOCKED),
+        (RunStatus.CANCELLED, None),
+        (RunStatus.CANCELLED, RunVerdict.QUARANTINED),
+    ],
+    ids=["failed", "failed-and-blocked", "cancelled", "cancelled-and-judged"],
+)
+async def test_a_run_that_did_not_finish_is_reused(
+    run_env: RunEnvironment,
+    dated: RegisteredSource,
+    toy_api: "ToyApi",
+    status: RunStatus,
+    verdict: RunVerdict | None,
+) -> None:
+    """A failed run that met one 403 is `blocked`, like run 10 of eu_cellar."""
+    _add(toy_api, "A")
+    dead = await _dead_run(run_env, dated)
+    await _set(run_env, dead, status=status, verdict=verdict)
+
+    outcome, stats = await rerun_reusing(run_env, dated, dead, window=WINDOW, route="all")
+
+    assert (outcome.run.status, stats["reused"]) == ("succeeded", 1)
 
 
 async def test_a_run_that_failed_is_reused_and_a_rerun_that_failed_too(

@@ -40,10 +40,19 @@ published.
 - **Postgres refuses its row:** bad data (SQLSTATE class 22), such as a NUL character or half
   a surrogate pair, or a limit of its own (class 54);
 - **the publish could not store it**, which would quarantine the whole run after its last
-  document: an id or path over 2,000 bytes, or a provision too large for the full-text
-  index. That index holds 1 MB of different words and their places. Provisions of 100,000
+  document: an id, type or path over 2,000 bytes, more than 5,000 provisions or aliases, or
+  a provision too large for the full-text index. The publish looks provisions up in one
+  statement, and Postgres runs out of stack at about 7,250 (our largest document has 2,561).
+  The index holds 1 MB of different words and their places. Provisions of 100,000
   characters and more are tried with the function the publish uses, and the reason names
   the provision and the size.
+
+The reason holds the database's message without the values it quotes, because a document may
+name private people. So does the `error` of a run that a database error ended.
+
+A withdrawal the database refuses **ends the run**: published without it, the withdrawn text
+would stay public. Only its note is mended first, with U+FFFD for a character Postgres
+cannot store.
 
 Every other error of the database ends the run: a lost connection, a full disk, no memory.
 That also holds during a download, which reads and writes `fetch_state`. The run can then be

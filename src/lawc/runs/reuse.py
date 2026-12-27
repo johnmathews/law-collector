@@ -22,9 +22,10 @@ fetch's own time, and publish's `stale` rule works as for any older copy
 (docs/pipeline.md).
 
 Run N may have been killed or cancelled, or have failed (W54). A failed run is judged at
-once, always `quarantined`, so nothing of it was published. A rerun can end the same way:
-reuse the rerun then, which staged again what it took from run N, or run N if that holds
-more.
+once: `quarantined`, or `blocked` when the source refused a request. Neither publishes
+anything. A rerun can end the same way: reuse the rerun then, which staged again what it
+took from run N, or run N if that holds more. The retention job deletes a blocked run's
+rows after 3 days and keeps a quarantined run's.
 
 Refused before anything is written (`ReuseRefusedError`): an unknown run, another
 source's, one that is still going (its status says `running` and the source's run lock is
@@ -234,9 +235,10 @@ class ReusePlan:
 
 def _refusal(run_id: int, status: RunStatus, verdict: RunVerdict | None) -> str | None:
     """Why a run in this state cannot be reused, or None. One that did not finish (killed,
-    cancelled or failed) can: a failed run is quarantined at once, so nothing of it was
-    published."""
-    if status is not RunStatus.SUCCEEDED and verdict in (None, RunVerdict.QUARANTINED):
+    cancelled or failed) can: a failed run is quarantined or blocked at once, so nothing of
+    it was published."""
+    unpublished = (None, RunVerdict.QUARANTINED, RunVerdict.BLOCKED)
+    if status is not RunStatus.SUCCEEDED and verdict in unpublished:
         return None
     if verdict is not None:
         return (

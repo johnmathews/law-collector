@@ -416,7 +416,7 @@ shows):
   --reuse-run N` takes the files of unmodified documents from a run that died or failed and parses
   them again ([collectors §6.3](../collectors.md#63-running-a-dead-backfill-again-with-its-files---reuse-run)).
   No other run reads the stopped run's `staged_item` rows; the retention job deletes them
-  after 3 days, except those of a failed run.
+  after 3 days, except those of a failed run with verdict `quarantined`.
   Only a run whose collection finished and whose publish died is published again from
   its staged rows (pipeline §8).
 - **What is not duplicated:** the bytes (the blob key is their SHA-256, so the blob
