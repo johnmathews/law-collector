@@ -254,7 +254,9 @@ change to the metadata alone. So a fallback run, or a hand run with another `--r
 publishes what it finds, and the next primary run still reads from the last primary run.
 After a long outage that window is long, and most of it comes back unchanged. A backfill
 never moves the start, and a run without a recorded route counts as primary. Until a
-primary run has succeeded, the source's first run on any route is the anchor.
+primary run has succeeded, the source's first run on any route is the anchor. Renaming
+the primary route, or putting another first, has the same effect: until a run on the new
+primary succeeds, the window starts at the source's first run ever.
 
 `run.stats` holds:
 

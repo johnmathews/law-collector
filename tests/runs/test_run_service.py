@@ -270,6 +270,24 @@ async def test_a_run_on_another_route_does_not_move_since(
     assert latest.since == now - timedelta(days=3) - timedelta(hours=48)
 
 
+async def test_a_backfill_does_not_move_since(
+    run_env: RunEnvironment, toy: RegisteredSource
+) -> None:
+    """A backfill without `--route` records the primary route's name, but read only its
+    own window: the days since the last primary run are still to be read."""
+    now = datetime.now(UTC)
+    primary = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
+    await _started(run_env, primary.run_id, now - timedelta(days=5))
+    window = (date(2020, 1, 1), date(2020, 12, 31))
+    backfill = await run_source(run_env, toy, kind=RunKind.BACKFILL, window=window)
+    await _started(run_env, backfill.run_id, now - timedelta(days=1))
+    recorded = [run.stats["route"] for run in await _runs(run_env)]
+    assert recorded == ["changes", "changes"]
+
+    after = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
+    assert after.since == now - timedelta(days=5) - timedelta(hours=48)
+
+
 async def test_without_a_primary_run_since_follows_the_first_run_on_any_route(
     run_env: RunEnvironment, toy: RegisteredSource
 ) -> None:

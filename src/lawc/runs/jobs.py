@@ -331,10 +331,20 @@ async def _stored_run(sessions: async_sessionmaker[AsyncSession], run_id: int) -
     return None if row is None else _StoredRun(row.verdict, row.verdict_reason, row.kind)
 
 
-async def quarantined_runs(
+class RecentFailures(NamedTuple):
+    """A source's failed runs: how many were quarantined, and whether one was refused."""
+
+    quarantined: int
+    blocked: bool
+
+
+async def recent_failures(
     sessions: async_sessionmaker[AsyncSession], source_key: str, *, since: datetime
-) -> int:
-    """The source's quarantined runs started after `since` and after its last publishable."""
+) -> RecentFailures:
+    """The source's failed runs started after `since` and after its last publishable.
+
+    `blocked` is true when one was judged `blocked` or had a request refused."""
+    refused = Run.stats["fetch_outcomes"]["blocked"].as_integer() > 0
     async with sessions() as session:
         last_good = await session.scalar(
             select(func.max(Run.started_at))
@@ -342,16 +352,18 @@ async def quarantined_runs(
             .where(Source.key == source_key, Run.verdict == RunVerdict.PUBLISHABLE)
         )
         cutoff = since if last_good is None else max(since, last_good)
-        count = await session.scalar(
-            select(func.count(Run.id))
-            .join(Source, Source.id == Run.source_id)
-            .where(
-                Source.key == source_key,
-                Run.verdict == RunVerdict.QUARANTINED,
-                Run.started_at > cutoff,
+        quarantined, blocked = (
+            await session.execute(
+                select(
+                    func.count().filter(Run.verdict == RunVerdict.QUARANTINED),
+                    func.count().filter(or_(Run.verdict == RunVerdict.BLOCKED, refused)),
+                )
+                .select_from(Run)
+                .join(Source, Source.id == Run.source_id)
+                .where(Source.key == source_key, Run.started_at > cutoff)
             )
-        )
-    return int(count or 0)
+        ).one()
+    return RecentFailures(quarantined=quarantined, blocked=blocked > 0)
 
 
 @dataclass(frozen=True)
@@ -1016,16 +1028,18 @@ async def _automatic_run(
     """Queue the retry or fallback-route run a decision asks for, if any is left.
 
     A retry becomes a fallback once a retry has failed too (`ESCALATE_AT` quarantined
-    runs in the window), if the decision names a failing host and a route avoids it.
+    runs in the window), if the decision names a failing host and a route avoids it. Not
+    after a block in the window: the source then stays on its route, so a fallback never
+    looks like a way around a refusal.
     """
     settings = runtime.settings
     window = timedelta(seconds=settings.healer_retry_window_seconds)
-    failures = await quarantined_runs(
+    failures, blocked = await recent_failures(
         runtime.sessions, decision.source_key, since=runtime.clock() - window
     )
     if Action.RETRY in decision.actions:
         action, route = Action.RETRY, decision.route
-        if decision.failing_host is not None and failures >= ESCALATE_AT:
+        if decision.failing_host is not None and failures >= ESCALATE_AT and not blocked:
             try:
                 around = await _fallback_route(app, runtime, decision)
             except UnknownSourceError:

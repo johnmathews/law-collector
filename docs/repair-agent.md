@@ -542,7 +542,7 @@ use) and passes it to `create_app(healer=...)`.
    the active incident; drift (`open_incident`) opens or joins one.
 4. **It queues at most one automatic run.** `retry` re-runs the source on the run's
    route, or, from the second failure on, on a route that avoids the failing host if
-   there is one ([health §6](health.md#6-triage)); `try_fallback_route` runs it on the
+   there is one and no run in the window was blocked ([health §6](health.md#6-triage)); `try_fallback_route` runs it on the
    collector's next route after the run's, in `routes()` order, that reaches the run's
    window, and nothing once none is left. The run keeps the failed run's
    kind; a backfill is not run again. Both are bounded:

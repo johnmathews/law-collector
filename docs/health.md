@@ -200,6 +200,7 @@ the evaluator's verdict is stored (section 7.1).
 
 A failure counts as transient when the run's `error` and `throttled` fetch outcomes
 outnumber its `not_found` and `gone` ones and no document failed a hash or host check.
+`error` is every answer without an outcome of its own, so a 401 counts as transient too.
 Triage looks only at the deciding rule's checks: for a run that did not complete, that
 is the completion rule alone, because its other counts are partial.
 
@@ -208,7 +209,8 @@ most `error` and `throttled` outcomes in `stats.fetch_outcomes_by_host`. From th
 quarantined run in the window on, the triage job queues the next route that does not
 contact that host (`jobs.next_route`), under the same bound and delays as a retry. It
 keeps retrying the same route when no such route exists, when two hosts failed equally
-often, and for a run stored before the counts per host. The two Dutch sources have such a
+often, for a run stored before the counts per host, and when a run in the window was
+`blocked` or had a request refused: a block is never worked around. The two Dutch sources have such a
 route for their search service (SRU), and none for the repository's file host: every route
 downloads its documents there.
 

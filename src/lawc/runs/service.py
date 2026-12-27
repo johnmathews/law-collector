@@ -601,8 +601,9 @@ async def run_source(
 
     - `kind`: what started it. `backfill` needs `window` (start and end dates,
       inclusive) and uses the collector's `backfill`; the others use `discover`.
-    - `since`: where discovery starts. Default: the last successful run's start minus
-      the source's `overlap_hours`, or `initial_lookback_days` ago for a first run.
+    - `since`: where discovery starts. Default: the start of the last successful run on
+      the primary route minus the source's `overlap_hours`, or `initial_lookback_days`
+      ago for a first run (`discovery_start`).
     - `route`: a route name from the collector's `routes()`; default the primary one.
     - `sink`: receives each parsed document and each withdrawal (W6's pipeline).
     - `held`: the caller holds the source's run lock already (`holding_source`), so the

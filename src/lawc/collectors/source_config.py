@@ -32,9 +32,9 @@ class Schedule(BaseModel):
     """When the source's periodic run starts, and how far back discovery looks.
 
     - `cron`: a five-field cron expression, read in `timezone` (default UTC).
-    - `overlap_hours`: a scheduled run discovers from the last successful run's start
-      minus this overlap, so a late-published change is not missed (the NL event files
-      are read for D-1 and D-2).
+    - `overlap_hours`: a scheduled run discovers from the start of the last published run
+      on the primary route minus this overlap, so a late-published change is not missed
+      (the NL event files are read for D-1 and D-2).
     - `initial_lookback_days`: how far back the very first run looks.
     """
 

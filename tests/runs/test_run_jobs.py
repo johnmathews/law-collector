@@ -765,6 +765,55 @@ async def test_an_old_window_gets_no_fallback_that_would_cut_it(
     assert second == rerun_as("retry", "events", "queued", 600)
 
 
+async def test_drift_gets_no_fallback_that_would_cut_an_old_window(
+    op_app: RunApp, healer: HealerRuntime, run_env: RunEnvironment
+) -> None:
+    """After drift on `sru` the next route is `event-files`, unless the window is longer
+    than its 31 days: the job passes the window on, for drift as for a transient failure."""
+    source, now = op_app.registry.get("nl_op"), datetime.now(UTC)
+
+    async def rerun(days: int) -> object:
+        await stored_run(
+            run_env,
+            source,
+            verdict=RunVerdict.PUBLISHABLE,
+            started_at=now - timedelta(days=days),
+        )
+        failed = drift(await stored_run(run_env, source), route="sru")
+        result = await carry_out_triage(op_app, healer, replace(failed, source_key="nl_op"))
+        return result["rerun"]
+
+    assert await rerun(30) == {"action": "try_fallback_route", "status": "no_route_left"}
+    recent = await rerun(28)
+    assert isinstance(recent, dict)
+    assert (recent["route"], recent["status"]) == ("event-files", "queued")
+
+
+@pytest.mark.parametrize("judged", [RunVerdict.BLOCKED, RunVerdict.QUARANTINED])
+async def test_after_a_block_a_transient_failure_stays_on_its_route(
+    op_app: RunApp, healer: HealerRuntime, run_env: RunEnvironment, judged: RunVerdict
+) -> None:
+    """A block is never worked around: with one in the window, no other route is tried.
+    It shows as the run's verdict, or as a blocked request of a quarantined run."""
+    source, now = op_app.registry.get("nl_op"), datetime.now(UTC)
+
+    async def block(started_at: datetime) -> None:
+        run_id = await stored_run(run_env, source, verdict=judged, started_at=started_at)
+        async with run_env.session_factory.begin() as session:
+            run = await session.get(Run, run_id)
+            assert run is not None
+            refused = {"blocked": 1} if judged is RunVerdict.QUARANTINED else {}
+            run.stats = {"route": "events", "fetch_outcomes": {"ok": 1, **refused}}
+
+    await block(now - timedelta(hours=7))  # before the 6-hour window: no longer counts
+    await op_failure(op_app, healer, run_env)
+    assert (await op_failure(op_app, healer, run_env))["route"] == "event-files"
+
+    await block(now)
+    after = await op_failure(op_app, healer, run_env)
+    assert (after["action"], after["route"]) == ("retry", "events")
+
+
 async def test_a_transient_backfill_is_not_run_again_on_another_route(
     op_app: RunApp, healer: HealerRuntime, run_env: RunEnvironment
 ) -> None:
