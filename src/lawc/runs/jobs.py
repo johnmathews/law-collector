@@ -72,6 +72,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import InstrumentedAttribute
 
 from lawc.blobstore import BlobStore
+from lawc.collectors.base import Route
 from lawc.collectors.registry import RegisteredSource, Registry, UnknownSourceError
 from lawc.config import Settings, get_settings
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
@@ -90,7 +91,7 @@ from lawc.pipeline import VerdictProvider, default_verdict_provider, run_pipelin
 from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_cutoff, staging_retention
 from lawc.runs.locking import RUN_LOCK_CLASS, SourceBusyError
-from lawc.runs.service import RunEnvironment
+from lawc.runs.service import RunEnvironment, discovery_start
 from lawc.webhooks.jobs import RuntimeFactory
 from lawc.webhooks.jobs import register as register_webhooks
 
@@ -118,6 +119,9 @@ VERDICT_WAIT_SECONDS = 30
 """How long the triage job waits before it looks again for a verdict still NULL."""
 VERDICT_CHECKS = 20
 """How often it looks (about ten minutes) before it takes the publish as rolled back."""
+ESCALATE_AT = 2
+"""Quarantined runs in the window at which a retry becomes a fallback: the first run's
+retry, on the same route, has failed too."""
 HEALABLE = (IncidentState.OPEN, IncidentState.UNHEALED)
 
 # The worker's housekeeping (W18). Both run on the triage queue: short jobs, and a worker
@@ -245,6 +249,7 @@ def decision_to_json(decision: TriageDecision) -> dict[str, Any]:
         "checks": [check.value for check in decision.checks],
         "route": decision.route,
         "transient": decision.transient,
+        "failing_host": decision.failing_host,
     }
 
 
@@ -259,20 +264,43 @@ def decision_from_json(data: Mapping[str, Any]) -> TriageDecision:
         checks=tuple(Check(check) for check in data["checks"]),
         route=data["route"],
         transient=bool(data["transient"]),
+        failing_host=data.get("failing_host"),  # absent from a job queued before W46
     )
 
 
-def next_route(source: RegisteredSource, route: str | None) -> str | None:
+def next_route(
+    source: RegisteredSource,
+    route: str | None,
+    *,
+    avoid: str | None = None,
+    reach: timedelta | None = None,
+) -> str | None:
     """The collector's next route after `route` in its `routes()` order that can
     discover; None when none is left. A backfill-only route (`discover=False`) is never
     a fallback: a fallback run reruns the run's day through `discover`.
 
+    `avoid` is a failing host: a route that contacts it is skipped. `reach` is how far
+    back the run's window starts: a route that keeps less history (`history_days`) is
+    skipped, since it would leave the older days out without saying so.
+
     A run without a recorded route went through the primary (the first).
     """
+
+    def fits(candidate: Route) -> bool:
+        return (
+            candidate.discover
+            and avoid not in candidate.hosts
+            and (
+                reach is None
+                or candidate.history_days is None
+                or reach <= timedelta(days=candidate.history_days)
+            )
+        )
+
     routes = list(source.create().routes())
     names = [candidate.name for candidate in routes]
     index = names.index(route) if route in names else 0
-    return next((later.name for later in routes[index + 1 :] if later.discover), None)
+    return next((later.name for later in routes[index + 1 :] if fits(later)), None)
 
 
 def rerun_delay(failures: int, settings: Settings) -> int | None:
@@ -303,10 +331,20 @@ async def _stored_run(sessions: async_sessionmaker[AsyncSession], run_id: int) -
     return None if row is None else _StoredRun(row.verdict, row.verdict_reason, row.kind)
 
 
-async def quarantined_runs(
+class RecentFailures(NamedTuple):
+    """A source's failed runs: how many were quarantined, and whether one was refused."""
+
+    quarantined: int
+    blocked: bool
+
+
+async def recent_failures(
     sessions: async_sessionmaker[AsyncSession], source_key: str, *, since: datetime
-) -> int:
-    """The source's quarantined runs started after `since` and after its last publishable."""
+) -> RecentFailures:
+    """The source's failed runs started after `since` and after its last publishable.
+
+    `blocked` is true when one was judged `blocked` or had a request refused."""
+    refused = Run.stats["fetch_outcomes"]["blocked"].as_integer() > 0
     async with sessions() as session:
         last_good = await session.scalar(
             select(func.max(Run.started_at))
@@ -314,16 +352,18 @@ async def quarantined_runs(
             .where(Source.key == source_key, Run.verdict == RunVerdict.PUBLISHABLE)
         )
         cutoff = since if last_good is None else max(since, last_good)
-        count = await session.scalar(
-            select(func.count(Run.id))
-            .join(Source, Source.id == Run.source_id)
-            .where(
-                Source.key == source_key,
-                Run.verdict == RunVerdict.QUARANTINED,
-                Run.started_at > cutoff,
+        quarantined, blocked = (
+            await session.execute(
+                select(
+                    func.count().filter(Run.verdict == RunVerdict.QUARANTINED),
+                    func.count().filter(or_(Run.verdict == RunVerdict.BLOCKED, refused)),
+                )
+                .select_from(Run)
+                .join(Source, Source.id == Run.source_id)
+                .where(Source.key == source_key, Run.started_at > cutoff)
             )
-        )
-    return int(count or 0)
+        ).one()
+    return RecentFailures(quarantined=quarantined, blocked=blocked > 0)
 
 
 @dataclass(frozen=True)
@@ -936,7 +976,8 @@ async def carry_out_triage(
        (the publish rolled back). A stored verdict or reason that differs from the
        decision's (the pipeline failed closed) drops it too. Nothing else is done then.
     2. `IncidentTracker.on_triage`: open or join an incident, or heal one.
-    3. A retry, or a run on the next route, bounded by `rerun_delay`.
+    3. A retry, or a run on the next route (also for a retry whose host keeps failing),
+       bounded by `rerun_delay`.
     4. With the healer enabled, a heal job for an `open` or `unhealed` incident that has
        had fewer than `healer_max_attempts_per_incident` sessions.
     """
@@ -969,16 +1010,46 @@ async def carry_out_triage(
     }
 
 
+async def _fallback_route(
+    app: RunApp, runtime: HealerRuntime, decision: TriageDecision
+) -> str | None:
+    """`next_route` for a decision: past its failing host, and reaching back to where the
+    fallback run will start (it is queued without a `since`)."""
+    source = app.registry.get(decision.source_key)
+    start = await discovery_start(runtime.sessions, source, published=True)
+    return next_route(
+        source, decision.route, avoid=decision.failing_host, reach=runtime.clock() - start
+    )
+
+
 async def _automatic_run(
     app: RunApp, runtime: HealerRuntime, decision: TriageDecision, kind: RunKind
 ) -> dict[str, Any] | None:
-    """Queue the retry or fallback-route run a decision asks for, if any is left."""
+    """Queue the retry or fallback-route run a decision asks for, if any is left.
+
+    A retry becomes a fallback once a retry has failed too (`ESCALATE_AT` quarantined
+    runs in the window), if the decision names a failing host and a route avoids it. Not
+    after a block in the window: the source then stays on its route, so a fallback never
+    looks like a way around a refusal.
+    """
+    settings = runtime.settings
+    window = timedelta(seconds=settings.healer_retry_window_seconds)
+    failures, blocked = await recent_failures(
+        runtime.sessions, decision.source_key, since=runtime.clock() - window
+    )
     if Action.RETRY in decision.actions:
         action, route = Action.RETRY, decision.route
+        if decision.failing_host is not None and failures >= ESCALATE_AT and not blocked:
+            try:
+                around = await _fallback_route(app, runtime, decision)
+            except UnknownSourceError:
+                return {"action": action.value, "status": "unknown_source"}
+            if around is not None:
+                action, route = Action.TRY_FALLBACK_ROUTE, around
     elif Action.TRY_FALLBACK_ROUTE in decision.actions:
         action = Action.TRY_FALLBACK_ROUTE
         try:
-            route = next_route(app.registry.get(decision.source_key), decision.route)
+            route = await _fallback_route(app, runtime, decision)
         except UnknownSourceError:
             return {"action": action.value, "status": "unknown_source"}
         if route is None:
@@ -994,11 +1065,6 @@ async def _automatic_run(
     if kind is RunKind.BACKFILL:
         log.info("a backfill is not run again automatically", extra=extra)
         return {**result, "status": "backfill"}
-    settings = runtime.settings
-    window = timedelta(seconds=settings.healer_retry_window_seconds)
-    failures = await quarantined_runs(
-        runtime.sessions, decision.source_key, since=runtime.clock() - window
-    )
     delay = rerun_delay(failures, settings)
     if delay is None:
         log.warning(

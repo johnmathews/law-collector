@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-25. **Last verified:** 2026-12-25 ([the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py), [disk writes](../tests/pipeline/test_publish_writes.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 ([the window](../tests/pipeline/test_run_pipeline.py), [the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py), [disk writes](../tests/pipeline/test_publish_writes.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -525,9 +525,11 @@ consumer that validates kinds.
   retention, 3 the source busy),
   for a hand run with no worker to sweep it.
 - **Rediscovery.** `run_pipeline` starts discovery from the start of the source's last
-  *published* run, minus `overlap_hours` (or `initial_lookback_days` ago before the
-  first), not from the last run that merely succeeded. Items of a quarantined or held
-  run are therefore discovered again until a run publishes.
+  *published* run on its primary route, minus `overlap_hours` (or
+  `initial_lookback_days` ago before the first), not from the last run that merely
+  succeeded. Items of a quarantined or held run are therefore discovered again until a
+  run publishes, and so is what a fallback route could not see
+  ([collectors §6](collectors.md#6-runs)).
 
 **Concurrency.** Publishing takes `pg_advisory_xact_lock(PUBLISH_LOCK_CLASS,
 source_id)`, so two publishes of one source (a scheduled run and a release) take turns

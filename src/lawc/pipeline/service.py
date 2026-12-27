@@ -2,9 +2,10 @@
 
 Scheduled jobs, `lawc run` and `lawc backfill` all go through it:
 
-1. `since` defaults to the start of the source's last *published* run (verdict
-   `publishable`, not a backfill) minus `overlap_hours`, or `initial_lookback_days` ago,
-   so the items of a held or quarantined run are discovered again by the next run;
+1. `since` defaults to the start of the source's last *published* run on its primary
+   route (verdict `publishable`, not a backfill) minus `overlap_hours`, or
+   `initial_lookback_days` ago (`lawc.runs.service.discovery_start`), so the items of a
+   held or quarantined run, and what a fallback route missed, are discovered again;
 2. `run_source` runs the collector with a `StagingSink`: what it finds goes to
    `staged_item`, nothing a client reads;
 3. `publish_run` asks the verdict provider (W6's default rules unless one is given)
@@ -24,13 +25,13 @@ safe (docs/pipeline.md §8).
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Literal, NamedTuple
 
 from sqlalchemy import Text, cast, func, select, update
 
 from lawc.collectors.registry import RegisteredSource
-from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
+from lawc.db.models import Run, RunKind, RunStatus
 from lawc.pipeline.publish import PublishOutcome, publish_run, quarantine_unpublished
 from lawc.pipeline.staging import StagingSink, staging_cutoff
 from lawc.pipeline.verdicts import Verdict, VerdictProvider, default_verdict_provider
@@ -39,6 +40,7 @@ from lawc.runs.service import (
     RunEnvironment,
     RunOutcome,
     check_arguments,
+    discovery_start,
     holding_source,
     run_source,
 )
@@ -85,28 +87,11 @@ class PipelineOutcome:
 
 
 async def published_since(env: RunEnvironment, source: RegisteredSource) -> datetime:
-    """Where discovery starts: the last published run's start minus the overlap.
+    """Where discovery starts: the last published primary run's start minus the overlap.
 
-    Without a published run (a new source, or none published yet), it is
-    `initial_lookback_days` ago. Reads only: it writes nothing.
+    `discovery_start` is the rule, shared with `run_source`. Reads only: it writes nothing.
     """
-    schedule = source.config.schedule
-    async with env.session_factory() as session:
-        last_start = await session.scalar(
-            select(Run.started_at)
-            .join(Source, Source.id == Run.source_id)
-            .where(
-                Source.key == source.key,
-                Run.status == RunStatus.SUCCEEDED,
-                Run.verdict == RunVerdict.PUBLISHABLE,
-                Run.kind != RunKind.BACKFILL,
-            )
-            .order_by(Run.started_at.desc())
-            .limit(1)
-        )
-    if last_start is None:
-        return datetime.now(UTC) - timedelta(days=schedule.initial_lookback_days)
-    return last_start - timedelta(hours=schedule.overlap_hours)
+    return await discovery_start(env.session_factory, source, published=True)
 
 
 async def run_pipeline(

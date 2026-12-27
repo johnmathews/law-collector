@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-26. **Last verified:** 2026-12-27 (§6.3 on W50: [EU reuse](../tests/collectors/eu_cellar/test_cellar_xhtml_zip.py); [the reuse tests](../tests/runs/test_reuse_run.py); §8's one-off logging against W47's diff; W43's refused schema versions: [config](../tests/collectors/test_source_config.py), [contract](../tests/collectors/test_contract_refused.py), [runs](../tests/runs/test_refused_schema_versions.py); §7 re-read against W42 on 2026-12-23). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py); §6.3: [reuse](../tests/runs/test_reuse_run.py); W43's refused schema versions: [config](../tests/collectors/test_source_config.py), [contract](../tests/collectors/test_contract_refused.py), [runs](../tests/runs/test_refused_schema_versions.py); §7 re-read against W42 on 2026-12-23). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -216,8 +216,8 @@ green.
    process that wrote it died, since it no longer holds the lock.
 4. It inserts the `run` row (`status = running`) and commits it.
 5. It discovers: `discover(since)`, or `backfill(start, end)`. Without `since`, it
-   starts `overlap_hours` before the start of the last successful non-backfill run, or
-   `initial_lookback_days` ago on the first run.
+   starts `overlap_hours` before the start of the last successful run on the primary
+   route, or `initial_lookback_days` ago on the first run (the rule is below).
 6. For each new `DocRef`: a withdrawal goes to the sink; a document is fetched (the
    bytes into the blob store, a `raw_snapshot` row, `fetch_state` updated), its
    declared schema version counted, parsed, and passed to the sink with its raw
@@ -248,12 +248,23 @@ then judges the run, writes `verdict` and publishes only a `publishable` run
 of the source's last *published* run minus `overlap_hours`, so a quarantined or held
 run's items are discovered again.
 
+**Only the primary route moves the start** (`lawc.runs.service.discovery_start`, for both).
+Another route can miss what only the primary lists: `nl_op`'s `event-files` misses a
+change to the metadata alone. So a fallback run, or a hand run with another `--route`,
+publishes what it finds, and the next primary run still reads from the last primary run.
+After a long outage that window is long, and most of it comes back unchanged. A backfill
+never moves the start, and a run without a recorded route counts as primary. Until a
+primary run has succeeded, the source's first run on any route is the anchor. Renaming
+the primary route, or putting another first, has the same effect: until a run on the new
+primary succeeds, the window starts at the source's first run ever.
+
 `run.stats` holds:
 
 | Key | Value |
 | --- | --- |
 | `route`, `since`, `window` | what the run asked for |
 | `fetch_outcomes` | fetch-layer outcomes, counted (`ok`, `not_modified`, `blocked`, ...) |
+| `fetch_outcomes_by_host` | the same per host, by the host that gave the final answer. Triage reads the failing host from it ([health §6](health.md#6-triage)) |
 | `withdrawn`, `duplicates` | withdrawals seen; repeated `DocRef`s skipped |
 | `unverified` | documents fetched and kept as `unverified` (a stale declared size and hash); not failures. Health holds a run with too many ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
 | `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
@@ -647,7 +658,9 @@ that rolls back or fails closed never moves an incident or queues a run. A fallb
 runs on the collector's next route in `routes()` order that can discover
 (`jobs.next_route`): a backfill-only route (`discover=False`) is skipped, since a fallback
 reruns the run's day through `discover`; a route that discovers and also backfills
-(eu_cellar's `sparql`) stays a fallback. Retries and
+(eu_cellar's `sparql`) stays a fallback. A route whose `history_days` does not reach the
+run's window is skipped, and after a repeated transient failure so is a route that
+contacts the failing host ([health §6](health.md#6-triage)). Retries and
 fallbacks are bounded per source and window; heal jobs go to the `healer` queue, only
 with `LAWC_HEALER_ENABLED=true`
 ([repair agent §9.1](repair-agent.md#91-how-the-worker-wires-it)). Before it acts, each

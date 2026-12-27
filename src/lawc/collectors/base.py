@@ -23,12 +23,13 @@ its provisions in document order. W6 ingests it; parsers never write to the data
 import hashlib
 import re
 from abc import ABC, abstractmethod
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Protocol, Self, runtime_checkable
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
@@ -476,8 +477,10 @@ class SourceHttp:
 
     `get` sends a conditional request when the URL has stored validators, records the
     outcome, and returns the bytes (loading them from the blob store after a 304).
-    `outcomes` counts every fetch by outcome, for the run's statistics. Built offline
-    (`SourceHttp.offline()`), every request raises NetworkDisabledError.
+    `outcomes` counts every fetch by outcome, for the run's statistics, and
+    `outcomes_by_host` the same per host: the one that gave the final answer, after any
+    redirect. Built offline (`SourceHttp.offline()`), every request raises
+    NetworkDisabledError.
     """
 
     def __init__(
@@ -490,6 +493,7 @@ class SourceHttp:
         self._store = blobstore
         self._state: FetchStateStore = state or NoFetchState()
         self.outcomes: Counter[str] = Counter()
+        self.outcomes_by_host: defaultdict[str, Counter[str]] = defaultdict(Counter)
 
     @classmethod
     def offline(cls) -> Self:
@@ -520,6 +524,8 @@ class SourceHttp:
             url, prior=prior, expected=expected, headers=headers, incomplete_if=incomplete_if
         )
         self.outcomes[result.outcome.value] += 1
+        host = urlsplit(result.final_url).hostname or ""
+        self.outcomes_by_host[host][result.outcome.value] += 1
         await self._state.record(result)
         body = result.body if result.outcome is FetchOutcome.OK else None
         if result.outcome is FetchOutcome.NOT_MODIFIED and result.blob is not None:

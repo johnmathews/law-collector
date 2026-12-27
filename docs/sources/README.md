@@ -1,6 +1,6 @@
 # Onboarding a new source
 
-**Status:** active. **Last updated:** 2026-12-24. **Last verified:** 2026-12-24 ([the scaffold test](../../tests/collectors/test_scaffold.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins); the M1 collectors (W7 to W9) are built and each passes the contract suite. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 ([the window rule](../../tests/runs/test_run_service.py), [the scaffold test](../../tests/collectors/test_scaffold.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins); the M1 collectors (W7 to W9) are built and each passes the contract suite. **Supersedes:** none.
 
 > Purpose
 >
@@ -42,7 +42,9 @@ Settle these first. A portal that fails here is not onboarded, however good its 
    signals where one misses a kind of change: the Dutch event files miss end dates
    set on old versions, so the NL collector also queries SRU `dcterms.modified`.
 2. **Routes and fallbacks.** Order the alternative API routes. The collector's
-   `routes()` lists them, and self-healing switches between them.
+   `routes()` lists them, and self-healing switches between them. Give each route its
+   true `hosts` and `history_days`: a fallback avoids a failing host and a route that does
+   not reach the run's window.
 3. **History depth.** Check how far back each route reaches. The CELLAR ingestion
    feed keeps about 13 months, so the EU backfill uses SPARQL.
 4. **HTTP quirks.** Record required headers and odd status codes. BWB SRU answers
@@ -105,9 +107,10 @@ The 28-day baseline takes over once the source has history.
    - Before that, a source parsed again after a backfill (`lawc reparse`) has every
      re-read finished and published: for nl_op, runs 26 to 29.
    - After a backfill, give the hand run `--since` the backfill's last day. The first
-     scheduled run reads from the last publishable run that is not a backfill, less
-     `overlap_hours`; with none it reads only `initial_lookback_days`, and what changed in
-     between is never collected. nl_op's catch-up run 32 is that anchor
+     scheduled run reads from the last publishable run on the primary route, backfills
+     excluded, less `overlap_hours`; with none, from the first one on any other route. With
+     no such run at all it reads only `initial_lookback_days`, and what changed in between
+     is never collected. nl_op's catch-up run 32 (`event-files`) was that anchor
      ([nl_op §4.1](nl-op.md#41-the-backfill-and-the-switch-on)).
 2. Check the source's coverage page in the API guides: `docs-site/build.py`
    generates it from the `[licence]` table of `source.toml`, and the build fails if the

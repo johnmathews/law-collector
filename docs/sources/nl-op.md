@@ -1,6 +1,6 @@
 # NL national gazettes and parliamentary papers (officiële publicaties)
 
-**Status:** active. **Last updated:** 2026-12-24. **Last verified:** 2026-12-24 ([discovery](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [W43's shapes](../../tests/collectors/nl_op/test_op_w43_shapes.py), [config pins](../../tests/collectors/nl_op/test_op_source_config.py), [withdrawals](../../tests/collectors/nl_op/test_op_withdrawal_confirmed.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 ([the fallback](../../tests/runs/test_run_jobs.py), [discovery](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [W43's shapes](../../tests/collectors/nl_op/test_op_w43_shapes.py), [withdrawals](../../tests/collectors/nl_op/test_op_withdrawal_confirmed.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -171,7 +171,19 @@ breaks.
 | --- | --- | --- |
 | `events` (primary) | event files and SRU day slices | every day |
 | `sru` | SRU day slices only | when the event files are missing or broken. It finds new and changed publications but **no withdrawals**: they wait until the `events` route works again. Also the backfill route |
-| `event-files` | event files only | when SRU is down. It misses a change to the metadata alone |
+| `event-files` | event files only | when SRU is down. It misses a change to the metadata alone, and reads at most 31 days back |
+
+**When a host is down** ([health §6](../health.md#6-triage)):
+
+- **SRU** (`repository.overheid.nl`): after one failed retry, the source runs on
+  `event-files`. `sru` is skipped, since it needs the same host. The start of the next
+  `events` run does not move, so it reads the SRU days the fallback missed.
+- **The file host** (`repository.officiele-overheidspublicaties.nl`): no fallback. Every
+  route downloads its documents there, so `events` is retried until its retries are spent.
+- **An SRU outage of about a month:** once the last `events` run is more than 29 days old,
+  its window with the overlap passes the 31 days of `event-files`, which is then skipped.
+  `events` is only retried until SRU is back. It then reads every missed day from SRU, but
+  withdrawals only from the last 31 days of event files.
 
 **Day slices, never deep offsets.** Each SRU query covers one day. A weekday's national
 slice holds about 700 records (728 on 2026-12-11), so it fits in one page of 1,000. A

@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-26. **Last verified:** 2026-12-25 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -195,13 +195,29 @@ the evaluator's verdict is stored (section 7.1).
 | `publishable` | | none |
 | `held` | too much changed at once, or too many unverified documents | `await_release`: the owner reviews it and runs `lawc release` |
 | `blocked` | WAF, bot challenge, 403 | `back_off_and_alert` |
-| `quarantined` | transient: the failures are network errors, 5xx or 429 | `quarantine`, `retry` |
+| `quarantined` | transient: the failures are network errors, 5xx or 429 | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
 | `quarantined` | drift: anything else (parse failures, blank fields, schema drift, low volume, 404s, a collector error) | `quarantine`, `try_fallback_route`, `open_incident` |
 
 A failure counts as transient when the run's `error` and `throttled` fetch outcomes
 outnumber its `not_found` and `gone` ones and no document failed a hash or host check.
+`error` is every answer without an outcome of its own, so a 401 counts as transient too.
 Triage looks only at the deciding rule's checks: for a run that did not complete, that
 is the completion rule alone, because its other counts are partial.
+
+**When a retry fails too.** A transient decision carries `failing_host`: the host with the
+most `error` and `throttled` outcomes in `stats.fetch_outcomes_by_host`. From the second
+quarantined run in the window on, the triage job queues the next route that does not
+contact that host (`jobs.next_route`), under the same bound and delays as a retry. It
+keeps retrying the same route when no such route exists, when two hosts failed equally
+often, for a run stored before the counts per host, and when a run in the window was
+`blocked` or had a request refused: a block is never worked around. The two Dutch sources have such a
+route for their search service (SRU), and none for the repository's file host: every route
+downloads its documents there.
+
+A route is also skipped, here and after drift, when the run's window starts further back
+than its `history_days`: it would leave out the older days without saying so.
+`lawc_health_triage_actions_total` counts the decision, so an escalated retry counts as
+`retry`.
 
 **What is wired now.** The verdict itself is enforced by the pipeline: nothing
 publishes unless `publishable`. A blocked host is already left alone for the rest of the
@@ -226,7 +242,7 @@ publish, reads the run's stored verdict, and acts only when it matches the decis
 - it drops a decision the stored verdict or reason contradicts (the publish failed
   closed);
 - otherwise it opens, joins or heals the incident, queues a `retry` on the run's route
-  or a `try_fallback_route` run on the collector's next route (bounded per source and
+  or a `try_fallback_route` run on the collector's next fitting route (bounded per source and
   window, with back-off), and, with the healer enabled, a heal job
   ([repair agent §9.1](repair-agent.md#91-how-the-worker-wires-it)).
 
