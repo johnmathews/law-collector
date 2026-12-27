@@ -356,7 +356,8 @@ that yet.
 image of its own. The home server's documentation ("Test a backup of the database") has the
 Proxmox commands:
 
-1. Restore only that image, under a new name, next to the live disk.
+1. Restore only that image (`drive-scsi1.img`; the database is in its `pgdata` directory),
+   under a new name, next to the live disk.
 2. **Change the copy's file system label before attaching it.** The VM mounts the live disk
    by its label, so with two of them a reboot could mount the copy.
 3. Attach the copy to the VM and mount it, here at `/mnt/dbrestore`. Start a scratch Postgres
@@ -376,10 +377,14 @@ Proxmox commands:
 The scratch Postgres runs crash recovery and serves the copy; the latest run's time says
 how old the backup is.
 
-**How far this is tested:** on 2026-12-27 the backup and restore ran on a small test disk with
-a test database: it started with every row. Restoring the live database's disk this way
-is not recorded here yet. The volume's directory in a file-level restore of the system disk
-is empty since the move (§10.6).
+**How far this is tested:** on 2026-12-27 the live database's disk was restored this way, from
+the first backup with both disks (18:54 CET). The scratch Postgres recovered and started
+normally, `pg_amcheck` was clean, and every table had the row count from just before the
+move, except three `procrastinate` tables: the app had started again 20 seconds before the
+backup. Not tried: restoring the whole VM, or Garage's blocks with it.
+
+Do not download the volume's directory from the system disk, as before the move: it is
+empty there (§10.6).
 
 ## 5. Rotating keys
 
@@ -611,8 +616,9 @@ owner-run, once (§10.4).
 ### 10.2 Boot
 
 **The VM needs the NAS to start**, because the image of the database's disk is there (§10.6).
-Both run on the same host, and the home server tries the VM again until the NAS serves.
-Inside the VM, Docker waits up to 30 seconds for the database's disk. Without the disk,
+Both run on the same host. If the VM cannot start because the NAS does not serve yet, the
+home server tries again every 30 seconds for up to 2 hours. After that, start the VM by
+hand. Inside the VM, Docker waits up to 30 seconds for the database's disk. Without the disk,
 Postgres cannot write to the empty directory under the mount and stops, so it never starts
 a new, empty database; Docker starts it again until the disk is there.
 
@@ -805,9 +811,9 @@ df -h / /var/lib/docker/volumes/law-collector-prod_pgdata/_data
 ```
 
 Two different file systems must show. If both lines say `/`, the database's disk is not
-mounted and the second line says nothing about the database. The alert "law-collector: VM
-disk low" reads `/` only; no alert reads the database's disk yet, so watch it during a
-backfill.
+mounted and the second line says nothing about the database. Two alerts of the home server
+fire under 20 GiB free for 15 minutes: "law-collector: VM disk low" for `/`, and
+"law-collector: database disk low" for the database's disk (since 2026-12-27).
 
 Growing a disk is the owner's decision (the home server's documentation). Do it before a
 backfill would bring free space under 15 GB, not during one.
@@ -866,7 +872,8 @@ containers that have exited, and the package and journal caches (step 2). On the
 disk: staged documents that Postgres keeps (steps 3 and 4). Do this check **weekly**, **after
 each backfill** and **before starting one**, and whenever either disk has less than 25 GB
 free. Note free space before and after in the hand-over or journal. The home server runs
-step 2 every day on a timer, with a 500 MB journal cap, and alerts below 20 GiB free on `/`.
+step 2 every day on a timer, with a 500 MB journal cap, and alerts below 20 GiB free on
+either disk (§10.6).
 
 **1. Take stock (read-only).**
 

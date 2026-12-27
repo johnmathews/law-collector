@@ -16,10 +16,10 @@ The EU backfill needs room, and the VM's system disk had 29 GB free. On 2026-12-
 
 - **The backup test** downloaded the volume's directory from the system disk. That directory is empty now.
 - **Every space check** read `/`, where the database no longer is.
+- **No alert read the new disk.** The existing one reads `/`. The home server got a second one the same evening.
 - **The boot section** said that Postgres and the API serve while the NAS is still starting.
 
 ## 4. Still open
 
-- No alert reads the database's disk. The existing one reads `/`.
 - A real restart of the NAS has not been tried.
 - The old copy of the database stays on the system disk until the owner releases it.
