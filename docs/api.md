@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 ([the API tests](../tests/api/) against Postgres 17, after `WEBAPP_CSP` gained Cloudflare's beacon; §8's `/docs` and `/guides` policies re-read against `app.py`, unchanged; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 ([`/readyz`](../tests/api/test_api_readyz.py)); 2026-12-21 ([the API tests](../tests/api/) against Postgres 17; §8's policies re-read against `app.py`; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -55,6 +55,7 @@ and what to do.
 | `/app/api/...` | no (a session) | no | the web app's own endpoints, behind a session cookie; not in the OpenAPI description ([web app §8](web-app.md#8-the-appapi-endpoints)) |
 | `GET /app/...` | no | no | the subscriber web app, a single-page app ([web app §9](web-app.md#9-serving-the-web-app-at-app)) |
 | `GET /problems/{type}` | no | no | a page describing one error type |
+| `GET /readyz` | no | no | 200 when the API can do its work, 503 when the database or the worker does not answer (below) |
 | `GET /healthz`, `GET /metrics` | no | no | liveness for Compose, Prometheus metrics (on the metrics port; below) |
 
 - **Every `/v1` data endpoint needs a key.** Coverage (`/v1/jurisdictions`,
@@ -67,6 +68,20 @@ and what to do.
   answers 404 at `/metrics` on the app port, which the public hostname reaches, and
   serves the metrics on `LAWC_API_METRICS_PORT` (9102) instead (W18). Only the local
   stack (`LAWC_ENV=local`, published on 127.0.0.1) keeps them on the app port too.
+- **`/healthz` says that the process runs; `/readyz` says that it can answer** (W53,
+  [`readiness.py`](../src/lawc/api/readiness.py)). `/healthz` never asks the database, so it
+  stays 200 while every request hangs. Point an alert at `/readyz`, and leave Compose's
+  healthcheck on `/healthz`: restarting the API does not mend a database.
+  - **200** `{"status": "ok"}` when Postgres answers and the newest worker heartbeat is at
+    most 60 seconds old. Postgres can answer reads from memory while its disk hangs; the
+    heartbeat is a write every 10 seconds.
+  - **503** `{"status": "unavailable"}` otherwise. The reason goes only to the log, as
+    `not ready: ...`, when it changes; `ready again` follows.
+  - **It answers within about 5 seconds** whatever the database does: a check gets 4
+    seconds. One check runs at a time, on a connection of its own, and its result counts for
+    5 seconds. An outage costs one thread and one connection.
+  - **It is also 503 while the worker is down,** as during a deploy, and without a worker,
+    as when only `lawc api` runs. An alert should wait 5 minutes.
 - **`/v1/usage` is not counted,** so a client can check its usage at any time, even
   after its quota is used up.
 

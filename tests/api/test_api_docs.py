@@ -39,6 +39,7 @@ PUBLIC = {
     "/",
     "/how-it-works",
     "/healthz",
+    "/readyz",
     "/metrics",
     "/docs",
     "/problems/{slug}",
