@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says); the rest 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -22,7 +22,7 @@ command below runs in that directory.
 
 | Service | Runs | Memory limit |
 | --- | --- | --- |
-| `postgres` | Postgres 17 with pgvector; volume `pgdata` | 1 GiB |
+| `postgres` | Postgres 17 with pgvector; volume `pgdata`, on a disk of its own (§10.6) | 1 GiB |
 | `garage` | Garage, the raw snapshot store; volumes `garage-meta`, `garage-data` (the blocks, on a NAS share, §10) | 512 MiB |
 | `garage-init` | once per `up`: node layout, S3 key, bucket ([`init.py`](../deploy/garage/init.py)) | none |
 | `migrate` | once per `up`: `alembic upgrade head` from the new image | none |
@@ -187,7 +187,7 @@ docker logs lawc-backfill-again 2>&1 | grep '"progress: ' | tail -1
   within 3 days of the rerun's start: that is when the first run was closed. Its rows are
   deleted once no run of the source is going.
 - **Disk**: allow 8 GB for 100,000 EU documents, staged and published, on top of what the
-  dead run holds. Check `df -h /` first (§10.6). The dead run's rows need not go first
+  dead run holds. Check the database's disk first (§10.6). The dead run's rows need not go first
   while that leaves 15 GB free.
 
 **Releasing a held run.** `lawc release <run id>` publishes it and heals the source's open
@@ -319,8 +319,10 @@ docker compose -f compose.prod.yml logs migrate               # the last run's o
 
 ## 4. Backup and restore
 
-**Backup.** Proxmox Backup Server backs up the VM's disk on its schedule: Postgres
-(`law-collector-prod_pgdata`) and Garage's metadata (`_garage-meta`) at the same moment.
+**Backup.** Proxmox Backup Server backs up the VM every night, both of its disks (§10.6) at
+the same moment: Garage's metadata (`_garage-meta`) on the system disk, and Postgres
+(`law-collector-prod_pgdata`) on the database's disk. That disk's image is on the NAS, but
+the NAS's snapshots and replica leave it out, so this backup is the database's only copy.
 Enable the QEMU guest agent on the VM so the snapshot freezes the filesystems; without
 it the copy is crash-consistent, which Postgres recovers from on start. Garage's blocks
 (`_garage-data`) are on a NAS share (§10), outside that backup: the NAS snapshots their
@@ -329,12 +331,13 @@ backup pool with the rest of the pool. Nothing deletes a raw snapshot, so blocks
 ever added: a NAS snapshot taken after a VM backup holds every block that backup's
 database and metadata name. That is the pairing a restore needs.
 
-**Restore everything:** restore the VM from Proxmox Backup Server and leave the NAS
-dataset as it is: it is newer than the backup, so it holds every block the backup names,
-and blocks the backup does not name are harmless. If the dataset is lost too, restore it
-from a NAS snapshot or the backup pool, one taken after the VM backup. Start the VM; the
-share mounts and Garage starts (§10.2). Run `up --detach --wait api worker`. The worker
-retries the jobs that were `doing` at the snapshot: at its start when the backup is more
+**Restore everything:** restore the VM from Proxmox Backup Server, both disks from the same
+backup, and leave the dataset with Garage's blocks as it is: it is newer than the backup,
+so it holds every block the backup names, and blocks the backup does not name are
+harmless. If the dataset is lost too, restore it from a NAS snapshot or the backup pool,
+one taken after the VM backup. Start the VM; the database's disk and the share mount, and
+Postgres and Garage start (§10.2). Run `up --detach --wait api worker`. The worker retries
+the jobs that were `doing` at the snapshot: at its start when the backup is more
 than 300 s old (their worker's last heartbeat is the snapshot's), otherwise within 5–10
 minutes (300 s with no heartbeat, then the next 5-minute tick). Each source's next run
 closes a run left `running`. Then check that every block the metadata names is there:
@@ -349,24 +352,34 @@ names the objects that need it; their raw snapshots cannot be read again, and a 
 reads one (a document the source answers 304 for) fails. There is no tested repair for
 that yet.
 
-**Test a backup without touching production.** In Proxmox, the VM's backup, **File
-Restore**, download `/var/lib/docker/volumes/law-collector-prod_pgdata/_data` as a tar
-(or a zip, then unpack and tar it). On any Docker host, with the archive in `$PWD`:
+**Test a backup without touching production.** The backup holds the database's disk as an
+image of its own. The home server's documentation ("Test a backup of the database") has the
+Proxmox commands:
 
-```bash
-docker volume create lawc-restore-check
-docker run --rm -v lawc-restore-check:/data -v "$PWD:/from:ro" --entrypoint tar \
-  pgvector/pgvector:1.0.0-pg17 -C /data -xf /from/pgdata.tar
-docker run -d --name lawc-restore-check \
-  -v lawc-restore-check:/var/lib/postgresql/data pgvector/pgvector:1.0.0-pg17
-docker exec lawc-restore-check pg_isready      # after a few seconds of crash recovery
-docker exec lawc-restore-check psql -U <POSTGRES_USER> -d <POSTGRES_DB> \
-  -c "select version_num from alembic_version" -c "select count(*), max(finished_at) from run"
-docker rm -f lawc-restore-check && docker volume rm lawc-restore-check
-```
+1. Restore only that image, under a new name, next to the live disk.
+2. **Change the copy's file system label before attaching it.** The VM mounts the live disk
+   by its label, so with two of them a reboot could mount the copy.
+3. Attach the copy to the VM and mount it, here at `/mnt/dbrestore`. Start a scratch Postgres
+   on it, with no network and a memory limit:
+
+   ```bash
+   docker run -d --name lawc-restore-check --network none --memory 512m \
+     -v /mnt/dbrestore/pgdata:/var/lib/postgresql/data pgvector/pgvector:1.0.0-pg17
+   docker exec lawc-restore-check pg_isready      # after a few seconds of crash recovery
+   docker exec lawc-restore-check psql -U <POSTGRES_USER> -d <POSTGRES_DB> \
+     -c "select version_num from alembic_version" -c "select count(*), max(finished_at) from run"
+   docker rm -f lawc-restore-check
+   ```
+
+4. Unmount the copy, detach it and delete it. Check twice that it is the copy.
 
 The scratch Postgres runs crash recovery and serves the copy; the latest run's time says
 how old the backup is.
+
+**How far this is tested:** on 2026-12-27 the backup and restore ran on a small test disk with
+a test database: it started with every row. Restoring the live database's disk this way
+is not recorded here yet. The volume's directory in a file-level restore of the system disk
+is empty since the move (§10.6).
 
 ## 5. Rotating keys
 
@@ -487,7 +500,7 @@ Only the owner can do these; nothing in this repository does them.
   describes; never ship a shorter threshold.
 - **Garage's blocks on the NAS.** The dataset and its share, the home server's mount and
   alert, and the one-time move (§10.4); the staging retention's `lawc.env` line, which
-  now repeats the default (§10.5); growing the VM's disk when it runs short (§10.6).
+  now repeats the default (§10.5); growing either of the VM's disks when it runs short (§10.6).
 - **Branch protection on `main`.** One approving review, with a bypass for repository
   admins, and `ci-ok` required for everyone. GitHub applies a ruleset's bypass to all
   its rules, so use two rulesets: `ci-ok` with no bypass, and the review with the admin
@@ -564,9 +577,10 @@ of public documents is not important"); the blocks were first on an encrypted, m
 HDD pool (`tank`). The owner accepts the single SSD: the dataset has the NAS's daily
 snapshot (09:30, kept two weeks) and a replica on its backup pool, so a failed SSD loses
 at worst about a day of blocks, which re-running those sources' fetches recovers.
-Garage's metadata (`garage-meta`, a SQLite database it writes on every request) and
-Postgres stay on the VM's disk. The blocks grow with every backfill and the VM's disk is
-small; the NAS has room and snapshots and replicates the dataset. The Compose file is
+Garage's metadata (`garage-meta`, a SQLite database it writes on every request) stays on
+the VM's system disk. Postgres has a disk of its own (§10.6). The blocks grow with every
+backfill and the system disk is small; the NAS has room and snapshots and replicates the
+dataset. The Compose file is
 the same: the containers mount the same volume, and Docker hands them the host's mount.
 The home server's `law_collector_vm` role owns the mount, the check that watches it and
 the alert (the home server's documentation, "Garage's blocks on the NAS"). The move is
@@ -596,14 +610,21 @@ owner-run, once (§10.4).
 
 ### 10.2 Boot
 
-The VM does not wait for the NAS: the NAS may still be booting when the VM is (both run
-on the same host), and it can reboot or hang at any time. Docker starts at once, Postgres
-and the API serve, and Garage waits at its marker check. The role's timer tries the mount every minute, so the share is mounted
-within a minute of the NAS serving it, and Garage starts within another minute. The
-worker's runs fail meanwhile and the next scheduled run collects again. The API does not
-read Garage and serves throughout.
+**The VM needs the NAS to start**, because the image of the database's disk is there (§10.6).
+Both run on the same host, and the home server tries the VM again until the NAS serves.
+Inside the VM, Docker waits up to 30 seconds for the database's disk. Without the disk,
+Postgres cannot write to the empty directory under the mount and stops, so it never starts
+a new, empty database; Docker starts it again until the disk is there.
+
+**Garage's blocks may come later.** Garage waits at its marker check. The role's timer tries
+the mount every minute, so the share is mounted within a minute of the NAS serving it, and
+Garage starts within another minute. The worker's runs fail meanwhile and the next
+scheduled run collects again. The API does not read Garage and serves throughout.
 
 ### 10.3 When the share is gone
+
+This is about Garage's share alone. When the whole NAS is away, the database waits too
+(§10.6).
 
 What the app sees, measured on the development machine (§11):
 
@@ -627,7 +648,8 @@ not `df`, and not `docker system df -v`, which walks every volume.
 **Never `docker volume rm` the `garage-data` volume, and never `docker volume prune
 --all`, `docker compose down -v` or `docker system prune --volumes`, while the share is
 mounted.** Docker deletes a volume's directory recursively, through the mount: the
-blocks on the NAS go with it. Only the NAS's snapshots bring them back.
+blocks on the NAS go with it. Only the NAS's snapshots bring them back. The same commands
+delete the database in `pgdata`, and only last night's VM backup brings that back.
 
 ### 10.4 Moving the blocks to the NAS, once
 
@@ -763,14 +785,49 @@ between runs; taking it out needs the API and the worker recreated
 (`up --detach --wait api worker`), and only once an image with the 3-day default is live,
 or retention would go back to 14 days.
 
-### 10.6 The VM's disk
+### 10.6 The VM's two disks
 
-On 2026-12-17 the VM's 64 GB disk had 52 GB free, with Postgres at 0.5 GB and the blocks
-at 0.4 GB. With the blocks on the NAS, Postgres is what grows: the first backfills stage
-tens of gigabytes of documents before they publish. Check `df -h /` before each
-backfill. Growing the VM's disk is the owner's decision (the home server's
-documentation); do it before a backfill would bring free space under 15 GB, not during
-one.
+Since 2026-12-27 Postgres's data is on a second virtual disk (ext4), whose image is on the
+NAS's SSD pool. The home server's `law_collector_vm` role mounts it over the `pgdata`
+volume's directory, so the Compose file and the paths in the containers are the same.
+
+| | System disk (`/`) | Database's disk |
+| --- | --- | --- |
+| Holds | the system, Docker's images, containers and logs, Garage's metadata | `pgdata`: everything Postgres stores |
+| Size, free on 2026-12-27 | 63 GB, 29 GB free | 118 GB, 90 GB free |
+| What grows it | deploys, logs, one-off containers | every published version; staged documents during a backfill |
+| Keep free | 15 GB | 15 GB |
+
+**Check both before each backfill:**
+
+```bash
+df -h / /var/lib/docker/volumes/law-collector-prod_pgdata/_data
+```
+
+Two different file systems must show. If both lines say `/`, the database's disk is not
+mounted and the second line says nothing about the database. The alert "law-collector: VM
+disk low" reads `/` only; no alert reads the database's disk yet, so watch it during a
+backfill.
+
+Growing a disk is the owner's decision (the home server's documentation). Do it before a
+backfill would bring free space under 15 GB, not during one.
+
+**The old copy** of the database, 23 GB, is still on the system disk beside the volume's
+directory (`_data.before-swift`). It misses everything written since the move. Only the
+owner decides when it goes.
+
+**When the NAS is away while the VM runs**, Postgres's reads and writes wait, and go on when
+it is back:
+
+- **Requests that need the database hang.** `/healthz` does not read the database, so it still
+  answers 200 and the API's container stays healthy. A green health check does not show
+  this outage.
+- **A run waits with it.** Free space may still read as normal; what shows the outage is a
+  staged count that stops growing or a query that gets no answer.
+- **What was tested** on 2026-12-27: with the storage traffic cut for 150 seconds, a write on
+  a test disk waited 149 seconds and finished, with no row lost and no disk error. The live
+  database was not on that disk. A real restart of the NAS has not been tried, and the two
+  points above follow from the code and the test.
 
 ### 10.7 The cap
 
@@ -804,19 +861,17 @@ server's `documentation/law-collector.md` §11.
 
 ### 10.8 Housekeeping: reclaiming disk
 
-The VM's disk fills from four places that nothing empties on its own: an image left
-behind by every deploy, one-off containers that have exited, the package and journal
-caches, and staged documents that Postgres keeps. Do this check **weekly**, **after each
-backfill** and **before starting one**, and whenever `df -h /` shows less than 25 GB
-free. Note free space before and after in the hand-over or journal. The owner approved
-a daily timer for step 2 on the home server, with a 500 MB journal cap and an alert below
-20 GiB free (2026-12-21); until the home server's documentation lists them as applied,
-run step 2 by hand too.
+Two disks fill up (§10.6). On the system disk: an image left behind by every deploy, one-off
+containers that have exited, and the package and journal caches (step 2). On the database's
+disk: staged documents that Postgres keeps (steps 3 and 4). Do this check **weekly**, **after
+each backfill** and **before starting one**, and whenever either disk has less than 25 GB
+free. Note free space before and after in the hand-over or journal. The home server runs
+step 2 every day on a timer, with a 500 MB journal cap, and alerts below 20 GiB free on `/`.
 
 **1. Take stock (read-only).**
 
 ```sh
-df -h /
+df -h / /var/lib/docker/volumes/law-collector-prod_pgdata/_data
 docker system df
 journalctl --disk-usage
 du -sh /var/cache/apt
@@ -841,7 +896,8 @@ group by r.id, src.key order by r.id;
 `staged_item` is usually the only large table with space to win: its documents sit in
 its TOAST table. The published tables only grow with the collection.
 
-**2. Remove what nothing needs (no approval needed).** These touch no data:
+**2. Remove what nothing needs (no approval needed).** This frees the system disk and touches
+no data:
 
 ```sh
 # exited one-offs (hand runs, backfill windows); one at a time, never a running one
@@ -888,10 +944,10 @@ vacuum (verbose) staged_item;
 The run row stays. Postgres keeps the space of deleted rows for its next writes rather
 than giving it back to the disk (§10.5), so the next backfill's staging fills it first.
 
-**4. Give Postgres's space back to the disk (only between runs).** `vacuum full
+**4. Give Postgres's space back to its disk (only between runs).** `vacuum full
 staged_item` rewrites the table to its live size. It takes an exclusive lock, so every
-run's staging waits until it ends, and it needs free disk about the size of the live
-rows. Run it only when no run is `running`
+run's staging waits until it ends, and it needs free space on the database's disk about the
+size of the live rows. Run it only when no run is `running`
 (`select id from run where status = 'running'`), away from the daily schedules (06:30,
 06:45 and 07:15 Amsterdam time), and only when the space is needed, not routinely.
 
@@ -899,7 +955,7 @@ rows. Run it only when no run is `running`
 every published version, and `lawc reparse` reads them. The NAS quota and its alert
 watch their size (§10.7).
 
-**Measured on 2026-12-21**, after the nl_bwb backfill: step 2 freed about 5 GB (28 GB free
+**Measured on 2026-12-21**, after the nl_bwb backfill, when Postgres was still on `/`: step 2 freed about 5 GB (28 GB free
 before, 33 GB after). 15 exited one-offs went, then their 15 dangling images (2.9 GB),
 an unused older WUD image (0.66 GB), the build cache, the apt cache (0.57 GB) and the
 journal (from 385 MB to 72 MB). In Postgres, `staged_item` held 11 GB, all live rows
@@ -944,3 +1000,10 @@ contents of a mounted volume and stopped at the immutable directory beneath. §1
 read-back ran against the local stack (two blobs read back, a missing one and an empty
 list refused). The move, the NAS share and the drills on the VM are the owner's and have
 not run yet.
+
+§4, §10.2, §10.6 and §10.8 for the database's own disk (W52, 2026-12-27): `df` on both paths,
+the mounts, the sizes and §10.8's step 1 were read on the deployed VM, read-only. The move,
+the restore and the 150-second test were done from the home server's repository and are
+taken from its notes. What `/healthz` reads comes from `src/lawc/api/app.py`. Not run for this
+change: every command that changes something (§4's restores and Garage repair, §10.8's
+steps 2 to 4).
