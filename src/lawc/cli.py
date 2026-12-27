@@ -233,6 +233,7 @@ def _parser() -> argparse.ArgumentParser:
     backfill.add_argument(
         "--works",
         nargs="+",
+        action="extend",  # argparse would keep the last of two lists only
         metavar="ID",
         help="collect only these works, by their ids in the source, in place of --from and "
         "--to; needs --route, and runs in this process (eu_cellar's sparql, at most 100)",
@@ -856,8 +857,8 @@ async def _publish(args: argparse.Namespace, settings: Settings) -> int:
         _error(
             f"run {args.run_id} finished more than {settings.worker_staged_item_retention_days} "
             "days ago, past the staging retention: its staged items are being deleted, so it "
-            f"is not published; collect again (`lawc run {source.key}`, or `lawc backfill` "
-            "its window for a backfill)"
+            f"is not published; collect again (`lawc run {source.key}`, or for a backfill "
+            "`lawc backfill` with the same window or works)"
         )
         return EXIT_USAGE
     _print_json(result.summary())

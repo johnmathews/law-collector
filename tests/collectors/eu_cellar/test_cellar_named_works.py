@@ -7,6 +7,7 @@ published and recovered like any other backfill.
 
 import json
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -20,7 +21,7 @@ from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.base import CollectorError
 from lawc.collectors.eu_cellar.collector import MAX_NAMED_WORKS
 from lawc.collectors.registry import RegisteredSource, load_source_package
-from lawc.db.models import ChangeEvent, Run, RunKind, RunVerdict
+from lawc.db.models import ChangeEvent, Run, RunKind, RunStatus, RunVerdict
 from lawc.db.session import create_session_factory
 from lawc.fetch import ManualClock
 from lawc.health import HealthEvaluator
@@ -82,6 +83,20 @@ async def test_works_that_cannot_be_collected_are_named_before_any_document(
     ):
         assert f"{work} ({reason})" in message
     assert NOTICE not in message
+
+
+async def test_a_work_without_a_text_in_the_four_languages_is_named(
+    kit: "type[Kit]", online: "MakeCollector"
+) -> None:
+    api = kit.recorded_day_api()
+    api.rows = [
+        row
+        for row in api.rows
+        if not (row["work"]["value"].endswith(GERMAN) and row["k"]["value"] == "format")
+    ]
+    async with online(api) as collector:
+        with pytest.raises(CollectorError, match=rf"{GERMAN} \(no_text_language\)"):
+            _ = [ref async for ref in collector.named_works([NOTICE, GERMAN], route=SPARQL)]
 
 
 def check(source: RegisteredSource, works: list[str], **changed: Any) -> str:
@@ -184,8 +199,12 @@ async def added(env: RunEnvironment) -> int:
 
 
 async def test_a_run_of_one_named_work_publishes_and_leaves_the_daily_window(
-    kit: "type[Kit]", eu_cellar: RegisteredSource, environment: MakeEnvironment
+    kit: "type[Kit]",
+    eu_cellar: RegisteredSource,
+    environment: MakeEnvironment,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    caplog.set_level("INFO", logger="lawc.runs")
     env = environment(zip_api(kit))
     outcome = await run_pipeline(
         env,
@@ -202,10 +221,52 @@ async def test_a_run_of_one_named_work_publishes_and_leaves_the_daily_window(
     run = await the_run(env, outcome.run.run_id)
     assert (run.kind, run.stats["route"], run.stats["window"]) == (RunKind.BACKFILL, SPARQL, None)
     assert run.stats["works"] == [WORK]  # named twice, counted once
-    # The daily run still starts as if this one never ran.
-    lookback = timedelta(days=eu_cellar.config.schedule.initial_lookback_days)
-    start = await published_since(env, eu_cellar)
-    assert abs(datetime.now(UTC) - lookback - start) < timedelta(minutes=1)
+    # A run killed before its stats are written leaves its list in the log.
+    [started] = [record for record in caplog.records if record.message == "run started"]
+    assert started.__dict__["works"] == [WORK]
+
+
+@pytest.mark.parametrize("earlier_primary_run", [False, True])
+async def test_the_daily_window_starts_as_if_named_works_never_ran(
+    kit: "type[Kit]",
+    eu_cellar: RegisteredSource,
+    environment: MakeEnvironment,
+    earlier_primary_run: bool,
+) -> None:
+    """The first lookback is set to 9 days: eu_cellar's own equals its overlap, so a start
+    moved by this run would look the same as one that is not."""
+    schedule = eu_cellar.config.schedule.model_copy(update={"initial_lookback_days": 9})
+    config = eu_cellar.config.model_copy(update={"schedule": schedule})
+    source = replace(eu_cellar, config=config)
+    env = environment(zip_api(kit))
+    outcome = await run_pipeline(
+        env,
+        source,
+        kind=RunKind.BACKFILL,
+        route=SPARQL,
+        works=[WORK],
+        verdicts=HealthEvaluator(),
+    )
+    named = await the_run(env, outcome.run.run_id)
+    assert named.verdict is RunVerdict.PUBLISHABLE
+    expected = datetime.now(UTC) - timedelta(days=9)
+    if earlier_primary_run:
+        started = datetime.now(UTC) - timedelta(days=5)
+        expected = started - timedelta(hours=schedule.overlap_hours)
+        async with env.session_factory.begin() as session:
+            session.add(
+                Run(
+                    source_id=named.source_id,
+                    kind=RunKind.SCHEDULED,
+                    status=RunStatus.SUCCEEDED,
+                    verdict=RunVerdict.PUBLISHABLE,
+                    started_at=started,
+                    finished_at=started,
+                    stats={"route": source.create().routes()[0].name},
+                )
+            )
+    start = await published_since(env, source)
+    assert abs(expected - start) < timedelta(minutes=1)
 
 
 async def test_a_run_whose_documents_all_fail_is_not_published(

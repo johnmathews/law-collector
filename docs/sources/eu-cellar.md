@@ -486,7 +486,8 @@ lawc backfill eu_cellar --route sparql --works <CELLAR id> [<CELLAR id> ...]
 ```
 
 - **The list:** 1 to 100 CELLAR work ids (lower-case UUIDs). A duplicate counts once. A
-  malformed id or a longer list is refused before anything is written.
+  malformed id or a longer list is refused before anything is written. The run's
+  `run started` log line and its `stats.works` hold the list.
 - **What it reads:** the works' metadata, then every document in the four languages, about
   four a work. Nothing else is discovered, and nothing is withdrawn.
 - **A work that gives no document** fails the run before the first download. The error
@@ -494,8 +495,11 @@ lawc backfill eu_cellar --route sparql --works <CELLAR id> [<CELLAR id> ...]
   `no_text_language` one without a text in the four languages. Take them off and run again.
 - **The verdict** follows the ordinary rules ([health §3](../health.md#3-checks-and-the-order-of-the-rules)).
   A backfill's volume is not compared, and the failure limits are shares of the run itself:
-  more than 5% parse failures or 20% fetch failures quarantine it. So in a run of one or
-  two works a single failure publishes nothing. `stats.failed_documents` names the failures.
+  more than 5% parse failures or 20% fetch failures quarantine it. So in a run of a few
+  works one parse failure publishes nothing, while one failed fetch in eight documents
+  publishes the other seven. `stats.failed_documents` names the first 50 failures.
+- **Check the result per language.** A language that CELLAR's metadata does not list for a
+  work is not discovered, and nothing reports it.
 - **The daily run** starts where it would have without this run.
 - **Afterwards:** a dead publish is recovered as for any run
   ([pipeline §8](../pipeline.md#8-held-and-quarantined-runs)). `lawc reparse` refuses a

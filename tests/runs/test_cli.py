@@ -484,6 +484,15 @@ async def test_backfill_passes_the_named_works_to_the_run(
     assert (call["works"], call["window"], call["route"]) == (NAMED, None, "sparql")
 
 
+async def test_backfill_keeps_the_works_of_every_works_option(
+    eu_backfills: list[dict[str, Any]],
+) -> None:
+    args = ["backfill", "eu_cellar", "--works", NAMED[0], "--route", "sparql", "--works", NAMED[1]]
+    assert await cli.main_async(args) == 2  # the fake run's stop
+    [call] = eu_backfills
+    assert call["works"] == NAMED
+
+
 @pytest.mark.parametrize(
     ("extra", "message"),
     [

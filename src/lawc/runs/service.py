@@ -650,9 +650,16 @@ async def run_source(
         if kind is not RunKind.BACKFILL and since is None:
             since = await discovery_start(env.session_factory, source, published=False)
         run_id = await _start_run(env, source_id, kind)
+        named = {} if works is None else {"works": works}  # a killed run stores no stats
         log.info(
             "run started",
-            extra={"source": source.key, "run_id": run_id, "kind": kind.value, "route": route_name},
+            extra={
+                "source": source.key,
+                "run_id": run_id,
+                "kind": kind.value,
+                "route": route_name,
+                **named,
+            },
         )
         tally = _Tally(source=source, run_id=run_id, sink=sink)
         http: SourceHttp | None = None
