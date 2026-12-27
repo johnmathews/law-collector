@@ -1,6 +1,6 @@
 # NL consolidated legislation (BWB)
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 ([the source-config pins](../../tests/collectors/nl_bwb/test_bwb_source_config.py), [the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py), [the stale-manifest tests](../../tests/collectors/nl_bwb/test_stale_manifest.py), [the schema-version tests](../../tests/collectors/nl_bwb/test_toestand.py); the backfill counts read from the production database). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 ([the fallback](../../tests/runs/test_run_jobs.py), [the source-config pins](../../tests/collectors/nl_bwb/test_bwb_source_config.py), [the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py), [the stale-manifest tests](../../tests/collectors/nl_bwb/test_stale_manifest.py), [the schema-version tests](../../tests/collectors/nl_bwb/test_toestand.py); the backfill counts read from the production database). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -119,6 +119,11 @@ breaks.
 | `sru` | SRU only, then manifests | when the event files are missing or broken |
 | `manifests` | event files only, then a sweep of each named regulation's manifest | when SRU is down. The sweep still catches an einddatum set on an older toestand of a regulation that got a new one; it misses a repeal with no new toestand, which only SRU reports |
 | `sru-all` (backfill) | SRU `cql.allRecords=1`, every record, then manifests | `lawc backfill nl_bwb --from D --to D` |
+
+When SRU (`zoekservice.overheid.nl`) keeps failing, the source moves to `manifests` after
+one failed retry ([health §6](../health.md#6-triage)). The next `events` run still starts
+from the last `events` run, so it finds a repeal that `manifests` missed. When the
+repository's file host fails there is no fallback: every route needs it for its documents.
 
 The backfill pages through every SRU record (149,326 on 2026-12-14, 150 pages of 1,000)
 and keeps the toestanden whose validity overlaps the window: `--from 2026-01-01 --to

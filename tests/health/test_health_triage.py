@@ -63,6 +63,37 @@ def test_transient_errors_are_retried(make_review: "MakeReview", make_stats: "Ma
     assert _actions(make_review(volume=100, fetched=70, parsed=70, stats=flaky)) == TRANSIENT
 
 
+def test_a_transient_decision_names_the_host_that_failed_most(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    def failing_host(by_host: dict[str, dict[str, int]] | None) -> str | None:
+        stats = make_stats(outcomes={"ok": 3, "error": 2, "throttled": 2})
+        if by_host is not None:
+            stats["fetch_outcomes_by_host"] = by_host
+        review = make_review(volume=0, status=RunStatus.FAILED, error="HTTP 503", stats=stats)
+        decision = triage(assess(review, BASELINE), review)
+        assert decision.actions == TRANSIENT
+        return decision.failing_host
+
+    # Errors and throttling count; a missing document does not.
+    files, search = {"ok": 3, "error": 1, "not_found": 9}, {"error": 1, "throttled": 2}
+    assert failing_host({"files.example": files, "search.example": search}) == "search.example"
+    # No single host to avoid: two failed alike, or the run is older than the counts.
+    assert failing_host({"a.example": {"error": 2}, "b.example": {"throttled": 2}}) is None
+    assert failing_host(None) is None
+
+
+def test_only_a_transient_decision_names_a_failing_host(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    stats = make_stats(blank={"provisions.text": 500}, outcomes={"ok": 100, "error": 1})
+    stats["fetch_outcomes_by_host"] = {"a.example": {"ok": 100, "error": 1}}
+    review = make_review(stats=stats)
+    decision = triage(assess(review, BASELINE), review)
+    assert decision.actions == DRIFT
+    assert decision.failing_host is None
+
+
 def test_missing_documents_and_mixed_causes_are_drift(
     make_review: "MakeReview", make_stats: "MakeStats"
 ) -> None:

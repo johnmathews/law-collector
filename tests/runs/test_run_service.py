@@ -241,6 +241,60 @@ async def test_since_follows_the_last_successful_run(
     assert datetime.fromisoformat(query) == second.since
 
 
+async def _started(run_env: RunEnvironment, run_id: int, at: datetime, **stats: Any) -> None:
+    """Move a run's start, and set keys of its stats (None removes one)."""
+    async with run_env.session_factory.begin() as session:
+        run = await session.get(Run, run_id)
+        assert run is not None
+        run.started_at = at
+        merged = {**run.stats, **stats}
+        run.stats = {key: value for key, value in merged.items() if value is not None}
+
+
+async def test_a_run_on_another_route_does_not_move_since(
+    run_env: RunEnvironment, toy: RegisteredSource
+) -> None:
+    """W46: another route can miss what only the primary lists, so the next run reads from
+    the last primary run. A run without a recorded route went through the primary."""
+    now = datetime.now(UTC)
+    primary = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
+    await _started(run_env, primary.run_id, now - timedelta(days=5))
+    other = await run_source(run_env, toy, kind=RunKind.MANUAL, route="all")
+    await _started(run_env, other.run_id, now - timedelta(days=1))
+
+    after = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
+    assert after.since == now - timedelta(days=5) - timedelta(hours=48)
+
+    await _started(run_env, after.run_id, now - timedelta(days=3), route=None)
+    latest = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
+    assert latest.since == now - timedelta(days=3) - timedelta(hours=48)
+
+
+async def test_without_a_primary_run_since_follows_the_first_run_on_any_route(
+    run_env: RunEnvironment, toy: RegisteredSource
+) -> None:
+    """W46: a source whose primary never succeeded reads from its earliest run, so days
+    that only another route has read are read again."""
+    now = datetime.now(UTC)
+    for days in (6, 1):
+        run = await run_source(run_env, toy, kind=RunKind.MANUAL, route="all")
+        await _started(run_env, run.run_id, now - timedelta(days=days))
+    first = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
+    assert first.since == now - timedelta(days=6) - timedelta(hours=48)
+
+
+async def test_the_run_counts_its_fetch_outcomes_per_host(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("A")
+    toy_api.add("B")
+    toy_api.statuses["B"] = 404
+    await run_source(run_env, toy, kind=RunKind.MANUAL)
+    run = await _the_run(run_env)
+    assert run.stats["fetch_outcomes"] == {"ok": 2, "not_found": 1}
+    assert run.stats["fetch_outcomes_by_host"] == {"toy.example.test": {"ok": 2, "not_found": 1}}
+
+
 async def test_an_explicit_since_and_route(
     run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
 ) -> None:

@@ -50,7 +50,7 @@ from typing import Any, Protocol, Self
 import httpx2
 from prometheus_client import Counter as PromCounter
 from pydantic import ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -70,7 +70,7 @@ from lawc.collectors.base import (
 )
 from lawc.collectors.registry import RegisteredSource
 from lawc.config import Settings
-from lawc.db.models import Run, RunKind, RunStatus, Source
+from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.db.session import create_engine, create_session_factory
 from lawc.fetch import Clock, Fetcher, HashMismatchError, HostNotAllowedError
 from lawc.fetch.metrics import FetchMetrics
@@ -457,22 +457,42 @@ async def _close_abandoned(env: RunEnvironment, source_id: int) -> None:
         log.warning("closed abandoned runs", extra={"source_id": source_id, "run_ids": closed})
 
 
-async def _default_since(env: RunEnvironment, source: RegisteredSource, source_id: int) -> datetime:
+async def discovery_start(
+    sessions: async_sessionmaker[AsyncSession], source: RegisteredSource, *, published: bool
+) -> datetime:
+    """Where a run without a `since` starts: the last primary run's start minus the overlap.
+
+    Only a succeeded run through the collector's primary route counts (with `published`,
+    only a publishable one), never a backfill. Another route can miss what only the
+    primary lists, so its runs do not move the start: the next primary run reads those
+    days again. A run without a recorded route went through the primary.
+
+    Without a primary run, the source's first run on any route is the anchor; without any
+    run, the start is `initial_lookback_days` ago. Reads only.
+    """
     schedule = source.config.schedule
-    async with env.session_factory() as session:
-        last_start = await session.scalar(
-            select(Run.started_at)
-            .where(
-                Run.source_id == source_id,
-                Run.status == RunStatus.SUCCEEDED,
-                Run.kind != RunKind.BACKFILL,
-            )
-            .order_by(Run.started_at.desc())
-            .limit(1)
+    primary = source.create().routes()[0].name
+    route = Run.stats["route"].astext
+    query = (
+        select(
+            func.max(Run.started_at).filter(or_(route.is_(None), route == primary)),
+            func.min(Run.started_at),
         )
-    if last_start is None:
+        .join(Source, Source.id == Run.source_id)
+        .where(
+            Source.key == source.key,
+            Run.status == RunStatus.SUCCEEDED,
+            Run.kind != RunKind.BACKFILL,
+        )
+    )
+    if published:
+        query = query.where(Run.verdict == RunVerdict.PUBLISHABLE)
+    async with sessions() as session:
+        last_primary, first = (await session.execute(query)).one()
+    anchor: datetime | None = last_primary or first
+    if anchor is None:
         return datetime.now(UTC) - timedelta(days=schedule.initial_lookback_days)
-    return last_start - timedelta(hours=schedule.overlap_hours)
+    return anchor - timedelta(hours=schedule.overlap_hours)
 
 
 async def _start_run(env: RunEnvironment, source_id: int, kind: RunKind) -> int:
@@ -522,6 +542,11 @@ def _stats(
         "since": since.isoformat() if since else None,
         "window": [day.isoformat() for day in window] if window else None,
         "fetch_outcomes": dict(http.outcomes) if http is not None else {},
+        "fetch_outcomes_by_host": (
+            {host: dict(counts) for host, counts in http.outcomes_by_host.items()}
+            if http is not None
+            else {}
+        ),
         "withdrawn": tally.withdrawn,
         "duplicates": tally.duplicates,
         "unverified": tally.unverified,
@@ -593,7 +618,7 @@ async def run_source(
     async with lock:
         await _close_abandoned(env, source_id)
         if kind is not RunKind.BACKFILL and since is None:
-            since = await _default_since(env, source, source_id)
+            since = await discovery_start(env.session_factory, source, published=False)
         run_id = await _start_run(env, source_id, kind)
         log.info(
             "run started",

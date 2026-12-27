@@ -33,7 +33,9 @@ class TriageDecision:
     """A judged run and what to do about it: what W12's `on_triage` hook receives.
 
     `checks` are the deciding checks; `route` is the route the run collected through
-    (`run.stats["route"]`), the one a fallback should move away from.
+    (`run.stats["route"]`), the one a fallback should move away from. `failing_host` is
+    the host a transient run failed on most (`Signals.failing_host`): when a retry fails
+    too, the triage job falls back to a route that does not need it.
     """
 
     run_id: int
@@ -44,13 +46,15 @@ class TriageDecision:
     checks: tuple[Check, ...]
     route: str | None
     transient: bool
+    failing_host: str | None = None
 
 
 def triage(assessment: Assessment, review: RunScreening) -> TriageDecision:
     """The actions for a judged run: none, a release, a back-off, a retry, or drift's three."""
     verdict = assessment.verdict.verdict
     causes = assessment.causes
-    transient = bool(causes) and all(finding.transient for finding in causes)
+    passing = bool(causes) and all(finding.transient for finding in causes)
+    transient = passing and verdict is RunVerdict.QUARANTINED
     actions: tuple[Action, ...]
     if verdict is RunVerdict.PUBLISHABLE:
         actions = ()
@@ -69,5 +73,6 @@ def triage(assessment: Assessment, review: RunScreening) -> TriageDecision:
         actions=actions,
         checks=tuple(finding.check for finding in causes),
         route=route if isinstance(route, str) else None,
-        transient=transient and verdict is RunVerdict.QUARANTINED,
+        transient=transient,
+        failing_host=assessment.signals.failing_host if transient else None,
     )

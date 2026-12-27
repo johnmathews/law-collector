@@ -1,6 +1,6 @@
 # The repair agent: its sandbox, incidents and pull requests
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-15 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
 
 > Purpose
 >
@@ -541,8 +541,10 @@ use) and passes it to `create_app(healer=...)`.
 3. **It moves the incident** (`IncidentTracker.on_triage`): a `publishable` run heals
    the active incident; drift (`open_incident`) opens or joins one.
 4. **It queues at most one automatic run.** `retry` re-runs the source on the run's
-   route; `try_fallback_route` runs it on the collector's next route after the run's,
-   in `routes()` order, and nothing once none is left. The run keeps the failed run's
+   route, or, from the second failure on, on a route that avoids the failing host if
+   there is one ([health §6](health.md#6-triage)); `try_fallback_route` runs it on the
+   collector's next route after the run's, in `routes()` order, that reaches the run's
+   window, and nothing once none is left. The run keeps the failed run's
    kind; a backfill is not run again. Both are bounded:
    - the source's quarantined runs since the later of its last publishable run and the
      window's start (`LAWC_HEALER_RETRY_WINDOW_SECONDS`, 6 hours) are counted, this one

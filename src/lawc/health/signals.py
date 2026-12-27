@@ -6,7 +6,7 @@ from earlier runs.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from statistics import median as _median
@@ -104,6 +104,7 @@ class Signals:
     outcomes: Mapping[str, int]
     schema_drift: Mapping[str, int]
     unverified: int = 0
+    outcomes_by_host: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
 
     @property
     def unverified_rate(self) -> float:
@@ -140,6 +141,20 @@ class Signals:
             and self.transient_outcomes > 0
             and self.transient_outcomes > self.persistent_outcomes
         )
+
+    @property
+    def failing_host(self) -> str | None:
+        """The host with the most network errors, 5xx and 429, for a fallback to avoid.
+
+        None when no host had any, when two had equally many, and for a run stored before
+        its outcomes were counted per host (W46)."""
+        counts = {
+            host: sum(outcomes.get(name, 0) for name in TRANSIENT_OUTCOMES)
+            for host, outcomes in self.outcomes_by_host.items()
+        }
+        most = max(counts.values(), default=0)
+        hosts = [host for host, count in counts.items() if count == most]
+        return hosts[0] if most > 0 and len(hosts) == 1 else None
 
 
 def median(values: Sequence[float]) -> float:
@@ -206,6 +221,12 @@ def _field_rates(stats: Mapping[str, Any], paths: Sequence[str]) -> tuple[FieldR
     return tuple(rates)
 
 
+def _counts_by_host(value: object) -> dict[str, dict[str, int]]:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(host): _counts(outcomes) for host, outcomes in value.items()}
+
+
 def _drift(stats: Mapping[str, Any]) -> dict[str, int]:
     drift = stats.get("schema_drift")
     return _counts(drift.get("undeclared")) if isinstance(drift, Mapping) else {}
@@ -235,4 +256,5 @@ def measure(review: RunScreening, baseline: Baseline, thresholds: HealthThreshol
         outcomes=_counts(stats.get("fetch_outcomes")),
         schema_drift=_drift(stats),
         unverified=_count(stats.get("unverified")),
+        outcomes_by_host=_counts_by_host(stats.get("fetch_outcomes_by_host")),
     )
