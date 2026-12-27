@@ -25,6 +25,7 @@ from lawc.collectors.base import (
 )
 from lawc.collectors.eu_cellar import _xml, formex
 from lawc.collectors.eu_cellar.document import declared_schema, parse_document
+from lawc.collectors.eu_cellar.text import quotation_mark
 from lawc.collectors.registry import load_source_package
 from lawc.runs.replay import FixtureMeta
 
@@ -445,6 +446,46 @@ def test_articles_quoted_in_an_amendment_stay_text_of_the_amending_article() -> 
     document = parse("oj_c_notice_en", _act(body))
     assert [p.path for p in document.provisions] == ["art_1", "art_2"]
     assert "New text." in document.provisions[0].text
+
+
+def test_a_broken_quotation_mark_code_gives_a_plain_mark() -> None:
+    """One EU file has `CODE="00"` where a closing mark belongs. Postgres cannot store the
+    character it names, and that ended a run of days (run 44)."""
+    body = (
+        '<ARTICLE IDENTIFIER="001"><ALINEA>Диплома <QUOT.START CODE="00AB"/>Магистър'
+        '<QUOT.END CODE="00"/> по фармация</ALINEA></ARTICLE>'
+    )
+    document = parse("oj_c_notice_en", _act(body))
+    assert document.provisions[0].text == 'Диплома «Магистър" по фармация'
+
+
+@pytest.mark.parametrize(
+    ("code", "mark"),
+    [
+        *(
+            (code, chr(int(code, 16)))
+            for code in [
+                "0022",
+                "0027",
+                "00AB",
+                "00BB",
+                "2018",
+                "2019",
+                "201A",
+                "201C",
+                "201D",
+                "201E",
+                "2039",
+                "203A",
+                "00A0",
+            ]
+        ),
+        *((code, '"') for code in (None, "", "00", "0000", "1F", "D800", "DFFF", "FFFF")),
+        *((code, '"') for code in ("110000", "FFFFFFFFFFFF", "-1", "quot")),
+    ],
+)
+def test_a_quotation_mark_code_names_a_character_xml_allows(code: str | None, mark: str) -> None:
+    assert quotation_mark(code) == mark
 
 
 def test_a_repeated_article_number_gets_a_unique_path() -> None:

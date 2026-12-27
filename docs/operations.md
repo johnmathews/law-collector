@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says); the rest 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -159,8 +159,8 @@ which the sweep and `lawc publish` never touch, and refuses a run that already h
 verdict (exit 2). Its staged items go with the staging retention (§10.5). To collect the
 window after all, start the backfill again.
 
-**A backfill that died.** When its container was killed (`docker inspect` says `OOMKilled`)
-or the VM went down, run it again with the files it stored
+**A backfill that died.** When its container was killed (`docker inspect` says `OOMKilled`),
+the VM went down, or the run ended as `failed`, run it again with the files it stored
 ([collectors §6.3](collectors.md#63-running-a-dead-backfill-again-with-its-files---reuse-run)).
 Only new, changed and never-staged documents are downloaded:
 
@@ -173,19 +173,21 @@ docker logs lawc-backfill-again 2>&1 | grep '"progress: ' | tail -1
 - **Start no other run of that source first**, not even a re-parse. Any run closes the dead
   one, and the housekeeping deletes its staged documents 3 days later (§10.5). While the
   rerun goes, they are safe.
-- **If the rerun dies too**, both runs hold rows. Reuse the run with the most staged
-  documents; the other's are not read. The first run has what is left of its 3 days:
+- **If the rerun dies or fails too**, both runs hold rows. Reuse the run with the most staged
+  documents; the other's are not read. A killed run has what is left of its 3 days, and so
+  has a `failed` run with verdict `blocked`. The rows of a `failed`, `quarantined` run stay:
 
   ```sql
   select run_id, count(*) from staged_item
   where run_id in (<first>, <second>) group by run_id;
   ```
 
-- **If the rerun fails** (it ends `quarantined` with status `failed`, for instance because
-  the source was down for longer than a run waits), it cannot be reused, and
-  `lawc reparse --all` refuses it. Run the same command again with the **first** run's id,
-  within 3 days of the rerun's start: that is when the first run was closed. Its rows are
-  deleted once no run of the source is going.
+- **A run that failed** (status `failed`): read its `error` first
+  (`select verdict, error from run where id = <id>`). A rerun that meets the same fault stops
+  at the same place.
+- **Verdict `blocked`:** the source refused a request (a 403 or a bot challenge). Ask the
+  owner before you run it again, and never work around the block. Its rows are gone 3 days
+  after it ended.
 - **Disk**: allow 8 GB for 100,000 EU documents, staged and published, on top of what the
   dead run holds. Check the database's disk first (§10.6). The dead run's rows need not go first
   while that leaves 15 GB free.
@@ -564,6 +566,7 @@ nodes. A test node stored 10 MiB under a 1 MiB capacity with every PUT answered 
 applying a new capacity moved no data. The real cap is the NAS dataset's `refquota`
 (§10.7). After the move to `swift` the owner sets the layout to match, so `layout show`
 reads 100G: `garage layout assign -c 100G <node>`, then `garage layout apply --version 2`.
+A higher `refquota` needs no new layout.
 
 **One node, one copy.** `replication_factor = 1`: Garage keeps a single copy of each
 snapshot, so the backups (§4) are the only other copies
@@ -846,17 +849,18 @@ it is back:
 
 ### 10.7 The cap
 
-The dataset has `refquota=100G`: 100 GiB of disk, set on the NAS, not a Garage bucket
-quota. Two sizes describe one store:
+The dataset has `refquota=250G`: 250 GiB of disk, set on the NAS, not a Garage bucket
+quota. It was 100G until 2026-12-27, when the owner raised it for the consolidated EU texts.
+Two sizes describe one store:
 
-- **Disk use** is what the quota counts. Garage compresses blocks (zstd). On 2026-12-20
-  the dataset's `refer` was 10.8 GB.
-- **Garage's count** is the objects as uploaded. On the same day `garage bucket info
-  lawc-raw` said `Size: 65.0 GB (60.5 GiB)` and `Objects: 222867`.
+- **Disk use** is what the quota counts. Garage compresses blocks (zstd). On 2026-12-27
+  the dataset's `refer` was 23.3 GB.
+- **Garage's count** is the objects as uploaded. On the same day it was 99.7 GB, about four
+  times the disk use. On 2026-12-20 it was six times (65.0 GB for 10.8 GB).
 
-Garage's count reads about six times the disk use, so 100 GiB of disk is roughly 600 GB
-as Garage counts it: about 30 to 45 days of backfill at the rate of 2026-12-18 to
-2026-12-20. Read the dataset's free space on the NAS, not `bucket info`.
+The ratio keeps falling: new EU files are ZIPs, which Garage cannot compress further. So
+don't work out the space left from Garage's count. For a large EU backfill, take the size of
+its files as disk use, and read the dataset's free space on the NAS, not `bucket info`.
 
 **A full dataset** does not refuse cleanly. Tested on tmpfs with a throwaway
 `dxflrs/garage:v2.6.0`, PUTs of 1 MiB and 2 MiB got 503 ServiceUnavailable ("Could not
@@ -870,7 +874,7 @@ timeout and 3 attempts, about three minutes for each such document. A bucket quo
 refuse with 403 AccessDenied instead, but it counts Garage's inflated size.
 
 **The alert** that warns first is the home server's Grafana rule "law-collector: Garage
-store nearly full" (free space under 20% of the dataset for 30 minutes). Act on it by
+store nearly full" (free space under 20% of the dataset, now 50 GiB, for 30 minutes). Act on it by
 raising the `refquota` or pausing backfills. The runbook for the share is the home
 server's `documentation/law-collector.md` §11.
 

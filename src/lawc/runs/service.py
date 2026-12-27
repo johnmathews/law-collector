@@ -40,18 +40,20 @@ and counts as a parse failure (`failures`, `failed_snapshots`) and in `schema_ve
 
 import asyncio
 import logging
+import re
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Protocol, Self
+from typing import Any, Protocol, Self, cast
 
 import httpx2
 from prometheus_client import Counter as PromCounter
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import DataError, DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lawc.blobstore import BlobStore, S3BlobStore
@@ -114,6 +116,70 @@ class DocumentUnavailableError(Exception):
         super().__init__(reason)
 
 
+class DocumentRefusedError(Exception):
+    """A sink cannot store this one document or withdrawal; the message says why. A document
+    counts as one failure (`invalid_document`) and the run goes on. A withdrawal ends the
+    run, as any other error of a sink does: a run published without it would leave a
+    withdrawn text public."""
+
+
+def refusal(error: BaseException) -> str | None:
+    """Why the database refuses the data it was given, or None for any other fault.
+
+    Postgres refuses bad data (SQLSTATE class 22, a `DataError`) and what is over one of
+    its limits (class 54). The class of the exception cannot tell: SQLAlchemy raises an
+    `OperationalError` for class 54 and also for a lost connection, a full disk (53100)
+    and no memory (53200), which are no document's fault.
+    """
+    if isinstance(error, UnicodeEncodeError):  # half a surrogate pair, refused before Postgres
+        return str(error)
+    if not isinstance(error, DBAPIError):
+        return None
+    state = getattr(error.orig, "sqlstate", None) or ""
+    if isinstance(error, DataError) or state.startswith("54"):
+        return database_message(error)
+    return None
+
+
+_SAFE_DETAIL = re.compile(r"\\u0000 cannot be converted|Unicode (high|low) surrogate")
+
+
+def database_message(error: DBAPIError) -> str:
+    """What the database said, without the text it was given: a document may name private
+    people, and this goes into the run's record and the log.
+
+    So no statement and values (SQLAlchemy's own message), no CONTEXT (it quotes the JSON),
+    no value quoted after a colon, and only the details known to hold no text.
+    """
+    diag = getattr(error.orig, "diag", None)
+    primary = getattr(diag, "message_primary", None)
+    if primary is None:  # the driver's own error: no answer from the server
+        return str(error.orig)
+    message = str(primary).partition(': "')[0]
+    detail = getattr(diag, "message_detail", None) or ""
+    return f"{message}: {detail}" if _SAFE_DETAIL.match(detail) else message
+
+
+def _describe(error: Exception) -> str:
+    text = database_message(error) if isinstance(error, DBAPIError) else str(error)
+    return f"{type(error).__name__}: {text}"
+
+
+_UNSTORABLE = re.compile("[\0\ud800-\udfff]")
+
+
+def storable[T](value: T) -> T:
+    """`value` with every character Postgres cannot store as U+FFFD: a run's record holds
+    the source's own ids and error texts, and writing it must never fail."""
+    if isinstance(value, str):
+        return cast(T, _UNSTORABLE.sub("\ufffd", value))
+    if isinstance(value, dict):
+        return cast(T, {storable(key): storable(item) for key, item in value.items()})
+    if isinstance(value, list | tuple):
+        return cast(T, [storable(item) for item in value])
+    return value
+
+
 @dataclass
 class RunEnvironment:
     """The services a run uses. `transport` and `clock` exist for tests; production
@@ -152,7 +218,9 @@ class RunEnvironment:
 
 
 class DocumentSink(Protocol):
-    """Where a run hands what it found. W6's pipeline implements it."""
+    """Where a run hands what it found. W6's pipeline implements it.
+
+    Raises DocumentRefusedError for a document or withdrawal it cannot store."""
 
     async def document(self, run_id: int, raw: RawSnapshot, document: NormalizedDocument) -> None:
         """One parsed document, with the raw snapshot it came from."""
@@ -246,6 +314,7 @@ class _Tally:
 
     def fail(self, stage: str, ref: DocRef, reason: str, raw_sha256: str | None = None) -> None:
         self.failures[stage] += 1
+        reason = storable(reason)
         log.info(
             "document failed at %s: %s",
             stage,
@@ -340,7 +409,9 @@ class _Tally:
             self.fail("fetch", ref, str(error))
             return
         except Exception as error:  # a bug in a collector's fetch must not end the run
-            self.fail("fetch", ref, f"{type(error).__name__}: {error}")
+            if isinstance(error, SQLAlchemyError) and refusal(error) is None:
+                raise  # the database (`fetch_state`): every later document would fail too
+            self.fail("fetch", ref, _describe(error))
             return
         self.fetched += 1
         if raw.integrity is Integrity.UNVERIFIED:
@@ -363,10 +434,14 @@ class _Tally:
             self.fail("parse", ref, f"{type(error).__name__}: {error}", raw.sha256)
             return
         self.note_version(declared or document.expression.schema_version)
+        if self.sink is not None:
+            try:
+                await self.sink.document(self.run_id, raw, with_integrity(document, raw))
+            except DocumentRefusedError as error:
+                self.fail("invalid_document", ref, str(error), raw.sha256)
+                return
         self.parsed += 1
         self.note_required_fields(document)
-        if self.sink is not None:
-            await self.sink.document(self.run_id, raw, with_integrity(document, raw))
 
 
 # --- the run ------------------------------------------------------------------------- #
@@ -539,8 +614,8 @@ async def _finish_run(
                 fetched_count=tally.fetched,
                 parsed_count=tally.parsed,
                 failed_count=tally.failed,
-                schema_versions=dict(tally.schema_versions),
-                stats=stats,
+                schema_versions=storable(dict(tally.schema_versions)),
+                stats=storable(stats),
                 error=error,
             )
         )
@@ -685,7 +760,7 @@ async def run_source(
             RUNS.labels(source.key, kind.value, RunStatus.CANCELLED.value).inc()
             raise
         except Exception as caught:
-            status, error = RunStatus.FAILED, f"{type(caught).__name__}: {caught}"
+            status, error = RunStatus.FAILED, storable(_describe(caught))
             log.warning("run failed: %s", error, extra={"source": source.key, "run_id": run_id})
 
         stats = _stats(env, tally, http, route_name, since, window, works)
@@ -724,12 +799,16 @@ async def run_source(
 
 __all__ = [
     "CollectingSink",
+    "DocumentRefusedError",
     "DocumentSink",
     "DocumentUnavailableError",
     "RunEnvironment",
     "RunOutcome",
     "check_arguments",
+    "database_message",
     "ensure_source",
     "holding_source",
+    "refusal",
     "run_source",
+    "storable",
 ]

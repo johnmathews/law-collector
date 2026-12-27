@@ -36,6 +36,9 @@ class DbFetchState:
     async def record(self, result: FetchResult) -> None:
         """Record a fetch; for `ok` and `not_modified`, make sure its raw_snapshot row exists."""
         blob = result.blob if result.outcome.is_success else None
+        # The table takes 100 to 599. A server's 999 is this one document's failed fetch, and
+        # must not end the run as an error of the database (W54).
+        status = result.status if result.status in range(100, 600) else None
         async with self._sessions.begin() as session:
             if blob is not None:
                 media_type = result.content_type if result.outcome is FetchOutcome.OK else None
@@ -56,7 +59,7 @@ class DbFetchState:
                 source_id=self._source_id,
                 url=result.url,
                 outcome=DbFetchOutcome(result.outcome.value),
-                status=result.status,
+                status=status,
                 etag=result.etag,
                 last_modified=result.last_modified,
                 raw_sha256=blob.sha256 if blob is not None else None,

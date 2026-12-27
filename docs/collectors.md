@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (W51: [named works](../tests/collectors/eu_cellar/test_cellar_named_works.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py); §6.3: [reuse](../tests/runs/test_reuse_run.py); W43: [config](../tests/collectors/test_source_config.py), [contract](../tests/collectors/test_contract_refused.py), [runs](../tests/runs/test_refused_schema_versions.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (W54: [refused documents](../tests/runs/test_refused_documents.py), [reuse](../tests/runs/test_reuse_run.py); W51: [named works](../tests/collectors/eu_cellar/test_cellar_named_works.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py); W43: [config](../tests/collectors/test_source_config.py), [runs](../tests/runs/test_refused_schema_versions.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -273,7 +273,7 @@ primary succeeds, the window starts at the source's first run ever.
 | `withdrawn`, `duplicates` | withdrawals seen; repeated `DocRef`s skipped |
 | `unverified` | documents fetched and kept as `unverified` (a stale declared size and hash); not failures. Health holds a run with too many ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
 | `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
-| `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256` |
+| `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256`. A character Postgres cannot store is written as `\ufffd` |
 | `failed_snapshots` | every `parse` and `invalid_document` failure, up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
 | `reparse_of`, `reparse` | only for a re-parse: the run it re-parsed, and its pairing and `--all` counts (section 6.1) |
 | `reuse` | only for a rerun with `--reuse-run`: the run whose files it took, and how many (section 6.3) |
@@ -591,8 +591,8 @@ new run. Memory does not grow with the run: rows are read 500 at a time.
 ### 6.3 Running a dead backfill again with its files (`--reuse-run`)
 
 `lawc backfill <key> --route R --from D --to D --reuse-run N`
-(`lawc.runs.reuse.rerun_reusing`) is for a backfill whose process died, such as a run of
-days killed near its end. It is an ordinary backfill: a new run, live discovery, fresh
+(`lawc.runs.reuse.rerun_reusing`) is for a backfill that did not finish: its process was
+killed, it was cancelled, or it failed after days of collecting. It is an ordinary backfill: a new run, live discovery, fresh
 metadata, the source's own completeness checks, the usual health rules and publish. Only
 `fetch` differs. A document's file comes from the blob store, with no request, when all of
 this holds:
@@ -616,15 +616,23 @@ documents asked of the source, by reason (`not_staged`, `changed`, `undated`, `o
 
 - an unknown run, or another source's;
 - a run still going: its status is `running` and the source's lock is held;
-- a run with a verdict, or one that succeeded and waits for it (`lawc publish N`). A rerun
-  that failed has a verdict too: reuse the first run again;
+- a run that finished: it has a verdict, or waits for it (`lawc publish N`). A `failed` run
+  is judged at once, `quarantined` or `blocked`, but it did not finish, so it can be reused
+  (W54);
 - a run without staged documents, or collected through another route;
 - a source whose `fetch` reads companion files (nl_op);
 - no `--route`, or `--defer`.
 
-**Run N's rows.** The rerun closes run N as abandoned, as any run of the source would, which
-starts the staging retention (3 days). The hourly retention job skips every source whose lock
-is held, and the rerun holds it until its publish ends.
+**When the rerun does not finish either**, reuse the rerun: it staged again what it took
+from run N, and what it fetched itself. If it stopped before it had read all of run N's
+documents, run N may still hold more. Reuse the one with the most staged documents; the
+other's are not read.
+
+**Run N's rows.** Those of a failed run stay if its verdict is `quarantined`. If it is
+`blocked` (the source refused a request), they are deleted 3 days after the run ended. The
+rerun closes a killed run as abandoned, as any run of the source would, which starts the same
+staging retention. The hourly retention job skips every source whose lock is held, and the rerun
+holds it until its publish ends.
 
 **Measured** (2026-12-26, the image in a 1 GiB container, Postgres 17 in another, on an
 Apple-silicon laptop): 100,028 eu_cellar documents, 95,174 of them reused, made by copying

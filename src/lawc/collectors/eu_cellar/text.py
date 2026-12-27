@@ -4,14 +4,16 @@
 line. Inline markup (emphasis, dates, references, links) continues the line; a
 paragraph's or point's number (`NO.PARAG`, `NO.P`) goes in front of its text; table
 cells are joined with ` | ` and empty ones are left out; `QUOT.START` and `QUOT.END`
-become the quotation marks their `CODE` names. Footnotes (`NOTE`) are taken out of the
-running text and returned separately, so a provision lists them after its text.
+become the quotation marks their `CODE` names (`quotation_mark`). Footnotes (`NOTE`) are
+taken out of the running text and returned separately, so a provision lists them after its
+text.
 
 `Units` collects provisions in document order: numbered units (`art_1`, `rct_1`,
 `anx_II`) and one `txt` provision for all text outside them, placed where that text
 first appears.
 """
 
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
@@ -42,6 +44,7 @@ INLINE = frozenset(
 )
 _PREFIXES = frozenset({"NO.P", "NO.PARAG"})
 _LIST_MARKS = {"DASH": "—", "NDASH": "\u2013", "BULLET": "•"}
+_NOT_XML = re.compile("[\0-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 TXT = "txt"
 WORDS = 100_000
 
@@ -55,6 +58,17 @@ def collapse(text: str) -> str:
         done.append(" ".join(words))
     done.append(" ".join(words))
     return " ".join(part for part in done if part)
+
+
+def quotation_mark(code: str | None) -> str:
+    """The mark a `CODE` names in hexadecimal, or `"` when it names no character an XML
+    file may hold: no code, one that is not a number, or `00`, which one EU file has for a
+    closing mark. Postgres cannot store that one (W54)."""
+    try:
+        mark = chr(int(code or "", 16))
+    except (ValueError, OverflowError):
+        return '"'
+    return '"' if _NOT_XML.match(mark) else mark
 
 
 class _Renderer:
@@ -97,8 +111,7 @@ class _Renderer:
             self.write(element.tail)
             return
         if tag in ("QUOT.START", "QUOT.END"):
-            code = element.get("CODE")
-            self.write(chr(int(code, 16)) if code else '"')
+            self.write(quotation_mark(element.get("CODE")))
             self.write(element.tail)
             return
         if tag == "ROW":
