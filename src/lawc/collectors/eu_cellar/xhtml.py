@@ -10,24 +10,38 @@ an `eli-container` of its own. The first is the act. Each later one becomes one 
 `anx_<n>` for an annex, by its own number, and `doc_<n>` for any other, by its place on the
 page, so a protocol never takes an annex's number (W47).
 
+A language's XHTML can be several files, which CELLAR gives in one ZIP: the act in the first
+file, each later document in one of its own (W50). `read_xhtml_zip` reads them as one page
+that holds the same documents. The files' order comes from their names alone, which carry the
+OJ page each starts on, and a ZIP that leaves the order or a file's text in doubt is refused.
+
 Page furniture is left out: the OJ header table (`oj-hd-*`, `hd-*` on pages of before
 about 2013), a consolidation's reference line
 and disclaimer, and the amendment markers (`►B`, `►M1`, `◄`). The plain DOCTYPE is
 allowed; an ENTITY is not (`_xml.read_xml`).
 """
 
+import io
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable
+import zipfile
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 from lawc.collectors.base import ParseError
 from lawc.collectors.eu_cellar._xml import local, read_xml
+from lawc.collectors.eu_cellar.formex import BoundedZip
 from lawc.collectors.eu_cellar.text import Units, collapse
 
 MAX_BYTES = 40 * 1024 * 1024
 """Above the largest page accepted (35 MB): a page of few elements and much text passes the
-element bound, and its text costs many times its size to read (eu-cellar.md §5)."""
+element bound, and its text costs many times its size to read (eu-cellar.md §5). The HTML
+of an XHTML ZIP has the same bound, all its files together."""
+_FILE_NAME = re.compile(r"(?P<issue>[^./]+)\.(?P<place>\d{8})\.doc\.html")
+"""A file of an XHTML ZIP, `L_2010283NL.01001201.doc.html`: the OJ issue and language, then
+the volume (01), the page the document starts on (0012) and its place on that page (01)."""
+_IMAGES = frozenset({".gif", ".jpeg", ".jpg", ".png", ".tif", ".tiff"})
 _UNIT_ID = re.compile(r"^(art|rct|anx)_([^.]+)$")
 _MARKERS = re.compile(r"[►▼◄](?:[A-Z]+\d*)?")
 _SKIP_TAGS = frozenset({"head", "script", "style", "img", "hr", "col", "colgroup"})
@@ -40,6 +54,7 @@ _TITLE_ART = ("ti-art", "title-article")
 _CONTAINER = "eli-container"
 _MAIN_TITLE = "eli-main-title"
 _DOC_TITLE = "oj-doc-ti"
+_OLD_DOC_TITLE = "doc-ti"  # on pages of before about 2013, which mark no containers
 # An annex's title, in the four languages: the annex word, then its number or letter and its
 # part. `ANNEXE A L'ACCORD` is "annex to the agreement", and `ANNEX 3 a list` has no part a.
 _ANNEX_TITLE = re.compile(
@@ -206,16 +221,19 @@ def _is_container(element: ET.Element) -> bool:
 
 class _Page:
     """The documents of a page, each in a container, and the text around them, in order. A
-    container inside another is part of it; a page without one is one document."""
+    container inside another is part of it; a page without one is one document. `read` takes
+    the files of an XHTML ZIP one after the other, as if they were one page."""
 
-    def __init__(self, page: ET.Element, units: Units) -> None:
+    def __init__(self, units: Units, containers: int = 0) -> None:
         self.units = units
-        self.containers = 0
+        self.containers = containers
         self.title: str | None = None
+
+    def read(self, page: ET.Element) -> None:
         if any(_is_container(element) for element in page.iter()):
             self._read(page)
         else:
-            self._document(page)
+            self._document(page, whole_page=True)
 
     def _read(self, element: ET.Element) -> None:
         run = _run(element.text)
@@ -234,10 +252,10 @@ class _Page:
     def _around(self, run: ET.Element) -> None:
         self.units.text([line for line in _lines(run) if not _FOOTER.match(line)], [])
 
-    def _document(self, element: ET.Element) -> None:
+    def _document(self, element: ET.Element, *, whole_page: bool = False) -> None:
         self.containers += 1
         if self.containers > 1:
-            _later_document(element, self.units, self.containers - 1)
+            _later_document(element, self.units, self.containers - 1, whole_page=whole_page)
             return
         title = next((e for e in element.iter() if _MAIN_TITLE in _classes(e)), None)
         if title is not None:
@@ -245,15 +263,19 @@ class _Page:
         _walk(element, self.units)
 
 
-def _later_document(container: ET.Element, units: Units, position: int) -> None:
+def _later_document(
+    container: ET.Element, units: Units, position: int, *, whole_page: bool
+) -> None:
     """One provision for a document after the first: `anx_<n>` for an annex, with its own
     number or letter, else `doc_<position>`, which no annex can have. Its first run of
-    titles is its heading."""
+    titles is its heading. A `whole_page` (a file of a ZIP) starts with the OJ header, a
+    table without text, and can have the older class of title."""
+    title_classes = {_DOC_TITLE, _MAIN_TITLE} | ({_OLD_DOC_TITLE} if whole_page else set())
     titles: list[ET.Element] = []
     for child in container:
-        if _skipped(child):
+        if _skipped(child) or (whole_page and not titles and not _lines(child)):
             continue
-        if {_DOC_TITLE, _MAIN_TITLE} & set(_classes(child).split()):
+        if title_classes & set(_classes(child).split()):
             titles.append(child)
         elif titles or local(child.tag) != "p":
             break  # only a paragraph (a "TRANSLATION" line) can stand before the title
@@ -288,25 +310,113 @@ def read_xhtml(body: bytes) -> XhtmlText:
     if len(body) > MAX_BYTES:
         msg = f"the XHTML is {len(body):,} bytes, more than {MAX_BYTES:,}"
         raise ParseError(msg)
-    root = read_xml(body, "XHTML", allow_doctype=True)
+    page = _body(read_xml(body, "XHTML", allow_doctype=True))
+    units = Units()
+    document = _Page(units)
+    document.read(page)
+    return XhtmlText(_language(page), document.title, units)
+
+
+def _body(root: ET.Element) -> ET.Element:
     if local(root.tag) != "html":
         msg = f"not XHTML (root element {root.tag!r})"
         raise ParseError(msg)
-    namespace = root.tag[: -len("html")]
-    page = root.find(f"{namespace}body")
+    page = root.find(f"{root.tag[: -len('html')]}body")
     if page is None:
         msg = "the XHTML has no body"
         raise ParseError(msg)
-    language: str | None = None
-    for paragraph in page.iter(f"{namespace}p"):
+    return page
+
+
+def _language(page: ET.Element) -> str | None:
+    """The language the page's header or reference line states, if it has one."""
+    for paragraph in page.iter(f"{page.tag[: -len('body')]}p"):
         classes = _classes(paragraph)
         text = collapse("".join(paragraph.itertext()))
         if _HEADER_LANGUAGE & set(classes.split()) and text:
-            language = _header_language(text)
-            break
+            return _header_language(text)
         if "reference" in classes.split() and text.count("—") >= 2:
-            language = text.split("—")[1].strip()
-            break
+            return text.split("—")[1].strip()
+    return None
+
+
+class XhtmlZip(BoundedZip):
+    """An XHTML ZIP: its HTML members are read, within the bounds of a Formex ZIP and, all
+    together, the bound of one page."""
+
+    what = "XHTML"
+    suffix = ".html"
+    content = "HTML"
+    allow_doctype = True
+
+    def __init__(self, body: bytes) -> None:
+        super().__init__(body)
+        if self.size > MAX_BYTES:
+            msg = (
+                f"the XHTML ZIP unpacks to {self.size:,} bytes of HTML in all, "
+                f"more than {MAX_BYTES:,}"
+            )
+            raise ParseError(msg)
+
+
+def is_xhtml_zip(body: bytes) -> bool:
+    """Whether a ZIP holds HTML files and no XML (a Formex ZIP always holds XML). Reads only
+    the ZIP's directory."""
+    try:
+        names = [name.lower() for name in zipfile.ZipFile(io.BytesIO(body)).namelist()]
+    except (zipfile.BadZipFile, ValueError):
+        return False
+    return any(name.endswith(XhtmlZip.suffix) for name in names) and not any(
+        name.endswith(".xml") for name in names
+    )
+
+
+def _files_in_order(names: Sequence[str]) -> list[str]:
+    """The HTML files in the order of the OJ, or ParseError when the names do not give one
+    or a member is of a kind that could hold text this reader does not see."""
+    places: dict[str, str] = {}
+    issues: set[str] = set()
+    for name in names:
+        kind = PurePosixPath(name).suffix.lower()
+        if kind in _IMAGES:
+            continue
+        if kind != XhtmlZip.suffix:
+            what = f"a {kind} file" if kind else "a file without a type"
+            msg = f"the XHTML ZIP holds {what}, neither HTML nor an image: {name}"
+            raise ParseError(msg)
+        found = _FILE_NAME.fullmatch(name)
+        if found is None:
+            msg = f"the XHTML ZIP does not give the order of its files in their names: {name}"
+            raise ParseError(msg)
+        if name in places:
+            msg = f"the XHTML ZIP holds two files named {name}"
+            raise ParseError(msg)
+        places[name] = found["place"]
+        issues.add(found["issue"])
+    if len(issues) != 1:
+        msg = f"the XHTML ZIP holds files of {len(issues)} issues: {', '.join(sorted(issues))}"
+        raise ParseError(msg)
+    return sorted(places, key=places.__getitem__)
+
+
+def read_xhtml_zip(body: bytes) -> XhtmlText:
+    """Read an XHTML ZIP into its language, title and provisions, one file at a time."""
+    archive = XhtmlZip(body)
     units = Units()
-    document = _Page(page, units)
-    return XhtmlText(language, document.title, units)
+    document = _Page(units)
+    languages: set[str] = set()
+    for name in _files_in_order(archive.names()):
+        page = _body(archive.xml(name))
+        # Read by itself first: a file that adds nothing (only an image) would leave no trace.
+        alone = _Page(Units(), document.containers)
+        alone.read(page)
+        if not alone.units.provisions():
+            msg = f"the XHTML ZIP holds no text in its file {name}"
+            raise ParseError(msg)
+        document.read(page)
+        if (language := _language(page)) is not None:
+            languages.add(language)
+    if len(languages) > 1:
+        msg = f"the XHTML ZIP's files are in several languages: {', '.join(sorted(languages))}"
+        raise ParseError(msg)
+    return XhtmlText(next(iter(languages), None), document.title, units)

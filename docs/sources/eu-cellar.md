@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-26. **Last verified:** 2026-12-26 (§5 and §6: [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [XHTML](../../tests/collectors/eu_cellar/test_cellar_xhtml.py), [W47](../../journal/261226-w47-eu-reader-whole-files.md); §4 and §7 on 2026-12-21: [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py), [`lawc count`](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (§5 and §6: [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [XHTML](../../tests/collectors/eu_cellar/test_cellar_xhtml.py), [its ZIPs](../../tests/collectors/eu_cellar/test_cellar_xhtml_zip.py); §4 and §7 on 2026-12-21: [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py), [counts](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -486,6 +486,24 @@ the URL is the same for all four languages, so a stored ETag of one language mus
 answer for another. The raw snapshot is the ZIP or the XHTML, byte for byte; its
 `source_url` is the manifestation the redirect reached.
 
+**XHTML in several files (W50).** For some acts CELLAR stores a language's XHTML as
+several files: in the one read in full, a Council decision and the agreement it signs. It answers the XHTML
+request with `300` and a page that lists the files. `fetch` then asks once more, for the
+same URL and language with `Accept: application/zip;mtype=xhtml`, and gets one ZIP of all
+the files and their images. This is the "content stream collection" of the
+[CELLAR end-user manual](https://op.europa.eu/documents/d/cellar/cellar-end-user-manual_eec84490f0b94079960fcf6919271c37-280824-1601-502).
+Any other answer to that request, a second `300` included, is a failed fetch.
+
+- The reference keeps `Accept: application/xhtml+xml` and format `xhtml`, as discovery set
+  them, so a rerun finds the stored ZIP
+  ([collectors §6.3](../collectors.md#63-running-a-dead-backfill-again-with-its-files---reuse-run)).
+- CELLAR builds the ZIP for each request, so its bytes differ every time (the members'
+  timestamps) while the files in it do not. A document fetched again has a new raw file
+  and the same text.
+- The run of 2026-12-26 had 113 such documents, of 38 acts in force. 36 of them are
+  decisions numbered 2010 or 2013 whose English text is one file and was collected; their
+  Dutch, German and French texts have no Formex and several XHTML files.
+
 **Work.** An OJ act or a sector-3 act is one work per CELLAR work. Consolidations are
 grouped into series (below).
 
@@ -567,6 +585,10 @@ included, and XHTML gives such a document a `doc_<n>`.
   languages and then a number or letter (`ANNEX II(a)` gives `anx_IIa`,
   `ANNEX III B` `anx_IIIB`, `ANNEX 7-A-1` `anx_7-A-1`), or whose
   container id says so (`agr_1.anx_1`). A protocol so never takes an annex's number.
+- **The files of an XHTML ZIP** are read as one page: the first file is the act, and each
+  later file is one provision by the rules above, counted on across the files. Pages of
+  before about 2013 mark no articles or recitals, so such an act is one `txt`, and its
+  agreement is `doc_1` where the English Formex of the same act numbers it `anx_1`.
 - **Everything else** (the preamble's citations, chapter and section titles, the final
   formula and signatures, the whole text of a short notice) becomes one provision `txt`,
   in document order.
@@ -627,6 +649,16 @@ Over the whole path (fetch, store, parse, stage, publish) in a 1 GiB container, 
 428 documents with the largest files peaked at 493 MB on the accepted 35 MB pages and at
 608 MB on a 112 MB ZIP, starting from 116 MB. The refused 72 MB pages added 26 MB.
 
+**Order of the files in an XHTML ZIP (W50).** It comes from the file names alone:
+`L_2010283NL.01001201.doc.html` is OJ L 283 of 2010 in Dutch, volume 01, page 0012, first
+document on that page. In the three `300` answers read on 2026-12-27 that order was
+CELLAR's own; the order inside the ZIP was not reliable. Whatever leaves the order or a
+file's text in doubt is a `ParseError`, never a guess: a name of another shape, two files
+of one name, files of two OJ issues or in two languages, a file without text (an act that is
+only an image would leave its agreement standing alone), and a member that is neither HTML nor
+an image (the message names its type). The ZIP stays stored, so `lawc reparse` can read
+it after a fix.
+
 **ZIP bounds.** A Formex ZIP is opened within bounds, so a hostile or broken archive is a
 `ParseError` naming the member before it can exhaust a worker's memory. The largest
 archives seen are two consolidations of run 2 (Regulation (EU) No 36/2012 and Decision
@@ -650,6 +682,16 @@ sizes images declare had refused 47 files of 12 acts whose XML was at most 2 MB 
 declares 4.7 GB of images). `FormexZip.read` refuses a member that is not XML, so an
 unchecked member is never inflated. The member count and the compression method are
 checked for every member, and the fetch layer bounds the archive itself.
+
+**Entities and encodings.** A file that declares an `ENTITY`, or a `DOCTYPE` where none
+belongs, is refused before it is parsed. That check reads bytes, so a file with a NUL byte
+is refused first (W50): in UTF-16, which the parser recognises by itself, a declaration
+would have passed unseen and its entities would have been expanded.
+
+**An XHTML ZIP has the same bounds**, for its `.html` members, and one more: all its HTML
+together has the 40 MiB of a single page. The element bound is on all its files together
+too. At 40 MiB of text in two files the reader peaks at 388 MB, against 374 MB for one page
+of that size (macOS, reader only, 2026-12-27).
 
 The sizes a ZIP declares are checked first, before anything is unpacked, as a cheap
 filter. A header can lie, though: a member that declares 1,000 bytes can inflate to far
@@ -685,6 +727,8 @@ refused both consolidations.
 - The languages of an act usually give the same paths, not always: of 408 acts with
   several documents on an XHTML page, 389 do. The others are worded differently (German
   `ANLAGE I` where the rest say annex I).
+- The two or more files of an XHTML ZIP are one document to the API: `source_url` names the
+  ZIP, not the file a provision came from.
 - Images are not text. A formula, a character the OJ typesets as an image (the
   consolidation of Regulation (EU) No 36/2012 has 696 such inline references) or a
   figure is an `INCL.ELEMENT` pointing at a TIFF in the ZIP; the text has nothing in its
@@ -711,8 +755,13 @@ reference's `hints`, as discovery builds it):
 | `formex01_regulation_en` | Regulation (EC) No 2059/2004, `32004R2059`, English Formex `formex-01`: 7 recitals with footnotes, 1 article and an annex table |
 | `formex04_decision_en` | Decision 2008/331/EC, `32008D0331`, English Formex `formex-04`: 5 recitals, 2 articles and an annex table |
 | `xhtml_decision_with_agreement_en` | Decision 2006/914/EC, `32006D0914`, English XHTML of three documents: the decision, the agreement with Norway (`doc_1`) and its annex (`anx_1`) |
+| `xhtml_zip_decision_with_agreement_nl` | Decision 2010/652/EU, `32010D0652`, Dutch XHTML in a ZIP of two files: the decision (`txt`) and the agreement with Norway (`doc_1`) |
 
-The last three cases were added on 2026-12-26 (W47) from the files the backfill of
+The last case was added on 2026-12-27 (W50) from the ZIP CELLAR served that day, with 2 of
+its 29 images; the HTML files are byte-identical. Its reference is the one the run of
+2026-12-26 built for the English version, with the language and format of the Dutch one.
+
+`formex01_regulation_en`, `formex04_decision_en` and `xhtml_decision_with_agreement_en` were added on 2026-12-26 (W47) from the files the backfill of
 2026-12-21 stored, with the references that run built from its SPARQL answers.
 
 The `formex-02` and `formex-03` cases were added on 2026-12-17 (W27) from run 2 on the home server

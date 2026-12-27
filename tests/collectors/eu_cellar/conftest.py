@@ -48,7 +48,9 @@ it names, cut at the query's `LIMIT` as the endpoint cuts them; the sweep pages 
 (the last work URI of the page before), and so does each part of the scoped backfill
 (keyed on the part's pattern); content negotiation answers 303 to the
 manifestation (on the same host, over http, as CELLAR does), or 406 when the language or
-format does not exist.
+format does not exist. For a language whose XHTML is several files (format `xhtml-zip` in
+`files`), it answers the XHTML request with 300 and a list of the files, and serves them in
+one ZIP, as recorded on 2026-12-27.
 
 Postgres follows the stack convention (plan §10): the fixtures are W3's, loaded by path
 through `tests/runs/conftest.py`, so each stack-backed test gets a private migrated
@@ -102,11 +104,20 @@ PARTIAL = {
 }
 """Virtuoso's "anytime" answer: a query that hits the endpoint's execution limit answers
 HTTP 200 with what it found so far, saying so only in these two headers."""
-_MIME = {"application/zip;mtype=fmx4": "fmx4", "application/xhtml+xml": "xhtml"}
+_MIME = {
+    "application/zip;mtype=fmx4": "fmx4",
+    "application/xhtml+xml": "xhtml",
+    "application/zip;mtype=xhtml": "xhtml-zip",
+}
 NOT_FOUND = (
     b"None of the requests returned successfully a redirection. The following exception was "
     b"thrown: [Not found work ['cellar:7091b475-f503-11f1-a9c0-01aa75ed71a1'] + language(s) [eng]]"
 )
+SEVERAL_FILES = (
+    b'<html><body><ul><li><a href="http://publications.europa.eu/resource/cellar/'
+    b'194b13aa-f23a-4a19-85b5-ef8a4c2e2902.0014.02/DOC_1">DOC_1</a></li></ul></body></html>'
+)
+"""The shape of CELLAR's 300 answer: a page that links to each file."""
 
 
 def _load_runs_conftest() -> ModuleType:
@@ -220,6 +231,7 @@ class CellarApi:
     - `count_statuses`: statuses for the next COUNT requests, one each (503: the
       endpoint failing); a COUNT past the list answers normally.
     - `files`: `(uuid, language code, format)` -> body, served after a 303.
+    - `statuses`: `(uuid, Accept)` -> the status that request gets, whatever `files` holds.
     - `redirects`: path -> absolute URL to redirect to (a hostile or moved resource).
     """
 
@@ -233,6 +245,7 @@ class CellarApi:
     sparql_served: int = 0
     count_statuses: list[int] = field(default_factory=list)
     files: dict[tuple[str, str, str], bytes] = field(default_factory=dict)
+    statuses: dict[tuple[str, str], int] = field(default_factory=dict)
     redirects: dict[str, str] = field(default_factory=dict)
     feed_status: int = 200
     requests: list[httpx2.Request] = field(default_factory=list)
@@ -295,11 +308,16 @@ class CellarApi:
             uuid, _, tail = rest.partition(".")
             for (file_uuid, file_code, file_fmt), body in self.files.items():
                 if file_uuid == uuid and tail == _tail(file_code, file_fmt):
-                    media = "application/zip" if file_fmt == "fmx4" else "application/xhtml+xml"
+                    media = "application/xhtml+xml" if file_fmt == "xhtml" else "application/zip"
                     return httpx2.Response(200, content=body, headers={"Content-Type": media})
             return httpx2.Response(404)
-        fmt = _MIME.get(request.headers.get("accept") or "")
+        accept = request.headers.get("accept") or ""
+        if status := self.statuses.get((rest, accept)):
+            return httpx2.Response(status, content=NOT_FOUND)
+        fmt = _MIME.get(accept)
         code = (request.headers.get("accept-language") or "").upper()
+        if fmt == "xhtml" and (rest, code, "xhtml-zip") in self.files:
+            return httpx2.Response(300, content=SEVERAL_FILES)
         if fmt is None or (rest, code, fmt) not in self.files:
             return httpx2.Response(406, content=NOT_FOUND)
         location = f"http://{HOST}/resource/cellar/{rest}.{_tail(code, fmt)}"
@@ -321,7 +339,11 @@ class CellarApi:
 
 def _tail(code: str, fmt: str) -> str:
     sequence = {"ENG": "0006", "NLD": "0018", "DEU": "0004", "FRA": "0008"}.get(code, "0001")
-    return f"{sequence}.02/zip" if fmt == "fmx4" else f"{sequence}.03/DOC_1"
+    return {
+        "fmx4": f"{sequence}.02/zip",
+        "xhtml": f"{sequence}.03/DOC_1",
+        "xhtml-zip": f"{sequence}.03/zip",
+    }[fmt]
 
 
 def _params(request: httpx2.Request) -> dict[str, list[str]]:

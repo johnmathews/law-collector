@@ -83,6 +83,7 @@ from lawc.collectors.eu_cellar.sparql import (
     scoped_query,
 )
 from lawc.collectors.eu_cellar.sparql import cellar_id as cellar_id_of
+from lawc.collectors.eu_cellar.xhtml import is_xhtml_zip
 from lawc.collectors.metrics import SKIPPED
 
 log = logging.getLogger("lawc.collectors.eu_cellar")
@@ -106,11 +107,16 @@ COUNT_SHORTFALL = 0.005
 """A scoped part that found more than this share fewer works than its count fails."""
 METADATA_BATCH = 40
 MEDIA_TYPES = {"fmx4": "application/zip;mtype=fmx4", "xhtml": "application/xhtml+xml"}
+XHTML_ZIP = "application/zip;mtype=xhtml"
+"""All the XHTML files of a language in one ZIP: the end-user manual's "content stream
+collection" (docs/sources/eu-cellar.md §5)."""
 ATOM = "application/atom+xml"
 SPARQL_JSON = "application/sparql-results+json"
 SQL_STATE = "x-sql-state"
 """Virtuoso's mark of a partial ("anytime") answer: HTTP 200 with the rows found so far."""
 _FALLBACK_STATUSES = frozenset({404, 406})
+_SEVERAL_FILES = 300
+"""CELLAR's answer when a language's XHTML is several files: a page that lists them."""
 _FORMEX_MEMBER = re.compile(r"^([A-Z]+)_(\d{4})(\d{5})([A-Z]{2})\.")
 """A Formex member name of an OJ act since 2023: series, year, number, language."""
 _OJ_REFERENCE = re.compile(r"^(?:([A-Z]+)/)?(\d{4})/(\d+)$")
@@ -513,16 +519,18 @@ class EuCellarCollector(BaseCollector):
     # --- fetch and parse ------------------------------------------------------------- #
 
     async def fetch(self, ref: DocRef) -> RawSnapshot:
-        """The expression's file through content negotiation; XHTML when Formex is missing."""
+        """The expression's file through content negotiation; XHTML when Formex is missing,
+        in a ZIP when the XHTML is several files."""
         fmt = str(ref.hints.get("format", "fmx4"))
         formats = ref.hints.get("formats")
         listed = [str(f) for f in formats] if isinstance(formats, list) else [fmt]
         code = str(ref.hints.get("language_code", ""))
+        if fmt == "xhtml":
+            return await self._xhtml(ref, code)
         try:
             return await self._negotiate(ref, fmt, code)
         except FetchFailedError as error:
-            fallback = fmt == "fmx4" and "xhtml" in listed
-            if not fallback or error.result.status not in _FALLBACK_STATUSES:
+            if "xhtml" not in listed or error.result.status not in _FALLBACK_STATUSES:
                 raise
             log.info(
                 "%s %s: no Formex (HTTP %s), fetching XHTML",
@@ -531,13 +539,34 @@ class EuCellarCollector(BaseCollector):
                 error.result.status,
                 extra={"source": self.config.key},
             )
-        return await self._negotiate(ref, "xhtml", code)
+        return await self._xhtml(ref, code)
 
-    async def _negotiate(self, ref: DocRef, fmt: str, code: str) -> RawSnapshot:
+    async def _xhtml(self, ref: DocRef, code: str) -> RawSnapshot:
+        """The language's XHTML: its one file, or a ZIP of all when CELLAR answers that there
+        are several. The ZIP is asked for once, and any other answer to that is a failure."""
+        try:
+            return await self._negotiate(ref, "xhtml", code)
+        except FetchFailedError as error:
+            if error.result.status != _SEVERAL_FILES:
+                raise
+        log.info(
+            "%s %s: the XHTML is several files, fetching them as a ZIP",
+            ref.native_id,
+            ref.language,
+            extra={"source": self.config.key},
+        )
+        return await self._negotiate(ref, "xhtml", code, accept=XHTML_ZIP)
+
+    async def _negotiate(
+        self, ref: DocRef, fmt: str, code: str, *, accept: str | None = None
+    ) -> RawSnapshot:
+        """One request for the file in a format. The reference gets the format's own Accept
+        whatever `accept` was sent, as discovery sets it: a rerun matches a stored file on
+        it (`lawc.runs.reuse`), and the ZIP is how CELLAR delivers this XHTML."""
         if ref.url is None:
             msg = f"{ref.native_id} has no url to fetch"
             raise CollectorError(msg)
-        headers = {"Accept": MEDIA_TYPES[fmt], "Accept-Language": code.lower()}
+        headers = {"Accept": accept or MEDIA_TYPES[fmt], "Accept-Language": code.lower()}
         # Never conditional: the URL is the same for every language (docs §5).
         fetched = await self.http.get(ref.url, headers=headers, conditional=False)
         body = fetched.require_body()
@@ -608,8 +637,9 @@ class EuCellarCollector(BaseCollector):
 
     def stored_snapshot_ref(self, ref: DocRef, body: bytes) -> DocRef:
         """The reference as a fetch of this stored file would have left it: its format
-        (`fmx4` for a ZIP, else `xhtml`) and Accept, as `_negotiate` sets them."""
-        fmt = "fmx4" if body.startswith(ZIP_MAGIC) else "xhtml"
+        (`fmx4` for a ZIP, but `xhtml` for a ZIP of HTML files and for any other file) and
+        Accept, as `_negotiate` sets them."""
+        fmt = "fmx4" if body.startswith(ZIP_MAGIC) and not is_xhtml_zip(body) else "xhtml"
         return ref.model_copy(
             update={"accept": MEDIA_TYPES[fmt], "hints": {**ref.hints, "format": fmt}}
         )
