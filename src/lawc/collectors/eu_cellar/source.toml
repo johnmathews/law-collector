@@ -31,9 +31,13 @@ cellar = "https://publications.europa.eu/resource/cellar"
 # included (F1).
 [hosts."publications.europa.eu"]
 accept = "application/xml"
-# W37: halved after the AWS WAF block of 2026-12-19. The owner chose 0.5 requests a
-# second, no burst, one request at a time, for every run.
-rate_per_second = 0.5
+# W55: the owner chose one request every 1.5 seconds on 2026-12-28, after 0.5 a second
+# since the AWS WAF block of 2026-12-19 (W37). No burst, one request at a time, for every
+# run, redirects included. The delay holds the gap exactly: a rate cannot, because 1/1.5
+# has no exact decimal. The rate is a backstop, just above it. The way back:
+# docs/sources/eu-cellar.md section 2.1.
+crawl_delay_seconds = 1.5
+rate_per_second = 0.67
 burst = 1
 max_concurrency = 1
 
