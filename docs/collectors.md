@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (W54: [refused documents](../tests/runs/test_refused_documents.py), [reuse](../tests/runs/test_reuse_run.py); W51: [named works](../tests/collectors/eu_cellar/test_cellar_named_works.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py); W43: [config](../tests/collectors/test_source_config.py), [runs](../tests/runs/test_refused_schema_versions.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (W55: [the count](../tests/collectors/eu_cellar/test_cellar_count.py); on 2026-12-27 W54: [refused documents](../tests/runs/test_refused_documents.py), [reuse](../tests/runs/test_reuse_run.py); W51: [named works](../tests/collectors/eu_cellar/test_cellar_named_works.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -125,9 +125,10 @@ ids, in place of a window (`lawc backfill --works`;
 
 A collector may also implement `CountsWorks` (`lawc.collectors.base`): the routes it can
 count (`countable_routes()`), `count_works(routes, start, end)` (the distinct works of
-those routes' parts together, by a read-only query) and its measured
+those routes' parts together, by a read-only query) and its averages
 `documents_per_work` and `seconds_per_document`. `lawc count` (section 8) uses it;
-eu_cellar's scoped routes are the only ones today.
+eu_cellar's scoped routes are the only ones today. Its seconds are an estimate since the
+request rate changed ([eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)).
 
 `emits_withdrawals` is a class attribute, true by default. A source with no signal for a
 withdrawal at all sets it to false (eu_cellar only). It is a promise, and the run holds the

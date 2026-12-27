@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-27 (§5 and §6: [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [XHTML ZIPs](../../tests/collectors/eu_cellar/test_cellar_xhtml_zip.py); §4.3: [named works](../../tests/collectors/eu_cellar/test_cellar_named_works.py); the rest of §4 and §7 on 2026-12-21: [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); the durations in §4.1 and §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py)); on 2026-12-27 §4.3, §5 and §6 ([parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py)); on 2026-12-21 the rest of §4 and §7 ([discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
