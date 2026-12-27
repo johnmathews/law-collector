@@ -234,9 +234,9 @@ async def test_failures_pair_with_their_zips_by_the_oj_key_and_publish(
     ]
     assert all(e.source_metadata.get("format") == "fmx4" for e in expressions)
     assert await _fetch_state(env) == state
-    # pacing ran, at 0.5 a second, on virtual time only
+    # pacing ran, at 1.5 s a request, on virtual time only
     [clock] = clocks
-    assert clock.monotonic() >= 2
+    assert clock.monotonic() >= 1.5
 
 
 async def test_two_stored_zips_with_one_key_are_ambiguous(

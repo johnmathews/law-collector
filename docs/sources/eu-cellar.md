@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (§5 and §6: [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [XHTML ZIPs](../../tests/collectors/eu_cellar/test_cellar_xhtml_zip.py); §4.3: [named works](../../tests/collectors/eu_cellar/test_cellar_named_works.py); the rest of §4 and §7 on 2026-12-21: [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); the durations in §4.1 and §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py)); on 2026-12-27 §4.3, §5 and §6 ([parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py)); on 2026-12-21 the rest of §4 and §7 ([discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -94,8 +94,9 @@ The documents and formats:
   `create` and `update` notifications, and a `delete` notification is skipped and
   counted, never turned into a withdrawal (section 3). A work CELLAR stops serving
   stays published until the owner takes it down (`lawc.pipeline.takedown`).
-- **Rate (W37).** The policy for `publications.europa.eu` is 0.5 requests a second,
-  burst 1, one request at a time, for every run (section 2.1).
+- **Rate (W55).** At least 1.5 seconds between two request starts on
+  `publications.europa.eu`, redirects included, burst 1, one request at a time, for every run
+  (section 2.1).
 - **When CELLAR is down (W49).** It answers `503` and says when to come back; on
   2026-12-26 a page of the acts part got `Retry-After: 1800`. A run waits as long as it
   asks, up to an hour at a time and three hours in all, and then asks again, three tries a
@@ -104,7 +105,7 @@ The documents and formats:
   waited out.
 - **Volume.** Section 7.
 
-### 2.1 The WAF block of 2026-12-19 and the halved rate (W37)
+### 2.1 The WAF block of 2026-12-19 and the request rate (W37, W55)
 
 What happened:
 
@@ -120,7 +121,7 @@ What happened:
   `blocked` and published nothing.
 - The cause is unknown.
 
-The owner's decisions:
+The owner's decisions of 2026-12-19:
 
 - **The rate halves for every eu_cellar run:** 0.5 requests a second, burst 1, one
   request at a time. The old policy was 1 a second, burst 2, two at a time.
@@ -129,7 +130,19 @@ The owner's decisions:
 - **If that run is blocked too, no EU requests** until the Publications Office answers
   a letter the owner sends.
 
-`test_cellar_hosts.py` pins the three values.
+**On 2026-12-28 the owner chose one request every 1.5 seconds (W55).** At 0.5 a second,
+backfills had run for days without a block. The cause of the block is still unknown, so the
+new rate is a trial:
+
+- `crawl_delay_seconds = 1.5` holds the gap from start to start exactly. `rate_per_second`
+  cannot, because 1/1.5 has no exact decimal; at 0.67 it is a backstop that never adds to
+  the gap.
+- **On any block:** stop the run, send no further request, ask the owner. No retry.
+- **The way back to 0.5 a second:** in `source.toml`, `rate_per_second = 0.5` and
+  `crawl_delay_seconds = 0`; in `collector.py`, `SECONDS_PER_DOCUMENT = 4.1`. Then the tests
+  that pin them, and the durations in sections 4.1 and 7.
+
+`test_cellar_hosts.py` pins the values, and the gap between requests under them.
 
 ## 3. Finding changes: the feed and a SPARQL sweep
 
@@ -301,7 +314,7 @@ Each part is a SPARQL pattern that binds `?work`:
   no consolidation covers is in the second part, and also in the third when its
   document falls in the window: 3,956 works on 2026-12-17 (`lawc count`'s overlap).
   Whichever route runs second fetches them again and publishes them as `unchanged`
-  (about 15,400 documents, 0.4 days at the old rate, section 4.1). The parts are kept
+  (about 15,400 documents, 0.6 days, section 4.1). The parts are kept
   independent so that each route means what its name says.
 - Repealed acts and their consolidations are outside the scope. A further part is one
   more `ScopePart` in `SCOPE`, which gives it a route (`sparql-<name>`), with its tests.
@@ -375,20 +388,19 @@ same.
 14:54 UTC (official endpoint, one read-only COUNT a route of the patterns above and one
 of their union, through the fetch layer; it collects nothing):
 
-| Route | Works | Documents (3.9 a work) | At 4.1 s a document |
+| Route | Works | Documents (3.9 a work) | At 3.1 s a document |
 | --- | --- | --- | --- |
-| `sparql-consolidated-in-force` | 15,220 (of 5,779 base acts, so about 5,800 series) | 59,358 | 2.8 days |
-| `sparql-acts-in-force` | 40,456 | 157,778 | 7.5 days |
-| `sparql-oj-by-date`, 2024-12-17 to 2026-12-17 | 20,072 | 78,281 | 3.7 days |
-| the three runs | 75,748 | 295,417 | 14.0 days |
-| of which in two parts (the overlap) | 3,956 | 15,428 | 0.7 days |
-| distinct | 71,792 | 279,989 | 13.3 days |
+| `sparql-consolidated-in-force` | 15,220 (of 5,779 base acts, so about 5,800 series) | 59,358 | 2.1 days |
+| `sparql-acts-in-force` | 40,456 | 157,778 | 5.7 days |
+| `sparql-oj-by-date`, 2024-12-17 to 2026-12-17 | 20,072 | 78,281 | 2.8 days |
+| the three runs | 75,748 | 295,417 | 10.6 days |
+| of which in two parts (the overlap) | 3,956 | 15,428 | 0.6 days |
+| distinct | 71,792 | 279,989 | 10.0 days |
 
-The last column uses 4.1 s a document: fetch at 0.5 requests a second (W37), parse and
-stage, measured on the home server in run 15, a small Official Journal run of
-2026-12-21 (517 s for 125 documents). `lawc count`'s day estimate uses the same figure
-(`SECONDS_PER_DOCUMENT`). At the old rate of one request a second it was 2.3 s
-(section 7).
+The last column uses 3.1 s a document: fetch at one request every 1.5 seconds (W55), parse
+and stage. **It is an estimate until a run measures it:** the 4.1 s of run 15 at 0.5 requests a
+second (2026-12-21, 517 s for 125 documents), less half a second for each of a document's two
+requests. `lawc count`'s day estimate uses the same figure (`SECONDS_PER_DOCUMENT`).
 
 The acts part is 38,884 with the first pattern plus the 1,572 it missed. This count's OJ
 window ends on the day it ran; the backfill's ends the day before (above), one day of
@@ -423,8 +435,7 @@ shows):
   store writes them once and the `raw_snapshot` row once), and, at publish, documents
   already published (`unchanged`).
 
-So a restart costs that part's time again, up to 7.5 days for the acts in force at 4.1 s
-a document; the OJ
+So a restart costs that part's time again, up to about 5.7 days for the acts in force; the OJ
 part can be cut into windows (a quarter at a time) to bound it. Where What's Up Docker
 deploys each new `latest` image ([operations §8](../operations.md)), a merge to `main`
 restarts the worker and with it the running backfill: merge nothing (or pause the
@@ -868,10 +879,9 @@ about 1,700 references. The live discovery from Friday 2026-12-11 to Monday even
 773 references for 198 works. Weekends and the OJ's holiday break bring nothing, so
 `volume_min` is 0. 5,000 leaves room for a busy week; a mass re-ingestion such as 2 and
 3 December (about 37,000 references) is above it, which the run notes. Such a run takes
-about 4.1 seconds a document (fetch at 0.5 requests a second since W37, parse and stage,
-measured in run 15 on the home server, 2026-12-21), so 37,000 × 4.1 s is about 42 hours.
-At the old rate of one request a second it was 2.3 s a document (run 2, 2026-12-16), about
-24 hours.
+about 3.1 seconds a document (section 4.1, an estimate since W55), so 37,000 × 3.1 s is about
+32 hours. Measured before: 4.1 s at 0.5 requests a second (run 15), 2.3 s at one a second
+(run 2, 2026-12-16).
 
 **The change threshold.** W6 holds a run when the works it changes or withdraws are more
 than the threshold's share of the works published before it. The collector never

@@ -102,13 +102,14 @@ SWEEP_WARN_PAGES = 100
 MAX_SWEEP_PAGES = 2000
 DOCUMENTS_PER_WORK = 3.9
 """References (one a language) a work averages: docs/sources/eu-cellar.md §7."""
-SECONDS_PER_DOCUMENT = 4.1
-"""A document's fetch, parse and staging at 0.5 requests a second: production run 15 took
-517 s for 125 documents (docs/sources/eu-cellar.md §4.1)."""
+SECONDS_PER_DOCUMENT = 3.1
+"""A document's fetch, parse and staging at one request every 1.5 seconds. An estimate until
+a run measures it: 4.1 s at 2 seconds a request (production run 15, 517 s for 125 documents),
+less half a second for each of its two requests (docs/sources/eu-cellar.md §4.1)."""
 COUNT_SHORTFALL = 0.005
 """A scoped part that found more than this share fewer works than its count fails."""
 METADATA_BATCH = 40
-MAX_NAMED_WORKS = 100  # one run of named works; about 400 documents, half an hour
+MAX_NAMED_WORKS = 100  # one run of named works; about 400 documents, 20 minutes
 MEDIA_TYPES = {"fmx4": "application/zip;mtype=fmx4", "xhtml": "application/xhtml+xml"}
 XHTML_ZIP = "application/zip;mtype=xhtml"
 """All the XHTML files of a language in one ZIP: the end-user manual's "content stream

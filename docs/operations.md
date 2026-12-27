@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -95,9 +95,8 @@ already add nothing. Documents fetched already go out as conditional requests wh
 source gives validators, so a rerun re-downloads little, but it makes the same requests
 at the source's request rate: a long run costs its whole duration again.
 
-**Long backfills** (hours, such as an `eu_cellar` re-ingestion of about 20 hours at the
-old rate of one request a second, and about 42 hours at 0.5 a second since W37: 4.1 s a
-document, [eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)) would
+**Long backfills** (hours, such as an `eu_cellar` re-ingestion of about 32 hours, estimated at one
+request every 1.5 seconds: [eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)) would
 restart at every deploy. Run them in a one-off container, which `up` leaves alone:
 
 ```bash
