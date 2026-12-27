@@ -566,6 +566,13 @@ async def load_past_run(
             f"re-parse run {stats[REPARSE_OF]} instead"
         )
         raise ReparseRefusedError(msg)
+    if stats.get("works") is not None:
+        msg = (
+            f"run {run_id} collected named works, not a window, so its discovery cannot be "
+            f"replayed from storage. Collect the works again: `lawc backfill {source.key} "
+            f"--route {stats.get('route')} --works ...`, with the ids in the run's stats"
+        )
+        raise ReparseRefusedError(msg)
     window = stats.get("window")
     if not (isinstance(window, list) and len(window) == 2):
         msg = (

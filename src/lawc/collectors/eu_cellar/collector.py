@@ -70,6 +70,7 @@ from lawc.collectors.eu_cellar.document import declared_schema, parse_document
 from lawc.collectors.eu_cellar.feed import FeedEntry, latest_by_work, parse_feed_page
 from lawc.collectors.eu_cellar.formex import ZIP_MAGIC
 from lawc.collectors.eu_cellar.sparql import (
+    CELLAR_URI,
     METADATA_ROW_CAP,
     PAGE_SIZE,
     SCOPE,
@@ -77,6 +78,7 @@ from lawc.collectors.eu_cellar.sparql import (
     group_metadata,
     metadata_query,
     modified_query,
+    parse_modified,
     parse_select,
     parse_work_list,
     scope_count_query,
@@ -106,6 +108,7 @@ SECONDS_PER_DOCUMENT = 4.1
 COUNT_SHORTFALL = 0.005
 """A scoped part that found more than this share fewer works than its count fails."""
 METADATA_BATCH = 40
+MAX_NAMED_WORKS = 100  # one run of named works; about 400 documents, half an hour
 MEDIA_TYPES = {"fmx4": "application/zip;mtype=fmx4", "xhtml": "application/xhtml+xml"}
 XHTML_ZIP = "application/zip;mtype=xhtml"
 """All the XHTML files of a language in one ZIP: the end-user manual's "content stream
@@ -216,6 +219,47 @@ class EuCellarCollector(BaseCollector):
             for ref in refs:
                 yield ref
             day += timedelta(days=1)
+
+    def check_works(self, works: Sequence[str], route: str) -> None:
+        """At most `MAX_NAMED_WORKS` CELLAR work ids, through `sparql`."""
+        if route != SPARQL:
+            msg = f"route {route} cannot collect named works; use {SPARQL}"
+            raise ValueError(msg)
+        if not works:
+            msg = "the list names no work"
+            raise ValueError(msg)
+        bad = [work for work in works if cellar_id_of(f"{CELLAR_URI}{work}") != work]
+        if bad:
+            msg = (
+                f"not a CELLAR work id: {', '.join(map(repr, bad))} (an id is a lower-case "
+                "UUID, as in a document's CELLAR address)"
+            )
+            raise ValueError(msg)
+        if len(works) > MAX_NAMED_WORKS:
+            msg = (
+                f"the list names {len(works)} works, more than the {MAX_NAMED_WORKS} one run "
+                "takes; use a window or a scoped route for more"
+            )
+            raise ValueError(msg)
+
+    async def named_works(self, works: Sequence[str], *, route: str) -> AsyncIterator[DocRef]:
+        """The documents of exactly these works, from their metadata: no feed, no sweep."""
+        self.check_works(works, route)
+        skipped: Counter[tuple[str, str]] = Counter()
+        left_out: dict[str, str] = {}
+        candidates: dict[str, datetime | None] = dict.fromkeys(works)
+        refs = await self._references(candidates, route, skipped, {}, left_out)
+        self._count(skipped, route)
+        if left_out:
+            named = ", ".join(f"{work} ({reason})" for work, reason in left_out.items())
+            msg = (
+                f"{len(left_out)} of the {len(works)} named works cannot be collected: {named}. "
+                f"{NO_METADATA} means that CELLAR does not know the work. Nothing was "
+                "downloaded; take them off the list and run again"
+            )
+            raise CollectorError(msg)
+        for ref in refs:
+            yield ref
 
     async def _scoped(self, route: str, start: date, end: date) -> AsyncIterator[DocRef]:
         """The works of the route's part of `SCOPE`, page by page.
@@ -336,10 +380,18 @@ class EuCellarCollector(BaseCollector):
         route: str,
         skipped: Counter[tuple[str, str]],
         labels: dict[str, str],
+        left_out: dict[str, str] | None = None,
     ) -> list[DocRef]:
         """One reference per (work, language) in scope, in UUID order; skips counted.
 
-        `labels` holds the feed's bucket of each work, for a work SPARQL does not know."""
+        `labels` holds the feed's bucket of each work, for a work SPARQL does not know.
+        `left_out`, when given, gets each skipped work with its reason."""
+
+        def skip(cellar_id: str, reason: str, label: str) -> None:
+            skipped[reason, label] += 1
+            if left_out is not None:
+                left_out[cellar_id] = reason
+
         ids = sorted(candidates)
         refs: list[DocRef] = []
         for batch_start in range(0, len(ids), METADATA_BATCH):
@@ -348,16 +400,19 @@ class EuCellarCollector(BaseCollector):
             for cellar_id in batch:
                 found = metadata.get(cellar_id)
                 if not found:
-                    skipped[NO_METADATA, labels.get(cellar_id, "other")] += 1
+                    skip(cellar_id, NO_METADATA, labels.get(cellar_id, "other"))
                     continue
                 decision = classify(cellar_id, found)
                 if decision.cls is None:
-                    skipped[str(decision.skip_reason), decision.bucket] += 1
+                    skip(cellar_id, str(decision.skip_reason), decision.bucket)
                     continue
                 native_id = work_native_id(decision.cls, cellar_id, found)
                 if native_id is None:  # pragma: no cover - classify skips it as no_base_act
-                    skipped[NO_BASE_ACT, decision.bucket] += 1
+                    skip(cellar_id, NO_BASE_ACT, decision.bucket)
                     continue
+                modified = candidates[cellar_id]
+                if modified is None and (dates := found.get("modified")):  # a named work
+                    modified = parse_modified(dates[-1])
                 for language, fmt in decision.languages.items():
                     hints: dict[str, JsonValue] = {
                         "cellar_id": cellar_id,
@@ -375,7 +430,7 @@ class EuCellarCollector(BaseCollector):
                             language=language,
                             accept=MEDIA_TYPES[fmt],
                             route=route,
-                            source_modified=candidates[cellar_id],
+                            source_modified=modified,
                             hints=hints,
                         )
                     )

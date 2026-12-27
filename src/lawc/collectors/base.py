@@ -605,6 +605,21 @@ class CountsWorks(Protocol):
         ...
 
 
+@runtime_checkable
+class CollectsNamedWorks(Protocol):
+    """Optional: a collector that can collect works named by their ids in the source, in
+    place of a window (`lawc backfill --works`)."""
+
+    def check_works(self, works: Sequence[str], route: str) -> None:
+        """Refuse (ValueError) a list or a route it cannot take, asking the source nothing."""
+        ...
+
+    def named_works(self, works: Sequence[str], *, route: str) -> AsyncIterator[DocRef]:
+        """Yield the documents of exactly these works. A work that gives none is a
+        CollectorError naming it, raised before the first document."""
+        ...
+
+
 class BaseCollector(ABC):
     """Subclass this in `<source>/collector.py`.
 

@@ -45,7 +45,7 @@ amending act of a consolidation); an answer with this many may have been cut by 
 endpoint, and the collector halves the batch instead of using it."""
 FULL_TEXT_LANGUAGES = ("NLD", "ENG", "DEU", "FRA")  # CELLAR's codes for nl, en, de, fr
 TEXT_FORMATS = ("fmx4", "xhtml")
-_CELLAR_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_CELLAR_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 
 PREFIXES = """PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>
 PREFIX cmr: <http://publications.europa.eu/ontology/cdm/cmr#>
@@ -302,6 +302,15 @@ def cellar_id(uri: str) -> str | None:
     return candidate if _CELLAR_ID.match(candidate) else None
 
 
+def parse_modified(text: str) -> datetime | None:
+    """A `cmr:lastModificationDate` value in UTC, or None when it is not a time."""
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
+
+
 def group_metadata(rows: Iterable[dict[str, str]]) -> dict[str, dict[str, list[str]]]:
     """`{uuid: {key: [values]}}` from metadata rows, values sorted and unique."""
     grouped: defaultdict[str, defaultdict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
@@ -324,12 +333,5 @@ def parse_work_list(rows: Iterable[dict[str, str]]) -> list[tuple[str, datetime 
         work = cellar_id(row.get("work", ""))
         if work is None:
             continue
-        modified: datetime | None = None
-        if text := row.get("modified"):
-            try:
-                parsed = datetime.fromisoformat(text)
-                modified = (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
-            except ValueError:
-                modified = None
-        works.append((work, modified))
+        works.append((work, parse_modified(row.get("modified", ""))))
     return works

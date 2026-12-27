@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-26. **Last verified:** 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -104,6 +104,15 @@ restart at every deploy. Run them in a one-off container, which `up` leaves alon
 docker compose -f compose.prod.yml run --detach --name lawc-backfill \
   worker backfill <source> --from <DATE> --to <DATE>
 docker logs --follow lawc-backfill
+```
+
+For a few works that a backfill missed, name them in place of the window
+([eu_cellar §4.3](sources/eu-cellar.md#43-collecting-named-works-w51)). That run takes
+minutes:
+
+```bash
+docker compose -f compose.prod.yml run --rm worker \
+  backfill eu_cellar --route sparql --works <ID> [<ID> ...]
 ```
 
 The source's lock keeps the worker's scheduled runs of that source out meanwhile (they

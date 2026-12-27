@@ -24,6 +24,7 @@ safe (docs/pipeline.md §8).
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, NamedTuple
@@ -102,6 +103,7 @@ async def run_pipeline(
     since: datetime | None = None,
     window: tuple[date, date] | None = None,
     route: str | None = None,
+    works: Sequence[str] | None = None,
     verdicts: VerdictProvider | None = None,
 ) -> PipelineOutcome:
     """Run `source` once, stage what it finds, judge the run and publish it if healthy.
@@ -112,7 +114,7 @@ async def run_pipeline(
     source's run lock is held until the publish ends, so a live publish is never taken
     for a dead one (`republish_run`).
     """
-    check_arguments(source, kind, since, window, route)  # before anything is written
+    check_arguments(source, kind, since, window, route, works)  # before anything is written
     async with holding_source(env, source):  # until the run is published (§8)
         if since is None and window is None and kind is not RunKind.BACKFILL:
             since = await published_since(env, source)
@@ -123,6 +125,7 @@ async def run_pipeline(
             since=since,
             window=window,
             route=route,
+            works=works,
             sink=StagingSink(env.session_factory),
             held=True,
         )

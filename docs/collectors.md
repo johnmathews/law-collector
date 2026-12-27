@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py); §6.3: [reuse](../tests/runs/test_reuse_run.py); W43's refused schema versions: [config](../tests/collectors/test_source_config.py), [contract](../tests/collectors/test_contract_refused.py), [runs](../tests/runs/test_refused_schema_versions.py); §7 re-read against W42 on 2026-12-23). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (W51: [named works](../tests/collectors/eu_cellar/test_cellar_named_works.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py); §6.3: [reuse](../tests/runs/test_reuse_run.py); W43: [config](../tests/collectors/test_source_config.py), [contract](../tests/collectors/test_contract_refused.py), [runs](../tests/runs/test_refused_schema_versions.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -118,6 +118,10 @@ fetch-layer result and the body. `require_body()` gives the body, or raises
 retry policy and, cut on every try, returns an `error`, counted so in the run's fetch
 outcomes ([the fetch layer](fetch-layer.md)). `self.route(name)` resolves a route name and raises `UnknownRouteError` (a `ValueError`)
 for an unknown one.
+
+A collector may implement `CollectsNamedWorks`: it can then collect works named by their
+ids, in place of a window (`lawc backfill --works`;
+[eu_cellar §4.3](sources/eu-cellar.md#43-collecting-named-works-w51)).
 
 A collector may also implement `CountsWorks` (`lawc.collectors.base`): the routes it can
 count (`countable_routes()`), `count_works(routes, start, end)` (the distinct works of
@@ -263,6 +267,7 @@ primary succeeds, the window starts at the source's first run ever.
 | Key | Value |
 | --- | --- |
 | `route`, `since`, `window` | what the run asked for |
+| `works` | only for a run of named works, which has no `window`: their ids, each once |
 | `fetch_outcomes` | fetch-layer outcomes, counted (`ok`, `not_modified`, `blocked`, ...) |
 | `fetch_outcomes_by_host` | the same per host, by the host that gave the final answer. Triage reads the failing host from it ([health §6](health.md#6-triage)) |
 | `withdrawn`, `duplicates` | withdrawals seen; repeated `DocRef`s skipped |
@@ -790,6 +795,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc sources` | lists sources: key, enabled, cron, timezone, routes |
 | `lawc run <key> [--since T] [--route R] [--defer]` | runs a source now through the pipeline and prints the outcome, verdict and change summary as JSON; `--defer` queues it |
 | `lawc backfill <key> --from D --to D [--route R] [--defer]` | collects a date window (inclusive); with `--reuse-run N`, runs dead backfill N again with the files it stored (section 6.3) |
+| `lawc backfill <key> --route R --works ID [ID ...]` | collects only the named works, in place of a window ([eu_cellar §4.3](sources/eu-cellar.md#43-collecting-named-works-w51)); not with `--defer` or `--reuse-run`; exit `2` for a list it refuses |
 | `lawc discover <key> --date D [--route R]` | runs discovery alone, from the start of day D (UTC) to now, through the real fetch layer with the source's host policies: prints each reference (kind, native id, version id) and the counts; downloads no document and writes nothing to the database or the blob store |
 | `lawc count <key> [--route R ...] [--from D --to D]` | counts, read-only, the works the routes would read in a backfill (default: every route that can count, and today for both dates), through the real fetch layer: per route the works, estimated documents and days, and with more than one route the sum, the overlap (sum less the distinct count of their union) and the distinct total. Only a `CountsWorks` collector's countable routes can count; anything else is exit `2` ([eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)) |
 | `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)), then heals the source's active incident as a publishable worker run does (left alone while a session is investigating it) and prints it as `incident` (key and state, or null); exit `1` if the run published but the heal failed |
