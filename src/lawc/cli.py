@@ -250,9 +250,9 @@ def _parser() -> argparse.ArgumentParser:
         "--reuse-run",
         type=int,
         metavar="N",
-        help="take the files of unmodified documents from backfill N, which died before its "
-        "verdict, and ask the source for the rest only; needs --route, the one N went "
-        "through, and runs in this process (docs/collectors.md §6.3)",
+        help="take the files of unmodified documents from backfill N, which did not finish "
+        "(killed, cancelled or failed), and ask the source for the rest only; needs --route, "
+        "the one N went through, and runs in this process (docs/collectors.md §6.3)",
     )
 
     discover = commands.add_parser(

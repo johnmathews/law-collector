@@ -413,10 +413,10 @@ shows):
   URL serves all four languages, section 5), so `fetch_state` saves nothing; a source
   that does send them would still make one request for a `304`.
 - **Staged items are never published, and reused only on request.** `lawc backfill ...
-  --reuse-run N` takes the files of unmodified documents from a run that died and parses
+  --reuse-run N` takes the files of unmodified documents from a run that died or failed and parses
   them again ([collectors §6.3](../collectors.md#63-running-a-dead-backfill-again-with-its-files---reuse-run)).
   No other run reads the stopped run's `staged_item` rows; the retention job deletes them
-  after 3 days.
+  after 3 days, except those of a failed run.
   Only a run whose collection finished and whose publish died is published again from
   its staged rows (pipeline §8).
 - **What is not duplicated:** the bytes (the blob key is their SHA-256, so the blob
@@ -623,7 +623,9 @@ included, and XHTML gives such a document a `doc_<n>`.
 
 Text is one line per paragraph, list item, table row and title line. Inline markup
 continues the line; numbers of paragraphs and points stay in front; table cells are
-joined with ` | `; quotation marks are restored from `QUOT.START`/`QUOT.END`. Footnotes
+joined with ` | `; quotation marks are restored from `QUOT.START`/`QUOT.END`. A mark whose
+`CODE` names no character XML allows becomes `"`: the French Directive 2005/36/EC has one
+closing mark with code `00` (seen 2026-12-27). Footnotes
 are taken out of the running text and follow the provision's text as `note <n>: <text>`.
 In XHTML the consolidation markers (`►B`, `►M1`, `◄`) and the page furniture (the OJ
 header, the disclaimer) are left out. A file with no text is refused (`ParseError`).

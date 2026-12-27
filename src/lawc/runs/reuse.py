@@ -1,8 +1,8 @@
-"""`lawc backfill <source> --reuse-run N`: run a dead backfill again with its stored files (W48).
+"""`lawc backfill <source> --reuse-run N`: run a dead backfill again with its stored files.
 
 A backfill of days can die near its end (run 16 of eu_cellar, killed for memory after
 98,592 documents). Its files are in the blob store and its `staged_item` rows say which
-file belongs to which document, but nothing judged or published it. A rerun with
+file belongs to which document, but nothing published it (W48). A rerun with
 `--reuse-run N` is an ordinary backfill: a new run, live discovery, fresh metadata, the
 collector's own completeness checks, the usual health rules and publish. Only `fetch`
 differs (`ReusingCollector`):
@@ -21,12 +21,17 @@ document is read only for when and where its file was fetched. So `retrieved_at`
 fetch's own time, and publish's `stale` rule works as for any older copy
 (docs/pipeline.md).
 
+Run N may have been killed or cancelled, or have failed (W54). A failed run is judged at
+once, always `quarantined`, so nothing of it was published. A rerun can end the same way:
+reuse the rerun then, which staged again what it took from run N, or run N if that holds
+more.
+
 Refused before anything is written (`ReuseRefusedError`): an unknown run, another
 source's, one that is still going (its status says `running` and the source's run lock is
-held), one with a verdict or waiting for it, one without staged documents or collected
-through another route, and a source whose `fetch` reads companion files (nl_op), which the
-stored file alone cannot stand in for. The run's row is checked again under the source's
-lock when the rerun starts.
+held), one that finished (it has a verdict or waits for it), one without staged documents
+or collected through another route, and a source whose `fetch` reads companion files
+(nl_op), which the stored file alone cannot stand in for. The run's row is checked again
+under the source's lock when the rerun starts.
 
 The rerun closes run N as abandoned, as any run of the source would. The retention job
 (`lawc.runs.jobs.prune_staged_items`) never touches a source whose lock is held, and the
@@ -228,24 +233,20 @@ class ReusePlan:
 
 
 def _refusal(run_id: int, status: RunStatus, verdict: RunVerdict | None) -> str | None:
-    """Why a run in this state is not one that died before it was judged, or None."""
-    if verdict is not None and status is not RunStatus.SUCCEEDED:
-        return (
-            f"run {run_id} is {verdict.value}: it failed and was judged. If it was a rerun "
-            "itself, reuse the run it reused again (its `stats.reuse.of_run`), within the "
-            "staging retention; otherwise collect the window again"
-        )
+    """Why a run in this state cannot be reused, or None. One that did not finish (killed,
+    cancelled or failed) can: a failed run is quarantined at once, so nothing of it was
+    published."""
+    if status is not RunStatus.SUCCEEDED and verdict in (None, RunVerdict.QUARANTINED):
+        return None
     if verdict is not None:
         return (
-            f"run {run_id} is {verdict.value}: only a run that died before its verdict can be "
-            "reused. A quarantined backfill is read again with `lawc reparse --all`"
+            f"run {run_id} is {verdict.value}: only a run that did not finish can be reused. A "
+            "quarantined backfill that did is read again with `lawc reparse --all`"
         )
-    if status is RunStatus.SUCCEEDED:
-        return (
-            f"run {run_id} finished and waits for its verdict: `lawc publish {run_id}` judges "
-            "and publishes it"
-        )
-    return None
+    return (
+        f"run {run_id} finished and waits for its verdict: `lawc publish {run_id}` judges "
+        "and publishes it"
+    )
 
 
 async def load_reuse(

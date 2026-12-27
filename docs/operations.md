@@ -159,8 +159,8 @@ which the sweep and `lawc publish` never touch, and refuses a run that already h
 verdict (exit 2). Its staged items go with the staging retention (§10.5). To collect the
 window after all, start the backfill again.
 
-**A backfill that died.** When its container was killed (`docker inspect` says `OOMKilled`)
-or the VM went down, run it again with the files it stored
+**A backfill that died.** When its container was killed (`docker inspect` says `OOMKilled`),
+the VM went down, or the run ended as `failed`, run it again with the files it stored
 ([collectors §6.3](collectors.md#63-running-a-dead-backfill-again-with-its-files---reuse-run)).
 Only new, changed and never-staged documents are downloaded:
 
@@ -173,19 +173,18 @@ docker logs lawc-backfill-again 2>&1 | grep '"progress: ' | tail -1
 - **Start no other run of that source first**, not even a re-parse. Any run closes the dead
   one, and the housekeeping deletes its staged documents 3 days later (§10.5). While the
   rerun goes, they are safe.
-- **If the rerun dies too**, both runs hold rows. Reuse the run with the most staged
-  documents; the other's are not read. The first run has what is left of its 3 days:
+- **If the rerun dies or fails too**, both runs hold rows. Reuse the run with the most staged
+  documents; the other's are not read. A killed run has what is left of its 3 days; the rows
+  of a `failed` run stay:
 
   ```sql
   select run_id, count(*) from staged_item
   where run_id in (<first>, <second>) group by run_id;
   ```
 
-- **If the rerun fails** (it ends `quarantined` with status `failed`, for instance because
-  the source was down for longer than a run waits), it cannot be reused, and
-  `lawc reparse --all` refuses it. Run the same command again with the **first** run's id,
-  within 3 days of the rerun's start: that is when the first run was closed. Its rows are
-  deleted once no run of the source is going.
+- **A run that failed** (status `failed`, verdict `quarantined`): read its `error` first
+  (`select error from run where id = <id>`). A rerun that meets the same fault stops at the
+  same place.
 - **Disk**: allow 8 GB for 100,000 EU documents, staged and published, on top of what the
   dead run holds. Check the database's disk first (§10.6). The dead run's rows need not go first
   while that leaves 15 GB free.

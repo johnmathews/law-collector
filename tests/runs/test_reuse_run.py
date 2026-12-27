@@ -445,6 +445,44 @@ async def test_a_run_that_cannot_be_reused_is_refused_and_nothing_is_written(
     await refused("has no staged documents")
 
 
+async def test_a_run_that_failed_is_reused_and_a_rerun_that_failed_too(
+    run_env: RunEnvironment, silent: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """W54: a run that ends by an error is always judged. Run 1 stages A and fails, run 2
+    reuses it, adds B and fails, and run 3 reuses run 2, which holds both."""
+
+    async def fails_after(*names: str, reuse: int | None) -> tuple[int, dict[str, Any]]:
+        toy_api.items.clear()
+        for name in names:
+            _add(toy_api, name)
+        toy_api.withdraw("X")  # discovery breaks off: this source declares no withdrawals
+        toy_api.requests.clear()
+        stats: dict[str, Any] = {}
+        if reuse is None:
+            outcome = await run_pipeline(
+                run_env, silent, kind=RunKind.BACKFILL, window=WINDOW, route="all"
+            )
+        else:
+            outcome, stats = await rerun_reusing(run_env, silent, reuse, window=WINDOW, route="all")
+        row = await _run(run_env, outcome.run.run_id)
+        assert (row.status, row.verdict) == (RunStatus.FAILED, RunVerdict.QUARANTINED)
+        return row.id, stats
+
+    first, _ = await fails_after("A", reuse=None)
+    second, stats = await fails_after("A", "B", reuse=first)
+    assert (stats["reused"], _asked(toy_api)) == (1, ["B"])
+    toy_api.items.pop()
+    _add(toy_api, "C")
+    toy_api.requests.clear()
+
+    third, stats = await rerun_reusing(run_env, silent, second, window=WINDOW, route="all")
+
+    assert (stats["of_run"], stats["reused"], _asked(toy_api)) == (second, 2, ["C"])
+    assert third.publish.verdict is RunVerdict.PUBLISHABLE, third.publish.reason
+    assert set(await _staged(run_env, third.run.run_id)) == {A, B, C}
+    assert set(await _staged(run_env, first)) == {A}  # an older run's rows stay
+
+
 async def test_after_a_rerun_that_failed_the_first_run_is_reused_again(
     run_env: RunEnvironment, silent: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
@@ -455,8 +493,6 @@ async def test_after_a_rerun_that_failed_the_first_run_is_reused_again(
     assert (failed.run.status, failed.publish.verdict) == ("failed", RunVerdict.QUARANTINED)
     toy_api.items.pop()
 
-    with pytest.raises(ReuseRefusedError, match="reuse the run it reused again"):
-        await rerun_reusing(run_env, silent, failed.run.run_id, window=WINDOW, route="all")
     outcome, stats = await rerun_reusing(run_env, silent, dead, window=WINDOW, route="all")
 
     assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason

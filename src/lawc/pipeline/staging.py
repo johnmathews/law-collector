@@ -10,6 +10,11 @@ clock the fetch layer stamps `retrieved_at` with (`datetime.now(UTC)`), so a sta
 withdrawal can be compared with later retrievals (docs/pipeline.md §7). Tests may pass
 their own `now`.
 
+A document is refused (`DocumentRefusedError`, one failed document of the run) when
+Postgres does not take its row, and also when the publish could not store it: an id over
+`MAX_ID_BYTES`, or a provision too large for the full-text index. One such document would
+fail the publish, and with it the whole run, after days of collecting (W54).
+
 `stream_staged` reads a run's rows back, in staging order, as `StagedDocument` and
 `StagedWithdrawal`, one row at a time, so publishing holds one document however large the
 run (docs/pipeline.md §1.1); `load_staged` reads them all into a list, for small runs and
@@ -23,11 +28,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from sqlalchemy import select
+from sqlalchemy import text as sql_text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.collectors.base import DocRef, NormalizedDocument, RawSnapshot
 from lawc.config import Settings
+from lawc.db.models.core import TEXT_SEARCH_SQL
 from lawc.db.models.staging import StagedItem, StagedItemKind
+from lawc.db.search import search_config_for
+from lawc.pipeline.normalize import normalize_text
+from lawc.runs.service import DocumentRefusedError, refusal
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +85,14 @@ class _StagedRow(Protocol):
     def created_at(self) -> datetime: ...
 
 
+MAX_ID_BYTES = 2000
+"""The longest id or path a document may have. Each is in a unique index of the published
+tables, whose rows Postgres limits to 2,704 bytes."""
+LONG_PROVISION = 100_000
+"""Characters from which a provision's full-text index is tried before it is staged. The
+index holds at most 1 MB, which a shorter text cannot reach."""
+
+
 class StagedItemError(ValueError):
     """A staged row that cannot be read back (it was written by hand, or by a bug)."""
 
@@ -114,6 +133,8 @@ class StagingSink:
 
     async def document(self, run_id: int, raw: RawSnapshot, document: NormalizedDocument) -> None:
         expression = document.expression
+        _check_ids(document)
+        await self._check_search_index(document)
         await self._add(
             StagedItem(
                 run_id=run_id,
@@ -142,8 +163,59 @@ class StagingSink:
         )
 
     async def _add(self, item: StagedItem) -> None:
-        async with self.session_factory.begin() as session:
-            session.add(item)
+        try:
+            async with self.session_factory.begin() as session:
+                session.add(item)
+        except (DBAPIError, UnicodeEncodeError) as error:
+            if (why := refusal(error)) is None:
+                raise
+            msg = f"the database refuses it: {why}"
+            raise DocumentRefusedError(msg) from error
+
+    async def _check_search_index(self, document: NormalizedDocument) -> None:
+        """Build the full-text index of each long provision as the publish will."""
+        config = search_config_for(document.expression.language)
+        for provision in document.provisions:
+            heading, text = provision.heading or "", provision.text
+            if len(heading) + len(text) < LONG_PROVISION:
+                continue
+            values = {
+                "config": config,
+                "heading": normalize_text(heading),
+                "text": normalize_text(text),
+            }
+            try:
+                async with self.session_factory() as session:
+                    await session.execute(_SEARCH_INDEX_SIZE, values)
+            except (DBAPIError, UnicodeEncodeError) as error:
+                if (why := refusal(error)) is None:
+                    raise
+                msg = (
+                    f"provision {provision.path} ({len(text):,} characters) cannot be "
+                    f"indexed for search: {why}"
+                )
+                raise DocumentRefusedError(msg) from error
+
+
+_SEARCH_INDEX_SIZE = sql_text(
+    f"SELECT pg_column_size({TEXT_SEARCH_SQL}) FROM (SELECT CAST(:config AS regconfig) "  # noqa: S608
+    "AS search_config, CAST(:heading AS text) AS heading, CAST(:text AS text) AS text) AS v"
+)
+
+
+def _check_ids(document: NormalizedDocument) -> None:
+    """Refuse an id or path the unique indexes of the published tables cannot hold."""
+    ids = [
+        ("the work id", document.work.native_id),
+        ("the version id", document.expression.native_id),
+        *((f"the {alias.scheme} alias", alias.value) for alias in document.work.aliases),
+        *(("the path of a provision", provision.path) for provision in document.provisions),
+    ]
+    for name, value in ids:
+        size = len((value or "").encode(errors="replace"))
+        if size > MAX_ID_BYTES:
+            msg = f"{name} is {size:,} bytes, more than {MAX_ID_BYTES:,}: {(value or '')[:80]}..."
+            raise DocumentRefusedError(msg)
 
 
 def _entry(item: _StagedRow) -> StagedEntry:

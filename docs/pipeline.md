@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 ([the window](../tests/pipeline/test_run_pipeline.py), [the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py), [disk writes](../tests/pipeline/test_publish_writes.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 ([refused documents](../tests/runs/test_refused_documents.py), [the window](../tests/pipeline/test_run_pipeline.py), [the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py), [disk writes](../tests/pipeline/test_publish_writes.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -33,6 +33,21 @@ backfill` goes through `lawc.pipeline.run_pipeline`:
 Because the change set is computed at publish time, a held run released days later is
 compared with the state current then, never with a diff computed before another run
 published.
+
+**What staging refuses.** One document never ends a run (W54). It counts as failed at
+`invalid_document`, with the reason, and the run goes on, when:
+
+- **Postgres refuses its row:** bad data (SQLSTATE class 22), such as a NUL character or half
+  a surrogate pair, or a limit of its own (class 54);
+- **the publish could not store it**, which would quarantine the whole run after its last
+  document: an id or path over 2,000 bytes, or a provision too large for the full-text
+  index. That index holds 1 MB of different words and their places. Provisions of 100,000
+  characters and more are tried with the function the publish uses, and the reason names
+  the provision and the size.
+
+Every other error of the database ends the run: a lost connection, a full disk, no memory.
+That also holds during a download, which reads and writes `fetch_state`. The run can then be
+reused ([collectors §6.3](collectors.md#63-running-a-dead-backfill-again-with-its-files---reuse-run)).
 
 **What staging keeps.** Each `staged_item` holds the `DocRef` as JSON, the raw
 snapshot's SHA-256 (a foreign key into `raw_snapshot`, so the bytes stay in Garage),
