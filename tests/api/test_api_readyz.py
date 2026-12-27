@@ -183,6 +183,11 @@ def test_a_check_that_breaks_off_does_not_block_the_next_one() -> None:
         assert client.get("/readyz").status_code == 503
         assert time.monotonic() - started < LIMIT / 2  # it ended, so nothing to wait for
         assert client.get("/readyz").status_code == 200
+    # The thread reports its SystemExit after the page has its answer. Wait for it, or pytest
+    # puts the report on whichever test runs next.
+    for thread in threading.enumerate():
+        if thread.name == "readyz":
+            thread.join(5)
 
 
 def test_an_answer_that_came_too_late_does_not_count(blocked: Blocked) -> None:
