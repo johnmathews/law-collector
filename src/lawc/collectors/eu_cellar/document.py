@@ -1,6 +1,6 @@
 """One CELLAR expression to a `NormalizedDocument` (docs/sources/eu-cellar.md §5).
 
-`parse_document` is pure: it reads the raw bytes (a Formex ZIP or XHTML) and the
+`parse_document` is pure: it reads the raw bytes (a Formex ZIP, XHTML or a ZIP of XHTML) and the
 reference's hints, where discovery put the CELLAR UUID and the work's SPARQL metadata as
 `{key: [values]}`.
 
@@ -13,7 +13,7 @@ reference's hints, where discovery put the CELLAR UUID and the work's SPARQL met
   OJ act and a sector-3 act (the Official Journal has legal force), false for a
   consolidation, which has none (F17). `authentic_url` is the OJ PDF through ELI. A
   consolidation's own identifiers and amending acts are expression metadata.
-- Provisions: from `formex.read_formex` or `xhtml.read_xhtml`.
+- Provisions: from `formex.read_formex`, `xhtml.read_xhtml` or `xhtml.read_xhtml_zip`.
 """
 
 from collections.abc import Mapping, Sequence
@@ -40,7 +40,7 @@ from lawc.collectors.eu_cellar.classify import (
 )
 from lawc.collectors.eu_cellar.formex import ZIP_MAGIC, declared_family, read_formex
 from lawc.collectors.eu_cellar.sparql import CELLAR_URI, cellar_id
-from lawc.collectors.eu_cellar.xhtml import read_xhtml
+from lawc.collectors.eu_cellar.xhtml import is_xhtml_zip, read_xhtml, read_xhtml_zip
 
 JURISDICTION = "EU"
 XHTML = "xhtml"
@@ -62,7 +62,7 @@ def _is_xhtml(body: bytes) -> bool:
 def declared_schema(body: bytes) -> str | None:
     """The format version the file declares: `formex-05`/`formex-06`, `xhtml`, or None."""
     if body.startswith(ZIP_MAGIC):
-        return declared_family(body)
+        return XHTML if is_xhtml_zip(body) else declared_family(body)
     if _is_xhtml(body):
         return XHTML
     return None
@@ -262,7 +262,9 @@ def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> Norma
     expression_metadata: dict[str, JsonValue] = {"format": fmt}
     if cls == ACT_CONSOLIDATED:
         expression_metadata.update(_version_metadata(uuid, metadata))
-    if raw.body.startswith(ZIP_MAGIC):
+    zipped = raw.body.startswith(ZIP_MAGIC)
+    zipped_xhtml = zipped and is_xhtml_zip(raw.body)
+    if zipped and not zipped_xhtml:
         formex = read_formex(raw.body)
         declared, title, units = formex.family, formex.title, formex.units
         source_format, file_language = "formex", formex.language
@@ -271,8 +273,8 @@ def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> Norma
             expression_metadata["schema_file"] = formex.schema_file
         if consolidation:
             expression_metadata["consolidation_period"] = dict(consolidation)
-    elif _is_xhtml(raw.body):
-        xhtml = read_xhtml(raw.body)
+    elif zipped_xhtml or _is_xhtml(raw.body):
+        xhtml = read_xhtml_zip(raw.body) if zipped_xhtml else read_xhtml(raw.body)
         declared, title, units = XHTML, xhtml.title, xhtml.units
         source_format, file_language = XHTML, xhtml.language
     else:

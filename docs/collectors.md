@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-26. **Last verified:** 2026-12-26 (§6.3 and the withdrawal declaration: [the reuse tests](../tests/runs/test_reuse_run.py); §8's one-off logging against W47's diff; W43's refused schema versions: [the config tests](../tests/collectors/test_source_config.py), [the contract tests](../tests/collectors/test_contract_refused.py), [the run-level tests](../tests/runs/test_refused_schema_versions.py); §7 re-read against W42 on 2026-12-23). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-26. **Last verified:** 2026-12-27 (§6.3 on W50: [EU reuse](../tests/collectors/eu_cellar/test_cellar_xhtml_zip.py); [the reuse tests](../tests/runs/test_reuse_run.py); §8's one-off logging against W47's diff; W43's refused schema versions: [config](../tests/collectors/test_source_config.py), [contract](../tests/collectors/test_contract_refused.py), [runs](../tests/runs/test_refused_schema_versions.py); §7 re-read against W42 on 2026-12-23). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >

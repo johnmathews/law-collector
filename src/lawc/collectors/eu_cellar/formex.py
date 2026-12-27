@@ -26,6 +26,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 from lawc.collectors.base import ParseError
 from lawc.collectors.eu_cellar._xml import check_elements, count_elements, read_xml
@@ -46,13 +47,13 @@ MAX_MEMBER_SIZE = 32 * 1024 * 1024
 MAX_UNCOMPRESSED = 64 * 1024 * 1024
 MAX_RATIO = 100
 MIN_RATIO_SIZE = 1024 * 1024  # a member up to this size is harmless whatever its ratio
-# The members the parser reads: the descriptor and the act's XML files. Only these are
+# The members the parser reads (`BoundedZip.suffix`): here the descriptor and the act's XML
+# files, in an XHTML ZIP the `.html` files (`xhtml.py`, W50). Only these are
 # decompressed (`read` refuses any other), so only these are bounded in size and
 # expansion. An image (`.fmx.tif`) can deflate far more than 100 times: W36 took images out
 # of the expansion check and kept them in the size bounds. W47 took them out of those too:
 # the sizes images declare had refused 47 files of 12 acts whose XML was at most 2 MB. The
 # member count and the compression method are still checked for every member.
-_READ_SUFFIX = ".xml"
 CHUNK = 64 * 1024
 _METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})  # what CELLAR uses
 _READ_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError)
@@ -87,25 +88,33 @@ class FormexText:
     consolidation: dict[str, str] = field(default_factory=dict)
 
 
-class FormexZip:
-    """A Formex ZIP, opened within the bounds and read in counted chunks."""
+class BoundedZip:
+    """A ZIP opened within the bounds and read in counted chunks. A subclass says which
+    members are read (`suffix`) and how messages name the ZIP and those members."""
+
+    what: ClassVar[str]
+    suffix: ClassVar[str]
+    content: ClassVar[str]
+    allow_doctype: ClassVar[bool] = False
 
     def __init__(self, body: bytes) -> None:
         try:
             self._zip = zipfile.ZipFile(io.BytesIO(body))
         except zipfile.BadZipFile as error:
-            msg = f"the Formex ZIP cannot be read: {error}"
+            msg = f"the {self.what} ZIP cannot be read: {error}"
             raise ParseError(msg) from error
         infos = self._zip.infolist()
         if len(infos) > MAX_MEMBERS:
-            msg = f"the Formex ZIP holds {len(infos)} members, more than {MAX_MEMBERS}"
+            msg = f"the {self.what} ZIP holds {len(infos)} members, more than {MAX_MEMBERS}"
             raise ParseError(msg)
         for info in infos:
-            _check_member(info)
-        total = sum(info.file_size for info in infos if _is_read(info.filename))
-        if total > MAX_UNCOMPRESSED:
+            self._check_member(info)
+        self.size = sum(info.file_size for info in infos if self._is_read(info.filename))
+        """What the members that are read declare to unpack to, together: `read` gives no
+        member more than it declares."""
+        if self.size > MAX_UNCOMPRESSED:
             msg = (
-                f"the Formex ZIP unpacks to {total} bytes of XML in all, "
+                f"the {self.what} ZIP unpacks to {self.size} bytes of {self.content} in all, "
                 f"more than {MAX_UNCOMPRESSED}"
             )
             raise ParseError(msg)
@@ -118,9 +127,12 @@ class FormexZip:
     def read(self, name: str) -> bytes:
         """The member's bytes, read `CHUNK` at a time. More than it declares, than
         `MAX_MEMBER_SIZE`, or than `MAX_UNCOMPRESSED` across members is a ParseError, and
-        so is a member that is not XML: its expansion was never checked."""
-        if not _is_read(name):
-            msg = f"the Formex ZIP member {name} is not an XML member; it is never read"
+        so is a member without `suffix`: its expansion was never checked."""
+        if not self._is_read(name):
+            msg = (
+                f"the {self.what} ZIP member {name} is not an {self.content} member; "
+                "it is never read"
+            )
             raise ParseError(msg)
         info = self._zip.getinfo(name)
         limit = min(info.file_size, MAX_MEMBER_SIZE)
@@ -132,54 +144,63 @@ class FormexZip:
                     size += len(chunk)
                     self._unpacked += len(chunk)
                     if size > limit:
-                        msg = f"the Formex ZIP member {name} unpacks to more than {limit} bytes"
+                        msg = (
+                            f"the {self.what} ZIP member {name} unpacks to more than {limit} bytes"
+                        )
                         raise ParseError(msg)
                     if self._unpacked > MAX_UNCOMPRESSED:
                         msg = (
-                            f"the Formex ZIP unpacks to more than {MAX_UNCOMPRESSED} bytes "
+                            f"the {self.what} ZIP unpacks to more than {MAX_UNCOMPRESSED} bytes "
                             f"in all (reading {name})"
                         )
                         raise ParseError(msg)
                     chunks.append(chunk)
         except _READ_ERRORS as error:
-            msg = f"the Formex ZIP member {name} cannot be read: {error}"
+            msg = f"the {self.what} ZIP member {name} cannot be read: {error}"
             raise ParseError(msg) from error
         return b"".join(chunks)
 
     def xml(self, name: str) -> ET.Element:
-        """The member's tree. The element bound is on the ZIP, not on each file: the act's
-        tree is still held while its annexes are read."""
+        """The member's tree. The element bound is on the ZIP, not on each file: the Formex
+        act's tree is still held while its annexes are read."""
         body = self.read(name)
         self._elements += count_elements(body)
-        check_elements(self._elements, "Formex ZIP")
-        return read_xml(body, f"Formex file {name}")
+        check_elements(self._elements, f"{self.what} ZIP")
+        return read_xml(body, f"{self.what} file {name}", allow_doctype=self.allow_doctype)
+
+    def _is_read(self, name: str) -> bool:
+        return name.lower().endswith(self.suffix)
+
+    def _check_member(self, info: zipfile.ZipInfo) -> None:
+        """One member's header within the method bound, and for a member the parser reads
+        within the size and expansion bounds, or ParseError."""
+        name, size = info.filename, info.file_size
+        member = f"the {self.what} ZIP member {name}"
+        if info.compress_type not in _METHODS:
+            msg = (
+                f"{member} is compressed with method {info.compress_type}; "
+                "only stored (0) and deflated (8) are read"
+            )
+            raise ParseError(msg)
+        if not self._is_read(name):
+            return
+        if size > MAX_MEMBER_SIZE:
+            msg = f"{member} unpacks to {size} bytes, more than {MAX_MEMBER_SIZE}"
+            raise ParseError(msg)
+        if size > MIN_RATIO_SIZE and size > MAX_RATIO * max(info.compress_size, 1):
+            msg = (
+                f"{member} expands {size // max(info.compress_size, 1)} times "
+                f"({info.compress_size} to {size} bytes), more than {MAX_RATIO}"
+            )
+            raise ParseError(msg)
 
 
-def _is_read(name: str) -> bool:
-    return name.lower().endswith(_READ_SUFFIX)
+class FormexZip(BoundedZip):
+    """A Formex ZIP: its XML members are read."""
 
-
-def _check_member(info: zipfile.ZipInfo) -> None:
-    """One member's header within the method bound, and for a member the parser reads
-    within the size and expansion bounds, or ParseError."""
-    name, size = info.filename, info.file_size
-    if info.compress_type not in _METHODS:
-        msg = (
-            f"the Formex ZIP member {name} is compressed with method {info.compress_type}; "
-            "only stored (0) and deflated (8) are read"
-        )
-        raise ParseError(msg)
-    if not _is_read(name):
-        return
-    if size > MAX_MEMBER_SIZE:
-        msg = f"the Formex ZIP member {name} unpacks to {size} bytes, more than {MAX_MEMBER_SIZE}"
-        raise ParseError(msg)
-    if size > MIN_RATIO_SIZE and size > MAX_RATIO * max(info.compress_size, 1):
-        msg = (
-            f"the Formex ZIP member {name} expands {size // max(info.compress_size, 1)} times "
-            f"({info.compress_size} to {size} bytes), more than {MAX_RATIO}"
-        )
-        raise ParseError(msg)
+    what = "Formex"
+    suffix = ".xml"
+    content = "XML"
 
 
 def _document_files(archive: FormexZip) -> list[str]:

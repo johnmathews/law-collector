@@ -6,6 +6,10 @@ removes when the caller allows it. An internal subset (`[...]`) or an ENTITY dec
 is always refused before parsing, so no entity is ever expanded and none is resolved.
 A file that is not well-formed is a `ParseError` naming what was being read.
 
+These checks read bytes, the parser characters. So a file with a NUL byte is refused first:
+XML text never holds one, and every character of UTF-16 markup does. Any other encoding the
+parser takes writes markup as ASCII does, so the checks see what the parser sees (W50).
+
 A tree costs about 900 bytes an element, whatever the file's size, so a file of more than
 `MAX_ELEMENTS` is a `ParseError` before any tree is built: on 2026-12-26 an XHTML page of
 1.55 million elements (130 MB of table cells) had a backfill OOM-killed at 1 GiB (W47).
@@ -39,6 +43,9 @@ def check_elements(elements: int, what: str) -> None:
 def read_xml(body: bytes, what: str, *, allow_doctype: bool = False) -> ET.Element:
     """The root element of `body`, or ParseError. `what` names the file in messages."""
     check_elements(count_elements(body), what)
+    if b"\0" in body:
+        msg = f"refusing the {what}: it holds a NUL byte, so it is not UTF-8 text"
+        raise ParseError(msg)
     if _ENTITY.search(body):
         msg = f"refusing the {what}: it declares an ENTITY (entity expansion)"
         raise ParseError(msg)
