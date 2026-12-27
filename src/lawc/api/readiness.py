@@ -26,6 +26,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field
 
 import psycopg
+from psycopg.conninfo import make_conninfo
 from sqlalchemy.engine import URL
 
 log = logging.getLogger(__name__)
@@ -36,6 +37,7 @@ REUSE = 5.0
 """Seconds a finished check's result is used again."""
 MAX_HEARTBEAT_AGE = 60
 NO_ANSWER = f"the database did not answer within {LIMIT:g} seconds"
+BROKE_OFF = "the check broke off"
 NO_WORKER = "no worker has a heartbeat"
 OLD_HEARTBEAT = f"the newest worker heartbeat is over {MAX_HEARTBEAT_AGE} seconds old"
 
@@ -49,8 +51,19 @@ type Probe = Callable[[], str | None]
 
 
 def conninfo_of(url: URL) -> str:
-    """The libpq connection string for an SQLAlchemy URL."""
-    return url.set(drivername="postgresql").render_as_string(hide_password=False)
+    """The libpq connection string for an SQLAlchemy URL.
+
+    Built from its parts, so that each is escaped. libpq refuses a URL with a space in the
+    password, and its message, which goes to the log, repeats the password.
+    """
+    return make_conninfo(
+        host=url.host,
+        port=url.port,
+        user=url.username,
+        password=url.password,
+        dbname=url.database,
+        **{name: value for name, value in url.query.items() if isinstance(value, str)},
+    )
 
 
 class DatabaseProbe:
@@ -163,12 +176,15 @@ class Readiness:
             return check
 
     def _run(self, check: _Check) -> None:
+        problem: str | None = BROKE_OFF
         try:
-            check.problem = self._probe()
+            problem = self._probe()
         except Exception as error:  # whatever it is, the API is not ready
-            check.problem = f"{type(error).__name__}: {error}"
-        check.finished = time.monotonic()
-        check.done.set_result(None)
+            problem = f"{type(error).__name__}: {error}"
+        finally:  # also when the thread ends another way, or no other check would start
+            check.problem = problem
+            check.finished = time.monotonic()
+            check.done.set_result(None)
 
     def _say(self, problem: str | None) -> None:
         with self._lock:

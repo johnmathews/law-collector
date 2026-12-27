@@ -119,6 +119,27 @@ def test_unavailable_when_nothing_listens_and_the_body_does_not_say_where() -> N
     assert (response.status_code, response.json()) == (503, UNAVAILABLE)
 
 
+@pytest.mark.parametrize("password", ["hunter two", "hunter%20two", "hun'ter%5C two"])
+def test_no_part_of_a_password_with_a_space_reaches_the_log(
+    password: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """libpq refuses an unescaped space, and its message repeats what follows it."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        port = server.getsockname()[1]
+    url = f"postgresql://u:{password}@127.0.0.1:{port}/x?application_name=api"
+    given = psycopg.conninfo.conninfo_to_dict(conninfo_of(make_url(url)))
+    assert given["password"] == make_url(url).password
+    assert (given["host"], given["port"], given["dbname"]) == ("127.0.0.1", str(port), "x")
+    assert given["application_name"] == "api"
+    settings = Settings(_env_file=None, database_url=url)
+    with TestClient(create_app(settings, registry=Registry([]))) as client:
+        assert client.get("/readyz").status_code == 503
+    assert "not ready: " in caplog.text
+    assert "refused" in caplog.text  # it got as far as connecting
+    for part in ("hun", "ter", "two"):
+        assert part not in caplog.text
+
+
 def test_the_reason_is_logged_when_it_changes_not_at_every_check(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -147,11 +168,28 @@ def test_a_check_that_never_ends_is_answered_within_five_seconds(blocked: Blocke
     assert blocked.calls == 1
 
 
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_check_that_breaks_off_does_not_block_the_next_one() -> None:
+    """Not only an `Exception` ends a thread: the page must not wait for it for good."""
+    calls: list[int] = []
+
+    def check() -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise SystemExit
+
+    with TestClient(app_with(Readiness(check, reuse=0))) as client:
+        started = time.monotonic()
+        assert client.get("/readyz").status_code == 503
+        assert time.monotonic() - started < LIMIT / 2  # it ended, so nothing to wait for
+        assert client.get("/readyz").status_code == 200
+
+
 def test_an_answer_that_came_too_late_does_not_count(blocked: Blocked) -> None:
-    with TestClient(app_with(Readiness(blocked, limit=0.2))) as client:
+    with TestClient(app_with(Readiness(blocked, limit=1))) as client:
         assert client.get("/readyz").status_code == 503
         blocked.release.set()
-        time.sleep(0.2)
+        time.sleep(1)
         # The late "ready" is thrown away: this one is a new check, which answers at once.
         assert client.get("/readyz").status_code == 200
     assert blocked.calls == 2
@@ -163,10 +201,10 @@ def test_a_result_is_reused_for_a_while() -> None:
     def check() -> None:
         calls.append(1)
 
-    with TestClient(app_with(Readiness(check, reuse=0.3))) as client:
+    with TestClient(app_with(Readiness(check, reuse=3))) as client:
         assert [client.get("/readyz").status_code for _ in range(5)] == [200] * 5
         assert len(calls) == 1
-        time.sleep(0.35)
+        time.sleep(3.1)
         client.get("/readyz")
     assert len(calls) == 2
 
@@ -354,6 +392,7 @@ async def test_the_connection_is_never_left_in_a_transaction_and_its_death_is_no
         "keepalives_interval": "5",
         "keepalives_count": "3",
         "tcp_user_timeout": "10000",
+        "connect_timeout": "3600",
     }
     assert {name: str(given.get(name)) for name in wanted} == wanted
     probe.close()

@@ -835,6 +835,8 @@ it is back:
   docker compose -f compose.prod.yml logs api | grep '"msg": "not ready' | tail -3
   ```
 
+- **If `/readyz` stays 503 while other requests work**, the server process of its own
+  connection is stuck. Restarting the API clears it.
 - **A run waits with it.** Free space may still read as normal; what shows the outage is a
   staged count that stops growing or a query that gets no answer.
 - **What was tested** on 2026-12-27: with the storage traffic cut for 150 seconds, a write on
