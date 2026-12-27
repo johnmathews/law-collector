@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (§5 and §6: [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [XHTML](../../tests/collectors/eu_cellar/test_cellar_xhtml.py), [its ZIPs](../../tests/collectors/eu_cellar/test_cellar_xhtml_zip.py); §4 and §7 on 2026-12-21: [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py), [counts](../../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 (§5 and §6: [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py), [XHTML ZIPs](../../tests/collectors/eu_cellar/test_cellar_xhtml_zip.py); §4.3: [named works](../../tests/collectors/eu_cellar/test_cellar_named_works.py); the rest of §4 and §7 on 2026-12-21: [discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py), [the re-parse](../../tests/collectors/eu_cellar/test_cellar_reparse.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -476,6 +476,34 @@ first stored during run 7, and 72,581 of its expressions still carry run 7's id;
 16's publish will re-tag those it observes. The 946 files first stored before run 7 all
 still carry run 7's id, and none shares a key with any of the 464 unreferenced ZIPs
 stored up to run 7's finish.
+
+### 4.3 Collecting named works (W51)
+
+For a few works that a backfill missed, name them in place of a window:
+
+```bash
+lawc backfill eu_cellar --route sparql --works <CELLAR id> [<CELLAR id> ...]
+```
+
+- **The list:** 1 to 100 CELLAR work ids (lower-case UUIDs). A duplicate counts once. A
+  malformed id or a longer list is refused before anything is written. The run's
+  `run started` log line and its `stats.works` hold the list.
+- **What it reads:** the works' metadata, then every document in the four languages, about
+  four a work. Nothing else is discovered, and nothing is withdrawn.
+- **A work that gives no document** fails the run before the first download. The error
+  names each one with its reason (section 3): `no_metadata` is a work CELLAR does not know,
+  `no_text_language` one without a text in the four languages. Take them off and run again.
+- **The verdict** follows the ordinary rules ([health §3](../health.md#3-checks-and-the-order-of-the-rules)).
+  A backfill's volume is not compared, and the failure limits are shares of the run itself:
+  more than 5% parse failures or 20% fetch failures quarantine it. So in a run of a few
+  works one parse failure publishes nothing, while one failed fetch in eight documents
+  publishes the other seven. `stats.failed_documents` names the first 50 failures.
+- **Check the result per language.** A language that CELLAR's metadata does not list for a
+  work is not discovered, and nothing reports it.
+- **The daily run** starts where it would have without this run.
+- **Afterwards:** a dead publish is recovered as for any run
+  ([pipeline §8](../pipeline.md#8-held-and-quarantined-runs)). `lawc reparse` refuses a
+  run of named works, since it has no window to replay: collect the works again.
 
 ## 5. From a Formex or XHTML file to a document
 

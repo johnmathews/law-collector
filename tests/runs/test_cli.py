@@ -429,7 +429,12 @@ def eu_backfills(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
     async def run_pipeline(env: object, source: RegisteredSource, **kwargs: Any) -> Any:
         kwargs["route_name"] = check_arguments(
-            source, kwargs["kind"], kwargs["since"], kwargs["window"], kwargs["route"]
+            source,
+            kwargs["kind"],
+            kwargs["since"],
+            kwargs["window"],
+            kwargs["route"],
+            works=kwargs["works"],
         )
         calls.append({"source": source.key, **kwargs})
         msg = "stopped before the run"
@@ -463,6 +468,52 @@ async def test_backfill_passes_its_route_to_the_run(
     assert (call["source"], call["route"], call["route_name"]) == ("eu_cellar", route, route)
     assert call["kind"] is RunKind.BACKFILL
     assert call["window"] == (date.fromisoformat(start), date.fromisoformat(end))
+
+
+NAMED = ["194b13aa-f23a-4a19-85b5-ef8a4c2e2902", "006550d7-f504-11f1-a9c0-01aa75ed71a1"]
+
+
+async def test_backfill_passes_the_named_works_to_the_run(
+    eu_backfills: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """W51: a list of works in place of a window."""
+    args = ["backfill", "eu_cellar", "--route", "sparql", "--works", *NAMED]
+    assert await cli.main_async(args) == 2  # the fake run's stop
+    assert "stopped before the run" in capsys.readouterr().err
+    [call] = eu_backfills
+    assert (call["works"], call["window"], call["route"]) == (NAMED, None, "sparql")
+
+
+async def test_backfill_keeps_the_works_of_every_works_option(
+    eu_backfills: list[dict[str, Any]],
+) -> None:
+    args = ["backfill", "eu_cellar", "--works", NAMED[0], "--route", "sparql", "--works", NAMED[1]]
+    assert await cli.main_async(args) == 2  # the fake run's stop
+    [call] = eu_backfills
+    assert call["works"] == NAMED
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (["--works", *NAMED], "--works needs --route"),
+        (["--route", "sparql", "--works", *NAMED, "--from", "2026-12-17"], "in place of --from"),
+        (["--route", "sparql", "--works", *NAMED, "--to", "2026-12-17"], "in place of --from"),
+        (["--route", "sparql", "--works", *NAMED, "--defer"], "--defer"),
+        (["--route", "sparql", "--works", *NAMED, "--reuse-run", "7"], "--reuse-run"),
+        (["--route", "sparql"], "--from and --to"),
+        (["--route", "sparql", "--from", "2026-12-17"], "--from and --to"),
+    ],
+)
+async def test_backfill_takes_either_a_window_or_named_works(
+    extra: list[str],
+    message: str,
+    eu_backfills: list[dict[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert await cli.main_async(["backfill", "eu_cellar", *extra]) == cli.EXIT_USAGE
+    assert message in capsys.readouterr().err
+    assert eu_backfills == []
 
 
 async def test_backfill_refuses_the_dropped_combined_route(
@@ -505,7 +556,10 @@ async def test_run_refuses_a_backfill_only_route_before_anything_is_written(
     assert eu_backfills == []  # refused by check_arguments, before the run
 
 
-def test_backfill_help_names_the_default_route(capsys: pytest.CaptureFixture[str]) -> None:
+def test_backfill_help_names_the_default_route(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COLUMNS", "200")  # argparse breaks a narrow line at a hyphen
     with pytest.raises(SystemExit):
         cli.main(["backfill", "--help"])
     out = " ".join(capsys.readouterr().out.split())

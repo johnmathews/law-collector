@@ -29,6 +29,8 @@ Accounts for the web app (docs/web-app.md §2):
 Sources:
     lawc sources                 list the registered sources and their schedules
     lawc run <source>            run a source now, in this process (or --defer to queue it)
+    lawc backfill <source> --route R --works ID [ID ...]
+                                 collect only the works named by id (eu_cellar)
     lawc backfill <source> --from DATE --to DATE [--route R] [--reuse-run N]
                                  collect a window; with --reuse-run, a backfill that died
                                  again, from the files it stored (docs/collectors.md §6.3)
@@ -226,8 +228,16 @@ def _parser() -> argparse.ArgumentParser:
 
     backfill = commands.add_parser("backfill", help="collect a source's history for a window")
     backfill.add_argument("source")
-    backfill.add_argument("--from", dest="start", type=_date, required=True, metavar="DATE")
-    backfill.add_argument("--to", dest="end", type=_date, required=True, metavar="DATE")
+    backfill.add_argument("--from", dest="start", type=_date, metavar="DATE")
+    backfill.add_argument("--to", dest="end", type=_date, metavar="DATE")
+    backfill.add_argument(
+        "--works",
+        nargs="+",
+        action="extend",  # argparse would keep the last of two lists only
+        metavar="ID",
+        help="collect only these works, by their ids in the source, in place of --from and "
+        "--to; needs --route, and runs in this process (eu_cellar's sparql, at most 100)",
+    )
     backfill.add_argument(
         "--route",
         help="a backfill route; `lawc sources` lists each source's routes "
@@ -406,6 +416,19 @@ def _error(message: str) -> None:
     print(f"lawc: {message}", file=sys.stderr)
 
 
+def _backfill_mistake(args: argparse.Namespace) -> str | None:
+    """What is wrong with how a backfill says what to collect: a window or named works."""
+    if args.works is None:
+        if args.start is None or args.end is None:
+            return "a backfill needs --from and --to, or --works with the ids of the works"
+        return None
+    if args.start is not None or args.end is not None:
+        return "--works goes in place of --from and --to: give one or the other"
+    if args.route is None or args.defer or args.reuse_run is not None:
+        return "--works needs --route, and cannot be used with --defer or --reuse-run"
+    return None
+
+
 async def _run_or_backfill(args: argparse.Namespace, settings: Settings) -> int:
     registry = load_registry()
     try:
@@ -415,7 +438,11 @@ async def _run_or_backfill(args: argparse.Namespace, settings: Settings) -> int:
         return EXIT_USAGE
     backfill = args.command == "backfill"
     kind = RunKind.BACKFILL if backfill else RunKind.MANUAL
-    window = (args.start, args.end) if backfill else None
+    works: list[str] | None = args.works if backfill else None
+    if backfill and (mistake := _backfill_mistake(args)):
+        _error(mistake)
+        return EXIT_USAGE
+    window = (args.start, args.end) if backfill and works is None else None
     since = None if backfill else args.since
 
     if backfill and args.reuse_run is not None:
@@ -447,7 +474,13 @@ async def _run_or_backfill(args: argparse.Namespace, settings: Settings) -> int:
     environment = open_environment(settings)
     try:
         outcome = await run_pipeline(
-            environment, source, kind=kind, since=since, window=window, route=args.route
+            environment,
+            source,
+            kind=kind,
+            since=since,
+            window=window,
+            route=args.route,
+            works=works,
         )
     except SourceBusyError as error:
         _error(str(error))
@@ -824,8 +857,8 @@ async def _publish(args: argparse.Namespace, settings: Settings) -> int:
         _error(
             f"run {args.run_id} finished more than {settings.worker_staged_item_retention_days} "
             "days ago, past the staging retention: its staged items are being deleted, so it "
-            f"is not published; collect again (`lawc run {source.key}`, or `lawc backfill` "
-            "its window for a backfill)"
+            f"is not published; collect again (`lawc run {source.key}`, or for a backfill "
+            "`lawc backfill` with the same window or works)"
         )
         return EXIT_USAGE
     _print_json(result.summary())

@@ -41,7 +41,7 @@ and counts as a parse failure (`failures`, `failed_snapshots`) and in `schema_ve
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -58,6 +58,7 @@ from lawc.blobstore import BlobStore, S3BlobStore
 from lawc.collectors.base import (
     BaseCollector,
     CollectorError,
+    CollectsNamedWorks,
     DocRef,
     DocRefKind,
     FetchFailedError,
@@ -371,15 +372,31 @@ class _Tally:
 # --- the run ------------------------------------------------------------------------- #
 
 
+def _distinct(works: Sequence[str]) -> list[str]:
+    """The named works in their order, a duplicate once."""
+    return list(dict.fromkeys(works))
+
+
 def check_arguments(
     source: RegisteredSource,
     kind: RunKind,
     since: datetime | None,
     window: tuple[date, date] | None,
     route: str | None,
+    works: Sequence[str] | None = None,
 ) -> str:
     """Refuse mistakes (ValueError) before anything is written; return the route's name."""
     collector = source.create()
+    if works is not None:
+        if kind is not RunKind.BACKFILL or window is not None:
+            msg = "named works are for a backfill run, in place of its window"
+            raise ValueError(msg)
+        if not isinstance(collector, CollectsNamedWorks):
+            msg = f"{source.key} cannot collect named works"
+            raise ValueError(msg)
+        name = collector.route(route).name
+        collector.check_works(_distinct(works), name)
+        return name
     if kind is RunKind.BACKFILL:
         if window is None:
             msg = "a backfill needs a window: (start, end)"
@@ -536,6 +553,7 @@ def _stats(
     route: str,
     since: datetime | None,
     window: tuple[date, date] | None,
+    works: Sequence[str] | None,
 ) -> dict[str, Any]:
     stats: dict[str, Any] = {
         "route": route,
@@ -557,6 +575,8 @@ def _stats(
             path: {"blank": blank, "total": total} for path, (blank, total) in tally.blanks.items()
         },
     }
+    if works is not None:
+        stats["works"] = list(works)
     drift = tally.drift()
     if drift:
         stats["schema_drift"] = {
@@ -574,7 +594,12 @@ async def _references(
     since: datetime | None,
     window: tuple[date, date] | None,
     route: str | None,
+    works: Sequence[str] | None,
 ) -> AsyncIterator[DocRef]:
+    if works is not None and isinstance(collector, CollectsNamedWorks):
+        async for ref in collector.named_works(works, route=collector.route(route).name):
+            yield ref
+        return
     if kind is RunKind.BACKFILL and window is not None:
         async for ref in collector.backfill(window[0], window[1], route=route):
             yield ref
@@ -594,6 +619,7 @@ async def run_source(
     since: datetime | None = None,
     window: tuple[date, date] | None = None,
     route: str | None = None,
+    works: Sequence[str] | None = None,
     sink: DocumentSink | None = None,
     held: bool = False,
 ) -> RunOutcome:
@@ -605,13 +631,16 @@ async def run_source(
       the primary route minus the source's `overlap_hours`, or `initial_lookback_days`
       ago for a first run (`discovery_start`).
     - `route`: a route name from the collector's `routes()`; default the primary one.
+    - `works`: the source's ids of the works to collect, in place of a backfill's window,
+      for a collector that can (`CollectsNamedWorks`).
     - `sink`: receives each parsed document and each withdrawal (W6's pipeline).
     - `held`: the caller holds the source's run lock already (`holding_source`), so the
       run does not take it.
 
     Argument mistakes raise ValueError before anything is written.
     """
-    route_name = check_arguments(source, kind, since, window, route)
+    route_name = check_arguments(source, kind, since, window, route, works)
+    works = None if works is None else _distinct(works)
     source_id = await ensure_source(env, source)
     lock: AbstractAsyncContextManager[None] = (
         nullcontext() if held else source_lock(env.engine, source_id, source.key)
@@ -621,9 +650,16 @@ async def run_source(
         if kind is not RunKind.BACKFILL and since is None:
             since = await discovery_start(env.session_factory, source, published=False)
         run_id = await _start_run(env, source_id, kind)
+        named = {} if works is None else {"works": works}  # a killed run stores no stats
         log.info(
             "run started",
-            extra={"source": source.key, "run_id": run_id, "kind": kind.value, "route": route_name},
+            extra={
+                "source": source.key,
+                "run_id": run_id,
+                "kind": kind.value,
+                "route": route_name,
+                **named,
+            },
         )
         tally = _Tally(source=source, run_id=run_id, sink=sink)
         http: SourceHttp | None = None
@@ -640,11 +676,11 @@ async def run_source(
                 state = env.fetch_state_store or DbFetchState(env.session_factory, source_id)
                 http = SourceHttp(fetcher, env.blobstore, state)
                 collector = source.create(http)
-                async for ref in _references(collector, kind, since, window, route):
+                async for ref in _references(collector, kind, since, window, route, works):
                     await tally.handle(collector, ref)
                     tally.log_progress(env.progress)
         except (asyncio.CancelledError, KeyboardInterrupt):
-            stats = _stats(env, tally, http, route_name, since, window)
+            stats = _stats(env, tally, http, route_name, since, window, works)
             await _finish_run(env, run_id, RunStatus.CANCELLED, tally, stats, "cancelled")
             RUNS.labels(source.key, kind.value, RunStatus.CANCELLED.value).inc()
             raise
@@ -652,7 +688,7 @@ async def run_source(
             status, error = RunStatus.FAILED, f"{type(caught).__name__}: {caught}"
             log.warning("run failed: %s", error, extra={"source": source.key, "run_id": run_id})
 
-        stats = _stats(env, tally, http, route_name, since, window)
+        stats = _stats(env, tally, http, route_name, since, window, works)
         await _finish_run(env, run_id, status, tally, stats, error)
 
     drift = tally.drift()
