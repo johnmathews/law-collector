@@ -23,6 +23,8 @@ What it serves:
   beside this module. A path under `/app` that is not a file gets `index.html`, so the
   app's own routes load; without a build, `/app` is a 404 problem that says how to build.
 - `/healthz`, `/metrics`, `/problems/<slug>`: public, outside the OpenAPI description.
+- `/readyz`: public too; 503 when the database or the worker does not answer
+  (`lawc.api.readiness`). `/healthz` says only that this process runs.
 
 `create_app` takes the engine, registry and clock as arguments so tests can supply
 their own; by default it makes an engine from the settings, discovers the sources, and
@@ -41,7 +43,7 @@ from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.datastructures import Headers
@@ -63,6 +65,7 @@ from lawc.api.errors import (
 )
 from lawc.api.landing import HOW_IT_WORKS_PAGES, HOW_IT_WORKS_PATH, PAGES, choose_language
 from lawc.api.metering import RateLimitHeaders
+from lawc.api.readiness import DatabaseProbe, Readiness, conninfo_of
 from lawc.api.routes.account import NoStore, create_web_api
 from lawc.collectors.registry import Registry
 from lawc.config import Settings, get_settings
@@ -404,21 +407,25 @@ def create_app(
     clock: Clock | None = None,
     guides_dir: Path | None = None,
     webapp_dir: Path | None = None,
+    readiness: Readiness | None = None,
 ) -> FastAPI:
     """The API app. Without `engine` it makes one from `settings` and disposes it at exit.
 
     `guides_dir` is the built guides' folder, `GUIDES_DIR` by default; `webapp_dir` the
-    built web app's, `WEBAPP_DIR` by default.
+    built web app's, `WEBAPP_DIR` by default. `readiness` is what `/readyz` asks, by default
+    the engine's database, on a connection of its own.
     """
     settings = settings or get_settings()
     owned_engine = engine is None
     engine = engine or create_engine(settings)
+    ready = readiness or Readiness(DatabaseProbe(conninfo_of(engine.url)))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         try:
             yield
         finally:
+            ready.close()
             if owned_engine:
                 await engine.dispose()
 
@@ -474,6 +481,16 @@ def create_app(
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
+
+    # The log has the reason; the body is for anyone (docs/api.md §2).
+    @app.api_route("/readyz", methods=["GET", "HEAD"], include_in_schema=False)
+    async def readyz() -> JSONResponse:
+        ok = await ready.problem() is None
+        return JSONResponse(
+            {"status": "ok" if ok else "unavailable"},
+            status_code=200 if ok else 503,
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/metrics", include_in_schema=False)
     def metrics() -> Response:

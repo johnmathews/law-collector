@@ -27,7 +27,7 @@ command below runs in that directory.
 | `garage-init` | once per `up`: node layout, S3 key, bucket ([`init.py`](../deploy/garage/init.py)) | none |
 | `migrate` | once per `up`: `alembic upgrade head` from the new image | none |
 | `worker` | `lawc worker`: schedules, runs, webhooks, triage, housekeeping | 1 GiB |
-| `api` | `lawc api`: the API, `/guides`, `/healthz`; its `/metrics` on a port of its own | 512 MiB |
+| `api` | `lawc api`: the API, `/guides`, `/healthz`, `/readyz`; its `/metrics` on a port of its own | 512 MiB |
 
 Three ports are published, all on the VM's LAN address (`LAWC_BIND_ADDRESS`): the API
 (8000), which Traefik forwards the public hostname to, and the API's and the worker's
@@ -825,15 +825,24 @@ owner decides when it goes.
 **When the NAS is away while the VM runs**, Postgres's reads and writes wait, and go on when
 it is back:
 
-- **Requests that need the database hang.** `/healthz` does not read the database, so it still
-  answers 200 and the API's container stays healthy. A green health check does not show
-  this outage.
+- **Requests that need the database hang**, and `/readyz` answers 503 within about 5 seconds
+  ([API §2](api.md#2-endpoints)). Point the alert at it, with a delay of 5 minutes: it is
+  also 503 while the worker is down, as during a deploy. `/healthz` does not read the
+  database, so it still answers 200 and the API's container stays healthy.
+- **Why the API says it is not ready** is in its log, as `not ready: ...`:
+
+  ```bash
+  docker compose -f compose.prod.yml logs api | grep '"msg": "not ready' | tail -3
+  ```
+
+- **If `/readyz` stays 503 while other requests work**, the server process of its own
+  connection is stuck. Restarting the API clears it.
 - **A run waits with it.** Free space may still read as normal; what shows the outage is a
   staged count that stops growing or a query that gets no answer.
 - **What was tested** on 2026-12-27: with the storage traffic cut for 150 seconds, a write on
   a test disk waited 149 seconds and finished, with no row lost and no disk error. The live
-  database was not on that disk. A real restart of the NAS has not been tried, and the two
-  points above follow from the code and the test.
+  database was not on that disk. A real restart of the NAS has not been tried. How requests
+  and runs behave follows from the code and this test.
 
 ### 10.7 The cap
 
@@ -1014,3 +1023,7 @@ the restore and the 150-second test were done from the home server's repository 
 taken from its notes. What `/healthz` reads comes from `src/lawc/api/app.py`. Not run for this
 change: every command that changes something (§4's restores and Garage repair, §10.8's
 steps 2 to 4).
+
+`/readyz` in §10.6 (W53, 2026-12-27): `tests/api/test_api_readyz.py`, and a throwaway Postgres
+frozen for 40 seconds, against which every answer was 503 within 4.01 seconds. A disk that
+really hangs under Postgres was not tried.
