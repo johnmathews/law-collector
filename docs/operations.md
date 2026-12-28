@@ -345,6 +345,7 @@ containers included, within 5 seconds and without a restart
 ```bash
 alias lawc-prod='docker compose -f compose.prod.yml exec worker lawc'
 lawc-prod rates
+lawc-prod rates show publications.europa.eu
 lawc-prod rates set publications.europa.eu 48 --by <who> --why '<why>'
 lawc-prod rates close <host> --by <who> --why '<why>'
 lawc-prod rates open <host> --rate <N> --by <who> --why '<why>'
@@ -371,6 +372,21 @@ repository.officiele-overheidspublicaties.nl   120        -      180  held
   Do that only when the portal is known to be back, such as after an answer from its owner. It opens
   no closed portal, and the portal can ask for a pause again. A run that stopped because of the pause
   has to be started again.
+
+**`lawc rates show <host>` compares the rates a portal was asked at,** and then lists its problems and
+every change, newest first (`--last N`, 20 by default):
+
+```text
+ rate   hours  requests  reached   5xx  no answer  told to wait  refused  half within  95% within
+   40    38.0     87900       39     2          1             1        0        0.5 s         1 s
+   48     9.2     25900       47     0          0             0        0        0.5 s         1 s
+```
+
+- **`hours`** counts the five-minute slots with at least one request, `reached` is the average over them.
+  A trial counts only the busy slots, so its hours can be lower.
+- **`half within` and `95% within`** are times to the first byte, rounded up to 0.25, 0.5, 1, 2, 5, 10,
+  30 or 60 seconds. A rate whose times are clearly longer than those of the rate below it is too fast.
+- **A rate that nobody set,** such as 24, is half speed.
 
 **The alert "portal closed"** means that a portal answered with a bot check or a 403, or that
 somebody closed it. Every process has stopped asking it.

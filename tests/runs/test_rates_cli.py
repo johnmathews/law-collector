@@ -16,11 +16,11 @@ from sqlalchemy.pool import NullPool
 from lawc import cli
 from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.config import get_settings
-from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchSlot
+from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchIssue, FetchSlot
 from lawc.db.session import create_session_factory
 from lawc.fetch.shared import SharedPace
 from lawc.runs import rates_cli
-from lawc.runs.rates import policies_by_host
+from lawc.runs.rates import AtRate, policies_by_host
 
 if TYPE_CHECKING:
     from tests.runs.conftest import ToyApi
@@ -230,6 +230,122 @@ async def test_the_list_says_how_a_trial_ended(
     line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith(EU))
     assert "the trial at 48 ended" in line
     assert "HTTP 429" in line
+
+
+# --- lawc rates show ---------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("first_byte", "half", "most"),
+    [
+        ({}, "-", "-"),
+        ({"0.25": 1}, "0.25 s", "0.25 s"),
+        ({"10": 5, "0.5": 95}, "0.5 s", "0.5 s"),
+        ({"10": 6, "0.5": 94}, "0.5 s", "10 s"),
+        ({"0.25": 50, "2": 50}, "0.25 s", "2 s"),
+        ({"0.25": 1, "more": 1}, "0.25 s", "over 60 s"),
+    ],
+)
+def test_the_answer_times_are_read_from_the_buckets(
+    first_byte: dict[str, int], half: str, most: str
+) -> None:
+    at = AtRate(rate=40, slots=1, requests=100, first_byte=first_byte)
+    assert (at.within(0.5), at.within(0.95)) == (half, most)
+
+
+async def test_show_compares_the_rates_and_gives_the_problems_and_the_history(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    noon = datetime(2026, 12, 27, 11, tzinfo=UTC)
+    async with database.begin() as session:
+        for n in range(24):
+            at = noon + n * timedelta(minutes=5)
+            session.add(
+                FetchSlot(
+                    host=EU,
+                    started_at=at,
+                    rate_per_minute=40,
+                    requests=195,
+                    statuses={"200": 195},
+                    first_byte={"0.25": 100, "0.5": 95},
+                )
+            )
+        session.add(
+            FetchSlot(
+                host=EU,
+                started_at=noon + timedelta(hours=3),
+                rate_per_minute=48,
+                requests=100,
+                server_errors=3,
+                no_answer=2,
+                refusals=1,
+                pauses=4,
+                first_byte={"0.5": 50, "5": 48},
+            )
+        )
+        session.add(FetchSlot(host=DUTCH, started_at=noon, rate_per_minute=77, requests=1))
+        for n in range(3):
+            session.add(
+                FetchIssue(
+                    host=EU,
+                    at=noon + timedelta(hours=3, minutes=n),
+                    url=f"https://{EU}/{n}",
+                    status=503 if n else None,
+                    outcome="throttled" if n else "error",
+                    rate_per_minute=48,
+                    detail=f"reason {n}",
+                )
+            )
+    await rates("set", EU, "48", *BY)
+    await rates("note", EU, "--by", "john", "--why", "they answered")
+    capsys.readouterr()
+
+    assert await rates("show", EU, "--last", "2") == 0
+
+    out = capsys.readouterr().out
+    lines = [line.split() for line in out.splitlines()]
+    assert ["40", "2.0", "4680", "39", "0", "0", "0", "0", "0.25", "s", "0.5", "s"] in lines
+    assert ["48", "0.1", "100", "20", "3", "2", "4", "1", "0.5", "s", "5", "s"] in lines
+    assert "77" not in {line[0] for line in lines if line}
+    assert "trial: 0 of 24 hours" in out
+    problems = [line for line in out.splitlines() if "reason" in line]
+    assert ["reason 2" in problems[0], "reason 1" in problems[1], len(problems)] == [True, True, 2]
+    assert "27 Dec 2026 15:02 CET" in problems[0]
+    assert "503" in problems[0]
+    assert f"https://{EU}/2" in problems[0]
+    assert "3 problems, the last 2" in out
+    history = out[out.index("2 changes") :]
+    assert history.index("they answered") < history.index("the first step")
+    assert "40 to 48" in history
+
+
+async def test_show_says_so_when_nothing_is_recorded_yet(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await rates("show", DUTCH) == 0
+    out = capsys.readouterr().out
+    assert "no requests recorded yet" in out
+    assert "no problems" in out
+    assert "no changes" in out
+
+
+async def test_show_keeps_the_record_of_a_portal_that_no_source_asks_any_more(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async with database.begin() as session:
+        session.add(FetchHostEvent(host="old.example", kind="note", who="john", why="it moved"))
+    assert await rates("show", "old.example") == 0
+    out = capsys.readouterr().out
+    assert "no source asks it" in out
+    assert "it moved" in out
+    assert await rates("show", "never.example") == 2
+    assert "no source asks never.example" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("last", ["0", "-1", "x"])
+async def test_show_takes_a_whole_number_of_lines(last: str) -> None:
+    with pytest.raises(SystemExit):
+        await rates("show", EU, "--last", last)
 
 
 async def test_the_list_shows_a_pause_half_speed_and_a_wrong_rate(

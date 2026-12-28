@@ -25,7 +25,7 @@ from lawc.fetch.pace import MemoryPace, Pace
 from lawc.fetch.rules import RateRefusedError
 from lawc.fetch.shared import LOOK_AGAIN_SECONDS, SharedPace
 from lawc.runs import rates
-from lawc.runs.rates import HostRate
+from lawc.runs.rates import HostRate, HostRecord
 
 AMSTERDAM = ZoneInfo("Europe/Amsterdam")
 CONNECT_SECONDS = 5.0
@@ -43,6 +43,14 @@ def add_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") 
         added.add_argument("host", type=str.lower, help="the portal's host name")
         return added
 
+    showing = action("show", "what a portal answered at each rate, its problems and its history")
+    showing.add_argument(
+        "--last",
+        type=_positive,
+        default=20,
+        metavar="N",
+        help="how many problems and changes to show, newest first (default: %(default)s)",
+    )
     setting = action("set", "set a portal's rate; above the last rate that held, a trial starts")
     setting.add_argument("rate", type=int, help="requests per minute")
     closing = action("close", "stop every request to a portal")
@@ -63,7 +71,7 @@ async def run_rates(
     """Run one `lawc rates` command: 0 when it is done, 2 when it is refused."""
     policies = rates.policies_by_host(registry)
     command: str | None = args.rates_command
-    if command is not None:
+    if command not in (None, "show"):
         for name in ("by", "why"):
             if not getattr(args, name).strip():
                 error(f"--{name} is empty; it goes into the record")
@@ -77,6 +85,16 @@ async def run_rates(
         if command is None:
             async with sessions() as session:
                 print(table(await rates.overview(session, policies)))
+            return 0
+        if command == "show":
+            async with sessions() as session:
+                found = await rates.record(
+                    session, args.host, policies.get(args.host), last=args.last
+                )
+            if found.empty and args.host not in policies:
+                error(f"no source asks {args.host}; the portals are: {', '.join(policies)}")
+                return 2
+            print(shown(found))
             return 0
         host, policy = args.host, policies[args.host]
         said = {"by": args.by.strip(), "why": args.why.strip()}
@@ -141,6 +159,59 @@ def table(lines: list[HostRate]) -> str:
         reached = "-" if line.reached is None else f"{line.reached:.0f}"
         said.append(f"{line.host:{width}} {rate:>5} {reached:>8} {ceiling:>8}  {state(line)}")
     return "\n".join(said)
+
+
+def shown(found: HostRecord) -> str:
+    """The record of one portal, as `lawc rates show` prints it."""
+    said = [table([found.line]), ""]
+    if found.rates:
+        said.append(
+            f"{'rate':>5} {'hours':>7} {'requests':>9} {'reached':>8} {'5xx':>5} {'no answer':>10} "
+            f"{'told to wait':>13} {'refused':>8} {'half within':>12} {'95% within':>11}"
+        )
+        said += [
+            f"{at.rate:>5} {at.hours:>7.1f} {at.requests:>9} {at.reached:>8.0f} "
+            f"{at.server_errors:>5} {at.no_answer:>10} {at.pauses:>13} {at.refusals:>8} "
+            f"{at.within(0.5):>12} {at.within(0.95):>11}"
+            for at in found.rates
+        ]
+    else:
+        said.append("no requests recorded yet")
+    said += ["", _heading(found.issue_count, len(found.issues), "problem")]
+    for issue in found.issues:
+        run = "no run" if issue.run_id is None else f"run {issue.run_id}"
+        said.append(
+            f"  {_dated(issue.at)}  at {issue.rate_per_minute}  {issue.status or 'no answer'}  "
+            f"{issue.outcome}  {run}  {issue.detail}  {issue.url}"
+        )
+    said += ["", _heading(found.event_count, len(found.events), "change")]
+    for event in found.events:
+        steps = [str(rate) for rate in (event.old_rate, event.new_rate) if rate is not None]
+        said.append(
+            f"  {_dated(event.at)}  {event.kind.replace('_', ' ')}  "
+            f"{' to '.join(dict.fromkeys(steps)) or '-'}  {event.who}: {event.why}"
+            + (f" ({event.origin})" if event.origin else "")
+        )
+    return "\n".join(said)
+
+
+def _heading(count: int, listed: int, what: str) -> str:
+    if not count:
+        return f"no {what}s"
+    several = f"{count} {what}{'s' if count > 1 else ''}"
+    return f"{several}, the last {listed}:" if listed < count else f"{several}:"
+
+
+def _dated(moment: datetime) -> str:
+    return f"{moment.astimezone(AMSTERDAM):%-d %b %Y %H:%M %Z}"
+
+
+def _positive(text: str) -> int:
+    number = int(text)
+    if number < 1:
+        msg = f"{number} is less than 1"
+        raise argparse.ArgumentTypeError(msg)
+    return number
 
 
 def state(line: HostRate) -> str:
