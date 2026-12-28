@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
+from lawc.collectors.eu_cellar import formulas
 from lawc.collectors.eu_cellar.text import render, render_notes
 
 EQ, LT, LE = ('<OP.CMP TYPE="EQ"/>', '<OP.CMP TYPE="LT"/>', '<OP.CMP TYPE="LE"/>')
@@ -430,6 +431,28 @@ def test_many_formulas_in_one_paragraph_take_no_longer_than_their_number() -> No
     start = time.process_time()
     assert len(render(element)[0]) == 119_999
     assert time.process_time() - start < 5
+
+
+@pytest.mark.parametrize(
+    "level", ["<EXPR>{}<OVER/>b</EXPR>", "<ROOT/><HT>{}</HT>", f"{frac('{}', '2')}"]
+)
+def test_no_level_reads_all_that_is_inside_it_again(
+    level: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = "<HT/>" * 5000
+    for _ in range(100):
+        content = level.replace("{}", content)
+    looks = 0
+    items_of = formulas._items_of
+
+    def counted(element: ET.Element) -> list[str | ET.Element]:
+        nonlocal looks
+        looks += 1
+        return items_of(element)
+
+    monkeypatch.setattr(formulas, "_items_of", counted)
+    formula(content)
+    assert looks < 15_000
 
 
 # --- no character is lost ---------------------------------------------------------------- #

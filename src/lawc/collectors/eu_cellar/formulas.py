@@ -23,7 +23,7 @@ however deep it is.
 import logging
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
@@ -439,8 +439,7 @@ class _Writer:
                 self.out.append(f"[{words}]")
         else:
             self._start = True
-            word = behind if isinstance(behind, str) else "".join(behind.itertext())
-            if not _ONE_WORD.fullmatch(word.strip()):
+            if not _ONE_WORD.fullmatch(_short([behind])):
                 self.unknown["the reach of a root"] = None
             return place + 1
         self._start = True
@@ -586,16 +585,31 @@ def _is_regular(fraction: ET.Element) -> bool:
 
 def _figures(items: Sequence[Item]) -> str:
     """The whole number that is all of a part of a fraction, or nothing."""
-    texts = (item if isinstance(item, str) else _plain(item) for item in items)
-    text = "".join(texts).strip()
+    text = _short(items)
     return text if text.isdecimal() else ""
 
 
-def _plain(element: ET.Element) -> str:
-    """The text of an element of emphasis or grouping; `?` for any other."""
-    if element.tag not in _NO_MARKUP or element.get("TYPE") in (*_BRACKETS, "SUB", "SUP"):
-        return "?"
-    return "".join(item if isinstance(item, str) else _plain(item) for item in _items_of(element))
+def _short(items: Sequence[Item]) -> str:
+    """The text of a few items without markup, or `?`. It stops after some pieces: every level
+    of a formula asks this, and none may read all that is inside it again."""
+    text = ""
+    for count, piece in enumerate(_plain(items)):
+        text += piece
+        if count >= _MOST_PIECES or len(text) > _LONGEST_TERM:
+            return "?"
+    return text.strip()
+
+
+def _plain(items: Sequence[Item]) -> Iterator[str]:
+    """The texts in the items, an empty one for each element, and `?` for one with a meaning."""
+    for item in items:
+        if isinstance(item, str):
+            yield item
+        elif item.tag not in _NO_MARKUP or item.get("TYPE") in (*_BRACKETS, "SUB", "SUP"):
+            yield "?"
+        else:
+            yield ""
+            yield from _plain(_items_of(item))
 
 
 def _part_before(items: Sequence[Item], start: int, bar: int) -> int:
