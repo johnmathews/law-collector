@@ -371,6 +371,64 @@ async def test_a_stopped_run_does_not_wait_for_ever_to_record_a_pause(
     assert f"could not record that {HOST} asked for less (HTTP 503)" in caplog.text
 
 
+async def test_a_pause_whose_record_is_stopped_too_is_named_in_the_log(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An event loop that ends cancels every task, not only the caller's."""
+
+    async def never(*args: Any, **options: Any) -> None:
+        await asyncio.Event().wait()
+
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        before = asyncio.all_tasks()
+        monkeypatch.setattr(SharedPace, "_patiently", never)
+        reporting = asyncio.create_task(pace.answered(HOST, POLICY, turn, BUSY))
+        await asyncio.sleep(0.05)
+        for task in asyncio.all_tasks() - before:
+            task.cancel()
+        ended, _ = await asyncio.wait({reporting}, timeout=5)
+        assert ended and reporting.cancelled()
+    assert f"could not record that {HOST} asked for less (HTTP 503)" in caplog.text
+
+
+class SlowClock(SkippingClock):
+    """A wait of over a second does not end within the test."""
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        await asyncio.sleep(0.01 if seconds <= 1 else 3600)
+
+
+@pytest.mark.parametrize("tries_after_the_stop", [1, 3])
+async def test_a_stop_ends_the_wait_before_the_next_try_to_record_a_pause(
+    tries_after_the_stop: int, sessions: Sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    """While the database is away the tries are up to 30 seconds apart, and a stopped run has
+    ten seconds."""
+    clock, away, tries = SlowClock(), False, 0
+
+    def session() -> AsyncSession:
+        nonlocal tries
+        tries += away
+        if away and tries < 2 + tries_after_the_stop:
+            raise OperationalError("SELECT 1", {}, Exception("the database is starting up"))
+        return sessions()
+
+    pace = SharedPace(cast(Any, session), clock=clock, who="a test", patience=RUN_PATIENCE)
+    async with pace.slot(HOST, POLICY) as turn:
+        away = True
+        reporting = asyncio.create_task(pace.answered(HOST, POLICY, turn, BUSY))
+        async with asyncio.timeout(5):
+            while max(clock.sleeps, default=0) <= 1:
+                await asyncio.sleep(0.01)
+        reporting.cancel()
+        ended, _ = await asyncio.wait({reporting}, timeout=5)
+        assert ended and reporting.cancelled(), "it still waits for its next try"
+    assert [kind for kind, _, _ in await events(sessions)] == ["paused", "slowed"]
+    assert "could not record" not in caplog.text
+
+
 async def test_a_command_does_not_wait_out_a_long_pause(sessions: Sessions) -> None:
     await ask(make(sessions), BUSY)
     clock = SkippingClock()

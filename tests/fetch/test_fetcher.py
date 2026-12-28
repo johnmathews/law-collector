@@ -1376,6 +1376,30 @@ async def test_a_host_that_asks_for_less_is_heard_without_the_end_of_its_answer(
     assert fetching.cancelled() == (error is None)
 
 
+@pytest.mark.parametrize(("status", "headers"), [(429, {}), (503, {"retry-after": "1"})])
+async def test_an_answer_that_breaks_off_is_not_good_whatever_the_host_declares(
+    status: int, headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Half a document must not be stored as a whole one. The next try brings all of it."""
+    streams = [PartOfABody(b"<half", BROKEN[0]), PartOfABody(b"<half", BROKEN[0])]
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        if streams:
+            return httpx2.Response(status, headers=headers, stream=streams.pop())
+        return httpx2.Response(status, headers=headers, content=b"<whole/>")
+
+    policy = fast(accept_statuses=(status,), retry=RetryPolicy(max_attempts=2, retry_statuses=()))
+    harness = Harness(handler, {SRU: policy})
+    answers = heard(harness, monkeypatch)
+    broken = await harness.fetcher.fetch(SRU_URL)
+    assert (broken.outcome, broken.blob, broken.attempts) == (FetchOutcome.ERROR, None, 2)
+    assert "RemoteProtocolError" in broken.reason
+    assert [answer.outcome for answer in answers] == [FetchOutcome.ERROR] * 2
+    assert all(answer.asks_for_less for answer in answers)
+    whole = await harness.fetcher.fetch(SRU_URL)
+    assert (whole.outcome, whole.body) == (FetchOutcome.OK, b"<whole/>")
+
+
 async def test_a_fetch_cancelled_in_a_plain_answer_reports_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

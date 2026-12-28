@@ -329,13 +329,29 @@ def test_only_the_command_of_the_owner_ends_a_pause() -> None:
 def ends_a_pause(code: str) -> bool:
     """Whether the code calls or imports `resume` of the rates, or empties `paused_until` of a
     portal by itself. A webhook's watch has a `paused_until` of its own."""
-    for node in ast.walk(ast.parse(code)):
+    nodes = list(ast.walk(ast.parse(code)))
+    modules = {"rules", "rates"}  # and the other names that the code gives them
+    for node in nodes:
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            modules |= {
+                name.asname
+                for name in node.names
+                if name.asname and name.name.rpartition(".")[2] in {"rules", "rates"}
+            }
+    for node in nodes:
         match node:
-            case ast.Attribute(value=ast.Name(id="rules" | "rates"), attr="resume"):
-                return True
-            case ast.ImportFrom(module="lawc.fetch.rules" | "lawc.runs.rates", names=names):
-                if any(name.name == "resume" for name in names):
+            case ast.Attribute(value=ast.Name(id=name) | ast.Attribute(attr=name), attr="resume"):
+                if name in modules:
                     return True
+            case ast.ImportFrom(module=str(module), names=names):
+                rates_or_rules = module.rpartition(".")[2] in {"rules", "rates"}
+                if rates_or_rules and any(name.name in {"resume", "*"} for name in names):
+                    return True
+            case ast.Call(
+                func=ast.Name(id="getattr" | "setattr"),
+                args=[_, ast.Constant(value="resume" | "paused_until"), *_],
+            ):
+                return True
             case ast.Assign(targets=targets, value=ast.Constant(value=None)):
                 ended = [t for t in targets if isinstance(t, ast.Attribute)]
                 if any(t.attr == "paused_until" and not _of_a_watch(t) for t in ended):
@@ -355,6 +371,14 @@ def _of_a_watch(target: ast.Attribute) -> bool:
     "code",
     [
         "rates.resume(session)",
+        "lawc.fetch.rules.resume(row)",
+        "import lawc.fetch.rules as r\nr.resume(row)",
+        "from lawc.fetch import rules as r\nr.resume(row)",
+        "from . import rates as r\nr.resume(row)",
+        "from ..fetch.rules import resume",
+        "from .rates import resume as go",
+        "setattr(row, 'paused_until', None)",
+        "getattr(rules, 'resume')(row)",
         "from lawc.runs.rates import resume",
         "from lawc.fetch.rules import pause, resume as go",
         "row.paused_until = None",
