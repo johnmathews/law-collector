@@ -22,6 +22,9 @@ ALERTS = GRAFANA / "alerts"
 DASHBOARDS = GRAFANA / "dashboards"
 HEALTH_DOC = ROOT / "docs" / "health.md"
 METRIC = re.compile(r"\blawc_[a-z0-9_]*[a-z0-9]")
+# The home server's Prometheus adds these to every series. A metric's own label of the same
+# name arrives as `exported_<name>`, so `by (host)` groups by the server.
+SCRAPE_LABELS = {"host", "hostname", "instance", "job", "role"}
 REQUIRED_RULES = {
     "law-collector: source stale",
     "law-collector: source blocked",
@@ -106,6 +109,21 @@ def test_each_rule_is_complete(title: str) -> None:
     assert rule["execErrState"] in {"Error", "Alerting", "KeepLast", "OK"}
     assert rule["annotations"]["summary"]
     assert rule["annotations"]["description"]
+
+
+def test_no_rule_or_panel_reads_a_label_that_the_scrape_sets() -> None:
+    queries = [*_dashboard_queries(), *(query for rule in _rules() for query in _queries(rule))]
+    grouped = {
+        label.strip()
+        for query in queries
+        for labels in re.findall(r"\b(?:by|on)\s*\(([^)]*)\)", query)
+        for label in labels.split(",")
+    }
+    assert "source" in grouped
+    assert not grouped & SCRAPE_LABELS
+    for title, key, text in _annotations():
+        named = set(re.findall(r"\$labels\.(\w+)", text))
+        assert not named & SCRAPE_LABELS, f"{title} [{key}]"
 
 
 def test_every_rule_queries_one_prometheus_data_source() -> None:
