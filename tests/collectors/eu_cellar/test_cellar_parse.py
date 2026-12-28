@@ -567,9 +567,11 @@ def test_an_xml_member_over_the_size_bound_is_refused(monkeypatch: pytest.Monkey
     """An XML member (W47): W36's version of this test used an image, which no longer counts."""
     filler = bytes(2000)
     monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", len(filler))
-    assert parse("oj_c_notice_en", _act(ARTICLE, extra={"a.xml": filler})).provisions
-    body = _act(ARTICLE, extra={"a.xml": filler + b"!"})
-    with pytest.raises(ParseError, match=rf"a\.xml unpacks to {len(filler) + 1} bytes, more than"):
+    assert parse("oj_c_notice_en", _act(ARTICLE, extra={"a.toc.xml": filler})).provisions
+    body = _act(ARTICLE, extra={"a.toc.xml": filler + b"!"})
+    with pytest.raises(
+        ParseError, match=rf"a\.toc\.xml unpacks to {len(filler) + 1} bytes, more than"
+    ):
         parse("oj_c_notice_en", body)
     assert declared_schema(body) is None  # refused, not guessed
 
@@ -600,7 +602,7 @@ def test_an_xml_member_that_expands_like_a_zip_bomb_is_refused() -> None:
     assert info.file_size / info.compress_size > formex.MAX_RATIO
     # The ratio applies above MIN_RATIO_SIZE: a small, very compressible member is harmless.
     small = bytes(formex.MIN_RATIO_SIZE)
-    assert parse("oj_c_notice_en", _act(ARTICLE, extra={"small.xml": small})).provisions
+    assert parse("oj_c_notice_en", _act(ARTICLE, extra={"small.toc.xml": small})).provisions
 
 
 def test_an_image_over_the_ratio_no_longer_refuses_the_act() -> None:

@@ -448,10 +448,10 @@ def test_what_was_read_by_name_is_freed_before_it_is_read_again(
     """The counts start again, so a tree still held would double the memory bound."""
     trees: list[weakref.ref[ET.Element]] = []
     held: list[bool] = []
-    text, by_content = formex._text, formex._files_by_content
+    text, by_content = formex.FormexZip.text, formex._files_by_content
 
-    def recorded_text(archive: formex.FormexZip, name: str) -> ET.Element:
-        root = text(archive, name)
+    def recorded_text(archive: formex.FormexZip, name: str, depth: int = 0) -> ET.Element:
+        root = text(archive, name, depth)
         trees.append(weakref.ref(root))
         return root
 
@@ -459,7 +459,7 @@ def test_what_was_read_by_name_is_freed_before_it_is_read_again(
         held.extend(tree() is not None for tree in trees)
         return by_content(archive, why)
 
-    monkeypatch.setattr(formex, "_text", recorded_text)
+    monkeypatch.setattr(formex.FormexZip, "text", recorded_text)
     monkeypatch.setattr(formex, "_files_by_content", recorded_by_content)
     files = {
         "X.doc.xml": sheet(("0001", "X.xml"), ("0001.0001", "Y.xml")),
