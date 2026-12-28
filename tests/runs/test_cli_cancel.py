@@ -23,7 +23,12 @@ from lawc.config import Settings, get_settings
 from lawc.db.models import Run, RunStatus, RunVerdict
 from lawc.db.session import create_session_factory
 from lawc.pipeline import StagingSink
-from lawc.runs.cancel import CancelRefusedError, UnknownRunError, cancel_run
+from lawc.runs.cancel import (
+    CancelRefusedError,
+    RunCancelledError,
+    UnknownRunError,
+    cancel_run,
+)
 from lawc.runs.jobs import find_dead_publishes
 from lawc.runs.locking import SourceBusyError, source_lock
 from lawc.runs.service import RunEnvironment, ensure_source, run_source
@@ -204,3 +209,36 @@ async def test_an_abandoned_running_run_can_be_cancelled(
     assert outcome.changed and run.status is RunStatus.CANCELLED
     assert run.finished_at is not None
     assert run.stats["cancelled"]["reason"] is None
+
+
+async def test_a_run_command_whose_run_was_cancelled_by_hand_says_so(
+    cli_env: RunEnvironment,
+    toy_registry: Registry,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async def cancelled(*args: object, **options: object) -> None:
+        raise RunCancelledError(7)
+
+    monkeypatch.setattr(cli, "run_pipeline", cancelled)
+    assert await cli.main_async(["run", "toy_source"]) == cli.EXIT_FAILED
+    assert "run 7 was cancelled by hand" in capsys.readouterr().err
+
+
+async def test_cancel_without_a_database_says_what_to_do(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Postgres restarts just then. A commit whose answer was lost may have been stored."""
+    monkeypatch.setenv("LAWC_DATABASE_URL", "postgresql+psycopg://u:hidden@127.0.0.1:1/none")
+    get_settings.cache_clear()
+    try:
+        assert await cli.main_async(["runs", "cancel", "7", "--reason", "x"]) == cli.EXIT_FAILED
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "no answer from the database" in err
+    assert "run the command again" in err
+    assert "hidden" not in err
+    assert "Traceback" not in err

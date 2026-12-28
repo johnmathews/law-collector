@@ -22,11 +22,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from lawc.collectors.registry import RegisteredSource, load_source_package
-from lawc.db.models import Run, RunKind
+from lawc.db.models import Run, RunKind, RunStatus
+from lawc.db.session import create_session_factory
 from lawc.fetch.errors import CallerReplacedError
 from lawc.health import Action, HealthEvaluator, TriageDecision
 from lawc.health.metrics import HealthMetrics
 from lawc.pipeline.service import run_pipeline
+from lawc.runs.cancel import RunCancelledError, cancel_run
 from lawc.runs.locking import SourceBusyError, source_lock
 from lawc.runs.service import (
     CollectingSink,
@@ -287,6 +289,37 @@ async def test_a_run_stops_when_another_run_came_and_went(
     assert outcome.status == "failed"
     assert "lost its run lock" in (outcome.error or "")
     assert asked(toy_api) == ["/changes", "/docs/A.json"]
+
+
+async def test_a_run_that_a_person_cancelled_during_an_outage_stays_cancelled(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi", other: AsyncEngine
+) -> None:
+    """The lock went with its connection, so `lawc runs cancel` finds it free. Nothing may
+    call the run failed after that: a run that failed this way is started again."""
+    toy_api.add("A")
+    toy_api.add("B")
+
+    async def cancel() -> None:
+        await lose_the_lock(other)
+        await cancel_run(other, create_session_factory(other), 1, reason="wrong window")
+
+    decisions: list[TriageDecision] = []
+
+    async def triaged(decision: TriageDecision) -> None:
+        decisions.append(decision)
+
+    health = HealthEvaluator(metrics=HealthMetrics(CollectorRegistry()), on_triage=triaged)
+    env = at(run_env, toy_api, {"A": cancel})
+    with pytest.raises(RunCancelledError, match="run 1 was cancelled by hand"):
+        await run_pipeline(env, toy, kind=RunKind.SCHEDULED, verdicts=health)
+    [run] = await _runs(run_env)
+    assert (run.status, run.verdict) == (RunStatus.CANCELLED, None)
+    assert run.stats["cancelled"]["reason"] == "wrong window"
+    assert run.stats["fetch_outcomes"] == {"ok": 2}  # what it did stays known
+    assert decisions == []
+    assert asked(toy_api) == ["/changes", "/docs/A.json"]
+    async with source_lock(other, 1, "toy_source"):
+        pass
 
 
 async def test_the_check_of_the_runs_own_row_is_not_skipped_when_it_fails_once(

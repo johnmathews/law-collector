@@ -100,6 +100,7 @@ from typing import Any, cast
 import httpx2
 from procrastinate.exceptions import AlreadyEnqueued
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc import __version__
@@ -154,7 +155,12 @@ from lawc.pipeline.publish import PublishOutcome
 from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_retention
 from lawc.roles import run_api
-from lawc.runs.cancel import CancelRefusedError, UnknownRunError, cancel_run
+from lawc.runs.cancel import (
+    CancelRefusedError,
+    RunCancelledError,
+    UnknownRunError,
+    cancel_run,
+)
 from lawc.runs.compare import NothingCollectedError, compare_route
 from lawc.runs.compare import report as comparison_report
 from lawc.runs.correct import correct_expressions
@@ -530,6 +536,9 @@ async def _run_or_backfill(args: argparse.Namespace, settings: Settings) -> int:
     except SourceBusyError as error:
         _error(str(error))
         return EXIT_BUSY
+    except RunCancelledError as error:
+        _error(str(error))
+        return EXIT_FAILED
     except ValueError as error:
         _error(str(error))
         return EXIT_USAGE
@@ -554,6 +563,9 @@ async def _reusing_backfill(
     except SourceBusyError as error:
         _error(str(error))
         return EXIT_BUSY
+    except RunCancelledError as error:
+        _error(str(error))
+        return EXIT_FAILED
     except ValueError as error:  # ReuseRefusedError, or the run's own argument check
         _error(str(error))
         return EXIT_USAGE
@@ -617,6 +629,9 @@ async def _reparse(args: argparse.Namespace, settings: Settings) -> int:
     except SourceBusyError as error:
         _error(str(error))
         return EXIT_BUSY
+    except RunCancelledError as error:
+        _error(str(error))
+        return EXIT_FAILED
     except ValueError as error:  # ReparseRefusedError, or the run's own argument check
         _error(str(error))
         return EXIT_USAGE
@@ -920,6 +935,13 @@ async def _runs(args: argparse.Namespace, settings: Settings) -> int:
             f"run {args.run_id} is not cancelled: a run or publish of {error.source_key} holds "
             "its lock, so it is still going; stop it first (docs/operations.md §2), then "
             "cancel it"
+        )
+        return EXIT_FAILED
+    except (DBAPIError, OSError) as away:
+        name = type(away.orig if isinstance(away, DBAPIError) else away).__name__
+        _error(
+            f"no answer from the database ({name}); when it is back, run the command again: "
+            "it changes nothing when the run is cancelled already"
         )
         return EXIT_FAILED
     finally:

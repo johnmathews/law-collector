@@ -156,7 +156,9 @@ docker compose -f compose.prod.yml exec worker lawc runs cancel <run id> --reaso
 while the run or its publish is still going: wait for the container to stop and try
 again. It marks the run `cancelled` with `stats["cancelled"]` (`by`, `reason`, `at`),
 which the sweep and `lawc publish` never touch, and refuses a run that already has a
-verdict (exit 2). Its staged items go with the staging retention (§10.5). To collect the
+verdict (exit 2). While Postgres is away it says so (exit 1): run it again when the database is back.
+A run that waits for Postgres has lost its lock, so it can be cancelled then without being stopped
+first; it ends by itself and is not started again. Its staged items go with the staging retention (§10.5). To collect the
 window after all, start the backfill again.
 
 **A backfill that died.** When its container was killed (`docker inspect` says `OOMKilled`),

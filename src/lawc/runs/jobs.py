@@ -91,6 +91,7 @@ from lawc.health.triage import Action, TriageDecision
 from lawc.pipeline import VerdictProvider, default_verdict_provider, run_pipeline
 from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_cutoff, staging_retention
+from lawc.runs.cancel import RunCancelledError
 from lawc.runs.locking import RUN_LOCK_CLASS, SourceBusyError
 from lawc.runs.service import RunEnvironment, discovery_start
 from lawc.webhooks.jobs import RuntimeFactory
@@ -737,6 +738,8 @@ def create_app(
             # request is covered by it, so the job ends without a second run.
             log.warning("%s", busy, extra={"source": source})
             return {"source": source, "status": "busy"}
+        except RunCancelledError as by_hand:  # a person's decision: no new try
+            return {"source": source, "run_id": by_hand.run_id, "status": "cancelled"}
         except asyncio.CancelledError:
             # The worker is stopping and its grace ran out (a deploy): the run is closed
             # `cancelled` (run_source), and the same run waits for the next worker as a

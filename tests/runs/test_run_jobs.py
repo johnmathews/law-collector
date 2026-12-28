@@ -48,6 +48,7 @@ from lawc.health.triage import DRIFT, TRANSIENT, TriageDecision
 from lawc.pipeline import Verdict, run_pipeline
 from lawc.pipeline.verdicts import RunReview
 from lawc.runs import jobs as jobs_module
+from lawc.runs.cancel import RunCancelledError
 from lawc.runs.jobs import (
     HEAL_QUEUE,
     HEAL_TASK,
@@ -243,6 +244,18 @@ async def test_a_job_that_finds_the_source_busy_ends_without_a_run(
 
     async with run_env.session_factory() as session:
         assert list((await session.scalars(select(Run))).all()) == []
+    assert [job.status for job in await app.job_manager.list_jobs_async()] == ["succeeded"]
+
+
+async def test_a_job_whose_run_was_cancelled_by_hand_ends_and_is_not_run_again(
+    app: RunApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def cancelled(*args: object, **options: object) -> None:
+        raise RunCancelledError(7)
+
+    monkeypatch.setattr("lawc.runs.jobs.run_pipeline", cancelled)
+    await defer_run(app, "toy_source")
+    await app.run_worker_async(wait=False, install_signal_handlers=False, listen_notify=False)
     assert [job.status for job in await app.job_manager.list_jobs_async()] == ["succeeded"]
 
 

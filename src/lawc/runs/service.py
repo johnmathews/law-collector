@@ -96,6 +96,7 @@ from lawc.fetch.metrics import FetchMetrics
 from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, MemoryPace, Pace, Patience
 from lawc.fetch.result import Integrity
 from lawc.fetch.shared import SharedPace
+from lawc.runs.cancel import RunCancelledError
 from lawc.runs.fetch_state import DbFetchState
 from lawc.runs.locking import SourceBusyError, SourceLock, source_lock
 
@@ -573,7 +574,8 @@ async def _still_ours(env: RunEnvironment, lock: SourceLock, run_id: int, host: 
     """Make sure that this run still has its lock, and that no other run came meanwhile.
 
     A run waits for a Postgres that is away, and Postgres drops the lock with its connection.
-    Another run that starts then closes this one's row as abandoned (`_close_abandoned`)."""
+    Another run that starts then closes this one's row as abandoned (`_close_abandoned`), and
+    `lawc runs cancel` can cancel it."""
     why = ""
     try:
         if not await lock.keep():
@@ -584,6 +586,8 @@ async def _still_ours(env: RunEnvironment, lock: SourceLock, run_id: int, host: 
             lock.confirm()
             log.warning("run %d took its run lock again", run_id)
             return
+        if status == RunStatus.CANCELLED:
+            raise RunCancelledError(run_id, host)
         why = "another run of the source closed this one meanwhile"
     except SourceBusyError:
         why = "the lock is taken now: by another run, or still by the lost connection"
@@ -678,6 +682,13 @@ async def _finish_run(
                 error=error,
             )
         )
+
+
+async def _keep_what_it_did(env: RunEnvironment, run_id: int, stats: dict[str, Any]) -> None:
+    """The stats of a run that a person cancelled. How it ended stays as that person said."""
+    async with env.session_factory.begin() as session:
+        run = await session.get_one(Run, run_id, with_for_update=True)
+        run.stats = {**storable(stats), **run.stats}
 
 
 def _stats(
@@ -881,6 +892,12 @@ async def run_source(
         except (asyncio.CancelledError, KeyboardInterrupt):
             stats = _stats(env, tally, http, route_name, since, window, works)
             await _finish_run(env, run_id, RunStatus.CANCELLED, tally, stats, "cancelled")
+            RUNS.labels(source.key, kind.value, RunStatus.CANCELLED.value).inc()
+            raise
+        except RunCancelledError as by_hand:
+            log.warning("%s", by_hand, extra={"source": source.key, "run_id": run_id})
+            stats = _stats(env, tally, http, route_name, since, window, works)
+            await _keep_what_it_did(env, run_id, stats)
             RUNS.labels(source.key, kind.value, RunStatus.CANCELLED.value).inc()
             raise
         except Exception as caught:

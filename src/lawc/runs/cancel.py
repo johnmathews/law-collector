@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lawc.db.models import Run, RunStatus, Source
+from lawc.fetch.errors import CallerReplacedError
 from lawc.runs.locking import source_lock
 
 log = logging.getLogger("lawc.runs")
@@ -41,6 +42,16 @@ class UnknownRunError(LookupError):
     def __init__(self, run_id: int) -> None:
         self.run_id = run_id
         super().__init__(f"there is no run with id {run_id}; `lawc run` prints it as run_id")
+
+
+class RunCancelledError(CallerReplacedError):
+    """A person cancelled this run while it waited for a database that was away: its run lock
+    was gone, so `cancel_run` found it free. The run stops, and nothing judges it."""
+
+    def __init__(self, run_id: int, host: str = "") -> None:
+        self.run_id = run_id
+        msg = f"run {run_id} was cancelled by hand, so it stops and nothing of it is published"
+        super().__init__(host, msg)
 
 
 class CancelRefusedError(ValueError):
@@ -140,4 +151,11 @@ async def cancel_run(
     return Cancelled(run_id, key, was, changed=True, record=record)
 
 
-__all__ = ["CANCELLED", "CancelRefusedError", "Cancelled", "UnknownRunError", "cancel_run"]
+__all__ = [
+    "CANCELLED",
+    "CancelRefusedError",
+    "Cancelled",
+    "RunCancelledError",
+    "UnknownRunError",
+    "cancel_run",
+]
