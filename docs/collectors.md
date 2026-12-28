@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (W55: [the count](../tests/collectors/eu_cellar/test_cellar_count.py); on 2026-12-27 W54: [refused documents](../tests/runs/test_refused_documents.py), [reuse](../tests/runs/test_reuse_run.py); W51: [named works](../tests/collectors/eu_cellar/test_cellar_named_works.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (W56: [fixtures](../tests/collectors/eu_cellar/test_cellar_mixed_names.py); W55: [the count](../tests/collectors/eu_cellar/test_cellar_count.py); on 2026-12-27 W54: [refused documents](../tests/runs/test_refused_documents.py); W51: [named works](../tests/collectors/eu_cellar/test_cellar_named_works.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >

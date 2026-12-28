@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); the durations in §4.1 and §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py)); on 2026-12-27 §4.3, §5 and §6 ([parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py)); on 2026-12-21 the rest of §4 and §7 ([discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); durations in §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5 and §6: [mixed-up names](../../tests/collectors/eu_cellar/test_cellar_mixed_names.py), [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py)); on 2026-12-27 §4.3; on 2026-12-21 the rest of §4 and §7 ([discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -700,6 +700,28 @@ only an image would leave its agreement standing alone), and a member that is ne
 an image (the message names its type). The ZIP stays stored, so `lawc reparse` can read
 it after a fix.
 
+**Formex ZIPs whose names are on the wrong files (W56).** A Formex ZIP holds a description
+sheet (`*.doc.xml`, root `DOC`), the act and its annexes, and pictures. In some ZIPs these
+carry each other's names. The sheet was then read as the act, which gives a title and some
+numbers in place of the law, or a picture was read as XML and refused. So the reader first
+compares the start of every `.xml` member with its name:
+
+- **Names and contents agree:** the sheet's list of file names gives the order, as before.
+- **They do not:** every member is judged by its contents: a TIFF picture, the sheet
+  (`DOC`), a table of contents (`PUBLICATION`) or a text. One text is read as it is. Several
+  are put in the order of their numbers: each file of an OJ act states its own
+  (`BIB.INSTANCE/NO.SEQ`, `0018.0002` for annex 2 of act 18), and the sheet lists the same.
+- **The sheet lists an `ANNEX` file as the act:** the names are wrong as well, though each
+  file looks right by itself. The same rules apply.
+- **Two annexes under each other's names** are not noticed: the names decide.
+
+With wrong names any doubt is a `ParseError`, never a guess: more or fewer than one sheet,
+another number of texts than the sheet lists, numbers that do not match one for one, a member
+that is neither UTF-8 XML nor a TIFF picture, two members of one name, or a sheet and an act
+that state a different number, language or CELEX number. A sheet or a table of contents is
+never read as text, whatever its name. Consolidations state no number of their own; all 54
+opened on 2026-12-28 hold one text.
+
 **ZIP bounds.** A Formex ZIP is opened within bounds, so a hostile or broken archive is a
 `ParseError` naming the member before it can exhaust a worker's memory. The largest
 archives seen are two consolidations of run 2 (Regulation (EU) No 36/2012 and Decision
@@ -721,7 +743,9 @@ to 202 times. The OJ backfill of 2026-12-19 (run 7) had 415 parse failures (0.56
 the 50 its stats keep were all this guard on such an image, before this rule. W36 kept images inside the size bounds; W47 took them out, because the
 sizes images declare had refused 47 files of 12 acts whose XML was at most 2 MB (one ZIP
 declares 4.7 GB of images). `FormexZip.read` refuses a member that is not XML, so an
-unchecked member is never inflated. The member count and the compression method are
+unchecked member is never inflated, apart from the first 4 KiB that tell what it is (W56).
+When the names are wrong, the bounds hold for the files that are read, whatever their
+names, and a picture under an `.xml` name is left out of them. The member count and the compression method are
 checked for every member, and the fetch layer bounds the archive itself.
 
 **Entities and encodings.** A file that declares an `ENTITY`, or a `DOCTYPE` where none
@@ -797,8 +821,14 @@ reference's `hints`, as discovery builds it):
 | `formex04_decision_en` | Decision 2008/331/EC, `32008D0331`, English Formex `formex-04`: 5 recitals, 2 articles and an annex table |
 | `xhtml_decision_with_agreement_en` | Decision 2006/914/EC, `32006D0914`, English XHTML of three documents: the decision, the agreement with Norway (`doc_1`) and its annex (`anx_1`) |
 | `xhtml_zip_decision_with_agreement_nl` | Decision 2010/652/EU, `32010D0652`, Dutch XHTML in a ZIP of two files: the decision (`txt`) and the agreement with Norway (`doc_1`) |
+| `swapped_names_consolidation_en` | `02009R0403-20150730`, a consolidation (`formex-05`) in a ZIP whose description sheet and act carry each other's names: 6 recitals, 2 articles and an annex |
 
-The last case was added on 2026-12-27 (W50) from the ZIP CELLAR served that day, with 2 of
+`swapped_names_consolidation_en` was added on 2026-12-28 (W56) from the file and the
+reference that the consolidated backfill stored that night. Two more real ZIPs with wrong
+names are in `tests/collectors/eu_cellar/recorded/`: Directive 2014/47/EU, its XML names on
+pictures, and Decision 2013/410/EU, an act and seven annexes with every name moved one place.
+
+`xhtml_zip_decision_with_agreement_nl` was added on 2026-12-27 (W50) from the ZIP CELLAR served that day, with 2 of
 its 29 images; the HTML files are byte-identical. Its reference is the one the run of
 2026-12-26 built for the English version, with the language and format of the Dutch one.
 
