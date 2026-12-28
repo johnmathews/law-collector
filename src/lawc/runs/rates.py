@@ -32,6 +32,7 @@ from lawc.fetch.shared import (
 
 AMSTERDAM = ZoneInfo("Europe/Amsterdam")
 REACHED_OVER = timedelta(hours=1)
+REASON_KEPT = 200
 _OUTCOMES = (
     FetchHostEventKind.SET,
     FetchHostEventKind.OPENED,
@@ -279,12 +280,13 @@ async def resume(
     why: str,
 ) -> FetchHost:
     """End a pause that the portal asked for, unless it got longer than `seen`. Only
-    `lawc rates resume` does this. The record keeps what was ended."""
+    `lawc rates resume` does this. The record says first what was ended, and cuts the
+    portal's reason, so that neither side's words push out the other's."""
     row, now = await locked_host(session, host), await _now(session)
     until, asked = row.paused_until, row.pause_reason
     changes = rules.resume(row, policy, now, seen)
     if until is not None:
-        why = f"{clean(why)} (it ends the pause until {when(until)}: {asked})"
+        why = f"(ended the pause until {when(until)}: {(asked or '')[:REASON_KEPT]}) {clean(why)}"
     _record(session, row, now, by, why, changes)
     return row
 

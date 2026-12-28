@@ -368,7 +368,10 @@ repository.officiele-overheidspublicaties.nl   120        -      180  held
   the rate goes back by itself, and `lawc rates` says why
   ([the signs](fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
 - **A message goes out when a trial finishes,** with the answer times before and during it, and the
-  command for the next step or the cause. Nothing goes up without that command.
+  command for the next step or the cause. Nothing goes up without that command. While the portal is
+  closed there is no message about its trial.
+- **After `open`, look at `lawc rates` again ten minutes later.** "Portal closed" ends ten minutes after
+  the opening, so a portal that closes again within that time sends no new message.
 - **Going down, or back to a rate that held, works at once.**
 - **`resume` ends a pause that the portal asked for** ([fetch layer §3.3](fetch-layer.md#33-pauses)).
   Do that only when the portal is known to be back, such as after an answer from its owner. It opens

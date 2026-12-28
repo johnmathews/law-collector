@@ -117,6 +117,10 @@ async def run_rates(
                         f" It is still paused until {when(row.paused_until)}, as it asked; "
                         f"`lawc rates resume {host} --by WHO --why WHY` ends that."
                     )
+                message += (
+                    " If it closes again within ten minutes, no new message comes: look at "
+                    "`lawc rates` ten minutes from now."
+                )
             elif command == "resume":
                 before = await session.get(FetchHost, host) or FetchHost(host=host)
                 until, asked = before.paused_until, before.pause_reason

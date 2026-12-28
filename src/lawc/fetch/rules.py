@@ -146,9 +146,10 @@ def pause(
 def resume(
     row: FetchHost, policy: HostPolicy, now: datetime, seen: datetime | None
 ) -> list[Change]:
-    """The owner ends a pause that the host asked for, until `seen` as the owner knew it. It
-    opens no closed host, and the rate, a trial and half speed stay as they are. The host can
-    ask for a pause again."""
+    """The owner ends a pause that the host asked for. `seen` is its end as the command read it
+    a moment before: a pause that got longer while the command ran stays. This opens no closed
+    host, and the rate, a trial and half speed stay as they are. The host can ask for a pause
+    again."""
     if row.paused_until is None or row.paused_until <= now:
         msg = f"{row.host} has no pause to end"
         raise RateRefusedError(msg)

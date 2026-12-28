@@ -48,8 +48,11 @@ portals with a graph per portal, from two pictures.
   database that falls silent in the milliseconds while the session closes can still hold it up.
 - **The alerts look at the last ten minutes.** One missed reading, or a deploy, would else end the
   alert and send it again. A deploy had left "portal closed" without data for half a minute.
-- **`lawc rates resume` could end a longer pause than the owner had seen,** when the portal asked for it
-  while the command waited. It now refuses, and the record keeps which pause was ended.
+- **`lawc rates resume` could end a longer pause than the one it names,** when the portal asked for it in
+  the moment the command ran. It now refuses, and the record keeps which pause was ended. A pause that
+  got longer before the command started is ended as it is.
+- **The price of the ten minutes:** a portal that closes again within ten minutes of `lawc rates open`
+  sends no new message, because the alert never went away. The command says so.
 - **A trial that ends with its portal closed** said that the rate was back to the last one that held. It
   now sends nothing of its own.
 - **A refused `lawc rates set` offered the highest rate that held** for opening the portal, also when the

@@ -165,7 +165,9 @@ async def test_close_open_and_note_are_in_the_record(
     assert "by john: they asked us" in line
     assert ("CET" in line) or ("CEST" in line)
     assert await rates("open", EU, "--rate", "41", *BY) == 2
+    capsys.readouterr()
     assert await rates("open", EU, "--rate", "30", *BY) == 0
+    assert "closes again within ten minutes" in capsys.readouterr().out
     assert await rates("note", EU, "--by", "john", "--why", "they answered our letter") == 0
     row = await host(database)
     assert (row.closed_at, row.rate_per_minute, row.held_per_minute) == (None, 30, 30)
@@ -195,7 +197,20 @@ async def test_the_owner_ends_a_pause_and_it_is_in_the_record(
     async with database() as session:
         [event] = await session.scalars(select(FetchHostEvent))
     assert (event.kind.value, event.who) == ("resumed", "john")
-    assert event.why == f"they are back (it ends the pause until {when(until)}: HTTP 503)"
+    assert event.why == f"(ended the pause until {when(until)}: HTTP 503) they are back"
+
+
+async def test_long_words_push_neither_the_pause_nor_the_reason_out_of_the_record(
+    database: Sessions,
+) -> None:
+    until = datetime.now(UTC) + timedelta(days=2)
+    async with database.begin() as session:
+        session.add(FetchHost(host=EU, paused_until=until, pause_reason="HTTP 503 " + "x" * 1991))
+    assert await rates("resume", EU, "--by", "john", "--why", "they are back " + "y" * 1980) == 0
+    async with database() as session:
+        [event] = await session.scalars(select(FetchHostEvent))
+    assert event.why.startswith(f"(ended the pause until {when(until)}: HTTP 503 xxx")
+    assert ") they are back yyy" in event.why
 
 
 async def test_a_pause_that_grows_while_the_command_waits_is_not_ended(
