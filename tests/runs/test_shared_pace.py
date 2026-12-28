@@ -1,0 +1,490 @@
+"""The pace that every process shares through Postgres (W61).
+
+`SkippingClock` skips the waits: what a pace sleeps moves its idea of Postgres's time
+forward. Two `SharedPace` objects stand for two processes; `test_two_processes.py` has real
+ones."""
+
+import asyncio
+import logging
+import re
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from sqlalchemy import func, select, text, update
+from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchIssue, FetchSlot
+from lawc.db.session import create_session_factory
+from lawc.fetch import FetchOutcome, HostPolicy, rules, shared
+from lawc.fetch.errors import HostClosedError, PaceUnavailableError, PauseTooLongError
+from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, Answer
+from lawc.fetch.shared import SharedPace
+
+HOST = "portal.example"
+POLICY = HostPolicy(accept="*/*", rate_per_second=1, ceiling_per_minute=120)
+FAST = HostPolicy(accept="*/*", rate_per_second=10, ceiling_per_minute=600)
+Sessions = async_sessionmaker[AsyncSession]
+
+
+class SkippingClock:
+    def __init__(self, on_sleep: Callable[[], Awaitable[None]] | None = None) -> None:
+        self.ahead = 0.0
+        self.sleeps: list[float] = []
+        self._on_sleep = on_sleep
+
+    def monotonic(self) -> float:
+        return time.monotonic() + self.ahead
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.ahead += seconds
+        if self._on_sleep is not None:
+            await self._on_sleep()
+        await asyncio.sleep(0)
+
+
+@pytest.fixture
+async def sessions(fresh_database_url: str) -> AsyncIterator[Sessions]:
+    engine = create_async_engine(fresh_database_url)
+    async with engine.begin() as connection:
+        await connection.execute(text("DELETE FROM fetch_host_event"))  # the known evidence
+    yield create_session_factory(engine)
+    await engine.dispose()
+
+
+def make(sessions: Sessions, clock: SkippingClock | None = None, **kwargs: Any) -> SharedPace:
+    clock = clock or SkippingClock()
+    options: dict[str, Any] = {"who": "a test", "patience": RUN_PATIENCE} | kwargs
+    return SharedPace(sessions, clock=clock, ahead=lambda: clock.ahead, **options)
+
+
+def answer(status: int | None = 200, **kwargs: Any) -> Answer:
+    failed = status is None or status >= 500
+    values: dict[str, Any] = {
+        "outcome": FetchOutcome.ERROR if failed else FetchOutcome.OK,
+        "reason": f"HTTP {status}" if failed else "",
+        "first_byte": 0.1,
+    }
+    return Answer(url=f"https://{HOST}/a", status=status, **(values | kwargs))
+
+
+BOT_CHECK = answer(202, outcome=FetchOutcome.BLOCKED, reason="x-amzn-waf-action", bot_check=True)
+FORBIDDEN = answer(403, outcome=FetchOutcome.BLOCKED, reason="HTTP 403 Forbidden")
+BUSY = answer(503, outcome=FetchOutcome.THROTTLED, reason="HTTP 503", retry_after=1800.0)
+
+
+async def ask(pace: SharedPace, reply: Answer | None = None, policy: HostPolicy = POLICY) -> int:
+    async with pace.slot(HOST, policy) as turn:
+        await pace.answered(HOST, policy, turn, reply or answer())
+    return turn.rate
+
+
+async def put(sessions: Sessions, **values: Any) -> None:
+    async with sessions.begin() as session:
+        if await session.get(FetchHost, HOST) is None:
+            session.add(FetchHost(host=HOST))
+            await session.flush()
+        await session.execute(update(FetchHost).values(**values))
+
+
+async def row(sessions: Sessions) -> FetchHost:
+    async with sessions() as session:
+        return (await session.scalars(select(FetchHost))).one()
+
+
+async def events(sessions: Sessions) -> list[tuple[str, int | None, int | None]]:
+    async with sessions() as session:
+        found = await session.scalars(select(FetchHostEvent).order_by(FetchHostEvent.id))
+        return [(event.kind.value, event.old_rate, event.new_rate) for event in found]
+
+
+# --- the turn ---------------------------------------------------------------------------- #
+
+
+async def test_two_paces_together_stay_within_the_rate(sessions: Sessions) -> None:
+    async def collect() -> None:
+        pace = SharedPace(sessions, who="a test")
+        for _ in range(8):
+            async with pace.slot(HOST, FAST):
+                pass
+
+    started = time.monotonic()
+    await asyncio.gather(collect(), collect())
+    assert time.monotonic() - started >= 15 * 0.1  # 16 turns, a tenth of a second apart
+
+
+async def test_requests_are_evenly_spaced_and_have_no_burst(sessions: Sessions) -> None:
+    clock = SkippingClock()
+    pace = make(sessions, clock)
+    policy = POLICY.model_copy(update={"burst": 5})
+    for _ in range(4):
+        assert await ask(pace, policy=policy) == 60
+    assert 2.5 < sum(clock.sleeps) <= 3
+
+
+async def test_a_new_rate_counts_while_a_run_waits_for_its_turn(sessions: Sessions) -> None:
+    async def faster() -> None:
+        await put(sessions, rate_per_minute=120)
+
+    clock = SkippingClock(faster)
+    pace = make(sessions, clock)
+    await put(sessions, rate_per_minute=1)
+    assert await ask(pace) == 1
+    assert await ask(pace) == 120
+    assert sum(clock.sleeps) <= 5  # at 1 a minute it would wait 60 seconds
+
+
+@pytest.mark.parametrize("stored", [None, 0, -1, 1, 59, 120, 121, 10**15])
+@pytest.mark.parametrize("slow", [True, False])
+async def test_the_rate_in_sql_is_the_rate_of_the_rules(
+    sessions: Sessions, stored: int | None, slow: bool
+) -> None:
+    now = datetime.now(UTC)
+    await put(
+        sessions, rate_per_minute=stored, slow_until=now + timedelta(hours=1) if slow else None
+    )
+    expected = rules.rate_in_force(await row(sessions), POLICY, now)
+    assert await ask(make(sessions)) == expected
+
+
+async def test_a_wrong_rate_is_said_once_in_the_log(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    await put(sessions, rate_per_minute=121)
+    pace = make(sessions)
+    with caplog.at_level(logging.WARNING, logger="lawc.fetch"):
+        await ask(pace)
+        await ask(pace)
+    said = [r.getMessage() for r in caplog.records if "121" in r.getMessage()]
+    assert len(said) == 1
+    assert "start rate of 60" in said[0]
+
+
+async def test_a_turn_in_the_future_holds_nobody_up(sessions: Sessions) -> None:
+    """The server's clock was set back."""
+    await put(sessions, last_at=datetime.now(UTC) + timedelta(days=1))
+    clock = SkippingClock()
+    await ask(make(sessions, clock))
+    assert clock.sleeps == []
+
+
+async def test_one_process_keeps_its_own_limit_of_requests_in_flight(sessions: Sessions) -> None:
+    pace = make(sessions)
+    policy = POLICY.model_copy(update={"max_concurrency": 2})
+    flying = most = 0
+
+    async def fetch() -> None:
+        nonlocal flying, most
+        async with pace.slot(HOST, policy):
+            flying += 1
+            most = max(most, flying)
+            await asyncio.sleep(0.03)
+            flying -= 1
+
+    await asyncio.gather(*(fetch() for _ in range(6)))
+    assert most == 2
+
+
+# --- refusals ---------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("refusal", [BOT_CHECK, FORBIDDEN], ids=["bot check", "403"])
+async def test_a_refusal_closes_the_host_for_everybody(sessions: Sessions, refusal: Answer) -> None:
+    asked, other = make(sessions, who="run 52"), make(sessions)
+    await ask(other)
+    await ask(asked, refusal)
+    for pace in (asked, other, make(sessions)):
+        with pytest.raises(HostClosedError, match=refusal.reason) as caught:
+            await ask(pace)
+        assert caught.value.host == HOST
+    closed = await row(sessions)
+    assert (closed.closed_by, closed.closed_reason) == ("run 52", refusal.reason)
+    assert await events(sessions) == [("closed", 60, 60)]
+
+
+async def test_a_refusal_stops_a_run_that_waits_for_its_turn(sessions: Sessions) -> None:
+    async def refuse() -> None:
+        await put(sessions, closed_at=datetime.now(UTC), closed_by="run 9", closed_reason="waf")
+
+    clock = SkippingClock(refuse)
+    pace = make(sessions, clock)
+    await ask(pace)
+    with pytest.raises(HostClosedError, match="waf"):
+        await ask(pace)
+    assert len(clock.sleeps) == 1
+
+
+async def test_a_403_to_the_repair_agent_ends_its_own_session_only(sessions: Sessions) -> None:
+    agent = make(sessions, forbidden_closes=False)
+    await ask(agent, FORBIDDEN)
+    with pytest.raises(HostClosedError):
+        await ask(agent)
+    assert await ask(make(sessions)) == 60
+    assert await events(sessions) == []
+
+
+async def test_a_bot_check_to_the_repair_agent_closes_the_host(sessions: Sessions) -> None:
+    await ask(make(sessions, forbidden_closes=False), BOT_CHECK)
+    with pytest.raises(HostClosedError):
+        await ask(make(sessions))
+
+
+async def test_a_run_that_is_cancelled_still_closes_the_host(sessions: Sessions) -> None:
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        recording = asyncio.create_task(pace.answered(HOST, POLICY, turn, BOT_CHECK))
+        await asyncio.sleep(0)  # the recording has started, and is not done
+        recording.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await recording
+    assert (await row(sessions)).closed_at is not None
+
+
+# --- pauses ------------------------------------------------------------------------------ #
+
+
+async def test_a_pause_counts_for_every_run_and_is_waited_out(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    clock = SkippingClock()
+    asked, other = make(sessions, clock), make(sessions, clock)
+    await ask(asked, BUSY)
+    with caplog.at_level(logging.WARNING, logger="lawc.fetch"):
+        assert await ask(other) == 30  # and the rate has gone back
+    assert 1770 < sum(clock.sleeps) <= 1801  # less what the machine itself took
+    assert max(clock.sleeps) <= 5  # it keeps looking whether the host is still open
+    waits = [r.getMessage() for r in caplog.records if "waiting" in r.getMessage()]
+    assert len(waits) == 1  # said once, not every five seconds
+    assert re.search(r"HTTP 503.* 90[0-3]\ds left of 10800s", waits[0]), waits[0]
+    assert await events(sessions) == [("paused", 60, 60), ("slowed", 60, 30)]
+
+
+async def test_a_command_does_not_wait_out_a_long_pause(sessions: Sessions) -> None:
+    await ask(make(sessions), BUSY)
+    clock = SkippingClock()
+    with pytest.raises(PauseTooLongError, match="exceeds the 60s"):
+        await ask(make(sessions, clock, patience=SHORT_PATIENCE))
+    assert clock.sleeps == []
+
+
+@pytest.fixture
+def big_steps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip hours of pauses in few steps. That a run looks again every five seconds has its
+    own test above."""
+    monkeypatch.setattr(shared, "LOOK_AGAIN_SECONDS", 600.0)
+
+
+@pytest.mark.usefixtures("big_steps")
+async def test_a_run_stops_when_its_long_waits_are_used_up(sessions: Sessions) -> None:
+    clock = SkippingClock()
+    pace = make(sessions, clock)
+    for _ in range(3):
+        await ask(pace, answer(503, retry_after=3500.0))
+    with pytest.raises(PauseTooLongError, match="left of 10800s"):
+        for _ in range(3):
+            await ask(pace, answer(503, retry_after=3500.0))
+    assert clock.ahead <= 10800
+
+
+@pytest.mark.usefixtures("big_steps")
+async def test_requests_that_wait_together_use_the_total_once(sessions: Sessions) -> None:
+    clock = SkippingClock()
+    pace = make(sessions, clock)
+    policy = POLICY.model_copy(update={"max_concurrency": 4})
+    await ask(pace, answer(503, retry_after=3600.0), policy)
+    await asyncio.gather(*(ask(pace, policy=policy) for _ in range(4)))
+    assert pace.refuses_wait(HOST, 3600) is None
+    assert pace.refuses_wait(HOST, 3601) is not None
+
+
+# --- strain and trials ------------------------------------------------------------------- #
+
+
+async def test_strain_halves_the_rate_and_one_broken_document_does_not(sessions: Sessions) -> None:
+    pace = make(sessions)
+    for reply in (answer(), *([answer(500)] * 2)):
+        await ask(pace, reply)
+    assert await events(sessions) == []
+    await ask(pace, answer(None, reason="ReadTimeout"))
+    assert await events(sessions) == [("slowed", 60, 30)]
+    assert await ask(pace) == 30
+
+
+async def test_errors_among_many_answers_are_no_strain(sessions: Sessions) -> None:
+    pace = make(sessions)
+    for n in range(24):
+        await ask(pace, answer(500) if n % 6 == 5 else None)
+    assert await events(sessions) == []
+
+
+async def test_answers_about_a_document_are_no_strain(sessions: Sessions) -> None:
+    pace = make(sessions)
+    for status, outcome in (
+        (300, FetchOutcome.ERROR),
+        (404, FetchOutcome.NOT_FOUND),
+        (410, FetchOutcome.GONE),
+        (204, FetchOutcome.NO_CONTENT),
+    ):
+        for _ in range(4):
+            await ask(pace, answer(status, outcome=outcome, reason=f"HTTP {status}"))
+    assert await events(sessions) == []
+
+
+async def test_strain_ends_a_trial_at_the_rate_that_held(sessions: Sessions) -> None:
+    since = datetime.now(UTC) - timedelta(hours=2)
+    await put(sessions, rate_per_minute=75, held_per_minute=60, trial_since=since, changed_at=since)
+    pace = make(sessions)
+    for _ in range(3):
+        assert await ask(pace, answer(502)) == 75
+    assert await ask(pace) == 60
+    assert await events(sessions) == [("trial_ended", 75, 60)]
+
+
+@pytest.mark.parametrize(("full", "held"), [(287, 60), (288, 75)])
+async def test_a_trial_holds_after_24_hours_of_collecting(
+    sessions: Sessions, full: int, held: int
+) -> None:
+    since = datetime.now(UTC) - timedelta(days=3)
+    await put(sessions, rate_per_minute=75, held_per_minute=60, trial_since=since, changed_at=since)
+    slots = [
+        FetchSlot(host=HOST, started_at=since + n * rules.SLOT, rate_per_minute=rate, requests=many)
+        # Quiet slots, slots at another rate and slots from before the trial do not count.
+        for start, count, rate, many in (
+            (0, full, 75, 282),
+            (300, 100, 75, 281),
+            (0, 300, 60, 300),
+            (-400, 400, 75, 300),
+        )
+        for n in range(start, start + count)
+    ]
+    async with sessions.begin() as session:
+        session.add_all(slots)
+    await ask(make(sessions))
+    after = await row(sessions)
+    assert (after.rate_per_minute, after.held_per_minute) == (75, held)
+    assert (after.trial_since is None) == (held == 75)
+    assert await events(sessions) == ([("trial_held", 60, 75)] if held == 75 else [])
+
+
+# --- the record -------------------------------------------------------------------------- #
+
+
+async def test_the_record_counts_every_answer(sessions: Sessions) -> None:
+    pace = make(sessions)
+    for reply in (
+        answer(200, first_byte=0.2),
+        answer(200, first_byte=0.25),
+        answer(303, first_byte=0.3),
+        answer(500, first_byte=99.0),
+        answer(None, first_byte=None, reason="ConnectTimeout"),
+    ):
+        await ask(pace, reply)
+    async with sessions() as session:
+        slots = list(await session.scalars(select(FetchSlot)))
+        issues = list(await session.scalars(select(FetchIssue).order_by(FetchIssue.id)))
+    total = {
+        name: sum(getattr(slot, name) for slot in slots)
+        for name in ("requests", "server_errors", "no_answer", "refusals", "pauses")
+    }
+    assert total == {
+        "requests": 5,
+        "server_errors": 1,
+        "no_answer": 1,
+        "refusals": 0,
+        "pauses": 0,
+    }
+
+    def merged(name: str) -> dict[str, int]:
+        keys = {key for slot in slots for key in getattr(slot, name)}
+        return {key: sum(getattr(slot, name).get(key, 0) for slot in slots) for key in keys}
+
+    assert merged("statuses") == {"200": 2, "303": 1, "500": 1}
+    assert merged("first_byte") == {"0.25": 2, "0.5": 1, "more": 1}
+    assert [(i.status, i.detail, i.rate_per_minute) for i in issues] == [
+        (500, "HTTP 500", 60),
+        (None, "ConnectTimeout", 60),
+    ]
+    for slot in slots:
+        assert slot.started_at.minute % 5 == slot.started_at.second == 0
+
+
+async def test_answers_of_two_processes_at_once_are_all_counted(sessions: Sessions) -> None:
+    clock = SkippingClock()
+    paces = [make(sessions, clock) for _ in range(4)]
+    await asyncio.gather(*(ask(pace) for pace in paces for _ in range(5)))
+    async with sessions() as session:
+        assert await session.scalar(select(func.sum(FetchSlot.requests))) == 20
+
+
+async def test_a_portals_odd_text_does_not_break_the_record(sessions: Sessions) -> None:
+    odd = "nul \x00 half \ud800 " + "x" * 9000
+    reply = Answer(
+        url=f"https://{HOST}/{odd}", status=202, outcome=FetchOutcome.BLOCKED, reason=odd,
+        bot_check=True,
+    )  # fmt: skip
+    await ask(make(sessions), reply)
+    closed = await row(sessions)
+    assert closed.closed_reason is not None
+    assert closed.closed_reason.startswith("nul ")
+    assert len(closed.closed_reason) <= 2000
+
+
+# --- Postgres is away -------------------------------------------------------------------- #
+
+
+def failing(sessions: Sessions, error: Exception, times: int) -> Any:
+    left = times
+
+    def factory() -> AsyncSession:
+        nonlocal left
+        if left > 0:
+            left -= 1
+            raise error
+        return sessions()
+
+    return factory
+
+
+GONE = OperationalError("SELECT 1", {}, Exception("the database system is shutting down"))
+
+
+async def test_a_run_survives_a_postgres_that_is_away_for_minutes(sessions: Sessions) -> None:
+    clock = SkippingClock()
+    pace = make(failing(sessions, GONE, 15), clock)
+    assert await ask(pace) == 60
+    assert 120 < sum(clock.sleeps) < 600
+    assert max(clock.sleeps) <= 30
+
+
+async def test_no_database_no_request(sessions: Sessions) -> None:
+    clock = SkippingClock()
+    with pytest.raises(PaceUnavailableError, match="10 minutes") as caught:
+        await ask(make(failing(sessions, GONE, 10**6), clock))
+    assert caught.value.host == HOST
+    assert 590 <= sum(clock.sleeps) <= 640
+
+
+async def test_a_mistake_in_a_query_is_not_tried_again(sessions: Sessions) -> None:
+    clock = SkippingClock()
+    broken = ProgrammingError("SELECT 1", {}, Exception("relation does not exist"))
+    with pytest.raises(ProgrammingError):
+        await ask(make(failing(sessions, broken, 1), clock))
+    assert clock.sleeps == []
+
+
+async def test_a_bot_check_stops_its_own_process_also_without_a_database(
+    sessions: Sessions,
+) -> None:
+    clock = SkippingClock()
+    pace = make(sessions, clock)
+    async with pace.slot(HOST, POLICY) as turn:
+        pace._sessions = failing(sessions, GONE, 10**6)
+        with pytest.raises(PaceUnavailableError):
+            await pace.answered(HOST, POLICY, turn, BOT_CHECK)
+    pace._sessions = sessions
+    with pytest.raises(HostClosedError):
+        await ask(pace)

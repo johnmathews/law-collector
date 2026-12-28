@@ -429,22 +429,25 @@ def _retry_after(response: _Response) -> float | None:
         return min(float(value) if len(value) <= 10 else math.inf, MAX_PAUSE_SECONDS)
     try:
         when = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
+        if when.tzinfo is None:  # "-0000": a time in UTC that says nothing of its origin
+            when = when.replace(tzinfo=UTC)
+        seconds = (when - datetime.now(UTC)).total_seconds()
+    except (TypeError, ValueError, OverflowError):
         return None
-    if when.tzinfo is None:  # "-0000": a time in UTC that says nothing of its origin
-        when = when.replace(tzinfo=UTC)
-    return min(max(0.0, (when - datetime.now(UTC)).total_seconds()), MAX_PAUSE_SECONDS)
+    return min(max(0.0, seconds), MAX_PAUSE_SECONDS)
 
 
 def _answer(response: _Response) -> Answer:
+    refused = response.outcome is FetchOutcome.BLOCKED
     return Answer(
         url=str(response.url),
         status=response.status,
         outcome=response.outcome,
         reason=response.reason,
-        bot_check=response.outcome is FetchOutcome.BLOCKED and response.reason != FORBIDDEN,
+        bot_check=refused and response.reason != FORBIDDEN,
         first_byte=response.first_byte,
-        retry_after=_retry_after(response),
+        # A refusal closes the host. No other header may get in the way of that.
+        retry_after=None if refused else _retry_after(response),
     )
 
 

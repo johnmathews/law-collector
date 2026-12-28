@@ -1213,3 +1213,31 @@ async def test_a_full_disk_is_an_error_of_that_document_alone(
     assert failed.attempts == 1  # another try would fill the disk again
     assert failed.body is None
     assert after.outcome is FetchOutcome.OK
+
+
+ODD_DATES = [
+    "Mon, 01 Jan 2024 10:00:00 +99999999999999",
+    "Mon, 01 Jan 99999999999999999999 10:00:00 GMT",
+    "Fri, 31 Dec 9999 23:59:59 -2359",
+    "Mon, 01 Jan 0001 00:00:00 +2359",
+]
+
+
+@pytest.mark.parametrize("value", ODD_DATES)
+async def test_a_bot_check_closes_the_host_whatever_its_retry_after_says(value: str) -> None:
+    headers = {"x-amzn-waf-action": "challenge", "retry-after": value}
+    h = Harness(respond(503, b"", headers))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+        with pytest.raises(HostClosedError):
+            await h.fetcher.fetch(SRU_URL)
+    assert (result.outcome, result.attempts) == (FetchOutcome.BLOCKED, 1)
+    assert len(h.calls) == 1
+
+
+@pytest.mark.parametrize("value", ODD_DATES)
+async def test_an_impossible_date_in_retry_after_breaks_no_fetch(value: str) -> None:
+    h = Harness(respond(503, b"", {"retry-after": value}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome in {FetchOutcome.ERROR, FetchOutcome.THROTTLED}

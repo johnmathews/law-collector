@@ -120,27 +120,29 @@ class Waits:
         self._patience = patience
         self._left: defaultdict[str, float] = defaultdict(lambda: patience.total)
 
-    def refusal(self, host: str, seconds: float) -> str | None:
+    def refusal(self, host: str, seconds: float, cost: float | None = None) -> str | None:
+        """Why a wait of `seconds` is too long, or None. `cost` is what it takes from the
+        total: less than `seconds` when a running wait only grows."""
         if seconds <= SHORT_WAIT_SECONDS:
             return None
         if seconds > self._patience.longest:
             return f"exceeds the {self._patience.longest:.0f}s longest wait"
-        if seconds > self._left[host]:
+        if (seconds if cost is None else cost) > self._left[host]:
             return (
                 f"does not fit in the {self._left[host]:.0f}s left of "
                 f"{self._patience.total:.0f}s for long waits"
             )
         return None
 
-    def start(self, host: str, seconds: float, why: str) -> None:
+    def start(self, host: str, seconds: float, why: str, cost: float | None = None) -> None:
         """Start a wait of `seconds`, or raise PauseTooLongError. The log says why a caller
         goes silent, for how long, and what is left."""
-        if (refusal := self.refusal(host, seconds)) is not None:
+        if (refusal := self.refusal(host, seconds, cost)) is not None:
             msg = f"{host} asked for a pause: {seconds:.0f}s {refusal} ({why})"
             raise PauseTooLongError(host, msg)
         if seconds <= SHORT_WAIT_SECONDS:
             return
-        self._left[host] -= seconds
+        self._left[host] -= seconds if cost is None else cost
         logger.warning(
             "waiting %.0fs, as %s asks (%s); %.0fs left of %.0fs for such waits",
             seconds,
