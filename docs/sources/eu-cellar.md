@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); durations in §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5, §6: [included files](../../tests/collectors/eu_cellar/test_cellar_included_files.py), [mixed-up names](../../tests/collectors/eu_cellar/test_cellar_mixed_names.py)); on 2026-12-27 §4.3; on 2026-12-21 the rest of §4, §7 ([discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5, §6: [included files](../../tests/collectors/eu_cellar/test_cellar_included_files.py), [mixed-up names](../../tests/collectors/eu_cellar/test_cellar_mixed_names.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7 ([discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >

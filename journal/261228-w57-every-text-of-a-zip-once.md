@@ -27,6 +27,6 @@ limits listed in `docs/sources/eu-cellar.md` §5.
 
 ## What it taught
 
-Looking at samples had found nothing for two weeks. Counting every letter, over all files,
-found four kinds of loss in one night. Codes without letters (a quotation mark, a plus sign)
+Golden fixtures and samples had not shown any of this. Counting every letter, over all
+files, did. Codes without letters (a quotation mark, a plus sign)
 need their own count.
