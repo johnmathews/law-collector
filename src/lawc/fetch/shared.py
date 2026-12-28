@@ -315,9 +315,14 @@ class SharedPace:
             extra={"host": host},
         )
         # Then the record, however long it takes. Until then the others can go on asking.
-        recording = asyncio.create_task(
-            self._by_every_way(host, lambda s: self._record(s, host, policy, turn, answer))
-        )
+        stored = asyncio.Event()
+
+        async def record(session: AsyncSession) -> None:
+            await self._record(session, host, policy, turn, answer)
+            if stored.is_set():  # the other way was first
+                await session.rollback()
+
+        recording = asyncio.create_task(self._by_every_way(host, record, stored))
         caller = asyncio.current_task()
         try:
             if caller is not None and caller.cancelling():
@@ -325,9 +330,15 @@ class SharedPace:
             await asyncio.shield(recording)
         except asyncio.CancelledError:
             # The run is being stopped. The other processes must still hear of the refusal.
-            await asyncio.wait({recording}, timeout=LAST_WORDS_SECONDS)
-            if not recording.done() or recording.cancelled() or recording.exception():
-                recording.cancel()
+            heard = asyncio.create_task(stored.wait())
+            await asyncio.wait(
+                {recording, heard},
+                timeout=LAST_WORDS_SECONDS,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            heard.cancel()
+            recording.cancel()  # when it is stored, only a dead connection is left to end
+            if not stored.is_set():
                 logger.error(
                     "could not record that %s refused a request (%s)%s",
                     host,
@@ -447,7 +458,10 @@ class SharedPace:
             await self._clock.sleep(pause)
 
     async def _by_every_way(
-        self, host: str, query: Callable[[AsyncSession], Awaitable[None]]
+        self,
+        host: str,
+        query: Callable[[AsyncSession], Awaitable[None]],
+        succeeded: asyncio.Event,
     ) -> None:
         """Run `query` until it has succeeded once, however long that takes.
 
@@ -467,7 +481,9 @@ class SharedPace:
                 finished, waiting = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
                 for task in finished:
                     if (failed := task.exception()) is None:
+                        succeeded.set()
                         return
+                    logger.error("%s: a try to record a refusal failed", host, exc_info=failed)
         finally:
             for task in tries:
                 task.cancel()

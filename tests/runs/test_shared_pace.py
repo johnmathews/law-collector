@@ -784,6 +784,82 @@ async def test_a_refusal_that_is_stored_slowly_is_stored_once(sessions: Sessions
         assert await session.scalar(select(func.count()).select_from(FetchIssue)) == 1
 
 
+async def test_a_stored_refusal_is_stored_once_also_where_two_slots_meet(
+    sessions: Sessions,
+) -> None:
+    """The two ways count in different slots, so the slot's row does not keep them apart."""
+    ahead = iter([0.0, 0.0])  # the turn and the first way; the second way comes 5 minutes later
+    pace = SharedPace(sessions, who="a test", ahead=lambda: next(ahead, 300.0))
+    async with pace.slot(HOST, POLICY) as turn:
+        slow_commits(sessions, shared.REFUSAL_RETRY_SECONDS + 0.5, times=1)
+        await pace.answered(HOST, POLICY, turn, BOT_CHECK)
+    async with sessions() as session:
+        assert await session.scalar(select(func.sum(FetchSlot.refusals))) == 1
+        assert await session.scalar(select(func.count()).select_from(FetchIssue)) == 1
+
+
+def first_way(monkeypatch: pytest.MonkeyPatch, instead: Callable[[], Awaitable[None]]) -> None:
+    """Do `instead` in place of the way over the pool. The other way works as always."""
+    real: Any = SharedPace._patiently
+
+    async def patiently(self: SharedPace, *args: Any, **options: Any) -> Any:
+        if options.get("sessions") is None and not options.get("give_up", True):
+            return await instead()
+        return await real(self, *args, **options)
+
+    monkeypatch.setattr(SharedPace, "_patiently", patiently)
+
+
+async def test_a_stored_refusal_is_not_called_lost_while_the_other_way_ends(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker is stopped just then, and a dead connection takes long to give up."""
+    monkeypatch.setattr(shared, "LAST_WORDS_SECONDS", 0.2)
+
+    async def dead() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(2)
+
+    first_way(monkeypatch, dead)
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        reporting = asyncio.create_task(pace.answered(HOST, POLICY, turn, BOT_CHECK))
+        async with asyncio.timeout(20):
+            while (await row(sessions)).closed_at is None:
+                await asyncio.sleep(0.02)
+        await asyncio.sleep(0.1)
+        reporting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await reporting
+    assert "could not record" not in caplog.text
+
+
+async def test_a_mistake_in_one_way_is_in_the_log(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken() -> None:
+        raise ProgrammingError("SELECT 1", {}, Exception("relation does not exist"))
+
+    async def late() -> None:
+        await asyncio.sleep(shared.REFUSAL_RETRY_SECONDS + 0.1)
+        await broken()
+
+    async def slowly(session: AsyncSession, host: str) -> FetchHost:
+        await asyncio.sleep(0.5)
+        return await locked(session, host)
+
+    locked = shared.locked_host
+    monkeypatch.setattr(shared, "locked_host", slowly)
+    first_way(monkeypatch, late)
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        await pace.answered(HOST, POLICY, turn, BOT_CHECK)
+    assert (await row(sessions)).closed_reason == BOT_CHECK.reason
+    assert "relation does not exist" in caplog.text
+
+
 def test_the_rest_after_an_outage_is_longer_than_a_refusal_can_need() -> None:
     """The last try before the database is back can hang for its own time, and psycopg takes
     up to as long again to cancel it. The next one comes a moment later."""
