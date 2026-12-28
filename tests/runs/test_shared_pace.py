@@ -364,9 +364,8 @@ async def test_a_stopped_run_does_not_wait_for_ever_to_record_a_pause(
         reporting = asyncio.create_task(pace.answered(HOST, POLICY, turn, BUSY))
         await asyncio.sleep(0.05)
         reporting.cancel()
-        async with asyncio.timeout(5):
-            with pytest.raises(asyncio.CancelledError):
-                await reporting
+        ended, _ = await asyncio.wait({reporting}, timeout=5)  # no second stop, as a timeout is
+        assert ended and reporting.cancelled()
         await asyncio.sleep(0.05)
         assert asyncio.all_tasks() == before
     assert f"could not record that {HOST} asked for less (HTTP 503)" in caplog.text
