@@ -1,0 +1,265 @@
+"""`lawc rates`, and the pace of `lawc discover` and `lawc count` (W61)."""
+
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+
+import httpx2
+import pytest
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from lawc import cli
+from lawc.collectors.registry import RegisteredSource, Registry
+from lawc.config import get_settings
+from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchSlot
+from lawc.db.session import create_session_factory
+from lawc.runs.rates import policies_by_host
+
+if TYPE_CHECKING:
+    from tests.runs.conftest import ToyApi
+
+EU = "publications.europa.eu"
+DUTCH = "repository.officiele-overheidspublicaties.nl"
+BY = ["--by", "john", "--why", "the first step"]
+Sessions = async_sessionmaker[AsyncSession]
+
+
+@pytest.fixture
+async def database(fresh_database_url: str) -> AsyncIterator[Sessions]:
+    """The commands find this test's own database in the settings. The settings are put back
+    before the database is dropped, which connects with them."""
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    sessions = create_session_factory(engine)
+    async with sessions.begin() as session:
+        await session.execute(delete(FetchHostEvent))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("LAWC_DATABASE_URL", fresh_database_url)
+        get_settings.cache_clear()
+        yield sessions
+    get_settings.cache_clear()
+    await engine.dispose()
+
+
+async def rates(*args: str) -> int:
+    return await cli.main_async(["rates", *args])
+
+
+async def host(sessions: Sessions, name: str = EU) -> FetchHost:
+    async with sessions() as session:
+        return await session.get_one(FetchHost, name)
+
+
+def test_sources_that_share_a_host_agree_about_its_pace() -> None:
+    seen: dict[str, tuple[str, Any]] = {}
+    for source in Registry.discover():
+        for name, policy in source.config.host_policies().items():
+            pace = (policy.start_per_minute, policy.ceiling, policy.max_concurrency)
+            first = seen.setdefault(name, (source.key, pace))
+            assert first[1] == pace, f"{source.key} and {first[0]} differ about {name}"
+
+
+def test_the_approved_start_rates_and_ceilings() -> None:
+    """The owner approved these on 2026-12-28 (docs/specs/261228-request-rates.md §6). A
+    higher ceiling needs the evidence in its pull request."""
+    paces = {
+        name: (policy.start_per_minute, policy.ceiling)
+        for name, policy in policies_by_host(Registry.discover()).items()
+    }
+    assert paces == {
+        EU: (40, 60),
+        DUTCH: (120, 180),
+        "zoekservice.overheid.nl": (60, 60),
+        "repository.overheid.nl": (60, 60),
+    }
+
+
+async def test_the_list_shows_every_portal_before_anyone_set_a_rate(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await rates() == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].split() == ["portal", "rate", "reached", "ceiling", "state"]
+    table = {line.split()[0]: line.split()[1:] for line in lines[1:]}
+    assert table[EU] == ["40", "-", "60", "held"]
+    assert table[DUTCH] == ["120", "-", "180", "held"]
+    assert table["zoekservice.overheid.nl"] == ["60", "-", "60", "held,", "at", "its", "ceiling"]
+
+
+async def test_a_step_up_starts_a_trial_and_the_list_counts_its_hours(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await rates("set", EU, "48", *BY) == 0
+    said = capsys.readouterr().out
+    assert "40 to 48 a minute" in said
+    assert "trial" in said
+    row = await host(database)
+    assert (row.rate_per_minute, row.held_per_minute) == (48, 40)
+    since = datetime.now(UTC) - timedelta(days=2)
+    async with database.begin() as session:
+        await session.execute(update(FetchHost).values(trial_since=since))
+        now = datetime.now(UTC)
+        session.add_all(
+            FetchSlot(host=EU, started_at=at, rate_per_minute=48, requests=many)
+            for at, many in [
+                *((since + n * timedelta(minutes=5), 230) for n in range(108)),
+                (now - timedelta(minutes=20), 235),
+                (now - timedelta(minutes=30), 225),
+            ]
+        )
+    assert await rates() == 0
+    line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith(EU))
+    assert line.split()[1:4] == ["48", "46", "60"]
+    assert "trial: 9.1 of 24 hours" in line
+
+
+@pytest.mark.parametrize(
+    ("args", "why"),
+    [
+        (["set", EU, "51", *BY], "at most 50"),
+        (["set", EU, "61", *BY], "its ceiling is 60"),
+        (["set", EU, "0", *BY], "at least 1"),
+        (["set", "eur-lex.europa.eu", "10", *BY], "no source asks eur-lex.europa.eu"),
+        (["open", EU, "--rate", "40", *BY], "not closed"),
+        (["set", EU, "48", "--by", " ", "--why", "x"], "--by"),
+        (["close", EU, "--by", "john", "--why", ""], "--why"),
+    ],
+)
+async def test_a_refused_change_says_why_and_changes_nothing(
+    database: Sessions, capsys: pytest.CaptureFixture[str], args: list[str], why: str
+) -> None:
+    assert await rates(*args) == 2
+    assert why in capsys.readouterr().err
+    async with database() as session:
+        assert await session.scalar(select(func.count()).select_from(FetchHostEvent)) == 0
+
+
+@pytest.mark.parametrize("args", [["set", EU, "48"], ["close", EU], ["open", EU], ["note", EU]])
+async def test_every_change_asks_who_and_why(args: list[str]) -> None:
+    with pytest.raises(SystemExit):
+        await rates(*args)
+
+
+async def test_close_open_and_note_are_in_the_record(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await rates("close", EU.upper(), "--by", "john", "--why", "they asked us") == 0
+    assert await rates("close", EU, *BY) == 2
+    assert await rates() == 0
+    out, err = capsys.readouterr()
+    assert "already closed" in err
+    line = next(line for line in out.splitlines() if "closed since" in line)
+    assert line.startswith(EU)
+    assert "by john: they asked us" in line
+    assert ("CET" in line) or ("CEST" in line)
+    assert await rates("open", EU, "--rate", "41", *BY) == 2
+    assert await rates("open", EU, "--rate", "30", *BY) == 0
+    assert await rates("note", EU, "--by", "john", "--why", "they answered our letter") == 0
+    row = await host(database)
+    assert (row.closed_at, row.rate_per_minute, row.held_per_minute) == (None, 30, 30)
+    async with database() as session:
+        events = list(await session.scalars(select(FetchHostEvent).order_by(FetchHostEvent.id)))
+    assert [(e.kind.value, e.who, e.why) for e in events] == [
+        ("closed", "john", "they asked us"),
+        ("opened", "john", "the first step"),
+        ("note", "john", "they answered our letter"),
+    ]
+
+
+async def test_the_list_says_how_a_trial_ended(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    await rates("set", EU, "48", *BY)
+    async with database.begin() as session:
+        await session.execute(update(FetchHost).values(rate_per_minute=40, trial_since=None))
+        session.add(
+            FetchHostEvent(
+                host=EU, kind="trial_ended", old_rate=48, new_rate=40, who="run 60", why="HTTP 429"
+            )
+        )
+    capsys.readouterr()
+    await rates()
+    line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith(EU))
+    assert "the trial at 48 ended" in line
+    assert "HTTP 429" in line
+
+
+async def test_the_list_shows_a_pause_half_speed_and_a_wrong_rate(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    soon = datetime.now(UTC) + timedelta(minutes=30)
+    async with database.begin() as session:
+        session.add(FetchHost(host=EU, paused_until=soon, pause_reason="HTTP 503"))
+        session.add(FetchHost(host=DUTCH, slow_until=soon, rate_per_minute=999))
+        session.add(FetchHost(host="old.example", rate_per_minute=5))
+    await rates()
+    lines = {line.split()[0]: line for line in capsys.readouterr().out.splitlines()}
+    assert "paused until" in lines[EU]
+    assert "half speed until" in lines[DUTCH]
+    assert "999" in lines[DUTCH]
+    assert lines[DUTCH].split()[1] == "60"
+    assert "no source asks it" in lines["old.example"]
+
+
+# --- lawc discover and lawc count --------------------------------------------------------- #
+
+
+@pytest.fixture
+def discover(toy: RegisteredSource, toy_api: "ToyApi", monkeypatch: pytest.MonkeyPatch) -> "ToyApi":
+    monkeypatch.setattr(cli, "load_registry", lambda: Registry([toy]))
+    monkeypatch.setattr(cli, "discovery_transport", toy_api.transport)
+    toy_api.add("A")
+    return toy_api
+
+
+DISCOVER = ["discover", "toy_source", "--date", "2026-01-01"]
+
+
+async def test_discover_uses_the_shared_pace(database: Sessions, discover: "ToyApi") -> None:
+    assert await cli.main_async(DISCOVER) == 0
+    async with database() as session:
+        assert await session.scalar(select(func.sum(FetchSlot.requests))) == 1
+
+
+async def test_discover_asks_nothing_of_a_closed_portal(
+    database: Sessions, discover: "ToyApi", capsys: pytest.CaptureFixture[str]
+) -> None:
+    async with database.begin() as session:
+        session.add(
+            FetchHost(
+                host="toy.example.test",
+                closed_at=datetime.now(UTC),
+                closed_by="run 9",
+                closed_reason="a bot check",
+            )
+        )
+    assert await cli.main_async(DISCOVER) == 1
+    assert discover.requests == []
+    assert "a bot check" in capsys.readouterr().err
+
+
+async def test_a_403_to_discover_closes_the_portal(
+    database: Sessions, discover: "ToyApi", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        cli, "discovery_transport", lambda: httpx2.MockTransport(lambda _: httpx2.Response(403))
+    )
+    assert await cli.main_async(DISCOVER) == 1
+    row = await host(database, "toy.example.test")
+    assert row.closed_by == "lawc discover toy_source"
+
+
+async def test_discover_without_a_database_warns_and_uses_the_start_rate(
+    discover: "ToyApi", monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LAWC_DATABASE_URL", "postgresql://nobody:x@127.0.0.1:1/none")
+    get_settings.cache_clear()
+    try:
+        assert await cli.main_async(DISCOVER) == 0
+    finally:
+        get_settings.cache_clear()
+    out, err = capsys.readouterr()
+    assert "1 reference" in out
+    assert "no database" in err
+    assert "closed" in err

@@ -1,0 +1,198 @@
+"""`lawc rates`, and the pace of the commands that ask a portal without a run.
+
+A change reaches the running jobs at their next request, so nothing restarts. Each change
+asks who and why, and stays in the record (docs/operations.md, "A portal's request rate").
+"""
+
+import argparse
+import asyncio
+import math
+import sys
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+
+from lawc.collectors.registry import Registry
+from lawc.config import Settings, get_settings
+from lawc.db.models.fetch import FetchHost, FetchHostEventKind
+from lawc.db.session import create_engine, create_session_factory
+from lawc.fetch import Clock, SystemClock, rules
+from lawc.fetch.pace import MemoryPace, Pace
+from lawc.fetch.rules import RateRefusedError
+from lawc.fetch.shared import LOOK_AGAIN_SECONDS, SharedPace
+from lawc.runs import rates
+from lawc.runs.rates import HostRate
+
+AMSTERDAM = ZoneInfo("Europe/Amsterdam")
+CONNECT_SECONDS = 5.0
+
+
+def add_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    """Add `lawc rates` and its subcommands."""
+    parser = commands.add_parser(
+        "rates", help="show and change how fast each portal is asked, while runs collect"
+    )
+    actions = parser.add_subparsers(dest="rates_command")
+
+    def action(name: str, text: str) -> argparse.ArgumentParser:
+        added = actions.add_parser(name, help=text, description=text)
+        added.add_argument("host", type=str.lower, help="the portal's host name")
+        return added
+
+    setting = action("set", "set a portal's rate; above the last rate that held, a trial starts")
+    setting.add_argument("rate", type=int, help="requests per minute")
+    closing = action("close", "stop every request to a portal")
+    opening = action("open", "open a closed portal again")
+    opening.add_argument(
+        "--rate", type=int, required=True, help="requests per minute, at most the last that held"
+    )
+    noting = action("note", "write something down about a portal")
+    for changing in (setting, closing, opening, noting):
+        changing.add_argument("--by", required=True, metavar="WHO", help="who decided it")
+        changing.add_argument("--why", required=True, metavar="TEXT", help="the reason")
+
+
+async def run_rates(
+    args: argparse.Namespace, settings: Settings, registry: Registry, error: Callable[[str], None]
+) -> int:
+    """Run one `lawc rates` command: 0 when it is done, 2 when it is refused."""
+    policies = rates.policies_by_host(registry)
+    command: str | None = args.rates_command
+    if command is not None:
+        for name in ("by", "why"):
+            if not getattr(args, name).strip():
+                error(f"--{name} is empty; it goes into the record")
+                return 2
+        if args.host not in policies:
+            error(f"no source asks {args.host}; the portals are: {', '.join(policies)}")
+            return 2
+    engine = create_engine(settings)
+    try:
+        sessions = create_session_factory(engine)
+        if command is None:
+            async with sessions() as session:
+                print(table(await rates.overview(session, policies)))
+            return 0
+        host, policy = args.host, policies[args.host]
+        said = {"by": args.by.strip(), "why": args.why.strip()}
+        async with sessions.begin() as session:
+            if command == "set":
+                before = await session.get(FetchHost, host) or FetchHost(host=host)
+                old = rules.set_or_start_rate(before, policy)
+                row = await rates.set_rate(session, host, policy, args.rate, **said)
+                message = f"{host}: {old} to {args.rate} a minute."
+                if row.trial_since is not None:
+                    message += " This is a trial: it holds after 24 hours of collecting."
+                if row.slow_until is not None and rules.is_slow(row, row.changed_at or _now()):
+                    message += f" Half speed until {when(row.slow_until)}, as before."
+            elif command == "close":
+                await rates.close(session, host, policy, **said)
+                message = f"{host} is closed. `lawc rates open {host} --rate N` opens it."
+            elif command == "open":
+                await rates.reopen(session, host, policy, args.rate, **said)
+                message = f"{host} is open at {args.rate} a minute."
+            else:
+                await rates.note(session, host, **said)
+                message = f"{host}: noted."
+        if command != "note":
+            message += f" Running jobs follow within {LOOK_AGAIN_SECONDS:.0f} seconds."
+        print(message)
+        return 0
+    except RateRefusedError as refused:
+        error(str(refused))
+        return 2
+    finally:
+        await engine.dispose()
+
+
+def _now() -> datetime:
+    return datetime.now(AMSTERDAM)
+
+
+def when(moment: datetime) -> str:
+    """A time as the owner reads it: Amsterdam's, with its zone."""
+    return f"{moment.astimezone(AMSTERDAM):%-d %b %H:%M %Z}"
+
+
+def table(lines: list[HostRate]) -> str:
+    width = max([len(line.host) for line in lines] + [len("portal")])
+    said = [f"{'portal':{width}} {'rate':>5} {'reached':>8} {'ceiling':>8}  state"]
+    for line in lines:
+        rate = ceiling = "-"
+        if line.policy is not None:
+            rate = str(rules.rate_in_force(line.row, line.policy, line.now))
+            ceiling = str(line.policy.ceiling)
+        reached = "-" if line.reached is None else f"{line.reached:.0f}"
+        said.append(f"{line.host:{width}} {rate:>5} {reached:>8} {ceiling:>8}  {state(line)}")
+    return "\n".join(said)
+
+
+def state(line: HostRate) -> str:
+    """What holds a portal's rate now, in words."""
+    row, policy = line.row, line.policy
+    if policy is None:
+        return "no source asks it"
+    if row.closed_at is not None:
+        return f"closed since {when(row.closed_at)} by {row.closed_by}: {row.closed_reason}"
+    parts = []
+    if row.paused_until is not None and row.paused_until > line.now:
+        parts.append(f"paused until {when(row.paused_until)}, as it asked: {row.pause_reason}")
+    if row.slow_until is not None and rules.is_slow(row, line.now):
+        parts.append(f"half speed until {when(row.slow_until)}")
+    base = rules.set_or_start_rate(row, policy)
+    if row.rate_per_minute is not None and row.rate_per_minute != base:
+        parts.append(f"the rate set, {row.rate_per_minute}, is out of bounds: start rate used")
+    if row.trial_since is not None:
+        hours = math.floor(10 * line.trial_hours) / 10
+        parts.append(f"trial: {hours:g} of 24 hours, no strain")
+    elif base < rules.held_rate(row, policy):
+        parts.append(f"below the last rate that held, {rules.held_rate(row, policy)}")
+    else:
+        parts.append("held, at its ceiling" if base == policy.ceiling else "held")
+    if line.last is not None and line.last.kind is FetchHostEventKind.TRIAL_ENDED:
+        ended = f"the trial at {line.last.old_rate} ended {when(line.last.at)}"
+        parts.append(f"{ended}: {line.last.why}")
+    return "; ".join(parts)
+
+
+@asynccontextmanager
+async def command_pace(who: str, clock: Clock | None) -> AsyncIterator[Pace]:
+    """The pace for a command that needs no database: `lawc discover` and `lawc count`.
+
+    It is the shared one when the settings lead to a migrated database. Otherwise the
+    command says so and keeps to the start rate by itself. Tests bring their own `clock`."""
+    if clock is not None:
+        yield MemoryPace(clock)
+        return
+    try:
+        engine = create_engine(get_settings())
+    except (ValidationError, ValueError) as error:
+        yield _alone(error)
+        return
+    try:
+        sessions = create_session_factory(engine)
+        try:
+            async with asyncio.timeout(CONNECT_SECONDS):
+                async with sessions() as session:
+                    await session.execute(select(FetchHost.host).limit(1))
+        except (SQLAlchemyError, OSError, TimeoutError) as error:
+            yield _alone(error)
+        else:
+            yield SharedPace(sessions, who=who)
+    finally:
+        await engine.dispose()
+
+
+def _alone(error: Exception) -> Pace:
+    print(
+        f"lawc: no database ({type(error).__name__}), so this command keeps to the start rate "
+        "by itself. It cannot see the other jobs, nor whether a portal is closed: ask a portal "
+        "from the server.",
+        file=sys.stderr,
+    )
+    return MemoryPace(SystemClock())

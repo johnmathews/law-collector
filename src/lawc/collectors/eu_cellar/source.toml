@@ -39,6 +39,8 @@ accept = "application/xml"
 crawl_delay_seconds = 1.5
 rate_per_second = 0.67
 burst = 1
+# The most `lawc rates set` accepts: run 7 ran at up to 60 for 41 hours with no refusal.
+ceiling_per_minute = 60
 max_concurrency = 1
 
 [hosts."publications.europa.eu".timeouts]

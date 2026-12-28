@@ -54,6 +54,10 @@ Sources:
                                  files, with no request to the source, as a new run; with
                                  --all, every document of a quarantined backfill
                                  (docs/collectors.md §6.1)
+    lawc rates                   how fast each portal is asked, and its ceiling
+    lawc rates set <host> <rate> | close <host> | open <host> --rate N | note <host>
+                                 change it while runs collect; each asks --by and --why
+                                 (docs/operations.md §2)
     lawc runs cancel <run_id> [--reason TEXT]
                                  mark a run stopped by hand `cancelled`, so nothing
                                  publishes it (docs/operations.md §2)
@@ -149,6 +153,8 @@ from lawc.runs.compare import report as comparison_report
 from lawc.runs.correct import correct_expressions
 from lawc.runs.jobs import conninfo_from_url, create_app, defer_run
 from lawc.runs.locking import SourceBusyError
+from lawc.runs.rates_cli import add_parser as add_rates_parser
+from lawc.runs.rates_cli import command_pace, run_rates
 from lawc.runs.reparse import reparse_run
 from lawc.runs.replay import FixtureError, format_report, replay_source
 from lawc.runs.reuse import rerun_reusing
@@ -172,8 +178,8 @@ def open_environment(settings: Settings) -> RunEnvironment:
 
 
 def discovery_clock() -> Clock | None:
-    """The clock `lawc discover` and `lawc count` pace and back off on: None is real
-    time (tests replace this, so a retry never waits)."""
+    """The clock `lawc discover` and `lawc count` pace and back off on: None is real time,
+    with the shared pace (tests replace this, so a retry never waits)."""
     return None
 
 
@@ -377,6 +383,7 @@ def _parser() -> argparse.ArgumentParser:
     new_source.add_argument("name", help="the source key, such as nl_bwb")
     new_source.add_argument("--dest", type=Path, help="parent directory (default: lawc/collectors)")
 
+    add_rates_parser(commands)
     keys = commands.add_parser("keys", help="issue, list and revoke API keys")
     key_commands = keys.add_subparsers(dest="keys_command", required=True)
     create = key_commands.add_parser("create", help="issue a key; it is printed once")
@@ -616,9 +623,10 @@ def _plural(count: int, word: str) -> str:
 async def _discover(args: argparse.Namespace) -> int:
     """Run one source's discovery through the real fetch layer and print what it finds.
 
-    No settings, database or blob store: fetch state is not remembered (every request is
-    unconditional) and fetched bytes stay in memory. Discovery reads only what the
-    collector's `discover` reads (feeds, indexes, manifests); no document is downloaded.
+    No blob store, and the database only for the portal's shared pace: fetch state is not
+    remembered (every request is unconditional) and fetched bytes stay in memory. Discovery
+    reads only what the collector's `discover` reads (feeds, indexes, manifests); no
+    document is downloaded.
     """
     registry = load_registry()
     try:
@@ -649,12 +657,17 @@ async def _discover(args: argparse.Namespace) -> int:
     found = 0
     kinds: dict[DocRefKind, int] = dict.fromkeys(DocRefKind, 0)
     works: set[str] = set()
-    async with Fetcher(
-        source.config.host_policies(),
-        blobstore,
-        transport=discovery_transport(),
-        clock=discovery_clock(),
-    ) as fetcher:
+    clock = discovery_clock()
+    async with (
+        command_pace(f"lawc discover {source.key}", clock) as pace,
+        Fetcher(
+            source.config.host_policies(),
+            blobstore,
+            transport=discovery_transport(),
+            clock=clock,
+            pace=pace,
+        ) as fetcher,
+    ):
         http = SourceHttp(fetcher, blobstore)
         collector = source.create(http)
         try:
@@ -712,12 +725,17 @@ async def _count(args: argparse.Namespace) -> int:
         return EXIT_USAGE
 
     blobstore = InMemoryBlobStore()
-    async with Fetcher(
-        source.config.host_policies(),
-        blobstore,
-        transport=discovery_transport(),
-        clock=discovery_clock(),
-    ) as fetcher:
+    clock = discovery_clock()
+    async with (
+        command_pace(f"lawc count {source.key}", clock) as pace,
+        Fetcher(
+            source.config.host_policies(),
+            blobstore,
+            transport=discovery_transport(),
+            clock=clock,
+            pace=pace,
+        ) as fetcher,
+    ):
         # The same class as `offline`, which is a CountsWorks.
         collector = cast(CountsWorks, source.create(SourceHttp(fetcher, blobstore)))
         try:
@@ -1340,6 +1358,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await _publish(args, settings)
     if args.command == "runs":
         return await _runs(args, settings)
+    if args.command == "rates":
+        return await run_rates(args, settings, load_registry(), _error)
     if args.command == "keys":
         return await _keys(args, settings)
     if args.command == "accounts":

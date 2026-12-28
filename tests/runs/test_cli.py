@@ -22,6 +22,7 @@ from lawc.config import Settings, get_settings
 from lawc.db.models import ChangeEvent, Run, RunKind, RunVerdict
 from lawc.db.models.healer import Incident
 from lawc.db.session import create_session_factory
+from lawc.fetch import ManualClock
 from lawc.healer.incidents import (
     IncidentMetrics,
     IncidentRecord,
@@ -622,12 +623,13 @@ async def test_a_busy_source_exits_3(
 
 @pytest.fixture
 def discover_api(toy_api: "ToyApi", monkeypatch: pytest.MonkeyPatch) -> "ToyApi":
-    """`lawc discover` talks to the toy API, and may not open Postgres or Garage."""
+    """`lawc discover` talks to the toy API, at a pace in memory, and may not open Garage."""
 
     def no_environment(settings: Settings) -> RunEnvironment:
-        raise AssertionError("lawc discover must not open the database or the blob store")
+        raise AssertionError("lawc discover must not open the blob store")
 
     monkeypatch.setattr(cli, "discovery_transport", toy_api.transport)
+    monkeypatch.setattr(cli, "discovery_clock", ManualClock)
     monkeypatch.setattr(cli, "open_environment", no_environment)
     return toy_api
 
@@ -709,6 +711,7 @@ async def test_discover_through_a_backfill_only_route_is_a_usage_error(
         return httpx2.Response(500)
 
     monkeypatch.setattr(cli, "discovery_transport", lambda: httpx2.MockTransport(handler))
+    monkeypatch.setattr(cli, "discovery_clock", ManualClock)
     args = ["discover", "eu_cellar", "--date", "2026-12-16", "--route", "sparql-acts-in-force"]
     assert await cli.main_async(args) == 2
     err = capsys.readouterr().err
