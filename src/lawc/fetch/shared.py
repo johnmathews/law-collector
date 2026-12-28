@@ -451,7 +451,7 @@ class SharedPace:
     def _outside_the_pool(self) -> async_sessionmaker[AsyncSession]:
         """Sessions with a new connection each. After a network fault every connection in the
         pool can be dead without a sign, and each would cost a refusal one hanging try."""
-        engine = self._sessions.kw.get("bind")
+        engine = getattr(self._sessions, "kw", {}).get("bind")
         if not isinstance(engine, AsyncEngine):
             return self._sessions
         return create_session_factory(create_async_engine(engine.url, poolclass=NullPool))

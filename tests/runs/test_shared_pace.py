@@ -672,7 +672,6 @@ class Failing:
 
     def __init__(self, sessions: Sessions, error: Exception, times: int) -> None:
         self.sessions, self.error, self.left = sessions, error, times
-        self.kw: dict[str, Any] = {}
 
     def __call__(self) -> AsyncSession:
         if self.left > 0:
