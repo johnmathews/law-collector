@@ -21,6 +21,8 @@ portals with a graph per portal, from two pictures.
   Grafana's first reminder. A second message, "resolved", follows and means nothing more.
 - **Problems are counted per day in the database,** with the day as a label. Prometheus cannot give the
   count of a day in Amsterdam: its days begin at midnight UTC, and it knows nothing from before the metric.
+- **The dashboard counts the rows of the problems,** not the sums per five minutes. There a 503 that asks
+  for a pause is two signs, a server error and a pause, and the first version showed it as two problems.
 - **The dashboard was tried in Grafana 13.0.2 with made-up numbers**, not yet with the worker's: all states, a
   portal without problems, and one portal chosen.
 - **Going back to migration `0009` keeps an ended pause** as a note, with who, why and when.

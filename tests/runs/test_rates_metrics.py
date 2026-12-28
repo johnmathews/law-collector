@@ -13,8 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from lawc import cli
-from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchHostEventKind, FetchSlot
-from lawc.fetch import HostPolicy
+from lawc.db.models.fetch import (
+    FetchHost,
+    FetchHostEvent,
+    FetchHostEventKind,
+    FetchIssue,
+    FetchSlot,
+)
+from lawc.fetch import FetchOutcome, HostPolicy
 from lawc.fetch.pace import RUN_PATIENCE
 from lawc.runs import rates_metrics
 from lawc.runs.rates import AMSTERDAM
@@ -67,45 +73,52 @@ async def test_at_half_speed_the_rate_set_is_still_shown_in_full(sessions: Sessi
     assert series("lawc_fetch_host_rate") == {(): 48}
 
 
-async def test_the_problems_are_counted_per_day_in_amsterdam_over_seven_days(
+async def test_each_problem_counts_once_per_day_in_amsterdam_over_seven_days(
     sessions: Sessions,
 ) -> None:
     today = datetime.now(AMSTERDAM).replace(hour=0, minute=0, second=0, microsecond=0)
     days = [today - timedelta(days=ago) for ago in range(7)]  # each its own midnight
-    slots = {
-        today: {"server_errors": 1},
-        days[1]: {"server_errors": 2, "refusals": 1},
-        today - timedelta(minutes=5): {"server_errors": 4, "pauses": 1},  # still yesterday
-        days[6]: {"no_answer": 5},
-        days[6] - timedelta(minutes=5): {"no_answer": 100},  # an eighth day
-    }
+    late = timedelta(minutes=5)
+    problems = [
+        (today, 503, FetchOutcome.ERROR),
+        (today, 503, FetchOutcome.THROTTLED),  # it asked for a pause, and is one problem
+        (days[1], 429, FetchOutcome.THROTTLED),
+        (days[1], 403, FetchOutcome.BLOCKED),
+        (days[1], 503, FetchOutcome.BLOCKED),  # a bot check can have any status
+        (today - late, 500, FetchOutcome.ERROR),  # still yesterday
+        (days[6], None, FetchOutcome.ERROR),
+        (days[6], 406, FetchOutcome.ERROR),
+        (days[6] - late, None, FetchOutcome.ERROR),  # an eighth day
+    ]
     async with sessions.begin() as session:
-        for at, problems in slots.items():
+        for at, status, outcome in problems:
             session.add(
-                FetchSlot(
+                FetchIssue(
                     host=EU,
-                    started_at=at,
+                    at=at,
+                    url="https://portal.example/a",
+                    status=status,
+                    outcome=outcome,
                     rate_per_minute=48,
-                    requests=200,
-                    statuses={},
-                    **problems,
+                    detail="why",
                 )
             )
-    rates_metrics.HOST_PROBLEMS.labels(EU, "pauses", "2020-01-01").set(3)  # left by an older day
+    rates_metrics.HOST_PROBLEMS.labels(EU, "refused", "2020-01-01").set(3)  # left by an older day
     await show_pace(sessions, POLICIES)
     found = {
         (dict(labels)["day"], dict(labels)["kind"]): value
         for labels, value in series("lawc_fetch_host_problems").items()
     }
-    kinds = ("server_errors", "no_answer", "pauses", "refusals")
+    kinds = ("server_error", "no_answer", "told_to_wait", "refused", "other")
     names = [f"{day:%Y-%m-%d}" for day in days]
     assert set(found) == {(day, kind) for day in names for kind in kinds}
     assert {at: count for at, count in found.items() if count} == {
-        (names[0], "server_errors"): 1,
-        (names[1], "server_errors"): 6,
-        (names[1], "refusals"): 1,
-        (names[1], "pauses"): 1,
-        (names[6], "no_answer"): 5,
+        (names[0], "server_error"): 2,
+        (names[1], "server_error"): 1,
+        (names[1], "told_to_wait"): 1,
+        (names[1], "refused"): 2,
+        (names[6], "no_answer"): 1,
+        (names[6], "other"): 1,
     }
 
 

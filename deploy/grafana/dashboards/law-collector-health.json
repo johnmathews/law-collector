@@ -486,7 +486,7 @@
       "id": 18,
       "type": "table",
       "title": "Portals now (requests a minute)",
-      "description": "The rate set (at half speed a portal is asked at half of it), the rate reached over the last hour while requests went out (0: none did), and the ceiling a rate can be set to. Problems: server errors, no answer, told to wait and refused, over seven days with today. `lawc rates show <portal>` has the details.",
+      "description": "The rate set (at half speed a portal is asked at half of it), the rate reached over the last hour while requests went out (0: none did), and the ceiling a rate can be set to. Problems: every bad answer of seven days with today, each counted once. `lawc rates show <portal>` has the details.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -864,7 +864,7 @@
       "id": 20,
       "type": "barchart",
       "title": "Problems per day",
-      "description": "Of the portals chosen above, over the last seven days in Amsterdam, whatever the time range. Refused: a bot check or a 403.",
+      "description": "Of the portals chosen above, over the last seven days in Amsterdam, whatever the time range. Each counts once. Told to wait: a 429. Refused: a bot check or a 403. Other: any other status that is no success, except 404 and 410.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -916,17 +916,19 @@
             "excludeByName": {},
             "indexByName": {
               "day\\kind": 0,
-              "server_errors": 1,
+              "server_error": 1,
               "no_answer": 2,
-              "pauses": 3,
-              "refusals": 4
+              "told_to_wait": 3,
+              "refused": 4,
+              "other": 5
             },
             "renameByName": {
               "day\\kind": "day",
-              "server_errors": "server errors",
+              "server_error": "server errors",
               "no_answer": "no answer",
-              "pauses": "told to wait",
-              "refusals": "refused"
+              "told_to_wait": "told to wait",
+              "refused": "refused",
+              "other": "other"
             }
           }
         },
@@ -1023,6 +1025,21 @@
                 "value": {
                   "mode": "fixed",
                   "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "other"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
                 }
               }
             ]

@@ -9,11 +9,17 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime, time, timedelta
 
 from prometheus_client import Gauge
-from sqlalchemy import ColumnElement, Date, cast, func, literal_column, select
+from sqlalchemy import Date, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchHostEventKind, FetchSlot
-from lawc.fetch import HostPolicy, rules
+from lawc.db.models.fetch import (
+    FetchHost,
+    FetchHostEvent,
+    FetchHostEventKind,
+    FetchIssue,
+    FetchSlot,
+)
+from lawc.fetch import FetchOutcome, HostPolicy, rules
 from lawc.runs.rates import AMSTERDAM, AtRate, HostRate, by_rate, overview, when
 
 LONG_PAUSE_SECONDS = 3600
@@ -26,7 +32,7 @@ so one that changed would arrive as a second message."""
 COMPARED_WITH = timedelta(days=30)
 CAUSE_LIMIT = 200
 PROBLEM_DAYS = 7
-_KINDS = ("server_errors", "no_answer", "pauses", "refusals")
+_KINDS = ("server_error", "no_answer", "told_to_wait", "refused", "other")
 
 HOST_CLOSED = Gauge(
     "lawc_fetch_host_closed",
@@ -126,24 +132,32 @@ def _state(line: HostRate) -> str:
 
 
 async def _problems(session: AsyncSession, line: HostRate) -> Mapping[tuple[str, str], int]:
-    """The problems per kind and day, with a 0 for a day without: a graph needs every day."""
+    """The problems per kind and day, with a 0 for a day without: a graph needs every day.
+    Each counts once, unlike in `fetch_slot`, where a 503 that asks for a pause is two signs."""
     today = line.now.astimezone(AMSTERDAM).date()
     days = [today - timedelta(days=ago) for ago in range(PROBLEM_DAYS)]
     counts = {(kind, day.isoformat()): 0 for day in days for kind in _KINDS}
-    zone: ColumnElement[str] = literal_column(f"'{AMSTERDAM.key}'")
-    day = cast(func.timezone(zone, FetchSlot.started_at), Date)
+    status = FetchIssue.status
+    kind = case(
+        (FetchIssue.outcome == FetchOutcome.BLOCKED, "refused"),
+        (status.is_(None), "no_answer"),
+        (status == 429, "told_to_wait"),
+        (status >= 500, "server_error"),
+        else_="other",
+    )
     for row in await session.execute(
         select(
-            day.label("day"), *(func.sum(getattr(FetchSlot, kind)).label(kind) for kind in _KINDS)
+            kind.label("kind"),
+            cast(func.timezone(AMSTERDAM.key, FetchIssue.at), Date).label("day"),
+            func.count().label("problems"),
         )
         .where(
-            FetchSlot.host == line.host,
-            FetchSlot.started_at >= datetime.combine(days[-1], time(), AMSTERDAM),
+            FetchIssue.host == line.host,
+            FetchIssue.at >= datetime.combine(days[-1], time(), AMSTERDAM),
         )
-        .group_by(day)
+        .group_by("kind", "day")
     ):
-        for kind in _KINDS:
-            counts[kind, row.day.isoformat()] = int(getattr(row, kind))
+        counts[row.kind, row.day.isoformat()] = row.problems
     return counts
 
 
