@@ -158,15 +158,20 @@ def formula(element: ET.Element, before: str, leaf: Leaf) -> Line:
 
 def _ends_in_words(element: ET.Element) -> bool:
     """Whether the last text is words outside any emphasis, as in `is expressed i`: the
-    publisher now and then ends a formula in the middle of a word. Words under a fraction
-    bar are a part of the fraction."""
-    barred = any(map(_is_bar, element))
-    while len(element) and not element[-1].tail:
+    publisher now and then ends a formula in the middle of a word. Words in a fraction, a
+    script or a root are a part of that."""
+    while _is_plain(element):
+        if not len(element) or element[-1].tail:
+            text = element[-1].tail if len(element) else element.text
+            return _CUT_WORD.search(text or "") is not None
         element = element[-1]
-        barred = barred or any(map(_is_bar, element))
-    text = element[-1].tail if len(element) else element.text
-    plain = element.tag in ("EXPR", *FORMULAS)
-    return plain and not barred and _CUT_WORD.search(text or "") is not None
+    return False
+
+
+def _is_plain(element: ET.Element) -> bool:
+    """An expression without brackets or a fraction bar of its own."""
+    groups = element.tag in ("EXPR", *FORMULAS) and element.get("TYPE") not in _BRACKETS
+    return groups and not any(map(_is_bar, element))
 
 
 def _in_front(
