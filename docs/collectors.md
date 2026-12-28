@@ -580,7 +580,7 @@ unknown run, another source's, unfinished, not succeeded, no window, a re-parse)
 | a later run still running, or with no `withdrawn` count (both modes) | it may yet withdraw, or its withdrawals are unknown | waiting for it to finish, or collecting the window again |
 | a later run with `withdrawn` above 0, unless `publishable` with `unknown_withdrawals` 0 (both modes) | a withdrawal of a never-published work writes no tombstone | collecting the window again |
 | run N's own `withdrawn` above 0, or missing (both modes; for `--all`, any) | a re-parse re-stages no withdrawal | collecting the window again |
-| any `fetch_outcomes.blocked`, whatever the verdict | the source refused requests: the collection is incomplete | waiting for the next run (the portal must be open again); never working around a block |
+| any `fetch_outcomes.blocked`, whatever the verdict | the source refused requests: the collection is incomplete | `lawc rates`: only the owner opens the portal. Then collecting the window again |
 
 **A limit: release and republish.** The withdrawal check runs when the re-parse starts
 and again under the lock, not later. A re-parse run that ends `held` (the unverified or

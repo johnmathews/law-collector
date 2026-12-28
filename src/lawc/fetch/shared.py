@@ -22,7 +22,13 @@ from sqlalchemy import bindparam, func, select, text
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool
 
 from lawc.db.models.fetch import (
     FetchHost,
@@ -31,6 +37,7 @@ from lawc.db.models.fetch import (
     FetchIssue,
     FetchSlot,
 )
+from lawc.db.session import create_session_factory
 from lawc.fetch import rules
 from lawc.fetch.clock import Clock, SystemClock
 from lawc.fetch.errors import HostClosedError, PaceUnavailableError
@@ -48,10 +55,11 @@ DATABASE_LONGEST_SLEEP: Final = 30.0
 REFUSAL_RETRY_SECONDS: Final = 1.0
 """A refusal that waits for the database is tried this often: until it is recorded, the
 others can ask."""
-AFTER_OUTAGE_SECONDS = 15.0
+AFTER_OUTAGE_SECONDS = 25.0
 """How long a caller that saw the database away still asks nothing once it is back. A refusal
 that another process met meanwhile is recorded first: its last try can hang for
-`DATABASE_TRY_SECONDS`, and the next comes `REFUSAL_RETRY_SECONDS` later."""
+`DATABASE_TRY_SECONDS` and ten more, in which psycopg tries to cancel it, and the next comes
+`REFUSAL_RETRY_SECONDS` later."""
 LATE_TURNS: Final = 3
 """How many turns in a row are given up for being late. When every commit is slow, the row it
 holds keeps the requests apart."""
@@ -81,7 +89,8 @@ _NEXT = f"last_at + make_interval(secs => 60.0 / ({_RATE}))"
 _TAKE = text(f"""
 WITH locked AS MATERIALIZED (SELECT host FROM fetch_host WHERE host = :host FOR UPDATE),
 moment AS MATERIALIZED (
-    SELECT clock_timestamp() + make_interval(secs => CAST(:ahead AS double precision)) AS now
+    SELECT clock_timestamp() + make_interval(secs => CAST(:ahead AS double precision)) AS now,
+        extract(epoch FROM clock_timestamp() - statement_timestamp()) AS waited
     FROM locked
 )
 UPDATE fetch_host SET last_at = moment.now FROM moment
@@ -89,7 +98,8 @@ WHERE host = :host
   AND closed_at IS NULL
   AND (paused_until IS NULL OR paused_until <= moment.now)
   AND (last_at IS NULL OR {_NEXT} <= moment.now OR last_at > moment.now + interval '5 seconds')
-RETURNING {_RATE} AS rate, rate_per_minute AS stored""")  # noqa: S608 - fixed text
+RETURNING {_RATE} AS rate, rate_per_minute AS stored,
+    CAST(moment.waited AS double precision) AS waited""")  # noqa: S608 - fixed text
 _LOOK = text(f"""{_MOMENT}
 SELECT moment.now AS now, closed_at, closed_by, closed_reason, paused_until, pause_reason,
     CAST(extract(epoch FROM {_NEXT} - moment.now) AS double precision) AS turn_in
@@ -182,6 +192,8 @@ class SharedPace:
         self._closed: dict[str, str] = {}
         self._charged: dict[str, datetime] = {}
         self._warned: defaultdict[str, set[int]] = defaultdict(set)
+        self._late: defaultdict[str, int] = defaultdict(int)  # late turns in a row, by host
+        self._away = False  # whether the last try of any request found no database
         self._back_at: float | None = None  # when the database was back after an outage
 
     @asynccontextmanager
@@ -195,7 +207,6 @@ class SharedPace:
             yield Turn(rate=rate)
 
     async def _turn(self, host: str, policy: HostPolicy) -> int:
-        late = 0
         while True:
             self._stop_if_closed(host)
             asked = await self._patiently(host, lambda session: self._ask(session, host, policy))
@@ -207,15 +218,21 @@ class SharedPace:
                 await self._clock.sleep(min(max(asked.wait, 0.005), LOOK_AGAIN_SECONDS))
             elif (rest := self._rest_after_outage()) > 0:
                 await self._clock.sleep(rest)
-            elif late < LATE_TURNS and self._clock.monotonic() - asked.taken > 60 / asked.rate:
-                late += 1  # a slow commit: the next turn may be another process's already
-            else:
+            elif not self._is_late(host, asked.rate, asked.taken):
                 self._warn_of_a_wrong_rate(host, policy, asked.stored)
                 return asked.rate
 
     def _stop_if_closed(self, host: str) -> None:
         if host in self._closed:
             raise HostClosedError(host, f"{host} is closed: {self._closed[host]}")
+
+    def _is_late(self, host: str, rate: int, taken: float) -> bool:
+        """Whether a turn arrived when the next one may be another process's already."""
+        if self._clock.monotonic() - taken <= 60 / rate:
+            self._late[host] = 0
+            return False
+        self._late[host] += 1
+        return self._late[host] <= LATE_TURNS
 
     def _rest_after_outage(self) -> float:
         if self._back_at is None:
@@ -231,8 +248,11 @@ class SharedPace:
             "start": policy.start_per_minute,
             "ceiling": policy.ceiling,
         }
+        await session.connection()  # so that making one does not count as lateness
+        started = self._clock.monotonic()
         if (turn := (await session.execute(_TAKE, values)).one_or_none()) is not None:
-            return _Asked(rate=turn.rate, stored=turn.stored, taken=self._clock.monotonic())
+            # The turn counts from when it had the row, however late the answer arrives.
+            return _Asked(rate=turn.rate, stored=turn.stored, taken=started + turn.waited)
         row = (await session.execute(_LOOK, values)).one_or_none()
         if row is None:
             await add_host(session, host)
@@ -395,19 +415,19 @@ class SharedPace:
         to ten minutes with growing waits, or without end and each second. A backup or an
         update of the database must not end a long run."""
         started, delay, quiet_until = self._clock.monotonic(), 1.0, 0.0
-        failed = False
+        sessions = self._sessions if give_up else self._outside_the_pool()
         while True:
             try:
                 async with asyncio.timeout(DATABASE_TRY_SECONDS):
-                    async with self._sessions() as session, session.begin():
+                    async with sessions() as session, session.begin():
                         result = await query(session)
-                if failed:
-                    self._back_at = self._clock.monotonic()
+                if self._away:
+                    self._away, self._back_at = False, self._clock.monotonic()
                 return result
             except (DBAPIError, PoolTimeoutError, TimeoutError) as error:
                 if not _is_away(error):
                     raise
-                failed = True
+                self._away = True
                 away = self._clock.monotonic() - started
                 if give_up and away >= DATABASE_AWAY_SECONDS:
                     msg = (
@@ -427,6 +447,14 @@ class SharedPace:
                     quiet_until = away + delay
                     delay = min(2 * delay, DATABASE_LONGEST_SLEEP)
             await self._clock.sleep(pause)
+
+    def _outside_the_pool(self) -> async_sessionmaker[AsyncSession]:
+        """Sessions with a new connection each. After a network fault every connection in the
+        pool can be dead without a sign, and each would cost a refusal one hanging try."""
+        engine = self._sessions.kw.get("bind")
+        if not isinstance(engine, AsyncEngine):
+            return self._sessions
+        return create_session_factory(create_async_engine(engine.url, poolclass=NullPool))
 
 
 def _is_away(error: Exception) -> bool:

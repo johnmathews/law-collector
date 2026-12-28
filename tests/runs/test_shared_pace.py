@@ -588,6 +588,7 @@ async def test_turns_that_waited_for_the_row_keep_their_distance(
     await asyncio.gather(*waiting)
     for engine in engines:
         await engine.dispose()
+    assert len(await turn_log.given()) == 3, "the wait for the row does not make a turn late"
     # 120 a minute is one each half second. A little less for the trigger's own time.
     assert min(gaps(await turn_log.given())) >= 0.4
 
@@ -616,15 +617,37 @@ async def test_a_turn_that_arrives_too_late_is_not_used(
     assert len(await turn_log.counts_from()) == 2
 
 
+async def test_a_late_answer_makes_a_turn_late_as_well(
+    sessions: Sessions, turn_log: "TurnLog"
+) -> None:
+    """The row was changed long before the caller heard of it."""
+    await put(sessions)
+    left = 1
+
+    @event.listens_for(sessions.kw["bind"].sync_engine, "after_cursor_execute")
+    def wait(connection: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        nonlocal left
+        if left > 0 and "SET last_at" in statement:
+            left -= 1
+            connection.exec_driver_sql("SELECT pg_sleep(1.2)")
+
+    async with make(sessions).slot(HOST, POLICY):
+        pass
+    assert len(await turn_log.counts_from()) == 2
+
+
 async def test_when_every_commit_is_slow_the_requests_still_go_out(
     sessions: Sessions, turn_log: "TurnLog"
 ) -> None:
     """Each turn holds the row until its commit, so they cannot come too close together."""
     await put(sessions)
     slow_commits(sessions, 0.15, times=100)
-    async with make(sessions).slot(HOST, FAST):
-        pass
-    assert len(await turn_log.counts_from()) == 1 + shared.LATE_TURNS
+    pace = make(sessions)
+    for _ in range(3):
+        async with pace.slot(HOST, FAST):
+            pass
+    # Three turns are given up once, and not again for each request.
+    assert len(await turn_log.counts_from()) == 3 + shared.LATE_TURNS
 
 
 async def test_a_refusal_that_comes_while_a_turn_is_asked_stops_that_turn(
@@ -649,6 +672,7 @@ class Failing:
 
     def __init__(self, sessions: Sessions, error: Exception, times: int) -> None:
         self.sessions, self.error, self.left = sessions, error, times
+        self.kw: dict[str, Any] = {}
 
     def __call__(self) -> AsyncSession:
         if self.left > 0:
@@ -704,6 +728,37 @@ async def test_a_bot_check_waits_for_the_database_as_long_as_it_takes(
     assert "x-amzn-waf-action" in first.getMessage()  # said before the first try
     with pytest.raises(HostClosedError):
         await ask(make(sessions))
+
+
+async def test_a_refusal_does_not_need_a_connection_of_the_pool(fresh_database_url: str) -> None:
+    """After a network fault the pool is full of connections that never answer again. Each
+    would cost a try of ten seconds or more."""
+    engine = create_async_engine(fresh_database_url, pool_size=1, max_overflow=0)
+    pace = make(create_session_factory(engine))
+    async with pace.slot(HOST, POLICY) as turn:
+        pass
+    async with asyncio.timeout(20), engine.connect():  # the only one
+        await pace.answered(HOST, POLICY, turn, BOT_CHECK)
+    assert (await row(create_session_factory(engine))).closed_reason == BOT_CHECK.reason
+    await engine.dispose()
+
+
+async def test_every_request_of_a_process_rests_after_an_outage(sessions: Sessions) -> None:
+    """One request met the outage and sleeps before its next try. Another one asks for the
+    first time when the database is back: the refusal of a third may still be on its way."""
+    away = failing(sessions, GONE, 1)
+    clock = SkippingClock()
+    pace = make(away, clock)
+    policy = POLICY.model_copy(update={"max_concurrency": 2})
+    async with pace.slot(HOST, policy) as turn:
+        away.left = 1
+        first = asyncio.create_task(pace.answered(HOST, policy, turn, answer()))
+        while away.left:
+            await asyncio.sleep(0)
+        before = clock.ahead
+        async with pace.slot(HOST, policy):
+            assert clock.ahead - before >= shared.AFTER_OUTAGE_SECONDS - 1
+        await first
 
 
 async def test_after_an_outage_a_refusal_is_recorded_before_anybody_asks(

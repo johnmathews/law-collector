@@ -216,9 +216,10 @@ async def run_env(
 
 _NOTE_TURNS = (
     "CREATE TABLE turn_log (id bigint GENERATED ALWAYS AS IDENTITY, counts_from timestamptz, "
-    "given timestamptz)",
+    "given timestamptz, closed boolean)",
     "CREATE FUNCTION note_turn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
-    "INSERT INTO turn_log (counts_from, given) VALUES (new.last_at, clock_timestamp()); "
+    "INSERT INTO turn_log (counts_from, given, closed) "
+    "VALUES (new.last_at, clock_timestamp(), new.closed_at IS NOT NULL); "
     "RETURN NULL; END $$",
     "CREATE TRIGGER note_turn AFTER UPDATE OF last_at ON fetch_host "
     "FOR EACH ROW EXECUTE FUNCTION note_turn()",
@@ -239,6 +240,11 @@ class TurnLog:
 
     async def given(self) -> list[float]:
         return await self._times("SELECT extract(epoch FROM given) FROM turn_log ORDER BY id")
+
+    async def at_a_closed_host(self) -> int:
+        async with self._engine.connect() as connection:
+            count = await connection.scalar(text("SELECT count(*) FROM turn_log WHERE closed"))
+        return count or 0
 
     async def _times(self, query: str) -> list[float]:
         async with self._engine.connect() as connection:

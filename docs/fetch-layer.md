@@ -96,9 +96,10 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
 - **The state is one row of `fetch_host`.** One `UPDATE` takes the host's turn when the host is
   open, no pause runs, and the gap since the last request of any process is over
   (`lawc.fetch.shared.SharedPace`). Postgres's clock decides, and requests are evenly spaced.
-- **A turn that arrives late is not used.** When a commit takes longer than the gap, the next process
-  may have its turn already, so the first one asks for a new turn. After three late turns in a row it
-  goes on: then every commit is slow, and each turn holds the row until its commit.
+- **A turn that arrives late is not used.** When the answer or the commit takes longer than the gap,
+  the next process may have its turn already, so the first one asks for a new turn. After three late
+  turns in a row it goes on until one is in time: then every commit is slow, and each turn holds the
+  row until its commit.
 - **A change counts at the next request.** A process that waits looks again every 5 seconds, so a
   new rate, a pause or a closed host reaches it within that time.
 - **The rate in force:** the rate the owner set, or the start rate when none is set. A value below 1
@@ -144,11 +145,13 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
 - It counts from its status and headers. Its body is evidence only: it gets 5 seconds, and may break off.
 - It is written to the log first, and then stored. While Postgres is away the process tries again
   each second, without end. Nobody can ask the host in that time.
-- **Once Postgres is back,** a process that noticed the outage sends nothing for 15 seconds. The
-  refusal is stored first: a last try can hang for 10 seconds, and the next one follows a second
-  later.
-- **What remains:** a process that did not notice the outage, such as one that just started, can send
-  requests until the refusal is stored. That is about a second, or 11 when the last try hangs.
+- Each try has a new connection. After a network fault the open ones can be dead without a sign.
+- **Once Postgres is back,** a run or command that noticed the outage sends nothing for 25 seconds. The
+  refusal is stored first: a last try can hang for up to 20 seconds, and the next follows a second later.
+- **What remains:** a run that did not notice the outage, such as one that just started, can send
+  requests until the refusal is stored. That is about a second after a restart of Postgres. When a
+  network fault cut the last try off in its query, it was 16 seconds, or 32 requests at 120 a minute
+  (measured), and it can be 21.
 - A process that is stopped meanwhile tries for 10 more seconds. If that fails, the log names the
   command that closes the host by hand.
 

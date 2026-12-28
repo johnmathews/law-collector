@@ -354,8 +354,8 @@ MAX_LISTED = 20
 
 def _refuse_blocked_for_all(run_id: int, stats: dict[str, Any]) -> None:
     """`--all` never re-reads a run the source refused, whatever its stored verdict: its
-    collection is incomplete, and the blocked rule's answer is to wait, never to work
-    around the block."""
+    collection is incomplete, and only the owner opens a portal that refused, never by
+    working around the block."""
     outcomes = stats.get("fetch_outcomes")
     blocked = outcomes.get("blocked", 0) if isinstance(outcomes, dict) else 0
     if isinstance(blocked, int) and blocked > 0:
@@ -363,7 +363,8 @@ def _refuse_blocked_for_all(run_id: int, stats: dict[str, Any]) -> None:
         msg = (
             f"run {run_id}: the source refused {blocked} {requests} (a WAF, a bot challenge "
             "or HTTP 403), so the run is incomplete and --all cannot re-read it. Never work "
-            "around a block: wait for the next run, and if it persists, ask the source's owner"
+            "around a block: `lawc rates` shows whether the portal is still closed, and only "
+            "the owner opens it. Then collect the window again"
         )
         raise ReparseRefusedError(msg)
 

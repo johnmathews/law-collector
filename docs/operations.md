@@ -864,7 +864,8 @@ order by r.id;
 ```
 
 Backfill windows that were blocked or held. A held run keeps its staged documents whatever
-the value; a blocked one loses them sooner, and its window is collected again anyway.
+the value. A blocked one loses them some time after its portal was opened again: continue it
+before that with `--reuse-run`, or collect its window again (§2.1).
 
 ```sql
 select r.id, s.key, r.verdict, r.verdict_reason, r.started_at, r.finished_at,

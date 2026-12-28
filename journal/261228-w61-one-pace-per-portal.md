@@ -49,9 +49,13 @@ the alert "portal closed". The [design](../docs/specs/261228-request-rates.md) h
 
 - **A bot check met while Postgres was away was stored too late.** The tries came up to 30 seconds
   apart, and in a test the other process sent 50 requests in that time. The refusal is now tried each
-  second, and every process that noticed the outage waits 15 seconds before it asks again. In the same
-  test the other process now sends none.
-- **A slow commit put two requests together.** A turn that arrives later than the gap is given up.
+  second, and a run that noticed the outage waits 25 seconds before it asks again. In the same test the
+  other process now sends none.
+- **The first fix held only for a restart.** After a network fault the connections in the pool are dead
+  without a sign, and each cost a hanging try: 48 seconds with three of them. A refusal now gets a new
+  connection each time. The worst case measured is 16 seconds.
+- **A slow commit or a late answer put two requests together.** A turn that arrives later than the gap
+  is given up, three in a row at most.
 - **Several texts told the operator to wait for the next run.** That is no longer enough: the portal
   stays closed until the owner opens it. The alert, the verdict and the documents now say so.
 - Tests that measured the distance between requests with their own clock could fail on a busy machine.

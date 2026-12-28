@@ -214,11 +214,8 @@ async def test_after_a_bot_check_to_one_nobody_asks_again(
     async with sessions() as session:
         host = (await session.scalars(select(FetchHost))).one()
     assert host.closed_by in {"a", "b"}
-    assert host.closed_at is not None
-    given = await turn_log.counts_from()
-    assert asked <= len(given), "no request without a turn"
-    # One turn can fall between the reading of the clock and the lock on the row.
-    assert len([turn for turn in given if turn > host.closed_at.timestamp()]) <= 1
+    assert asked <= len(await turn_log.given()), "no request without a turn"
+    assert await turn_log.at_a_closed_host() == 0
 
 
 async def test_a_killed_process_does_not_hold_up_the_other(portal: Portal, start: Start) -> None:
