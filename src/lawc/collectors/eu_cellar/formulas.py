@@ -98,9 +98,9 @@ class Line:
     number: bool  # whether it is a fraction of figures only, `1/2`
     cut: bool  # whether it ends in words, so that a letter behind it is the rest of a word
 
-    def followed_by(self, character: str, *, in_formula: bool = False) -> str:
-        """The text, when this character comes right behind it, in a formula or in words."""
-        if self.cut and character.islower() and not (self.displayed or in_formula):
+    def followed_by(self, character: str) -> str:
+        """The text, when this character comes right behind it."""
+        if self.cut and character.islower() and not self.displayed:
             return self.text
         word = character.isalnum()
         touched = (
