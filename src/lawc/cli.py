@@ -55,7 +55,11 @@ Sources:
                                  --all, every document of a quarantined backfill
                                  (docs/collectors.md §6.1)
     lawc rates                   how fast each portal is asked, and its ceiling
-    lawc rates set <host> <rate> | close <host> | open <host> --rate N | note <host>
+    lawc rates show <host> [--last N]
+                                 what the portal answered at each rate, its problems, and
+                                 every change
+    lawc rates set <host> <rate> | close <host> | open <host> --rate N | resume <host>
+               | note <host>
                                  change it while runs collect; each asks --by and --why
                                  (docs/operations.md §2)
     lawc runs cancel <run_id> [--reason TEXT]
