@@ -730,14 +730,17 @@ async def test_a_bot_check_waits_for_the_database_as_long_as_it_takes(
         await ask(make(sessions))
 
 
-async def test_a_refusal_does_not_need_a_connection_of_the_pool(fresh_database_url: str) -> None:
+async def test_a_refusal_does_not_need_a_connection_of_the_pool(
+    fresh_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """After a network fault the pool is full of connections that never answer again. Each
     would cost a try of ten seconds or more."""
+    monkeypatch.setattr(shared, "LAST_WORDS_SECONDS", 0.05)
     engine = create_async_engine(fresh_database_url, pool_size=1, max_overflow=0)
     pace = make(create_session_factory(engine))
     async with pace.slot(HOST, POLICY) as turn:
         pass
-    async with asyncio.timeout(20), engine.connect():  # the only one
+    async with asyncio.timeout(8), engine.connect():  # the only one
         await pace.answered(HOST, POLICY, turn, BOT_CHECK)
     assert (await row(create_session_factory(engine))).closed_reason == BOT_CHECK.reason
     await engine.dispose()
