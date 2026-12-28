@@ -5,6 +5,22 @@ portals (M1: Dutch and EU legislation and gazettes), tracks changes at article l
 serves them through a paid API. The global rules in `~/.claude/CLAUDE.md` apply; these add
 to them.
 
+## What we sell (read this first)
+
+Customers pay for **reliability**: one place that handles the complexity of many document
+sources and hides it behind a stable API with service guarantees (coverage, freshness,
+every version kept, honest health status). The scope grows from Dutch and EU law to law
+worldwide, then to other public documents (press releases, terms and conditions, warranty
+documents, consultation papers). So:
+
+- Prefer making existing coverage dependable over adding features or sources.
+- Never trade correctness or completeness for speed, and never publish data the health
+  checks have not passed. Serving the last good data with a clear status beats serving
+  doubtful data.
+- Keep source-specific complexity inside collectors. The API and the data model stay
+  general enough for new jurisdictions and document types; don't hard-code "law" or
+  Dutch/EU assumptions outside a collector.
+
 ## Stack
 
 - Python 3.13, uv (only), ruff, mypy strict, pytest with coverage (90% floor on `lawc`).

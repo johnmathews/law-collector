@@ -11,6 +11,22 @@ runs on the local stack, but is switched off on the home server for now
 ([operations §7](docs/operations.md#7-the-repair-agent)). Design documents live in `docs/`, and
 the development log in `journal/`.
 
+## What we sell
+
+**Reliability, as a service.** Customers pay us so they don't have to deal with dozens of
+inconsistent sources themselves. We are the one place that handles every source's
+formats, outages, quirks and changes, and we hide all of that behind one stable API with
+guarantees they can rely on: complete coverage, fresh data, every version kept, and
+clear warning when something is wrong.
+
+The scope grows beyond law. It starts with legislation and gazettes, then covers law
+from jurisdictions worldwide, and then other public documents: press releases, terms and
+conditions, warranty documents, consultation papers and more.
+
+When choosing between a new feature and making existing coverage more dependable, choose
+dependability. A source that is complete, current and honest about its health is worth
+more than a new source that is not.
+
 ## What it is
 
 law-collector turns messy, inconsistent government portals into one versioned, reliable
