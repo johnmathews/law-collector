@@ -293,6 +293,7 @@ class FormexZip(BoundedZip):
 
     def __init__(self, body: bytes) -> None:
         self._kinds: dict[str, str | None] = {}
+        self._by_file_name: dict[str, str] = {}  # those with a file name of their own
         self._chosen: frozenset[str] | None = None
         self._read: set[str] = set()  # the texts read so far
         self.missing: list[str] = []
@@ -303,6 +304,12 @@ class FormexZip(BoundedZip):
         names = [name for name in self.names() if super(FormexZip, self)._is_read(name)]
         _check_one_each(names)
         self._kinds = {name: _kind(self.head(name)) for name in sorted(names)}
+        by_file_name: dict[str, list[str]] = {}
+        for name in names:
+            by_file_name.setdefault(posixpath.basename(name), []).append(name)
+        self._by_file_name = {
+            file: found[0] for file, found in by_file_name.items() if not found[1:]
+        }
 
     def _is_read(self, name: str) -> bool:
         if self._chosen is not None:
@@ -330,8 +337,7 @@ class FormexZip(BoundedZip):
         for name in (given, posixpath.join(posixpath.dirname(by), given)):
             if name in self._kinds:
                 return name
-        elsewhere = [name for name in self._kinds if posixpath.basename(name) == given]
-        return elsewhere[0] if len(elsewhere) == 1 else None
+        return self._by_file_name.get(given)
 
     def text(self, name: str, depth: int = 0) -> ET.Element:
         """The tree of a file that is read as text, with the files it includes in their

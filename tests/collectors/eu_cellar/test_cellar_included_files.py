@@ -16,6 +16,7 @@ table cells. Three real ZIPs, byte-identical as CELLAR served them:
 
 import io
 import logging
+import posixpath
 import re
 import zipfile
 from collections import Counter
@@ -27,7 +28,7 @@ import pytest
 
 from lawc.collectors.base import NormalizedProvision, ParseError
 from lawc.collectors.eu_cellar import _xml, formex
-from lawc.collectors.eu_cellar.formex import declared_family, read_formex
+from lawc.collectors.eu_cellar.formex import FormexZip, declared_family, read_formex
 
 RECORDED = Path(__file__).with_name("recorded")
 FIXTURES = Path(formex.__file__).with_name("fixtures")
@@ -682,6 +683,26 @@ def test_a_name_in_two_other_folders_is_not_guessed() -> None:
     }
     with pytest.raises(ParseError, match="2 text files that nothing lists or includes"):
         read_formex(zipped(files))
+
+
+def test_names_that_are_nowhere_do_not_go_through_the_whole_zip_each(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The members' file names are read once, not once more for every include not found.
+    files = {"a.doc.xml": sheet(), "act.xml": act("".join(include(f"{n}.xml") for n in range(50)))}
+    files |= {f"x/{n}.toc.xml": "<PUBLICATION/>" for n in range(50)}
+    calls = Counter[str]()
+    basename = posixpath.basename
+
+    def counted(name: str) -> str:
+        calls[name] += 1
+        return basename(name)
+
+    monkeypatch.setattr(posixpath, "basename", counted)
+    archive = FormexZip(zipped(files))
+    archive.text("act.xml")
+    assert len(archive.missing) == 50
+    assert max(calls.values()) == 1
 
 
 def test_two_texts_of_one_name_are_refused() -> None:
