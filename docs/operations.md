@@ -252,11 +252,14 @@ docker compose -f compose.prod.yml run --rm --name lawc-correct \
   worker reparse <source> --expressions /documents.txt
 ```
 
-1. Run `lawc compare` first if you need it: afterwards it cannot call these documents `gone`.
+1. Run `lawc compare` first if you need it: afterwards it cannot call the documents whose text
+   changed `gone`.
 2. Try about 40 documents of every kind first, with at most one that the parser refuses: above
    5% the run is quarantined.
-3. The run is always held. Compare a sample of its staged texts with the published ones, and
-   read `stats.publish` (`corrections`, `unchanged`, `stale`) and `stats.failed_documents`.
+3. The run is always held, and the reason says how many documents failed. Compare a sample of
+   its staged texts with the published ones, and read `stats.publish` (`corrections`,
+   `unchanged`, `stale`) and `stats.corrects` (`unread` names the failed documents, `kept` counts
+   the other fields that read differently and keep their published value).
 4. Release it with `lawc release <run id>`, or leave it: a held run publishes nothing, and its
    staged rows stay until someone deletes them (§10.8). Start no other run of the source in
    between: what that run collects again is newer, and the release leaves it alone.

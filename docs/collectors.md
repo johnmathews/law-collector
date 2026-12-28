@@ -664,27 +664,36 @@ It is a new `backfill` run through the pipeline, staged and judged as any run, a
 held**, whatever its share: nothing changes until a person runs `lawc release`. The hold is in
 the pipeline's own rule, so a publish that the worker takes up after a crash is held too.
 
-- **Checked first.** Each document must be published and not withdrawn, and have stored
-  metadata of its time (below). Otherwise the command exits `2`, names the documents and
+- **Checked first.** Each document must be published, in one work and not withdrawn, and have
+  stored metadata of its time (below). Otherwise the command exits `2`, names the documents and
   writes nothing.
-- **Only the text changes.** The parser also needs the source's metadata of the work, and the
-  published rows hold only a part of it. The source's answers are stored, so each document is
-  read with the newest answer that was stored before the run that published it had finished.
-  Its other fields, its source URL and its `retrieved_at` stay as they are, whatever the source
-  says today.
+- **Only the text changes.** The provisions come from the parser. Every other field of the
+  document and its work keeps its published value, and no alias is added. Where the parser reads
+  such a field differently, the difference is counted and named (`kept`, `kept_in`): a title
+  that a parser fix would change needs another way.
+- **The metadata.** The parser needs the source's metadata of the work, and the published rows
+  hold only a part of it. The source's last answer to each question is stored, so each document
+  is read with the newest answer that was stored before the run that published it had finished.
+  That can be an older one than it was published with, when a later run asked the same question
+  again. So no field is taken from it.
 - **A newer copy is left alone** (`stale`): a run that collected the document in between read
   it with today's parser.
 - **A document that cannot be read** is a counted and named failure, and its published text
   stays: the parser refuses it (`parse`), its raw file is gone (`snapshot_missing`), or its
-  metadata no longer puts it in scope, or puts it in another work (`not_rediscovered`). These
-  count in the health rules, so a short list with more than 5% of them is quarantined.
+  metadata no longer puts it in scope, or puts it in another work (`not_rediscovered`). The
+  health rules count them: the run is quarantined above 5% of `parse`, and above 20% of the
+  other two.
 
-A corrected document gets events with `correction: true`; one that reads the same gets none.
-Both then carry the correction's `run_id`, so `lawc compare` calls such a document `not listed`
-when it leaves the list, not `gone`: compare before correcting.
+A corrected document gets events with `correction: true` and carries the correction's `run_id`,
+so `lawc compare` calls it `not listed` when it leaves the list, not `gone`: compare before
+correcting. A document that reads the same gets no event and keeps its `run_id`.
 
-`stats.corrects` holds `documents`, `answers` (the stored answers read), `missing` (raw files)
-and `not_described`; `stats.window` is null. A correction cannot itself be re-parsed: name the
+The hold's reason says how many documents could not be read and how many read differently in
+another field. `stats.corrects` holds `documents`, `answers` (the stored answers read),
+`missing` (raw files), `not_described`, `kept` (documents by field), and the documents' ids, at
+most 10,000 in each: `unread`, and `kept_in` with the fields of each. The command prints the last
+two as counts. A document that the parser read and the database refused is only in
+`stats.failed_documents`. `stats.window` is null. A correction cannot itself be re-parsed: name the
 documents again.
 
 **Collectors.** It needs `DescribesFromStorage` (`collectors/base.py`): `described_works` says

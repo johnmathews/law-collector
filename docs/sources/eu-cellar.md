@@ -562,7 +562,7 @@ files after a fix of the reader, with no request to CELLAR
 ([collectors §6.4](../collectors.md#64-correcting-published-documents-lawc-reparse---expressions)). A document's id
 is `<CELLAR work id>.<language>`.
 
-- **The metadata** comes from the stored answers of the metadata query, each about up to 40 works.
+- **The metadata** needed to read a file comes from the stored answers of the metadata query, each about up to 40 works.
   Its URL holds the whole query, so the works it describes are read from there. An answer is used
   only while today's query for the same works is the same text: after a change of
   `metadata_query`, older documents cannot be corrected this way and are refused by name.

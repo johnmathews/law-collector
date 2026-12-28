@@ -227,10 +227,14 @@ def _share(review: RunReview) -> str:
 def hold_rule(review: RunReview) -> Verdict | None:
     """`held` when the changed share is above the source's `health.change_threshold`, or
     when the run corrects published documents: a person looks at each correction first."""
-    if CORRECTS in review.run.stats:
+    if (corrects := review.run.stats.get(CORRECTS)) is not None:
+        run = review.run
         return Verdict(
             RunVerdict.HELD,
-            f"{_share(review)}; a correction of published documents is always held: check the "
+            f"{_share(review)}; {run.failed_count} of {run.discovered_count} documents could not "
+            f"be read and stay as they are, and {len(corrects.get('kept_in', ()))} read "
+            "differently in a field other than the text, which keeps its published value; "
+            "a correction of published documents is always held: check the "
             "change summary in the run's stats and a sample of the staged texts, then publish "
             f"it with `lawc release {review.run.id}`",
         )

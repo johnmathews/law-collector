@@ -8,23 +8,27 @@ person releases it (`lawc release`), and only then does the text change, all in 
 
 - **No request leaves.** The run has the re-parse's transport (`StoredResponses`), which has no
   network code. It writes no `fetch_state`, no raw file and no raw file row.
-- **Only the text changes.** The parser also needs the source's metadata of the work, of which
-  the published rows hold a part. The source's own answers are stored: a document is read with
-  the newest answer about its work that was stored before the run that published it had
-  finished. Its other fields then come out as they are, whatever the source says today. It
-  keeps its source URL and `retrieved_at` too.
+- **Only the text changes.** A correction takes the provisions from the parser and every other
+  field of the document and its work from the published rows, and adds no alias. Where the
+  parser reads another field differently, the published value is kept, and the difference is
+  counted and named (`kept`).
+- **The source's metadata** of the work is needed to parse at all. Its answers are stored, one
+  for each question: a document is read with the newest answer about its work that was stored
+  before the run that published it had finished. It need not be the one it was published with
+  (a later run can have replaced that), which is why no field is taken from it.
 - **A newer text is never overwritten.** Publish leaves a document alone when the published
   copy was retrieved after this one (`stale`): a run that collected it in between read it with
   today's parser, or with a newer file.
 - **Checked before anything is written** (`ReparseRefusedError`, which names the documents):
-  each one is published, not withdrawn, and has a stored answer of its time.
+  each one is published in one work, not withdrawn, and has a stored answer of its time.
 - **A document that cannot be read** is a counted and named failure, and its published text
   stays: the parser refuses it, its raw file is gone (`snapshot_missing`), or its metadata no
-  longer puts it in scope, or puts it in another work (`not_rediscovered`).
+  longer puts it in scope, or puts it in another work (`not_rediscovered`). `unread` names
+  them.
 """
 
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import AsyncIterator, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, date, datetime
@@ -35,12 +39,14 @@ from sqlalchemy import func, select
 
 from lawc.blobstore import BlobNotFoundError
 from lawc.collectors.base import (
+    INTEGRITY_KEY,
     BaseCollector,
     CollectorError,
     DescribesFromStorage,
     DocRef,
     NoFetchState,
     NormalizedDocument,
+    NormalizedExpression,
     RawSnapshot,
     Route,
     SourceHttp,
@@ -68,12 +74,23 @@ log = logging.getLogger("lawc.runs.correct")
 
 ID_BATCH = 1000
 """How many document ids one query names."""
+MAX_NAMED = 10_000
+"""How many documents each list in the run's stats names; the counts are always whole."""
+_FROM_THE_FILE = frozenset({"raw_sha256", "source_url", "retrieved_at"})
+"""Fields that `CorrectedDocuments.fetch` already takes from the published row."""
+_COLUMNS = {
+    name: "source_metadata" if name == "metadata" else name
+    for name in NormalizedExpression.model_fields
+    if name not in _FROM_THE_FILE
+}
+"""The published column of every other field of a document."""
 
 
 @dataclass(frozen=True, slots=True)
 class _Published:
     """A published document: the raw file it was read from, and where and when that came from."""
 
+    id: int
     native_id: str
     work: str
     """The work's id in the database's `work.native_id`."""
@@ -87,11 +104,23 @@ class _Published:
 
 
 @dataclass(frozen=True, slots=True)
+class _Fields:
+    """The published fields of a document and its work, by their names in the document."""
+
+    expression: dict[str, Any]
+    work: dict[str, Any]
+    sets_work: bool
+    """Whether a run that read this document would set its work's fields: no document of the
+    work was retrieved later."""
+
+
+@dataclass(frozen=True, slots=True)
 class _Answer:
     """A stored answer of the source that describes works."""
 
     stored_at: datetime
     url: str
+    sha256: str
     works: tuple[str, ...]
 
 
@@ -104,29 +133,46 @@ class CorrectionPlan:
     answers: list[tuple[_Answer, list[str]]]
     missing: int = 0
     not_described: set[str] = field(default_factory=set)
+    read: set[str] = field(default_factory=set)
+    kept: dict[str, list[str]] = field(default_factory=dict)
+    """The fields other than the text that the parser read differently, by document."""
+
+    def _counts(self) -> dict[str, Any]:
+        return {
+            "documents": len(self.documents),
+            "answers": len(self.answers),
+            "missing": self.missing,
+            "not_described": len(self.not_described),
+            "kept": dict(sorted(Counter(n for names in self.kept.values() for n in names).items())),
+        }
+
+    def _unread(self) -> list[str]:
+        return [name for name in self.documents if name not in self.read]
 
     def stats(self) -> dict[str, Any]:
         """What the run records: that it is a correction, and that it collected no window."""
-        return {
-            "window": None,
-            CORRECTS: {
-                "documents": len(self.documents),
-                "answers": len(self.answers),
-                "missing": self.missing,
-                "not_described": len(self.not_described),
-            },
+        named = {
+            "unread": self._unread()[:MAX_NAMED],
+            "kept_in": dict(list(self.kept.items())[:MAX_NAMED]),
         }
+        return {"window": None, CORRECTS: {**self._counts(), **named}}
+
+    def summary(self) -> dict[str, Any]:
+        """The same for the command's output, with counts in place of the names."""
+        sizes = {"unread": len(self._unread()), "kept_in": len(self.kept)}
+        return {"window": None, CORRECTS: {**self._counts(), **sizes}}
 
 
 class CorrectedDocuments(BaseCollector):
     """The source's collector, reading the plan's documents from storage. Its parse is the
-    real one."""
+    real one, of which only the provisions are used."""
 
     def __init__(self, inner: BaseCollector, plan: CorrectionPlan) -> None:
         super().__init__(inner.config, inner.http)
         self.inner = inner
         self.stored = _describes(inner)
         self.plan = plan
+        self._published: dict[str, _Fields] = {}  # of the documents fetched and not parsed yet
 
     def routes(self) -> Sequence[Route]:
         return self.inner.routes()
@@ -167,6 +213,7 @@ class CorrectedDocuments(BaseCollector):
             self.plan.missing += 1
             reason = f"its raw file {published.sha256} is not stored"
             raise DocumentUnavailableError(SNAPSHOT_MISSING, reason) from None
+        self._published[name] = await _fields_of(self.plan.env, published)
         return RawSnapshot.from_bytes(
             self.stored.stored_snapshot_ref(ref, body),
             body,
@@ -177,7 +224,18 @@ class CorrectedDocuments(BaseCollector):
         )
 
     def parse(self, raw: RawSnapshot) -> NormalizedDocument:
-        return self.inner.parse(raw)
+        name = raw.ref.expression_native_id or ""
+        published = self._published.pop(name)
+        document = self.inner.parse(raw)
+        if different := _differences(document, published):
+            self.plan.kept[name] = different
+        self.plan.read.add(name)
+        return document.model_copy(
+            update={
+                "work": document.work.model_copy(update={**published.work, "aliases": ()}),
+                "expression": document.expression.model_copy(update=published.expression),
+            }
+        )
 
     def declared_schema_version(self, raw: RawSnapshot) -> str | None:
         return self.inner.declared_schema_version(raw)
@@ -211,6 +269,46 @@ def _named(names: Iterable[str]) -> str:
     return ", ".join(ordered[:MAX_LISTED]) + (f" and {more} more" if more > 0 else "")
 
 
+def _differences(document: NormalizedDocument, published: _Fields) -> list[str]:
+    """The fields other than the text that a run reading this document would change."""
+
+    def same(name: str, new: Any, old: Any) -> bool:
+        if name == "metadata":  # the run adds the integrity of a download
+            return {**new, INTEGRITY_KEY: None} == {**old, INTEGRITY_KEY: None}
+        return bool(new == old)
+
+    found = [
+        name
+        for name, old in published.expression.items()
+        if not same(name, getattr(document.expression, name), old)
+    ]
+    if published.sets_work:
+        found += [
+            f"work.{name}"
+            for name, old in published.work.items()
+            if not same(name, getattr(document.work, name), old)
+        ]
+    return sorted(found)
+
+
+async def _fields_of(env: RunEnvironment, document: _Published) -> _Fields:
+    async with env.session_factory() as session:
+        expression = await session.get_one(Expression, document.id)
+        work = await session.get_one(Work, expression.work_id)
+        latest = await session.scalar(
+            select(func.max(Expression.retrieved_at)).where(Expression.work_id == work.id)
+        )
+        return _Fields(
+            expression={name: getattr(expression, column) for name, column in _COLUMNS.items()},
+            work={
+                "jurisdiction": work.jurisdiction,
+                "type": work.type,
+                "metadata": work.source_metadata,
+            },
+            sets_work=latest is None or document.retrieved_at >= latest,
+        )
+
+
 def _batches(names: Sequence[str]) -> Iterator[Sequence[str]]:
     for start in range(0, len(names), ID_BATCH):
         yield names[start : start + ID_BATCH]
@@ -218,14 +316,17 @@ def _batches(names: Sequence[str]) -> Iterator[Sequence[str]]:
 
 async def _published(
     env: RunEnvironment, key: str, names: Sequence[str]
-) -> tuple[dict[str, _Published], set[str]]:
-    """The named documents of the source, and which of them are withdrawn."""
+) -> tuple[dict[str, _Published], set[str], set[str]]:
+    """The named documents of the source, which of them are withdrawn, and which are in more
+    than one work."""
     found: dict[str, _Published] = {}
     withdrawn: set[str] = set()
+    twice: set[str] = set()
     async with env.session_factory() as session:
         for batch in _batches(names):
             rows = await session.execute(
                 select(
+                    Expression.id,
                     Expression.native_id.label("name"),
                     Work.native_id.label("work"),
                     Expression.raw_sha256,
@@ -244,6 +345,7 @@ async def _published(
             )
             for row in rows:
                 document = _Published(
+                    id=row.id,
                     native_id=row.name,
                     work=row.work,
                     sha256=row.raw_sha256,
@@ -253,10 +355,12 @@ async def _published(
                     retrieved_at=row.retrieved_at,
                     known_by=row.known_by,
                 )
+                if document.native_id in found:
+                    twice.add(document.native_id)
                 found[document.native_id] = document
                 if not row.visible:
                     withdrawn.add(document.native_id)
-    return found, withdrawn
+    return found, withdrawn, twice
 
 
 async def _stored_answers(
@@ -267,14 +371,14 @@ async def _stored_answers(
     answers: dict[str, list[_Answer]] = defaultdict(list)
     async with env.session_factory() as session:
         rows = await session.stream(
-            select(FetchState.url, RawSnapshotRow.created_at)
+            select(FetchState.url, RawSnapshotRow.created_at, RawSnapshotRow.sha256)
             .join(RawSnapshotRow, RawSnapshotRow.sha256 == FetchState.raw_sha256)
             .join(Source, Source.id == FetchState.source_id)
             .where(Source.key == key)
         )
-        async for url, stored_at in rows:
+        async for url, stored_at, sha256 in rows:
             described = tuple(collector.described_works(url))
-            answer = _Answer(stored_at, url, described)
+            answer = _Answer(stored_at, url, sha256, described)
             for work in works.intersection(described):
                 answers[work].append(answer)
     return answers
@@ -289,7 +393,7 @@ async def plan_correction(
     if not names:
         msg = "the list names no document"
         raise ReparseRefusedError(msg)
-    documents, withdrawn = await _published(env, source.key, names)
+    documents, withdrawn, twice = await _published(env, source.key, names)
     if unknown := set(names) - set(documents):
         msg = (
             f"of the {len(names)} documents named, {len(unknown)} are not published by "
@@ -298,6 +402,12 @@ async def plan_correction(
         raise ReparseRefusedError(msg)
     if withdrawn:
         msg = f"{len(withdrawn)} of the documents named are withdrawn: {_named(withdrawn)}"
+        raise ReparseRefusedError(msg)
+    if twice:
+        msg = (
+            f"{len(twice)} of the documents named are published under more than one work: "
+            f"{_named(twice)}. A correction cannot tell which one is meant"
+        )
         raise ReparseRefusedError(msg)
 
     works = {name: collector.work_of(name) for name in names}
@@ -315,6 +425,14 @@ async def plan_correction(
         msg = (
             f"{len(without)} of the documents named have no stored metadata from before their "
             f"run finished: {_named(without)}. Collect them again instead"
+        )
+        raise ReparseRefusedError(msg)
+    gone = [answer for answer in chosen if await env.blobstore.head(answer.sha256) is None]
+    if gone:
+        lost = [name for answer in gone for name in chosen[answer]]
+        msg = (
+            f"the metadata is not stored any more for {len(lost)} of the documents named: "
+            f"{_named(lost)}. Collect them again instead"
         )
         raise ReparseRefusedError(msg)
     answers = sorted(chosen.items(), key=lambda item: (item[0].stored_at, item[0].url))
@@ -366,7 +484,7 @@ async def correct_expressions(
         window=(now.date(), now.date()),  # a backfill has one; the plan replaces it
         verdicts=verdicts,
     )
-    return ReparseOutcome(pipeline=outcome, reparse=plan.stats())
+    return ReparseOutcome(pipeline=outcome, reparse=plan.summary())
 
 
 async def _source_id(env: RunEnvironment, key: str) -> int:

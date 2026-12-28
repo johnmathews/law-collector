@@ -570,6 +570,32 @@ def test_an_include_with_text_beside_it_is_text_also_beside_an_article(
     assert texts(zipped(files)) == {"txt": expected, "art_1": "In force."}
 
 
+def test_an_include_is_text_when_the_text_stands_further_out() -> None:
+    # The quotation mark stands beside the element that holds the include and an article.
+    inside = f"<GR.SEQ>{include('two.xml')}{_article('001', 'In force.')}</GR.SEQ>"
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": notice(f"<P>{QUOTE}{inside}</P>"),
+        "two.xml": annex("0001.0001", "Body.", title="ANNEX III"),
+    }
+    assert texts(zipped(files)) == {
+        "txt": "\u2018\nANNEX III\nBody.",
+        "art_1": "In force.",
+    }
+
+
+def test_a_table_of_includes_with_text_further_out_is_read_as_a_table() -> None:
+    row = f"<ROW><CELL>{include('two.xml')}</CELL><CELL>{include('three.xml')}</CELL></ROW>"
+    table = f"<TBL><CORPUS>{row}</CORPUS></TBL>"
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": notice(f"<P>It reads: {table}{_article('001', 'In force.')}</P>"),
+        "two.xml": annex("0001.0001", "One.", title=""),
+        "three.xml": annex("0001.0002", "Two.", title=""),
+    }
+    assert texts(zipped(files)) == {"txt": "It reads:\nOne. | Two.", "art_1": "In force."}
+
+
 def test_the_text_between_two_articles_is_one_line() -> None:
     between = "Text <HT>in bold</HT>, <DATE>1 May</DATE> and <FORMULA>a = b</FORMULA>."
     contents = f"{_article('001', 'One.')}{between}{_article('002', 'Two.')}"
@@ -808,6 +834,17 @@ def test_a_name_is_found_in_the_folder_of_another_file() -> None:
         "x/DOC_4/two.xml": annex("0001.0001.0001", "Included.", title=""),
     }
     assert texts(zipped(files)) == {"art_1": "In force.", "anx_1": "Included."}
+
+
+def test_a_name_in_two_folders_is_the_one_beside_the_file_that_gives_it() -> None:
+    files = {
+        "x/a.doc.xml": sheet(ANNEX_1),
+        "x/act.xml": act(include("two.xml")),
+        "x/two.xml": annex("0001.0002", "Of the act.", title=""),
+        "y/one.xml": annex("0001.0001", include("two.xml"), title=""),
+        "y/two.xml": annex("0001.0001.0001", "Of the annex.", title=""),
+    }
+    assert texts(zipped(files)) == {"art_1": "Of the act.", "anx_1": "Of the annex."}
 
 
 def test_a_name_in_two_other_folders_is_not_guessed() -> None:

@@ -567,7 +567,8 @@ def _judged(key: str, summary: dict[str, Any], run: RunOutcome, publish: Publish
 def _read_lines(name: str) -> list[str]:
     """The lines of a file, or of standard input for `-`, without the empty ones."""
     text = sys.stdin.read() if name == "-" else Path(name).read_text(encoding="utf-8")
-    return [line.strip() for line in text.splitlines() if line.strip()]
+    lines = text.removeprefix("\ufeff").splitlines()  # some editors start a file with a mark
+    return [line.strip() for line in lines if line.strip()]
 
 
 async def _reparse(args: argparse.Namespace, settings: Settings) -> int:

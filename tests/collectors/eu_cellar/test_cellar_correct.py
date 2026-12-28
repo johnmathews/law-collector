@@ -38,6 +38,7 @@ from lawc.db.models import (
     ChangeEvent,
     Expression,
     FetchState,
+    IdentifierAlias,
     Run,
     RunKind,
     RunVerdict,
@@ -64,6 +65,7 @@ if TYPE_CHECKING:
 NOTICE = "642e787c-f503-11f1-a9c0-01aa75ed71a1"  # C/2026/6591
 DECISION = "f516335b-bd75-43db-bad5-ec03de8b88c2"  # 2006/914/EC
 EN, NL, XHTML = f"{NOTICE}.en", f"{NOTICE}.nl", f"{DECISION}.en"
+CONSOLIDATION = "5f2552c2-cc45-11e6-ad7c-01aa75ed71a1"  # 02016R0679-20160504
 DAY = date(2026, 12, 11)
 
 
@@ -71,6 +73,11 @@ class NoNetwork(httpx2.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         msg = f"a correction sent a request: {request.method} {request.url}"
         raise AssertionError(msg)
+
+
+class Published:
+    async def judge(self, review: RunReview) -> Verdict:
+        return Verdict(RunVerdict.PUBLISHABLE, "published for the test")
 
 
 class Held:
@@ -196,13 +203,16 @@ class Library:
             return [item.path for item in await Repository(session).provisions_of(found)]
 
     async def fields(self) -> dict[str, dict[str, Any]]:
-        """Every column of every document and work, but the run that wrote it and when."""
+        """Every column of every document and work, but the run that wrote it and when; and
+        the works' aliases."""
         async with self.env.session_factory() as session:
             found = [
                 *(await session.scalars(select(Expression))),
                 *(await session.scalars(select(Work))),
             ]
-        return {
+            aliases = await session.scalars(select(IdentifierAlias))
+            named = {f"{a.scheme}:{a.value}": a.work_id for a in aliases}
+        return {"aliases": named} | {
             f"{type(row).__name__} {row.native_id}": {
                 column.key: getattr(row, column.key)
                 for column in row.__mapper__.column_attrs
@@ -210,6 +220,11 @@ class Library:
             }
             for row in found
         }
+
+    async def correct_and_release(self, *documents: str) -> Any:
+        outcome = await self.correct(*documents)
+        await release_run(self.env.session_factory, outcome.run.run_id)
+        return outcome
 
     async def events(self, run_id: int) -> list[ChangeEvent]:
         async with self.env.session_factory() as session:
@@ -355,13 +370,9 @@ async def test_what_the_run_records(library: Library) -> None:
 
     stats = await library.stats(outcome.run.run_id)
     assert stats["window"] is None  # it collected no days
-    assert stats[CORRECTS] == {
-        "documents": 2,
-        "answers": 1,
-        "missing": 0,
-        "not_described": 0,
-    }
-    assert outcome.summary()[CORRECTS] == stats[CORRECTS]
+    counts = {"documents": 2, "answers": 1, "missing": 0, "not_described": 0}
+    assert stats[CORRECTS] == {**counts, "unread": [], "kept": {}, "kept_in": {}}
+    assert outcome.summary()[CORRECTS] == {**counts, "unread": 0, "kept": {}, "kept_in": 0}
     with pytest.raises(ReparseRefusedError, match="is a correction"):
         await reparse_run(library.env, library.source, outcome.run.run_id)
 
@@ -369,30 +380,32 @@ async def test_what_the_run_records(library: Library) -> None:
 # --- which metadata a document is read with -------------------------------------------- #
 
 
-async def test_a_newer_answer_does_not_change_the_other_fields(
-    library: Library, kit: "type[Kit]"
-) -> None:
-    fields = await library.fields()
-    library.api.rows = notice(kit, title=["ENG|Another title", "NLD|Een andere titel"])
-    newer = await library.collect(day=DAY + timedelta(days=1), verdicts=Held())
-    assert (await library.stats(newer))["publish"]["metadata_updates"] == 2  # it would change them
+async def test_an_answer_from_after_its_run_is_not_used(library: Library, kit: "type[Kit]") -> None:
+    library.api.rows = notice(kit, format=["ENG|fmx4"])  # there is no Dutch file any more
+    await library.collect(day=DAY + timedelta(days=1), verdicts=Held())
 
     outcome = await library.correct(EN, NL)
-    await release_run(library.env.session_factory, outcome.run.run_id)
 
-    assert await library.fields() == fields
+    assert (outcome.run.parsed, outcome.run.failed) == (2, 0)
 
 
-async def test_the_newest_answer_of_its_time_is_used(library: Library, kit: "type[Kit]") -> None:
-    library.api.rows = notice(kit, title=["ENG|Another title", "NLD|Een andere titel"])
-    await library.collect(day=DAY + timedelta(days=1))  # published, so it is the current title
-    fields = await library.fields()
-    assert fields[f"Expression {EN}"]["title"] == "Another title"
+async def test_the_newest_answer_of_its_time_is_used(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    api: "CellarApi",
+    kit: "type[Kit]",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    library = Library(env, eu_cellar, api, monkeypatch)
+    now = api.rows
+    api.rows = notice(kit, format=["ENG|fmx4"]) + decision(kit, format=["ENG|xhtml"])
+    await library.collect()
+    api.rows = now
+    await library.collect(day=DAY + timedelta(days=1), verdicts=Published())  # the Dutch is new
 
-    outcome = await library.correct(EN)
-    await release_run(library.env.session_factory, outcome.run.run_id)
+    outcome = await library.correct(NL)
 
-    assert await library.fields() == fields
+    assert (outcome.run.parsed, outcome.run.failed) == (1, 0)
 
 
 async def test_a_file_older_than_its_run_is_read_with_the_answer_of_the_run(
@@ -413,6 +426,121 @@ async def test_a_file_older_than_its_run_is_read_with_the_answer_of_the_run(
 
     assert await library.fields() == fields
     assert fields[f"Expression {EN}"]["title"] == "Another title"
+
+
+OTHER = {
+    "title": ["ENG|Another title", "NLD|Een andere titel"],
+    "oj_reference": ["C/2026/1"],
+    "eli": ["http://data.europa.eu/eli/C/2026/1/oj"],
+    "date_publication": ["2026-12-01"],
+    "issue_date": ["2026-12-01"],
+    "date_end_of_validity": ["2027-12-01"],
+    "sector": ["9"],
+}
+
+
+async def test_an_answer_that_is_gone_brings_no_older_field_back(
+    library: Library, kit: "type[Kit]"
+) -> None:
+    """One answer is kept for each question: a later run that is never published can replace
+    the one a document was published with, and only an older one is left."""
+    library.api.rows = notice(kit, **OTHER)
+    await library.collect(day=DAY + timedelta(days=1), verdicts=Published())
+    fields = await library.fields()
+    library.api.rows = notice(kit, title=["ENG|Never published", "NLD|Nooit"])
+    await library.collect(day=DAY + timedelta(days=1), verdicts=Held())
+
+    outcome = await library.correct_and_release(EN)
+
+    assert outcome.publish.changes.corrections == 1
+    assert await library.fields() == fields
+    found = (await library.stats(outcome.run.run_id))[CORRECTS]
+    assert {"title", "gazette_ref", "valid_from", "work.metadata"} <= set(found["kept"])
+    assert set(found["kept"].values()) == {1}
+    assert found["kept_in"] == {EN: sorted(found["kept"])}
+    assert outcome.summary()[CORRECTS]["kept_in"] == 1
+
+
+async def test_a_document_corrected_twice_keeps_its_other_fields(
+    library: Library, kit: "type[Kit]"
+) -> None:
+    fields = await library.fields()
+    library.api.rows = notice(kit, **OTHER)
+    await library.collect(day=DAY + timedelta(days=1), verdicts=Held())
+
+    first = await library.correct_and_release(EN)
+    paths = await library.paths(EN)
+    second = await library.correct_and_release(EN)
+
+    assert first.publish.changes.corrections == 1
+    assert (second.publish.changes.corrections, second.publish.changes.unchanged) == (0, 1)
+    assert await library.fields() == fields
+    assert await library.paths(EN) == paths
+
+
+async def test_a_document_older_than_another_of_its_work_does_not_count_the_works_fields(
+    library: Library, kit: "type[Kit]"
+) -> None:
+    """A run sets the fields of a work only from its latest document."""
+    library.api.rows = notice(kit, format=["ENG|fmx4"], sector=["9"])
+    await library.collect(day=DAY + timedelta(days=1), verdicts=Published())
+    fields = await library.fields()
+
+    outcome = await library.correct_and_release(NL)
+
+    assert outcome.publish.changes.corrections == 1
+    assert (await library.stats(outcome.run.run_id))[CORRECTS]["kept"] == {}
+    assert await library.fields() == fields
+
+
+async def test_the_integrity_of_the_download_is_kept(library: Library) -> None:
+    """The run records it, not the parser: it is no difference."""
+    async with library.env.session_factory.begin() as session:
+        found = await session.scalar(select(Expression).where(Expression.native_id == EN))
+        assert found is not None
+        found.source_metadata = {**found.source_metadata, "integrity": {"status": "verified"}}
+    fields = await library.fields()
+
+    outcome = await library.correct_and_release(EN)
+
+    assert (await library.stats(outcome.run.run_id))[CORRECTS]["kept"] == {}
+    assert await library.fields() == fields
+
+
+async def test_the_lists_of_names_are_bounded_and_the_counts_are_not(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(correct, "MAX_NAMED", 1)
+    async with library.env.session_factory.begin() as session:
+        await session.execute(update(Expression).values(title="Another title"))
+
+    outcome = await library.correct(EN, NL, XHTML)
+
+    found = (await library.stats(outcome.run.run_id))[CORRECTS]
+    assert (len(found["kept_in"]), found["kept"]) == (1, {"title": 3})
+    assert outcome.summary()[CORRECTS]["kept_in"] == 3
+
+
+async def test_an_older_version_of_a_series_is_corrected_in_its_work(
+    library: Library, kit: "type[Kit]"
+) -> None:
+    """The work of a consolidation is its series, whose id is not the CELLAR id."""
+    metadata = {"format": ["ENG|fmx4"]}
+    library.api.rows = rows(kit, CONSOLIDATION, "gdpr_consolidated_en", **metadata)
+    library.api.sweeps[("2026-12-12T00:00:00+00:00", kit.first)] = kit.sweep_rows([CONSOLIDATION])
+    body = (kit.fixtures / "gdpr_consolidated_en.raw.zip").read_bytes()
+    library.api.files[(CONSOLIDATION, "ENG", "fmx4")] = body
+    name = f"{CONSOLIDATION}.en"
+    day = DAY + timedelta(days=1)
+    await library.collect(day=day, broken=frozenset({name}), verdicts=Published())
+    fields, paths = await library.fields(), await library.paths(name)
+    assert "Work consolidated:32016R0679" in fields
+
+    outcome = await library.correct_and_release(name)
+
+    assert (outcome.run.parsed, outcome.publish.changes.corrections) == (1, 1)
+    assert (await library.paths(name))[:-1] == paths
+    assert await library.fields() == fields
 
 
 async def test_a_document_with_only_a_newer_answer_is_refused(
@@ -492,9 +620,13 @@ async def test_a_document_todays_reader_refuses_stays_as_it_is(
     monkeypatch.setattr(EuCellarCollector, "parse", refusing)
     before = await library.paths(NL)
 
+    monkeypatch.setattr("lawc.runs.service.MAX_FAILED_DOCUMENTS", 1)
+
     outcome = await library.correct(EN, NL, verdicts=DefaultVerdictProvider())
     assert (outcome.run.parsed, outcome.run.failed) == (1, 1)
     stats = await library.stats(outcome.run.run_id)
+    assert stats[CORRECTS]["unread"] == [NL]
+    assert "1 of 2 documents could not be read" in outcome.publish.reason
     assert [d["expression_native_id"] for d in stats["failed_documents"]] == [NL]
     released = await release_run(library.env.session_factory, outcome.run.run_id)
 
@@ -523,6 +655,23 @@ async def test_a_raw_file_that_is_gone_is_a_named_failure(library: Library) -> N
     assert stats["failures"] == {"snapshot_missing": 1}
     assert stats["failed_documents"][0]["expression_native_id"] == NL
     assert stats[CORRECTS]["missing"] == 1
+    assert stats[CORRECTS]["unread"] == [NL]
+
+
+async def test_a_metadata_answer_whose_file_is_gone_is_refused(library: Library) -> None:
+    async with library.env.session_factory() as session:
+        published = list(await session.scalars(select(Expression.raw_sha256)))
+    store, kept = library.env.blobstore, InMemoryBlobStore()
+    for sha256 in published:
+        await kept.put(await store.get(sha256))
+    library.env.blobstore = kept
+    runs = await library.count(Run)
+
+    with pytest.raises(ReparseRefusedError, match="metadata is not stored any more") as refused:
+        await library.correct(EN)
+
+    assert EN in str(refused.value)
+    assert await library.count(Run) == runs
 
 
 # --- refused before anything is written ------------------------------------------------- #
@@ -559,6 +708,28 @@ async def test_unknown_documents_are_refused_and_named(
     assert unknown[0] in str(refused.value)
     assert unknown[2] not in str(refused.value)
     assert "and 1 more" in str(refused.value)
+    assert EN not in str(refused.value)
+    assert await library.count(Run) == runs
+
+
+async def test_an_id_under_two_works_is_refused(library: Library) -> None:
+    async with library.env.session_factory.begin() as session:
+        found = await session.scalar(select(Expression).where(Expression.native_id == NL))
+        work = await session.scalar(select(Work).where(Work.native_id == DECISION))
+        assert found is not None
+        assert work is not None
+        copied = {
+            column.key: getattr(found, column.key)
+            for column in found.__mapper__.column_attrs
+            if column.key not in {"id", "work_id"}
+        }
+        session.add(Expression(**copied, work_id=work.id))
+    runs = await library.count(Run)
+
+    with pytest.raises(ReparseRefusedError, match="under more than one work") as refused:
+        await library.correct(EN, NL)
+
+    assert NL in str(refused.value)
     assert EN not in str(refused.value)
     assert await library.count(Run) == runs
 
@@ -651,7 +822,7 @@ async def test_the_command_reads_the_list_from_a_file(
 ) -> None:
     library.env.transport, library.env.clock = NoNetwork(), None
     names = tmp_path / "documents.txt"
-    names.write_text(f"{EN}\n\n  {XHTML}  \n{EN}\n")
+    names.write_text(f"\ufeff{EN}\n\n  {XHTML}  \n{EN}\n", encoding="utf-8")
 
     code, out, err = await _command(capsys, "--expressions", str(names))
 

@@ -22,10 +22,14 @@ run that waits for `lawc release` ([collectors §6.4](../docs/collectors.md#64-c
 
 ## 3. Decisions
 
-- **The metadata comes from the EU's stored answers.** The published rows keep a part of it, and
-  the staged rows that keep it all are deleted after three days. The answers of the metadata query
-  are never deleted, and they cover all 42,508 published works. The answer of the document's own
-  time is used, so that only the text changes.
+- **The metadata comes from the EU's stored answers.** The parser cannot read a file without it.
+  The published rows keep a part of it, and the staged rows that keep it all are deleted after
+  three days. The answers cover all 42,508 published works.
+- **Only the text is taken from the reader.** The first version also wrote the other fields, from
+  the answer of the document's own time. The review showed two ways in which that goes wrong. One
+  answer is kept for each question, so a later run can replace it. And a corrected document
+  belongs to the correction's run, so a second correction picks a newer answer. Now every other
+  field keeps its published value, and a difference is counted and named.
 - **A correction is always held.** The 2% rule would publish a small list at once. The rule reads
   the run's own stats, so a publish that the worker takes up after a crash is held too.
 - **The list decides, not the code.** The command does not know why a document is on it.
