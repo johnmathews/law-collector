@@ -35,7 +35,7 @@ import logging
 import re
 import zipfile
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Iterable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import urlencode
@@ -50,6 +50,7 @@ from lawc.collectors.base import (
     DocRef,
     Fetched,
     FetchFailedError,
+    ListedWork,
     NormalizedDocument,
     ParseError,
     RawSnapshot,
@@ -66,6 +67,7 @@ from lawc.collectors.eu_cellar.classify import (
     classify,
     work_native_id,
 )
+from lawc.collectors.eu_cellar.compare import on_part, why_gone
 from lawc.collectors.eu_cellar.document import declared_schema, parse_document
 from lawc.collectors.eu_cellar.feed import FeedEntry, latest_by_work, parse_feed_page
 from lawc.collectors.eu_cellar.formex import ZIP_MAGIC
@@ -83,6 +85,7 @@ from lawc.collectors.eu_cellar.sparql import (
     parse_work_list,
     scope_count_query,
     scoped_query,
+    standing_query,
 )
 from lawc.collectors.eu_cellar.sparql import cellar_id as cellar_id_of
 from lawc.collectors.eu_cellar.xhtml import is_xhtml_zip
@@ -135,6 +138,8 @@ METADATA_HALVINGS = PrometheusCounter(
 
 class EuCellarCollector(BaseCollector):
     emits_withdrawals = False  # CELLAR's `delete` notifications are skipped (F4)
+    named_works_route = SPARQL  # with the next one: ComparesWorks
+    named_works_max = MAX_NAMED_WORKS
     documents_per_work = DOCUMENTS_PER_WORK  # with the next three: CountsWorks
     seconds_per_document = SECONDS_PER_DOCUMENT
     stored_snapshot_media_type = "application/zip"  # with the next three: PairsStoredSnapshots
@@ -375,6 +380,63 @@ class EuCellarCollector(BaseCollector):
                 extra={"source": self.config.key, "route": route},
             )
 
+    # --- comparing with what is published (`lawc compare`, W64) ------------------------ #
+
+    def comparable_routes(self) -> Sequence[str]:
+        return [name for name, part in SCOPED_ROUTES.items() if not part.windowed]
+
+    def covers(self, route: str, work_type: str, metadata: Mapping[str, object]) -> bool:
+        return on_part(SCOPED_ROUTES[route], work_type, metadata)
+
+    def work_of(self, expression_native_id: str) -> str:
+        return expression_native_id.rpartition(".")[0]
+
+    async def listed_pages(self, route: str) -> AsyncIterator[list[str]]:
+        part, today = SCOPED_ROUTES[route], self.now().date()
+
+        def page(after: str | None) -> str:
+            return scoped_query(part, today, today, after=after)
+
+        async for rows in self._pages(f"the list of {part.name}", page):
+            yield [work for work, _ in parse_work_list(rows)]
+
+    def describe_batch(self) -> int:
+        return METADATA_BATCH
+
+    async def describe_works(self, works: Sequence[str]) -> list[ListedWork]:
+        """Decided as `_references` decides it: the same metadata and the same `classify`."""
+        metadata = await self._metadata(works)
+        described: list[ListedWork] = []
+        for work in works:
+            found = metadata.get(work, {})
+            decision = classify(work, found)
+            described.append(
+                ListedWork(
+                    work=work,
+                    name=next(iter(found.get("celex", ())), ""),
+                    documents={
+                        language: _expression_id(work, language) for language in decision.languages
+                    },
+                    left_out=decision.skip_reason if found else NO_METADATA,
+                )
+            )
+        return described
+
+    async def why_gone(self, route: str, works: Sequence[str]) -> dict[str, str]:
+        metadata = await self._metadata(works)
+        rows = await self._sparql(standing_query(works))
+        if len(rows) >= METADATA_ROW_CAP:
+            msg = f"the standing of {len(works)} works reached the cap of {METADATA_ROW_CAP} rows"
+            raise CollectorError(msg)
+        standing = group_metadata(rows)
+        part = SCOPED_ROUTES[route]
+        reasons = {
+            work: why_gone(part, work, metadata.get(work), standing.get(work, {})) for work in works
+        }
+        return {work: reason for work, reason in reasons.items() if reason is not None}
+
+    # --- references ------------------------------------------------------------------ #
+
     async def _references(
         self,
         candidates: dict[str, datetime | None],
@@ -427,7 +489,7 @@ class EuCellarCollector(BaseCollector):
                         DocRef(
                             native_id=native_id,
                             url=f"{self.config.endpoint('cellar').rstrip('/')}/{cellar_id}",
-                            expression_native_id=f"{cellar_id}.{language}",
+                            expression_native_id=_expression_id(cellar_id, language),
                             language=language,
                             accept=MEDIA_TYPES[fmt],
                             route=route,
@@ -734,6 +796,11 @@ def _oj_references(ref: DocRef) -> list[str]:
         else:
             normalised.add(f"{given}/{found.group(2)}/{int(found.group(3))}")
     return sorted(normalised)
+
+
+def _expression_id(cellar_id: str, language: str) -> str:
+    """The native id of a work's document in one language."""
+    return f"{cellar_id}.{language}"
 
 
 def _body(fetched: Fetched, what: str) -> bytes:

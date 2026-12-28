@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (W60, W57: [fixtures](../tests/collectors/eu_cellar/test_cellar_included_files.py); W55: [the count](../tests/collectors/eu_cellar/test_cellar_count.py); on 2026-12-27 W54: [refused documents](../tests/runs/test_refused_documents.py); W51: [named works](../tests/collectors/eu_cellar/test_cellar_named_works.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py); W55: [the count](../tests/collectors/eu_cellar/test_cellar_count.py); on 2026-12-27 W54: [refused documents](../tests/runs/test_refused_documents.py); W51: [named works](../tests/collectors/eu_cellar/test_cellar_named_works.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -25,6 +25,7 @@
 | `lawc.runs.service` | `run_source`: one run of one source, recorded in `run` |
 | `lawc.runs.reparse` | `lawc reparse`: a backfill's parse failures, or with `--all` every document of a quarantined backfill, re-parsed from storage as a new run (section 6.1) |
 | `lawc.runs.reuse` | `lawc backfill --reuse-run`: a backfill that died, run again with the files it stored (section 6.3) |
+| `lawc.runs.compare` | `lawc compare`: a route's list against what is published (section 8) |
 | `lawc.runs.locking`, `lawc.runs.fetch_state` | the per-source run lock; fetch state and raw rows in Postgres |
 | `lawc.runs.jobs`, `lawc.runs.worker` | the procrastinate app, the periodic jobs, the worker process |
 | `lawc.cli` | the `lawc` command, also the image's entry point |
@@ -129,6 +130,12 @@ those routes' parts together, by a read-only query) and its averages
 `documents_per_work` and `seconds_per_document`. `lawc count` (section 8) uses it;
 eu_cellar's scoped routes are the only ones today. Its seconds are an estimate since the
 request rate changed ([eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)).
+
+A collector may also implement `ComparesWorks`, which adds to `CountsWorks` what `lawc compare`
+(`lawc.runs.compare`) needs to hold a route's list against the published documents: the list page
+by page, what a run would collect of each work, and why a work is not in the list. Only
+eu_cellar's two in-force routes can be compared
+([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)).
 
 `emits_withdrawals` is a class attribute, true by default. A source with no signal for a
 withdrawal at all sets it to false (eu_cellar only). It is a promise, and the run holds the
@@ -807,6 +814,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc backfill <key> --route R --works ID [ID ...]` | collects only the named works, in place of a window ([eu_cellar §4.3](sources/eu-cellar.md#43-collecting-named-works-w51)); not with `--defer` or `--reuse-run`; exit `2` for a list it refuses |
 | `lawc discover <key> --date D [--route R]` | runs discovery alone, from the start of day D (UTC) to now, through the real fetch layer with the source's host policies: prints each reference (kind, native id, version id) and the counts; downloads no document and writes nothing to the database or the blob store |
 | `lawc count <key> [--route R ...] [--from D --to D]` | counts, read-only, the works the routes would read in a backfill (default: every route that can count, and today for both dates), through the real fetch layer: per route the works, estimated documents and days, and with more than one route the sum, the overlap (sum less the distinct count of their union) and the distinct total. Only a `CountsWorks` collector's countable routes can count; anything else is exit `2` ([eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)) |
+| `lawc compare <key> --route R` | compares, per work and language, a route's list with the published documents: what is missing, what was refused before, what gives no document, and what is gone with the reason found; ends with the `lawc backfill --works` commands for what is missing. Collects nothing and writes no document, run or staged row; exit `1` when the result is incomplete, `2` for a source or route that cannot be compared, `3` while a run holds the source ([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)) |
 | `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)), then heals the source's active incident as a publishable worker run does (left alone while a session is investigating it) and prints it as `incident` (key and state, or null); exit `1` if the run published but the heal failed |
 | `lawc publish <run_id>` | publishes a finished run that was never judged, because its publish died (the worker was killed mid-publish); the maintenance sweep does this on its own, at most twice ([held and quarantined runs](pipeline.md#8-held-and-quarantined-runs)); exit `3` while the source is busy |
 | `lawc reparse <key> --run N [--all]` | re-parses backfill N's parse failures from the stored raw files, with no request to the source, as a new backfill run through the pipeline, and prints its outcome as `backfill` does (section 6.1); with `--all`, every document of quarantined backfill N, its staged documents from their rows (section 6.2); exit `2` for a run it refuses, `3` while the source is busy |
