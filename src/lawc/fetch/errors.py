@@ -9,6 +9,32 @@ class HostNotAllowedError(FetchError):
     """The URL's host has no HostPolicy, so the fetch layer will not contact it."""
 
 
+class FetchStoppedError(FetchError):
+    """No request to `host` may go out now, so the caller must stop. This is never the fault
+    of the document that was asked for: every later request to the host would end the same."""
+
+    def __init__(self, host: str, reason: str) -> None:
+        self.host = host
+        self.reason = reason
+        super().__init__(reason)
+
+
+class HostClosedError(FetchStoppedError):
+    """The host refused a request (a bot check or a 403) or the owner closed it."""
+
+
+class PauseTooLongError(FetchStoppedError):
+    """The host asked for a pause that is longer than the caller waits."""
+
+
+class PaceUnavailableError(FetchStoppedError):
+    """The database that holds the host's pace stayed away. Without it, no request goes out."""
+
+
+class CallerReplacedError(FetchStoppedError):
+    """The caller may not go on: something else may be doing its work now."""
+
+
 class HashMismatchError(FetchError):
     """The downloaded bytes do not match the hash the source declared for them."""
 

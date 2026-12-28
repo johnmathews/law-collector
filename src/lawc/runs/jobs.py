@@ -76,6 +76,7 @@ from lawc.collectors.base import Route
 from lawc.collectors.registry import RegisteredSource, Registry, UnknownSourceError
 from lawc.config import Settings, get_settings
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
+from lawc.db.models.fetch import FetchHost
 from lawc.db.models.staging import StagedItem
 from lawc.healer.incidents import (
     IncidentRecord,
@@ -604,7 +605,9 @@ async def prune_staged_items(
     Kept whatever their age: the items of a run still `running`, of a `held` run (it may
     yet be released from them) and of a `quarantined` run (they may be reprocessed after
     a fix), and of each source's latest published run (the healer's last-good evidence,
-    `lawc.healer.bundle.find_evidence`). Published, blocked and never-judged runs need
+    `lawc.healer.bundle.find_evidence`). A run that stopped because its host was closed
+    keeps its items while the host is closed and `older_than` after it opened, so that
+    `--reuse-run` can continue it. Published, other blocked and never-judged runs need
     theirs no more: a published run's text is in the published tables, and the others
     are discovered again by later runs. The run rows themselves stay. Nothing of a
     source whose run lock is held (a run, or a publish or republish, may be reading its
@@ -623,6 +626,10 @@ async def prune_staged_items(
         Run.finished_at < cutoff,
         or_(Run.verdict.is_(None), Run.verdict.not_in([RunVerdict.HELD, RunVerdict.QUARANTINED])),
         Run.id.not_in(latest_published),
+        ~exists().where(
+            FetchHost.host == Run.stats["closed_host"].astext,
+            or_(FetchHost.closed_at.is_not(None), FetchHost.opened_at >= cutoff),
+        ),
         # Never under a run or (re)publish of the source, which may be reading them: a
         # republish streams its rows one at a time (docs/pipeline.md §8).
         ~run_lock_held(Run.source_id),

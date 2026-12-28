@@ -7,19 +7,23 @@ database whenever the run starts a long wait. A real 30 minutes of silence was m
 hand (journal, 2026-12-26).
 """
 
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import date, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import httpx2
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict
-from lawc.fetch import HostPolicy, ManualClock, RetryPolicy
+from lawc.fetch import ManualClock
+from lawc.fetch.shared import SharedPace
 from lawc.pipeline.service import run_pipeline
+from lawc.runs import service
 from lawc.runs.jobs import find_dead_publishes, prune_staged_items
 from lawc.runs.locking import SourceBusyError
 from lawc.runs.service import RunEnvironment, run_source
@@ -29,17 +33,6 @@ if TYPE_CHECKING:
 
 WINDOW = (date(2026, 1, 1), date(2026, 1, 1))
 HALF_AN_HOUR = 1800
-
-
-@pytest.fixture
-def patient(toy: RegisteredSource) -> RegisteredSource:
-    """The toy source, waiting as eu_cellar does: an hour at most, three hours a run."""
-    retry = RetryPolicy(max_long_wait_seconds=3600, long_wait_budget_seconds=10800)
-    hosts: dict[str, HostPolicy] = {
-        host: policy.model_copy(update={"retry": retry})
-        for host, policy in toy.config.hosts.items()
-    }
-    return replace(toy, config=toy.config.model_copy(update={"hosts": hosts}))
 
 
 class WatchedClock(ManualClock):
@@ -75,7 +68,7 @@ async def _backfill(env: RunEnvironment, source: RegisteredSource) -> Any:
 
 
 async def test_a_page_of_discovery_answered_503_is_waited_out_and_the_run_is_published(
-    run_env: RunEnvironment, patient: RegisteredSource, toy_api: "ToyApi"
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
     for name in ("A", "B"):
         toy_api.add(name)
@@ -87,15 +80,39 @@ async def test_a_page_of_discovery_answered_503_is_waited_out_and_the_run_is_pub
         transport=_unavailable(toy_api, lambda r: r.url.path == "/all" and next(answers, False)),
     )
 
-    outcome = await _backfill(env, patient)
+    outcome = await _backfill(env, toy)
 
     assert clock.long_waits == [HALF_AN_HOUR]
     assert (outcome.run.status, outcome.run.parsed) == (RunStatus.SUCCEEDED, 2)
     assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
 
 
-async def test_a_source_down_for_every_document_cannot_hold_a_run_past_its_budget(
-    run_env: RunEnvironment, patient: RegisteredSource, toy_api: "ToyApi"
+async def test_a_run_waits_as_long_at_the_pace_that_production_uses(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other tests here give the run a clock, and so a pace in memory. This one keeps the
+    shared pace in Postgres, and only skips its waits."""
+    toy_api.add("A")
+    clock = ManualClock()
+    skipping = partial(SharedPace, clock=clock, ahead=lambda: sum(clock.sleeps))
+    monkeypatch.setattr(service, "SharedPace", skipping)
+    answers = iter([True])
+    transport = _unavailable(toy_api, lambda r: r.url.path == "/all" and next(answers, False))
+
+    started = time.monotonic()
+    outcome = await _backfill(replace(run_env, transport=transport), toy)
+    for_real = time.monotonic() - started  # it looks at the row 360 times meanwhile
+
+    assert (outcome.run.status, outcome.run.parsed) == (RunStatus.SUCCEEDED, 1)
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
+    assert sum(clock.sleeps) + for_real >= HALF_AN_HOUR - 1
+
+
+async def test_a_source_down_for_every_document_stops_the_run_when_its_waits_are_used_up(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
     for n in range(12):
         toy_api.add(f"D{n}")
@@ -106,16 +123,25 @@ async def test_a_source_down_for_every_document_cannot_hold_a_run_past_its_budge
         transport=_unavailable(toy_api, lambda r: r.url.path.startswith("/docs/")),
     )
 
-    outcome = await _backfill(env, patient)
+    outcome = await _backfill(env, toy)
 
-    # Without the budget: 12 documents, two waits each, 12 hours.
+    # Without the total: 12 documents, two waits each, 12 hours.
     assert sum(clock.long_waits) == 10800
-    assert (outcome.run.discovered, outcome.run.failed) == (12, 12)
-    assert outcome.publish.verdict is not RunVerdict.PUBLISHABLE
+    # It stops there, instead of failing the documents it never asked for one by one.
+    assert outcome.run.status == RunStatus.FAILED
+    assert "0s left of 10800s for long waits" in (outcome.run.error or "")
+    assert (outcome.run.discovered, outcome.run.failed) == (4, 3)
+    assert outcome.publish.verdict is RunVerdict.QUARANTINED
+    # A portal that is down is no fault of the collector: triage reads this as passing.
+    async with run_env.session_factory() as session:
+        stats = (await session.scalars(select(Run.stats))).one()
+    assert stats["fetch_outcomes"] == {"ok": 1, "error": 2, "throttled": 2}
+    assert (stats["stopped"], stats["stopped_host"]) == ("pause", "toy.example.test")
+    assert "closed_host" not in stats
 
 
 async def test_while_a_run_waits_its_lock_holds_and_housekeeping_leaves_it_alone(
-    run_env: RunEnvironment, patient: RegisteredSource, toy_api: "ToyApi"
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
     """The wait comes after the first document is staged, so there is something to lose."""
     for name in ("A", "B"):
@@ -124,7 +150,7 @@ async def test_while_a_run_waits_its_lock_holds_and_housekeeping_leaves_it_alone
 
     async def look() -> None:
         with pytest.raises(SourceBusyError):
-            await run_source(run_env, patient, kind=RunKind.BACKFILL, window=WINDOW, route="all")
+            await run_source(run_env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all")
         seen["dead publishes"] = await find_dead_publishes(
             run_env.session_factory, stalled_after=300, retention=timedelta(days=3)
         )
@@ -153,7 +179,7 @@ async def test_while_a_run_waits_its_lock_holds_and_housekeeping_leaves_it_alone
         ),
     )
 
-    outcome = await _backfill(env, patient)
+    outcome = await _backfill(env, toy)
 
     assert clock.long_waits == [HALF_AN_HOUR]
     assert seen["staged"] == 1
@@ -165,6 +191,4 @@ async def test_while_a_run_waits_its_lock_holds_and_housekeeping_leaves_it_alone
 
 
 def _all_runs() -> Any:
-    from sqlalchemy import select
-
     return select(Run)

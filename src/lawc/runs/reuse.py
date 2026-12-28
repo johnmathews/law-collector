@@ -24,8 +24,8 @@ fetch's own time, and publish's `stale` rule works as for any older copy
 Run N may have been killed or cancelled, or have failed (W54). A failed run is judged at
 once: `quarantined`, or `blocked` when the source refused a request. Neither publishes
 anything. A rerun can end the same way: reuse the rerun then, which staged again what it
-took from run N, or run N if that holds more. The retention job deletes a blocked run's
-rows after 3 days and keeps a quarantined run's.
+took from run N, or run N if that holds more. The retention job keeps a quarantined run's
+rows, and a blocked run's until 3 days after its portal was opened again.
 
 Refused before anything is written (`ReuseRefusedError`): an unknown run, another
 source's, one that is still going (its status says `running` and the source's run lock is

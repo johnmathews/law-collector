@@ -18,7 +18,9 @@ from lawc.fetch.result import FetchOutcome
 # "even geduld" is not mistaken for one. Lowercase.
 CHALLENGE_TITLES = ("even geduld",)  # wetten.overheid.nl (F2)
 _TITLE = re.compile(rb"<title[^>]*>\s*([^<]{0,200})", re.IGNORECASE)
-_SNIFF_BYTES = 64 * 1024
+SNIFF_BYTES = 64 * 1024
+FORBIDDEN = "HTTP 403 Forbidden"
+"""The reason of a plain 403. Any other `blocked` answer is a bot check."""
 
 
 def _challenge_header(headers: httpx2.Headers) -> str | None:
@@ -29,8 +31,13 @@ def _challenge_header(headers: httpx2.Headers) -> str | None:
     return None
 
 
+def refuses(status: int, headers: httpx2.Headers) -> bool:
+    """Whether the status and headers alone say `blocked`, before any of the body is read."""
+    return status == 403 or _challenge_header(headers) is not None
+
+
 def _challenge_page(headers: httpx2.Headers, body: bytes) -> str | None:
-    head = body[:_SNIFF_BYTES]
+    head = body[:SNIFF_BYTES]
     starts_html = head.lstrip()[:14].lower().startswith((b"<!doctype html", b"<html"))
     if "html" not in headers.get("content-type", "").lower() and not starts_html:
         return None
@@ -64,7 +71,7 @@ def classify(
             return FetchOutcome.NOT_MODIFIED, ""
         return FetchOutcome.ERROR, "HTTP 304 to a request that sent no validators"
     if status == 403:
-        return FetchOutcome.BLOCKED, "HTTP 403 Forbidden"
+        return FetchOutcome.BLOCKED, FORBIDDEN
     if status == 404:
         return FetchOutcome.NOT_FOUND, "HTTP 404 Not Found"
     if status == 410:

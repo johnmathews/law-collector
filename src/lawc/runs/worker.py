@@ -30,7 +30,8 @@ fails, the `doing` jobs whose worker has sent no heartbeat for
 runs every five minutes. Right after a deploy the old worker's last heartbeat is seconds
 old, so the pass at start rarely finds anything: a job a killed worker left `doing` is
 recovered within 5-10 minutes (300 s with no heartbeat, then the next 5-minute tick).
-The staged-item retention runs every hour (`lawc.runs.jobs`).
+The staged-item retention runs every hour (`lawc.runs.jobs`). Every 30 seconds it reads
+which portals are closed (`lawc_fetch_host_closed`, W61), whichever process closed them.
 
 `make up` starts the worker before anyone runs `make migrate` on a fresh volume. The
 worker then serves /metrics and waits for migration 0002 (procrastinate's tables),
@@ -41,7 +42,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from typing import Any
 
 import psycopg
@@ -65,6 +66,7 @@ from lawc.runs.jobs import (
     create_app,
     recover_stalled_jobs,
 )
+from lawc.runs.rates import policies_by_host, show_closed
 from lawc.runs.service import RunEnvironment
 from lawc.webhooks.jobs import DISPATCH_QUEUE, WEBHOOK_QUEUE
 from lawc.webhooks.runtime import WebhookRuntime
@@ -72,6 +74,7 @@ from lawc.webhooks.runtime import WebhookRuntime
 log = logging.getLogger("lawc.worker")
 
 SCHEMA_POLL_SECONDS = 5.0
+CLOSED_HOSTS_SECONDS = 30.0
 
 
 class QueueSchemaMissingError(RuntimeError):
@@ -174,6 +177,40 @@ async def restore_verdict_gauges(
         "verdict gauge restored",
         extra={"verdicts": {key: verdict.value for key, (_, verdict) in sorted(restored.items())}},
     )
+
+
+async def show_closed_hosts(
+    sessions: async_sessionmaker[AsyncSession], hosts: Iterable[str]
+) -> None:
+    """Set `lawc_fetch_host_closed`; a failure is logged, and the gauge keeps its value."""
+    try:
+        await show_closed(sessions, hosts)
+    except Exception as error:  # the worker still collects; the next pass tries again
+        log.warning("closed portals not read: %s", error)
+
+
+@contextlib.asynccontextmanager
+async def closed_hosts_shown(
+    sessions: async_sessionmaker[AsyncSession],
+    hosts: Iterable[str],
+    every: float = CLOSED_HOSTS_SECONDS,
+) -> AsyncIterator[None]:
+    """Keep `lawc_fetch_host_closed` right while the worker runs. A backfill container that
+    closes a portal is not scraped, so the worker reads it from the table for everybody."""
+    hosts = list(hosts)
+
+    async def watch() -> None:
+        while True:
+            await asyncio.sleep(every)
+            await show_closed_hosts(sessions, hosts)
+
+    await show_closed_hosts(sessions, hosts)
+    watching = asyncio.create_task(watch(), name="lawc closed portals")
+    try:
+        yield
+    finally:
+        watching.cancel()
+        await asyncio.gather(watching, return_exceptions=True)
 
 
 async def recover_stalled_jobs_at_start(app: RunApp, settings: Settings) -> None:
@@ -300,7 +337,8 @@ async def run_worker(
         enabled = [source.key for source in registry.enabled()]
         await restore_last_good_gauges(environment.session_factory, enabled)
         await restore_verdict_gauges(environment.session_factory, enabled)
-        async with app.open_async():
+        hosts = policies_by_host(registry)
+        async with closed_hosts_shown(environment.session_factory, hosts), app.open_async():
             await recover_stalled_jobs_at_start(app, settings)
             await _run_queue_workers(
                 app, settings, wait=wait, install_signal_handlers=install_signal_handlers

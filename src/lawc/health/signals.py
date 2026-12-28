@@ -105,6 +105,10 @@ class Signals:
     schema_drift: Mapping[str, int]
     unverified: int = 0
     outcomes_by_host: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
+    stopped: str | None = None
+    """Why a run ended early through no fault of its collector: `lock`, `database` or `pause`."""
+    stopped_host: str | None = None
+    """The host that asked for the pause; None for the other two."""
 
     @property
     def unverified_rate(self) -> float:
@@ -143,11 +147,19 @@ class Signals:
         )
 
     @property
+    def stop_is_passing(self) -> bool:
+        """The run was stopped (`stopped`), and no document failed a hash or host check."""
+        return self.stopped is not None and self.integrity_failures == 0
+
+    @property
     def failing_host(self) -> str | None:
         """The host with the most network errors, 5xx and 429, for a fallback to avoid.
 
-        None when no host had any, when two had equally many, and for a run stored before
-        its outcomes were counted per host (W46)."""
+        Of a stopped run it is the host that asked for the pause, if that is why: a lost lock
+        or an absent database is no host's fault. None too when no host had any, when two had
+        equally many, and for a run stored before its outcomes were counted per host (W46)."""
+        if self.stopped is not None:
+            return self.stopped_host
         counts = {
             host: sum(outcomes.get(name, 0) for name in TRANSIENT_OUTCOMES)
             for host, outcomes in self.outcomes_by_host.items()
@@ -204,6 +216,11 @@ def _counts(value: Any) -> dict[str, int]:
     return {str(name): int(count) for name, count in value.items() if isinstance(count, int)}
 
 
+def _name(value: Any) -> str | None:
+    """A name from the run's stats; anything but text reads as None."""
+    return value if isinstance(value, str) else None
+
+
 def _count(value: Any) -> int:
     """A count from the run's stats; anything but a whole number reads as 0."""
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
@@ -257,4 +274,6 @@ def measure(review: RunScreening, baseline: Baseline, thresholds: HealthThreshol
         schema_drift=_drift(stats),
         unverified=_count(stats.get("unverified")),
         outcomes_by_host=_counts_by_host(stats.get("fetch_outcomes_by_host")),
+        stopped=_name(stats.get("stopped")),
+        stopped_host=_name(stats.get("stopped_host")),
     )

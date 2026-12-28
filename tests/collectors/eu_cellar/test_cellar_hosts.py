@@ -18,6 +18,7 @@ from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.base import DocRef, FetchFailedError
 from lawc.collectors.registry import RegisteredSource
 from lawc.fetch import Fetcher, FetchOutcome, HostNotAllowedError, ManualClock
+from lawc.fetch.pace import RUN_PATIENCE, MemoryPace
 
 if TYPE_CHECKING:
     from tests.collectors.eu_cellar.conftest import CellarApi, Kit, MakeCollector
@@ -43,18 +44,9 @@ def test_cellar_retries_three_times_after_a_real_pause(eu_cellar: RegisteredSour
     assert (retry.max_attempts, retry.base_delay_seconds) == (3, 5.0)
 
 
-def test_cellar_is_waited_for_up_to_an_hour_and_three_hours_a_run(
-    eu_cellar: RegisteredSource,
-) -> None:
-    """W49: on 2026-12-26 the SPARQL endpoint answered 503 with `Retry-After: 1800`, which
-    ended a backfill after 3.5 hours."""
-    retry = eu_cellar.config.host_policies()["publications.europa.eu"].retry
-    assert (retry.max_long_wait_seconds, retry.long_wait_budget_seconds) == (3600, 10800)
-    assert retry.max_delay_seconds == 60  # ordinary waits are unchanged
-
-
 async def test_a_run_waits_out_the_503_that_ended_a_backfill(eu_cellar: RegisteredSource) -> None:
-    """The answer of 2026-12-26, 18:59 CET, under the source's own settings."""
+    """W49: the answer of 2026-12-26, 18:59 CET, that ended a backfill after 3.5 hours, under
+    the source's own settings."""
     answers = [httpx2.Response(503, headers={"Retry-After": "1800"}), httpx2.Response(200)]
     clock = ManualClock()
     async with Fetcher(
@@ -62,11 +54,11 @@ async def test_a_run_waits_out_the_503_that_ended_a_backfill(eu_cellar: Register
         InMemoryBlobStore(),
         transport=httpx2.MockTransport(lambda request: answers.pop(0)),
         clock=clock,
-        long_waits=True,
+        pace=MemoryPace(clock, RUN_PATIENCE),
     ) as fetcher:
         result = await fetcher.fetch(eu_cellar.config.endpoint("sparql"))
     assert result.outcome is FetchOutcome.OK
-    assert 1800 in clock.sleeps
+    assert sum(clock.sleeps) == pytest.approx(1800)
 
 
 def test_publications_europa_eu_is_asked_slowly_one_request_at_a_time(

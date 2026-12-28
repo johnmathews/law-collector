@@ -25,6 +25,7 @@ METRIC = re.compile(r"\blawc_[a-z0-9_]*[a-z0-9]")
 REQUIRED_RULES = {
     "law-collector: source stale",
     "law-collector: source blocked",
+    "law-collector: portal closed",
     "law-collector: run quarantined",
     "law-collector: incident unhealed",
     "law-collector: agent budget exhausted",

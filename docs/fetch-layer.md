@@ -1,14 +1,15 @@
 # Fetch layer and raw snapshot store
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py), [the shared pace](../tests/runs/test_shared_pace.py), [two processes](../tests/runs/test_two_processes.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
 
 > Purpose
 >
 > How law-collector downloads documents and keeps the original bytes: `lawc.fetch`,
 > the only code that makes HTTP requests to a source, and `lawc.blobstore`, the
 > write-once store for raw snapshots. Read this before writing a collector. The
-> decisions behind them are [ADR-0004](adr/0004-garage-raw-snapshots.md) and
-> [ADR-0005](adr/0005-httpx-fetch-layer-official-apis.md).
+> decisions behind them are [ADR-0004](adr/0004-garage-raw-snapshots.md),
+> [ADR-0005](adr/0005-httpx-fetch-layer-official-apis.md) and
+> [ADR-0020](adr/0020-shared-pace-per-portal.md).
 
 ## 1. In one paragraph
 
@@ -62,55 +63,130 @@ send them back. `result.headers` holds the final response's headers (names lower
 for a collector to read a header no field carries, such as CELLAR's `x-sql-state`; it is
 left out of the result's equality and repr, and nothing stores or logs it.
 
-## 3. Host policy
+## 3. Host policy and pace
 
 `HostPolicy` is a pydantic model. W5's `source.toml` maps onto it, one per host.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `accept` | required | The Accept header. Required because BWB SRU answers `406` without one. |
-| `rate_per_second`, `burst` | 1, 1 | A token bucket: the sustained rate, and how many requests may start at once after a quiet spell. |
-| `crawl_delay_seconds` | 0 | The minimum gap between two request starts. |
-| `max_concurrency` | 2 | The most requests in flight at once. |
+| `rate_per_second`, `crawl_delay_seconds` | 1, 0 | The start rate: the slower of the two, in whole requests per minute, at least 1. |
+| `ceiling_per_minute` | the start rate | The highest rate the owner can set ([§3.1](#31-one-pace-per-host)). |
+| `max_concurrency` | 2 | The most requests in flight at once, per process. |
+| `burst` | 1 | How many requests may start at once after a quiet spell. Counts only for a pace in memory. |
 | `default_headers` | none | Extra headers. `User-Agent` and `Accept` are refused here. |
 | `accept_statuses` | none | Statuses other than 200 that this host's API uses for real content. |
-| `max_body_bytes` | 512 MiB | A larger body is an `error`, and is not stored ([§3.2](#32-large-bodies)). |
+| `max_body_bytes` | 512 MiB | A larger body is an `error`, and is not stored ([§3.4](#34-large-bodies)). |
 | `timeouts` | 10 / 60 / 30 / 30 s | Connect, read, write and pool timeouts. |
-| `retry` | 3 attempts | Retry policy: 1 s base, 60 s cap, retrying statuses 429, 500, 502, 503 and 504. No long waits ([§3.1](#31-long-waits)). |
+| `retry` | 3 attempts | Retry policy: 1 s base, 60 s cap, retrying statuses 429, 500, 502, 503 and 504. |
 
 Retries use full-jitter exponential backoff: before attempt *n*+1 the Fetcher waits
 a random fraction of `min(cap, base × 2^(n−1))`. A `Retry-After` header replaces that
-wait. If the server asks for longer than the cap, the Fetcher stops retrying and
-reports `throttled`, unless the host has long waits (§3.1). Network errors are retried
-too.
+wait ([§3.3](#33-pauses)). Network errors are retried too.
 
 Every request carries the same honest User-Agent:
 `law-collector/<version> (+https://github.com/johnmathews/law-collector)`.
 
-### 3.1 Long waits
+### 3.1 One pace per host
+
+Every process that asks a host shares one pace ([ADR-0020](adr/0020-shared-pace-per-portal.md)):
+scheduled runs, backfill containers, `lawc discover`, `count` and `compare`, and the repair agent.
+The Fetcher asks a `Pace` before each request and tells it each answer.
+
+- **The state is one row of `fetch_host`.** One `UPDATE` takes the host's turn when the host is
+  open, no pause runs, and the gap since the last request of any process is over
+  (`lawc.fetch.shared.SharedPace`). Postgres's clock decides, and requests are evenly spaced.
+- **A turn that arrives late is not used.** When the answer or the commit takes longer than the gap,
+  the next process may have its turn already, so the first one asks for a new turn. After three late
+  turns in a row it goes on until one is in time: then every commit is slow, and each turn holds the
+  row until its commit.
+- **A change counts at the next request.** A process that waits looks again every 5 seconds, so a
+  new rate, a pause or a closed host reaches it within that time.
+- **The rate in force:** the rate the owner set, or the start rate when none is set. A value below 1
+  or above the ceiling counts as the start rate, with a warning in the log.
+- **No database, no request.** The turn tries again for 10 minutes, with growing waits. Then it
+  raises `PaceUnavailableError`, and the run stops. Only the pace waits like this: when Postgres goes
+  away during another query of a run, such as one that stores a document, the run fails at once.
+- **A run checks its run lock before each request and each document it stores,** because Postgres
+  drops the lock with its connection, and the run outlives that
+  ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)).
+- **`MemoryPace`** knows one process only. Tests with their own clock use it, and a re-parse, which
+  sends no request. Outside production, `lawc discover` and `lawc count` fall back to it with a
+  warning when they reach no database. Wrong settings stop them.
+
+[Operations](operations.md#21-a-portals-request-rate) has the commands.
+
+### 3.2 What slows a host down or closes it
+
+`lawc.fetch.rules` holds these rules, and `SharedPace` applies them after each answer.
+
+| Sign | What happens | How it ends |
+| --- | --- | --- |
+| a bot check, or a 403 | the host closes for every process, and an alert goes out | `lawc rates open` |
+| 429, or a `Retry-After` | every process pauses as long as the host asks, and the rate goes back | by itself |
+| at least 3 server errors or requests without an answer, and at least 1 in 5 requests, in this five-minute slot and the one before | the rate goes back | by itself |
+
+- **"Goes back" in a trial:** to the last rate that held. The trial ends.
+- **"Goes back" outside a trial:** to half the rate, until an hour has passed without a sign. More
+  signs start the hour again and do not halve again.
+- **After a change, signs count again after 10 minutes,** so one problem counts once. A refusal
+  always counts.
+- **HTTP 300, 204, 404 and 410 are no signs.** They say something about a document.
+- **A redirect that is followed is no problem,** and not in `fetch_issue`. One that is not followed is
+  there, with the reason: a portal may send its visitors to a check on another host.
+- **The repair agent chooses addresses itself,** and a page it reads can influence that. So a 403
+  ends its session only, and its server errors are recorded but are no sign. A bot check, a 429 and a
+  `Retry-After` count for everyone.
+- **A trial holds** after 288 slots of five minutes, which is 24 hours of collecting, each with at
+  least 75% of the possible requests. Quiet hours do not count.
+
+**A refusal is never lost to something else:**
+
+- It counts from its status and headers. Its body is evidence only: it gets 5 seconds, and may break off.
+- It is written to the log first, and then stored. The first try uses an open connection. When that
+  takes more than a second, new connections are tried beside it: after a network fault the open ones
+  can be dead without a sign, and at Postgres's connection limit only the open ones work. For as
+  long as the database is away, both ways try again each second.
+- **Once Postgres is back,** a run or command that noticed the outage sends nothing for 25 seconds. The
+  refusal is stored first: a last try can hang for up to 20 seconds, and the next follows a second later.
+- **What remains:** until the refusal is stored, a run that did not notice the outage, such as one
+  that just started, can send requests. That is about a second after a restart of Postgres. When a
+  network fault cut the last try off in its query, it was 16 seconds, or 32 requests at 120 a minute
+  (measured), and it can be 21.
+- Postgres can also hold the rows of a try whose answer was lost. The refusal then waits for them,
+  and that can take longer than 25 seconds.
+- **A worker that is stopped meanwhile** tries for 10 more seconds. If that fails, the log names the
+  command that closes the host by hand. A container of `lawc run` or `lawc backfill` does not
+  hear `docker stop`: it goes on until Docker kills it, and does not write that line.
+
+A closed host raises `HostClosedError` before any request. A run then stops at once
+([collectors §6](collectors.md#6-runs)). A request already on its way cannot be called back.
+
+**The record.** `fetch_slot` counts the answers per host, five minutes and rate. `fetch_issue` keeps
+each answer that was a problem, and `fetch_host_event` each change with who and why. Migration
+`0009` added what was known before, each entry with its origin
+([data model §7](data-model.md#7-tables)).
+
+### 3.3 Pauses
 
 A server that is down can say when to come back: on 2026-12-26 CELLAR answered a page of
-discovery with `503` and `Retry-After: 1800`, which ended a backfill after 3.5 hours. Two
-settings of a host's `retry` let a run wait that long. Both are 0 (off) by default, and
-only eu_cellar sets them.
+discovery with `503` and `Retry-After: 1800`, which ended a backfill after 3.5 hours. Now a
+`Retry-After` pauses the whole host, and each caller has its own patience:
 
-| Field | eu_cellar | Meaning |
+| Caller | Longest pause | All pauses over 60 s together, per host |
 | --- | --- | --- |
-| `max_long_wait_seconds` | 3600 | The longest `Retry-After` above the 60 s cap that is waited out. It uses up one of the 3 attempts. |
-| `long_wait_budget_seconds` | 10800 | The most one run spends in such waits on this host. |
+| a run (`RUN_PATIENCE`) | 1 hour | 3 hours |
+| `lawc discover`, `count`, `compare` and the repair agent (`SHORT_PATIENCE`) | 60 seconds | none |
 
-- **The budget bounds a run.** A failed document does not end a run, so without a budget a
-  host that keeps answering 503 would cost two hours a document. A wait that does not fit
-  in what is left is not started: the answer is `throttled`, and each later document is
-  asked once. Waits of up to 60 s do not use the budget.
-- **Only a run waits.** `run_source` builds its Fetcher with `long_waits=True`. The repair
-  agent's page tool, `lawc discover`, `lawc count` and `lawc compare` use the same policies
-  without it, and get the answer at once.
-- **A blocked answer is never waited out**, whatever its status or `Retry-After`.
-- **The log says so**, at WARNING: `waiting 1800s, as <host> asks (...); 9000s left of the
-  run's 10800s for such waits`.
+- **Within its patience a caller waits,** and the wait uses up one of the 3 attempts. The log says so
+  once, at WARNING: `waiting 1800s, as <host> asks (...); 9000s left of 10800s for such waits`.
+- **Past it, the answer is `throttled`,** and the next request raises `PauseTooLongError`, so a run
+  stops instead of failing every later document.
+- **Pauses of up to 60 s do not use the total.**
+- **A `Retry-After` counts for at most 7 days.** One that is no number and no date is ignored.
+- **A refusal is never waited out**, whatever its status or `Retry-After`.
 
-### 3.2 Large bodies
+### 3.4 Large bodies
 
 A body counts against `max_body_bytes` unpacked. The Fetcher keeps large ones out of memory:
 
@@ -136,7 +212,7 @@ accepted 200 MiB took 201 MiB (401 before), and an accepted 500 MiB no longer ki
 | `not_modified` | 304 to a conditional request | the prior blob is returned |
 | `blocked` | a WAF or bot challenge (`x-amzn-waf-action`, `cf-mitigated: challenge`, the "Even geduld" page), whatever its status; or a 403 | no |
 | `not_found`, `gone` | 404, 410 | no |
-| `throttled` | 429 once the retries are spent, or a retried status (a 503, say) whose Retry-After is not waited out: over the cap, over the longest long wait, or over what is left of the budget | no |
+| `throttled` | 429 once the retries are spent, or a retried status (a 503, say) whose `Retry-After` is longer than the caller waits ([§3.3](#33-pauses)) | no |
 | `no_content` | 204 from a host that does not list `204` in `accept_statuses`; not retried | no |
 | `error` | anything else: another status (such as a 406 the host does not declare), a network error, an oversize body, a redirect to a host without a policy, too many redirects | no |
 
@@ -147,9 +223,9 @@ from the sources' behaviour:
   `406` carries a valid SRU body. It counts as success only if the host's policy lists
   `406` in `accept_statuses`.
 - **Blocked is not gone.** A challenge says nothing about the document. A blocked
-  response is never retried. The Fetcher also stops contacting that host for the rest
-  of its life (one run), so it never hammers a WAF. W10 turns `blocked` into a back-off
-  and an alert. Getting past a challenge is never an option.
+  response is never retried, and it closes the host for every process until the owner
+  opens it ([§3.2](#32-what-slows-a-host-down-or-closes-it)). Getting past a challenge is
+  never an option.
 - **An empty answer is not an error.** A day without a BWB event file answers 301 to
   the repository root, which answers 204 (plan §10). `no_content` says so: W10's triage
   does not read it as a transient failure, and nothing is retried or stored. The nl_bwb
@@ -224,6 +300,7 @@ has four operations: `put`, `head`, `get` and `key_for`.
 | `lawc_fetch_request_duration_seconds` | `host`, `status_class` | latency of those exchanges (histogram) |
 | `lawc_fetch_results_total` | `host`, `outcome` | one per `fetch`, by outcome |
 | `lawc_fetch_unverified_total` | `source` | documents a run kept as `unverified` ([§4.1](#41-declared-hashes-and-integrity)); set by the run (`lawc.runs.service`), which knows the source |
+| `lawc_fetch_host_closed` | `host` | 1 while the host is closed, else 0. The worker reads the table every 30 seconds, so it also shows a host that a backfill container closed |
 
 Hosts come only from configured policies, so the number of label values stays small.
 
@@ -233,10 +310,12 @@ No test may reach a real source. Tests build a Fetcher with three stand-ins:
 
 - `transport=httpx2.MockTransport(handler)`, where the handler scripts each response
 - `clock=ManualClock()`, a clock that moves only when something sleeps on it, so
-  rate limits and backoff are exact and take no time
+  rate limits and backoff are exact and take no time (the default pace is then in memory)
 - an `InMemoryBlobStore`
 
-`tests/fetch/test_fetcher.py` shows the pattern. The Garage tests in
+`tests/fetch/test_fetcher.py` shows the pattern. `tests/runs/test_shared_pace.py` tests the shared
+pace, and `tests/runs/test_two_processes.py` runs two real processes against a server on the test
+machine. The Garage tests in
 `tests/blobstore/` follow the stack convention: they connect at the settings
 defaults, skip when Garage is down, and fail instead when `LAWC_REQUIRE_STACK=1`. Each
 test writes under its own `w4-tests/<uuid>/` prefix and deletes only what it wrote.

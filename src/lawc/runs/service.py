@@ -5,7 +5,7 @@ A run, in order:
 1. checks its arguments, upserts the `source` row and takes the source's run lock
    (`lawc.runs.locking`): a second concurrent run of the source fails with
    SourceBusyError. A caller that already holds it (`holding_source`: the pipeline,
-   which keeps it until the run is published) passes `held=True`;
+   which keeps it until the run is published) passes it as `held`;
 2. closes any `running` row the source still has (a process that died mid-run);
 3. inserts its `run` row (`status = running`) and commits it, so it is visible at once;
 4. discovers (`discover(since)`, or `backfill(start, end)`) through the fetch layer,
@@ -26,8 +26,9 @@ in `stats["failed_snapshots"]`, up to `MAX_FAILED_SNAPSHOTS`, so `lawc reparse`
 (`lawc.runs.reparse`) can pair it with its stored file by hash later.
 
 `status` says whether the run itself completed: `succeeded` when discovery finished
-(even if documents failed), `failed` when discovery broke off, `cancelled` when the
-process was stopped. Health is W10's verdict, from the counts and `stats`.
+(even if documents failed), `failed` when discovery broke off or no request may go out any
+more (`FetchStoppedError`: the host is closed, or asked for too long a pause), `cancelled`
+when the process was stopped. Health is W10's verdict, from the counts and `stats`.
 
 Schema drift (F15): every file's declared schema version is counted in
 `run.schema_versions`. A version that `source.toml` lists in neither `schema_versions` nor
@@ -42,11 +43,13 @@ import asyncio
 import logging
 import re
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from typing import Any, Protocol, Self, cast
+from urllib.parse import urlsplit
 
 import httpx2
 from prometheus_client import Counter as PromCounter
@@ -75,11 +78,26 @@ from lawc.collectors.registry import RegisteredSource
 from lawc.config import Settings
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.db.session import create_engine, create_session_factory
-from lawc.fetch import Clock, Fetcher, HashMismatchError, HostNotAllowedError
+from lawc.fetch import (
+    Clock,
+    Fetcher,
+    FetchOutcome,
+    HashMismatchError,
+    HostNotAllowedError,
+)
+from lawc.fetch.errors import (
+    CallerReplacedError,
+    FetchStoppedError,
+    HostClosedError,
+    PaceUnavailableError,
+    PauseTooLongError,
+)
 from lawc.fetch.metrics import FetchMetrics
+from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, MemoryPace, Pace, Patience
 from lawc.fetch.result import Integrity
+from lawc.fetch.shared import SharedPace
 from lawc.runs.fetch_state import DbFetchState
-from lawc.runs.locking import source_lock
+from lawc.runs.locking import SourceBusyError, SourceLock, source_lock
 
 log = logging.getLogger("lawc.runs")
 
@@ -307,6 +325,8 @@ class _Tally:
     failed_snapshots: list[list[str | None]] = field(default_factory=list)
     blanks: dict[str, list[int]] = field(default_factory=dict)
     progress_logged: int = 0
+    still_ours: Callable[[], Awaitable[None]] | None = None
+    """Raises when the run may have been replaced: it then hands nothing more to the sink."""
 
     @property
     def failed(self) -> int:
@@ -376,6 +396,10 @@ class _Tally:
             extra={"source": self.source.key, "run_id": self.run_id},
         )
 
+    async def _check_that_it_is_ours(self) -> None:
+        if self.still_ours is not None:
+            await self.still_ours()
+
     async def handle(self, collector: BaseCollector, ref: DocRef) -> None:
         if ref.dedup_key in self.seen:
             self.duplicates += 1
@@ -391,6 +415,7 @@ class _Tally:
                 )
                 raise CollectorError(msg)
             if self.sink is not None:
+                await self._check_that_it_is_ours()
                 await self.sink.withdrawal(self.run_id, ref)
             return
 
@@ -405,8 +430,14 @@ class _Tally:
         except HostNotAllowedError as error:
             self.fail("host_not_allowed", ref, str(error))
             return
+        except FetchStoppedError:
+            raise  # no request may go out, so every later document would fail the same way
         except FetchFailedError as error:
             self.fail("fetch", ref, str(error))
+            result = error.result
+            if result.outcome is FetchOutcome.BLOCKED:  # the host is closed: stop at once
+                host = urlsplit(result.final_url).hostname or ""
+                raise HostClosedError(host, str(error)) from error
             return
         except Exception as error:  # a bug in a collector's fetch must not end the run
             if isinstance(error, SQLAlchemyError) and refusal(error) is None:
@@ -435,6 +466,7 @@ class _Tally:
             return
         self.note_version(declared or document.expression.schema_version)
         if self.sink is not None:
+            await self._check_that_it_is_ours()
             try:
                 await self.sink.document(self.run_id, raw, with_integrity(document, raw))
             except DocumentRefusedError as error:
@@ -522,8 +554,10 @@ async def ensure_source(env: RunEnvironment, source: RegisteredSource) -> int:
 
 
 @asynccontextmanager
-async def holding_source(env: RunEnvironment, source: RegisteredSource) -> AsyncIterator[int]:
-    """Upsert the source's row and hold its run lock throughout; yield the source id.
+async def holding_source(
+    env: RunEnvironment, source: RegisteredSource
+) -> AsyncIterator[SourceLock]:
+    """Upsert the source's row and hold its run lock throughout; yield the lock.
 
     Raises SourceBusyError at once when another session holds the lock. The pipeline
     holds it from the start of a run to the end of its publish, so a publish in progress
@@ -531,8 +565,33 @@ async def holding_source(env: RunEnvironment, source: RegisteredSource) -> Async
     (docs/pipeline.md §8).
     """
     source_id = await ensure_source(env, source)
-    async with source_lock(env.engine, source_id, source.key):
-        yield source_id
+    async with source_lock(env.engine, source_id, source.key) as lock:
+        yield lock
+
+
+async def _still_ours(env: RunEnvironment, lock: SourceLock, run_id: int, host: str = "") -> None:
+    """Make sure that this run still has its lock, and that no other run came meanwhile.
+
+    A run waits for a Postgres that is away, and Postgres drops the lock with its connection.
+    Another run that starts then closes this one's row as abandoned (`_close_abandoned`)."""
+    why = ""
+    try:
+        if not await lock.keep():
+            return
+        async with env.session_factory() as session:
+            status = await session.scalar(select(Run.status).where(Run.id == run_id))
+        if status == RunStatus.RUNNING:
+            lock.confirm()
+            log.warning("run %d took its run lock again", run_id)
+            return
+        why = "another run of the source closed this one meanwhile"
+    except SourceBusyError:
+        why = "the lock is taken now: by another run, or still by the lost connection"
+    msg = (
+        f"run {run_id} lost its run lock with its database connection, and {why}. It stops, so "
+        f"that two runs never collect side by side (a backfill continues with --reuse-run {run_id})"
+    )
+    raise CallerReplacedError(host, msg)
 
 
 async def _close_abandoned(env: RunEnvironment, source_id: int) -> None:
@@ -652,6 +711,11 @@ def _stats(
     }
     if works is not None:
         stats["works"] = list(works)
+    if http is not None:  # whichever request was refused, a document's or a list's
+        by_host = http.outcomes_by_host.items()
+        closed = [host for host, counts in by_host if counts[FetchOutcome.BLOCKED.value]]
+        if closed:
+            stats["closed_host"] = closed[0]
     drift = tally.drift()
     if drift:
         stats["schema_drift"] = {
@@ -661,6 +725,57 @@ def _stats(
     if env.extra_stats is not None:
         stats.update(env.extra_stats())
     return stats
+
+
+def pace_for(
+    env: RunEnvironment,
+    *,
+    who: str,
+    run_id: int | None = None,
+    patience: Patience = SHORT_PATIENCE,
+    before_turn: Callable[[str], Awaitable[None]] | None = None,
+) -> Pace:
+    """The pace for requests to a source: the one every process shares, in the database.
+
+    An environment with a clock of its own gets one in memory: a re-parse, which sends no
+    request, and tests. Its time is not Postgres's time."""
+    if env.clock is not None:
+        return MemoryPace(env.clock, patience)
+    return SharedPace(
+        env.session_factory, who=who, run_id=run_id, patience=patience, before_turn=before_turn
+    )
+
+
+_NOT_SENT = {
+    HostClosedError: FetchOutcome.BLOCKED,
+    PauseTooLongError: FetchOutcome.THROTTLED,
+}
+
+
+def _count_not_sent(http: SourceHttp, error: FetchStoppedError) -> None:
+    """Count the request that a host's own answers kept from going out. The health rules read
+    a run's fetch outcomes: a run stopped by a closed host must be `blocked`, also when another
+    process met the bot check."""
+    if isinstance(error.__cause__, FetchFailedError):
+        return  # the refusal itself: counted when its answer came
+    outcome = _NOT_SENT.get(type(error))
+    if outcome is not None:
+        http.outcomes[outcome.value] += 1
+        http.outcomes_by_host[error.host][outcome.value] += 1
+
+
+def _why_stopped(error: Exception) -> dict[str, str]:
+    """For the run's stats: what ended it through no fault of its collector. Triage reads it
+    and runs the source again, where it would open an incident for a broken collector."""
+    match error:
+        case CallerReplacedError():
+            return {"stopped": "lock"}
+        case PaceUnavailableError():
+            return {"stopped": "database"}
+        case PauseTooLongError():
+            return {"stopped": "pause", "stopped_host": error.host}
+        case _:
+            return {}
 
 
 async def _references(
@@ -696,7 +811,7 @@ async def run_source(
     route: str | None = None,
     works: Sequence[str] | None = None,
     sink: DocumentSink | None = None,
-    held: bool = False,
+    held: SourceLock | None = None,
 ) -> RunOutcome:
     """Run one source once and record it. Raises SourceBusyError if it is already running.
 
@@ -709,18 +824,18 @@ async def run_source(
     - `works`: the source's ids of the works to collect, in place of a backfill's window,
       for a collector that can (`CollectsNamedWorks`).
     - `sink`: receives each parsed document and each withdrawal (W6's pipeline).
-    - `held`: the caller holds the source's run lock already (`holding_source`), so the
-      run does not take it.
+    - `held`: the source's run lock when the caller holds it already (`holding_source`), so
+      the run does not take it.
 
     Argument mistakes raise ValueError before anything is written.
     """
     route_name = check_arguments(source, kind, since, window, route, works)
     works = None if works is None else _distinct(works)
     source_id = await ensure_source(env, source)
-    lock: AbstractAsyncContextManager[None] = (
-        nullcontext() if held else source_lock(env.engine, source_id, source.key)
+    locked: AbstractAsyncContextManager[SourceLock] = (
+        source_lock(env.engine, source_id, source.key) if held is None else nullcontext(held)
     )
-    async with lock:
+    async with locked as lock:
         await _close_abandoned(env, source_id)
         if kind is not RunKind.BACKFILL and since is None:
             since = await discovery_start(env.session_factory, source, published=False)
@@ -736,9 +851,11 @@ async def run_source(
                 **named,
             },
         )
-        tally = _Tally(source=source, run_id=run_id, sink=sink)
+        still_ours = partial(_still_ours, env, lock, run_id)
+        tally = _Tally(source=source, run_id=run_id, sink=sink, still_ours=still_ours)
         http: SourceHttp | None = None
         status, error = RunStatus.SUCCEEDED, None
+        stopped: dict[str, str] = {}
         try:
             async with Fetcher(
                 source.config.host_policies(),
@@ -746,7 +863,13 @@ async def run_source(
                 transport=env.transport,
                 clock=env.clock,
                 metrics=env.fetch_metrics,
-                long_waits=True,
+                pace=pace_for(
+                    env,
+                    who=f"run {run_id}",
+                    run_id=run_id,
+                    patience=RUN_PATIENCE,
+                    before_turn=still_ours,
+                ),
             ) as fetcher:
                 state = env.fetch_state_store or DbFetchState(env.session_factory, source_id)
                 http = SourceHttp(fetcher, env.blobstore, state)
@@ -754,6 +877,7 @@ async def run_source(
                 async for ref in _references(collector, kind, since, window, route, works):
                     await tally.handle(collector, ref)
                     tally.log_progress(env.progress)
+            await still_ours()  # before the row says that it can be published
         except (asyncio.CancelledError, KeyboardInterrupt):
             stats = _stats(env, tally, http, route_name, since, window, works)
             await _finish_run(env, run_id, RunStatus.CANCELLED, tally, stats, "cancelled")
@@ -762,8 +886,11 @@ async def run_source(
         except Exception as caught:
             status, error = RunStatus.FAILED, storable(_describe(caught))
             log.warning("run failed: %s", error, extra={"source": source.key, "run_id": run_id})
+            stopped = _why_stopped(caught)
+            if http is not None and isinstance(caught, FetchStoppedError):
+                _count_not_sent(http, caught)
 
-        stats = _stats(env, tally, http, route_name, since, window, works)
+        stats = _stats(env, tally, http, route_name, since, window, works) | stopped
         await _finish_run(env, run_id, status, tally, stats, error)
 
     drift = tally.drift()
@@ -808,6 +935,7 @@ __all__ = [
     "database_message",
     "ensure_source",
     "holding_source",
+    "pace_for",
     "refusal",
     "run_source",
     "storable",

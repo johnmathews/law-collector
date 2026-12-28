@@ -118,9 +118,9 @@ def _blocked(signals: Signals) -> list[Finding]:
             Check.BLOCKED,
             RunVerdict.BLOCKED,
             f"the source refused {count} {requests} (a WAF, a bot challenge or HTTP 403), so "
-            "the run is incomplete and nothing is published; the fetch layer stopped asking "
-            "those hosts. Never work around a block: wait for the next run, and if it "
-            "persists, ask the source's owner",
+            "the run is incomplete and nothing is published. No process asks that portal "
+            "until the owner opens it (`lawc rates`, docs/operations.md section 2.1). Never "
+            "work around a block",
         )
     ]
 
@@ -309,7 +309,8 @@ def _rejecting(
 ) -> list[tuple[ScreeningRule, list[Finding]]]:
     """Rules 1 to 3, in order, each with its findings: those that need no change summary."""
     blocked = _blocked(signals)
-    completion = _as_finding(Check.COMPLETION, completion_rule(review), transient=signals.transient)
+    passing = signals.transient or signals.stop_is_passing
+    completion = _as_finding(Check.COMPLETION, completion_rule(review), transient=passing)
     health = _health(review, signals, baseline, thresholds)
     return [
         (_joined(blocked), blocked),

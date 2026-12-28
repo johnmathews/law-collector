@@ -1,6 +1,6 @@
 # The repair agent: its sandbox, incidents and pull requests
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-15 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the tools](../tests/healer/test_tools.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
 
 > Purpose
 >
@@ -233,6 +233,10 @@ characters, that is not `http` or `https`, carries a user name or password, name
 other than the scheme's default, or names a host the source's `source.toml` does not list.
 Binary content comes back as a note, not the bytes. Redirects to other hosts are
 refused by the fetch layer. At most 40 fetches a session. Pages are not stored in Garage.
+The requests keep the portal's shared pace, together with the runs. A 403 ends the session's fetches
+only, and server errors slow nobody down, because the agent chooses the addresses. A bot check closes
+the portal for every process
+([fetch layer §3.2](fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
 The text comes back between markers that carry a random value per call, so a page cannot
 forge the end of its own data:
 

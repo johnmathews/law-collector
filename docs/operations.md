@@ -119,9 +119,9 @@ end `busy`). A run outside the worker is not triaged and raises no alert: no inc
 and no Pushover notification, because Prometheus does not scrape the one-off container
 ([health §9](health.md#9-known-limits)). So watch its log and its run's verdict.
 
-**A run that goes quiet** may be waiting because the source asked it to. eu_cellar waits up
-to an hour at a time and three hours a run ([fetch layer §3.1](fetch-layer.md#31-long-waits)),
-and each wait starts with a warning:
+**A run that goes quiet** may be waiting because the source asked it to. A run waits up
+to an hour at a time and three hours in all ([fetch layer §3.3](fetch-layer.md#33-pauses)),
+and each wait starts with a warning (`lawc rates` shows the pause too, §2.1):
 
 ```bash
 docker logs lawc-backfill 2>&1 | grep '"msg": "waiting ' | tail -1
@@ -173,8 +173,9 @@ docker logs lawc-backfill-again 2>&1 | grep '"progress: ' | tail -1
   one, and the housekeeping deletes its staged documents 3 days later (§10.5). While the
   rerun goes, they are safe.
 - **If the rerun dies or fails too**, both runs hold rows. Reuse the run with the most staged
-  documents; the other's are not read. A killed run has what is left of its 3 days, and so
-  has a `failed` run with verdict `blocked`. The rows of a `failed`, `quarantined` run stay:
+  documents; the other's are not read. A killed run has what is left of its 3 days. The rows
+  of a `failed` run stay when its verdict is `quarantined`; when it is `blocked`, they stay
+  until 3 days after its portal was opened again (§10.5):
 
   ```sql
   select run_id, count(*) from staged_item
@@ -184,9 +185,9 @@ docker logs lawc-backfill-again 2>&1 | grep '"progress: ' | tail -1
 - **A run that failed** (status `failed`): read its `error` first
   (`select verdict, error from run where id = <id>`). A rerun that meets the same fault stops
   at the same place.
-- **Verdict `blocked`:** the source refused a request (a 403 or a bot challenge). Ask the
-  owner before you run it again, and never work around the block. Its rows are gone 3 days
-  after it ended.
+- **Verdict `blocked`:** the source refused a request (a 403 or a bot challenge), and the
+  portal is closed. A rerun stops at once until the owner opens it (§2.1). Never work around
+  the block.
 - **Disk**: allow 8 GB for 100,000 EU documents, staged and published, on top of what the
   dead run holds. Check the database's disk first (§10.6). The dead run's rows need not go first
   while that leaves 15 GB free.
@@ -285,7 +286,7 @@ docker compose -f compose.prod.yml run --rm --name lawc-reparse \
   parse failures that its `failed_snapshots` does not name completely (a run from before
   W38, or past the 10,000 cap), a run that has lost staged rows, a run that staged or
   recorded any withdrawal, and a run the source refused (any blocked request, whatever
-  its verdict: wait for the next run, never work around a block). Like a re-parse
+  its verdict: collect the window again once its portal is open, §2.1). Like a re-parse
   without `--all`, it also refuses while any later run of the source is still running
   or has no withdrawal count (wait for it), or withdrew works without being published
   with every withdrawal tombstoned (`publishable`, `unknown_withdrawals` 0). An
@@ -327,10 +328,78 @@ docker compose -f compose.prod.yml run --rm --name lawc-reparse \
 **Rolling back.** Set `LAWC_IMAGE_TAG=sha-<short sha>` (a tag `release.yml` pushed) in
 `.env` and run `up` again. If the newer image added a migration, first downgrade with the
 newer image: `docker compose -f compose.prod.yml run --rm migrate downgrade <revision>`.
+Downgrading `0009` to `0008` drops every rate that was set, every closed portal and the record of
+the portals' answers. The older image then uses the start rates, and asks a portal that was closed.
 Before rolling back past W34 (2026-12-18), release or cancel every held run and let any
 running publish finish: an older image cannot read the document references W34 stages
 (they carry the manifest's `size`), so it fails on those staged items with
 `StagedItemError`.
+
+### 2.1 A portal's request rate
+
+`lawc rates` shows how fast each portal is asked. A change reaches the running jobs, backfill
+containers included, within 5 seconds and without a restart
+([fetch layer §3.1](fetch-layer.md#31-one-pace-per-host)):
+
+```bash
+alias lawc-prod='docker compose -f compose.prod.yml exec worker lawc'
+lawc-prod rates
+lawc-prod rates set publications.europa.eu 48 --by <who> --why '<why>'
+lawc-prod rates close <host> --by <who> --why '<why>'
+lawc-prod rates open <host> --rate <N> --by <who> --why '<why>'
+lawc-prod rates note <host> --by <who> --why '<what the portal said>'
+```
+
+```text
+portal                                        rate  reached  ceiling  state
+publications.europa.eu                          48       47       60  trial: 9.1 of 24 hours, no strain
+repository.officiele-overheidspublicaties.nl   120        -      180  held
+```
+
+- **Rates are in requests per minute.** `reached` is the average of the last hour's busy
+  five-minute slots.
+- **The owner approves every step up.** `set` takes at most 25% above the last rate that held (below
+  4 a minute: one request a minute more), and never more than the ceiling in `source.toml`. A higher
+  ceiling is a pull request.
+- **A step up is a trial.** It holds after 24 hours of collecting without strain. At a sign of strain
+  the rate goes back by itself, and `lawc rates` says why
+  ([the signs](fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
+- **Going down, or back to a rate that held, works at once.**
+
+**The alert "portal closed"** means that a portal answered with a bot check or a 403, or that
+somebody closed it. Every process has stopped asking it.
+
+1. Read why: `lawc rates`, and the run's log.
+2. Do not try again, and do not use another address or a VPN. That would work around the
+   protection.
+3. The owner decides when to go on, if need be after asking the portal's owner.
+4. Open it at a rate that held, or a lower one: `lawc rates open`. Every step up from there is a trial
+   again.
+5. **Nothing collects yet:** a daily source waits for its next scheduled run, usually the next
+   morning. `lawc-prod run <source> --defer` starts it now.
+6. Continue a backfill that stopped with `--reuse-run <run id>`. Its staged documents stay while the
+   portal is closed and for the staging retention after it opened (§10.5). `nl_op` refuses
+   `--reuse-run`, because its fetch reads companion files: start that backfill again without it.
+
+**Ask a portal from the server,** with `exec worker` as above. A laptop cannot see the server's pace,
+nor that a portal is closed. There `lawc discover` and `lawc count` warn when they reach no database,
+and go on alone. In production they never do. Wrong settings stop them everywhere, and without
+`LAWC_ENV` the settings count as production.
+
+**What `lawc rates` does not reach:**
+
+- **A container started on an image from before W61** (migration `0009`). It keeps its own pace beside
+  the others, ignores a closed portal and records no bot check. To bring its backfill under
+  `lawc rates`, stop the container and continue with `--reuse-run <run id>`.
+- **A lower ceiling in a new release.** A container that still runs an older image keeps the old
+  ceiling. So set the lower rate with `lawc rates set` too.
+- **A pause that the portal asked for.** No command ends it early.
+
+**When the log says `could not record that <host> refused a request`,** the worker was stopped while
+Postgres was away, and the other processes do not know of the refusal. Close the portal by hand with the
+command that the line names, with your name in place of `WHO`. A container of `lawc run` or
+`lawc backfill` does not write that line when it is stopped. So after an outage look in its log for
+`refused a request` too, and close the portal when `lawc rates` does not show it as closed.
 
 ## 3. Migrations
 
@@ -769,8 +838,9 @@ read back as in step 6.
 A finished run's staged documents stay in Postgres (`staged_item`) for
 `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS`, **3** by default; the hourly housekeeping then
 deletes them, 20,000 rows a job (§1). Each source's latest published run keeps its
-items whatever the value, and so do held, quarantined and running runs. A backfill run
-in windows leaves every earlier window's documents for the whole period.
+items whatever the value, and so do held, quarantined and running runs. A run that stopped at a
+closed portal keeps its items while the portal is closed, and for this period after it opened (§2.1).
+A backfill run in windows leaves every earlier window's documents for the whole period.
 
 Three days is the owner's choice of 2026-12-21. The default was 14; the home server ran 3
 in `lawc.env` through the first backfills, and the value stays. W26's recovery needs
@@ -796,7 +866,8 @@ order by r.id;
 ```
 
 Backfill windows that were blocked or held. A held run keeps its staged documents whatever
-the value; a blocked one loses them sooner, and its window is collected again anyway.
+the value. A blocked one loses them some time after its portal was opened again: continue it
+before that with `--reuse-run`, or collect its window again (§2.1).
 
 ```sql
 select r.id, s.key, r.verdict, r.verdict_reason, r.started_at, r.finished_at,
@@ -961,7 +1032,8 @@ journalctl --vacuum-size=100M
   week of merges is about 1 to 2 GB.
 
 **3. Staged documents nothing will use (the owner's yes).** The hourly retention (§10.5)
-deletes the staged documents of published, blocked and never-judged runs. It keeps two
+deletes the staged documents of published, blocked and never-judged runs (a blocked run's
+only after its portal was opened again). It keeps two
 kinds **for ever**:
 
 - `held` and `quarantined` runs' documents, because they may yet be released or

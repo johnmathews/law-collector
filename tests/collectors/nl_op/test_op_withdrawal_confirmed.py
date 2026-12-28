@@ -27,6 +27,7 @@ import pytest
 from prometheus_client import REGISTRY
 
 from lawc.collectors.base import DocRef, DocRefKind
+from lawc.fetch.errors import HostClosedError
 
 if TYPE_CHECKING:
     from tests.collectors.nl_op.conftest import Kit, MakeCollector, OpApi
@@ -239,13 +240,16 @@ async def test_a_verwijderd_whose_check_fails_on_the_network_is_not_withdrawn(
 async def test_a_verwijderd_whose_check_is_refused_403_is_not_withdrawn(
     online: "MakeCollector", day_api: "OpApi", pin_today: Callable[[date], None]
 ) -> None:
-    # 403 is `blocked`: the document may well exist. The fetch layer then contacts the
-    # host no more in this run, so the withdrawal checked next cannot be confirmed
-    # either: it is counted, not withdrawn, and not asked for.
+    # 403 is `blocked`: the document may well exist. The host is closed then, so nothing asks
+    # it for the withdrawal checked next: discovery breaks off, and the run with it (W61).
     day_api.file_status[OTHER] = 403  # discovery checks OTHER first
+    refs: list[DocRef] = []
     with deltas() as counted:
-        refs = await discover(online, day_api)
+        async with online(day_api) as collector:
+            with pytest.raises(HostClosedError):
+                async for ref in collector.discover(SINCE):
+                    refs.append(ref)
     assert withdrawn(refs) == set()
-    assert counted == {UNCONFIRMED: 0, CHECK_FAILED: 2}
+    assert counted == {UNCONFIRMED: 0, CHECK_FAILED: 1}
     repository = day_api.paths("repository.officiele-overheidspublicaties.nl")
     assert [p for p in repository if "/xml/" in p] == [xml_path(OTHER)]

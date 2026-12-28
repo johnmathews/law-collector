@@ -72,11 +72,13 @@ sru = "https://repository.overheid.nl/sru"
 accept = "application/xml"
 rate_per_second = 2
 burst = 2
+ceiling_per_minute = 180
 max_concurrency = 2
 
 [hosts."repository.overheid.nl"]
 accept = "application/xml"
 rate_per_second = 1
+ceiling_per_minute = 60
 max_concurrency = 1
 
 [schedule]

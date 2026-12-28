@@ -49,6 +49,7 @@ from lawc.blobstore import BlobStore
 from lawc.collectors.base import BaseCollector, ParseError
 from lawc.collectors.registry import RegisteredSource, UnknownSourceError, load_source_package
 from lawc.config import Settings
+from lawc.fetch.shared import SharedPace
 from lawc.healer.budget import AgentBudget, BudgetExhaustedError
 from lawc.healer.bundle import BundleBuilder
 from lawc.healer.github import (
@@ -546,11 +547,20 @@ def budgeted_runner(settings: Settings, budget: AgentBudget, sandbox: Sandbox) -
 ToolsFactory = Callable[[RegisteredSource], AbstractAsyncContextManager[HostTools]]
 
 
-@asynccontextmanager
-async def host_tools(source: RegisteredSource) -> AsyncIterator[HostTools]:
-    """The production tools for a session: `fetch_page` and `propose_patch` (W11)."""
-    async with HostTools(source.key, source.config) as tools:
-        yield tools
+def host_tools(sessions: async_sessionmaker[AsyncSession]) -> ToolsFactory:
+    """The production tools for a session: `fetch_page` and `propose_patch` (W11).
+
+    `fetch_page` keeps the pace every process shares. The agent picks addresses itself, so a
+    403 ends its own session and closes the portal for nobody else; a bot check does."""
+
+    @asynccontextmanager
+    async def make(source: RegisteredSource) -> AsyncIterator[HostTools]:
+        who = f"the repair agent for {source.key}"
+        pace = SharedPace(sessions, who=who, picks_addresses=True)
+        async with HostTools(source.key, source.config, pace=pace) as tools:
+            yield tools
+
+    return make
 
 
 def session_prompt(incident: IncidentRecord) -> str:
@@ -733,8 +743,8 @@ class HealDriver:
         run_session: SessionRunner,
         replayer: Replayer,
         sources: Callable[[str], RegisteredSource],
+        tools: ToolsFactory,
         github: PullRequestOpener | None = None,
-        tools: ToolsFactory = host_tools,
     ) -> None:
         self.settings = settings
         self.tracker = tracker
@@ -776,6 +786,7 @@ class HealDriver:
             run_session=budgeted_runner(settings, budget, sandbox),
             replayer=DockerReplayer(settings.healer_runner_image, docker=sandbox.docker),
             sources=sources,
+            tools=host_tools(sessions),
             github=GitHubApp.from_settings(settings),
         )
 

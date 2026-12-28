@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.source_config import SourceConfig
 from lawc.fetch import Fetcher, FetchError, FetchMetrics, FetchResult
+from lawc.fetch.pace import Pace
 
 log = logging.getLogger(__name__)
 
@@ -373,7 +374,9 @@ class HostTools:
     """The host-side tools for one session on one source. Use as an async context manager.
 
     `transport` and `metrics` are for tests (a mock transport, a private registry);
-    pages are kept in memory only, never in Garage.
+    pages are kept in memory only, never in Garage. A real session gives the shared `pace`,
+    so it keeps to the portal's rate together with the runs; without one, the tools keep to
+    the start rate by themselves.
     """
 
     def __init__(
@@ -383,6 +386,7 @@ class HostTools:
         *,
         transport: httpx2.AsyncBaseTransport | None = None,
         metrics: FetchMetrics | None = None,
+        pace: Pace | None = None,
         max_fetches: int = 40,
         max_proposals: int = 5,
         max_page_chars: int = 100_000,
@@ -391,7 +395,11 @@ class HostTools:
         self.source_key = source_key
         self.hosts = tuple(sorted(config.hosts))
         self._fetcher = Fetcher(
-            config.host_policies(), InMemoryBlobStore(), transport=transport, metrics=metrics
+            config.host_policies(),
+            InMemoryBlobStore(),
+            transport=transport,
+            metrics=metrics,
+            pace=pace,
         )
         self._max_fetches = max_fetches
         self._max_proposals = max_proposals

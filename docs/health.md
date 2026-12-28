@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-27 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -42,6 +42,7 @@ applying the run; nothing is fetched again.
 | Unverified rate | `run.stats["unverified"]` | documents kept as `unverified` / `run.fetched_count`: their source declared a size and hash that both differ from the file it serves, a stale record ([fetch layer §4.1](fetch-layer.md#41-declared-hashes-and-integrity)). They were fetched, so they are not fetch failures |
 | Status-class mix | `run.stats["fetch_outcomes"]` | fetch-layer outcomes counted: `ok`, `not_modified`, `no_content`, `blocked`, `not_found`, `gone`, `throttled`, `error` |
 | Blocked | `fetch_outcomes["blocked"]` | requests refused by a WAF, a bot challenge or a 403 |
+| Stopped | `run.stats["stopped"]` | the run ended early through no fault of its collector: it lost its run lock (`lock`), Postgres stayed away (`database`), or a portal asked for too long a wait (`pause`, with the portal in `stopped_host`) |
 | Schema-version change | `run.stats["schema_drift"]` | files declaring a version that `source.toml` does not list (F15) |
 | Share of documents changed | `RunReview.changes` | works changed or withdrawn ÷ works published before the run (W6's share) |
 
@@ -85,8 +86,10 @@ Why this order:
 
 - **Blocked first.** A source that refuses us usually breaks discovery too, so the run
   ends `failed`. Blocked must still win: it calls for backing off, not for a parser fix.
-  The fetch layer stops contacting a host for the rest of the run once it blocks, so a
-  single `blocked` outcome already means the run is incomplete.
+  A block closes the host for every process
+  ([fetch layer §3.2](fetch-layer.md#32-what-slows-a-host-down-or-closes-it)) and stops the run, so a
+  single `blocked` outcome already means the run is incomplete. A run that finds the host closed
+  counts one `blocked` without a request, and gets the same verdict.
 - **Completion before the health checks.** The counts of a run that broke off say
   nothing about the source.
 - **Quarantine before hold.** A broken parser that blanks every article also "changes"
@@ -195,24 +198,29 @@ the evaluator's verdict is stored (section 7.1).
 | `publishable` | | none |
 | `held` | too much changed at once, too many unverified documents, or a correction of published documents | `await_release`: the owner reviews it and runs `lawc release` |
 | `blocked` | WAF, bot challenge, 403 | `back_off_and_alert` |
-| `quarantined` | transient: the failures are network errors, 5xx or 429 | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
+| `quarantined` | transient: the failures are network errors, 5xx or 429, or the run was stopped (`lock`, `database`, `pause`) | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
 | `quarantined` | drift: anything else (parse failures, blank fields, schema drift, low volume, 404s, a collector error) | `quarantine`, `try_fallback_route`, `open_incident` |
 
 A failure counts as transient when the run's `error` and `throttled` fetch outcomes
 outnumber its `not_found` and `gone` ones and no document failed a hash or host check.
 `error` is every answer without an outcome of its own, so a 401 counts as transient too.
+A run that did not complete because it was stopped (section 2) is transient whatever its
+counts are, unless a document failed a hash or host check: the 404s it met before that say
+nothing about why it stopped (W61).
 Triage looks only at the deciding rule's checks: for a run that did not complete, that
 is the completion rule alone, because its other counts are partial.
 
 **When a retry fails too.** A transient decision carries `failing_host`: the host with the
-most `error` and `throttled` outcomes in `stats.fetch_outcomes_by_host`. From the second
+most `error` and `throttled` outcomes in `stats.fetch_outcomes_by_host`. For a run stopped
+by a pause it is the host that asked for the pause, and for one stopped by its lock or the
+database there is none, since no host is at fault. From the second
 quarantined run in the window on, the triage job queues the next route that does not
 contact that host (`jobs.next_route`), under the same bound and delays as a retry. It
-keeps retrying the same route when no such route exists, when two hosts failed equally
-often, for a run stored before the counts per host, and when a run in the window was
-`blocked` or had a request refused: a block is never worked around. The two Dutch sources have such a
-route for their search service (SRU), and none for the repository's file host: every route
-downloads its documents there.
+keeps retrying the same route when no host is named, when no such route exists, when two
+hosts failed equally often, for a run stored before the counts per host, and when a run in
+the window was `blocked` or had a request refused: a block is never worked around. The two
+Dutch sources have such a route for their search service (SRU), and none for the
+repository's file host: every route downloads its documents there.
 
 A route is also skipped, here and after drift, when the run's window starts further back
 than its `history_days`: it would leave out the older days without saying so.
@@ -220,9 +228,10 @@ than its `history_days`: it would leave out the older days without saying so.
 `retry`.
 
 **What is wired now.** The verdict itself is enforced by the pipeline: nothing
-publishes unless `publishable`. A blocked host is already left alone for the rest of the
-run by the fetch layer, and the next attempt is the next scheduled run a day later; the
-"source blocked" alert is the alert. The other actions are data for the healer:
+publishes unless `publishable`. A blocked host is closed for every process until the owner
+opens it with `lawc rates open` ([operations §2.1](operations.md#21-a-portals-request-rate)).
+Until then each scheduled run of the source stops before its first request to that host. The
+alerts are "source blocked" and "portal closed". The other actions are data for the healer:
 
 - `retry` and `try_fallback_route` mean queueing a run with `defer_run(...)`
   (`route=` for the fallback, which `lawc.runs` owns). The decision carries the route
@@ -353,6 +362,7 @@ home server's scrape-target alert covers a worker that is down altogether.
 | Metric | From | Labels |
 | --- | --- | --- |
 | `lawc_fetch_results_total` | the fetch layer ([§6](fetch-layer.md#6-metrics)) | `host`, `outcome` |
+| `lawc_fetch_host_closed` | the worker, from `fetch_host` ([fetch layer §6](fetch-layer.md#6-metrics)) | `host` |
 | `lawc_run_schema_drift_total` | runs ([§6](collectors.md#6-runs)) | `source`, `schema_version` |
 | `lawc_fetch_unverified_total` | runs ([fetch layer §6](fetch-layer.md#6-metrics)) | `source` |
 | `lawc_runs_total` | runs | `source`, `kind`, `status` |
@@ -408,7 +418,8 @@ these rules treat that as normal.
 | Rule | Query `A` | Fires when | What to do |
 | --- | --- | --- | --- |
 | law-collector: source stale | hours since `lawc_health_last_good_run_timestamp_seconds` | more than 36 h | look at the source's recent runs and their verdict reasons; a run may be quarantined, held or not running at all |
-| law-collector: source blocked | `lawc_health_run_verdict{verdict="blocked"}` | 1 | the source refused us; never work around it. Check the hosts' rate limits, then ask the source owner |
+| law-collector: source blocked | `lawc_health_run_verdict{verdict="blocked"}` | 1 | the source refused us; never work around it. The portal is closed: see "portal closed" |
+| law-collector: portal closed | `lawc_fetch_host_closed` | 1 | no process asks this portal any more, after a bot check, a 403 or `lawc rates close`; only the owner opens it ([operations §2.1](operations.md#21-a-portals-request-rate)). It fires within a minute or two, also for a backfill container. A run the worker judged `blocked` raises "source blocked" as well |
 | law-collector: run quarantined | `lawc_health_run_verdict{verdict="quarantined"}` | 1 | read the run's `verdict_reason`; the incident (W12) tracks the fix |
 | law-collector: run held for review | `lawc_health_run_verdict{verdict="held"}` | 1 | check the run's change summary, then `lawc release <run_id>` |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand |
@@ -449,7 +460,7 @@ at 36 hours: never commit a shorter threshold.
   it: there is no minimum count.
 - **Triage acts only on runs the worker runs** (section 6): an inline `lawc run` is
   judged and published, but no retry, fallback or incident follows from it.
-- **A run outside the worker raises no alert either,** such as a one-off backfill
+- **A run outside the worker raises no alert either,** except "portal closed" (section 8), such as a one-off backfill
   container ([operations §2](operations.md#2-deploying-and-upgrading)), `lawc run` or `lawc reparse`. Its process sets
   its own gauges, but Prometheus does not scrape it, and it exits when the run ends. So a
   quarantined or failed one-off backfill sends no Pushover notification: watch its log

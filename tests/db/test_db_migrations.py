@@ -44,6 +44,8 @@ HEALER_TABLES = {"agent_session"}
 WEBHOOK_TABLES = {"watch", "webhook_delivery", "webhook_attempt", "webhook_dispatch_state"}
 # Migration 0007 adds the healer's incidents (W12).
 INCIDENT_TABLES = {"incident"}
+# Migration 0009 adds the pace of each portal and the record of its answers (W61).
+FETCH_PACE_TABLES = {"fetch_host", "fetch_host_event", "fetch_slot", "fetch_issue"}
 # Migration 0008 adds accounts, their web sessions and sign-in attempts (W17).
 ACCOUNT_TABLES = {"account", "account_session", "login_attempt"}
 M1_FUNCTIONS = {
@@ -110,7 +112,7 @@ def test_offline_sql_creates_the_extension_and_every_table(
     sql = config.output_buffer.getvalue()
     assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
     tables = M1_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES | WEBHOOK_TABLES
-    for table in tables | INCIDENT_TABLES | ACCOUNT_TABLES:
+    for table in tables | INCIDENT_TABLES | ACCOUNT_TABLES | FETCH_PACE_TABLES:
         assert f"CREATE TABLE {table} " in sql, table
 
 
@@ -124,7 +126,7 @@ def test_upgrade_downgrade_upgrade(
     # Migration 0002 adds procrastinate's queue tables (W5), 0003 the staging table (W6),
     # 0004 the API's keys and usage (W13), 0005 the agent's budget record (W11), 0006
     # watches and webhook deliveries (W15), 0007 the healer's incidents (W12), 0008
-    # accounts (W17).
+    # accounts (W17), 0009 the pace of each portal (W61).
     assert upgraded["tables"] == (
         M1_TABLES
         | QUEUE_TABLES
@@ -134,6 +136,7 @@ def test_upgrade_downgrade_upgrade(
         | WEBHOOK_TABLES
         | INCIDENT_TABLES
         | ACCOUNT_TABLES
+        | FETCH_PACE_TABLES
         | {"alembic_version"}
     )
     assert "vector" in upgraded["extensions"]

@@ -26,6 +26,7 @@
 | `lawc.runs.reparse` | `lawc reparse`: a backfill's parse failures, or with `--all` every document of a quarantined backfill, re-parsed from storage as a new run (section 6.1) |
 | `lawc.runs.correct` | `lawc reparse --expressions`: published documents, read again from storage as a new run (section 6.4) |
 | `lawc.runs.reuse` | `lawc backfill --reuse-run`: a backfill that died, run again with the files it stored (section 6.3) |
+| `lawc.runs.rates` | what `lawc rates` shows and changes, and the gauge of closed portals (section 8) |
 | `lawc.runs.compare` | `lawc compare`: a route's list against what is published (section 8) |
 | `lawc.runs.locking`, `lawc.runs.fetch_state` | the per-source run lock; fetch state and raw rows in Postgres |
 | `lawc.runs.jobs`, `lawc.runs.worker` | the procrastinate app, the periodic jobs, the worker process |
@@ -65,9 +66,10 @@ sru = "https://zoekservice.overheid.nl/sru/Search"
 
 [hosts."zoekservice.overheid.nl"]  # the fetch layer's HostPolicy, one per host
 accept = "application/xml"         # required: some APIs answer 406 without it
-rate_per_second = 2
+rate_per_second = 1                # the start rate; `lawc rates` changes it while runs collect
 crawl_delay_seconds = 0
-max_concurrency = 2
+ceiling_per_minute = 60            # the most `lawc rates set` accepts; default: the start rate
+max_concurrency = 1
 
 [schedule]
 cron = "0 3 * * *"                 # five fields, checked by croniter
@@ -89,7 +91,8 @@ takedown = "Withdrawn regulations become tombstones in the next run."
 ```
 
 Every endpoint's host must have a `[hosts]` policy, and the fetch layer refuses any
-other host. `refused_schema_versions` (default empty) lists versions the collector names
+other host. Sources that share a host must agree about its rate, ceiling and concurrency (a test
+checks). `refused_schema_versions` (default empty) lists versions the collector names
 but refuses on purpose, such as nl_op's editing-tool export
 ([nl-op §5](sources/nl-op.md#5-from-a-publication-to-a-document)): `parse` raises for
 them, so such a file counts as a parse failure, not as schema drift. A name in both
@@ -249,8 +252,12 @@ green.
 | Status | When |
 | --- | --- |
 | `succeeded` | discovery finished, even if some documents failed |
-| `failed` | discovery broke off (a blocked feed, an error in the collector); `error` says why |
+| `failed` | discovery broke off (an error in the collector), or no request may go out any more: the portal refused one or is closed, it asked for too long a pause, or the database that holds its pace stayed away ([fetch layer §3](fetch-layer.md#3-host-policy-and-pace)); `error` says why |
 | `cancelled` | the process was stopped mid-run (a worker shutting down), or a person cancelled a run stopped by hand (`lawc runs cancel`, section 7) |
+
+One refusal does not fail its run: `eu_cellar` counts the works once more after the last page
+of a scoped backfill, and only logs an error of that count. A refusal there closes the portal,
+but the run can end `succeeded`. Its verdict is `blocked` all the same, so nothing is published.
 
 `run_source` leaves `verdict` NULL and writes no expressions, provisions or change
 events. Without a sink, parsed documents are counted and dropped. Scheduled jobs,
@@ -289,6 +296,8 @@ primary succeeds, the window starts at the source's first run ever.
 | `corrects` | only for a correction with `--expressions`: how many documents and stored answers it read, and what it could not read (section 6.4) |
 | `required_fields` | per `health.required_fields` path: `{"blank": n, "total": n}` over parsed documents |
 | `schema_drift` | only when present: `{"undeclared": {version: count}, "declared": [...]}` |
+| `closed_host` | only when a host refused a request or was closed: that host. The run's staged documents stay until it is open again |
+| `stopped`, `stopped_host` | only for a run that ended early through no fault of its collector: `lock`, `database` or `pause`, and for a pause the host that asked for it. Triage counts it as passing and runs the source again, except for a backfill: that one waits for `--reuse-run` ([health §6](health.md#6-triage)) |
 | `cancelled` | only for a run cancelled by hand: `{"by": "operator", "reason", "at"}` (`lawc runs cancel`) |
 
 **Progress.** `stats` is written when the run ends. Until then a run logs one INFO line
@@ -553,8 +562,8 @@ itself is not touched and stays quarantined (`lawc release` still refuses it).
   read against run N's `parsed_count` from the check; fewer (a hand delete while the
   re-parse ran) fails the run, which is quarantined and publishes nothing.
 - **A run the source refused is refused**, whatever its stored verdict: any
-  `stats.fetch_outcomes.blocked` means the collection is incomplete, and the blocked
-  rule's answer is to wait for the next run, never to work around the block.
+  `stats.fetch_outcomes.blocked` means the collection is incomplete. Its window is collected
+  again once the owner has opened the portal, never by working around the block.
 
 **Refusals** for `--all` (exit `2`, nothing written), besides those of section 6.1 (an
 unknown run, another source's, unfinished, not succeeded, no window, a re-parse):
@@ -571,7 +580,7 @@ unknown run, another source's, unfinished, not succeeded, no window, a re-parse)
 | a later run still running, or with no `withdrawn` count (both modes) | it may yet withdraw, or its withdrawals are unknown | waiting for it to finish, or collecting the window again |
 | a later run with `withdrawn` above 0, unless `publishable` with `unknown_withdrawals` 0 (both modes) | a withdrawal of a never-published work writes no tombstone | collecting the window again |
 | run N's own `withdrawn` above 0, or missing (both modes; for `--all`, any) | a re-parse re-stages no withdrawal | collecting the window again |
-| any `fetch_outcomes.blocked`, whatever the verdict | the source refused requests: the collection is incomplete | waiting for the next run; never working around a block |
+| any `fetch_outcomes.blocked`, whatever the verdict | the source refused requests: the collection is incomplete | `lawc rates`: only the owner opens the portal. Then collecting the window again |
 
 **A limit: release and republish.** The withdrawal check runs when the re-parse starts
 and again under the lock, not later. A re-parse run that ends `held` (the unverified or
@@ -639,7 +648,8 @@ documents, run N may still hold more. Reuse the one with the most staged documen
 other's are not read.
 
 **Run N's rows.** Those of a failed run stay if its verdict is `quarantined`. If it is
-`blocked` (the source refused a request), they are deleted 3 days after the run ended. The
+`blocked` (the source refused a request), they stay while the portal is closed and for 3 days after
+the owner opened it ([operations §2.1](operations.md#21-a-portals-request-rate)). The
 rerun closes a killed run as abandoned, as any run of the source would, which starts the same
 staging retention. The hourly retention job skips every source whose lock is held, and the rerun
 holds it until its publish ends.
@@ -827,6 +837,14 @@ Two locks keep runs of one source apart:
    the connection ends, so a crashed worker never leaves a source locked. A job that
    finds the lock taken ends with `status: busy` and no run.
 
+   **A run can outlive that connection (W61):** it waits up to 10 minutes for a Postgres that
+   is away. So it checks the lock before each request, before it stores a document, and once more
+   before it ends, and takes it again when it was lost. It stops as `failed`, with the reason in
+   `error` and `stats.stopped`, when the lock is taken, or when its own row is no longer
+   `running`: another run came meanwhile. The lock can also be held by the lost connection itself,
+   which Postgres may keep for a while after a network fault. `--reuse-run` continues a backfill
+   that stopped like this. Triage counts it as passing ([health §6](health.md#6-triage)).
+
 The worker serves `/metrics` on `LAWC_METRICS_PORT` (9100). Started before the
 migrations (a fresh `make up`), it waits, logging `run make migrate`, until
 procrastinate's tables exist, then moves any incident whose repair session was lost with
@@ -867,6 +885,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc discover <key> --date D [--route R]` | runs discovery alone, from the start of day D (UTC) to now, through the real fetch layer with the source's host policies: prints each reference (kind, native id, version id) and the counts; downloads no document and writes nothing to the database or the blob store |
 | `lawc count <key> [--route R ...] [--from D --to D]` | counts, read-only, the works the routes would read in a backfill (default: every route that can count, and today for both dates), through the real fetch layer: per route the works, estimated documents and days, and with more than one route the sum, the overlap (sum less the distinct count of their union) and the distinct total. Only a `CountsWorks` collector's countable routes can count; anything else is exit `2` ([eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)) |
 | `lawc compare <key> --route R` | compares, per work and language, a route's list with the published documents: what is missing, what was refused before, what gives no document, and what is gone with the reason found; ends with the `lawc backfill --works` commands for what is missing. Collects nothing and writes no document, run or staged row; exit `1` when the result is incomplete, `2` for a source or route that cannot be compared, `3` while a run holds the source ([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)) |
+| `lawc rates` | lists each portal's rate, the rate reached, its ceiling and its state; `lawc rates set <host> <rate>`, `close <host>`, `open <host> --rate N` and `note <host>` change it while runs collect and ask `--by` and `--why`; exit `2` for a change the rules refuse ([operations §2.1](operations.md#21-a-portals-request-rate)) |
 | `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)), then heals the source's active incident as a publishable worker run does (left alone while a session is investigating it) and prints it as `incident` (key and state, or null); exit `1` if the run published but the heal failed |
 | `lawc publish <run_id>` | publishes a finished run that was never judged, because its publish died (the worker was killed mid-publish); the maintenance sweep does this on its own, at most twice ([held and quarantined runs](pipeline.md#8-held-and-quarantined-runs)); exit `3` while the source is busy |
 | `lawc reparse <key> --run N [--all]` | re-parses backfill N's parse failures from the stored raw files, with no request to the source, as a new backfill run through the pipeline, and prints its outcome as `backfill` does (section 6.1); with `--all`, every document of quarantined backfill N, its staged documents from their rows (section 6.2); exit `2` for a run it refuses, `3` while the source is busy |

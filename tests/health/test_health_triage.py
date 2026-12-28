@@ -1,9 +1,11 @@
 """Triage: what should happen after a verdict. A pure function of the assessment."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+import pytest
 
 from lawc.db.models import RunStatus, RunVerdict
-from lawc.health import Action, Baseline, assess, triage
+from lawc.health import Action, Baseline, TriageDecision, assess, triage
 from lawc.pipeline.verdicts import RunReview
 
 if TYPE_CHECKING:
@@ -92,6 +94,48 @@ def test_only_a_transient_decision_names_a_failing_host(
     decision = triage(assess(review, BASELINE), review)
     assert decision.actions == DRIFT
     assert decision.failing_host is None
+
+
+@pytest.fixture
+def stopped(make_review: "MakeReview", make_stats: "MakeStats") -> Any:
+    """Judge a run that was stopped for `why` (W61), after what `make_stats` is given."""
+
+    def judge(why: dict[str, str], by_host: Any = None, **kwargs: Any) -> TriageDecision:
+        stats = make_stats(**kwargs) | why | {"fetch_outcomes_by_host": by_host or {}}
+        review = make_review(volume=9, status=RunStatus.FAILED, error="stopped", stats=stats)
+        return triage(assess(review, BASELINE), review)
+
+    return judge
+
+
+LOCK, DATABASE = {"stopped": "lock"}, {"stopped": "database"}
+PAUSE = {"stopped": "pause", "stopped_host": "files.example"}
+
+
+@pytest.mark.parametrize("why", [LOCK, DATABASE, PAUSE])
+def test_a_stopped_run_is_run_again_whatever_was_missing(stopped: Any, why: dict[str, str]) -> None:
+    """A missing document is ordinary, and says nothing about why the run stopped."""
+    assert stopped(why, outcomes={"ok": 5}).actions == TRANSIENT
+    assert stopped(why, outcomes={"ok": 5, "not_found": 3}).actions == TRANSIENT
+    assert stopped({}, outcomes={"ok": 5, "not_found": 3}).actions == DRIFT
+
+
+@pytest.mark.parametrize("why", [LOCK, DATABASE, PAUSE])
+@pytest.mark.parametrize("stage", ["hash_mismatch", "host_not_allowed"])
+def test_a_stopped_run_with_a_failed_hash_or_host_check_is_drift(
+    stopped: Any, why: dict[str, str], stage: str
+) -> None:
+    assert stopped(why, outcomes={"ok": 5}, failures={stage: 1}).actions == DRIFT
+
+
+def test_a_stopped_run_blames_only_the_host_that_asked_for_a_pause(stopped: Any) -> None:
+    """The second such run goes round the host that is named: it must not be a healthy one."""
+    by_host = {"files.example": {"ok": 5}, "search.example": {"ok": 1, "error": 2}}
+    outcomes = {"ok": 6, "error": 2}
+    assert stopped({}, by_host, outcomes=outcomes).failing_host == "search.example"
+    assert stopped(LOCK, by_host, outcomes=outcomes).failing_host is None
+    assert stopped(DATABASE, by_host, outcomes=outcomes).failing_host is None
+    assert stopped(PAUSE, by_host, outcomes=outcomes).failing_host == "files.example"
 
 
 def test_missing_documents_and_mixed_causes_are_drift(

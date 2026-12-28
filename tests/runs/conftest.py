@@ -19,7 +19,8 @@ from typing import Any
 
 import httpx2
 import pytest
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from lawc.blobstore import InMemoryBlobStore
@@ -198,7 +199,7 @@ async def run_env(
     fresh_database_url: str, toy_api: ToyApi, blobstore: InMemoryBlobStore
 ) -> AsyncIterator[RunEnvironment]:
     """A run environment on a private migrated database, the toy API and an in-memory store."""
-    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    engine = create_async_engine(fresh_database_url)  # a pool, as in production
     env = RunEnvironment(
         engine=engine,
         session_factory=create_session_factory(engine),
@@ -209,3 +210,52 @@ async def run_env(
         yield env
     finally:
         await engine.dispose()
+
+
+# --- the turns of a pace ------------------------------------------------------------- #
+
+_NOTE_TURNS = (
+    "CREATE TABLE turn_log (id bigint GENERATED ALWAYS AS IDENTITY, counts_from timestamptz, "
+    "given timestamptz, closed boolean)",
+    "CREATE FUNCTION note_turn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+    "INSERT INTO turn_log (counts_from, given, closed) "
+    "VALUES (new.last_at, clock_timestamp(), new.closed_at IS NOT NULL); "
+    "RETURN NULL; END $$",
+    "CREATE TRIGGER note_turn AFTER UPDATE OF last_at ON fetch_host "
+    "FOR EACH ROW EXECUTE FUNCTION note_turn()",
+)
+
+
+class TurnLog:
+    """Every turn that a pace takes in this test's database, written down by Postgres (W61).
+
+    A test on a busy machine cannot measure the distance between two requests with its own
+    clock. A trigger notes when each turn counts from (`last_at`), and when it was given."""
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+
+    async def counts_from(self) -> list[float]:
+        return await self._times("SELECT extract(epoch FROM counts_from) FROM turn_log ORDER BY id")
+
+    async def given(self) -> list[float]:
+        return await self._times("SELECT extract(epoch FROM given) FROM turn_log ORDER BY id")
+
+    async def at_a_closed_host(self) -> int:
+        async with self._engine.connect() as connection:
+            count = await connection.scalar(text("SELECT count(*) FROM turn_log WHERE closed"))
+        return count or 0
+
+    async def _times(self, query: str) -> list[float]:
+        async with self._engine.connect() as connection:
+            return [float(time) for time in await connection.scalars(text(query))]
+
+
+@pytest.fixture
+async def turn_log(fresh_database_url: str) -> AsyncIterator[TurnLog]:
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    async with engine.begin() as connection:
+        for statement in _NOTE_TURNS:
+            await connection.execute(text(statement))
+    yield TurnLog(engine)
+    await engine.dispose()

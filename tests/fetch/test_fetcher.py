@@ -40,7 +40,9 @@ from lawc.fetch import (
     RetryPolicy,
 )
 from lawc.fetch import fetcher as fetcher_module
+from lawc.fetch.errors import HostClosedError, PauseTooLongError
 from lawc.fetch.fetcher import verify_body
+from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, MemoryPace, Patience
 from lawc.fetch.result import Integrity, IntegrityMismatch
 
 SRU = "zoekservice.overheid.nl"
@@ -72,7 +74,7 @@ class Harness:
         policies: dict[str, HostPolicy] | None = None,
         *,
         jitter: float = 1.0,
-        long_waits: bool = False,
+        patience: Patience = SHORT_PATIENCE,
     ) -> None:
         self.calls: list[httpx2.Request] = []
         self.clock = ManualClock()
@@ -90,7 +92,7 @@ class Harness:
             clock=self.clock,
             rng=lambda: jitter,
             metrics=FetchMetrics(self.registry),
-            long_waits=long_waits,
+            pace=MemoryPace(self.clock, patience),
         )
 
     def sample(self, name: str, **labels: str) -> float:
@@ -243,17 +245,15 @@ async def test_waf_202_is_blocked_not_retried_and_trips_the_host(
     with caplog.at_level(logging.WARNING, logger="lawc.fetch"):
         async with h.fetcher:
             first = await h.fetcher.fetch(url)
-            second = await h.fetcher.fetch(url)
+            with pytest.raises(HostClosedError, match="challenge"):
+                await h.fetcher.fetch(url)
     assert first.outcome is FetchOutcome.BLOCKED
     assert first.status == 202
     assert first.blob is None
     assert h.store.writes == 0
     # Never hammer a challenge: no retry, and later requests to the host are not sent.
     assert len(h.calls) == 1
-    assert second.outcome is FetchOutcome.BLOCKED
-    assert second.status is None
-    assert second.attempts == 0
-    assert "blocked earlier" in second.reason
+    assert h.sample("lawc_fetch_results_total", host=CELLAR, outcome="blocked") == 2
     assert any(r.levelno == logging.WARNING and "blocked" in r.getMessage() for r in caplog.records)
 
 
@@ -617,20 +617,6 @@ async def test_retry_after_seconds_is_honoured() -> None:
     assert h.clock.sleeps == [7.0]
 
 
-async def test_retry_after_http_date_is_honoured() -> None:
-    h = Harness(
-        sequence(
-            httpx2.Response(503, headers={"retry-after": "Wed, 21 Oct 2015 07:28:00 GMT"}),
-            httpx2.Response(200, content=b"<x/>"),
-        )
-    )
-    async with h.fetcher:
-        result = await h.fetcher.fetch(SRU_URL)
-    # A date in the past means "now": retry after no extra wait.
-    assert result.outcome is FetchOutcome.OK
-    assert h.clock.sleeps == [0.0]
-
-
 async def test_a_retry_after_beyond_the_maximum_delay_stops_retrying() -> None:
     h = Harness(respond(429, b"", {"retry-after": "3600"}))
     async with h.fetcher:
@@ -656,12 +642,6 @@ async def test_a_server_error_with_a_retry_after_beyond_the_maximum_is_throttled
 # --- long waits (W49) -----------------------------------------------------------------
 
 
-def patient(*, longest: float = 3600.0, budget: float = 10800.0) -> dict[str, HostPolicy]:
-    """A host whose long `Retry-After` is waited out, within a budget for the run."""
-    retry = RetryPolicy(max_long_wait_seconds=longest, long_wait_budget_seconds=budget)
-    return {SRU: fast("application/xml", retry=retry)}
-
-
 def unavailable(seconds: int, status: int = 503) -> httpx2.Response:
     return httpx2.Response(status, headers={"retry-after": str(seconds)})
 
@@ -672,8 +652,7 @@ async def test_a_long_retry_after_is_waited_out_and_the_request_sent_again(
 ) -> None:
     h = Harness(
         sequence(unavailable(1800, status), httpx2.Response(200, content=SRU_BODY)),
-        patient(),
-        long_waits=True,
+        patience=RUN_PATIENCE,
     )
     with caplog.at_level("WARNING", logger="lawc.fetch"):
         async with h.fetcher:
@@ -694,8 +673,7 @@ async def test_a_long_retry_after_given_as_a_date_is_waited_out() -> None:
             httpx2.Response(503, headers={"retry-after": later}),
             httpx2.Response(200, content=SRU_BODY),
         ),
-        patient(),
-        long_waits=True,
+        patience=RUN_PATIENCE,
     )
     async with h.fetcher:
         result = await h.fetcher.fetch(SRU_URL)
@@ -705,7 +683,7 @@ async def test_a_long_retry_after_given_as_a_date_is_waited_out() -> None:
 
 
 async def test_a_retry_after_beyond_the_longest_wait_is_not_retried() -> None:
-    h = Harness(respond(503, b"", {"retry-after": "3601"}), patient(), long_waits=True)
+    h = Harness(respond(503, b"", {"retry-after": "3601"}), patience=RUN_PATIENCE)
     async with h.fetcher:
         result = await h.fetcher.fetch(SRU_URL)
     assert result.outcome is FetchOutcome.THROTTLED
@@ -714,72 +692,63 @@ async def test_a_retry_after_beyond_the_longest_wait_is_not_retried() -> None:
     assert h.clock.sleeps == []
 
 
-async def test_a_host_that_keeps_asking_for_long_waits_cannot_hold_a_run_past_its_budget() -> None:
-    """A failed document does not end a run, so without a budget every document of a host
-    that keeps answering 503 would cost two long waits."""
-    h = Harness(respond(503, b"", {"retry-after": "3600"}), patient(), long_waits=True)
+async def test_a_host_that_keeps_asking_for_long_waits_stops_the_caller() -> None:
+    """Without a total, every document of a host that keeps answering 503 would cost two
+    long waits. When it is used up nothing more is asked: the pause holds for every page."""
+    h = Harness(respond(503, b"", {"retry-after": "3600"}), patience=RUN_PATIENCE)
     async with h.fetcher:
-        results = [await h.fetcher.fetch(f"{SRU_URL}&page={i}") for i in range(20)]
-    assert sum(h.clock.sleeps) == 10800.0
-    # Two waits for the first document, one for the second, then one request each.
-    assert [r.attempts for r in results] == [3, 2] + [1] * 18
-    assert results[0].outcome is FetchOutcome.ERROR  # its tries are spent, as for any 503
-    assert {r.outcome for r in results[1:]} == {FetchOutcome.THROTTLED}
-    assert "0s left of the run's 10800s" in results[-1].reason
-
-
-async def test_a_long_wait_that_does_not_fit_is_not_started_but_a_shorter_one_still_is() -> None:
-    h = Harness(
-        sequence(
-            unavailable(3000),
-            unavailable(1200),  # 1000 s are left: not started
-            unavailable(900),  # the next document asks for less: it fits
-            httpx2.Response(200, content=SRU_BODY),
-        ),
-        patient(budget=4000),
-        long_waits=True,
-    )
-    async with h.fetcher:
-        first = await h.fetcher.fetch(SRU_URL)
+        first = await h.fetcher.fetch(f"{SRU_URL}&page=1")
         second = await h.fetcher.fetch(f"{SRU_URL}&page=2")
-    assert first.outcome is FetchOutcome.THROTTLED
-    assert "1000s left of the run's 4000s" in first.reason
-    assert second.outcome is FetchOutcome.OK
-    assert h.clock.sleeps == [3000.0, 900.0]
+        with pytest.raises(PauseTooLongError, match="0s left of 10800s"):
+            await h.fetcher.fetch(f"{SRU_URL}&page=3")
+    assert sum(h.clock.sleeps) == 10800.0
+    assert (first.outcome, first.attempts) == (FetchOutcome.ERROR, 3)  # its tries are spent
+    assert (second.outcome, second.attempts) == (FetchOutcome.THROTTLED, 1)
+    assert len(h.calls) == 4
+    assert h.sample("lawc_fetch_results_total", host=SRU, outcome="throttled") == 2
 
 
-async def test_waits_within_the_maximum_delay_do_not_use_the_budget() -> None:
+async def test_by_default_nobody_waits_longer_than_a_minute() -> None:
+    """The repair agent and the interactive commands use the same policies as a run, and
+    must not sit silent for an hour."""
+    h = Harness(respond(503, b"", {"retry-after": "1800"}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+        with pytest.raises(PauseTooLongError, match="1800s exceeds the 60s"):
+            await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.THROTTLED
+    assert len(h.calls) == 1
+    assert h.clock.sleeps == []
+
+
+@pytest.mark.parametrize("value", ["9" * 400, "99999999999"])
+async def test_a_retry_after_of_years_counts_as_a_week(value: str) -> None:
+    h = Harness(respond(503, b"", {"retry-after": value}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.THROTTLED
+    assert "Retry-After 604800s" in result.reason
+
+
+@pytest.mark.parametrize("value", ["²", "-5", "1.5", "Sat, 99 Dec 2026 10:00:00 GMT"])
+async def test_a_retry_after_that_says_nothing_falls_back_to_backoff(value: str) -> None:
+    headers = [(b"retry-after", value.encode("latin-1"))]
+    h = Harness(sequence(httpx2.Response(503, headers=headers), httpx2.Response(200)))
+    async with h.fetcher:
+        await h.fetcher.fetch(SRU_URL)
+    assert h.clock.sleeps == [1.0]
+
+
+@pytest.mark.parametrize("zone", ["GMT", "-0000"])
+async def test_a_retry_after_in_the_past_is_no_wait(zone: str) -> None:
+    value = f"Mon, 01 Jan 2024 10:00:00 {zone}"
     h = Harness(
-        sequence(
-            unavailable(60),
-            unavailable(3600),  # the whole budget: it fits only if the 60 s left it alone
-            httpx2.Response(200, content=SRU_BODY),
-        ),
-        patient(budget=3600),
-        long_waits=True,
+        sequence(httpx2.Response(503, headers={"retry-after": value}), httpx2.Response(200))
     )
     async with h.fetcher:
         result = await h.fetcher.fetch(SRU_URL)
     assert result.outcome is FetchOutcome.OK
-    assert h.clock.sleeps == [60.0, 3600.0]
-
-
-async def test_requests_at_the_same_time_share_one_budget() -> None:
-    h = Harness(respond(503, b"", {"retry-after": "3600"}), patient(budget=3600), long_waits=True)
-    async with h.fetcher:
-        await asyncio.gather(*(h.fetcher.fetch(f"{SRU_URL}&page={i}") for i in range(5)))
-    assert h.clock.sleeps == [3600.0]
-
-
-async def test_long_waits_are_off_unless_the_caller_asks_for_them() -> None:
-    """The repair agent and the interactive commands use the same policies as a run, and
-    must not sit silent for an hour."""
-    h = Harness(respond(503, b"", {"retry-after": "1800"}), patient())
-    async with h.fetcher:
-        result = await h.fetcher.fetch(SRU_URL)
-    assert result.outcome is FetchOutcome.THROTTLED
-    assert len(h.calls) == 1
-    assert h.clock.sleeps == []
+    assert sum(h.clock.sleeps) == 0
 
 
 @pytest.mark.parametrize(
@@ -793,13 +762,12 @@ async def test_long_waits_are_off_unless_the_caller_asks_for_them() -> None:
     ],
 )
 async def test_a_blocked_answer_is_never_waited_out(status: int, headers: dict[str, str]) -> None:
-    h = Harness(
-        respond(status, b"", {**headers, "retry-after": "1800"}), patient(), long_waits=True
-    )
+    h = Harness(respond(status, b"", {**headers, "retry-after": "1800"}), patience=RUN_PATIENCE)
     async with h.fetcher:
         first = await h.fetcher.fetch(SRU_URL)
-        second = await h.fetcher.fetch(f"{SRU_URL}&page=2")
-    assert (first.outcome, second.outcome) == (FetchOutcome.BLOCKED, FetchOutcome.BLOCKED)
+        with pytest.raises(HostClosedError):
+            await h.fetcher.fetch(f"{SRU_URL}&page=2")
+    assert first.outcome is FetchOutcome.BLOCKED
     assert len(h.calls) == 1  # and the host is not asked again in this run
     assert h.clock.sleeps == []
 
@@ -1163,8 +1131,9 @@ async def test_a_bot_check_with_a_body_over_the_limit_is_still_blocked() -> None
     )
     async with h.fetcher:
         first = await h.fetcher.fetch(SRU_URL)
-        second = await h.fetcher.fetch(SRU_URL)
-    assert first.outcome is second.outcome is FetchOutcome.BLOCKED
+        with pytest.raises(HostClosedError):
+            await h.fetcher.fetch(SRU_URL)
+    assert first.outcome is FetchOutcome.BLOCKED
     assert len(h.calls) == 1  # the host is not asked again
 
 
@@ -1244,3 +1213,136 @@ async def test_a_full_disk_is_an_error_of_that_document_alone(
     assert failed.attempts == 1  # another try would fill the disk again
     assert failed.body is None
     assert after.outcome is FetchOutcome.OK
+
+
+ODD_DATES = [
+    "Mon, 01 Jan 2024 10:00:00 +99999999999999",
+    "Mon, 01 Jan 99999999999999999999 10:00:00 GMT",
+    "Fri, 31 Dec 9999 23:59:59 -2359",
+    "Mon, 01 Jan 0001 00:00:00 +2359",
+]
+
+
+@pytest.mark.parametrize("value", ODD_DATES)
+async def test_a_bot_check_closes_the_host_whatever_its_retry_after_says(value: str) -> None:
+    headers = {"x-amzn-waf-action": "challenge", "retry-after": value}
+    h = Harness(respond(503, b"", headers))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+        with pytest.raises(HostClosedError):
+            await h.fetcher.fetch(SRU_URL)
+    assert (result.outcome, result.attempts) == (FetchOutcome.BLOCKED, 1)
+    assert len(h.calls) == 1
+
+
+@pytest.mark.parametrize("value", ODD_DATES)
+async def test_an_impossible_date_in_retry_after_breaks_no_fetch(value: str) -> None:
+    h = Harness(respond(503, b"", {"retry-after": value}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome in {FetchOutcome.ERROR, FetchOutcome.THROTTLED}
+
+
+# --- a refusal whose body does not arrive whole (W61) ------------------------------------- #
+
+
+class PartOfABody(httpx2.AsyncByteStream):
+    """Sends `part`, and then fails with `error`, or sends nothing more for ever."""
+
+    def __init__(self, part: bytes, error: Exception | None) -> None:
+        self.part, self.error, self.started = part, error, asyncio.Event()
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield self.part
+        self.started.set()
+        if self.error is not None:
+            raise self.error
+        await asyncio.Event().wait()
+
+
+WAF = {"x-amzn-waf-action": "challenge"}
+BROKEN = [
+    httpx2.RemoteProtocolError("peer closed connection"),
+    httpx2.ReadTimeout("too slow"),
+    httpx2.DecodingError("incorrect header check"),
+]
+
+
+@pytest.mark.parametrize("error", BROKEN, ids=lambda error: type(error).__name__)
+@pytest.mark.parametrize(("status", "headers"), [(403, {}), (202, WAF), (503, WAF)])
+async def test_a_refusal_counts_when_its_body_breaks_off(
+    status: int, headers: dict[str, str], error: Exception
+) -> None:
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(status, headers=headers, stream=PartOfABody(b"no", error))
+
+    harness = Harness(handler)
+    result = await harness.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.BLOCKED
+    assert result.status == status
+    assert result.body == b"no"  # what came, as evidence
+    with pytest.raises(HostClosedError):
+        await harness.fetcher.fetch(SRU_URL)
+    assert len(harness.calls) == 1
+
+
+async def test_a_refusal_does_not_wait_for_a_body_that_never_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(fetcher_module, "REFUSAL_BODY_SECONDS", 0.05)
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(202, headers=WAF, stream=PartOfABody(b"no", None))
+
+    async with asyncio.timeout(5):  # or a mistake here would hang the suite
+        result = await Harness(handler).fetcher.fetch(SRU_URL)
+    assert (result.outcome, result.body) == (FetchOutcome.BLOCKED, b"no")
+
+
+PAGE = b"<!doctype html><title>Even geduld</title>"
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "part"),
+    [(403, {}, b"no"), (202, WAF, b"no"), (200, {"content-type": "text/html"}, PAGE)],
+)
+async def test_a_fetch_cancelled_during_a_refusals_body_still_closes_the_host(
+    status: int, headers: dict[str, str], part: bytes
+) -> None:
+    stream = PartOfABody(part, None)
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(status, headers=headers, stream=stream)
+
+    harness = Harness(handler)
+    fetching = asyncio.create_task(harness.fetcher.fetch(SRU_URL))
+    await stream.started.wait()
+    fetching.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await fetching
+    with pytest.raises(HostClosedError):
+        await harness.fetcher.fetch(SRU_URL)
+    assert len(harness.calls) == 1
+
+
+async def test_a_challenge_page_counts_when_its_end_is_missing() -> None:
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        stream = PartOfABody(PAGE, httpx2.RemoteProtocolError("peer closed connection"))
+        return httpx2.Response(200, headers={"content-type": "text/html"}, stream=stream)
+
+    harness = Harness(handler)
+    assert (await harness.fetcher.fetch(SRU_URL)).outcome is FetchOutcome.BLOCKED
+    assert len(harness.calls) == 1
+
+
+async def test_a_body_that_cannot_be_unpacked_is_an_error_and_is_tried_again() -> None:
+    """It used to end the caller with httpx's own exception."""
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, headers={"content-encoding": "gzip"}, content=b"not gzip")
+
+    harness = Harness(handler)
+    result = await harness.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.ERROR
+    assert "DecodingError" in result.reason
+    assert len(harness.calls) == 3

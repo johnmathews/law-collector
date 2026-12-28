@@ -1,6 +1,6 @@
 # Data model
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-15 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -9,7 +9,7 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migrations `0001` and `0003` to `0008`. Migration `0002` adds the job queue's own tables
+> migrations `0001` and `0003` to `0009`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
 > which are not models; `0003` adds `staged_item`, where a run stages what it found
 > until [the pipeline](pipeline.md) judges and publishes it; `0004` adds `api_key` and
@@ -188,7 +188,8 @@ database.
   files stay, and a `held` run can still be released ([held and quarantined
   runs](pipeline.md#8-held-and-quarantined-runs)). The worker deletes the staged rows of
   runs that finished more than 3 days ago (`LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS`),
-  except a held or quarantined run's and each source's latest publishable run's
+  except a held or quarantined run's, each source's latest publishable run's, and those of a
+  run that stopped at a portal that is still closed
   ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)); raw files and
   run rows stay.
 - **Unapplied effects** (`unapplied_effect`). Amendments a source knows about but has
@@ -213,7 +214,7 @@ database.
 | `unapplied_effect` | Known, unapplied amendments | Empty in M1 |
 | `tombstone` | Withdrawn works and expressions | Exactly one of `work_id`, `expression_id`; at most one per target |
 | `change_event` | The change feed | Append-only; `id` is the cursor; a withdrawal carries no provision text; a modification changes the version |
-| `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; deleted 3 days after the run finished, unless the run is held, quarantined or its source's latest publishable run |
+| `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; deleted 3 days after the run finished, unless the run is held, quarantined or its source's latest publishable run. A run that stopped at a closed portal keeps them until 3 days after it opened |
 | `api_key` | One API key: public `prefix`, `key_sha256` (the SHA-256 of the whole key, never the key), `owner`, `label`, `daily_quota` (NULL: the default), `created_at`, `revoked_at`, `account_id` (the account that manages it in the web app; NULL for an operator-issued key, which works on `/v1` all the same) | `prefix` unique, 12 of `a-z0-9`; `key_sha256` unique, lowercase hex; `owner` not empty; quota above 0; revoked no earlier than created; revoked, never deleted; `account_id` a foreign key to `account`, indexed |
 | `account` | A subscriber who signs in to the web app: `email`, `username`, `display_name`, `password_hash` (argon2id, a PHC string), `created_at`, `disabled_at` | `email` unique, lowercase and not empty; `username` unique or NULL, not empty; the hash starts `$argon2id$`; disabled, never deleted ([web app §2](web-app.md#2-accounts-and-the-operators-commands)) |
 | `account_session` | One signed-in browser: `account_id`, `token_sha256` (the SHA-256 of the cookie's token, never the token), `created_at`, `expires_at` (the absolute end), `last_seen_at` (written at most once a minute), `revoked_at`, `user_agent` | `token_sha256` unique, lowercase hex; ends after it starts; `user_agent` at most 200 characters; `account_id` indexed ([web app §4](web-app.md#4-sessions)) |
@@ -221,6 +222,10 @@ database.
 | `api_usage` | A key's requests on one UTC day: `requests` (counted toward the quota) and `throttled` (refused with a 429) | Key (`api_key_id`, `day`); counts not negative; one atomic upsert per request ([API §4.3](api.md#43-the-usage-table)) |
 | `agent_session` | One repair-agent session, or one refused: `session_key`, `source_key`, `model`, `month` (the first day of the UTC month it counts against), the caps in force, `reserved_usd` (the session cap while running), `spent_usd` (the proxy's committed amount: the metered spend plus the worst case of any request in flight when the session stopped, or the whole cap when that is unknown), `refusal_reason` | `session_key` unique; `month` the first of a month, indexed; money `NUMERIC(12,6)`, not negative; `finished_at` set exactly when the status is not `running`; `spent_usd` set exactly when it is `finished` or `failed`; a refusal has a reason and reserves nothing ([repair agent §7](repair-agent.md#7-budget)) |
 | `incident` | One broken source being healed: `key` (such as `20261215-3fa9c1`, in branch names), `source_key`, `state`, `run_id` (the run that opened it) and `last_run_id` (the latest failure that joined it), `reason` and `checks` (the triage's), `route`, `attempts` and `session_key` (the latest agent session), `detail` (why it is in its state), `proposal` and `replay` (the agent's accepted patch and the host's replay of it, JSON), `branch`, `pr_number`, `pr_url`, `opened_at`, `updated_at` (a joining run moves it too), `closed_at`, `investigating_since` (when the current agent session started) | `key` unique; a partial unique index on `source_key` where the state is not `healed` (`ix_incident_source_key_active`): at most one active incident per source; `closed_at` set exactly when `healed`; `investigating_since` set exactly when `investigating` (an incident past twice the session timeout has lost its session); `updated_at` no earlier than `opened_at`; `checks` a JSON array; `attempts` not negative; a pull request only with a branch; both runs are foreign keys to `run` ([repair agent §9](repair-agent.md#9-incidents)) |
+| `fetch_host` | The pace of one portal: `rate_per_minute` (what the owner set; NULL: the start rate), `held_per_minute` (the last rate that held), `trial_since`, `changed_at`, `slow_until`, `paused_until` with `pause_reason`, `last_at` (the last request of any process), `closed_at` with `closed_by` and `closed_reason`, `opened_at` | Key `host`, lowercase; closed says who and why. No check on the rate: a wrong one counts as the start rate ([fetch layer §3.1](fetch-layer.md#31-one-pace-per-host)) |
+| `fetch_host_event` | Each change of a portal's pace: `kind`, `old_rate`, `new_rate`, `who`, `why`, `at`; `origin` for what was known before `0009` | `who` and `why` not empty; `origin` exactly when the kind is `known` |
+| `fetch_slot` | A portal's answers in five minutes at one rate: `requests`, `statuses` (count per status), `server_errors`, `no_answer`, `refusals`, `pauses`, `first_byte` (count per time to the first byte, in buckets) | Key (`host`, `started_at`, `rate_per_minute`); one atomic upsert per request; never deleted, under 300 rows a day per busy portal |
+| `fetch_issue` | One answer that was a problem: `at`, `run_id`, `url`, `status` (NULL: no answer), `outcome`, `rate_per_minute`, `detail` (what named the problem) | never deleted |
 | `watch` | A client's subscription: the `api_key_id` that owns it, `endpoint_id` (signed into every delivery), `url`, `description`, the filters `jurisdiction`, `source_key`, `work_type` and `work_ids` (each NULL: any), `starts_after_event_id` (the dispatcher's cursor when it was created), `status`, `disabled_at` and `disabled_reason`, `last_delivered_at`, `created_at`, `deleted_at`; `sending_until` (the lease of its one request in flight), `consecutive_failures` and `paused_until` (its breaker: failed requests since the last success, and the end of its pause) | `endpoint_id` unique, `ep_` and 26 of `a-z2-7`; `url` 1 to 2,048 characters; `work_ids` 1 to 100 ids or NULL; disabled exactly when it has a time and a reason; `consecutive_failures` not negative; deleted by setting `deleted_at`, never removed ([webhooks §2](webhooks.md#2-watches), [§4](webhooks.md#4-delivery-retries-and-disabling)) |
 | `webhook_delivery` | One change event for one watch: `message_id` (the `webhook-id`, the same on every attempt), `payload` (the exact body), `status`, `attempts`, `next_attempt_at` (moved to the end of its watch's pause while the watch is paused), `created_at`, `finished_at`, `reason` | (`watch_id`, `change_event_id`) unique, so an event reaches a watch at most once; `message_id` unique, `msg_` and 26 of `a-z2-7`; `next_attempt_at` set when pending; `finished_at` set exactly when not pending; a partial index on (`watch_id`, `id`) of the pending ones finds a watch's oldest due delivery; `change_event_id` has no foreign key (change events are append-only, so it always resolves, and a key would stop `TRUNCATE change_event` before the append-only trigger can say why) |
 | `webhook_attempt` | One request of a delivery: `number`, `attempted_at`, `webhook_timestamp`, `status_code` (NULL: no answer), `error`, `duration_ms`, `succeeded` | (`delivery_id`, `number`) unique; number from 1; status 100–599; succeeded only with a 2xx |
@@ -236,6 +241,8 @@ can add or remove one in a single transaction):
 | `run.verdict` | `publishable` (healthy: publish), `quarantined` (failed health checks: publish nothing), `held` (too many documents changed: wait for review), `blocked` (the source refused us); NULL until judged |
 | `fetch_state.last_outcome` | `ok`, `not_modified`, `blocked`, `not_found`, `gone`, `throttled`, `no_content` (a 204 the host does not declare; `0007`), `error` |
 | `change_event.kind` | `added`, `modified`, `removed`, `renumbered`, `withdrawn` (payload: [change events](pipeline.md#6-change-events)) |
+| `fetch_host_event.kind` | `known`, `set`, `trial_held`, `trial_ended`, `slowed`, `paused`, `closed`, `opened`, `note` |
+| `fetch_issue.outcome` | as `fetch_state.last_outcome` |
 | `staged_item.kind` | `document`, `withdrawal` |
 | `tombstone.reason` | `source_withdrawn`, `takedown` |
 | `watch.status` | `active`, `disabled` (after a 410 or about three days of failures; stays disabled) |
@@ -283,13 +290,14 @@ pgvector is installed by migration `0001` and unused until M1.1.
 
 ## 10. Verification
 
-Verified on 2026-12-15 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
+Verified on 2026-12-28 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
 `LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api tests/healer tests/webhooks tests/runs tests/accounts`, which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
-  database (through `0008`, the accounts), with nothing left after the
+  database (through `0009`, the portals' pace), with nothing left after the
   downgrade; `0004` down to `0003`, `0005` down to `0004`, `0006` down to `0005`,
-  `0007` down to `0006` and `0008` down to `0007` (keeping the keys), and back, with the dispatcher's one row in place and the
+  `0007` down to `0006`, `0008` down to `0007` (keeping the keys) and `0009` down to
+  `0008`, and back, with the dispatcher's one row in place and the
   incident table's partial unique index; `0007`'s downgrade turning a stored
   `no_content` into `error` before it narrows the check; each watch's fairness state
   (its lease, `consecutive_failures` and `paused_until`) and the partial index on a

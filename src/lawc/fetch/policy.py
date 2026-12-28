@@ -1,5 +1,6 @@
 """Per-host politeness settings. W5's `source.toml` maps each API host onto a HostPolicy."""
 
+import math
 from typing import Self
 
 import httpx2
@@ -30,16 +31,8 @@ class RetryPolicy(BaseModel):
     Network errors and `retry_statuses` are retried; a `Retry-After` header replaces the
     computed wait. A blocked response (WAF or challenge) is never retried.
 
-    A `Retry-After` longer than `max_delay_seconds` ends the retries, unless the host has
-    long waits and the Fetcher was built with `long_waits` (a run's is). Then:
-
-    - one of up to `max_long_wait_seconds` is waited out, as one of the `max_attempts`;
-    - the Fetcher, so a run, spends at most `long_wait_budget_seconds` in such waits on
-      the host. A wait that does not fit in what is left is not started. A failed
-      document does not end a run, so without this a host that keeps answering 503 would
-      hold it for hours per document.
-
-    Both are 0 by default: no long waits.
+    A `Retry-After` is a pause for the whole host. How long the caller waits for one is not
+    the host's setting but the caller's: `lawc.fetch.pace.Patience`.
     """
 
     model_config = _FROZEN
@@ -47,8 +40,6 @@ class RetryPolicy(BaseModel):
     max_attempts: int = Field(default=3, ge=1, le=10)
     base_delay_seconds: float = Field(default=1.0, gt=0)
     max_delay_seconds: float = Field(default=60.0, gt=0)
-    max_long_wait_seconds: float = Field(default=0.0, ge=0)
-    long_wait_budget_seconds: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     retry_statuses: frozenset[int] = frozenset({429, 500, 502, 503, 504})
 
     @model_validator(mode="after")
@@ -58,26 +49,17 @@ class RetryPolicy(BaseModel):
             raise ValueError(msg)
         return self
 
-    @model_validator(mode="after")
-    def _long_waits_within_a_budget(self) -> Self:
-        longest, budget = self.max_long_wait_seconds, self.long_wait_budget_seconds
-        if longest == budget == 0:
-            return self
-        if longest <= self.max_delay_seconds:
-            msg = "max_long_wait_seconds must be longer than max_delay_seconds"
-            raise ValueError(msg)
-        if budget < longest:
-            msg = "long_wait_budget_seconds must hold at least one wait of max_long_wait_seconds"
-            raise ValueError(msg)
-        return self
-
 
 class HostPolicy(BaseModel):
     """How law-collector treats one API host: pace, headers, retries and what counts as success.
 
     - `accept` is required: BWB SRU answers 406 without an explicit Accept header (F13).
-    - `rate_per_second` and `burst` set a token bucket; `crawl_delay_seconds` is a minimum
-      gap between request starts; `max_concurrency` caps requests in flight.
+    - `rate_per_second` and `crawl_delay_seconds` (a minimum gap between request starts) set
+      the start rate: the slower of the two counts. The owner can set another rate while
+      runs collect (`lawc rates`, docs/fetch-layer.md §3), up to `ceiling_per_minute`.
+      Without a ceiling the start rate is the most.
+    - `burst` counts only for a command that runs without a database.
+    - `max_concurrency` caps the requests in flight of one process.
     - `accept_statuses` lists statuses other than 200 that this host's API answers with
       real content. Empty by default: any other status is never success.
     - The User-Agent is the fetch layer's own and cannot be set here.
@@ -89,6 +71,7 @@ class HostPolicy(BaseModel):
     rate_per_second: float = Field(default=1.0, gt=0)
     burst: int = Field(default=1, ge=1)
     crawl_delay_seconds: float = Field(default=0.0, ge=0)
+    ceiling_per_minute: int | None = Field(default=None, ge=1)
     max_concurrency: int = Field(default=2, ge=1)
     default_headers: dict[str, str] = Field(default_factory=dict)
     accept_statuses: frozenset[int] = frozenset()
@@ -116,6 +99,32 @@ class HostPolicy(BaseModel):
             msg = f"accept_statuses lists statuses other than 200 and 304 (100-599): got {bad}"
             raise ValueError(msg)
         return statuses
+
+    @model_validator(mode="after")
+    def _rates_in_order(self) -> Self:
+        if self.start_per_minute < 1:
+            msg = "rate_per_second and crawl_delay_seconds must allow at least 1 request a minute"
+            raise ValueError(msg)
+        if self.ceiling < self.start_per_minute:
+            msg = (
+                f"ceiling_per_minute is {self.ceiling}, below the start rate of "
+                f"{self.start_per_minute} a minute"
+            )
+            raise ValueError(msg)
+        return self
+
+    @property
+    def start_per_minute(self) -> int:
+        """The rate until the owner sets one, in whole requests per minute, rounded down."""
+        rate = 60 * self.rate_per_second
+        if self.crawl_delay_seconds > 0:
+            rate = min(rate, 60 / self.crawl_delay_seconds)
+        return math.floor(rate + 1e-6)  # 60 * (1 / 3) is 19.999...
+
+    @property
+    def ceiling(self) -> int:
+        """The highest rate anyone can set, in requests per minute."""
+        return self.start_per_minute if self.ceiling_per_minute is None else self.ceiling_per_minute
 
     def headers(self) -> dict[str, str]:
         """The headers every request to this host carries, besides the User-Agent."""

@@ -115,7 +115,7 @@ async def run_pipeline(
     for a dead one (`republish_run`).
     """
     check_arguments(source, kind, since, window, route, works)  # before anything is written
-    async with holding_source(env, source):  # until the run is published (§8)
+    async with holding_source(env, source) as lock:  # until the run is published (§8)
         if since is None and window is None and kind is not RunKind.BACKFILL:
             since = await published_since(env, source)
         run = await run_source(
@@ -127,7 +127,7 @@ async def run_pipeline(
             route=route,
             works=works,
             sink=StagingSink(env.session_factory),
-            held=True,
+            held=lock,
         )
         publish = await publish_run(
             env.session_factory,
@@ -240,8 +240,8 @@ async def republish_run(
     job respects, so no item of a run it publishes is deleted meanwhile.
     """
     try:
-        async with holding_source(env, source) as source_id:
-            pending = await _pending(env, run_id, source_id, staging_cutoff(retention))
+        async with holding_source(env, source) as lock:
+            pending = await _pending(env, run_id, lock.source_id, staging_cutoff(retention))
             extra = {"source": source.key, "run_id": run_id}
             if pending is None:
                 log.info("republish skipped: the run is not waiting for a publish", extra=extra)
