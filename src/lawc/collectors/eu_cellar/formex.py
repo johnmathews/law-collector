@@ -716,38 +716,37 @@ class _Between:
         self._units.text(*render_notes(self._sentence))
 
 
-# The numerals behind a number (`bis`, `duodecies`), also two in one word (`octiesquinquies`),
-# and the words that are part of a number (`Articles 3 and 4`).
-_NUMERALS = re.compile(
-    r"(?:er)?(?:bis|ter|quater|quarter|quin(?:qu)?ies|sexies|septies|octies|nonies|novies"
-    r"|\w{0,9}(?:decies|vicies|tricies|gies))*",
-    re.IGNORECASE,
+# A number in a label: figures or a Roman numeral, letters (`5a`, `2ab`, `9 A`), the numerals behind
+# it (`bis`, `octiesquinquies`), and more numbers (`3 and 4`, `98 to 110`).
+_NUMERAL = (
+    r"(?:bis|ter|quater|quarter|quin(?:qu)?ies|sexies|septies|octies|nonies|novies"
+    r"|\w{0,9}?(?:decies|vicies|tricies|gies))"
 )
-_NO_WORDS = frozenset({"and", "und", "tot", "premier", "article", "articles", "artikel"})
-_FIRST_NUMBER = re.compile(r"\d+(?:er\b)?|(?<=\s)[IVXLC]+")
-_WORD = re.compile(r"[^\W\d_]{3,}")
+_ONE_NUMBER = (
+    r"(?:\d+(?:[./]\d+)*|\b(?-i:[IVXLC]+)(?=\b|bis|ter|quater)(?!['\u2019]))"
+    rf"(?:(?:er|[^\W\d_]{{1,2}})?{_NUMERAL}{{0,5}}\b)?"
+    rf"(?:[ -]{{1,3}}(?:{_NUMERAL}{{1,5}}|premier|[^\W\d_](?! [^\W\d_]{{2}}))\b)*"
+)
+_TO_THE_NEXT = r"(?:, ?| (?:and|und|en|et|to|tot|t/m|bis|\u00e0) )"
+_NUMBER_OF_LABEL = re.compile(
+    rf"{_ONE_NUMBER}(?:{_TO_THE_NEXT}{_ONE_NUMBER})*",
+    re.ASCII | re.IGNORECASE,
+)
 
 
 def _words_of_label(label: str) -> list[str]:
     """What an article's label says besides its number: `(new)` in `Article 7 (new)`. The whole
     label when it is a sentence around the number: `(Articles 98 to 110: free)`."""
-    number = _FIRST_NUMBER.search(label)
+    number = _NUMBER_OF_LABEL.search(label)
     if number is None:
         return []
-    rest = label[number.end() :]
-    words = _WORD.findall(rest)
-    if all(len(w) < 40 and _is_numeral(w) for w in words):
-        return []
+    rest = label[number.end() :].lstrip(" ,.:-\N{EN DASH}\N{EM DASH}")
+    if not re.search(r"[^\W\d_]{2}", rest) or re.fullmatch(r"Arti\w+ \S+", rest):
+        return []  # nothing, or the number once more: `4.Article 4`
     in_front = label[: number.start()]
     if in_front.startswith("(") or len(re.findall(r"[^\W\d_]{2,}", in_front)) > 1:
         return [label]
-    if (note := rest.find("(")) >= 0 and not _WORD.search(rest[:note]):
-        rest = rest[note:]  # `Article 9 A (renumbered as Article 10)`
-    return [rest.lstrip(" ,.:-\N{EN DASH}\N{EM DASH}")]
-
-
-def _is_numeral(word: str) -> bool:
-    return word.lower() in _NO_WORDS or _NUMERALS.fullmatch(word) is not None
+    return [rest]
 
 
 def _article(element: ET.Element, units: Units, *, included: bool) -> None:

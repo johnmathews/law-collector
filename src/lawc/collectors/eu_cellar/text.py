@@ -21,7 +21,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from lawc.collectors.base import NormalizedProvision
-from lawc.collectors.eu_cellar.formulas import FORMULAS, formula
+from lawc.collectors.eu_cellar.formulas import FORMULAS, Line, formula
 
 INLINE = frozenset(
     {
@@ -106,18 +106,27 @@ class _Renderer:
         self._waiting: list[str] = []  # numbers and marks to go in front of the next text
         self._past = False  # whether the element of a number that waits has ended
         self._used = 0  # how often the waiting numbers got their text, or a line
-        self._beside: str | None = None  # the last formula, for text right behind it
+        self._formula: Line | None = None  # the last piece, when that is a formula
 
     def write(self, text: str | None) -> None:
         if not text:
             return
         if self._waiting and text.strip():
-            self._buffer.append(f"{self._take()} ")
-        if self._beside is not None:
-            if text[0].isalnum():
-                self._buffer[-1] = self._beside
-            self._beside = None
+            self._write_number()
+        self._settle(text[0])
         self._buffer.append(text)
+
+    def _write_number(self) -> None:
+        if self._formula is not None:
+            self._settle(" ")
+            self._buffer.append(" ")
+        self._buffer.append(f"{self._take()} ")
+
+    def _settle(self, following: str) -> None:
+        """What comes right behind the last formula is known."""
+        if self._formula is not None:
+            self._buffer[-1] = self._formula.followed_by(following)
+            self._formula = None
 
     def _take(self) -> str:
         numbers = " ".join(self._waiting)
@@ -127,7 +136,7 @@ class _Renderer:
 
     def newline(self) -> None:
         line = collapse("".join(self._buffer))
-        self._buffer, self._beside = [], None
+        self._buffer, self._formula = [], None
         if line:
             self.lines.append(line)
 
@@ -157,13 +166,20 @@ class _Renderer:
             del self._waiting[place]
 
     def formula(self, element: ET.Element) -> None:
-        if self._beside is not None:
-            self.write(" ")  # two formulas right behind each other
-        before = self._buffer[-1][-1] if self._buffer and not self._waiting else ""
-        text, beside = formula(element, before, self._leaf)
-        if text:
-            self.write(text)
-            self._beside = beside
+        if self._waiting:
+            before = ""
+        else:
+            before = self._formula.text[-1] if self._formula else "".join(self._buffer[-1:])[-1:]
+        line = formula(element, before, self._leaf)
+        if not line.text:
+            return
+        if self._waiting and line.text.strip():
+            self._write_number()
+        if self._formula is not None:  # two formulas right behind each other
+            self._settle(line.text.lstrip()[:1])
+            self._buffer.append(" ")
+        self._buffer.append(line.text)
+        self._formula = line
 
     def _leaf(self, element: ET.Element) -> str | None:
         """The text of what stands in a formula but is no part of one."""

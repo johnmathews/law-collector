@@ -6,21 +6,25 @@ brackets and signs do that work, and the order of calculation must stay the same
 - `OP.CMP` and `OP.MATH` are codes: they become `=`, `≤`, `+` and so on (`_SIGNS`).
 - `EXPR TYPE="BRACKET"` and its kind become `( )`, `[ ]`, `{ }` and `| |`.
 - A fraction is `a / b`. A part of more than one term gets brackets, and so does the whole
-  fraction when something stands right beside it: `(a / b) x`.
+  fraction when something stands right beside it, in the formula or in the sentence around
+  it: `(a / b) x`. A whole number with a fraction of figures is a mixed number: `2 1/2`.
 - An index is `x_i`, an exponent `x^2`, with brackets when it has more than one term.
 - `∑`, `∏` and `∫` have their limits as index and exponent; a root is `√(x)`, a cube root
   `√[3](x)`, a bar above is `overline(x)`.
 
 An element or code that is not known is shown by its name in square brackets, its text is
-kept, and it is logged. The text is written once, from left to right, in one list of pieces;
-a bracket that turns out to be needed goes into a place kept for it. So the time follows the
-size of the formula, however deep it is.
+kept, and it is logged. So is a root or a bar of which the reach is not clear.
+
+The text is written once, from left to right, in one list of pieces; a bracket that turns
+out to be needed goes into a place kept for it. So the time follows the size of the formula,
+however deep it is.
 """
 
 import logging
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
 
@@ -49,17 +53,32 @@ _DASHES = "-\N{HYPHEN}\N{EN DASH}\N{EM DASH}\N{MINUS SIGN}"
 _SIGN_IN_FRONT = f"+±{_DASHES}"
 # Beside one of these a fraction needs no brackets around it.
 _APART = f"{_SIGN_IN_FRONT}=≠<>≤≥≈≡≝\N{MULTIPLICATION SIGN}·•*,;"
-_BEFORE = frozenset(f"{_APART}([{{|")
-_AFTER = frozenset(f"{_APART}.:)]}}|")
+_BEFORE = frozenset(f"{_APART}([{{")
+_AFTER = frozenset(f"{_APART}.:)]}}")
+# In a sentence only these, right beside it, would take a part of the fraction for themselves.
+_TOUCHES_IN_FRONT = frozenset(")]}|/^%‰°√÷")
+_TOUCHES_BEHIND = frozenset("([{|/^_%‰°√∑∏∫÷")
+# Beside these a displayed formula gets no space.
+_QUOTATION_MARKS = "\"'“”„\u2018\u2019\u201a"
+_OPENING = frozenset(f"([{{«/{_QUOTATION_MARKS}")
+_CLOSING = frozenset(f")]}}».,;:!?%/{_QUOTATION_MARKS}")
 _SIGN = f"[+±{_DASHES.replace('-', '')}-]"
-_WORD = r"(?:\d+(?:[.,]\d+)*|[^\W\d_]+['\u2019]?\d*)%?"
+_FIGURES = r"\d+(?:[.,]\d+)*"
+_NAME = r"[^\W\d_]+['\u2019]?\d*"
+_WORD = f"(?:{_FIGURES}|{_NAME})%?"
+_SCRIPT = f"(?:\\d+|{_NAME})%?"  # no decimals: `x_1,2` is an index 1 with `,2` behind it
 _IN_BRACKETS = r"\([^()]*\)"
 _ONE_TERM = re.compile(
-    rf"(?:√?{_WORD}|√?{_IN_BRACKETS}|overline{_IN_BRACKETS})(?:[_^](?:{_SIGN}?{_WORD}|{_SIGN}|{_IN_BRACKETS}))*"
+    rf"(?:√?{_WORD}|√?{_IN_BRACKETS}|overline{_IN_BRACKETS})(?:[_^](?:{_SIGN}?{_SCRIPT}|{_SIGN}|{_IN_BRACKETS}))*"
 )
-_ONE_INDEX = re.compile(rf"{_SIGN}?(?:[^\W_]+(?:[.,]\d+)?%?|[.*'°]+)|{_SIGN}")
-_ONE_EXPONENT = re.compile(rf"{_SIGN}?(?:{_WORD}|[.*'°]+)|{_SIGN}")
-_NUMBER = re.compile(r"\(?(\d+) / (\d+)\)?")
+_ONE_INDEX = re.compile(rf"{_SIGN}?(?:[^\W_]+%?|[.*'°]+)|{_SIGN}")
+_ONE_EXPONENT = re.compile(rf"{_SIGN}?(?:{_SCRIPT}|[.*'°]+)|{_SIGN}")
+_ONE_WORD = re.compile(_WORD)
+_NUMBER = re.compile(r"\(?(\d+) ?/ ?(\d+)\)?")
+_WHOLE = re.compile(r"(?<![\w.,])\d+$")
+_DEGREE = re.compile(r"\d+|[^\W\d_]")
+_COMPARISON = re.compile("([=≠<>≤≥≈≡])")
+_CUT_WORD = re.compile(r"\s[^\W\d_]{2,}$|[^\W\d_]{2}\s[^\W\d_]$")
 _LONGEST_TERM = 60
 _MOST_PIECES = 24
 
@@ -67,26 +86,97 @@ Item = str | ET.Element
 Leaf = Callable[[ET.Element], str | None]
 
 
-def formula(element: ET.Element, before: str, leaf: Leaf) -> tuple[str, str]:
-    """The formula's text, and that text for when a letter or figure follows right behind it.
-    `before` is the character right in front of it, if any. `leaf` gives the text of what is
-    no part of formulas, a quotation mark or a note, or None when it does not know it."""
-    writer = _Writer(before, leaf)
+@dataclass(frozen=True, slots=True)
+class Line:
+    """A formula's text. `beside` is the text for when something stands right behind it that
+    would take a part of its last fraction for itself."""
+
+    text: str
+    beside: str
+    displayed: bool
+    script_last: bool  # whether a letter behind it would become part of an index or a root
+    number: bool  # whether it is a fraction of figures only, `1/2`
+    cut: bool  # whether it ends in words, so that a letter behind it is the rest of a word
+
+    def followed_by(self, character: str) -> str:
+        """The text, when this character comes right behind it."""
+        if self.cut and character.islower():
+            return self.text
+        word = character.isalnum()
+        touched = (
+            character in _TOUCHES_BEHIND and character != "%"
+            if self.number
+            else (word or character in _TOUCHES_BEHIND)
+        )
+        text = self.beside if touched else self.text
+        spaced = character not in _CLOSING if self.displayed else character.isalpha()
+        glued = word and (self.script_last or (spaced and text[-1:].isalnum()))
+        return f"{text} " if glued or (self.displayed and spaced) else text
+
+
+def formula(element: ET.Element, before: str, leaf: Leaf) -> Line:
+    """The formula's text. `before` is the character right in front of it, if any. `leaf`
+    gives the text of what is no part of formulas, a quotation mark or a note, or None when
+    it does not know it."""
+    touched = before.isalnum() or before in _TOUCHES_IN_FRONT
+    writer = _Writer(before if touched else "", leaf)
     writer.content(element)
     if writer.unknown:
         log.warning("a formula holds what the reader does not know: %s", ", ".join(writer.unknown))
     text = "".join(writer.out)
-    if number := _NUMBER.fullmatch(text):  # one and a half: `1 1/2`
+    writer.settle("")
+    beside = "".join(writer.out)
+    script_last = writer.after_part
+    number = _NUMBER.fullmatch(text)
+    if number:
         text = "/".join(number.groups())
-        beside = f"{text} "
-    else:
-        writer.settle("")
-        beside = "".join(writer.out) + " " * writer.after_part
-    in_front = " " if (element.text or "")[:1].isspace() else ""
-    if before.isalnum() and (writer.wrapped_first or (before.isdigit() and text[:1].isdigit())):
-        in_front = " "
+        beside = f"({text})"
+        if before.isalnum():
+            beside = f"{text} "  # one and a half: `1 1/2`
+        elif touched:
+            text = beside
+        script_last = True
     behind = " " if writer.space_due else ""
-    return f"{in_front}{text}{behind}", f"{in_front}{beside}{behind}"
+    displayed = element.get("TYPE") == "OUTLINE"
+    front = _in_front(before, element, text, displayed=displayed, bracketed=writer.wrapped_first)
+    return Line(
+        f"{front}{text}{behind}",
+        f"{front}{beside}{behind}",
+        displayed=displayed,
+        script_last=script_last,
+        number=number is not None,
+        cut=_ends_in_words(element),
+    )
+
+
+def _ends_in_words(element: ET.Element) -> bool:
+    """Whether the last text is words outside any emphasis, as in `is expressed i`: the
+    publisher now and then ends a formula in the middle of a word."""
+    while len(element) and not element[-1].tail:
+        element = element[-1]
+    text = element[-1].tail if len(element) else element.text
+    plain = element.tag in ("EXPR", *FORMULAS)
+    return plain and _CUT_WORD.search(text or "") is not None
+
+
+def _in_front(
+    before: str, element: ET.Element, text: str, *, displayed: bool, bracketed: bool
+) -> str:
+    """The space between a formula and the character in front of it."""
+    if (element.text or "")[:1].isspace():
+        return " "
+    if not before or before.isspace():
+        return ""
+    if displayed:
+        return "" if before in _OPENING else " "
+    first = text[:1]
+    apart = (
+        (bracketed and before != "/")
+        or (before.isdigit() and first.isdigit())
+        or (before.isalpha() and (first.isalpha() or first in "√∑∏∫"))
+        or (before in ",;:" and first.isalpha())
+    )
+    return " " if apart else ""
 
 
 class _Writer:
@@ -96,7 +186,7 @@ class _Writer:
         self.after_part = False  # whether a script, a root or a fraction has just ended
         self.wrapped_first = False  # whether the formula starts with a bracketed fraction
         self._leaf = leaf
-        self._last = before if before.isalnum() else ""  # the last character that shows
+        self._last = before  # the last character that shows
         self._first = True  # whether nothing is written yet
         self._start = True  # whether a group has just begun: no space, and a sign is a sign
         self._space = False  # whether a space is due before the next text
@@ -190,7 +280,39 @@ class _Writer:
             self.out.append(")")
         self._start = False
 
+    def _mixed(self, over: Sequence[Item], under: Sequence[Item]) -> bool:
+        """Write a fraction of figures right behind a whole number as in `2 1/2`: in any
+        other form it would be read as a factor."""
+        figures = [_figures(part) for part in (over, under)]
+        if not all(figures):
+            return False
+        fraction = "/".join(figures)
+        if self._first:  # the number stands in front of the formula
+            if not self._last.isdigit():
+                return False
+            self.wrapped_first = True
+            self._put(fraction)
+        else:
+            whole = _WHOLE.search(self.out[self._piece]) if self._last.isdigit() else None
+            if whole is None or (whole.start() == 0 and self._joined(self._piece)):
+                return False
+            place = self._piece
+            self.out[place : place + 1] = [self.out[place][: whole.start()], "", whole.group()]
+            self.out += [f" {fraction}", ""]
+            self._fraction = (place + 1, len(self.out) - 1)
+            self._piece = len(self.out) - 2
+        self._space, self._last, self.after_part = False, ")", self._fraction is None
+        return True
+
+    def _joined(self, piece: int) -> bool:
+        """Whether a piece stands right behind a letter, a figure or the mark of an index."""
+        places = range(piece - 1, -1, -1)
+        before = next((self.out[place][-1] for place in places if self.out[place]), " ")
+        return before.isalnum() or before in "_^.,"
+
     def _fraction_of(self, over: Sequence[Item], under: Sequence[Item]) -> None:
+        if self._mixed(over, under):
+            return
         self.settle("(")
         beside = bool(self._last) and self._last not in _BEFORE and (self._first or not self._start)
         if beside and not self._first:
@@ -251,35 +373,36 @@ class _Writer:
 
     def _items(self, items: Sequence[Item], *, whole: bool = False) -> None:
         """`whole` says that a bar between them is as wide as all of them."""
-        bars = [place for place, item in enumerate(items) if _is_bar(item)]
-        if bars:
-            self._with_bars(items, bars, whole=whole)
+        if any(map(_is_bar, items)):
+            self._with_bars(_apart(items), whole=whole)
             return
-        skip = False
+        done = 0
         for place, item in enumerate(items):
-            if skip:
-                skip = False
-            elif isinstance(item, str):
+            if place < done:
+                continue
+            if isinstance(item, str):
                 self.text(item)
             elif item.tag == "ROOT" and len(item) == 0:
-                following = _next(items, place)
-                skip = self._empty_root(item, following)
+                done = self._empty_root(items, place)
             else:
                 self._element(item)
 
-    def _with_bars(self, items: Sequence[Item], bars: list[int], *, whole: bool) -> None:
-        """The older fraction: a bar (`OVER` without content) between its two parts."""
-        done = 0
+    def _with_bars(self, items: Sequence[Item], *, whole: bool) -> None:
+        """The older fraction: a bar (`OVER` without content) between its two parts. No part
+        goes past a comparison: `R = a / b`."""
+        bars = [place for place, item in enumerate(items) if _is_bar(item)]
+        done = compared = 0
         for number, bar in enumerate(bars):
             end = bars[number + 1] if number + 1 < len(bars) else len(items)
+            for place in range(max(done, compared), bar):
+                if _is_comparison(items[place]):
+                    compared = place + 1
+            begin = max(done, compared)
+            end = next((n for n in range(bar + 1, end) if _is_comparison(items[n])), end)
             if whole and len(bars) == 1:
-                start, stop = 0, len(items)
-                first = items[0]
-                if isinstance(first, str) and first.lstrip().startswith("="):
-                    self._sign("=")
-                    items = [first.lstrip()[1:], *items[1:]]
+                start, stop = begin, end
             else:
-                start, stop = _part_before(items, done, bar), _part_after(items, bar, end)
+                start, stop = _part_before(items, begin, bar), _part_after(items, bar, end)
             if start < 0 or stop < 0:
                 self.unknown["the reach of a fraction bar"] = None
                 self._items(items[done:bar])
@@ -287,25 +410,48 @@ class _Writer:
                 done = bar + 1
                 continue
             self._items(items[done:start])
-            self._fraction_of(items[start:bar], items[bar + 1 : stop])
+            over, under = items[start:bar], items[bar + 1 : stop]
+            self._space = self._space or (bool(over) and _is_spaced(over[0], 0))
+            self._fraction_of(over, under)
+            self._space = bool(under) and _is_spaced(under[-1], -1)
             done = stop
         self._items(items[done:])
 
-    def _empty_root(self, root: ET.Element, following: ET.Element | None) -> bool:
-        """A root without an expression of its own, and whether it took the one behind it.
-        Words in it are its degree."""
+    def _empty_root(self, items: Sequence[Item], place: int) -> int:
+        """A root without an element of its own: it covers the expression or fraction behind
+        it, or one word. Words in it are its degree, or else what it covers. Returns the
+        place of the first item that is still to do."""
+        root = items[place]
+        words = "" if isinstance(root, str) else (root.text or "").strip()
+        following = place + 1
+        while following < len(items) and _is_blank(items[following]):
+            following += 1
+        behind = items[following] if following < len(items) else ""
+        covers = not isinstance(behind, str) and behind.tag in ("EXPR", "FRACTION")
         self._put("√")
-        place = self._piece
-        degree = (root.text or "").strip()
-        if degree:
-            self.out.append(f"[{degree}]")
+        first = self._piece
+        if words and not (covers and _DEGREE.fullmatch(words)):
+            covered: list[Item] = [words]
+            following = place
+        elif covers:
+            covered = [behind]
+            if words:
+                self.out.append(f"[{words}]")
+        else:
+            self._start = True
+            word = behind if isinstance(behind, str) else "".join(behind.itertext())
+            if not _ONE_WORD.fullmatch(word.strip()):
+                self.unknown["the reach of a root"] = None
+            return place + 1
         self._start = True
-        if following is None:
-            return False
-        self._bracketed("(", [following], ")")
-        self._closed = (place, len(self.out) - 1)
+        only = covered[0]
+        if isinstance(only, str) or only.get("TYPE") != "BRACKET":
+            self._bracketed("(", covered, ")")
+        else:
+            self._element(only)
+        self._closed = (first, len(self.out) - 1)
         self.after_part = True
-        return True
+        return following + 1
 
     def _element(self, element: ET.Element) -> None:
         tag, kind = element.tag, element.get("TYPE", "")
@@ -315,6 +461,8 @@ class _Writer:
                 self._name(f"{tag} {kind}".strip())
             else:
                 self._sign(sign)
+            if _has_content(element):
+                self.content(element)
         elif tag == "EXPR" and kind not in ("", "NONE"):
             opening, closing = _BRACKETS.get(kind, ("(", ")"))
             if kind not in _BRACKETS:
@@ -323,14 +471,14 @@ class _Writer:
             self._bracketed(opening, _items_of(element), closing, whole=True)
         elif tag in _SCRIPTS or (tag == "HT" and kind in ("SUB", "SUP")):
             self._index(element, kind if tag == "HT" else element.get("LOC", ""))
-        elif tag == "FRACTION":
-            parts = [element.find("DIVIDEND"), element.find("DIVISOR")]
-            self._fraction_of(*(_items_of(part) if part is not None else [] for part in parts))
+        elif tag == "FRACTION" and _is_regular(element):
+            self._fraction_of(*map(_items_of, element))
         elif tag in _LARGE:
             self._large(element)
         elif tag == "ROOT":
             self._root(element)
         elif tag == "OVERLINE":
+            self._space = self._space or self._last.isalnum()
             self._bracketed("overline(", _items_of(element), ")")
         elif tag == "FUNCTION" and not _has_content(element):
             self._put("f")
@@ -352,21 +500,23 @@ class _Writer:
 
     def _index(self, element: ET.Element, place: str) -> None:
         mark = _PLACES.get(place, _SCRIPTS.get(element.tag, "_"))
-        above = place == "OVER" and (element.text or "").strip()
-        if above and above in _DASHES and self._piece >= 0 and not self._space:
-            before = self.out[self._piece]
-            if before[-1].isalpha() and self._piece == len(self.out) - 1:
+        above = place == "OVER" and len(element) == 0 and (element.text or "").strip()
+        if above and above in _DASHES:
+            before = self.out[self._piece] if self._piece == len(self.out) - 1 >= 0 else ""
+            if before[-1:].isalpha() and not before[-2:-1].isalpha() and not self._space:
                 self.out[self._piece] = f"{before[:-1]}overline({before[-1]})"
                 self._last = ")"
                 return
+            self.unknown["what a bar above covers"] = None
         self._script(mark, element)
 
     def _large(self, element: ET.Element) -> None:
         self._put(_LARGE[element.tag])
-        for limit, mark in (("UNDER", "_"), ("OVER", "^")):
-            if (part := element.find(limit)) is not None:
-                self._script(mark, part)
-        rest = [child for child in element if child.tag not in ("UNDER", "OVER")]
+        limits = [(element.find("UNDER"), "_"), (element.find("OVER"), "^")]
+        for limit, mark in limits:
+            if limit is not None:
+                self._script(mark, limit)
+        rest = [item for item in _items_of(element) if all(item is not n for n, _ in limits)]
         self._space = True
         self._items(rest)
         self._space = True
@@ -407,12 +557,45 @@ def _is_blank(item: Item) -> bool:
     return isinstance(item, str) and not item.strip()
 
 
-def _next(items: Sequence[Item], place: int) -> ET.Element | None:
-    """The expression right behind an item, if there is one."""
-    following = items[place + 1] if place + 1 < len(items) else None
-    if following is None or isinstance(following, str) or following.tag != "EXPR":
-        return None
-    return following
+def _is_spaced(item: Item, end: int) -> bool:
+    return isinstance(item, str) and bool(item) and item[end].isspace()
+
+
+def _is_comparison(item: Item) -> bool:
+    if isinstance(item, str):
+        return _COMPARISON.fullmatch(item) is not None
+    return item.tag == "OP.CMP"
+
+
+def _apart(items: Sequence[Item]) -> list[Item]:
+    """The items with every comparison sign in a text as an item of its own."""
+    apart: list[Item] = []
+    for item in items:
+        if isinstance(item, str):
+            apart += [text for text in _COMPARISON.split(item) if text]
+        else:
+            apart.append(item)
+    return apart
+
+
+def _is_regular(fraction: ET.Element) -> bool:
+    """Whether a fraction has its two parts and nothing else."""
+    parts = [item if isinstance(item, str) else item.tag for item in _items_of(fraction)]
+    return [part for part in parts if part.strip()] == ["DIVIDEND", "DIVISOR"]
+
+
+def _figures(items: Sequence[Item]) -> str:
+    """The whole number that is all of a part of a fraction, or nothing."""
+    texts = (item if isinstance(item, str) else _plain(item) for item in items)
+    text = "".join(texts).strip()
+    return text if text.isdecimal() else ""
+
+
+def _plain(element: ET.Element) -> str:
+    """The text of an element of emphasis or grouping; `?` for any other."""
+    if element.tag not in _NO_MARKUP or element.get("TYPE") in (*_BRACKETS, "SUB", "SUP"):
+        return "?"
+    return "".join(item if isinstance(item, str) else _plain(item) for item in _items_of(element))
 
 
 def _part_before(items: Sequence[Item], start: int, bar: int) -> int:
@@ -427,7 +610,7 @@ def _part_before(items: Sequence[Item], start: int, bar: int) -> int:
     if not isinstance(item, str) and item.tag == "EXPR":
         return place
     alone = place == start or (place == start + 1 and _is_blank(items[start]))
-    return place if alone and not (isinstance(item, str) and "=" in item) else -1
+    return place if alone else -1
 
 
 def _part_after(items: Sequence[Item], bar: int, end: int) -> int:
@@ -441,4 +624,4 @@ def _part_after(items: Sequence[Item], bar: int, end: int) -> int:
     if not isinstance(item, str) and item.tag == "EXPR":
         return place + 1
     alone = place == end - 1 or (place == end - 2 and _is_blank(items[end - 1]))
-    return place + 1 if alone and not (isinstance(item, str) and "=" in item) else -1
+    return place + 1 if alone else -1
