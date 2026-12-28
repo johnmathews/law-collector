@@ -7,6 +7,7 @@ database whenever the run starts a long wait. A real 30 minutes of silence was m
 hand (journal, 2026-12-26).
 """
 
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import date, timedelta
@@ -101,11 +102,13 @@ async def test_a_run_waits_as_long_at_the_pace_that_production_uses(
     answers = iter([True])
     transport = _unavailable(toy_api, lambda r: r.url.path == "/all" and next(answers, False))
 
+    started = time.monotonic()
     outcome = await _backfill(replace(run_env, transport=transport), toy)
+    for_real = time.monotonic() - started  # it looks at the row 360 times meanwhile
 
     assert (outcome.run.status, outcome.run.parsed) == (RunStatus.SUCCEEDED, 1)
     assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
-    assert sum(clock.sleeps) >= HALF_AN_HOUR - 5
+    assert sum(clock.sleeps) + for_real >= HALF_AN_HOUR - 1
 
 
 async def test_a_source_down_for_every_document_stops_the_run_when_its_waits_are_used_up(
