@@ -14,7 +14,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from lawc.collectors.registry import Registry
 from lawc.config import Settings, get_settings
@@ -68,7 +68,8 @@ def add_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") 
 async def run_rates(
     args: argparse.Namespace, settings: Settings, registry: Registry, error: Callable[[str], None]
 ) -> int:
-    """Run one `lawc rates` command: 0 when it is done, 2 when it is refused."""
+    """Run one `lawc rates` command: 0 when it is done, 2 when it is refused, 1 without a
+    database."""
     policies = rates.policies_by_host(registry)
     command: str | None = args.rates_command
     if command not in (None, "show"):
@@ -109,11 +110,16 @@ async def run_rates(
                 if row.slow_until is not None and rules.is_slow(row, row.changed_at or _now()):
                     message += f" Half speed until {when(row.slow_until)}, as before."
             elif command == "close":
-                await rates.close(session, host, policy, **said)
-                message = f"{host} is closed. `lawc rates open {host} --rate N` opens it."
+                row = await rates.close(session, host, policy, **said)
+                message = f"{host} is closed. {rules.open_command(row, policy)} opens it."
             elif command == "open":
-                await rates.reopen(session, host, policy, args.rate, **said)
+                row = await rates.reopen(session, host, policy, args.rate, **said)
                 message = f"{host} is open at {args.rate} a minute."
+                if row.paused_until is not None and row.paused_until > _now():
+                    message += (
+                        f" It is still paused until {when(row.paused_until)}, as it asked; "
+                        f"`lawc rates resume {host} --by WHO --why WHY` ends that."
+                    )
             elif command == "resume":
                 before = await session.get(FetchHost, host) or FetchHost(host=host)
                 until, asked = before.paused_until, before.pause_reason
@@ -135,6 +141,13 @@ async def run_rates(
     except RateRefusedError as refused:
         error(str(refused))
         return 2
+    except (DBAPIError, OSError) as away:
+        name = type(away.orig if isinstance(away, DBAPIError) else away).__name__
+        error(
+            f"no answer from the database ({name}); when it is back, `lawc rates` shows "
+            "whether a change was stored"
+        )
+        return 1
     finally:
         await engine.dispose()
 

@@ -65,6 +65,7 @@ from lawc.pipeline.errors import (
     RunAlreadyJudgedError,
     RunNotFinishedError,
     UnknownRunError,
+    one_line,
 )
 from lawc.pipeline.staging import StagedItemError, stream_staged
 from lawc.pipeline.verdicts import (
@@ -463,7 +464,8 @@ def _refusal(locked: _LockedRun | None, run_id: int) -> str | None:
     """Why `release_run` cannot release the run, or None for a held run."""
     if locked is None:
         return f"there is no run with id {run_id}; check the id (`lawc run` prints it as run_id)"
-    run, verdict, reason = locked.facts, locked.verdict, locked.verdict_reason
+    run, verdict = locked.facts, locked.verdict
+    cause = one_line(locked.verdict_reason or "not recorded")
     collect_again = f"`lawc run {run.source_key}`"
     if verdict is RunVerdict.HELD:
         return None
@@ -471,13 +473,14 @@ def _refusal(locked: _LockedRun | None, run_id: int) -> str | None:
         return "it is already published; there is nothing to release"
     if verdict is RunVerdict.QUARANTINED:
         return (
-            f"it is quarantined ({reason}), and a quarantined run is never published; "
-            f"fix the cause, then collect again with {collect_again}"
+            "it is quarantined, and a quarantined run is never published; fix the cause, then "
+            f"collect again with {collect_again}. The cause: {cause}"
         )
     if verdict is RunVerdict.BLOCKED:
         return (
-            f"it is blocked ({reason}): the source refused our requests, so what it found "
-            f"is incomplete; once the source answers again, collect with {collect_again}"
+            "it is blocked: the source refused a request, or its portal was closed, so what it "
+            "found is incomplete. Once the owner has opened the portal (`lawc rates` shows "
+            f"which are closed), collect again with {collect_again}. The cause: {cause}"
         )
     if run.status is RunStatus.RUNNING:
         return "it is still running; wait for it to finish, then release it if it is held"

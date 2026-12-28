@@ -63,11 +63,16 @@ def held_rate(row: FetchHost, policy: HostPolicy) -> int:
     return min(held, policy.ceiling) if held is not None and held >= 1 else policy.start_per_minute
 
 
+def open_command(row: FetchHost, policy: HostPolicy) -> str:
+    """How the owner opens the host. A message names it before any words of the portal."""
+    return f"`lawc rates open {row.host} --rate {held_rate(row, policy)} --by WHO --why WHY`"
+
+
 def set_rate(row: FetchHost, policy: HostPolicy, now: datetime, rate: int) -> list[Change]:
     """The owner sets a rate. Above the last one that held, a trial starts."""
     old, held = set_or_start_rate(row, policy), held_rate(row, policy)
     if row.closed_at is not None:
-        msg = f"{row.host} is closed ({row.closed_reason}); `lawc rates open` starts it again"
+        msg = f"{row.host} is closed; {open_command(row, policy)} opens it. {row.closed_reason}"
         raise RateRefusedError(msg)
     if rate < 1:
         msg = "a rate is at least 1 request a minute"

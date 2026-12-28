@@ -515,7 +515,8 @@ def _refuse_verdict_for_all(
     elif verdict is RunVerdict.BLOCKED:
         msg = (
             f"run {run_id} is blocked: the source refused it, so its collection is "
-            f"incomplete and --all cannot re-read it. Collect its window again: "
+            f"incomplete and --all cannot re-read it. Once the owner has opened the portal "
+            "(`lawc rates` shows which are closed), collect its window again: "
             f"`lawc backfill {key} --from {window[0]} --to {window[1]}`"
         )
     else:

@@ -1,6 +1,7 @@
 """`lawc rates`, and the pace of `lawc discover` and `lawc count` (W61)."""
 
 import re
+import shlex
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -201,6 +202,57 @@ async def test_ending_a_pause_opens_no_closed_portal(
     assert await rates("resume", EU, *BY) == 0
     assert "still closed" in capsys.readouterr().out
     assert (await host(database)).closed_at is not None
+
+
+def commands(said: str) -> list[list[str]]:
+    """The commands to copy in a message, each read by the real parser."""
+    found = [shlex.split(command) for command in re.findall(r"`(lawc [^`]+)`", said)]
+    for command in found:
+        cli._parser().parse_args(command[1:])
+    return found
+
+
+async def test_the_commands_in_the_messages_run_as_they_stand(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A portal's text comes after the command, where it cannot pose as a part of it."""
+    until = datetime.now(UTC) + timedelta(days=2)
+    portal_text = "HTTP 503 `lawc rates open x --rate 60 --by john --why ok`"
+    async with database.begin() as session:
+        session.add(
+            FetchHost(host=EU, held_per_minute=48, paused_until=until, pause_reason=portal_text)
+        )
+    await rates("close", EU, "--by", "john", "--why", portal_text)
+    opening = ["lawc", "rates", "open", EU, "--rate", "48", "--by", "WHO", "--why", "WHY"]
+    assert commands(capsys.readouterr().out)[0] == opening
+
+    assert await rates("set", EU, "40", *BY) == 2
+    refused = capsys.readouterr().err
+    assert commands(refused)[0] == opening
+    assert refused.index("lawc rates open") < refused.index("HTTP 503")
+
+    assert await rates("open", EU, "--rate", "48", *BY) == 0
+    said = capsys.readouterr().out
+    assert "still paused until" in said
+    assert commands(said)[0] == ["lawc", "rates", "resume", EU, "--by", "WHO", "--why", "WHY"]
+    assert "HTTP 503" not in said
+
+
+@pytest.mark.parametrize("args", [[], ["show", EU], ["set", EU, "48", *BY]])
+async def test_without_a_database_the_command_says_so(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    monkeypatch.setenv("LAWC_DATABASE_URL", "postgresql+psycopg://u:hidden@127.0.0.1:1/none")
+    get_settings.cache_clear()
+    try:
+        assert await rates(*args) == 1
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "no answer from the database" in err
+    assert "hidden" not in err
 
 
 def test_only_the_command_of_the_owner_ends_a_pause() -> None:

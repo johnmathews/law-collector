@@ -572,7 +572,7 @@ unknown run, another source's, unfinished, not succeeded, no window, a re-parse)
 | --- | --- | --- |
 | `publishable` | its good documents are published already | `lawc reparse <key> --run N` without `--all` |
 | `held` | it waits for review | `lawc release N`, then a re-parse without `--all` |
-| `blocked` | the source refused it: its collection is incomplete | `lawc backfill <key> --from ... --to ...` |
+| `blocked` | the source refused it: its collection is incomplete | once `lawc rates` shows the portal open: `lawc backfill <key> --from ... --to ...` |
 | no verdict | its publish has not run, or died | `lawc publish N` |
 | parse failures not all in `failed_snapshots` | `--all` needs each failure named | a re-parse without `--all`, or collecting the window again |
 | staged document rows other than `parsed_count` | the retention or a hand delete removed rows | collecting the window again |

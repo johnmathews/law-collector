@@ -117,10 +117,10 @@ def _blocked(signals: Signals) -> list[Finding]:
         Finding(
             Check.BLOCKED,
             RunVerdict.BLOCKED,
-            f"the source refused {count} {requests} (a WAF, a bot challenge or HTTP 403), so "
-            "the run is incomplete and nothing is published. No process asks that portal "
-            "until the owner opens it (`lawc rates`, docs/operations.md section 2.1). Never "
-            "work around a block",
+            f"the source refused {count} {requests} (a WAF, a bot challenge or HTTP 403), or "
+            "its portal was closed already (`lawc rates` shows by whom and why), so the run is "
+            "incomplete and nothing is published. No process asks that portal until the owner "
+            "opens it (docs/operations.md section 2.1). Never work around a block",
         )
     ]
 
