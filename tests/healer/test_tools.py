@@ -15,7 +15,10 @@ import pytest
 from prometheus_client import CollectorRegistry
 
 from lawc.collectors.registry import RegisteredSource, load_source_package
-from lawc.fetch import FetchMetrics
+from lawc.fetch import FetchMetrics, FetchOutcome, ManualClock
+from lawc.fetch.pace import Answer, MemoryPace
+from lawc.fetch.shared import SharedPace
+from lawc.healer.driver import host_tools as host_tools_factory
 from lawc.healer.tools import (
     HostTools,
     PatchRefusedError,
@@ -471,3 +474,37 @@ async def test_the_proposal_round_trips_as_json(tools: HostTools) -> None:
     assert data["files"] == [COLLECTOR]
     assert data["report"]["evidence"][0]["url"] == "https://toy.example.test/all"
     assert data["diff"].startswith(f"--- a/{COLLECTOR}")
+
+
+# --- the pace ------------------------------------------------------------------------------ #
+
+
+async def test_fetch_page_keeps_the_pace_it_is_given(toy: RegisteredSource, api: ToyApi) -> None:
+    """The production tools give the shared pace (tests/runs/test_shared_pace.py)."""
+    pace = MemoryPace(ManualClock())
+    url = "https://toy.example.test/all"
+    async with HostTools(
+        toy.key,
+        toy.config,
+        transport=httpx2.MockTransport(api),
+        metrics=FetchMetrics(CollectorRegistry()),
+        pace=pace,
+    ) as host_tools:
+        assert (await host_tools.fetch_page(url)).ok
+        policy = toy.config.host_policies()["toy.example.test"]
+        refusal = Answer(url=url, status=403, outcome=FetchOutcome.BLOCKED, reason="HTTP 403")
+        async with pace.slot("toy.example.test", policy) as turn:
+            await pace.answered("toy.example.test", policy, turn, refusal)
+        reply = await host_tools.fetch_page(url)
+    assert reply == ToolReply(ok=False, text="fetch_page failed: HostClosedError")
+
+
+async def test_a_403_to_the_agent_closes_the_portal_for_nobody_else(
+    toy: RegisteredSource,
+) -> None:
+    sessions: Any = object()  # building the tools opens no database
+    async with host_tools_factory(sessions)(toy) as made:
+        pace = made._fetcher._pace
+    assert isinstance(pace, SharedPace)
+    assert pace._forbidden_closes is False
+    assert pace._who == "the repair agent for toy_source"

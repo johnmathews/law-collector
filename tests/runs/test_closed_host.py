@@ -1,20 +1,28 @@
 """W61: a run stops at once when its portal is closed, and its files are kept.
 
 Until W61 a run went on after a bot check and marked every later document as failed. These
-runs have a clock of their own, so their pace is in memory. `test_shared_pace_runs.py` does
-the same with the shared pace."""
+first runs have a clock of their own, so their pace is in memory; the others share it through
+Postgres, as real runs do."""
 
+from collections.abc import AsyncIterator
 from dataclasses import replace
-from datetime import date
-from typing import TYPE_CHECKING
+from datetime import UTC, date, datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
 import httpx2
-from sqlalchemy import select
+import pytest
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import OperationalError
 
+from lawc.collectors.base import DocRef
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict
-from lawc.fetch import ManualClock
-from lawc.pipeline.service import run_pipeline
+from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchHostEventKind, FetchSlot
+from lawc.db.models.staging import StagedItem
+from lawc.fetch import ManualClock, shared
+from lawc.pipeline.service import PipelineOutcome, run_pipeline
+from lawc.runs.jobs import prune_staged_items
+from lawc.runs.reuse import rerun_reusing
 from lawc.runs.service import RunEnvironment
 
 if TYPE_CHECKING:
@@ -63,3 +71,132 @@ async def test_a_bot_check_on_the_last_document_stops_the_run_too(
     outcome = await run_pipeline(env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all")
     assert outcome.run.status == RunStatus.FAILED
     assert outcome.publish.verdict is RunVerdict.BLOCKED
+
+
+# --- through Postgres --------------------------------------------------------------------- #
+
+
+async def backfill(env: RunEnvironment, source: RegisteredSource) -> PipelineOutcome:
+    return await run_pipeline(env, source, kind=RunKind.BACKFILL, window=WINDOW, route="all")
+
+
+async def close(env: RunEnvironment, *, opened: datetime | None = None) -> None:
+    values = {"closed_at": func.now(), "closed_by": "run 9", "closed_reason": "a bot check"}
+    async with env.session_factory.begin() as session:
+        await session.execute(delete(FetchHost))
+        session.add(FetchHost(host="toy.example.test", opened_at=opened))
+        if opened is None:
+            await session.flush()
+            await session.execute(update(FetchHost).values(**values))
+
+
+async def test_a_bot_check_to_one_run_stops_the_next_before_its_first_request(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("A")
+    toy_api.add("B")
+    toy_api.statuses["B"] = 403
+    first = await backfill(run_env, toy)
+    assert first.publish.verdict is RunVerdict.BLOCKED
+    toy_api.requests.clear()
+
+    second = await backfill(run_env, toy)
+
+    assert toy_api.requests == []
+    assert second.run.status == RunStatus.FAILED
+    assert "closed" in (second.run.error or "")
+    assert f"run {first.run.run_id}" in (second.run.error or "")
+    assert second.publish.verdict is RunVerdict.BLOCKED
+    async with run_env.session_factory() as session:
+        stats = await session.scalar(select(Run.stats).where(Run.id == second.run.run_id))
+        event = (
+            await session.scalars(
+                select(FetchHostEvent).where(FetchHostEvent.kind == FetchHostEventKind.CLOSED)
+            )
+        ).one()
+        requests = await session.scalar(select(func.sum(FetchSlot.requests)))
+    assert stats is not None
+    assert stats["fetch_outcomes"] == {"blocked": 1}
+    assert stats["closed_host"] == "toy.example.test"
+    assert event.who == f"run {first.run.run_id}"
+    assert requests == 3  # the list, A and B
+
+
+async def test_after_opening_the_stopped_run_is_continued(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    toy_class: Any = toy.collector_class
+    monday = datetime(2026, 1, 5, tzinfo=UTC)
+
+    class Dated(toy_class):  # type: ignore[misc]
+        async def _feed(self, url: str, route: str) -> AsyncIterator[DocRef]:
+            async for ref in super()._feed(url, route):
+                yield ref.model_copy(
+                    update={"source_modified": monday, "accept": "application/json"}
+                )
+
+    dated = replace(toy, collector_class=Dated)
+    toy_api.add("A", version="A@2026-01-01")
+    toy_api.add("B", version="B@2026-01-01")
+    toy_api.statuses["B"] = 403
+    stopped = await backfill(run_env, dated)
+    del toy_api.statuses["B"]
+    await close(run_env, opened=datetime.now(UTC))
+    toy_api.requests.clear()
+
+    outcome, stats = await rerun_reusing(
+        run_env, dated, stopped.run.run_id, window=WINDOW, route="all"
+    )
+
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+    assert (stats["reused"], stats["fetched"]) == (1, {"not_staged": 1})
+    assert [request.url.path for request in toy_api.requests] == ["/all", "/docs/B.json"]
+
+
+@pytest.mark.parametrize(
+    ("opened_days_ago", "kept"), [(None, True), (2, True), (4, False)], ids=["closed", "2", "4"]
+)
+async def test_a_stopped_runs_documents_stay_until_three_days_after_opening(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    opened_days_ago: int | None,
+    kept: bool,
+) -> None:
+    toy_api.add("A")
+    toy_api.add("B")
+    toy_api.statuses["B"] = 403
+    await backfill(run_env, toy)
+    now = datetime.now(UTC) + timedelta(days=30)
+    if opened_days_ago is not None:
+        await close(run_env, opened=now - timedelta(days=opened_days_ago))
+
+    await prune_staged_items(run_env.session_factory, older_than=timedelta(days=3), now=now)
+
+    async with run_env.session_factory() as session:
+        left = await session.scalar(select(func.count()).select_from(StagedItem))
+    assert left == (1 if kept else 0)
+
+
+async def test_a_run_stops_when_the_database_of_the_pace_stays_away(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The run's own queries work here: only the pace's do not."""
+    toy_api.add("A")
+
+    async def away(*_: object) -> None:
+        raise OperationalError("SELECT 1", {}, Exception("server closed the connection"))
+
+    monkeypatch.setattr(shared.SharedPace, "_ask", away)
+    monkeypatch.setattr(shared, "DATABASE_AWAY_SECONDS", 0.0)
+    outcome = await backfill(run_env, toy)
+    assert toy_api.requests == []
+    assert outcome.run.status == RunStatus.FAILED
+    assert "database stayed away" in (outcome.run.error or "")
+    assert outcome.publish.verdict is RunVerdict.QUARANTINED
+    async with run_env.session_factory() as session:
+        stats = (await session.scalars(select(Run.stats))).one()
+    assert stats["fetch_outcomes"] == {"error": 1}

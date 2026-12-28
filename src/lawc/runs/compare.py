@@ -49,7 +49,7 @@ from lawc.db.models import Expression, Run, Source, Work
 from lawc.db.repository import expression_is_visible
 from lawc.fetch import Fetcher, FetchError
 from lawc.runs.locking import source_lock
-from lawc.runs.service import PARSE_STAGES, RunEnvironment
+from lawc.runs.service import PARSE_STAGES, RunEnvironment, pace_for
 
 log = logging.getLogger("lawc.runs.compare")
 
@@ -145,7 +145,11 @@ async def compare_route(env: RunEnvironment, source: RegisteredSource, route: st
     async with source_lock(env.engine, source_id, source.key):
         store = _KeepNothing()
         async with Fetcher(
-            source.config.host_policies(), store, transport=env.transport, clock=env.clock
+            source.config.host_policies(),
+            store,
+            transport=env.transport,
+            clock=env.clock,
+            pace=pace_for(env, who=f"lawc compare {source.key}"),
         ) as fetcher:
             collector = source.create(SourceHttp(fetcher, store))
             if not isinstance(collector, ComparesWorks):

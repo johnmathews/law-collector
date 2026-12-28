@@ -83,7 +83,6 @@ from lawc.fetch import (
     FetchOutcome,
     HashMismatchError,
     HostNotAllowedError,
-    SystemClock,
 )
 from lawc.fetch.errors import (
     FetchStoppedError,
@@ -92,8 +91,9 @@ from lawc.fetch.errors import (
     PauseTooLongError,
 )
 from lawc.fetch.metrics import FetchMetrics
-from lawc.fetch.pace import RUN_PATIENCE, MemoryPace
+from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, MemoryPace, Pace, Patience
 from lawc.fetch.result import Integrity
+from lawc.fetch.shared import SharedPace
 from lawc.runs.fetch_state import DbFetchState
 from lawc.runs.locking import source_lock
 
@@ -688,6 +688,22 @@ def _stats(
     return stats
 
 
+def pace_for(
+    env: RunEnvironment,
+    *,
+    who: str,
+    run_id: int | None = None,
+    patience: Patience = SHORT_PATIENCE,
+) -> Pace:
+    """The pace for requests to a source: the one every process shares, in the database.
+
+    An environment with a clock of its own gets one in memory: a re-parse, which sends no
+    request, and tests. Its time is not Postgres's time."""
+    if env.clock is not None:
+        return MemoryPace(env.clock, patience)
+    return SharedPace(env.session_factory, who=who, run_id=run_id, patience=patience)
+
+
 _NOT_SENT = {
     HostClosedError: FetchOutcome.BLOCKED,
     PauseTooLongError: FetchOutcome.THROTTLED,
@@ -783,15 +799,14 @@ async def run_source(
         http: SourceHttp | None = None
         status, error = RunStatus.SUCCEEDED, None
         closed_host: str | None = None
-        clock = env.clock or SystemClock()
         try:
             async with Fetcher(
                 source.config.host_policies(),
                 env.blobstore,
                 transport=env.transport,
-                clock=clock,
+                clock=env.clock,
                 metrics=env.fetch_metrics,
-                pace=MemoryPace(clock, RUN_PATIENCE),
+                pace=pace_for(env, who=f"run {run_id}", run_id=run_id, patience=RUN_PATIENCE),
             ) as fetcher:
                 state = env.fetch_state_store or DbFetchState(env.session_factory, source_id)
                 http = SourceHttp(fetcher, env.blobstore, state)
@@ -856,6 +871,7 @@ __all__ = [
     "database_message",
     "ensure_source",
     "holding_source",
+    "pace_for",
     "refusal",
     "run_source",
     "storable",

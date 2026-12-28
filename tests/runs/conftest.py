@@ -20,7 +20,6 @@ from typing import Any
 import httpx2
 import pytest
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.pool import NullPool
 
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.registry import RegisteredSource, load_source_package
@@ -198,7 +197,7 @@ async def run_env(
     fresh_database_url: str, toy_api: ToyApi, blobstore: InMemoryBlobStore
 ) -> AsyncIterator[RunEnvironment]:
     """A run environment on a private migrated database, the toy API and an in-memory store."""
-    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    engine = create_async_engine(fresh_database_url)  # a pool, as in production
     env = RunEnvironment(
         engine=engine,
         session_factory=create_session_factory(engine),
