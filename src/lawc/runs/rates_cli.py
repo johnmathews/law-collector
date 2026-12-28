@@ -99,7 +99,10 @@ async def run_rates(
                 await rates.note(session, host, **said)
                 message = f"{host}: noted."
         if command != "note":
-            message += f" Running jobs follow within {LOOK_AGAIN_SECONDS:.0f} seconds."
+            message += (
+                f" Running jobs follow within {LOOK_AGAIN_SECONDS:.0f} seconds; a container "
+                "from an image without `lawc rates` does not (docs/operations.md section 2.1)."
+            )
         print(message)
         return 0
     except RateRefusedError as refused:

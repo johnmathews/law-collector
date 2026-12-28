@@ -255,6 +255,10 @@ green.
 | `failed` | discovery broke off (an error in the collector), or no request may go out any more: the portal refused one or is closed, it asked for too long a pause, or the database that holds its pace stayed away ([fetch layer §3](fetch-layer.md#3-host-policy-and-pace)); `error` says why |
 | `cancelled` | the process was stopped mid-run (a worker shutting down), or a person cancelled a run stopped by hand (`lawc runs cancel`, section 7) |
 
+One refusal does not fail its run: `eu_cellar` counts the works once more after the last page
+of a scoped backfill, and only logs an error of that count. A refusal there closes the portal,
+but the run can end `succeeded`. Its verdict is `blocked` all the same, so nothing is published.
+
 `run_source` leaves `verdict` NULL and writes no expressions, provisions or change
 events. Without a sink, parsed documents are counted and dropped. Scheduled jobs,
 `lawc run` and `lawc backfill` call `lawc.pipeline.run_pipeline` instead, which passes
@@ -558,8 +562,8 @@ itself is not touched and stays quarantined (`lawc release` still refuses it).
   read against run N's `parsed_count` from the check; fewer (a hand delete while the
   re-parse ran) fails the run, which is quarantined and publishes nothing.
 - **A run the source refused is refused**, whatever its stored verdict: any
-  `stats.fetch_outcomes.blocked` means the collection is incomplete, and the blocked
-  rule's answer is to wait for the next run, never to work around the block.
+  `stats.fetch_outcomes.blocked` means the collection is incomplete. Its window is collected
+  again once the owner has opened the portal, never by working around the block.
 
 **Refusals** for `--all` (exit `2`, nothing written), besides those of section 6.1 (an
 unknown run, another source's, unfinished, not succeeded, no window, a re-parse):
@@ -576,7 +580,7 @@ unknown run, another source's, unfinished, not succeeded, no window, a re-parse)
 | a later run still running, or with no `withdrawn` count (both modes) | it may yet withdraw, or its withdrawals are unknown | waiting for it to finish, or collecting the window again |
 | a later run with `withdrawn` above 0, unless `publishable` with `unknown_withdrawals` 0 (both modes) | a withdrawal of a never-published work writes no tombstone | collecting the window again |
 | run N's own `withdrawn` above 0, or missing (both modes; for `--all`, any) | a re-parse re-stages no withdrawal | collecting the window again |
-| any `fetch_outcomes.blocked`, whatever the verdict | the source refused requests: the collection is incomplete | waiting for the next run; never working around a block |
+| any `fetch_outcomes.blocked`, whatever the verdict | the source refused requests: the collection is incomplete | waiting for the next run (the portal must be open again); never working around a block |
 
 **A limit: release and republish.** The withdrawal check runs when the re-parse starts
 and again under the lock, not later. A re-parse run that ends `held` (the unverified or

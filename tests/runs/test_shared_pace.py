@@ -12,11 +12,11 @@ import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx2
 import pytest
-from sqlalchemy import func, select, text, update
+from sqlalchemy import event, func, select, text, update
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -28,10 +28,17 @@ from lawc.fetch.errors import HostClosedError, PaceUnavailableError, PauseTooLon
 from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, Answer
 from lawc.fetch.shared import SharedPace
 
+if TYPE_CHECKING:
+    from tests.runs.conftest import TurnLog
+
 HOST = "portal.example"
 POLICY = HostPolicy(accept="*/*", rate_per_second=1, ceiling_per_minute=120)
 FAST = HostPolicy(accept="*/*", rate_per_second=10, ceiling_per_minute=600)
 Sessions = async_sessionmaker[AsyncSession]
+
+
+def gaps(times: list[float]) -> list[float]:
+    return [later - earlier for earlier, later in itertools.pairwise(times)]
 
 
 class SkippingClock:
@@ -92,7 +99,8 @@ async def put(sessions: Sessions, **values: Any) -> None:
         if await session.get(FetchHost, HOST) is None:
             session.add(FetchHost(host=HOST))
             await session.flush()
-        await session.execute(update(FetchHost).values(**values))
+        if values:
+            await session.execute(update(FetchHost).values(**values))
 
 
 async def row(sessions: Sessions) -> FetchHost:
@@ -121,13 +129,33 @@ async def test_two_paces_together_stay_within_the_rate(sessions: Sessions) -> No
     assert time.monotonic() - started >= 15 * 0.1  # 16 turns, a tenth of a second apart
 
 
-async def test_requests_are_evenly_spaced_and_have_no_burst(sessions: Sessions) -> None:
+async def test_requests_are_evenly_spaced_and_have_no_burst(
+    sessions: Sessions, turn_log: "TurnLog"
+) -> None:
     clock = SkippingClock()
     pace = make(sessions, clock)
     policy = POLICY.model_copy(update={"burst": 5})
     for _ in range(4):
         assert await ask(pace, policy=policy) == 60
-    assert 2.5 < sum(clock.sleeps) <= 3
+    distances = gaps(await turn_log.counts_from())
+    assert len(distances) == 3
+    assert min(distances) >= 1
+    assert sum(clock.sleeps) <= 3  # and no longer than needed
+
+
+async def test_turns_that_nobody_took_are_not_made_up_for(
+    sessions: Sessions, turn_log: "TurnLog"
+) -> None:
+    """After a quiet hour or a pause the requests must not all go out at once."""
+    clock = SkippingClock()
+    pace = make(sessions, clock)
+    await ask(pace)
+    clock.ahead += 3600
+    for _ in range(4):
+        await ask(pace)
+    distances = gaps(await turn_log.counts_from())
+    assert distances[0] >= 3600
+    assert min(distances[1:]) >= 1
 
 
 async def test_a_new_rate_counts_while_a_run_waits_for_its_turn(sessions: Sessions) -> None:
@@ -180,16 +208,23 @@ async def test_one_process_keeps_its_own_limit_of_requests_in_flight(sessions: S
     pace = make(sessions)
     policy = POLICY.model_copy(update={"max_concurrency": 2})
     flying = most = 0
+    land = asyncio.Event()
 
     async def fetch() -> None:
         nonlocal flying, most
         async with pace.slot(HOST, policy):
             flying += 1
             most = max(most, flying)
-            await asyncio.sleep(0.03)
+            await land.wait()
             flying -= 1
 
-    await asyncio.gather(*(fetch() for _ in range(6)))
+    fetches = [asyncio.create_task(fetch()) for _ in range(6)]
+    async with asyncio.timeout(20):
+        while flying < 2:
+            await asyncio.sleep(0.01)
+    await asyncio.sleep(0.1)  # time enough for a third, if it could
+    land.set()
+    await asyncio.gather(*fetches)
     assert most == 2
 
 
@@ -337,6 +372,15 @@ async def test_strain_halves_the_rate_and_one_broken_document_does_not(sessions:
     await ask(pace, answer(None, reason="ReadTimeout"))
     assert await events(sessions) == [("slowed", 60, 30)]
     assert await ask(pace) == 30
+
+
+async def test_errors_of_an_hour_ago_are_no_strain(sessions: Sessions) -> None:
+    clock = SkippingClock()
+    pace = make(sessions, clock)
+    for _ in range(3):  # each is the only request of its hour
+        await ask(pace, answer(500))
+        clock.ahead += 3600
+    assert await events(sessions) == []
 
 
 async def test_errors_among_many_answers_are_no_strain(sessions: Sessions) -> None:
@@ -524,18 +568,18 @@ async def test_a_redirect_that_is_not_followed_is_in_the_record(
 
 
 async def test_turns_that_waited_for_the_row_keep_their_distance(
-    sessions: Sessions, fresh_database_url: str
+    sessions: Sessions, fresh_database_url: str, turn_log: "TurnLog"
 ) -> None:
     """A slow commit holds the row. The clock counts from when the turn is really given."""
     await put(sessions, rate_per_minute=120)
+    policy = POLICY.model_copy(update={"ceiling_per_minute": 120})
     engines = [create_async_engine(fresh_database_url) for _ in range(3)]
     # In real time: the skipping clock would skip the distance too.
     paces = [SharedPace(create_session_factory(engine), who="a test") for engine in engines]
-    given: list[float] = []
 
     async def take(pace: SharedPace) -> None:
-        async with pace.slot(HOST, POLICY.model_copy(update={"ceiling_per_minute": 120})):
-            given.append(time.monotonic())
+        async with pace.slot(HOST, policy):
+            pass
 
     async with sessions.begin() as session:
         await session.execute(select(FetchHost).with_for_update())
@@ -544,24 +588,77 @@ async def test_turns_that_waited_for_the_row_keep_their_distance(
     await asyncio.gather(*waiting)
     for engine in engines:
         await engine.dispose()
-    gaps = [later - earlier for earlier, later in itertools.pairwise(given)]
-    assert min(gaps) >= 0.4  # 120 a minute is one each half second
+    # 120 a minute is one each half second. A little less for the trigger's own time.
+    assert min(gaps(await turn_log.given())) >= 0.4
+
+
+def slow_commits(sessions: Sessions, seconds: float, times: int) -> None:
+    """The first commits take `seconds`, while they hold the row."""
+    left = times
+    engine = sessions.kw["bind"].sync_engine
+
+    @event.listens_for(engine, "commit")
+    def wait(connection: Any) -> None:
+        nonlocal left
+        if left > 0:
+            left -= 1
+            connection.exec_driver_sql(f"SELECT pg_sleep({seconds})")
+
+
+async def test_a_turn_that_arrives_too_late_is_not_used(
+    sessions: Sessions, turn_log: "TurnLog"
+) -> None:
+    """Meanwhile its time is over, and the next process has a turn of its own."""
+    await put(sessions)
+    slow_commits(sessions, 1.2, times=1)
+    async with make(sessions).slot(HOST, POLICY):
+        pass
+    assert len(await turn_log.counts_from()) == 2
+
+
+async def test_when_every_commit_is_slow_the_requests_still_go_out(
+    sessions: Sessions, turn_log: "TurnLog"
+) -> None:
+    """Each turn holds the row until its commit, so they cannot come too close together."""
+    await put(sessions)
+    slow_commits(sessions, 0.15, times=100)
+    async with make(sessions).slot(HOST, FAST):
+        pass
+    assert len(await turn_log.counts_from()) == 1 + shared.LATE_TURNS
+
+
+async def test_a_refusal_that_comes_while_a_turn_is_asked_stops_that_turn(
+    sessions: Sessions,
+) -> None:
+    """Another request of the same process met it, and it is not in the database yet."""
+
+    async def refused_meanwhile(host: str) -> None:
+        pace._closed[host] = "a bot check"
+
+    pace = make(sessions, before_turn=refused_meanwhile)
+    with pytest.raises(HostClosedError, match="a bot check"):
+        async with pace.slot(HOST, POLICY):
+            pytest.fail("a request after a bot check")
 
 
 # --- Postgres is away -------------------------------------------------------------------- #
 
 
+class Failing:
+    """Fails the first `left` times it is asked for a session."""
+
+    def __init__(self, sessions: Sessions, error: Exception, times: int) -> None:
+        self.sessions, self.error, self.left = sessions, error, times
+
+    def __call__(self) -> AsyncSession:
+        if self.left > 0:
+            self.left -= 1
+            raise self.error
+        return self.sessions()
+
+
 def failing(sessions: Sessions, error: Exception, times: int) -> Any:
-    left = times
-
-    def factory() -> AsyncSession:
-        nonlocal left
-        if left > 0:
-            left -= 1
-            raise error
-        return sessions()
-
-    return factory
+    return Failing(sessions, error, times)
 
 
 GONE = OperationalError("SELECT 1", {}, Exception("the database system is shutting down"))
@@ -598,13 +695,36 @@ async def test_a_bot_check_waits_for_the_database_as_long_as_it_takes(
     clock = SkippingClock()
     pace = make(sessions, clock)
     async with pace.slot(HOST, POLICY) as turn:
-        pace._sessions = failing(sessions, GONE, 200)
+        pace._sessions = failing(sessions, GONE, 4000)
         await pace.answered(HOST, POLICY, turn, BOT_CHECK)
     assert sum(clock.sleeps) > 3600
+    assert max(clock.sleeps) <= 1, "the others can ask again as soon as the database is back"
+    assert len([r for r in caplog.records if "database is away" in r.getMessage()]) < 200
     first = next(r for r in caplog.records if r.levelname == "ERROR")
     assert "x-amzn-waf-action" in first.getMessage()  # said before the first try
     with pytest.raises(HostClosedError):
         await ask(make(sessions))
+
+
+async def test_after_an_outage_a_refusal_is_recorded_before_anybody_asks(
+    sessions: Sessions,
+) -> None:
+    """Another process met a bot check during the outage. It needs a moment to say so."""
+    await put(sessions)
+    away = failing(sessions, GONE, 3)
+    since_the_last_failure = 0
+
+    async def other_process() -> None:
+        nonlocal since_the_last_failure
+        since_the_last_failure += away.left == 0
+        if since_the_last_failure == 2:  # the first sleep began when the database was away
+            closed = {"closed_by": "run 9", "closed_reason": "a bot check"}
+            await put(sessions, closed_at=datetime.now(UTC), **closed)
+
+    clock = SkippingClock(other_process)
+    with pytest.raises(HostClosedError, match="a bot check"):
+        async with make(away, clock).slot(HOST, POLICY):
+            pytest.fail("a request after a bot check")
 
 
 async def test_a_bot_check_that_cannot_be_recorded_is_in_the_log(

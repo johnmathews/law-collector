@@ -243,6 +243,23 @@ async def test_discover_asks_nothing_of_a_closed_portal(
     assert "a bot check" in capsys.readouterr().err
 
 
+async def test_count_asks_nothing_of_a_closed_portal(
+    database: Sessions, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[httpx2.Request] = []
+
+    def portal(request: httpx2.Request) -> httpx2.Response:
+        asked.append(request)
+        return httpx2.Response(500)
+
+    monkeypatch.setattr(cli, "discovery_transport", lambda: httpx2.MockTransport(portal))
+    assert await rates("close", EU, *BY) == 0
+    count = ["count", "eu_cellar", "--from", "2026-01-01", "--to", "2026-01-02"]
+    assert await cli.main_async(count) == 1
+    assert asked == []
+    assert "is closed" in capsys.readouterr().err
+
+
 async def test_a_403_to_discover_closes_the_portal(
     database: Sessions, discover: "ToyApi", monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -10,6 +10,7 @@ hand (journal, 2026-12-26).
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import date, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import httpx2
@@ -19,7 +20,9 @@ from sqlalchemy import select, text
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict
 from lawc.fetch import ManualClock
+from lawc.fetch.shared import SharedPace
 from lawc.pipeline.service import run_pipeline
+from lawc.runs import service
 from lawc.runs.jobs import find_dead_publishes, prune_staged_items
 from lawc.runs.locking import SourceBusyError
 from lawc.runs.service import RunEnvironment, run_source
@@ -81,6 +84,28 @@ async def test_a_page_of_discovery_answered_503_is_waited_out_and_the_run_is_pub
     assert clock.long_waits == [HALF_AN_HOUR]
     assert (outcome.run.status, outcome.run.parsed) == (RunStatus.SUCCEEDED, 2)
     assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+
+
+async def test_a_run_waits_as_long_at_the_pace_that_production_uses(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other tests here give the run a clock, and so a pace in memory. This one keeps the
+    shared pace in Postgres, and only skips its waits."""
+    toy_api.add("A")
+    clock = ManualClock()
+    skipping = partial(SharedPace, clock=clock, ahead=lambda: sum(clock.sleeps))
+    monkeypatch.setattr(service, "SharedPace", skipping)
+    answers = iter([True])
+    transport = _unavailable(toy_api, lambda r: r.url.path == "/all" and next(answers, False))
+
+    outcome = await _backfill(replace(run_env, transport=transport), toy)
+
+    assert (outcome.run.status, outcome.run.parsed) == (RunStatus.SUCCEEDED, 1)
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
+    assert sum(clock.sleeps) >= HALF_AN_HOUR - 5
 
 
 async def test_a_source_down_for_every_document_stops_the_run_when_its_waits_are_used_up(

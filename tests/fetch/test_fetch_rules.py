@@ -177,6 +177,23 @@ def test_a_pause_is_kept_when_a_shorter_one_follows() -> None:
     assert (row.paused_until, row.pause_reason) == (NOW + HOUR, "HTTP 429")
 
 
+def test_a_pause_counts_also_just_after_a_change_of_rate() -> None:
+    """Signs wait ten minutes after a change. What the host asks for does not."""
+    row = host(changed_at=NOW)
+    assert kinds(rules.pause(row, POLICY, NOW, 1800, "HTTP 429")) == ["paused"]
+    assert row.paused_until == NOW + timedelta(seconds=1800)
+
+
+def test_no_command_of_the_owner_ends_a_pause() -> None:
+    until = NOW + HOUR
+    row = host(paused_until=until, pause_reason="HTTP 503")
+    rules.set_rate(row, POLICY, NOW, 48)
+    assert (row.paused_until, row.pause_reason) == (until, "HTTP 503")
+    rules.close(row, POLICY, NOW, "john", "a question to the portal")
+    rules.reopen(row, POLICY, NOW, 40)
+    assert (row.paused_until, row.pause_reason) == (until, "HTTP 503")
+
+
 @pytest.mark.parametrize(
     ("requests", "errors", "strain"),
     [(3, 3, True), (2, 2, False), (15, 3, True), (16, 3, False), (400, 79, False), (400, 80, True)],

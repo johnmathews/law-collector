@@ -121,7 +121,7 @@ rate that held, and it becomes the last rate that held. Every step up from there
 
 1. **The owner approves a step:** `lawc rates set publications.europa.eu 48 --by john --why "..."`.
    A rate above the last one that held starts a **trial**. The command refuses more than 25% above
-   that rate, and anything above the ceiling. The start rate counts as held.
+   that rate (below 4 a minute: more than one request a minute extra), and anything above the ceiling. The start rate counts as held.
 2. **The trial runs on real work.** It holds after **24 hours of collecting at that rate** with none
    of the signs in section 5. Time counts in slots of 5 minutes with at least 75% of the possible
    requests, so quiet hours do not count.

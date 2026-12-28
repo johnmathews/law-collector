@@ -19,7 +19,7 @@ from alembic import command
 from alembic.config import Config
 from procrastinate.jobs import Status
 from prometheus_client import REGISTRY, CollectorRegistry
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -413,6 +413,34 @@ async def test_the_worker_shows_which_portals_are_closed_and_keeps_looking(
         assert REGISTRY.get_sample_value(HOST_CLOSED, {"host": other}) == 0
     finally:
         await engine.dispose()
+
+
+async def test_a_worker_that_starts_shows_the_closed_portals(
+    monkeypatch: pytest.MonkeyPatch, fresh_database_url: str, toy: RegisteredSource
+) -> None:
+    """Without this the alert "portal closed" never fires."""
+    [host] = toy.config.host_policies()
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    async with async_sessionmaker(engine).begin() as session:
+        closed = {"closed_by": "run 9", "closed_reason": "a bot check"}
+        session.add(FetchHost(host=host, closed_at=datetime.now(UTC), **closed))
+
+    async def schema_ready(conninfo: str) -> None:
+        return None
+
+    monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: _NoWorkers())
+    monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
+    settings = Settings(
+        _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
+    )
+    await worker_module.run_worker(settings, Registry([toy]), wait=False)
+    assert REGISTRY.get_sample_value(HOST_CLOSED, {"host": host}) == 1
+
+    async with async_sessionmaker(engine).begin() as session:  # this process's gauge is shared
+        await session.execute(delete(FetchHost))
+    await worker_module.run_worker(settings, Registry([toy]), wait=False)
+    assert REGISTRY.get_sample_value(HOST_CLOSED, {"host": host}) == 0
+    await engine.dispose()
 
 
 async def test_closed_portals_that_cannot_be_read_do_not_stop_the_worker(

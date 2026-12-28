@@ -47,5 +47,15 @@ the alert "portal closed". The [design](../docs/specs/261228-request-rates.md) h
 - The run tests opened a database connection per query, and Docker Desktop dropped connections under
   them. With a pool, as in production, 55 of them take 7 seconds instead of 14.
 
+- **A bot check met while Postgres was away was stored too late.** The tries came up to 30 seconds
+  apart, and in a test the other process sent 50 requests in that time. The refusal is now tried each
+  second, and every process that noticed the outage waits 15 seconds before it asks again. In the same
+  test the other process now sends none.
+- **A slow commit put two requests together.** A turn that arrives later than the gap is given up.
+- **Several texts told the operator to wait for the next run.** That is no longer enough: the portal
+  stays closed until the owner opens it. The alert, the verdict and the documents now say so.
+- Tests that measured the distance between requests with their own clock could fail on a busy machine.
+  A trigger in the test's database now notes each turn, so Postgres's clock measures it.
+
 **Not yet:** `lawc rates show`, the dashboard, the alert "trial ended" and the onboarding steps are the
 second part. No portal has been asked at a new rate.

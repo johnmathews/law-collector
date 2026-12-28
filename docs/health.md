@@ -228,9 +228,10 @@ than its `history_days`: it would leave out the older days without saying so.
 `retry`.
 
 **What is wired now.** The verdict itself is enforced by the pipeline: nothing
-publishes unless `publishable`. A blocked host is already left alone for the rest of the
-run by the fetch layer, and the next attempt is the next scheduled run a day later; the
-"source blocked" alert is the alert. The other actions are data for the healer:
+publishes unless `publishable`. A blocked host is closed for every process until the owner
+opens it with `lawc rates open` ([operations §2.1](operations.md#21-a-portals-request-rate)).
+Until then each scheduled run of the source stops before its first request to that host. The
+alerts are "source blocked" and "portal closed". The other actions are data for the healer:
 
 - `retry` and `try_fallback_route` mean queueing a run with `defer_run(...)`
   (`route=` for the fallback, which `lawc.runs` owns). The decision carries the route
@@ -417,7 +418,7 @@ these rules treat that as normal.
 | Rule | Query `A` | Fires when | What to do |
 | --- | --- | --- | --- |
 | law-collector: source stale | hours since `lawc_health_last_good_run_timestamp_seconds` | more than 36 h | look at the source's recent runs and their verdict reasons; a run may be quarantined, held or not running at all |
-| law-collector: source blocked | `lawc_health_run_verdict{verdict="blocked"}` | 1 | the source refused us; never work around it. Check the hosts' rate limits, then ask the source owner |
+| law-collector: source blocked | `lawc_health_run_verdict{verdict="blocked"}` | 1 | the source refused us; never work around it. The portal is closed: see "portal closed" |
 | law-collector: portal closed | `lawc_fetch_host_closed` | 1 | no process asks this portal any more, after a bot check, a 403 or `lawc rates close`; only the owner opens it ([operations §2.1](operations.md#21-a-portals-request-rate)). It fires within a minute or two, also for a backfill container. A run the worker judged `blocked` raises "source blocked" as well |
 | law-collector: run quarantined | `lawc_health_run_verdict{verdict="quarantined"}` | 1 | read the run's `verdict_reason`; the incident (W12) tracks the fix |
 | law-collector: run held for review | `lawc_health_run_verdict{verdict="held"}` | 1 | check the run's change summary, then `lawc release <run_id>` |

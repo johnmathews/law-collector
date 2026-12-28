@@ -160,8 +160,8 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: the source refused law-collector's requests in its latest run (a WAF, a bot challenge or HTTP 403), so nothing was published. Never work around it: read the run's verdict_reason, then check the source's status or ask its owner",
-            "description": "lawc_health_run_verdict is 1 for the verdict of the source's latest judged run. Fires while that verdict is blocked, and resolves when a later run is not. The fetch layer already stopped asking the blocked hosts during the run; the next scheduled run is the back-off. law-collector docs/health.md sections 3 and 6."
+            "summary": "{{ $labels.source }}: the source refused law-collector's requests in its latest run (a WAF, a bot challenge or HTTP 403), so nothing was published. Never work around it: read the run's verdict_reason. `lawc rates` shows the closed portal, and only the owner opens it",
+            "description": "lawc_health_run_verdict is 1 for the verdict of the source's latest judged run. Fires while that verdict is blocked, and resolves when a later run is not. No process asks the portal until `lawc rates open`, so the next scheduled run does not clear this by itself. law-collector docs/operations.md section 2.1 and docs/health.md sections 3 and 6."
           },
           "notification_settings": {
             "receiver": "Pushover"

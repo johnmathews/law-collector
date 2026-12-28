@@ -4,6 +4,7 @@ The portal is a small server on this machine that notes when each request arrive
 here asks a real portal."""
 
 import asyncio
+import itertools
 import json
 import shutil
 import sys
@@ -11,6 +12,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import select, text
@@ -24,6 +26,9 @@ from lawc.fetch import HostPolicy
 from lawc.fetch.shared import LOOK_AGAIN_SECONDS
 from lawc.runs import rates
 
+if TYPE_CHECKING:
+    from tests.runs.conftest import TurnLog
+
 SCRIPT = Path(__file__).with_name("pace_process.py")
 HOST = "127.0.0.1"
 POLICY = HostPolicy(accept="*/*", rate_per_second=10, ceiling_per_minute=1200)
@@ -33,6 +38,12 @@ BOT_CHECK = (
     b"connection: close\r\n\r\n"
 )
 Sessions = async_sessionmaker[AsyncSession]
+
+
+def gaps(times: list[float]) -> list[float]:
+    return [later - earlier for earlier, later in itertools.pairwise(times)]
+
+
 RUN_SCRIPT = Path(__file__).with_name("run_process.py")
 TOY = Path(__file__).resolve().parents[1] / "collectors" / "toy_source"
 
@@ -108,6 +119,9 @@ async def start(portal: Portal, fresh_database_url: str) -> AsyncIterator[Start]
             sys.executable, *arguments, stdout=asyncio.subprocess.PIPE
         )
         running.append(process)
+        assert process.stdout is not None
+        async with asyncio.timeout(30):
+            assert await process.stdout.readline() == b"ready\n"
         return process
 
     yield begin
@@ -124,6 +138,18 @@ async def until(portal: Portal, names: set[str], seconds: float = 20.0) -> None:
             await asyncio.sleep(0.02)
 
 
+async def more(portal: Portal, requests: int, name: str = "", seconds: float = 30.0) -> None:
+    """Wait for this many more requests, of the process `name` if it is given."""
+
+    def count() -> int:
+        return sum(name in ("", who) for _, who in portal.seen)
+
+    enough = count() + requests
+    async with asyncio.timeout(seconds):
+        while count() < enough:
+            await asyncio.sleep(0.02)
+
+
 async def set_rate(sessions: Sessions, rate: int) -> float:
     async with sessions.begin() as session:
         await rates.set_rate(session, HOST, POLICY, rate, by="a test", why="a test")
@@ -131,24 +157,25 @@ async def set_rate(sessions: Sessions, rate: int) -> float:
 
 
 async def test_together_they_stay_within_the_rate_and_follow_a_change(
-    portal: Portal, sessions: Sessions, start: Start
+    portal: Portal, sessions: Sessions, start: Start, turn_log: "TurnLog"
 ) -> None:
     await start("a")
     await start("b")
     await until(portal, {"a", "b"})
-    begun = time.monotonic()
-    await asyncio.sleep(3)
-    first = portal.between(begun, begun + 3)
-    # 600 a minute is 30 in three seconds. One more can fall on the edge.
-    assert len(first) <= 31
-    assert len(first) >= 15  # and they do collect, on a busy machine too
-    assert set(first) == {"a", "b"}
+    await more(portal, 20)
+    await set_rate(sessions, 120)
+    await more(portal, 8)
+    async with sessions() as session:
+        host = (await session.scalars(select(FetchHost))).one()
+    assert host.changed_at is not None
+    changed = host.changed_at.timestamp()
 
-    changed = await set_rate(sessions, 120)
-    await asyncio.sleep(4)
-    # The next turn has the new rate. A request on its way at that moment still arrives.
-    slower = portal.between(changed + 0.5, changed + 3.5)
-    assert 3 <= len(slower) <= 7  # 2 a second
+    asked = len(portal.seen)  # first: a request follows its turn
+    given = await turn_log.counts_from()
+    assert asked <= len(given), "no request without a turn"
+    before, after = [t for t in given if t < changed], [t for t in given if t > changed]
+    assert min(gaps(before)) >= 0.1 - 1e-6  # 600 a minute, both processes together
+    assert min(gaps(after)) >= 0.5 - 1e-6  # 120 a minute, from the first turn on
 
 
 async def test_a_new_rate_reaches_processes_that_wait_within_five_seconds(
@@ -157,23 +184,23 @@ async def test_a_new_rate_reaches_processes_that_wait_within_five_seconds(
     await set_rate(sessions, 1)
     await start("a")
     await start("b")
-    async with asyncio.timeout(20):
-        while not portal.seen:
-            await asyncio.sleep(0.02)
+    await more(portal, 1 - len(portal.seen))
     await asyncio.sleep(1.5)
     assert len(portal.seen) == 1  # at one a minute the other waits
     changed = await set_rate(sessions, 600)
     async with asyncio.timeout(20):
         while set(portal.between(changed, changed + 60)) != {"a", "b"}:
             await asyncio.sleep(0.02)
-    assert time.monotonic() - changed <= LOOK_AGAIN_SECONDS + 1
+    # Three seconds for a busy machine: at the old rate the wait is a minute.
+    assert time.monotonic() - changed <= LOOK_AGAIN_SECONDS + 3
 
 
 async def test_after_a_bot_check_to_one_nobody_asks_again(
-    portal: Portal, sessions: Sessions, start: Start
+    portal: Portal, sessions: Sessions, start: Start, turn_log: "TurnLog"
 ) -> None:
-    portal.challenge_at = 12
     processes = [await start("a"), await start("b")]
+    await until(portal, {"a", "b"})  # both collect, so both have something to stop
+    portal.challenge_at = len(portal.seen) + 1
     async with asyncio.timeout(30):
         for process in processes:
             assert await process.wait() == 3
@@ -181,15 +208,17 @@ async def test_after_a_bot_check_to_one_nobody_asks_again(
             said = (await process.stdout.read()).decode()
             assert "HostClosedError" in said
             assert "x-amzn-waf-action" in said
-    # The other process may have had one request on its way when the bot check came.
-    assert len(portal.seen) <= 13
-
     asked = len(portal.seen)
     assert await (await start("c")).wait() == 3
     assert len(portal.seen) == asked
     async with sessions() as session:
         host = (await session.scalars(select(FetchHost))).one()
     assert host.closed_by in {"a", "b"}
+    assert host.closed_at is not None
+    given = await turn_log.counts_from()
+    assert asked <= len(given), "no request without a turn"
+    # One turn can fall between the reading of the clock and the lock on the row.
+    assert len([turn for turn in given if turn > host.closed_at.timestamp()]) <= 1
 
 
 async def test_a_killed_process_does_not_hold_up_the_other(portal: Portal, start: Start) -> None:
@@ -198,9 +227,7 @@ async def test_a_killed_process_does_not_hold_up_the_other(portal: Portal, start
     await until(portal, {"a", "b"})
     killed.kill()
     await killed.wait()
-    since = time.monotonic()
-    await asyncio.sleep(2)
-    assert len(portal.between(since, since + 2)) >= 10
+    await more(portal, 10, "b")
 
 
 class Forwarder:
@@ -260,6 +287,7 @@ async def test_a_process_survives_a_postgres_that_goes_away(
     async with asyncio.timeout(20):
         while not portal.between(back, back + 60):
             await asyncio.sleep(0.05)
+    assert portal.between(back, back + 0.9) == []  # a refusal met meanwhile is recorded first
     assert process.returncode is None
     way.cut()
     async with sessions() as session:

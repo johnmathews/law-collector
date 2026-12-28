@@ -45,6 +45,16 @@ LOOK_AGAIN_SECONDS: Final = 5.0
 DATABASE_TRY_SECONDS: Final = 10.0
 DATABASE_AWAY_SECONDS: Final = 600.0
 DATABASE_LONGEST_SLEEP: Final = 30.0
+REFUSAL_RETRY_SECONDS: Final = 1.0
+"""A refusal that waits for the database is tried this often: until it is recorded, the
+others can ask."""
+AFTER_OUTAGE_SECONDS = 15.0
+"""How long a caller that saw the database away still asks nothing once it is back. A refusal
+that another process met meanwhile is recorded first: its last try can hang for
+`DATABASE_TRY_SECONDS`, and the next comes `REFUSAL_RETRY_SECONDS` later."""
+LATE_TURNS: Final = 3
+"""How many turns in a row are given up for being late. When every commit is slow, the row it
+holds keeps the requests apart."""
 LAST_WORDS_SECONDS: Final = 10.0
 """How long a cancelled run still tries to record a refusal."""
 TEXT_LIMIT: Final = 2000
@@ -121,6 +131,7 @@ class _Asked:
 
     rate: int | None = None
     stored: int | None = None
+    taken: float = 0.0  # when, on this process's clock
     wait: float = 0.0
     now: datetime | None = None
     paused_until: datetime | None = None
@@ -171,6 +182,7 @@ class SharedPace:
         self._closed: dict[str, str] = {}
         self._charged: dict[str, datetime] = {}
         self._warned: defaultdict[str, set[int]] = defaultdict(set)
+        self._back_at: float | None = None  # when the database was back after an outage
 
     @asynccontextmanager
     async def slot(self, host: str, policy: HostPolicy) -> AsyncIterator[Turn]:
@@ -183,17 +195,32 @@ class SharedPace:
             yield Turn(rate=rate)
 
     async def _turn(self, host: str, policy: HostPolicy) -> int:
+        late = 0
         while True:
-            if host in self._closed:
-                raise HostClosedError(host, f"{host} is closed: {self._closed[host]}")
+            self._stop_if_closed(host)
             asked = await self._patiently(host, lambda session: self._ask(session, host, policy))
-            if asked.rate is not None:
-                self._warn_of_a_wrong_rate(host, policy, asked.stored)
-                return asked.rate
+            self._stop_if_closed(host)  # another request of this process may have met a refusal
             if asked.closed is not None:
                 raise HostClosedError(host, f"{host} is closed: {asked.closed}")
-            self._start_pause(host, asked)
-            await self._clock.sleep(min(max(asked.wait, 0.005), LOOK_AGAIN_SECONDS))
+            if asked.rate is None:
+                self._start_pause(host, asked)
+                await self._clock.sleep(min(max(asked.wait, 0.005), LOOK_AGAIN_SECONDS))
+            elif (rest := self._rest_after_outage()) > 0:
+                await self._clock.sleep(rest)
+            elif late < LATE_TURNS and self._clock.monotonic() - asked.taken > 60 / asked.rate:
+                late += 1  # a slow commit: the next turn may be another process's already
+            else:
+                self._warn_of_a_wrong_rate(host, policy, asked.stored)
+                return asked.rate
+
+    def _stop_if_closed(self, host: str) -> None:
+        if host in self._closed:
+            raise HostClosedError(host, f"{host} is closed: {self._closed[host]}")
+
+    def _rest_after_outage(self) -> float:
+        if self._back_at is None:
+            return 0.0
+        return self._back_at + AFTER_OUTAGE_SECONDS - self._clock.monotonic()
 
     async def _ask(self, session: AsyncSession, host: str, policy: HostPolicy) -> _Asked:
         if self._before_turn is not None:
@@ -205,7 +232,7 @@ class SharedPace:
             "ceiling": policy.ceiling,
         }
         if (turn := (await session.execute(_TAKE, values)).one_or_none()) is not None:
-            return _Asked(rate=turn.rate, stored=turn.stored)
+            return _Asked(rate=turn.rate, stored=turn.stored, taken=self._clock.monotonic())
         row = (await session.execute(_LOOK, values)).one_or_none()
         if row is None:
             await add_host(session, host)
@@ -268,7 +295,7 @@ class SharedPace:
             extra={"host": host},
         )
         # Then the record, however long it takes. Without the database nobody can ask the
-        # host, and once it is back everybody can.
+        # host, and once it is back everybody can (`AFTER_OUTAGE_SECONDS`).
         recording = asyncio.create_task(
             self._patiently(
                 host, lambda s: self._record(s, host, policy, turn, answer), give_up=False
@@ -365,17 +392,22 @@ class SharedPace:
         give_up: bool = True,
     ) -> T:
         """Run `query` in a transaction of its own; while Postgres is away, try again for up
-        to ten minutes, or without end. A backup or an update of the database must not end a
-        long run."""
-        started, delay = self._clock.monotonic(), 1.0
+        to ten minutes with growing waits, or without end and each second. A backup or an
+        update of the database must not end a long run."""
+        started, delay, quiet_until = self._clock.monotonic(), 1.0, 0.0
+        failed = False
         while True:
             try:
                 async with asyncio.timeout(DATABASE_TRY_SECONDS):
                     async with self._sessions() as session, session.begin():
-                        return await query(session)
+                        result = await query(session)
+                if failed:
+                    self._back_at = self._clock.monotonic()
+                return result
             except (DBAPIError, PoolTimeoutError, TimeoutError) as error:
                 if not _is_away(error):
                     raise
+                failed = True
                 away = self._clock.monotonic() - started
                 if give_up and away >= DATABASE_AWAY_SECONDS:
                     msg = (
@@ -383,15 +415,18 @@ class SharedPace:
                         f"{away / 60:.0f} minutes ({type(error).__name__})"
                     )
                     raise PaceUnavailableError(host, msg) from error
-                logger.warning(
-                    "the database is away (%s); no request to %s meanwhile, next try in %.0fs",
-                    type(error).__name__,
-                    host,
-                    delay,
-                    extra={"host": host},
-                )
-            await self._clock.sleep(delay)
-            delay = min(2 * delay, DATABASE_LONGEST_SLEEP)
+                pause = delay if give_up else REFUSAL_RETRY_SECONDS
+                if give_up or away >= quiet_until:  # each second would fill the log
+                    logger.warning(
+                        "the database is away (%s); no request to %s meanwhile, next try in %.0fs",
+                        type(error).__name__,
+                        host,
+                        pause,
+                        extra={"host": host},
+                    )
+                    quiet_until = away + delay
+                    delay = min(2 * delay, DATABASE_LONGEST_SLEEP)
+            await self._clock.sleep(pause)
 
 
 def _is_away(error: Exception) -> bool:
