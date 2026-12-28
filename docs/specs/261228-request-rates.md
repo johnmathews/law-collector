@@ -138,8 +138,10 @@ decides about the next step.
 A higher ceiling is a pull request, with the evidence in it.
 
 **Large backfills are needed for this.** The Dutch daily runs take 1 to 25 minutes, and the EU source
-has no daily run yet. Work that would fit: the 12,111 older EU acts (about 42,000 documents), if the
-owner wants them, and the first backfill of each new portal.
+has no daily run yet. The first job for a trial is collecting the 12,111 older EU acts (about 42,000
+documents), planned after the seven-day test. That takes an estimated 38 hours at 40 a minute and 32
+at 48, so it can finish one step. The next step then waits for the next large job, such as the first
+backfill of a new portal.
 
 **The EU backfill of 28 to 30 December is not used.** A restart reads the collected documents again,
 at about 270 a minute. At 12:00 CET on 29 December that is an estimated 40,000 documents, or 2.5
