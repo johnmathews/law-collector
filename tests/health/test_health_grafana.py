@@ -142,6 +142,27 @@ def test_every_label_in_a_message_is_a_label_of_its_query() -> None:
         assert named <= kept, f"{rule['title']}: {sorted(named - kept)}"
 
 
+@pytest.mark.parametrize(
+    "labels",
+    [
+        {"host": "the-server", "exported_host": "portal.example"},  # a worker from before W61b
+        {"host": "the-server", "portal": "portal.example"},
+    ],
+)
+def test_the_closed_portal_alert_reads_both_names_of_the_label(labels: dict[str, str]) -> None:
+    (rule,) = [r for r in _rules() if r["uid"] == "lawc-fetch-host-closed"]
+    [query] = _queries(rule)
+    quoted = ", ".join(['"(.+)"'] * 4)
+    form = rf"max by \(portal\) \(label_replace\(lawc_fetch_host_closed, {quoted}\)\)"
+    asked = re.fullmatch(form, query)
+    assert asked, query
+    target, replacement, source, pattern = asked.groups()
+    # As Prometheus does it: without a match the series keeps its labels.
+    if found := re.fullmatch(pattern, labels.get(source, "")):
+        labels = labels | {target: found.expand(replacement.replace("$", "\\"))}
+    assert labels["portal"] == "portal.example"
+
+
 def test_the_long_pause_alert_starts_where_a_run_stops_waiting() -> None:
     (rule,) = [r for r in _rules() if r["uid"] == "lawc-fetch-long-pause"]
     [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
