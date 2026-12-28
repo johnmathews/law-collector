@@ -5,13 +5,14 @@ refuses any other host, redirects included. For each URL it paces the request
 (`HostLimiter`), retries transient failures with jittered backoff, sends conditional
 headers when the caller's prior snapshot is still stored, classifies the response
 (`classify`), verifies declared hashes (`verify_body`), stores successful bodies in the
-BlobStore, and records metrics. Once a host answers with a bot challenge, the Fetcher
-stops contacting it: never hammer a WAF.
+BlobStore, and records metrics. When a request may go out is the `Pace`'s decision
+(`lawc.fetch.pace`): after a bot challenge it closes the host, so nothing asks it again.
 """
 
 import contextlib
 import hashlib
 import logging
+import math
 import random
 import re
 import tempfile
@@ -26,12 +27,17 @@ import httpx2
 
 from lawc import __version__
 from lawc.blobstore import BlobStore, StoredBlob, sha256_hex
-from lawc.fetch.classify import classify
+from lawc.fetch.classify import FORBIDDEN, classify
 from lawc.fetch.clock import Clock, SystemClock
-from lawc.fetch.errors import HashMismatchError, HostNotAllowedError
+from lawc.fetch.errors import (
+    HashMismatchError,
+    HostClosedError,
+    HostNotAllowedError,
+    PauseTooLongError,
+)
 from lawc.fetch.metrics import FetchMetrics, default_metrics
-from lawc.fetch.policy import HostPolicy, RetryPolicy
-from lawc.fetch.ratelimit import HostLimiter
+from lawc.fetch.pace import Answer, MemoryPace, Pace
+from lawc.fetch.policy import HostPolicy
 from lawc.fetch.result import (
     ExpectedDigests,
     FetchOutcome,
@@ -50,6 +56,8 @@ _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 SPOOL_BYTES = 32 * 1024 * 1024
 """A body larger than this is gathered in a temporary file, not in memory."""
 _BYTE_COUNT = re.compile(r"[0-9]{1,18}")
+MAX_PAUSE_SECONDS = 7 * 24 * 3600.0
+"""A longer `Retry-After` counts as this: nobody waits it out, and a new answer renews it."""
 
 
 class _BodyRefusedError(Exception):
@@ -68,6 +76,7 @@ class _Response:
     outcome: FetchOutcome = FetchOutcome.ERROR
     reason: str = ""
     retryable: bool = False
+    first_byte: float | None = None
 
 
 class Fetcher:
@@ -76,9 +85,8 @@ class Fetcher:
     Use one per run, as an async context manager (or call `aclose`). `transport`,
     `clock`, `rng` and `metrics` exist for tests; production passes none of them.
 
-    `long_waits` lets a host's policy wait out a long `Retry-After` (`RetryPolicy`), which
-    can keep a fetch silent for an hour. Only a run asks for it: the repair agent's tools
-    and the interactive commands get the answer at once.
+    `pace` decides when a request may go out. Every caller that asks a real portal gives the
+    shared one (`lawc.fetch.shared.SharedPace`). The default knows this Fetcher alone.
     """
 
     def __init__(
@@ -91,22 +99,15 @@ class Fetcher:
         rng: Callable[[], float] = random.random,
         metrics: FetchMetrics | None = None,
         max_redirects: int = 5,
-        long_waits: bool = False,
+        pace: Pace | None = None,
     ) -> None:
         self._clock = clock or SystemClock()
         self._policies = {host.lower(): policy for host, policy in policies.items()}
-        self._limiters = {
-            host: HostLimiter(policy, self._clock) for host, policy in self._policies.items()
-        }
+        self._pace = pace or MemoryPace(self._clock)
         self._store = blobstore
         self._rng = rng
         self._metrics = metrics or default_metrics()
         self._max_redirects = max_redirects
-        self._blocked: dict[str, str] = {}
-        self._long_waits = long_waits
-        self._long_waits_left = {
-            host: policy.retry.long_wait_budget_seconds for host, policy in self._policies.items()
-        }
         self._client = httpx2.AsyncClient(
             transport=transport,
             follow_redirects=False,  # followed by hand, so every hop is checked and paced
@@ -159,8 +160,10 @@ class Fetcher:
           `error`, retried as a server error is, under the host's retry policy; its body
           is kept as evidence and never stored.
 
-        Raises HostNotAllowedError for a host without a policy, and ValueError for a
-        non-HTTP URL or a User-Agent header.
+        Raises HostNotAllowedError for a host without a policy, ValueError for a non-HTTP
+        URL or a User-Agent header, and FetchStoppedError when no request may go out now:
+        the host is closed, it asked for a longer pause than this caller waits, or its pace
+        cannot be read.
         """
         target = httpx2.URL(url)
         if target.scheme not in {"http", "https"}:
@@ -185,7 +188,16 @@ class Fetcher:
         )
 
         incomplete = frozenset(name.lower() for name in incomplete_if)
-        response = await self._follow(target, extra, conditional=conditional, incomplete=incomplete)
+        try:
+            response = await self._follow(
+                target, extra, conditional=conditional, incomplete=incomplete
+            )
+        except HostClosedError as error:
+            self._metrics.result(error.host, FetchOutcome.BLOCKED.value)
+            raise
+        except PauseTooLongError as error:
+            self._metrics.result(error.host, FetchOutcome.THROTTLED.value)
+            raise
         result = await self._finish(url, response, prior, prior_blob, expected)
         self._metrics.result(host, result.outcome.value)
         return result
@@ -233,13 +245,6 @@ class Fetcher:
     ) -> _Response:
         """One URL, with retries. Returns the last response."""
         host, policy = self._policy(url)
-        if host in self._blocked:
-            return _Response(
-                url=url,
-                attempts=0,
-                outcome=FetchOutcome.BLOCKED,
-                reason=f"host {host} blocked earlier in this run: {self._blocked[host]}",
-            )
         request_headers = {**policy.headers(), **extra}
         retry = policy.retry
         attempt = 0
@@ -251,32 +256,17 @@ class Fetcher:
             response.attempts = attempt
             if attempt >= retry.max_attempts or not response.retryable:
                 return response
-            delay = self._retry_after(response)
+            delay = _retry_after(response)
             if delay is None:
                 cap = min(retry.max_delay_seconds, retry.base_delay_seconds * 2 ** (attempt - 1))
                 delay = cap * self._rng()
-            elif delay > retry.max_delay_seconds:
-                refusal = self._refuse_long_wait(host, retry, delay)
-                if refusal is not None:
+                asked = False
+            else:
+                asked = True  # the pace waits: the pause is the whole host's
+                if (refusal := self._pace.refuses_wait(host, delay)) is not None:
                     response.outcome = FetchOutcome.THROTTLED
                     response.reason += f"; Retry-After {delay:.0f}s {refusal}, so not retried"
                     return response
-                # Taken before the wait, so requests at the same time share one budget.
-                self._long_waits_left[host] -= delay
-                logger.warning(
-                    "waiting %.0fs, as %s asks (%s); %.0fs left of the run's %.0fs for such waits",
-                    delay,
-                    host,
-                    response.reason,
-                    self._long_waits_left[host],
-                    retry.long_wait_budget_seconds,
-                    extra={
-                        "host": host,
-                        "attempt": attempt,
-                        "status": response.status,
-                        "wait_seconds": round(delay),
-                    },
-                )
             logger.info(
                 "retrying %s in %.2fs (%s)",
                 url,
@@ -284,35 +274,8 @@ class Fetcher:
                 response.reason,
                 extra={"host": host, "attempt": attempt, "status": response.status},
             )
-            await self._clock.sleep(delay)
-
-    def _refuse_long_wait(self, host: str, retry: RetryPolicy, delay: float) -> str | None:
-        """Why a `Retry-After` beyond `max_delay_seconds` is not waited out, or None."""
-        if not self._long_waits or not retry.max_long_wait_seconds:
-            return f"exceeds the {retry.max_delay_seconds:.0f}s maximum delay"
-        if delay > retry.max_long_wait_seconds:
-            return f"exceeds the {retry.max_long_wait_seconds:.0f}s longest wait"
-        left = self._long_waits_left[host]
-        if delay > left:
-            return (
-                f"does not fit in the {left:.0f}s left of the run's "
-                f"{retry.long_wait_budget_seconds:.0f}s for long waits"
-            )
-        return None
-
-    @staticmethod
-    def _retry_after(response: _Response) -> float | None:
-        value = response.headers.get("retry-after")
-        if value is None:
-            return None
-        value = value.strip()
-        if value.isdigit():
-            return float(value)
-        try:
-            when = parsedate_to_datetime(value)
-        except (TypeError, ValueError):
-            return None
-        return max(0.0, (when - datetime.now(UTC)).total_seconds())
+            if not asked:
+                await self._clock.sleep(delay)
 
     async def _exchange(
         self,
@@ -323,23 +286,39 @@ class Fetcher:
         conditional: bool,
         incomplete: frozenset[str] = frozenset(),
     ) -> _Response:
-        """One paced HTTP request, with its body read up to the host's size limit."""
-        async with self._limiters[host].slot():
-            started = self._clock.monotonic()
-            try:
-                async with self._client.stream(
-                    "GET", url, headers=headers, timeout=policy.timeouts.as_httpx()
-                ) as raw:
-                    body, refusal = b"", None
-                    try:
-                        body = await _read_body(raw, policy.max_body_bytes)
-                    except _BodyRefusedError as error:
-                        refusal = str(error)
-            except httpx2.TransportError as error:
-                self._metrics.exchange(host, None, self._clock.monotonic() - started)
-                return _Response(
-                    url=url, attempts=0, reason=f"{type(error).__name__}: {error}", retryable=True
-                )
+        """One HTTP request at the host's pace. The pace hears of the answer before the place
+        in flight is free, so nothing follows a refusal."""
+        async with self._pace.slot(host, policy) as turn:
+            response = await self._send(url, host, policy, headers, conditional, incomplete)
+            await self._pace.answered(host, policy, turn, _answer(response))
+        return response
+
+    async def _send(
+        self,
+        url: httpx2.URL,
+        host: str,
+        policy: HostPolicy,
+        headers: dict[str, str],
+        conditional: bool,
+        incomplete: frozenset[str],
+    ) -> _Response:
+        """Send the request and read its body, up to the host's size limit."""
+        started = self._clock.monotonic()
+        try:
+            async with self._client.stream(
+                "GET", url, headers=headers, timeout=policy.timeouts.as_httpx()
+            ) as raw:
+                first_byte = self._clock.monotonic() - started
+                body, refusal = b"", None
+                try:
+                    body = await _read_body(raw, policy.max_body_bytes)
+                except _BodyRefusedError as error:
+                    refusal = str(error)
+        except httpx2.TransportError as error:
+            self._metrics.exchange(host, None, self._clock.monotonic() - started)
+            return _Response(
+                url=url, attempts=0, reason=f"{type(error).__name__}: {error}", retryable=True
+            )
         self._metrics.exchange(host, raw.status_code, self._clock.monotonic() - started)
         outcome, reason = classify(
             raw.status_code, raw.headers, body, policy, conditional=conditional
@@ -351,6 +330,7 @@ class Fetcher:
                 attempts=0,
                 status=raw.status_code,
                 headers=raw.headers,
+                first_byte=first_byte,
                 outcome=outcome if blocked else FetchOutcome.ERROR,
                 reason=reason if blocked else refusal,
             )
@@ -363,6 +343,7 @@ class Fetcher:
                 attempts=0,
                 status=raw.status_code,
                 headers=raw.headers,
+                first_byte=first_byte,
                 body=body,
                 outcome=FetchOutcome.ERROR,
                 reason=f"HTTP {raw.status_code} answer marked incomplete ({'; '.join(marked)})",
@@ -373,6 +354,7 @@ class Fetcher:
             attempts=0,
             status=raw.status_code,
             headers=raw.headers,
+            first_byte=first_byte,
             body=body,
             outcome=outcome,
             reason=reason,
@@ -424,7 +406,6 @@ class Fetcher:
             )
         host = response.url.host.lower()
         if response.outcome is FetchOutcome.BLOCKED:
-            self._blocked.setdefault(host, response.reason)
             logger.warning(
                 "fetch blocked: %s (%s)", response.url, response.reason, extra={"host": host}
             )
@@ -437,6 +418,34 @@ class Fetcher:
                 extra={"host": host, "status": response.status},
             )
         return result
+
+
+def _retry_after(response: _Response) -> float | None:
+    """The pause a 429 or a server error asks for, in seconds, at most MAX_PAUSE_SECONDS."""
+    value = response.headers.get("retry-after", "").strip()
+    if not value or response.status is None or (response.status < 500 and response.status != 429):
+        return None
+    if value.isascii() and value.isdigit():
+        return min(float(value) if len(value) <= 10 else math.inf, MAX_PAUSE_SECONDS)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:  # "-0000": a time in UTC that says nothing of its origin
+        when = when.replace(tzinfo=UTC)
+    return min(max(0.0, (when - datetime.now(UTC)).total_seconds()), MAX_PAUSE_SECONDS)
+
+
+def _answer(response: _Response) -> Answer:
+    return Answer(
+        url=str(response.url),
+        status=response.status,
+        outcome=response.outcome,
+        reason=response.reason,
+        bot_check=response.outcome is FetchOutcome.BLOCKED and response.reason != FORBIDDEN,
+        first_byte=response.first_byte,
+        retry_after=_retry_after(response),
+    )
 
 
 def _stated_size(response: httpx2.Response) -> int | None:

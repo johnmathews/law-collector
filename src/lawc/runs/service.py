@@ -26,8 +26,9 @@ in `stats["failed_snapshots"]`, up to `MAX_FAILED_SNAPSHOTS`, so `lawc reparse`
 (`lawc.runs.reparse`) can pair it with its stored file by hash later.
 
 `status` says whether the run itself completed: `succeeded` when discovery finished
-(even if documents failed), `failed` when discovery broke off, `cancelled` when the
-process was stopped. Health is W10's verdict, from the counts and `stats`.
+(even if documents failed), `failed` when discovery broke off or no request may go out any
+more (`FetchStoppedError`: the host is closed, or asked for too long a pause), `cancelled`
+when the process was stopped. Health is W10's verdict, from the counts and `stats`.
 
 Schema drift (F15): every file's declared schema version is counted in
 `run.schema_versions`. A version that `source.toml` lists in neither `schema_versions` nor
@@ -47,6 +48,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcon
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol, Self, cast
+from urllib.parse import urlsplit
 
 import httpx2
 from prometheus_client import Counter as PromCounter
@@ -75,8 +77,22 @@ from lawc.collectors.registry import RegisteredSource
 from lawc.config import Settings
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.db.session import create_engine, create_session_factory
-from lawc.fetch import Clock, Fetcher, HashMismatchError, HostNotAllowedError
+from lawc.fetch import (
+    Clock,
+    Fetcher,
+    FetchOutcome,
+    HashMismatchError,
+    HostNotAllowedError,
+    SystemClock,
+)
+from lawc.fetch.errors import (
+    FetchStoppedError,
+    HostClosedError,
+    PaceUnavailableError,
+    PauseTooLongError,
+)
 from lawc.fetch.metrics import FetchMetrics
+from lawc.fetch.pace import RUN_PATIENCE, MemoryPace
 from lawc.fetch.result import Integrity
 from lawc.runs.fetch_state import DbFetchState
 from lawc.runs.locking import source_lock
@@ -405,8 +421,14 @@ class _Tally:
         except HostNotAllowedError as error:
             self.fail("host_not_allowed", ref, str(error))
             return
+        except FetchStoppedError:
+            raise  # no request may go out, so every later document would fail the same way
         except FetchFailedError as error:
             self.fail("fetch", ref, str(error))
+            result = error.result
+            if result.outcome is FetchOutcome.BLOCKED:  # the host is closed: stop at once
+                host = urlsplit(result.final_url).hostname or ""
+                raise HostClosedError(host, str(error)) from error
             return
         except Exception as error:  # a bug in a collector's fetch must not end the run
             if isinstance(error, SQLAlchemyError) and refusal(error) is None:
@@ -629,6 +651,7 @@ def _stats(
     since: datetime | None,
     window: tuple[date, date] | None,
     works: Sequence[str] | None,
+    closed_host: str | None = None,
 ) -> dict[str, Any]:
     stats: dict[str, Any] = {
         "route": route,
@@ -652,6 +675,8 @@ def _stats(
     }
     if works is not None:
         stats["works"] = list(works)
+    if closed_host is not None:
+        stats["closed_host"] = closed_host
     drift = tally.drift()
     if drift:
         stats["schema_drift"] = {
@@ -661,6 +686,24 @@ def _stats(
     if env.extra_stats is not None:
         stats.update(env.extra_stats())
     return stats
+
+
+_NOT_SENT = {
+    HostClosedError: FetchOutcome.BLOCKED,
+    PauseTooLongError: FetchOutcome.THROTTLED,
+    PaceUnavailableError: FetchOutcome.ERROR,
+}
+
+
+def _count_not_sent(http: SourceHttp, error: FetchStoppedError) -> None:
+    """Count the request that could not go out, as what stopped it. The health rules read a
+    run's fetch outcomes: a run stopped by a closed host must be `blocked`, also when another
+    process met the bot check, and one stopped by a pause is no fault of the collector."""
+    if isinstance(error.__cause__, FetchFailedError):
+        return  # the refusal itself: counted when its answer came
+    outcome = _NOT_SENT.get(type(error), FetchOutcome.ERROR).value
+    http.outcomes[outcome] += 1
+    http.outcomes_by_host[error.host][outcome] += 1
 
 
 async def _references(
@@ -739,14 +782,16 @@ async def run_source(
         tally = _Tally(source=source, run_id=run_id, sink=sink)
         http: SourceHttp | None = None
         status, error = RunStatus.SUCCEEDED, None
+        closed_host: str | None = None
+        clock = env.clock or SystemClock()
         try:
             async with Fetcher(
                 source.config.host_policies(),
                 env.blobstore,
                 transport=env.transport,
-                clock=env.clock,
+                clock=clock,
                 metrics=env.fetch_metrics,
-                long_waits=True,
+                pace=MemoryPace(clock, RUN_PATIENCE),
             ) as fetcher:
                 state = env.fetch_state_store or DbFetchState(env.session_factory, source_id)
                 http = SourceHttp(fetcher, env.blobstore, state)
@@ -762,8 +807,11 @@ async def run_source(
         except Exception as caught:
             status, error = RunStatus.FAILED, storable(_describe(caught))
             log.warning("run failed: %s", error, extra={"source": source.key, "run_id": run_id})
+            if http is not None and isinstance(caught, FetchStoppedError):
+                _count_not_sent(http, caught)
+                closed_host = caught.host if isinstance(caught, HostClosedError) else None
 
-        stats = _stats(env, tally, http, route_name, since, window, works)
+        stats = _stats(env, tally, http, route_name, since, window, works, closed_host)
         await _finish_run(env, run_id, status, tally, stats, error)
 
     drift = tally.drift()

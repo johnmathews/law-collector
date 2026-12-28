@@ -19,6 +19,8 @@ from lawc.fetch.result import FetchOutcome
 CHALLENGE_TITLES = ("even geduld",)  # wetten.overheid.nl (F2)
 _TITLE = re.compile(rb"<title[^>]*>\s*([^<]{0,200})", re.IGNORECASE)
 _SNIFF_BYTES = 64 * 1024
+FORBIDDEN = "HTTP 403 Forbidden"
+"""The reason of a plain 403. Any other `blocked` answer is a bot check."""
 
 
 def _challenge_header(headers: httpx2.Headers) -> str | None:
@@ -64,7 +66,7 @@ def classify(
             return FetchOutcome.NOT_MODIFIED, ""
         return FetchOutcome.ERROR, "HTTP 304 to a request that sent no validators"
     if status == 403:
-        return FetchOutcome.BLOCKED, "HTTP 403 Forbidden"
+        return FetchOutcome.BLOCKED, FORBIDDEN
     if status == 404:
         return FetchOutcome.NOT_FOUND, "HTTP 404 Not Found"
     if status == 410:

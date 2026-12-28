@@ -76,24 +76,32 @@ def test_retry_policy_bounds() -> None:
         RetryPolicy(base_delay_seconds=2, max_delay_seconds=1)
 
 
-def test_long_waits_are_off_by_default() -> None:
-    retry = RetryPolicy()
-    assert (retry.max_long_wait_seconds, retry.long_wait_budget_seconds) == (0, 0)
-
-
 @pytest.mark.parametrize(
-    ("longest", "budget"),
+    ("fields", "start"),
     [
-        (60, 600),  # not longer than max_delay_seconds: it would never be used
-        (3600, 0),  # no budget: a long wait could never start
-        (3600, 3599),  # the longest wait does not fit in the budget
-        (0, 3600),  # a budget for nothing
-        (float("inf"), float("inf")),  # no bound at all
+        ({"rate_per_second": 0.67, "crawl_delay_seconds": 1.5}, 40),  # publications.europa.eu
+        ({"rate_per_second": 2, "burst": 2}, 120),  # the Dutch document server
+        ({"rate_per_second": 1}, 60),
+        ({"rate_per_second": 0.75}, 45),
+        ({"rate_per_second": 1 / 3}, 20),  # 19.999... in floating point
     ],
 )
-def test_long_waits_need_a_limit_that_works(longest: float, budget: float) -> None:
-    with pytest.raises(ValidationError):
-        RetryPolicy(max_long_wait_seconds=longest, long_wait_budget_seconds=budget)
+def test_the_start_rate_in_requests_per_minute(fields: dict[str, float], start: int) -> None:
+    policy = HostPolicy(accept="*/*", **fields)
+    assert policy.start_per_minute == start
+    assert policy.ceiling == start  # without a ceiling the rate cannot go above its start
+
+
+def test_a_ceiling_is_kept_and_never_below_the_start_rate() -> None:
+    assert HostPolicy(accept="*/*", rate_per_second=2, ceiling_per_minute=180).ceiling == 180
+    with pytest.raises(ValidationError, match="ceiling_per_minute"):
+        HostPolicy(accept="*/*", rate_per_second=2, ceiling_per_minute=119)
+
+
+def test_a_rate_below_one_a_minute_is_refused() -> None:
+    """The shared pace counts in whole requests per minute, and must never round up."""
+    with pytest.raises(ValidationError, match="1 request a minute"):
+        HostPolicy(accept="*/*", crawl_delay_seconds=61)
 
 
 def test_policy_is_immutable() -> None:

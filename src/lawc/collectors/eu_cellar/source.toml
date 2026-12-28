@@ -50,12 +50,6 @@ read = 120.0
 [hosts."publications.europa.eu".retry]
 max_attempts = 3
 base_delay_seconds = 5.0
-# W49: when CELLAR is down it says when to come back (503 with `Retry-After: 1800` on
-# 2026-12-26, which ended a backfill after 3.5 hours). A run waits as long as it asks, up
-# to an hour at a time and three hours in all; a longer wait is not started. A blocked
-# answer (WAF, 403) is never waited out.
-max_long_wait_seconds = 3600
-long_wait_budget_seconds = 10800
 
 [schedule]
 # The OJ appears early in the morning (the feed of 2026-12-11 announced that day's OJ
