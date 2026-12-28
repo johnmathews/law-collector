@@ -362,7 +362,10 @@ home server's scrape-target alert covers a worker that is down altogether.
 | Metric | From | Labels |
 | --- | --- | --- |
 | `lawc_fetch_results_total` | the fetch layer ([§6](fetch-layer.md#6-metrics)) | `host`, `outcome` |
-| `lawc_fetch_host_closed` | the worker, from `fetch_host` ([fetch layer §6](fetch-layer.md#6-metrics)) | `host` |
+| `lawc_fetch_host_closed`, `lawc_fetch_host_rate`, `lawc_fetch_host_reached` | the worker, from the tables ([fetch layer §6](fetch-layer.md#6-metrics)) | `portal` |
+| `lawc_fetch_host_problems` | the same | `portal`, `kind` |
+| `lawc_fetch_host_pause_seconds` | the same | `portal`, `until` |
+| `lawc_fetch_trial_result` | the same | `portal`, `said` |
 | `lawc_run_schema_drift_total` | runs ([§6](collectors.md#6-runs)) | `source`, `schema_version` |
 | `lawc_fetch_unverified_total` | runs ([fetch layer §6](fetch-layer.md#6-metrics)) | `source` |
 | `lawc_runs_total` | runs | `source`, `kind`, `status` |
@@ -418,8 +421,10 @@ these rules treat that as normal.
 | Rule | Query `A` | Fires when | What to do |
 | --- | --- | --- | --- |
 | law-collector: source stale | hours since `lawc_health_last_good_run_timestamp_seconds` | more than 36 h | look at the source's recent runs and their verdict reasons; a run may be quarantined, held or not running at all |
-| law-collector: source blocked | `lawc_health_run_verdict{verdict="blocked"}` | 1 | the source refused us; never work around it. The portal is closed: see "portal closed" |
+| law-collector: source blocked | `lawc_health_run_verdict{verdict="blocked"}` | 1 | the source refused us, or its portal was closed already; never work around it. See "portal closed" |
 | law-collector: portal closed | `lawc_fetch_host_closed` | 1 | no process asks this portal any more, after a bot check, a 403 or `lawc rates close`; only the owner opens it ([operations §2.1](operations.md#21-a-portals-request-rate)). It fires within a minute or two, also for a backfill container. A run the worker judged `blocked` raises "source blocked" as well |
+| law-collector: portal asked for a long pause | `lawc_fetch_host_pause_seconds` | more than 3600 | a run waits at most an hour, so runs that need the portal stop. Collect again after the time in the message, or end the pause with `lawc rates resume` when the portal is known to be back. It resolves in the last hour of the pause |
+| law-collector: trial of a rate finished | `lawc_fetch_trial_result` | 1 | the message says whether the rate held, the answer times before and during the trial, and the command for the next step or the cause. The owner decides about a next step. It resolves by itself after three hours or at the next `lawc rates set`; that second message means nothing more |
 | law-collector: run quarantined | `lawc_health_run_verdict{verdict="quarantined"}` | 1 | read the run's `verdict_reason`; the incident (W12) tracks the fix |
 | law-collector: run held for review | `lawc_health_run_verdict{verdict="held"}` | 1 | check the run's change summary, then `lawc release <run_id>` |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand |
@@ -434,7 +439,8 @@ later, from the stale rule.
 
 **Labels.** The home server's Prometheus adds its own `host`, `hostname`, `instance`, `job` and `role`
 to every series, and renames a metric's own `host` to `exported_host`. So no rule or panel groups by one
-of the five (a test checks), and "portal closed" copies `exported_host` into `portal`.
+of the five (a test checks), and the metrics about a portal's pace name it in `portal`. "Portal closed"
+still copies `exported_host` into `portal`, for a worker from before that name.
 
 **Notification text.** Each rule's `summary` is the whole message, one line, such as
 `nl_bwb: no publishable run for 41 h`. A value is read only inside

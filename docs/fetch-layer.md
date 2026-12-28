@@ -303,7 +303,15 @@ has four operations: `put`, `head`, `get` and `key_for`.
 | `lawc_fetch_request_duration_seconds` | `host`, `status_class` | latency of those exchanges (histogram) |
 | `lawc_fetch_results_total` | `host`, `outcome` | one per `fetch`, by outcome |
 | `lawc_fetch_unverified_total` | `source` | documents a run kept as `unverified` ([§4.1](#41-declared-hashes-and-integrity)); set by the run (`lawc.runs.service`), which knows the source |
-| `lawc_fetch_host_closed` | `host` | 1 while the host is closed, else 0. The worker reads the table every 30 seconds, so it also shows a host that a backfill container closed |
+| `lawc_fetch_host_closed` | `portal` | 1 while the host is closed, else 0 |
+| `lawc_fetch_host_rate` | `portal` | the rate in force, in requests a minute; half of it at half speed |
+| `lawc_fetch_host_reached` | `portal` | requests a minute over the last hour's five-minute slots that had any; 0 without |
+| `lawc_fetch_host_problems` | `portal`, `kind` | the last 24 hours' `server_errors`, `no_answer`, `pauses` and `refusals` |
+| `lawc_fetch_host_pause_seconds` | `portal`, `until` | what is left of a pause the host asked for; absent without one |
+| `lawc_fetch_trial_result` | `portal`, `said` | 1 for three hours after a trial held or ended, with the message for the owner |
+
+The last six come from the tables of the shared pace. The worker reads them every 30 seconds
+(`lawc.runs.rates_metrics`), so they also show what a backfill container did.
 
 Hosts come only from configured policies, so the number of label values stays small.
 

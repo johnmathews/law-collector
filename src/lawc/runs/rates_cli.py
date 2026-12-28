@@ -11,7 +11,6 @@ import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
@@ -25,9 +24,8 @@ from lawc.fetch.pace import MemoryPace, Pace
 from lawc.fetch.rules import RateRefusedError
 from lawc.fetch.shared import LOOK_AGAIN_SECONDS, SharedPace
 from lawc.runs import rates
-from lawc.runs.rates import HostRate, HostRecord
+from lawc.runs.rates import AMSTERDAM, HostRate, HostRecord, when
 
-AMSTERDAM = ZoneInfo("Europe/Amsterdam")
 CONNECT_SECONDS = 5.0
 
 
@@ -154,11 +152,6 @@ async def run_rates(
 
 def _now() -> datetime:
     return datetime.now(AMSTERDAM)
-
-
-def when(moment: datetime) -> str:
-    """A time as the owner reads it: Amsterdam's, with its zone."""
-    return f"{moment.astimezone(AMSTERDAM):%-d %b %H:%M %Z}"
 
 
 def table(lines: list[HostRate]) -> str:

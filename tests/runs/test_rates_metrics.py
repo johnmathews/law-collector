@@ -1,0 +1,210 @@
+"""What Prometheus and the alerts see of each portal's pace (W61)."""
+
+import re
+import shlex
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from prometheus_client import REGISTRY
+from sqlalchemy import text, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from lawc import cli
+from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchHostEventKind, FetchSlot
+from lawc.fetch import HostPolicy
+from lawc.fetch.pace import RUN_PATIENCE
+from lawc.runs import rates_metrics
+from lawc.runs.rates_metrics import show_pace
+
+EU = "publications.europa.eu"
+POLICY = HostPolicy(accept="*/*", crawl_delay_seconds=1.5, ceiling_per_minute=60)
+POLICIES = {EU: POLICY}
+Sessions = async_sessionmaker[AsyncSession]
+
+
+@pytest.fixture
+async def sessions(fresh_database_url: str) -> AsyncIterator[Sessions]:
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    async with engine.begin() as connection:
+        await connection.execute(text("DELETE FROM fetch_host_event"))  # the known evidence
+    yield async_sessionmaker(engine)
+    await engine.dispose()
+
+
+def series(name: str) -> dict[tuple[tuple[str, str], ...], float]:
+    """The metric's series about the portal, by their other labels."""
+    return {
+        tuple(sorted((k, v) for k, v in sample.labels.items() if k != "portal")): sample.value
+        for family in REGISTRY.collect()
+        for sample in family.samples
+        if sample.name == name and sample.labels.get("portal") == EU
+    }
+
+
+async def test_the_worker_shows_the_rate_the_rate_reached_and_the_problems_of_a_day(
+    sessions: Sessions,
+) -> None:
+    now = datetime.now(UTC)
+    async with sessions.begin() as session:
+        session.add(FetchHost(host=EU, rate_per_minute=48, held_per_minute=48))
+        for ago, problems in ((timedelta(minutes=20), 1), (timedelta(hours=20), 2)):
+            session.add(
+                FetchSlot(
+                    host=EU,
+                    started_at=now - ago,
+                    rate_per_minute=48,
+                    requests=235,
+                    server_errors=problems,
+                    refusals=problems,
+                )
+            )
+        old = now - timedelta(hours=25)
+        session.add(FetchSlot(host=EU, started_at=old, rate_per_minute=48, requests=9, no_answer=9))
+    await show_pace(sessions, POLICIES)
+    assert series("lawc_fetch_host_rate") == {(): 48}
+    assert series("lawc_fetch_host_reached") == {(): 47}
+    assert series("lawc_fetch_host_problems") == {
+        (("kind", "server_errors"),): 3,
+        (("kind", "no_answer"),): 0,
+        (("kind", "pauses"),): 0,
+        (("kind", "refusals"),): 3,
+    }
+
+
+async def test_a_portal_without_a_record_shows_its_start_rate_and_nothing_reached(
+    sessions: Sessions,
+) -> None:
+    await show_pace(sessions, POLICIES)
+    assert series("lawc_fetch_host_rate") == {(): 40}
+    assert series("lawc_fetch_host_reached") == {(): 0}
+    assert series("lawc_fetch_host_pause_seconds") == {}
+    assert series("lawc_fetch_trial_result") == {}
+
+
+async def test_a_pause_shows_what_is_left_of_it_and_when_it_ends(sessions: Sessions) -> None:
+    until = datetime.now(UTC) + timedelta(hours=50)
+    async with sessions.begin() as session:
+        session.add(FetchHost(host=EU, paused_until=until, pause_reason="HTTP 503"))
+    await show_pace(sessions, POLICIES)
+    [(labels, left)] = series("lawc_fetch_host_pause_seconds").items()
+    assert left == pytest.approx(50 * 3600, abs=60)
+    assert re.fullmatch(r"\d+ \w{3} \d\d:\d\d CES?T", dict(labels)["until"])
+
+    async with sessions.begin() as session:  # the portal asks for longer: one series, the new end
+        await session.execute(update(FetchHost).values(paused_until=until + timedelta(hours=5)))
+    await show_pace(sessions, POLICIES)
+    [(longer, _)] = series("lawc_fetch_host_pause_seconds").items()
+    assert longer != labels
+
+    async with sessions.begin() as session:
+        await session.execute(update(FetchHost).values(paused_until=None, pause_reason=None))
+    await show_pace(sessions, POLICIES)
+    assert series("lawc_fetch_host_pause_seconds") == {}
+
+
+def test_the_alert_for_a_long_pause_starts_where_a_run_stops_waiting() -> None:
+    assert RUN_PATIENCE.longest == rates_metrics.LONG_PAUSE_SECONDS
+
+
+async def tried(sessions: Sessions, result: FetchHostEventKind, why: str, ago: timedelta) -> None:
+    """A trial at 48, after a time at 40, that finished `ago`."""
+    end = datetime.now(UTC) - ago
+    start = end - timedelta(hours=30)
+    held = result is FetchHostEventKind.TRIAL_HELD
+    async with sessions.begin() as session:
+        rate = 48 if held else 40
+        session.add(FetchHost(host=EU, rate_per_minute=rate, held_per_minute=rate))
+        for at, at_rate, times in (
+            (start - timedelta(days=2), 40, {"0.25": 60, "1": 40}),
+            (start - timedelta(days=40), 40, {"60": 900}),
+            (start + timedelta(hours=1), 48, {"0.5": 60, "5": 40}),
+            (start + timedelta(hours=2), 40, {"60": 900}),
+        ):
+            session.add(
+                FetchSlot(
+                    host=EU, started_at=at, rate_per_minute=at_rate, requests=100, first_byte=times
+                )
+            )
+        session.add(
+            FetchHostEvent(
+                host=EU, at=start, kind="set", old_rate=40, new_rate=48, who="john", why="step"
+            )
+        )
+        await session.flush()
+        old, new = (40, 48) if held else (48, 40)
+        session.add(
+            FetchHostEvent(
+                host=EU, at=end, kind=result, old_rate=old, new_rate=new, who="run 60", why=why
+            )
+        )
+
+
+def said() -> str:
+    [(labels, value)] = series("lawc_fetch_trial_result").items()
+    assert value == 1
+    return dict(labels)["said"]
+
+
+TIMES = "half within 0.25 s before and 0.5 s during, 95% within 1 s before and 5 s during"
+
+
+async def test_a_trial_that_held_gives_the_times_and_the_command_for_the_next_step(
+    sessions: Sessions,
+) -> None:
+    await tried(sessions, FetchHostEventKind.TRIAL_HELD, "24 hours", timedelta(minutes=5))
+    await show_pace(sessions, POLICIES)
+    message = said()
+    assert "the trial at 48 a minute held" in message
+    assert TIMES in message
+    [command] = re.findall(r"`(lawc [^`]+)`", message)
+    args = cli._parser().parse_args(shlex.split(command)[1:])
+    assert (args.rates_command, args.host, args.rate) == ("set", EU, 60)
+
+
+async def test_a_trial_that_held_at_the_ceiling_names_no_next_step(sessions: Sessions) -> None:
+    await tried(sessions, FetchHostEventKind.TRIAL_HELD, "24 hours", timedelta(minutes=5))
+    await show_pace(sessions, {EU: POLICY.model_copy(update={"ceiling_per_minute": 48})})
+    message = said()
+    assert "its ceiling" in message
+    assert "lawc rates set" not in message
+
+
+async def test_a_trial_that_ended_gives_the_cause_last(sessions: Sessions) -> None:
+    cause = "HTTP 429 `lawc rates open x`" + "y" * 2000
+    await tried(sessions, FetchHostEventKind.TRIAL_ENDED, cause, timedelta(minutes=5))
+    await show_pace(sessions, POLICIES)
+    message = said()
+    assert "the trial at 48 a minute ended" in message
+    assert "back to 40" in message
+    assert TIMES in message
+    assert message.index(f"`lawc rates show {EU}`") < message.index("HTTP 429")
+    assert len(EU) + len(message) < 900, "Pushover cuts a message at 1,024 characters"
+
+
+async def test_the_result_of_a_trial_is_shown_for_three_hours_or_until_the_next_step(
+    sessions: Sessions,
+) -> None:
+    await tried(sessions, FetchHostEventKind.TRIAL_HELD, "24 hours", timedelta(minutes=170))
+    await show_pace(sessions, POLICIES)
+    assert said()
+    async with sessions.begin() as session:
+        earlier = FetchHostEvent.at - timedelta(minutes=20)
+        await session.execute(update(FetchHostEvent).values(at=earlier))
+    await show_pace(sessions, POLICIES)
+    assert series("lawc_fetch_trial_result") == {}
+
+    async with sessions.begin() as session:
+        later = FetchHostEvent.at + timedelta(minutes=60)
+        await session.execute(update(FetchHostEvent).values(at=later))
+    await show_pace(sessions, POLICIES)
+    assert said()
+    async with sessions.begin() as session:
+        session.add(
+            FetchHostEvent(
+                host=EU, kind="set", old_rate=48, new_rate=60, who="john", why="next step"
+            )
+        )
+    await show_pace(sessions, POLICIES)
+    assert series("lawc_fetch_trial_result") == {}

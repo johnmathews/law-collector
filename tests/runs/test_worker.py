@@ -32,6 +32,7 @@ from lawc.collectors.registry import RegisteredSource, Registry, load_source_pac
 from lawc.config import Settings
 from lawc.db.models import Run, RunStatus, RunVerdict, Source
 from lawc.db.models.fetch import FetchHost
+from lawc.fetch import HostPolicy
 from lawc.healer.incidents import (
     INCIDENT_METRICS,
     IncidentMetrics,
@@ -386,20 +387,21 @@ async def test_the_worker_shows_which_portals_are_closed_and_keeps_looking(
     fresh_database_url: str,
 ) -> None:
     host, other = f"{uuid.uuid4().hex}.example", f"{uuid.uuid4().hex}.example"
+    policies = dict.fromkeys((host, other), HostPolicy(accept="*/*"))
     engine = create_async_engine(fresh_database_url, poolclass=NullPool)
     sessions = async_sessionmaker(engine)
 
     async def sample(expected: float) -> None:
         async with asyncio.timeout(10):
-            while REGISTRY.get_sample_value(HOST_CLOSED, {"host": host}) != expected:
+            while REGISTRY.get_sample_value(HOST_CLOSED, {"portal": host}) != expected:
                 await asyncio.sleep(0.01)
 
     try:
         async with sessions.begin() as session:
             session.add(FetchHost(host=host))
-        async with worker_module.closed_hosts_shown(sessions, [host, other], every=0.02):
-            assert REGISTRY.get_sample_value(HOST_CLOSED, {"host": host}) == 0
-            assert REGISTRY.get_sample_value(HOST_CLOSED, {"host": other}) == 0
+        async with worker_module.portals_shown(sessions, policies, every=0.02):
+            assert REGISTRY.get_sample_value(HOST_CLOSED, {"portal": host}) == 0
+            assert REGISTRY.get_sample_value(HOST_CLOSED, {"portal": other}) == 0
             closing = update(FetchHost).values(
                 closed_at=datetime.now(UTC), closed_by="run 9", closed_reason="a bot check"
             )
@@ -410,7 +412,7 @@ async def test_the_worker_shows_which_portals_are_closed_and_keeps_looking(
             async with sessions.begin() as session:
                 await session.execute(opening)
             await sample(0)
-        assert REGISTRY.get_sample_value(HOST_CLOSED, {"host": other}) == 0
+        assert REGISTRY.get_sample_value(HOST_CLOSED, {"portal": other}) == 0
     finally:
         await engine.dispose()
 
@@ -434,26 +436,49 @@ async def test_a_worker_that_starts_shows_the_closed_portals(
         _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
     )
     await worker_module.run_worker(settings, Registry([toy]), wait=False)
-    assert REGISTRY.get_sample_value(HOST_CLOSED, {"host": host}) == 1
+    assert REGISTRY.get_sample_value(HOST_CLOSED, {"portal": host}) == 1
 
     async with async_sessionmaker(engine).begin() as session:  # this process's gauge is shared
         await session.execute(delete(FetchHost))
     await worker_module.run_worker(settings, Registry([toy]), wait=False)
-    assert REGISTRY.get_sample_value(HOST_CLOSED, {"host": host}) == 0
+    assert REGISTRY.get_sample_value(HOST_CLOSED, {"portal": host}) == 0
     await engine.dispose()
 
 
-async def test_closed_portals_that_cannot_be_read_do_not_stop_the_worker(
+async def test_portals_that_cannot_be_read_do_not_stop_the_worker(
     caplog: pytest.LogCaptureFixture, empty_database_url: str
 ) -> None:
     engine = create_async_engine(empty_database_url, poolclass=NullPool)
     try:
         with caplog.at_level(logging.WARNING, logger="lawc.worker"):
-            async with worker_module.closed_hosts_shown(async_sessionmaker(engine), ["a.example"]):
+            policies = {"a.example": HostPolicy(accept="*/*")}
+            async with worker_module.portals_shown(async_sessionmaker(engine), policies):
                 pass
     finally:
         await engine.dispose()
-    assert "closed portals not read" in caplog.text
+    assert "the portals' metrics not read" in caplog.text
+
+
+async def test_a_closed_portal_is_shown_also_when_the_other_metrics_fail(
+    caplog: pytest.LogCaptureFixture, fresh_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = f"{uuid.uuid4().hex}.example"
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    sessions = async_sessionmaker(engine)
+
+    async def broken(*_: object) -> None:
+        raise ValueError("a mistake")
+
+    monkeypatch.setattr(worker_module, "show_pace", broken)
+    try:
+        async with sessions.begin() as session:
+            closed = {"closed_by": "run 9", "closed_reason": "a bot check"}
+            session.add(FetchHost(host=host, closed_at=datetime.now(UTC), **closed))
+        await worker_module.show_portals(sessions, {host: HostPolicy(accept="*/*")})
+    finally:
+        await engine.dispose()
+    assert REGISTRY.get_sample_value(HOST_CLOSED, {"portal": host}) == 1
+    assert "a mistake" in caplog.text
 
 
 async def test_a_verdict_gauge_that_cannot_be_read_does_not_stop_the_worker(

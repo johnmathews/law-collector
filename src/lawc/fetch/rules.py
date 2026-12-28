@@ -63,6 +63,15 @@ def held_rate(row: FetchHost, policy: HostPolicy) -> int:
     return min(held, policy.ceiling) if held is not None and held >= 1 else policy.start_per_minute
 
 
+def _largest_step(held: int) -> int:
+    return max(held + 1, math.floor(held * MAX_STEP))
+
+
+def next_step(row: FetchHost, policy: HostPolicy) -> int:
+    """The highest rate that `set_rate` takes now."""
+    return min(policy.ceiling, _largest_step(held_rate(row, policy)))
+
+
 def open_command(row: FetchHost, policy: HostPolicy) -> str:
     """How the owner opens the host. A message names it before any words of the portal."""
     return f"`lawc rates open {row.host} --rate {held_rate(row, policy)} --by WHO --why WHY`"
@@ -80,7 +89,7 @@ def set_rate(row: FetchHost, policy: HostPolicy, now: datetime, rate: int) -> li
     if rate > policy.ceiling:
         msg = f"{rate} is too high for {row.host}: its ceiling is {policy.ceiling} a minute"
         raise RateRefusedError(msg)
-    if rate > (most := max(held + 1, math.floor(held * MAX_STEP))):
+    if rate > (most := _largest_step(held)):
         msg = (
             f"{rate} is too big a step for {row.host}: {held} a minute is the last rate that "
             f"held, so the next step is at most {most}"

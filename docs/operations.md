@@ -367,6 +367,8 @@ repository.officiele-overheidspublicaties.nl   120        -      180  held
 - **A step up is a trial.** It holds after 24 hours of collecting without strain. At a sign of strain
   the rate goes back by itself, and `lawc rates` says why
   ([the signs](fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
+- **A message goes out when a trial finishes,** with the answer times before and during it, and the
+  command for the next step or the cause. Nothing goes up without that command.
 - **Going down, or back to a rate that held, works at once.**
 - **`resume` ends a pause that the portal asked for** ([fetch layer §3.3](fetch-layer.md#33-pauses)).
   Do that only when the portal is known to be back, such as after an answer from its owner. It opens

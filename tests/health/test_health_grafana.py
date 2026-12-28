@@ -15,6 +15,7 @@ import pytest
 from prometheus_client import CollectorRegistry
 
 from lawc.health import HealthMetrics
+from lawc.runs.rates_metrics import LONG_PAUSE_SECONDS
 
 ROOT = Path(__file__).resolve().parents[2]
 GRAFANA = ROOT / "deploy" / "grafana"
@@ -29,6 +30,8 @@ REQUIRED_RULES = {
     "law-collector: source stale",
     "law-collector: source blocked",
     "law-collector: portal closed",
+    "law-collector: portal asked for a long pause",
+    "law-collector: trial of a rate finished",
     "law-collector: run quarantined",
     "law-collector: incident unhealed",
     "law-collector: agent budget exhausted",
@@ -124,6 +127,26 @@ def test_no_rule_or_panel_reads_a_label_that_the_scrape_sets() -> None:
     for title, key, text in _annotations():
         named = set(re.findall(r"\$labels\.(\w+)", text))
         assert not named & SCRAPE_LABELS, f"{title} [{key}]"
+
+
+def test_every_label_in_a_message_is_a_label_of_its_query() -> None:
+    """A label that `by (...)` drops reads as nothing in the message."""
+    for rule in _rules():
+        named = set(re.findall(r"\$labels\.(\w+)", json.dumps(rule["annotations"])))
+        kept = {
+            label.strip()
+            for query in _queries(rule)
+            for labels in re.findall(r"\bby\s*\(([^)]*)\)", query)
+            for label in labels.split(",")
+        }
+        assert named <= kept, f"{rule['title']}: {sorted(named - kept)}"
+
+
+def test_the_long_pause_alert_starts_where_a_run_stops_waiting() -> None:
+    (rule,) = [r for r in _rules() if r["uid"] == "lawc-fetch-long-pause"]
+    [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
+    [condition] = threshold["conditions"]
+    assert condition["evaluator"] == {"params": [LONG_PAUSE_SECONDS], "type": "gt"}
 
 
 def test_every_rule_queries_one_prometheus_data_source() -> None:

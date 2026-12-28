@@ -7,10 +7,10 @@ writes the event. The hosts and their ceilings come from the registered sources.
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
-from prometheus_client import Gauge
-from sqlalchemy import BigInteger, cast, func, select, true
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import BigInteger, ColumnElement, cast, func, select, true
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models.fetch import (
@@ -30,18 +30,19 @@ from lawc.fetch.shared import (
     record_changes,
 )
 
+AMSTERDAM = ZoneInfo("Europe/Amsterdam")
 REACHED_OVER = timedelta(hours=1)
-HOST_CLOSED = Gauge(
-    "lawc_fetch_host_closed",
-    "1 while no request may go to the portal (fetch_host.closed_at), else 0.",
-    ["host"],
-)
 _OUTCOMES = (
     FetchHostEventKind.SET,
     FetchHostEventKind.OPENED,
     FetchHostEventKind.TRIAL_HELD,
     FetchHostEventKind.TRIAL_ENDED,
 )
+
+
+def when(moment: datetime) -> str:
+    """A time as the owner reads it: Amsterdam's, with its zone."""
+    return f"{moment.astimezone(AMSTERDAM):%-d %b %H:%M %Z}"
 
 
 def policies_by_host(sources: Iterable[RegisteredSource]) -> dict[str, HostPolicy]:
@@ -137,7 +138,7 @@ async def record(
     events = select(FetchHostEvent).where(FetchHostEvent.host == host)
     return HostRecord(
         line=await _host_rate(session, row, policy),
-        rates=await _by_rate(session, host),
+        rates=await by_rate(session, host),
         issues=list(
             await session.scalars(
                 issues.order_by(FetchIssue.at.desc(), FetchIssue.id.desc()).limit(last)
@@ -160,14 +161,15 @@ async def _count(session: AsyncSession, table: type[FetchIssue | FetchHostEvent]
     return counted or 0
 
 
-async def _by_rate(session: AsyncSession, host: str) -> list[AtRate]:
+async def by_rate(session: AsyncSession, host: str, *where: ColumnElement[bool]) -> list[AtRate]:
+    """What the portal answered at each rate, over the slots that `where` keeps."""
     bucket = func.jsonb_each_text(FetchSlot.first_byte).table_valued("key", "value").lateral()
     times: dict[int, dict[str, int]] = {}
     for rate, key, answers in await session.execute(
         select(FetchSlot.rate_per_minute, bucket.c.key, func.sum(cast(bucket.c.value, BigInteger)))
         .select_from(FetchSlot)
         .join(bucket, true())
-        .where(FetchSlot.host == host)
+        .where(FetchSlot.host == host, *where)
         .group_by(FetchSlot.rate_per_minute, bucket.c.key)
     ):
         times.setdefault(rate, {})[key] = int(answers)
@@ -186,7 +188,7 @@ async def _by_rate(session: AsyncSession, host: str) -> list[AtRate]:
                 )
             ),
         )
-        .where(FetchSlot.host == host)
+        .where(FetchSlot.host == host, *where)
         .group_by(FetchSlot.rate_per_minute)
         .order_by(FetchSlot.rate_per_minute)
     )
@@ -223,18 +225,6 @@ async def _host_rate(session: AsyncSession, row: FetchHost, policy: HostPolicy |
         trial_hours=full * rules.SLOT / timedelta(hours=1),
         last=last,
     )
-
-
-async def show_closed(sessions: async_sessionmaker[AsyncSession], hosts: Iterable[str]) -> set[str]:
-    """Set `lawc_fetch_host_closed` for each of `hosts` from the table; return the closed."""
-    async with sessions() as session:
-        found = await session.scalars(
-            select(FetchHost.host).where(FetchHost.closed_at.is_not(None))
-        )
-        closed = set(found)
-    for host in hosts:
-        HOST_CLOSED.labels(host).set(host in closed)
-    return closed
 
 
 async def _reached(session: AsyncSession, host: str, now: datetime) -> float | None:
