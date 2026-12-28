@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 ([refused documents](../tests/runs/test_refused_documents.py), [the window](../tests/pipeline/test_run_pipeline.py), [the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py), [disk writes](../tests/pipeline/test_publish_writes.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([the comparison's bound](../tests/pipeline/test_align.py), [refused documents](../tests/runs/test_refused_documents.py), [the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py), [disk writes](../tests/pipeline/test_publish_writes.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -349,13 +349,27 @@ means the normalised heading and text, without the number. Four passes, in order
 4. **Fuzzy fallback:** among what is left, pairs whose word-level
    `difflib.SequenceMatcher` ratio of content is at least **0.7**
    (`SIMILARITY_THRESHOLD`) are taken greedily, best ratio first, ties by old then new
-   position: `renumbered` with `text_changed: true`. If more than 100,000 pairs would
-   need comparing (`MAX_FUZZY_PAIRS`), the pass is skipped and logged.
+   position: `renumbered` with `text_changed: true`. The pass is bounded, see below.
 
 Whatever is left is `removed` (old) or `added` (new). Uniqueness keeps boilerplate,
 such as several articles that read "Vervallen.", from being taken for moves. One case
 stays ambiguous: a lone boilerplate text that moves while both its paths get new text
 is reported as a renumbering plus an addition and a removal.
+
+**The bound on the fuzzy pass (W58).** Without one, a publish could stand still on a single
+act: 22026A02548 has annexes of about 200,000 words with tables, and comparing two of them
+had not ended after 30 seconds.
+
+- **Pairs:** with more than 100,000 to compare (`MAX_FUZZY_PAIRS`), the pass is skipped.
+- **Steps:** the pass takes at most 20 million (`MAX_FUZZY_STEPS`) to check quickly which
+  pairs could be alike, and as many to compare those. Steps are counted, never timed, so
+  the result is the same on every machine.
+- **Cheapest first:** the pairs that no longer fit are the ones of long, repetitive texts.
+  They are not compared, so such a provision becomes `removed` plus `added`. A warning in
+  the log says how many pairs were left out.
+- **What it costs:** in 11,932 comparisons of stored EU texts (28 December 2026) only that
+  act went over the bound, and it took 1.9 seconds. No other comparison took more than 6.1
+  million steps, and each gave the same result as without the bound.
 
 ## 6. Change events
 
