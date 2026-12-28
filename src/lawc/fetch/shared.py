@@ -66,7 +66,14 @@ _RATE = (
 )
 _NEXT = f"last_at + make_interval(secs => 60.0 / ({_RATE}))"
 # A `last_at` in the future means that the server's clock was set back: nobody waits for it.
-_TAKE = text(f"""{_MOMENT}
+# The row is locked before the clock is read: a turn that waited for the lock counts from when
+# it is given, or the next one would follow at once.
+_TAKE = text(f"""
+WITH locked AS MATERIALIZED (SELECT host FROM fetch_host WHERE host = :host FOR UPDATE),
+moment AS MATERIALIZED (
+    SELECT clock_timestamp() + make_interval(secs => CAST(:ahead AS double precision)) AS now
+    FROM locked
+)
 UPDATE fetch_host SET last_at = moment.now FROM moment
 WHERE host = :host
   AND closed_at IS NULL
@@ -250,18 +257,42 @@ class SharedPace:
                 host, lambda session: self._record(session, host, policy, turn, answer)
             )
             return
-        self._closed[host] = clean(answer.reason)  # first: it needs no database
-        recording = asyncio.create_task(
-            self._patiently(host, lambda s: self._record(s, host, policy, turn, answer))
+        # First what needs no database: this caller asks no more, and the log says why.
+        reason = self._closed[host] = clean(answer.reason)
+        everyone = self._closes_for_everyone(answer)
+        logger.error(
+            "%s refused a request (%s); closing it for %s",
+            host,
+            reason,
+            "every process" if everyone else "this session",
+            extra={"host": host},
         )
+        # Then the record, however long it takes. Without the database nobody can ask the
+        # host, and once it is back everybody can.
+        recording = asyncio.create_task(
+            self._patiently(
+                host, lambda s: self._record(s, host, policy, turn, answer), give_up=False
+            )
+        )
+        caller = asyncio.current_task()
         try:
+            if caller is not None and caller.cancelling():
+                raise asyncio.CancelledError
             await asyncio.shield(recording)
         except asyncio.CancelledError:
             # The run is being stopped. The other processes must still hear of the refusal.
             await asyncio.wait({recording}, timeout=LAST_WORDS_SECONDS)
             if not recording.done() or recording.cancelled() or recording.exception():
                 recording.cancel()
-                logger.error("could not record that %s refused a request", host)
+                logger.error(
+                    "could not record that %s refused a request (%s)%s",
+                    host,
+                    reason,
+                    f"; run `lawc rates close {host}` once the database is back"
+                    if everyone
+                    else "",
+                    extra={"host": host},
+                )
             raise
 
     async def _record(
@@ -303,7 +334,7 @@ class SharedPace:
                     detail=why,
                 )
             )
-        closes = answer.bot_check or (answer.refused and not self._picks_addresses)
+        closes = answer.refused and self._closes_for_everyone(answer)
         sign = why if paused or answer.status == 429 else None
         if sign is None and strain:
             sign = await _strain(session, host, now, why)
@@ -323,9 +354,19 @@ class SharedPace:
             changes += rules.hold(row, policy, full_slots=full)
         record_changes(session, host, now, self._who, changes)
 
-    async def _patiently[T](self, host: str, query: Callable[[AsyncSession], Awaitable[T]]) -> T:
+    def _closes_for_everyone(self, refusal: Answer) -> bool:
+        return refusal.bot_check or not self._picks_addresses
+
+    async def _patiently[T](
+        self,
+        host: str,
+        query: Callable[[AsyncSession], Awaitable[T]],
+        *,
+        give_up: bool = True,
+    ) -> T:
         """Run `query` in a transaction of its own; while Postgres is away, try again for up
-        to ten minutes. A backup or an update of the database must not end a long run."""
+        to ten minutes, or without end. A backup or an update of the database must not end a
+        long run."""
         started, delay = self._clock.monotonic(), 1.0
         while True:
             try:
@@ -336,7 +377,7 @@ class SharedPace:
                 if not _is_away(error):
                     raise
                 away = self._clock.monotonic() - started
-                if away >= DATABASE_AWAY_SECONDS:
+                if give_up and away >= DATABASE_AWAY_SECONDS:
                     msg = (
                         f"no request to {host} without its pace: the database stayed away for "
                         f"{away / 60:.0f} minutes ({type(error).__name__})"

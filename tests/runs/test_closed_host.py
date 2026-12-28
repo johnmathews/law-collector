@@ -122,6 +122,52 @@ async def test_a_bot_check_to_one_run_stops_the_next_before_its_first_request(
     assert requests == 3  # the list, A and B
 
 
+async def test_a_run_stops_when_another_process_closes_the_portal(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    for name in ("A", "B", "C", "D"):
+        toy_api.add(name)
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/docs/A.json":
+            await close(run_env)
+        return await toy_api.handle(request)
+
+    outcome = await backfill(replace(run_env, transport=httpx2.MockTransport(handle)), toy)
+    assert [request.url.path for request in toy_api.requests] == ["/all", "/docs/A.json"]
+    assert outcome.run.status == RunStatus.FAILED
+    assert outcome.run.discovered == 2, "C and D are not tried, and not counted as failed"
+    assert outcome.publish.verdict is RunVerdict.BLOCKED
+
+
+async def test_a_refused_list_keeps_what_was_staged_before_it(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """A backfill reads its list page by page between the documents."""
+    toy_class: Any = toy.collector_class
+    toy_api.add("A")
+
+    class TwoPages(toy_class):  # type: ignore[misc]
+        async def _feed(self, url: str, route: str) -> AsyncIterator[DocRef]:
+            async for ref in super()._feed(url, route):
+                yield ref
+            toy_api.feed_status = 403
+            async for ref in super()._feed(url, route):
+                yield ref
+
+    outcome = await backfill(run_env, replace(toy, collector_class=TwoPages))
+    assert outcome.publish.verdict is RunVerdict.BLOCKED
+    in_four_days = datetime.now(UTC) + timedelta(days=4)
+    await prune_staged_items(
+        run_env.session_factory, older_than=timedelta(days=3), now=in_four_days
+    )
+    async with run_env.session_factory() as session:
+        stats = (await session.scalars(select(Run.stats))).one()
+        staged = await session.scalar(select(func.count()).select_from(StagedItem))
+    assert stats["closed_host"] == "toy.example.test"
+    assert staged == 1
+
+
 async def test_after_opening_the_stopped_run_is_continued(
     run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
 ) -> None:

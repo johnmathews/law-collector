@@ -5,21 +5,25 @@ forward. Two `SharedPace` objects stand for two processes; `test_two_processes.p
 ones."""
 
 import asyncio
+import itertools
 import logging
 import re
 import time
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx2
 import pytest
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from lawc.blobstore import InMemoryBlobStore
 from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchIssue, FetchSlot
 from lawc.db.session import create_session_factory
-from lawc.fetch import FetchOutcome, HostPolicy, rules, shared
+from lawc.fetch import Fetcher, FetchOutcome, HostPolicy, rules, shared
 from lawc.fetch.errors import HostClosedError, PaceUnavailableError, PauseTooLongError
 from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, Answer
 from lawc.fetch.shared import SharedPace
@@ -463,6 +467,57 @@ async def test_a_portals_text_cannot_steer_the_terminal_that_shows_it(sessions: 
     assert closed.closed_reason == "challenge [2J ]0;open   held  1m gnp"
 
 
+async def test_a_redirect_that_is_followed_is_no_problem(sessions: Sessions) -> None:
+    """Every download from the EU is a 303 and then the file. HTTP 300 is a real problem."""
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/work":
+            return httpx2.Response(303, headers={"location": "/file"})
+        return httpx2.Response(300 if request.url.path == "/many" else 200, content=b"ok")
+
+    transport = httpx2.MockTransport(handle)
+    pace = make(sessions)
+    async with Fetcher(
+        {HOST: POLICY}, InMemoryBlobStore(), transport=transport, pace=pace
+    ) as fetcher:
+        pace._ahead = itertools.count(0, 10).__next__
+        assert (await fetcher.fetch(f"https://{HOST}/work")).outcome is FetchOutcome.OK
+        await fetcher.fetch(f"https://{HOST}/many")
+    async with sessions() as session:
+        issues = (await session.scalars(select(FetchIssue.status))).all()
+        slots = (await session.scalars(select(FetchSlot.statuses))).all()
+    assert issues == [300]
+    counted = Counter[str]()
+    for statuses in slots:
+        counted.update(statuses)
+    assert counted == {"303": 1, "200": 1, "300": 1}
+
+
+async def test_turns_that_waited_for_the_row_keep_their_distance(
+    sessions: Sessions, fresh_database_url: str
+) -> None:
+    """A slow commit holds the row. The clock counts from when the turn is really given."""
+    await put(sessions, rate_per_minute=120)
+    engines = [create_async_engine(fresh_database_url) for _ in range(3)]
+    # In real time: the skipping clock would skip the distance too.
+    paces = [SharedPace(create_session_factory(engine), who="a test") for engine in engines]
+    given: list[float] = []
+
+    async def take(pace: SharedPace) -> None:
+        async with pace.slot(HOST, POLICY.model_copy(update={"ceiling_per_minute": 120})):
+            given.append(time.monotonic())
+
+    async with sessions.begin() as session:
+        await session.execute(select(FetchHost).with_for_update())
+        waiting = [asyncio.create_task(take(pace)) for pace in paces]
+        await asyncio.sleep(1.5)
+    await asyncio.gather(*waiting)
+    for engine in engines:
+        await engine.dispose()
+    gaps = [later - earlier for earlier, later in itertools.pairwise(given)]
+    assert min(gaps) >= 0.4  # 120 a minute is one each half second
+
+
 # --- Postgres is away -------------------------------------------------------------------- #
 
 
@@ -506,15 +561,35 @@ async def test_a_mistake_in_a_query_is_not_tried_again(sessions: Sessions) -> No
     assert clock.sleeps == []
 
 
-async def test_a_bot_check_stops_its_own_process_also_without_a_database(
-    sessions: Sessions,
+async def test_a_bot_check_waits_for_the_database_as_long_as_it_takes(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """Without the database nobody can ask the portal. Once it is back, everybody can."""
     clock = SkippingClock()
     pace = make(sessions, clock)
     async with pace.slot(HOST, POLICY) as turn:
-        pace._sessions = failing(sessions, GONE, 10**6)
-        with pytest.raises(PaceUnavailableError):
-            await pace.answered(HOST, POLICY, turn, BOT_CHECK)
-    pace._sessions = sessions
+        pace._sessions = failing(sessions, GONE, 200)
+        await pace.answered(HOST, POLICY, turn, BOT_CHECK)
+    assert sum(clock.sleeps) > 3600
+    first = next(r for r in caplog.records if r.levelname == "ERROR")
+    assert "x-amzn-waf-action" in first.getMessage()  # said before the first try
     with pytest.raises(HostClosedError):
-        await ask(pace)
+        await ask(make(sessions))
+
+
+async def test_a_bot_check_that_cannot_be_recorded_is_in_the_log(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The process is stopped while the database is away: the log is all that is left."""
+    monkeypatch.setattr(shared, "LAST_WORDS_SECONDS", 0.05)
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        pace._sessions = failing(sessions, GONE, 10**6)
+        recording = asyncio.create_task(pace.answered(HOST, POLICY, turn, BOT_CHECK))
+        await asyncio.sleep(0.05)
+        recording.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await recording
+    last = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"][-1]
+    assert "x-amzn-waf-action" in last
+    assert "lawc rates close portal.example" in last

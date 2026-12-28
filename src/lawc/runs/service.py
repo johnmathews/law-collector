@@ -573,6 +573,7 @@ async def _still_ours(env: RunEnvironment, lock: SourceLock, run_id: int, host: 
         async with env.session_factory() as session:
             status = await session.scalar(select(Run.status).where(Run.id == run_id))
         if status == RunStatus.RUNNING:
+            lock.confirm()
             log.warning("run %d took its run lock again", run_id)
             return
         why = "another run of the source closed this one meanwhile"
@@ -679,7 +680,6 @@ def _stats(
     since: datetime | None,
     window: tuple[date, date] | None,
     works: Sequence[str] | None,
-    closed_host: str | None = None,
 ) -> dict[str, Any]:
     stats: dict[str, Any] = {
         "route": route,
@@ -703,8 +703,11 @@ def _stats(
     }
     if works is not None:
         stats["works"] = list(works)
-    if closed_host is not None:
-        stats["closed_host"] = closed_host
+    if http is not None:  # whichever request was refused, a document's or a list's
+        by_host = http.outcomes_by_host.items()
+        closed = [host for host, counts in by_host if counts[FetchOutcome.BLOCKED.value]]
+        if closed:
+            stats["closed_host"] = closed[0]
     drift = tally.drift()
     if drift:
         stats["schema_drift"] = {
@@ -832,7 +835,6 @@ async def run_source(
         tally = _Tally(source=source, run_id=run_id, sink=sink)
         http: SourceHttp | None = None
         status, error = RunStatus.SUCCEEDED, None
-        closed_host: str | None = None
         try:
             async with Fetcher(
                 source.config.host_policies(),
@@ -865,9 +867,8 @@ async def run_source(
             log.warning("run failed: %s", error, extra={"source": source.key, "run_id": run_id})
             if http is not None and isinstance(caught, FetchStoppedError):
                 _count_not_sent(http, caught)
-                closed_host = caught.host if isinstance(caught, HostClosedError) else None
 
-        stats = _stats(env, tally, http, route_name, since, window, works, closed_host)
+        stats = _stats(env, tally, http, route_name, since, window, works)
         await _finish_run(env, run_id, status, tally, stats, error)
 
     drift = tally.drift()

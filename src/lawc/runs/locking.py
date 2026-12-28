@@ -48,6 +48,7 @@ class SourceLock:
         self.source_key = source_key
         self._engine = engine
         self._connection: AsyncConnection | None = None
+        self._lost = False
         self._one_at_a_time = asyncio.Lock()
 
     async def take(self) -> None:
@@ -66,9 +67,13 @@ class SourceLock:
             raise SourceBusyError(self.source_key)
         self._connection = connection
 
+    def confirm(self) -> None:
+        """The holder has seen that no other run came while the lock was lost."""
+        self._lost = False
+
     async def keep(self) -> bool:
-        """Make sure that the lock is held. True when it had to be taken again: its connection
-        was lost, and another run may have come and gone meanwhile.
+        """Make sure that the lock is held. True when it had been lost with its connection, so
+        another run may have come and gone meanwhile: until `confirm` says otherwise.
 
         Raises SourceBusyError when the lock is taken. The holder can be another run, or the
         lost connection itself, which Postgres may keep for a while after a network fault.
@@ -78,11 +83,11 @@ class SourceLock:
                 try:
                     await self._connection.scalar(select(1))
                 except SQLAlchemyError:
-                    lost, self._connection = self._connection, None
+                    lost, self._connection, self._lost = self._connection, None, True
                     await _end(lost)
                     log.warning("lost the connection that held the run lock of %s", self.source_key)
                 else:
-                    return False
+                    return self._lost
             for _ in range(RETAKE_TRIES - 1):
                 try:
                     await self.take()

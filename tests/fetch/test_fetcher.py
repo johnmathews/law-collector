@@ -1241,3 +1241,107 @@ async def test_an_impossible_date_in_retry_after_breaks_no_fetch(value: str) -> 
     async with h.fetcher:
         result = await h.fetcher.fetch(SRU_URL)
     assert result.outcome in {FetchOutcome.ERROR, FetchOutcome.THROTTLED}
+
+
+# --- a refusal whose body does not arrive whole (W61) ------------------------------------- #
+
+
+class PartOfABody(httpx2.AsyncByteStream):
+    """Sends `part`, and then fails with `error`, or sends nothing more for ever."""
+
+    def __init__(self, part: bytes, error: Exception | None) -> None:
+        self.part, self.error, self.started = part, error, asyncio.Event()
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield self.part
+        self.started.set()
+        if self.error is not None:
+            raise self.error
+        await asyncio.Event().wait()
+
+
+WAF = {"x-amzn-waf-action": "challenge"}
+BROKEN = [
+    httpx2.RemoteProtocolError("peer closed connection"),
+    httpx2.ReadTimeout("too slow"),
+    httpx2.DecodingError("incorrect header check"),
+]
+
+
+@pytest.mark.parametrize("error", BROKEN, ids=lambda error: type(error).__name__)
+@pytest.mark.parametrize(("status", "headers"), [(403, {}), (202, WAF), (503, WAF)])
+async def test_a_refusal_counts_when_its_body_breaks_off(
+    status: int, headers: dict[str, str], error: Exception
+) -> None:
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(status, headers=headers, stream=PartOfABody(b"no", error))
+
+    harness = Harness(handler)
+    result = await harness.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.BLOCKED
+    assert result.status == status
+    assert result.body == b"no"  # what came, as evidence
+    with pytest.raises(HostClosedError):
+        await harness.fetcher.fetch(SRU_URL)
+    assert len(harness.calls) == 1
+
+
+async def test_a_refusal_does_not_wait_for_a_body_that_never_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(fetcher_module, "REFUSAL_BODY_SECONDS", 0.05)
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(202, headers=WAF, stream=PartOfABody(b"no", None))
+
+    result = await Harness(handler).fetcher.fetch(SRU_URL)
+    assert (result.outcome, result.body) == (FetchOutcome.BLOCKED, b"no")
+
+
+PAGE = b"<!doctype html><title>Even geduld</title>"
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "part"),
+    [(403, {}, b"no"), (202, WAF, b"no"), (200, {"content-type": "text/html"}, PAGE)],
+)
+async def test_a_fetch_cancelled_during_a_refusals_body_still_closes_the_host(
+    status: int, headers: dict[str, str], part: bytes
+) -> None:
+    stream = PartOfABody(part, None)
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(status, headers=headers, stream=stream)
+
+    harness = Harness(handler)
+    fetching = asyncio.create_task(harness.fetcher.fetch(SRU_URL))
+    await stream.started.wait()
+    fetching.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await fetching
+    with pytest.raises(HostClosedError):
+        await harness.fetcher.fetch(SRU_URL)
+    assert len(harness.calls) == 1
+
+
+async def test_a_challenge_page_counts_when_its_end_is_missing() -> None:
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        stream = PartOfABody(PAGE, httpx2.RemoteProtocolError("peer closed connection"))
+        return httpx2.Response(200, headers={"content-type": "text/html"}, stream=stream)
+
+    harness = Harness(handler)
+    assert (await harness.fetcher.fetch(SRU_URL)).outcome is FetchOutcome.BLOCKED
+    assert len(harness.calls) == 1
+
+
+async def test_a_body_that_cannot_be_unpacked_is_an_error_and_is_tried_again() -> None:
+    """It used to end the caller with httpx's own exception."""
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, headers={"content-encoding": "gzip"}, content=b"not gzip")
+
+    harness = Harness(handler)
+    result = await harness.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.ERROR
+    assert "DecodingError" in result.reason
+    assert len(harness.calls) == 3

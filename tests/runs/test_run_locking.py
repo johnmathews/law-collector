@@ -11,18 +11,20 @@ import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
 import pytest
 from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from lawc.collectors.registry import RegisteredSource, load_source_package
 from lawc.db.models import Run, RunKind
+from lawc.fetch.errors import CallerReplacedError
 from lawc.runs.locking import SourceBusyError, source_lock
-from lawc.runs.service import RunEnvironment, holding_source, run_source
+from lawc.runs.service import RunEnvironment, _still_ours, holding_source, run_source
 
 if TYPE_CHECKING:
     from tests.runs.conftest import ToyApi
@@ -242,6 +244,29 @@ async def test_a_run_stops_when_another_run_came_and_went(
     assert outcome.status == "failed"
     assert "lost its run lock" in (outcome.error or "")
     assert asked(toy_api) == ["/changes", "/docs/A.json"]
+
+
+async def test_the_check_of_the_runs_own_row_is_not_skipped_when_it_fails_once(
+    run_env: RunEnvironment, toy: RegisteredSource, other: AsyncEngine
+) -> None:
+    await run_source(run_env, toy, kind=RunKind.MANUAL)  # run 1 is over: not `running`
+    calls = 0
+
+    def away_once() -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OperationalError("SELECT 1", {}, Exception("the database is starting up"))
+        return run_env.session_factory()
+
+    env = replace(run_env, session_factory=cast(Any, away_once))
+    async with source_lock(run_env.engine, 1, "toy_source") as lock:
+        await lose_the_lock(other)
+        with pytest.raises(OperationalError):
+            await _still_ours(env, lock, 1)
+        for _ in range(2):  # and it stays so
+            with pytest.raises(CallerReplacedError):
+                await _still_ours(env, lock, 1)
 
 
 async def test_a_run_replaced_after_its_last_request_does_not_succeed(

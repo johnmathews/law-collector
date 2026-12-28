@@ -9,6 +9,7 @@ BlobStore, and records metrics. When a request may go out is the `Pace`'s decisi
 (`lawc.fetch.pace`): after a bot challenge it closes the host, so nothing asks it again.
 """
 
+import asyncio
 import contextlib
 import hashlib
 import logging
@@ -16,7 +17,7 @@ import math
 import random
 import re
 import tempfile
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -27,7 +28,7 @@ import httpx2
 
 from lawc import __version__
 from lawc.blobstore import BlobStore, StoredBlob, sha256_hex
-from lawc.fetch.classify import FORBIDDEN, classify
+from lawc.fetch.classify import FORBIDDEN, SNIFF_BYTES, classify, refuses
 from lawc.fetch.clock import Clock, SystemClock
 from lawc.fetch.errors import (
     HashMismatchError,
@@ -56,6 +57,8 @@ _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 SPOOL_BYTES = 32 * 1024 * 1024
 """A body larger than this is gathered in a temporary file, not in memory."""
 _BYTE_COUNT = re.compile(r"[0-9]{1,18}")
+REFUSAL_BODY_SECONDS = 5.0
+"""How long the body of a refusal may take: it is evidence, and decides nothing."""
 MAX_PAUSE_SECONDS = 7 * 24 * 3600.0
 """A longer `Retry-After` counts as this: nobody waits it out, and a new answer renews it."""
 
@@ -289,8 +292,12 @@ class Fetcher:
         """One HTTP request at the host's pace. The pace hears of the answer before the place
         in flight is free, so nothing follows a refusal."""
         async with self._pace.slot(host, policy) as turn:
-            response = await self._send(url, host, policy, headers, conditional, incomplete)
-            await self._pace.answered(host, policy, turn, _answer(response))
+
+            async def tell(response: _Response) -> None:
+                await self._pace.answered(host, policy, turn, _answer(response))
+
+            response = await self._send(url, host, policy, headers, conditional, incomplete, tell)
+            await tell(response)
         return response
 
     async def _send(
@@ -301,27 +308,64 @@ class Fetcher:
         headers: dict[str, str],
         conditional: bool,
         incomplete: frozenset[str],
+        tell: Callable[[_Response], Awaitable[None]],
     ) -> _Response:
-        """Send the request and read its body, up to the host's size limit."""
+        """Send the request and read its body, up to the host's size limit.
+
+        A refusal counts from its status and headers, or from the start of its page. What
+        happens to the rest of its body does not matter. `tell` is called here only when the
+        fetch is cancelled meanwhile; the caller reports every answer that is returned."""
         started = self._clock.monotonic()
+        raw: httpx2.Response | None = None
+        first_byte: float | None = None
+        start = bytearray()
+
+        def refused_so_far() -> _Response | None:
+            if raw is None:
+                return None
+            outcome, reason = classify(
+                raw.status_code, raw.headers, bytes(start), policy, conditional=conditional
+            )
+            if outcome is not FetchOutcome.BLOCKED:
+                return None
+            self._metrics.exchange(host, raw.status_code, self._clock.monotonic() - started)
+            return _Response(
+                url=url,
+                attempts=0,
+                status=raw.status_code,
+                headers=raw.headers,
+                first_byte=first_byte,
+                body=bytes(start),
+                outcome=outcome,
+                reason=reason,
+            )
+
+        body, refusal = b"", None
         try:
             async with self._client.stream(
                 "GET", url, headers=headers, timeout=policy.timeouts.as_httpx()
             ) as raw:
                 first_byte = self._clock.monotonic() - started
-                body, refusal = b"", None
+                evidence_only = refuses(raw.status_code, raw.headers)
                 try:
-                    body = await _read_body(raw, policy.max_body_bytes)
+                    async with asyncio.timeout(REFUSAL_BODY_SECONDS if evidence_only else None):
+                        body = await _read_body(raw, policy.max_body_bytes, start)
                 except _BodyRefusedError as error:
                     refusal = str(error)
-        except httpx2.TransportError as error:
+        except (httpx2.RequestError, TimeoutError) as error:
+            if (refused := refused_so_far()) is not None:
+                return refused
             self._metrics.exchange(host, None, self._clock.monotonic() - started)
             return _Response(
                 url=url, attempts=0, reason=f"{type(error).__name__}: {error}", retryable=True
             )
+        except asyncio.CancelledError:
+            if (refused := refused_so_far()) is not None:
+                await tell(refused)
+            raise
         self._metrics.exchange(host, raw.status_code, self._clock.monotonic() - started)
         outcome, reason = classify(
-            raw.status_code, raw.headers, body, policy, conditional=conditional
+            raw.status_code, raw.headers, body or bytes(start), policy, conditional=conditional
         )
         if refusal is not None:
             blocked = outcome is FetchOutcome.BLOCKED  # its headers say so, whatever its size
@@ -439,11 +483,14 @@ def _retry_after(response: _Response) -> float | None:
 
 def _answer(response: _Response) -> Answer:
     refused = response.outcome is FetchOutcome.BLOCKED
+    outcome, reason = response.outcome, response.reason
+    if not refused and response.status in _REDIRECTS and "location" in response.headers:
+        outcome, reason = FetchOutcome.OK, ""  # as it should be: `_follow` goes on from here
     return Answer(
         url=str(response.url),
         status=response.status,
-        outcome=response.outcome,
-        reason=response.reason,
+        outcome=outcome,
+        reason=reason,
         bot_check=refused and response.reason != FORBIDDEN,
         first_byte=response.first_byte,
         # A refusal closes the host. No other header may get in the way of that.
@@ -470,8 +517,9 @@ def _spool_errors() -> Iterator[None]:
         raise _BodyRefusedError(msg) from error
 
 
-async def _read_body(response: httpx2.Response, limit: int) -> bytes:
+async def _read_body(response: httpx2.Response, limit: int, start: bytearray) -> bytes:
     """The whole body, unpacked, or _BodyRefusedError once it is known to be over `limit`.
+    `start` gets its first SNIFF_BYTES as they come, for when the rest does not.
 
     A size stated over the limit is refused unread. Any other body is counted while it is
     read, since the stated size can be missing, wrong or that of a compressed body. Above
@@ -488,6 +536,7 @@ async def _read_body(response: httpx2.Response, limit: int) -> bytes:
     try:
         async for chunk in response.aiter_bytes():
             size += len(chunk)
+            start += chunk[: SNIFF_BYTES - len(start)]
             if size > limit:
                 msg = f"response body exceeds the {limit} bytes limit"
                 raise _BodyRefusedError(msg)

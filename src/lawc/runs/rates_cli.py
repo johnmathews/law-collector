@@ -165,17 +165,22 @@ async def command_pace(who: str, clock: Clock | None) -> AsyncIterator[Pace]:
     """The pace for a command that needs no database: `lawc discover` and `lawc count`.
 
     It is the shared one when the settings lead to a migrated database. Otherwise the
-    command says so and keeps to the start rate by itself. Tests bring their own `clock`."""
+    command says so and keeps to the start rate by itself, but never in production: there a
+    slow database would let it ask a portal that is closed. Tests bring their own `clock`."""
     if clock is not None:
         yield MemoryPace(clock)
         return
     try:
-        engine = create_engine(get_settings())
+        settings = get_settings()
+        engine = create_engine(settings)
     except (ValidationError, ValueError) as error:
         yield _alone(error)
         return
     try:
         sessions = create_session_factory(engine)
+        if settings.env == "production":
+            yield SharedPace(sessions, who=who)
+            return
         try:
             async with asyncio.timeout(CONNECT_SECONDS):
                 async with sessions() as session:

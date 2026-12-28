@@ -15,6 +15,8 @@ from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.config import get_settings
 from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchSlot
 from lawc.db.session import create_session_factory
+from lawc.fetch.shared import SharedPace
+from lawc.runs import rates_cli
 from lawc.runs.rates import policies_by_host
 
 if TYPE_CHECKING:
@@ -263,3 +265,20 @@ async def test_discover_without_a_database_warns_and_uses_the_start_rate(
     assert "1 reference" in out
     assert "no database" in err
     assert "closed" in err
+
+
+async def test_on_the_server_discover_never_asks_without_the_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow database there must not let a command ask a portal that is closed."""
+    monkeypatch.setenv("LAWC_ENV", "production")
+    monkeypatch.setenv("LAWC_WEB_CLIENT_IP_HEADER", "CF-Connecting-IP")
+    monkeypatch.setenv("LAWC_DATABASE_URL", "postgresql://nobody:x@127.0.0.1:1/none")
+    monkeypatch.setenv("LAWC_S3_ACCESS_KEY_ID", "GK" + "1" * 24)
+    monkeypatch.setenv("LAWC_S3_SECRET_ACCESS_KEY", "2" * 64)
+    get_settings.cache_clear()
+    try:
+        async with rates_cli.command_pace("lawc discover toy_source", None) as pace:
+            assert isinstance(pace, SharedPace)
+    finally:
+        get_settings.cache_clear()
