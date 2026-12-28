@@ -11,6 +11,7 @@ trouble does. Without the database no request goes out.
 
 import asyncio
 import logging
+import shlex
 from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -341,7 +342,8 @@ class SharedPace:
                         "could not record that %s refused a request (%s)%s",
                         host,
                         reason,
-                        f"; run `lawc rates close {host}` once the database is back"
+                        f"; run `lawc rates close {host} --by WHO --why {shlex.quote(reason)}` "
+                        "once the database is back"
                         if everyone
                         else "",
                         extra={"host": host},
@@ -466,8 +468,9 @@ class SharedPace:
         First on a connection of the pool. When that takes more than a moment, on new
         connections too: after a network fault every connection in the pool can be dead
         without a sign, and at Postgres's connection limit only the pool still works. The
-        first to succeed ends the other, and the rows it changes keep the two apart. Only
-        where two five-minute slots meet can both succeed: the refusal is then counted twice."""
+        first to succeed ends the other, and the rows it changes keep the two apart.
+        Both can still succeed where two five-minute slots meet, or when the answer to a
+        commit is lost: the refusal is then counted twice, and the host closes once."""
         tries = {asyncio.create_task(self._patiently(host, query, give_up=False))}
         failed: BaseException | None = None
         try:

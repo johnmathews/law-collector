@@ -397,9 +397,9 @@ and go on alone. In production they never do. Wrong settings stop them everywher
 
 **When the log says `could not record that <host> refused a request`,** the worker was stopped while
 Postgres was away, and the other processes do not know of the refusal. Close the portal by hand with the
-command that the line names. A container of `lawc run` or `lawc backfill` does not write that line when
-it is stopped. So after an outage look in its log for `refused a request` too, and close the portal when
-`lawc rates` does not show it as closed.
+command that the line names, with your name in place of `WHO`. A container of `lawc run` or
+`lawc backfill` does not write that line when it is stopped. So after an outage look in its log for
+`refused a request` too, and close the portal when `lawc rates` does not show it as closed.
 
 ## 3. Migrations
 

@@ -8,6 +8,7 @@ import asyncio
 import itertools
 import logging
 import re
+import shlex
 import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -26,6 +27,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from lawc import cli
 from lawc.blobstore import InMemoryBlobStore
 from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchIssue, FetchSlot
 from lawc.db.session import create_session_factory
@@ -842,7 +844,7 @@ async def test_a_process_that_is_stopped_twice_still_says_what_it_could_not_reco
             await reporting
         await asyncio.sleep(0.1)
         assert asyncio.all_tasks() == before
-    assert f"run `lawc rates close {HOST}`" in caplog.text
+    assert f"run `lawc rates close {HOST} " in caplog.text
 
 
 async def test_a_mistake_in_one_way_is_in_the_log(
@@ -919,15 +921,22 @@ async def test_a_bot_check_that_cannot_be_recorded_is_in_the_log(
     sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The process is stopped while the database is away: the log is all that is left."""
+    said = "x-amzn-waf-action, the portal's `text` $(id)"
     monkeypatch.setattr(shared, "LAST_WORDS_SECONDS", 0.05)
     pace = make(sessions)
     async with pace.slot(HOST, POLICY) as turn:
         pace._sessions = failing(sessions, GONE, 10**6)
-        recording = asyncio.create_task(pace.answered(HOST, POLICY, turn, BOT_CHECK))
+        refusal = answer(202, outcome=FetchOutcome.BLOCKED, reason=said, bot_check=True)
+        recording = asyncio.create_task(pace.answered(HOST, POLICY, turn, refusal))
         await asyncio.sleep(0.05)
         recording.cancel()
         with pytest.raises(asyncio.CancelledError):
             await recording
     last = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"][-1]
-    assert "x-amzn-waf-action" in last
-    assert "lawc rates close portal.example" in last
+    assert f"refused a request ({said})" in last
+    # The operator runs the command as it stands there.
+    command = re.search("run `(lawc .*)` once the database is back", last)
+    assert command is not None
+    args = cli._parser().parse_args(shlex.split(command[1])[1:])
+    assert (args.command, args.rates_command, args.host) == ("rates", "close", HOST)
+    assert (args.by, args.why) == ("WHO", said)

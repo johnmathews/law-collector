@@ -145,8 +145,8 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
 - It counts from its status and headers. Its body is evidence only: it gets 5 seconds, and may break off.
 - It is written to the log first, and then stored. The first try uses an open connection. When that
   takes more than a second, new connections are tried beside it: after a network fault the open ones
-  can be dead without a sign, and at Postgres's connection limit only the open ones work. While
-  neither works, both ways try again each second, without end.
+  can be dead without a sign, and at Postgres's connection limit only the open ones work. For as
+  long as the database is away, both ways try again each second.
 - **Once Postgres is back,** a run or command that noticed the outage sends nothing for 25 seconds. The
   refusal is stored first: a last try can hang for up to 20 seconds, and the next follows a second later.
 - **What remains:** until the refusal is stored, a run that did not notice the outage, such as one
