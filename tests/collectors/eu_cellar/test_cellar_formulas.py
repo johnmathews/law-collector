@@ -393,6 +393,11 @@ def test_a_number_in_front_of_a_fraction_that_starts_with_figures_stays() -> Non
     assert formula(f"100<EXPR>{frac('1', '2')}<OVER/>b</EXPR>") == "100 ((1 / 2) / b)"
 
 
+def test_a_slash_at_the_end_of_a_line_does_not_reach_the_next_line() -> None:
+    value = f"<FORMULA>{frac('a', 'b')}</FORMULA>"
+    assert lines(f"<ALINEA><P>x /</P><P> {value} is</P></ALINEA>") == ["x /", "a / b is"]
+
+
 def test_two_formulas_in_a_row_are_two_factors() -> None:
     one, two = (f"<FORMULA>{frac(*parts)}</FORMULA>" for parts in ("ab", "cd"))
     assert lines(f"<P>is {one}{two}</P>") == ["is (a / b) (c / d)"]
