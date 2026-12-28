@@ -1,6 +1,6 @@
 # Fetch layer and raw snapshot store
 
-**Status:** active. **Last updated:** 2026-12-26. **Last verified:** 2026-12-26 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -74,7 +74,7 @@ left out of the result's equality and repr, and nothing stores or logs it.
 | `max_concurrency` | 2 | The most requests in flight at once. |
 | `default_headers` | none | Extra headers. `User-Agent` and `Accept` are refused here. |
 | `accept_statuses` | none | Statuses other than 200 that this host's API uses for real content. |
-| `max_body_bytes` | 512 MiB | A larger body is an `error`, and is not stored. |
+| `max_body_bytes` | 512 MiB | A larger body is an `error`, and is not stored ([§3.2](#32-large-bodies)). |
 | `timeouts` | 10 / 60 / 30 / 30 s | Connect, read, write and pool timeouts. |
 | `retry` | 3 attempts | Retry policy: 1 s base, 60 s cap, retrying statuses 429, 500, 502, 503 and 504. No long waits ([§3.1](#31-long-waits)). |
 
@@ -109,6 +109,24 @@ only eu_cellar sets them.
 - **A blocked answer is never waited out**, whatever its status or `Retry-After`.
 - **The log says so**, at WARNING: `waiting 1800s, as <host> asks (...); 9000s left of the
   run's 10800s for such waits`.
+
+### 3.2 Large bodies
+
+A body counts against `max_body_bytes` unpacked. The Fetcher keeps large ones out of memory:
+
+- **A stated size over the limit** (`Content-Length`) is refused before the body is read.
+- **Any other body is counted while it is read:** the stated size can be missing, wrong, or that
+  of a compressed body.
+- **Above 32 MiB (`SPOOL_BYTES`)** the body goes to a temporary file in `/tmp`. The file has no
+  name, so nothing is left after a refusal, a retry, a cancelled run or a killed process.
+- **An accepted body is in memory once,** as whole bytes, because collectors parse bytes. So a
+  document of 500 MiB still takes 500 MiB.
+- **A full disk** makes that one document an `error`, not retried.
+- **A bot check stays `blocked`,** whatever size it states.
+
+Measured on 2026-12-28 in a container of 1 GiB, over real HTTP: a refused 600 MiB answer took 1 MiB
+of memory with a stated size and 33 to 35 MiB without one or compressed (513 to 515 MiB before). An
+accepted 200 MiB took 201 MiB (401 before), and an accepted 500 MiB no longer kills the process.
 
 ## 4. Outcomes
 
