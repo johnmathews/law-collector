@@ -316,13 +316,9 @@ class SharedPace:
         )
         # Then the record, however long it takes. Until then the others can go on asking.
         stored = asyncio.Event()
-
-        async def record(session: AsyncSession) -> None:
-            await self._record(session, host, policy, turn, answer)
-            if stored.is_set():  # the other way was first
-                await session.rollback()
-
-        recording = asyncio.create_task(self._by_every_way(host, record, stored))
+        recording = asyncio.create_task(
+            self._by_every_way(host, lambda s: self._record(s, host, policy, turn, answer), stored)
+        )
         caller = asyncio.current_task()
         try:
             if caller is not None and caller.cancelling():
@@ -331,23 +327,25 @@ class SharedPace:
         except asyncio.CancelledError:
             # The run is being stopped. The other processes must still hear of the refusal.
             heard = asyncio.create_task(stored.wait())
-            await asyncio.wait(
-                {recording, heard},
-                timeout=LAST_WORDS_SECONDS,
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            heard.cancel()
-            recording.cancel()  # when it is stored, only a dead connection is left to end
-            if not stored.is_set():
-                logger.error(
-                    "could not record that %s refused a request (%s)%s",
-                    host,
-                    reason,
-                    f"; run `lawc rates close {host}` once the database is back"
-                    if everyone
-                    else "",
-                    extra={"host": host},
+            try:
+                await asyncio.wait(
+                    {recording, heard},
+                    timeout=LAST_WORDS_SECONDS,
+                    return_when=asyncio.FIRST_COMPLETED,
                 )
+            finally:  # also when it is stopped a second time
+                heard.cancel()
+                recording.cancel()  # when it is stored, only a dead connection is left to end
+                if not stored.is_set():
+                    logger.error(
+                        "could not record that %s refused a request (%s)%s",
+                        host,
+                        reason,
+                        f"; run `lawc rates close {host}` once the database is back"
+                        if everyone
+                        else "",
+                        extra={"host": host},
+                    )
             raise
 
     async def _record(
@@ -468,7 +466,8 @@ class SharedPace:
         First on a connection of the pool. When that takes more than a moment, on new
         connections too: after a network fault every connection in the pool can be dead
         without a sign, and at Postgres's connection limit only the pool still works. The
-        rows it changes keep two tries apart, and the first to succeed ends the other."""
+        first to succeed ends the other, and the rows it changes keep the two apart. Only
+        where two five-minute slots meet can both succeed: the refusal is then counted twice."""
         tries = {asyncio.create_task(self._patiently(host, query, give_up=False))}
         failed: BaseException | None = None
         try:

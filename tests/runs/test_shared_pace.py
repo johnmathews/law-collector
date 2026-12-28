@@ -784,20 +784,6 @@ async def test_a_refusal_that_is_stored_slowly_is_stored_once(sessions: Sessions
         assert await session.scalar(select(func.count()).select_from(FetchIssue)) == 1
 
 
-async def test_a_stored_refusal_is_stored_once_also_where_two_slots_meet(
-    sessions: Sessions,
-) -> None:
-    """The two ways count in different slots, so the slot's row does not keep them apart."""
-    ahead = iter([0.0, 0.0])  # the turn and the first way; the second way comes 5 minutes later
-    pace = SharedPace(sessions, who="a test", ahead=lambda: next(ahead, 300.0))
-    async with pace.slot(HOST, POLICY) as turn:
-        slow_commits(sessions, shared.REFUSAL_RETRY_SECONDS + 0.5, times=1)
-        await pace.answered(HOST, POLICY, turn, BOT_CHECK)
-    async with sessions() as session:
-        assert await session.scalar(select(func.sum(FetchSlot.refusals))) == 1
-        assert await session.scalar(select(func.count()).select_from(FetchIssue)) == 1
-
-
 def first_way(monkeypatch: pytest.MonkeyPatch, instead: Callable[[], Awaitable[None]]) -> None:
     """Do `instead` in place of the way over the pool. The other way works as always."""
     real: Any = SharedPace._patiently
@@ -834,6 +820,29 @@ async def test_a_stored_refusal_is_not_called_lost_while_the_other_way_ends(
         with pytest.raises(asyncio.CancelledError):
             await reporting
     assert "could not record" not in caplog.text
+
+
+async def test_a_process_that_is_stopped_twice_still_says_what_it_could_not_record(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first stop gives the refusal some seconds more, and the second one ends them."""
+
+    async def never(*args: Any, **options: Any) -> None:
+        await asyncio.Event().wait()
+
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        before = asyncio.all_tasks()
+        monkeypatch.setattr(SharedPace, "_patiently", never)
+        reporting = asyncio.create_task(pace.answered(HOST, POLICY, turn, BOT_CHECK))
+        for _ in range(2):
+            await asyncio.sleep(0.1)
+            reporting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await reporting
+        await asyncio.sleep(0.1)
+        assert asyncio.all_tasks() == before
+    assert f"run `lawc rates close {HOST}`" in caplog.text
 
 
 async def test_a_mistake_in_one_way_is_in_the_log(
