@@ -181,10 +181,15 @@ async def test_the_owner_ends_a_pause_and_it_is_in_the_record(
     database: Sessions, capsys: pytest.CaptureFixture[str]
 ) -> None:
     until = datetime.now(UTC) + timedelta(days=2)
+    slow = datetime.now(UTC) + timedelta(minutes=50)
     async with database.begin() as session:
-        session.add(FetchHost(host=EU, paused_until=until, pause_reason="HTTP 503"))
+        session.add(
+            FetchHost(host=EU, paused_until=until, pause_reason="HTTP 503", slow_until=slow)
+        )
     assert await rates("resume", EU, "--by", "john", "--why", "they are back") == 0
-    assert "HTTP 503" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "HTTP 503" in out
+    assert "Half speed until" in out
     assert (await host(database)).paused_until is None
     async with database() as session:
         [event] = await session.scalars(select(FetchHostEvent))

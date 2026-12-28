@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from prometheus_client import REGISTRY
-from sqlalchemy import text, update
+from sqlalchemy import delete, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -161,6 +161,20 @@ async def test_a_trial_that_held_gives_the_times_and_the_command_for_the_next_st
     [command] = re.findall(r"`(lawc [^`]+)`", message)
     args = cli._parser().parse_args(shlex.split(command)[1:])
     assert (args.rates_command, args.host, args.rate) == ("set", EU, 60)
+
+
+async def test_without_answers_from_before_the_trial_the_message_says_so(
+    sessions: Sessions,
+) -> None:
+    """Backfills from before the record left none, so this is what a first trial can meet."""
+    await tried(sessions, FetchHostEventKind.TRIAL_HELD, "24 hours", timedelta(minutes=5))
+    async with sessions.begin() as session:
+        await session.execute(delete(FetchSlot).where(FetchSlot.rate_per_minute == 40))
+    await show_pace(sessions, POLICIES)
+    message = said()
+    assert "half within 0.5 s and 95% within 5 s during the trial" in message
+    assert "none recorded at 40 before it" in message
+    assert " - " not in message
 
 
 async def test_a_trial_that_held_at_the_ceiling_names_no_next_step(sessions: Sessions) -> None:

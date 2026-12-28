@@ -164,6 +164,11 @@ async def _times(session: AsyncSession, event: FetchHostEvent, before: int, trie
     )
     first, second = (found[0] if found else AtRate(0, 0, 0) for found in (old, new))
     half, most = ((first.within(share), second.within(share)) for share in (0.5, 0.95))
+    if not first.first_byte:
+        return (
+            f"Answer times: half within {half[1]} and 95% within {most[1]} during the trial, "
+            f"none recorded at {before} before it."
+        )
     return (
         f"Answer times: half within {half[0]} before and {half[1]} during, "
         f"95% within {most[0]} before and {most[1]} during."
