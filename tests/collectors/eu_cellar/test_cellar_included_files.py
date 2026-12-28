@@ -92,6 +92,23 @@ def annex(number: str, text: str, *included: str, title: str = "ANNEX") -> str:
     )
 
 
+def _point(number: str, inside: str) -> str:
+    return f"<NP><NO.P>{number}</NO.P>{inside}</NP>"
+
+
+def _parag(number: str, inside: str = "") -> str:
+    return f"<PARAG><NO.PARAG>{number}</NO.PARAG><ALINEA>{inside}</ALINEA></PARAG>"
+
+
+def _quoted(inside: str) -> str:
+    return f"<QUOT.S>{inside}</QUOT.S>"
+
+
+def _dashes(*items: str) -> str:
+    return f'<LIST TYPE="DASH">{"".join(f"<ITEM>{item}</ITEM>" for item in items)}</LIST>'
+
+
+PICTURE = include("m.tif", "TIFF")
 ANNEX_1 = listed("DOC.SUB.PUB", "0001.0001", "one.xml")
 
 
@@ -427,6 +444,270 @@ def test_a_zip_without_a_sheet_reads_every_text_once() -> None:
     assert texts(body) == {"art_1": "In force.", "anx_1": "Third."}
 
 
+def notice(contents: str, title: str = "") -> str:
+    heading = f"<TITLE><TI><P>{title}</P></TI></TITLE>" if title else ""
+    return f"<GENERAL {SCHEMA}>{head('0001')}{heading}<CONTENTS>{contents}</CONTENTS></GENERAL>"
+
+
+@pytest.mark.parametrize(
+    ("contents", "expected"),
+    [
+        pytest.param(
+            f"<P>The annex <HT>of 2019</HT> is replaced by: {include('two.xml')} From 1 May.</P>",
+            "The annex of 2019 is replaced by:\nANNEX III\nBody.\nFrom 1 May.",
+            id="in a sentence",
+        ),
+        pytest.param(
+            f"<P>Replaced by: {include('two.xml')}</P>",
+            "Replaced by:\nANNEX III\nBody.",
+            id="after text",
+        ),
+        pytest.param(
+            f"<P>{include('two.xml')} From 1 May.</P>",
+            "ANNEX III\nBody.\nFrom 1 May.",
+            id="before text",
+        ),
+        pytest.param(
+            f"<P><QUOT.START CODE='2018'/>{include('two.xml')}<QUOT.END CODE='2019'/></P>",
+            "\u2018\nANNEX III\nBody.\n\u2019",
+            id="between quotation marks",
+        ),
+        pytest.param(
+            f"<P>It reads: <LIST><ITEM>{include('two.xml')}</ITEM></LIST> From 1 May.</P>",
+            "It reads:\nANNEX III\nBody.\nFrom 1 May.",
+            id="deeper in a sentence",
+        ),
+        pytest.param(
+            _point("3.", f"<TXT>It reads:</TXT>{include('two.xml')}"),
+            "3. It reads:\nANNEX III\nBody.",
+            id="in a point",
+        ),
+        pytest.param(
+            f"<P><QUOT.START CODE='2018'/>{include('two.xml')}</P>",
+            "\u2018\nANNEX III\nBody.",
+            id="after a quotation mark",
+        ),
+        pytest.param(
+            f"<P>{include('two.xml')}<QUOT.END CODE='2019'/></P>",
+            "ANNEX III\nBody.\n\u2019",
+            id="before a quotation mark",
+        ),
+        pytest.param(
+            _point("3.", include("two.xml")), "3. ANNEX III\nBody.", id="after a point's number"
+        ),
+        pytest.param(
+            _parag("3.", include("two.xml")),
+            "3. ANNEX III\nBody.",
+            id="after a paragraph's number",
+        ),
+        pytest.param(
+            _dashes(include("two.xml"), "<P>End.</P>"),
+            "\u2014 ANNEX III\nBody.\n\u2014 End.",
+            id="after a dash",
+        ),
+    ],
+)
+def test_a_file_included_in_a_text_is_part_of_that_text(contents: str, expected: str) -> None:
+    # Its annex starts no provision of its own, and the words around it are kept.
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": notice(contents),
+        "two.xml": annex("0001.0001", "Body.", title="ANNEX III"),
+    }
+    assert texts(zipped(files)) == {"txt": expected}
+
+
+def test_an_annex_included_between_the_blocks_is_an_annex() -> None:
+    # As in an exchange of letters whose annexes are files of their own.
+    letter = f"<P>Dear Sir,</P><SIGNATORY><P>Name</P></SIGNATORY>{include('two.xml')}"
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": notice(f"{letter}<P>{include('three.xml')}</P><P>End.</P>"),
+        "two.xml": annex("0001.0001", "Second.", title="ANNEX I"),
+        "three.xml": annex("0001.0002", "Third.", title="ANNEX II"),
+    }
+    assert texts(zipped(files)) == {
+        "txt": "Dear Sir,\nName\nEnd.",
+        "anx_I": "Second.",
+        "anx_II": "Third.",
+    }
+
+
+def _article(number: str, text: str) -> str:
+    return f'<ARTICLE IDENTIFIER="{number}"><ALINEA>{text}</ALINEA></ARTICLE>'
+
+
+def test_an_included_text_takes_no_path_of_the_acts_own() -> None:
+    # As in 42026X1130: its text includes appendices 1 to 6, and its own annexes follow.
+    files = {
+        "a.doc.xml": sheet(ANNEX_1),
+        "act.xml": notice(f"<P>{include('two.xml')}</P><P>{include('three.xml')}</P>"),
+        "two.xml": annex("0001.0003", "Appendix 1.", title="Appendix 1"),
+        "three.xml": annex("0001.0004", "Appendix 2.", title="Appendix 2"),
+        "one.xml": annex("0001.0001", "Part A.", title="Annexes part A"),
+    }
+    assert [(p.path, p.text) for p in provisions(zipped(files))] == [
+        ("anx_1@2", "Appendix 1."),
+        ("anx_2", "Appendix 2."),
+        ("anx_1", "Part A."),
+    ]
+
+
+def test_an_included_recital_takes_no_path_of_the_acts_own() -> None:
+    recital = "<CONSID><NP><NO.P>(1)</NO.P><TXT>{}</TXT></NP></CONSID>"
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": notice(include("two.xml") + recital.format("Own.")),
+        "two.xml": notice(recital.format("Included.")),
+    }
+    assert [(p.path, p.text) for p in provisions(zipped(files))] == [
+        ("rct_1@2", "(1) Included."),
+        ("rct_1", "(1) Own."),
+    ]
+
+
+def test_every_path_is_the_only_one_with_included_files_in_included_files() -> None:
+    # The agreement and the text it includes stand before the act's articles, of which two
+    # have one number.
+    agreement = f"<AGR {SCHEMA}>{head('0001.0001')}{{}}</AGR>"
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": notice(
+            include("two.xml") + _article("001", "Own.") + _article("001", "Own, again.")
+        ),
+        "two.xml": agreement.format(_article("001", "Agreed.") + include("three.xml")),
+        "three.xml": agreement.format(_article("001", "Deeper.") + _article("002", "Two.")),
+    }
+    assert [(p.path, p.text) for p in provisions(zipped(files))] == [
+        ("art_1@3", "Agreed."),
+        ("art_1@4", "Deeper."),
+        ("art_2", "Two."),
+        ("art_1", "Own."),
+        ("art_1@2", "Own, again."),
+    ]
+
+
+def test_text_between_the_units_is_kept() -> None:
+    article = '<ARTICLE IDENTIFIER="001"><ALINEA>One.</ALINEA></ARTICLE>'
+    body = f"<P>a <HT>b</HT> c {article} d</P>"
+    assert texts(zipped({"a.doc.xml": sheet(), "act.xml": notice(body)})) == {
+        "txt": "a\nb\nc\nd",
+        "art_1": "One.",
+    }
+
+
+def test_the_title_of_an_included_file_is_not_the_acts() -> None:
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": notice(include("two.xml")),
+        "two.xml": annex("0001.0001", "Body.", title="ANNEX III"),
+    }
+    assert read_formex(zipped(files)).title is None
+
+
+def test_an_include_and_its_file_may_have_an_upper_case_suffix() -> None:
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": act(include("TWO.XML")),
+        "TWO.XML": annex("0001.0001", "Body.", title=""),
+    }
+    assert texts(zipped(files)) == {"art_1": "Body."}
+
+
+def test_a_file_included_in_an_articles_label_is_refused() -> None:
+    # The label becomes the number, so its text would be lost. A picture there is no text.
+    article = (
+        f"<ACT {SCHEMA}>{head('0001')}<ARTICLE><TI.ART>Article 1{{}}</TI.ART>"
+        "<ALINEA>In force.</ALINEA></ARTICLE></ACT>"
+    )
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": article.format(include("two.xml")),
+        "two.xml": annex("0001.0001", "Body."),
+    }
+    with pytest.raises(ParseError, match="the label of an article includes a file"):
+        read_formex(zipped(files))
+    picture = {"a.doc.xml": sheet(), "act.xml": article.format(PICTURE)}
+    assert texts(zipped(picture)) == {"art_1": "In force."}
+
+
+def test_a_file_included_in_a_table_row_is_a_cell() -> None:
+    row = f"<TBL><CORPUS><ROW><CELL>a</CELL>{include('two.xml')}</ROW></CORPUS></TBL>"
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": act(row),
+        "two.xml": annex("0001.0001", "Body.", title=""),
+    }
+    assert texts(zipped(files)) == {"art_1": "a | Body."}
+
+
+# --- the act is not there --------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("folder", ["", "DOC_2/"])
+def test_an_annex_is_never_read_as_the_act(folder: str) -> None:
+    # The sheet's act is not in the ZIP, and its annex is an agreement, not an ANNEX file.
+    agreement = act("Agreed.", number="0001.0001").replace("ACT", "AGR")
+    files = {"a.doc.xml": sheet(ANNEX_1), f"{folder}one.xml": agreement}
+    with pytest.raises(ParseError, match=r"act\.xml, listed as the act, is not in the ZIP"):
+        read_formex(zipped(files))
+
+
+def test_an_act_under_another_name_is_found_by_its_number() -> None:
+    files = {
+        "a.doc.xml": sheet(ANNEX_1),
+        "0.xml": annex("0001.0001", "First."),
+        "1.xml": act(),
+    }
+    assert texts(zipped(files)) == {"art_1": "In force.", "anx_1": "First."}
+
+
+def test_a_name_is_found_in_the_folder_of_another_file() -> None:
+    # As in 32010D0646 and three more acts: every file has a folder of its own.
+    files = {
+        "x/DOC_1/a.doc.xml": sheet(ANNEX_1),
+        "x/DOC_2/one.xml": annex("0001.0001", include("two.xml"), title=""),
+        "x/DOC_3/act.xml": act(),
+        "x/DOC_4/two.xml": annex("0001.0001.0001", "Included.", title=""),
+    }
+    assert texts(zipped(files)) == {"art_1": "In force.", "anx_1": "Included."}
+
+
+def test_a_name_in_two_other_folders_is_not_guessed() -> None:
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": act(include("two.xml")),
+        "x/two.xml": annex("0001.0001", "One."),
+        "y/two.xml": annex("0001.0001", "Other."),
+    }
+    with pytest.raises(ParseError, match="2 text files that nothing lists or includes"):
+        read_formex(zipped(files))
+
+
+def test_two_texts_of_one_name_are_refused() -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("a.doc.xml", sheet(ANNEX_1))
+        archive.writestr("act.xml", act())
+        archive.writestr("one.xml", annex("0001.0001", "First."))
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            archive.writestr("one.xml", annex("0001.0001", "Second."))
+    with pytest.raises(ParseError, match=r"two files named one\.xml"):
+        read_formex(buffer.getvalue())
+
+
+def test_a_text_of_another_act_without_a_sheet_is_left_out() -> None:
+    # As in 32012D0826, whose ZIP holds annexes of the act before it but not that act.
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": act(),
+        "b.doc.xml": sheet().replace("act.xml", "other.xml").replace("0001", "0002"),
+        "other.xml": act("Another act.", number="0002"),
+        "third.xml": annex("0003.0001", "Of a third act."),
+    }
+    assert texts(zipped(files)) == {"art_1": "In force."}
+
+
 def test_the_schema_is_told_without_reading_the_included_files() -> None:
     assert declared_family(INCLUDED) == "formex-05"
 
@@ -490,10 +771,6 @@ def test_an_annex_of_notes_alone_keeps_its_heading_as_its_text() -> None:
 # --- numbers ---------------------------------------------------------------------------- #
 
 
-def _point(number: str, inside: str) -> str:
-    return f"<NP><NO.P>{number}</NO.P>{inside}</NP>"
-
-
 @pytest.mark.parametrize(
     ("inside", "expected"),
     [
@@ -549,6 +826,59 @@ def _point(number: str, inside: str) -> str:
         ),
         pytest.param(
             _point("(c)", "") + _point("(d)", "<TXT>Text.</TXT>"), "(c)\n(d) Text.", id="no text"
+        ),
+        pytest.param(
+            _quoted(_parag("2.", PICTURE) + _parag("3.", "Text.")),
+            "2.\n3. Text.",
+            id="a quoted paragraph that is a picture",
+        ),
+        pytest.param(
+            _quoted(_parag("2.") + _parag("3.") + _parag("4.", "Text.")),
+            "2.\n3.\n4. Text.",
+            id="quoted paragraphs without text",
+        ),
+        pytest.param(
+            _quoted(_parag("2.", _point("(a)", "")) + _parag("3.", "Text.")),
+            "2. (a)\n3. Text.",
+            id="a point without text in a quoted paragraph",
+        ),
+        pytest.param(
+            "<P><NO.P>1.</NO.P></P><P><NO.P>2.</NO.P>Text.</P>", "1.\n2. Text.", id="in a P"
+        ),
+        pytest.param(
+            "<LIST><ITEM><NO.P>1.</NO.P></ITEM><ITEM><NO.P>2.</NO.P><P>Text.</P></ITEM></LIST>",
+            "1.\n2. Text.",
+            id="in an ITEM",
+        ),
+        pytest.param(
+            _point("2.", f"<P>{_point('', '')}</P><P>{_point('(a)', '<TXT>Text.</TXT>')}</P>"),
+            "2. (a) Text.",
+            id="an empty number is none",
+        ),
+        pytest.param(
+            _point("1.", _dashes(f"<P>One.</P>{_quoted(_parag('2.', PICTURE))}", "<P>Two.</P>")),
+            "1. — One.\n2.\n— Two.",
+            id="a dash that quotes a paragraph without text",
+        ),
+        pytest.param(
+            _point("1.", _dashes(f"<P>One.</P>{_quoted(_parag('2.', PICTURE))}")),
+            "1. — One.\n2.",
+            id="a last dash that quotes a paragraph without text",
+        ),
+        pytest.param(
+            _dashes(f"<P>One.</P>{_quoted(_parag('2.', PICTURE))}", "<P>Two.</P>"),
+            "— One.\n2.\n— Two.",
+            id="such a dash outside a point",
+        ),
+        pytest.param(
+            _point("1.", _dashes(_quoted(_parag("2.", PICTURE)), "<P>Two.</P>")),
+            "1. 2.\n— Two.",
+            id="a dash that is only a paragraph without text",
+        ),
+        pytest.param(
+            _point("1.", _dashes(_dashes("<P/>", "<P>One.</P>"), "<P>Two.</P>")),
+            "1. — — One.\n— Two.",
+            id="dashes in a dash",
         ),
     ],
 )

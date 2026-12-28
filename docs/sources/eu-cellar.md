@@ -634,9 +634,9 @@ included, and XHTML gives such a document a `doc_<n>`.
 
 Text is one line per paragraph, list item, table row and title line. Inline markup
 continues the line; numbers of paragraphs and points stay in front, also when a point of
-its own or a dash comes first (`2. (a) ...`), and before a table the number has its own line
-(W57); table cells are
-joined with ` | `; quotation marks are restored from `QUOT.START`/`QUOT.END`. A mark whose
+its own or a dash comes first (`2. (a) ...`). A number has a line of its own before a table,
+and when its point or paragraph ends without text (a picture) before the next number (W57);
+table cells are joined with ` | `; quotation marks are restored from `QUOT.START`/`QUOT.END`. A mark whose
 `CODE` names no character XML allows becomes `"`: the French Directive 2005/36/EC has one
 closing mark with code `00` (seen 2026-12-27). Footnotes
 are taken out of the running text and follow the provision's text as `note <n>: <text>`:
@@ -734,6 +734,13 @@ such an annex held two quotation marks and nothing else. The rules:
 - **An included file** is read where it is included, without its metadata, as part of that
   provision. Its title is text there, never the name of the annex that quotes it. Files can
   include each other, to a depth of 20. All count towards the element and size bounds.
+- **An include outside any article, recital or annex** is part of `txt` when it has loose text
+  beside it (words, a quotation mark, a number, a dash). When it stands alone between the
+  blocks, its annexes and articles are provisions, as if they stood in the file itself: 31
+  files, notices and corrigenda that give a whole act or annex, and one exchange of letters.
+- **The act's own provisions get their paths first.** An included annex 1 is `anx_1@2` when
+  the act has an annex 1, also when it comes before that one (42026X1130).
+- **An include in the label of an article** is a `ParseError`: the label becomes the number.
 - **An appendix** can be listed inside its annex. It follows that annex and is read once.
 - **A file both listed and included** is read where it is included.
 - **A file that would be read twice** any other way is a `ParseError`.
@@ -741,7 +748,11 @@ such an annex held two quotation marks and nothing else. The rules:
   texts of another act, in a ZIP with several description sheets (7 of 161,774 files), and
   the packing list (root `REQUEST`) in the ZIPs of one 2015 consolidation.
 - **A file that is named but not in the ZIP** gives a warning in the log with its name, and
-  the rest is read (8 files, two acts).
+  the rest is read (8 files, two acts). When it is the act itself, the files are chosen by
+  what they hold, as for mixed-up names, so an annex is never read as the act.
+- **A name** is looked for as given, then in the folder of the file that gives it, then in all
+  folders, where it must be the only one: 16 files have a folder for each of their files.
+- **Two XML files with one name** are a `ParseError`.
 
 Checked on 2026-12-28 on all 161,762 stored Formex files the reader accepts: every letter,
 digit and sign of their texts is in the document, except what the known limits below name.
@@ -820,6 +831,10 @@ refused both consolidations.
   ZIP, not the file a provision came from.
 - The languages of Regulation (EU) 2017/1486 hold about 490,000 elements with their included
   files, over the element bound, so that act is refused (W57). Before, it was read without them.
+- In a ZIP with several description sheets, a text numbered as another act's is left out with
+  a line in the log, also when no sheet lists it: the ZIP of 32012D0826 holds five annexes of
+  the act before it. An XML text under a picture's name (`.tif`) is not looked at, unless the
+  names are mixed up.
 - In a formula the operators (`OP.MATH`, `OP.CMP`) are codes that are not shown, so `a = b + c`
   reads `a b c`: 1,050 of the stored files on 2026-12-28.
 - A quotation mark inside a point's number (`‘9.`) is not shown (20,160 files). An article's

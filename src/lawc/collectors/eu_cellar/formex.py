@@ -18,7 +18,8 @@ turns them into provisions with `text.Units`:
 
 A file can include another: `<INCL.ELEMENT FILEREF="...xml"/>` stands where its text
 belongs, most often the new annex an amending act quotes. That text is read there, as part
-of the provision that includes it (W57). Every text file of the ZIP is read exactly once;
+of the provision that includes it (W57). One that stands alone between the blocks, outside
+any provision, can hold provisions of its own. Every text file of the ZIP is read exactly once;
 one that would be read twice, or that nothing lists or includes, is a `ParseError`, so no
 text is ever dropped without a trace.
 
@@ -38,13 +39,14 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import ClassVar
 
 from lawc.collectors.base import ParseError
 from lawc.collectors.eu_cellar._xml import check_elements, count_elements, local, read_xml
-from lawc.collectors.eu_cellar.text import Units, render, render_notes
+from lawc.collectors.eu_cellar.text import Units, collapse, has_loose_text, render, render_notes
 
 log = logging.getLogger("lawc.collectors.eu_cellar")
 
@@ -276,6 +278,12 @@ def _number(text: str | None) -> Number | None:
     return tuple(int(p) for p in number.split(".")) if _NUMBER.fullmatch(number) else None
 
 
+def _check_one_each(names: list[str]) -> None:
+    if twice := sorted(name for name, count in Counter(names).items() if count > 1):
+        msg = f"the Formex ZIP holds two files named {twice[0]}"
+        raise ParseError(msg)
+
+
 class FormexZip(BoundedZip):
     """A Formex ZIP: its XML members are read. A picture under an `.xml` name is not one."""
 
@@ -292,7 +300,8 @@ class FormexZip(BoundedZip):
         super().__init__(body)
 
     def _look(self) -> None:
-        names = {name for name in self.names() if super(FormexZip, self)._is_read(name)}
+        names = [name for name in self.names() if super(FormexZip, self)._is_read(name)]
+        _check_one_each(names)
         self._kinds = {name: _kind(self.head(name)) for name in sorted(names)}
 
     def _is_read(self, name: str) -> bool:
@@ -316,11 +325,13 @@ class FormexZip(BoundedZip):
 
     def resolve(self, given: str, by: str) -> str | None:
         """The member that the file `by` calls `given`: its name in the ZIP, or in the
-        folder of `by`. None when there is none."""
-        return next(
-            (n for n in (given, posixpath.join(posixpath.dirname(by), given)) if n in self._kinds),
-            None,
-        )
+        folder of `by`, or else the only one of that name in any folder: some ZIPs have a
+        folder for every file. None when there is none."""
+        for name in (given, posixpath.join(posixpath.dirname(by), given)):
+            if name in self._kinds:
+                return name
+        elsewhere = [name for name in self._kinds if posixpath.basename(name) == given]
+        return elsewhere[0] if len(elsewhere) == 1 else None
 
     def text(self, name: str, depth: int = 0) -> ET.Element:
         """The tree of a file that is read as text, with the files it includes in their
@@ -360,7 +371,8 @@ class FormexZip(BoundedZip):
 
     def check_all_read(self, act: str) -> None:
         """Refuse a ZIP with a text that was not read. A ZIP can hold several acts of an OJ
-        issue, each with its own descriptor: texts numbered as another act's are left out."""
+        issue, each with its own descriptor: texts numbered as another act's are left out,
+        also when that act's descriptor is not there (32012D0826)."""
         left = [
             name
             for name, kind in self._kinds.items()
@@ -389,9 +401,7 @@ class FormexZip(BoundedZip):
         """The descriptors and the texts among all members, by what they hold. From here on
         only these are read, whatever their names, within the same bounds."""
         names = self.names()
-        if twice := sorted({name for name in names if names.count(name) > 1}):
-            msg = f"the Formex ZIP holds two files named {twice[0]}"
-            raise ParseError(msg)
+        _check_one_each(names)
         kinds = {name: _kind(self.head(name)) for name in names}
         for name, kind in kinds.items():
             if kind is None:
@@ -458,7 +468,8 @@ def _by_number(
 def _open(archive: FormexZip) -> tuple[ET.Element, list[str]]:
     """The act's tree, and the names of the act's file and its annex files in order."""
     if (why := archive.misnamed()) is None:
-        files = _files_by_name(archive)
+        files, why = _files_by_name(archive)
+    if why is None:
         act = archive.text(files[0])
         if local(act.tag) != _ANNEX:
             return act, files
@@ -470,8 +481,9 @@ def _open(archive: FormexZip) -> tuple[ET.Element, list[str]]:
     return act, files
 
 
-def _files_by_name(archive: FormexZip) -> list[str]:
-    """The main file, then the annex files, as the descriptor lists them."""
+def _files_by_name(archive: FormexZip) -> tuple[list[str], str | None]:
+    """The main file, then the annex files, as the descriptor lists them. Or why the names
+    are of no use: without the act's file, an annex would be read as the act."""
     names = [n for n in archive.names() if n.endswith(".xml")]
     descriptors = [n for n in names if n.endswith(_DESCRIPTOR_SUFFIXES)]
     files: list[str] = []
@@ -479,16 +491,17 @@ def _files_by_name(archive: FormexZip) -> list[str]:
         sheet = descriptors[0]
         listed = [name for _, name in _listed(archive.xml(sheet))]
         found = [archive.resolve(name, sheet) for name in listed]
+        if found and found[0] is None:
+            return [], f"{listed[0]}, listed as the act, is not in the ZIP"
         files = [name for name in found if name is not None]
-        if files:  # else the list is of no use, and every text is read
-            pairs = zip(listed, found, strict=True)
-            archive.missing += [given for given, name in pairs if name is None]
+        pairs = zip(listed, found, strict=True)
+        archive.missing += [given for given, name in pairs if name is None]
     if not files:
         files = sorted(n for n in names if not n.endswith(_SKIPPED_SUFFIXES))
     if not files:
         msg = "the ZIP holds no Formex document (only a descriptor or no XML at all)"
         raise ParseError(msg)
-    return files
+    return files, None
 
 
 def _files_by_content(archive: FormexZip, why: str) -> tuple[ET.Element, list[str]]:
@@ -601,41 +614,57 @@ def _inside_metadata(root: ET.Element, target: ET.Element) -> bool:
     return False
 
 
-def _has_units(element: ET.Element) -> bool:
-    """Whether a unit starts inside `element` (not inside a quotation)."""
+def _has_units(element: ET.Element, *, loose: bool = False) -> bool:
+    """Whether a unit starts inside `element` (not inside a quotation). An included file
+    with loose text beside it, here or further out, is part of that text and starts none;
+    one that stands alone between the blocks does, as if its text stood in this file."""
+    loose = loose or has_loose_text(element)
     for child in element:
         if child.tag in ("ARTICLE", "CONSID", "CONS.ANNEX", "ANNEX"):
             return True
-        if child.tag != "QUOT.S" and child.tag not in _METADATA and _has_units(child):
+        if child.tag == "QUOT.S" or child.tag in _METADATA or (loose and child.tag == _INCLUDE):
+            continue
+        if _has_units(child, loose=loose):
             return True
     return False
 
 
-def _walk(element: ET.Element, units: Units) -> None:
-    """Units for the articles, recitals and annexes; everything else to `txt`."""
+def _walk(element: ET.Element, units: Units, *, included: bool = False) -> None:
+    """Units for the articles, recitals and annexes; everything else to `txt`, also the text
+    between them."""
+    included = included or element.tag == _INCLUDE
+    _loose(element.text, units)
     for child in element:
         if child.tag in _METADATA:
-            continue
-        if child.tag == "ARTICLE":
-            _article(child, units)
+            pass
+        elif child.tag == "ARTICLE":
+            _article(child, units, included=included)
         elif child.tag == "CONSID":
             lines, notes = render_notes(child)
             number = _recital_number(child)
-            units.add("rct", number, None, lines, notes)
+            units.add("rct", number, None, lines, notes, included=included)
         elif child.tag in ("CONS.ANNEX", "ANNEX"):
-            _annex(child, units, units.count("anx") + 1)
+            _annex(child, units, units.count("anx") + 1, included=included)
         elif _has_units(child):
-            if child.text and child.text.strip():
-                units.text([child.text.strip()], [])
-            _walk(child, units)
+            _walk(child, units, included=included)
         else:
             lines, notes = render_notes(child)
             units.text(lines, notes)
+        _loose(child.tail, units)
 
 
-def _article(element: ET.Element, units: Units) -> None:
+def _loose(text: str | None, units: Units) -> None:
+    if line := collapse(text or ""):
+        units.text([line], [])
+
+
+def _article(element: ET.Element, units: Units, *, included: bool) -> None:
     identifier = (element.get("IDENTIFIER") or "").strip().lstrip("0")
-    label_lines, notes = render_notes(element.find("TI.ART"))
+    label = element.find("TI.ART")
+    if label is not None and any(len(include) for include in _includes(label)):
+        msg = f"the label of an article includes a file ({identifier or 'no number'})"
+        raise ParseError(msg)  # the label becomes the number: that text would be lost
+    label_lines, notes = render_notes(label)
     heading_lines, heading_notes = render_notes(element.find("STI.ART"))
     notes += heading_notes
     heading = " ".join(heading_lines)
@@ -648,7 +677,7 @@ def _article(element: ET.Element, units: Units) -> None:
         child_lines, child_notes = render_notes(child)
         lines += child_lines
         notes += child_notes
-    units.add("art", identifier or None, heading or None, lines, notes)
+    units.add("art", identifier or None, heading or None, lines, notes, included=included)
 
 
 def _recital_number(element: ET.Element) -> str | None:
@@ -658,7 +687,7 @@ def _recital_number(element: ET.Element) -> str | None:
     return number.text.strip().strip("()").strip() or None
 
 
-def _annex(element: ET.Element, units: Units, position: int) -> None:
+def _annex(element: ET.Element, units: Units, position: int, *, included: bool = False) -> None:
     title_element = element.find("TITLE")
     if title_element is None:
         title_element = next(_own_titles(element), None)
@@ -675,4 +704,4 @@ def _annex(element: ET.Element, units: Units, position: int) -> None:
         lines += child_lines
         notes += child_notes
     heading = " ".join(title_lines) or None
-    units.add("anx", number, heading, lines, notes)
+    units.add("anx", number, heading, lines, notes, included=included)
