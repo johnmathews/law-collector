@@ -56,7 +56,7 @@ see that, because it only made formulas that stand alone:
   the stored files were read again; one version made headings of `2ab`, another of
   `98 tot en met 110`.
 
-The next round found four more, again where things meet:
+The next round found five more, again where things meet:
 
 - **A number was lost without a log line.** `100` in front of a fraction that itself starts with
   a fraction of figures became nothing. The random test compared values and never made this
@@ -64,6 +64,8 @@ The next round found four more, again where things meet:
 - **A displayed formula that ends in a word** was glued to the next one: `m = 5 kgwhere m`.
 - **A slash with a space behind it** in front of a formula: `y / a / b` for `y / (a / b)`.
 - **The formula's own brackets** went: `5 1/2` for `5(1/2)`.
+- **Words under a fraction bar** were taken for a word that goes on: `r / (own funds)a` for
+  `(r / (own funds)) a`. Found with the reviewer's random sentences.
 
 Two lessons:
 
