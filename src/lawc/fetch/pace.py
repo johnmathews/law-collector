@@ -94,6 +94,11 @@ class Answer:
         """A server error or no answer: a sign that the host may be asked too much."""
         return not self.refused and (self.status is None or self.status >= 500)
 
+    @property
+    def asks_for_less(self) -> bool:
+        """The host says itself that it is asked too much: a 429, or a pause to keep."""
+        return not self.refused and (self.status == 429 or (self.retry_after or 0) > 0)
+
 
 class Pace(Protocol):
     """The pace of every host one caller asks."""

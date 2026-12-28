@@ -42,7 +42,14 @@ from lawc.fetch import (
 from lawc.fetch import fetcher as fetcher_module
 from lawc.fetch.errors import HostClosedError, PauseTooLongError
 from lawc.fetch.fetcher import verify_body
-from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, MemoryPace, Patience
+from lawc.fetch.pace import (
+    RUN_PATIENCE,
+    SHORT_PATIENCE,
+    Answer,
+    MemoryPace,
+    Patience,
+    Turn,
+)
 from lawc.fetch.result import Integrity, IntegrityMismatch
 
 SRU = "zoekservice.overheid.nl"
@@ -1323,6 +1330,67 @@ async def test_a_fetch_cancelled_during_a_refusals_body_still_closes_the_host(
     with pytest.raises(HostClosedError):
         await harness.fetcher.fetch(SRU_URL)
     assert len(harness.calls) == 1
+
+
+REST = [(429, {}, None), (429, {"retry-after": "900"}, 900.0), (503, {"retry-after": "900"}, 900.0)]
+
+
+def heard(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> list[Answer]:
+    """The answers that the pace hears of, from now on."""
+    answers: list[Answer] = []
+    hear = MemoryPace.answered
+
+    async def listen(
+        pace: MemoryPace, host: str, policy: HostPolicy, turn: Turn, answer: Answer
+    ) -> None:
+        answers.append(answer)
+        await hear(pace, host, policy, turn, answer)
+
+    monkeypatch.setattr(MemoryPace, "answered", listen)
+    return answers
+
+
+@pytest.mark.parametrize("error", [*BROKEN, None], ids=lambda error: type(error).__name__)
+@pytest.mark.parametrize(("status", "headers", "seconds"), REST)
+async def test_a_host_that_asks_for_less_is_heard_without_the_end_of_its_answer(
+    status: int,
+    headers: dict[str, str],
+    seconds: float | None,
+    error: Exception | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The connection breaks in the body, or (None) the run is stopped there."""
+    stream = PartOfABody(b"busy", error)
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(status, headers=headers, stream=stream)
+
+    harness = Harness(handler, {SRU: fast(retry=RetryPolicy(max_attempts=1))})
+    answers = heard(harness, monkeypatch)
+    fetching = asyncio.create_task(harness.fetcher.fetch(SRU_URL))
+    await stream.started.wait()
+    if error is None:
+        fetching.cancel()
+    await asyncio.wait({fetching})
+    assert [(answer.status, answer.retry_after) for answer in answers] == [(status, seconds)]
+    assert fetching.cancelled() == (error is None)
+
+
+async def test_a_fetch_cancelled_in_a_plain_answer_reports_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stream = PartOfABody(b"<law", None)
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, headers={"content-type": "application/xml"}, stream=stream)
+
+    harness = Harness(handler)
+    answers = heard(harness, monkeypatch)
+    fetching = asyncio.create_task(harness.fetcher.fetch(SRU_URL))
+    await stream.started.wait()
+    fetching.cancel()
+    await asyncio.wait({fetching})
+    assert answers == []
 
 
 async def test_a_challenge_page_counts_when_its_end_is_missing() -> None:

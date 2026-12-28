@@ -333,6 +333,45 @@ async def test_a_pause_counts_for_every_run_and_is_waited_out(
     assert await events(sessions) == [("paused", 60, 60), ("slowed", 60, 30)]
 
 
+TOO_MANY = answer(429, outcome=FetchOutcome.THROTTLED, reason="HTTP 429")
+
+
+@pytest.mark.parametrize(("reply", "kinds"), [(BUSY, ["paused", "slowed"]), (TOO_MANY, ["slowed"])])
+async def test_a_run_that_is_cancelled_still_records_that_the_host_asks_for_less(
+    sessions: Sessions, reply: Answer, kinds: list[str]
+) -> None:
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        recording = asyncio.create_task(pace.answered(HOST, POLICY, turn, reply))
+        await asyncio.sleep(0)  # the recording has started, and is not done
+        recording.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await recording
+    assert [kind for kind, _, _ in await events(sessions)] == kinds
+
+
+async def test_a_stopped_run_does_not_wait_for_ever_to_record_a_pause(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def never(*args: Any, **options: Any) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("lawc.fetch.shared.LAST_WORDS_SECONDS", 0.1)
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        before = asyncio.all_tasks()
+        monkeypatch.setattr(SharedPace, "_patiently", never)
+        reporting = asyncio.create_task(pace.answered(HOST, POLICY, turn, BUSY))
+        await asyncio.sleep(0.05)
+        reporting.cancel()
+        async with asyncio.timeout(5):
+            with pytest.raises(asyncio.CancelledError):
+                await reporting
+        await asyncio.sleep(0.05)
+        assert asyncio.all_tasks() == before
+    assert f"could not record that {HOST} asked for less (HTTP 503)" in caplog.text
+
+
 async def test_a_command_does_not_wait_out_a_long_pause(sessions: Sessions) -> None:
     await ask(make(sessions), BUSY)
     clock = SkippingClock()

@@ -12,11 +12,11 @@ trouble does. Without the database no request goes out.
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Final
+from typing import Any, Final
 
 from sqlalchemy import bindparam, func, select, text
 from sqlalchemy.dialects.postgresql import JSONB, insert
@@ -300,9 +300,10 @@ class SharedPace:
 
     async def answered(self, host: str, policy: HostPolicy, turn: Turn, answer: Answer) -> None:
         if not answer.refused:
-            await self._patiently(
+            record = self._patiently(
                 host, lambda session: self._record(session, host, policy, turn, answer)
             )
+            await (self._to_the_end(host, answer, record) if answer.asks_for_less else record)
             return
         # First what needs no database: this caller asks no more, and the log says why.
         reason = self._closed[host] = clean(answer.reason)
@@ -346,6 +347,31 @@ class SharedPace:
                         if everyone
                         else "",
                         reason,
+                        extra={"host": host},
+                    )
+            raise
+
+    async def _to_the_end(
+        self, host: str, answer: Answer, record: Coroutine[Any, Any, None]
+    ) -> None:
+        """Record what the host asks of every process, also when this one is being stopped."""
+        recording, caller = asyncio.create_task(record), asyncio.current_task()
+        try:
+            if caller is not None and caller.cancelling():
+                raise asyncio.CancelledError
+            await asyncio.shield(recording)
+        except asyncio.CancelledError:
+            try:
+                await asyncio.wait({recording}, timeout=LAST_WORDS_SECONDS)
+            finally:  # also when it is stopped a second time
+                stored = recording.done() and recording.exception() is None
+                recording.cancel()
+                if not stored:
+                    logger.error(
+                        "could not record that %s asked for less (%s); the other processes go "
+                        "on at their rate",
+                        host,
+                        clean(answer.reason),
                         extra={"host": host},
                     )
             raise
