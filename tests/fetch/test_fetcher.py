@@ -1294,7 +1294,8 @@ async def test_a_refusal_does_not_wait_for_a_body_that_never_ends(
     async def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(202, headers=WAF, stream=PartOfABody(b"no", None))
 
-    result = await Harness(handler).fetcher.fetch(SRU_URL)
+    async with asyncio.timeout(5):  # or a mistake here would hang the suite
+        result = await Harness(handler).fetcher.fetch(SRU_URL)
     assert (result.outcome, result.body) == (FetchOutcome.BLOCKED, b"no")
 
 
