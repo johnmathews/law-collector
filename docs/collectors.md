@@ -806,8 +806,8 @@ recover. Both are short, so triage waits seconds behind them at most.
   back; one queued before the retention cutoff and run after it does nothing. A dead run job is recovered first, in the same pass, so its
   lock no longer hides the source. `lawc publish <run_id>` does the same by hand, with
   no cap ([pipeline §8](pipeline.md#8-held-and-quarantined-runs)). A run a person
-  stopped on purpose (`docker stop` on a backfill's one-off container) looks the same,
-  so `lawc runs cancel <run_id>` (W34, `lawc.runs.cancel`) marks it `cancelled` under
+  stopped on purpose while it published (`docker stop` on a backfill's one-off container) looks
+  the same; one stopped while it collected closes itself as `cancelled`. So `lawc runs cancel <run_id>` (W34, `lawc.runs.cancel`) marks it `cancelled` under
   the source's run lock: the sweep, a publish job already queued for it and `lawc
   publish` all take only `succeeded` runs with no verdict, so none publishes it. It
   refuses while the lock is held, and a run that already has a verdict

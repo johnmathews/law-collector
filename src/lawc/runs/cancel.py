@@ -1,9 +1,10 @@
 """`lawc runs cancel <run_id>`: end a run that was stopped by hand, so nothing publishes it.
 
-Stopping a backfill's one-off container (`docker stop`) ends its process but not its run:
-a run stopped after discovery is left `succeeded`, with no verdict and with its staged
-items, which is exactly what the dead-publish sweep (`lawc.runs.jobs.find_dead_publishes`)
-looks for, and within five minutes the worker would publish what it staged. `cancel_run`
+A backfill's one-off container that is stopped (`docker stop`) while it collects closes its
+run itself. One stopped while it publishes leaves the run `succeeded`, with no verdict and
+with its staged items, which is exactly what the dead-publish sweep
+(`lawc.runs.jobs.find_dead_publishes`) looks for, and within five minutes the worker would
+publish what it staged. A killed one leaves it `running`. `cancel_run`
 marks such a run `cancelled`, which the sweep, `lawc publish` and the publish job's
 `republish_run` all leave alone (they only take `succeeded` runs with no verdict).
 

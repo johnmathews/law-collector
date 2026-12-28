@@ -155,9 +155,9 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
   (measured), and it can be 21.
 - Postgres can also hold the rows of a try whose answer was lost. The refusal then waits for them,
   and that can take longer than 25 seconds.
-- **A worker that is stopped meanwhile** tries for 10 more seconds. If that fails, the log names the
-  command that closes the host by hand. A container of `lawc run` or `lawc backfill` does not
-  hear `docker stop`: it goes on until Docker kills it, and does not write that line.
+- **A process that is stopped meanwhile** tries for 10 more seconds: the worker, `lawc run`,
+  `lawc backfill` and `lawc compare`. If that fails, the log names the command that closes the host by
+  hand. Docker kills a container 10 seconds after `docker stop`, so give it a minute (`-t 60`).
 
 A closed host raises `HostClosedError` before any request. A run then stops at once
 ([collectors §6](collectors.md#6-runs)). A request already on its way cannot be called back.

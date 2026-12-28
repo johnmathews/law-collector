@@ -81,7 +81,8 @@ count or be compared or that is for backfill only in `lawc run`, a run that is n
 run already judged for `runs cancel`, a run `reparse` or `backfill --reuse-run` refuses,
 `keys demo` without LAWC_ENV=local, an account command refused: a taken email, an unknown
 one, a password too short or typed differently twice, `accounts demo` without
-LAWC_ENV=local); 3 the source is busy (a run is in progress or already queued).
+LAWC_ENV=local); 3 the source is busy (a run is in progress or already queued); 143 `run`,
+`backfill` or `compare` was stopped by SIGTERM.
 """
 
 import argparse
@@ -89,8 +90,9 @@ import asyncio
 import getpass
 import json
 import logging
+import signal
 import sys
-from collections.abc import Sequence
+from collections.abc import Coroutine, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -169,6 +171,7 @@ from lawc.runs.worker import run_worker
 log = logging.getLogger("lawc.cli")
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_BUSY = 0, 1, 2, 3
+EXIT_STOPPED = 128 + signal.SIGTERM  # as a shell reports a process that SIGTERM ended
 ONBOARDING = "docs/sources/README.md"
 
 
@@ -1332,6 +1335,39 @@ def _log_to_stderr(settings: Settings) -> None:
     logging.getLogger("httpx2").setLevel(logging.WARNING)
 
 
+async def _until_stopped(work: Coroutine[Any, Any, int]) -> int:
+    """`work`, for a command that asks a portal: SIGTERM (`docker stop`) cancels it. Its run
+    is then closed as `cancelled`, and a refusal it just met still gets into the record. A
+    second signal gets the default action."""
+    log = logging.getLogger("lawc.runs")
+    loop, task, stopping = asyncio.get_running_loop(), asyncio.ensure_future(work), False
+
+    def stop() -> None:
+        nonlocal stopping
+        stopping = True
+        loop.remove_signal_handler(signal.SIGTERM)
+        log.warning("stopping, as SIGTERM asks: no new request, and the run ends as cancelled")
+        task.cancel()
+
+    loop.add_signal_handler(signal.SIGTERM, stop)
+    try:
+        return await task
+    except asyncio.CancelledError:
+        if not stopping:
+            raise
+    except Exception as error:
+        if not stopping:
+            raise
+        log.error(
+            "stopped, but the run could not be closed (%s); when the database is back, "
+            "`lawc runs cancel RUN_ID` closes it",
+            type(error).__name__,
+        )
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+    return EXIT_STOPPED
+
+
 async def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "replay":
         return _replay(args)
@@ -1353,9 +1389,9 @@ async def _dispatch(args: argparse.Namespace) -> int:
     if args.command in LOGGED_ONE_OFFS:
         _log_to_stderr(settings)
     if args.command in {"run", "backfill"}:
-        return await _run_or_backfill(args, settings)
+        return await _until_stopped(_run_or_backfill(args, settings))
     if args.command == "compare":
-        return await _compare(args, settings)
+        return await _until_stopped(_compare(args, settings))
     if args.command == "release":
         return await _release(args, settings)
     if args.command == "reparse":

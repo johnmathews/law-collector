@@ -6,7 +6,9 @@ here asks a real portal."""
 import asyncio
 import itertools
 import json
+import os
 import shutil
+import signal
 import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -20,6 +22,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from lawc.db.models import Run, RunStatus
 from lawc.db.models.fetch import FetchHost
 from lawc.db.session import create_session_factory
 from lawc.fetch import HostPolicy
@@ -45,6 +48,7 @@ def gaps(times: list[float]) -> list[float]:
 
 
 RUN_SCRIPT = Path(__file__).with_name("run_process.py")
+CLI_SCRIPT = Path(__file__).with_name("cli_process.py")
 TOY = Path(__file__).resolve().parents[1] / "collectors" / "toy_source"
 
 
@@ -291,6 +295,19 @@ async def test_a_process_survives_a_postgres_that_goes_away(
         assert await session.scalar(text("SELECT sum(requests) FROM fetch_slot")) is not None
 
 
+def toy_source(directory: Path, name: str, portal: Portal) -> Path:
+    """The toy source, asking `portal` at `/<name>/`."""
+    source = directory / name
+    shutil.copytree(TOY, source, ignore=shutil.ignore_patterns("__pycache__"))
+    for file in ("source.toml", "collector.py"):
+        code = (source / file).read_text(encoding="utf-8")
+        code = code.replace("https://toy.example.test", f"{portal.base}/{name}")
+        code = code.replace("toy.example.test", HOST)
+        code = code.replace("rate_per_second = 1000", "rate_per_second = 10")
+        (source / file).write_text(code, encoding="utf-8")
+    return source
+
+
 async def test_a_run_that_lost_its_lock_stops_when_another_run_has_it(
     portal: Portal, fresh_database_url: str, tmp_path: Path
 ) -> None:
@@ -298,14 +315,7 @@ async def test_a_run_that_lost_its_lock_stops_when_another_run_has_it(
     meanwhile a second run of the source starts, here over a way that still works."""
 
     async def begin(name: str, database: str) -> asyncio.subprocess.Process:
-        source = tmp_path / name
-        shutil.copytree(TOY, source, ignore=shutil.ignore_patterns("__pycache__"))
-        for file in ("source.toml", "collector.py"):
-            code = (source / file).read_text(encoding="utf-8")
-            code = code.replace("https://toy.example.test", f"{portal.base}/{name}")
-            code = code.replace("toy.example.test", HOST)
-            code = code.replace("rate_per_second = 1000", "rate_per_second = 10")
-            (source / file).write_text(code, encoding="utf-8")
+        source = toy_source(tmp_path, name, portal)
         return await asyncio.create_subprocess_exec(
             sys.executable, str(RUN_SCRIPT), str(source), database, stdout=asyncio.subprocess.PIPE
         )
@@ -336,3 +346,66 @@ async def test_a_run_that_lost_its_lock_stops_when_another_run_has_it(
             if process is not None and process.returncode is None:
                 process.kill()
                 await process.wait()
+
+
+async def lawc_run(tmp_path: Path, portal: Portal, database: str) -> asyncio.subprocess.Process:
+    """`lawc run toy_source`, as a container of its own runs it."""
+    source = toy_source(tmp_path / "sources", "toy_source", portal)
+    return await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(CLI_SCRIPT),
+        str(source.parent),
+        "run",
+        "toy_source",
+        env={**os.environ, "LAWC_ENV": "local", "LAWC_DATABASE_URL": database},
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+
+
+async def test_a_run_that_is_told_to_stop_ends_as_cancelled(
+    portal: Portal, sessions: Sessions, fresh_database_url: str, tmp_path: Path
+) -> None:
+    """`docker stop` sends SIGTERM. Without an answer to it the process is killed later, and
+    its run stays `running`."""
+    process = await lawc_run(tmp_path, portal, fresh_database_url)
+    try:
+        await more(portal, 5, "toy_source")
+        process.send_signal(signal.SIGTERM)
+        async with asyncio.timeout(15):
+            _, logged = await process.communicate()
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    assert process.returncode == 128 + signal.SIGTERM, logged.decode()[-2000:]
+    assert "Traceback" not in logged.decode()
+    async with sessions() as session:
+        [run] = await session.scalars(select(Run))
+        assert (run.status, run.error) == (RunStatus.CANCELLED, "cancelled")
+        assert run.finished_at is not None
+
+
+async def test_a_stopped_run_names_the_command_for_a_refusal_it_cannot_store(
+    portal: Portal, fresh_database_url: str, tmp_path: Path
+) -> None:
+    way = Forwarder(fresh_database_url)
+    portal.challenge_at = 5
+    portal.during["/toy_source/docs/D3.json"] = way.cut
+    process = await lawc_run(tmp_path, portal, await way.open())
+    try:
+        async with asyncio.timeout(40):
+            while portal.during:
+                await asyncio.sleep(0.02)
+        await asyncio.sleep(1)  # the refusal arrives, and cannot be stored
+        process.send_signal(signal.SIGTERM)
+        async with asyncio.timeout(30):
+            _, logged = await process.communicate()
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    lines = [json.loads(line)["msg"] for line in logged.decode().splitlines() if line[:1] == "{"]
+    assert any(f"run `lawc rates close {HOST} " in line for line in lines), lines
+    assert any("lawc runs cancel" in line for line in lines), lines
+    assert process.returncode == 128 + signal.SIGTERM

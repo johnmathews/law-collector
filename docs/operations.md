@@ -139,12 +139,13 @@ out of the container's log. To see the documents a source's parser refused so fa
 docker logs lawc-backfill 2>&1 | grep -cE 'document failed at (parse|invalid_document)'
 ```
 
-**Stopping a backfill.** Stopping the container ends the process, not the run: a run
-stopped after discovery stays `succeeded` with no verdict and its staged items, and
-within five minutes the worker's dead-publish sweep publishes what it staged
-([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)). So stop it,
-then cancel its run straight away (`lawc run` printed its id; otherwise the newest run
-of the source):
+**Stopping a backfill.** A backfill that is told to stop while it collects closes its run as
+`cancelled` and ends with exit code 143. Two cases still need `lawc runs cancel`: a run stopped
+while it published stays `succeeded` with no verdict, and within five minutes the worker's
+dead-publish sweep publishes what it staged
+([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)); and a run that Docker had to
+kill, or that could not reach the database, stays `running`. So always run both commands. The
+second changes nothing when the run is cancelled already (the first log line has its `run_id`):
 
 ```bash
 docker stop -t 60 lawc-backfill
@@ -421,11 +422,11 @@ and go on alone. In production they never do. Wrong settings stop them everywher
 - **A lower ceiling in a new release.** A container that still runs an older image keeps the old
   ceiling. So set the lower rate with `lawc rates set` too.
 
-**When the log says `could not record that <host> refused a request`,** the worker was stopped while
-Postgres was away, and the other processes do not know of the refusal. Close the portal by hand with the
-command that the line names, with your name in place of `WHO`. A container of `lawc run` or
-`lawc backfill` does not write that line when it is stopped. So after an outage look in its log for
-`refused a request` too, and close the portal when `lawc rates` does not show it as closed.
+**When the log says `could not record that <host> refused a request`,** the worker, a run or a
+backfill was stopped while Postgres was away, and the other processes do not know of the refusal. Close
+the portal by hand with the command that the line names, with your name in place of `WHO`. A process
+that was killed writes no such line. So after an outage look in its log for `refused a request` too, and
+close the portal when `lawc rates` does not show it as closed.
 
 ## 3. Migrations
 
