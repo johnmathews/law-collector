@@ -181,7 +181,7 @@
               "datasourceUid": "cethp6u3gnwg0b",
               "model": {
                 "editorMode": "code",
-                "expr": "max by (host) (lawc_fetch_host_closed)",
+                "expr": "max by (portal) (label_replace(lawc_fetch_host_closed, \"portal\", \"$1\", \"exported_host\", \"(.+)\"))",
                 "instant": true,
                 "intervalMs": 1000,
                 "legendFormat": "__auto",
@@ -240,7 +240,7 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.host }}: law-collector sends this portal no request any more, after a bot check, a 403 or `lawc rates close`. Never work around it. `lawc rates` says why; only the owner opens it again, with `lawc rates open`",
+            "summary": "{{ $labels.portal }}: law-collector sends this portal no request any more, after a bot check, a 403 or `lawc rates close`. Never work around it. `lawc rates` says why; only the owner opens it again, with `lawc rates open`",
             "description": "lawc_fetch_host_closed is 1 while the portal is closed in fetch_host. The worker reads it every 30 seconds, so a portal that a backfill container closed shows up too. Every process stops asking it, and a run that needs it stops as failed. Its collected files stay for --reuse-run. law-collector docs/fetch-layer.md section 3 and docs/operations.md section 2."
           },
           "notification_settings": {

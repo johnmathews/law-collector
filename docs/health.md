@@ -432,6 +432,10 @@ The held rule is not in the M1 plan's list; it is there because a held run publi
 nothing until the owner acts, and otherwise the owner would hear of it only 36 hours
 later, from the stale rule.
 
+**Labels.** The home server's Prometheus adds its own `host`, `hostname`, `instance`, `job` and `role`
+to every series, and renames a metric's own `host` to `exported_host`. So no rule or panel groups by one
+of the five (a test checks), and "portal closed" copies `exported_host` into `portal`.
+
 **Notification text.** Each rule's `summary` is the whole message, one line, such as
 `nl_bwb: no publishable run for 41 h`. A value is read only inside
 `{{ with $values.A }}…{{ else }}[no data]{{ end }}`: when Prometheus cannot be reached,
