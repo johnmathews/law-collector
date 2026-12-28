@@ -23,8 +23,13 @@ the alert "portal closed". The [design](../docs/specs/261228-request-rates.md) h
 
 **Found on the way:**
 
-- An impossible date in `Retry-After` raised an error before the bot check in the same answer was
-  noted. A refusal now closes the portal whatever its other headers say.
+- **Three ways to lose a bot check,** found by reviews: an impossible date in `Retry-After`, a body that
+  breaks off or cannot be unpacked, and a Postgres that is away at that moment. A refusal now counts
+  from its status and headers, goes into the log first, and is stored however long that takes.
+- **Each download from the EU would have been a "problem".** It is a redirect and then the file, and the
+  record counted the redirect as an error. About 42,000 false rows were on their way.
+- **Two requests at once after a wait for the row.** The statement read the clock before it got the
+  row. It now locks the row first.
 - A review found that a portal's header text could steer the terminal that shows it, and that a page
   could make the repair agent slow a portal down for every run. Unprintable characters are now stored
   as spaces, and the agent's server errors are no sign of strain.

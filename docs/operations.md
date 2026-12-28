@@ -377,7 +377,21 @@ somebody closed it. Every process has stopped asking it.
    portal is closed and for the staging retention after it opened (§10.5).
 
 **Ask a portal from the server,** with `exec worker` as above. A laptop cannot see the server's pace,
-nor that a portal is closed. `lawc discover` and `lawc count` warn when they reach no database.
+nor that a portal is closed. There `lawc discover` and `lawc count` warn when they reach no database,
+and go on alone. In production they never do.
+
+**What `lawc rates` does not reach:**
+
+- **A container started on an image from before W61** (migration `0009`). It keeps its own pace beside
+  the others, ignores a closed portal and records no bot check. Stop it before closing a portal counts
+  for everything, and continue it with `--reuse-run <run id>`.
+- **A lower ceiling in a new release.** A container that still runs an older image keeps the old
+  ceiling. So set the lower rate with `lawc rates set` too.
+- **A pause that the portal asked for.** No command ends it early.
+
+**When the log says `could not record that <host> refused a request`,** the process was stopped while
+Postgres was away, and the other processes do not know of the refusal. Close the portal by hand with the
+command that the line names.
 
 ## 3. Migrations
 

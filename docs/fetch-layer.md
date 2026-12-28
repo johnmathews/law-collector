@@ -106,8 +106,8 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
 - **A run checks its run lock before each request,** because Postgres drops the lock with its
   connection, and the run outlives that ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)).
 - **`MemoryPace`** knows one process only. Tests with their own clock use it, and a re-parse, which
-  sends no request. `lawc discover` and `lawc count` fall back to it with a warning when they reach
-  no database.
+  sends no request. Outside production, `lawc discover` and `lawc count` fall back to it with a
+  warning when they reach no database.
 
 [Operations](operations.md#21-a-portals-request-rate) has the commands.
 
@@ -126,12 +126,21 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
   signs start the hour again and do not halve again.
 - **After a change, signs count again after 10 minutes,** so one problem counts once. A refusal
   always counts.
-- **HTTP 300, 204, 404 and 410 are no signs.** They say something about a document.
+- **HTTP 300, 204, 404 and 410 are no signs.** They say something about a document. A redirect that is
+  followed is no problem at all, and not in `fetch_issue`.
 - **The repair agent chooses addresses itself,** and a page it reads can influence that. So a 403
   ends its session only, and its server errors are recorded but are no sign. A bot check, a 429 and a
   `Retry-After` count for everyone.
 - **A trial holds** after 288 slots of five minutes, which is 24 hours of collecting, each with at
   least 75% of the possible requests. Quiet hours do not count.
+
+**A refusal is never lost to something else:**
+
+- It counts from its status and headers. Its body is evidence only: it gets 5 seconds, and may break off.
+- It is written to the log first, and then stored. While Postgres is away the process keeps trying
+  without end, because nobody can ask the host in that time.
+- A process that is stopped meanwhile tries for 10 more seconds. If that fails, the log names the
+  command that closes the host by hand.
 
 A closed host raises `HostClosedError` before any request. A run then stops at once
 ([collectors §6](collectors.md#6-runs)). A request already on its way cannot be called back.
