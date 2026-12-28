@@ -67,9 +67,9 @@ A portal here is one host name. Rates are in **requests per minute**.
 - **A wrong value gives the start rate:** below 1 or above the ceiling. The log says so.
 - **Nothing stays locked.** A turn and a pause are times in the row, and they pass by themselves
   when a process dies. Only a closed host waits for a person.
-- **The cost is small.** Measured on the development machine with 2 to 4 processes at 40 and 180 a
-  minute: a turn takes 12 to 26 ms (median) and the record 4 ms. The pace reached 98% to 99% of the
-  rate.
+- **The cost is small.** Measured on the development machine, with 2 to 4 tasks of one process that
+  share a pace of 40 or 180 a minute: a turn takes 11 to 26 ms (median) and the record 4 ms. They
+  reached at least 98% of the rate. Not measured yet: several processes, and the server.
 - **No database, no request.** When Postgres is slow or restarts, the turn tries again for up to 10
   minutes. After that the run stops as `failed`, and `--reuse-run` continues it. The other queries
   of a run have no such retry today, and this unit does not add one.
