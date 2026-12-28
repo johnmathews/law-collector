@@ -107,6 +107,7 @@ class _Renderer:
         self._past = False  # whether the element of a number that waits has ended
         self._used = 0  # how often the waiting numbers got their text, or a line
         self._formula: Line | None = None  # the last piece, when that is a formula
+        self._shown = ""  # the last character of the line that is not blank
 
     def write(self, text: str | None) -> None:
         if not text:
@@ -114,13 +115,17 @@ class _Renderer:
         if self._waiting and text.strip():
             self._write_number()
         self._settle(text[0])
+        self._append(text)
+
+    def _append(self, text: str) -> None:
         self._buffer.append(text)
+        self._shown = text.rstrip()[-1:] or self._shown
 
     def _write_number(self) -> None:
         if self._formula is not None:
             self._settle(" ")
             self._buffer.append(" ")
-        self._buffer.append(f"{self._take()} ")
+        self._append(f"{self._take()} ")
 
     def _settle(self, following: str) -> None:
         """What comes right behind the last formula is known."""
@@ -136,7 +141,7 @@ class _Renderer:
 
     def newline(self) -> None:
         line = collapse("".join(self._buffer))
-        self._buffer, self._formula = [], None
+        self._buffer, self._formula, self._shown = [], None, ""
         if line:
             self.lines.append(line)
 
@@ -166,8 +171,9 @@ class _Renderer:
             del self._waiting[place]
 
     def formula(self, element: ET.Element) -> None:
-        # A few pieces are enough to see a slash with a space behind it.
-        before = "" if self._waiting else "".join(self._buffer[-4:])
+        before = "" if self._waiting or not self._buffer else self._buffer[-1][-1]
+        if before.isspace():
+            before = f"{self._shown} "  # a slash counts, also with a space behind it
         line = formula(element, before, self._leaf)
         if not line.text:
             return
@@ -176,7 +182,7 @@ class _Renderer:
         if self._formula is not None:  # two formulas right behind each other
             self._settle(line.text.lstrip()[:1])
             self._buffer.append(" ")
-        self._buffer.append(line.text)
+        self._append(line.text)
         self._formula = line
 
     def _leaf(self, element: ET.Element) -> str | None:

@@ -476,6 +476,17 @@ def test_no_level_reads_all_that_is_inside_it_again(
     assert looks < 15_000
 
 
+@pytest.mark.parametrize("empty", ["<FORMULA/>", "<HT/><FORMULA/>", "<FORMULA/> "])
+def test_a_long_text_is_not_read_again_for_every_formula_behind_it(empty: str) -> None:
+    text = "word " * 1_000_000
+    start = time.process_time()
+    assert lines(f"<P>{text}/ {empty * 50_000}<FORMULA>{frac('a', 'b')}</FORMULA></P>") == [
+        f"{text}/ (a / b)"
+    ]
+    # Copying the text for each one is 250 GB, and takes over 5 seconds.
+    assert time.process_time() - start < 2
+
+
 # --- no character is lost ---------------------------------------------------------------- #
 
 _TAGS = "EXPR HT FT FRACTION DIVIDEND DIVISOR IND EXPONENT SUM PRODUCT INTEGRAL UNDER OVER ROOT"

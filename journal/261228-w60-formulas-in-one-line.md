@@ -56,6 +56,15 @@ see that, because it only made formulas that stand alone:
   the stored files were read again; one version made headings of `2ab`, another of
   `98 tot en met 110`.
 
+The next round found four more, again where things meet:
+
+- **A number was lost without a log line.** `100` in front of a fraction that itself starts with
+  a fraction of figures became nothing. The random test compared values and never made this
+  shape. It makes it now, and it also compares every figure of the formula with the line.
+- **A displayed formula that ends in a word** was glued to the next one: `m = 5 kgwhere m`.
+- **A slash with a space behind it** in front of a formula: `y / a / b` for `y / (a / b)`.
+- **The formula's own brackets** went: `5 1/2` for `5(1/2)`.
+
 Two lessons:
 
 - **"All stored files" was not all.** The list held the files of published texts and those of one
