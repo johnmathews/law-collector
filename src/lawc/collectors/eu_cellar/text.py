@@ -17,9 +17,11 @@ first appears. Units of the act itself get their paths before those of a file it
 
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
 from dataclasses import dataclass, field
 
 from lawc.collectors.base import NormalizedProvision
+from lawc.collectors.eu_cellar.formulas import FORMULAS, formula
 
 INLINE = frozenset(
     {
@@ -76,8 +78,8 @@ def quotation_mark(code: str | None) -> str:
 
 
 def has_loose_text(element: ET.Element) -> bool:
-    """Whether the element holds text between its children: words, a quotation mark, a
-    number, or the marks of its list items."""
+    """Whether the element holds text between its children: words, also in inline markup, a
+    quotation mark, a number, or the marks of its list items."""
     return bool(
         (element.text and element.text.strip())
         or (element.tag == "LIST" and element.get("TYPE") in _LIST_MARKS)
@@ -85,9 +87,15 @@ def has_loose_text(element: ET.Element) -> bool:
             child.tag in _PREFIXES
             or child.tag in _QUOTATION_MARKS
             or (child.tail and child.tail.strip())
+            or (child.tag in INLINE and any(text.strip() for text in child.itertext()))
             for child in element
         )
     )
+
+
+def _is_sentence(element: ET.Element) -> bool:
+    """Whether a formula in the element stands among words."""
+    return element.tag in INLINE or has_loose_text(element)
 
 
 class _Renderer:
@@ -98,12 +106,17 @@ class _Renderer:
         self._waiting: list[str] = []  # numbers and marks to go in front of the next text
         self._past = False  # whether the element of a number that waits has ended
         self._used = 0  # how often the waiting numbers got their text, or a line
+        self._beside: str | None = None  # the last formula, for text right behind it
 
     def write(self, text: str | None) -> None:
         if not text:
             return
         if self._waiting and text.strip():
             self._buffer.append(f"{self._take()} ")
+        if self._beside is not None:
+            if text[0].isalnum():
+                self._buffer[-1] = self._beside
+            self._beside = None
         self._buffer.append(text)
 
     def _take(self) -> str:
@@ -114,7 +127,7 @@ class _Renderer:
 
     def newline(self) -> None:
         line = collapse("".join(self._buffer))
-        self._buffer = []
+        self._buffer, self._beside = [], None
         if line:
             self.lines.append(line)
 
@@ -143,16 +156,73 @@ class _Renderer:
         if self._used == used:
             del self._waiting[place]
 
+    def formula(self, element: ET.Element) -> None:
+        if self._beside is not None:
+            self.write(" ")  # two formulas right behind each other
+        before = self._buffer[-1][-1] if self._buffer and not self._waiting else ""
+        text, beside = formula(element, before, self._leaf)
+        if text:
+            self.write(text)
+            self._beside = beside
+
+    def _leaf(self, element: ET.Element) -> str | None:
+        """The text of what stands in a formula but is no part of one."""
+        if element.tag in _QUOTATION_MARKS:
+            return quotation_mark(element.get("CODE"))
+        if element.tag == "NOTE":
+            self._note(element)
+            return ""
+        return None
+
+    def _note(self, element: ET.Element) -> None:
+        lines, notes = render_notes(element)
+        note = collapse(" ".join(lines))
+        self.notes += [note, *notes] if note else notes
+
+    def number(self, element: ET.Element) -> str:
+        """The text of a number, on one line."""
+        self._inline(element)
+        return collapse("".join(self._buffer))
+
+    def _inline(self, element: ET.Element) -> None:
+        self.write(element.text)
+        for child in element:
+            if child.tag in FORMULAS:
+                self.formula(child)
+            elif child.tag in _QUOTATION_MARKS:
+                self.write(quotation_mark(child.get("CODE")))
+            else:
+                self._inline(child)
+            self.write(child.tail)
+
+    def children(self, element: ET.Element, mark: str | None = None) -> None:
+        """The element's children. A formula that is a block of its own gets a line; one
+        with text beside it stays in that line."""
+        block: bool | None = None
+        for child in element:
+            if child.tag in FORMULAS:
+                if block is None:
+                    block = not _is_sentence(element)
+                own_line = block and child.get("TYPE") != "INLINE"
+                if own_line:
+                    self.newline()
+                self.formula(child)
+                if own_line:
+                    self.newline()
+                self.write(child.tail)
+            elif mark is not None and child.tag == "ITEM" and child.find(".//NO.P") is None:
+                self._item(child, mark)
+            else:
+                self.walk(child)
+
     def walk(self, element: ET.Element) -> None:
         tag = element.tag
         if tag == "NOTE":
-            lines, notes = render_notes(element)
-            note = collapse(" ".join(lines))
-            self.notes += [note, *notes] if note else notes
+            self._note(element)
             self.write(element.tail)
             return
         if tag in _PREFIXES:
-            self._number(collapse("".join(element.itertext())))
+            self._number(_Renderer().number(element))
             self.write(element.tail)
             return
         if tag in _QUOTATION_MARKS:
@@ -178,11 +248,7 @@ class _Renderer:
         waiting, used = len(self._waiting), self._used
         self.write(element.text)
         mark = _LIST_MARKS.get(element.get("TYPE", "")) if tag == "LIST" else None
-        for child in element:
-            if mark is not None and child.tag == "ITEM" and child.find(".//NO.P") is None:
-                self._item(child, mark)
-            else:
-                self.walk(child)
+        self.children(element, mark)
         if not inline:
             self.newline()
             if len(self._waiting) > (waiting if self._used == used else 0):
@@ -199,9 +265,11 @@ def render_notes(element: ET.Element | None) -> tuple[list[str], list[str]]:
     """The element's text as lines, and its footnotes' texts."""
     renderer = _Renderer()
     if element is not None:
-        renderer.write(element.text)
-        for child in element:
-            renderer.walk(child)
+        if element.tag in FORMULAS:
+            renderer.formula(element)
+        else:
+            renderer.write(element.text)
+            renderer.children(element)
         renderer.finish()
     return renderer.lines, renderer.notes
 
@@ -223,6 +291,7 @@ class Units:
     def __init__(self) -> None:
         self._units: list[_Unit] = []
         self._txt: _Unit | None = None
+        self._counts: Counter[tuple[str, bool]] = Counter()
 
     def add(
         self,
@@ -239,6 +308,7 @@ class Units:
         still has a fixed place; `included` says it comes from a file that the act's own
         text includes."""
         self._units.append(_Unit(kind, number, heading, path, included, list(lines), list(notes)))
+        self._counts[kind, included] += 1
 
     def text(self, lines: list[str], notes: list[str]) -> None:
         if not lines and not notes:
@@ -249,8 +319,9 @@ class Units:
         self._txt.lines += lines
         self._txt.notes += notes
 
-    def count(self, kind: str) -> int:
-        return sum(unit.kind == kind for unit in self._units)
+    def count(self, kind: str, *, included: bool) -> int:
+        """How many units of a kind there are: the act's own, or with the included ones."""
+        return self._counts[kind, False] + (self._counts[kind, True] if included else 0)
 
     def provisions(self) -> list[NormalizedProvision]:
         """The units with a text, in document order."""
