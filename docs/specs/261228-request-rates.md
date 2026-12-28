@@ -73,16 +73,16 @@ A portal here is one host name. Rates are in **requests per minute**.
 - **No database, no request.** When Postgres is slow or restarts, the turn tries again for up to 10
   minutes. After that the run stops as `failed`, and `--reuse-run` continues it. The other queries
   of a run have no such retry today, and this unit does not add one.
-- **`lawc discover` and `lawc count`** use the shared pace too. Without a reachable database they
-  print a warning and use the start rate alone. A laptop cannot see what the server has closed, so
-  the onboarding steps say: ask a portal from the server.
+- **`lawc discover`, `lawc count` and `lawc compare`** use the shared pace too. The first two also work
+  without a reachable database: they print a warning and use the start rate alone. A laptop cannot
+  see what the server has closed, so the onboarding steps say: ask a portal from the server.
 - **Requests are evenly spaced.** The burst of two on the Dutch document server goes away.
 
 ## 5. What makes a portal slow down or stop
 
 | Sign | What happens | How it ends |
 | --- | --- | --- |
-| A bot check, or a 403 to a run | the host closes for every process, and an alert goes out | `lawc rates open` |
+| A bot check, or a 403 to a run or a command | the host closes for every process, and an alert goes out | `lawc rates open` |
 | 429, or a `Retry-After` | every process pauses as long as the portal asks, and the rate goes back | by itself |
 | Within 10 minutes: at least 3 server errors or timeouts, and at least 1 in 5 requests | the rate goes back | by itself |
 
@@ -95,8 +95,9 @@ A portal here is one host name. Rates are in **requests per minute**.
   3% of ten minutes at 40 a minute.
 - **HTTP 300, 204, 404 and 410 are no signs.** They say something about a document. All 32 traceable
   download errors of the EU run of 26 December were HTTP 300.
-- **A 403 to the repair agent or to `lawc discover`** ends that session only: they can ask for an
-  address that a run never would.
+- **A 403 to the repair agent** ends that session only: the agent chooses addresses itself, so it can
+  ask for one that no run would. The commands ask only what a source's own code asks, so there a 403
+  closes the host.
 
 **What a run does:**
 
@@ -105,7 +106,8 @@ A portal here is one host name. Rates are in **requests per minute**.
   `--reuse-run` can continue. Today they go after three days.
 - **Pause:** it waits, up to an hour at a time and three hours in all. These are the limits of
   `eu_cellar` today; now they hold for every host. Past them, the run stops as `failed`.
-- **`lawc discover`, `lawc count` and the repair agent** do not wait longer than 60 seconds.
+- **The three commands and the repair agent** do not wait longer than 60 seconds. `lawc compare` then
+  says that its result is incomplete.
 - **A request already on its way cannot be called back.** No new one starts after the host closes.
 
 **Opening again:** `lawc rates open <host> --rate N --by <who> --why <why>`. N is at most the last
