@@ -14,9 +14,11 @@ Three real ZIPs, byte-identical as CELLAR served them:
 
 import io
 import re
+import weakref
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import pytest
 
@@ -438,6 +440,34 @@ def test_the_element_bound_holds_under_a_picture_name(monkeypatch: pytest.Monkey
     monkeypatch.setattr(_xml, "MAX_ELEMENTS", 10)
     with pytest.raises(ParseError, match="elements, more than 10"):
         read_formex(hidden(act()))
+
+
+def test_what_was_read_by_name_is_freed_before_it_is_read_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The counts start again, so a tree still held would double the memory bound."""
+    trees: list[weakref.ref[ET.Element]] = []
+    held: list[bool] = []
+    text, by_content = formex._text, formex._files_by_content
+
+    def recorded_text(archive: formex.FormexZip, name: str) -> ET.Element:
+        root = text(archive, name)
+        trees.append(weakref.ref(root))
+        return root
+
+    def recorded_by_content(archive: formex.FormexZip, why: str) -> tuple[ET.Element, list[str]]:
+        held.extend(tree() is not None for tree in trees)
+        return by_content(archive, why)
+
+    monkeypatch.setattr(formex, "_text", recorded_text)
+    monkeypatch.setattr(formex, "_files_by_content", recorded_by_content)
+    files = {
+        "X.doc.xml": sheet(("0001", "X.xml"), ("0001.0001", "Y.xml")),
+        "X.xml": annex("0001.0001", "Annex text."),
+        "Y.xml": act(),
+    }
+    assert paths(zipped(files)) == ["art_1", "anx_1"]
+    assert held == [False]
 
 
 def test_what_was_read_by_name_is_not_counted_twice(monkeypatch: pytest.MonkeyPatch) -> None:

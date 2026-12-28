@@ -354,6 +354,7 @@ def _open(archive: FormexZip) -> tuple[ET.Element, list[str]]:
         if local(act.tag) != _ANNEX:
             return act, files[1:]
         why = f"{files[0]}, listed as the act, is an ANNEX file"
+        del act  # the bounds start again, so its tree may not be held any longer
     descriptor, files = _files_by_content(archive, why)
     act = _text(archive, files[0])
     _check_same_act(descriptor, act)
