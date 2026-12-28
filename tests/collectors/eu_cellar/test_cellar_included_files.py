@@ -18,9 +18,11 @@ import io
 import logging
 import posixpath
 import re
+import sys
 import zipfile
 from collections import Counter
 from collections.abc import Mapping
+from itertools import product
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -29,6 +31,7 @@ import pytest
 from lawc.collectors.base import NormalizedProvision, ParseError
 from lawc.collectors.eu_cellar import _xml, formex
 from lawc.collectors.eu_cellar.formex import FormexZip, declared_family, read_formex
+from lawc.collectors.eu_cellar.text import has_loose_text
 
 RECORDED = Path(__file__).with_name("recorded")
 FIXTURES = Path(formex.__file__).with_name("fixtures")
@@ -160,7 +163,7 @@ def _runs(element: ET.Element) -> list[str]:
 
 
 def _letters(text: str) -> str:
-    return re.sub(r"\W+", "", text)
+    return re.sub(r"[\W_]+", "", text)
 
 
 FORMEX_ZIPS = sorted(
@@ -445,6 +448,9 @@ def test_a_zip_without_a_sheet_reads_every_text_once() -> None:
     assert texts(body) == {"art_1": "In force.", "anx_1": "Third."}
 
 
+QUOTE, UNQUOTE = '<QUOT.START CODE="2018"/>', '<QUOT.END CODE="2019"/>'
+
+
 def notice(contents: str, title: str = "") -> str:
     heading = f"<TITLE><TI><P>{title}</P></TI></TITLE>" if title else ""
     return f"<GENERAL {SCHEMA}>{head('0001')}{heading}<CONTENTS>{contents}</CONTENTS></GENERAL>"
@@ -506,6 +512,11 @@ def notice(contents: str, title: str = "") -> str:
             "\u2014 ANNEX III\nBody.\n\u2014 End.",
             id="after a dash",
         ),
+        pytest.param(
+            f"<P><HT TYPE='BOLD'>Annex III is replaced by:</HT>{include('two.xml')}</P>",
+            "Annex III is replaced by:\nANNEX III\nBody.",
+            id="after words in bold",
+        ),
     ],
 )
 def test_a_file_included_in_a_text_is_part_of_that_text(contents: str, expected: str) -> None:
@@ -536,6 +547,131 @@ def test_an_annex_included_between_the_blocks_is_an_annex() -> None:
 
 def _article(number: str, text: str) -> str:
     return f'<ARTICLE IDENTIFIER="{number}"><ALINEA>{text}</ALINEA></ARTICLE>'
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        (QUOTE, UNQUOTE, "\u2018\nANNEX III\nBody.\n\u2019"),
+        ("It reads: ", " From 1 May.", "It reads:\nANNEX III\nBody.\nFrom 1 May."),
+        ("<HT>It reads:</HT>", "", "It reads:\nANNEX III\nBody."),
+    ],
+)
+def test_an_include_with_text_beside_it_is_text_also_beside_an_article(
+    before: str, after: str, expected: str
+) -> None:
+    # The block holds an article of the act itself, so it is read piece by piece (W60).
+    contents = f"<P>{before}{include('two.xml')}{after}{_article('001', 'In force.')}</P>"
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": notice(contents),
+        "two.xml": annex("0001.0001", "Body.", title="ANNEX III"),
+    }
+    assert texts(zipped(files)) == {"txt": expected, "art_1": "In force."}
+
+
+def test_the_text_between_two_articles_is_one_line() -> None:
+    between = "Text <HT>in bold</HT>, <DATE>1 May</DATE> and <FORMULA>a = b</FORMULA>."
+    contents = f"{_article('001', 'One.')}{between}{_article('002', 'Two.')}"
+    files = {"a.doc.xml": sheet(), "act.xml": notice(contents)}
+    assert texts(zipped(files))["txt"] == "Text in bold, 1 May and a = b."
+
+
+def test_the_text_behind_a_block_between_two_articles_is_kept() -> None:
+    between = "In front <P>a block</P> behind <HT>it</HT>."
+    contents = f"{_article('001', 'One.')}{between}{_article('002', 'Two.')}"
+    files = {"a.doc.xml": sheet(), "act.xml": notice(contents)}
+    assert texts(zipped(files))["txt"] == "In front\na block\nbehind it."
+
+
+def _calls(contents: str) -> int:
+    """How many function calls it takes to read an act with these contents."""
+    body = zipped({"a.doc.xml": sheet(), "act.xml": notice(contents)})
+    calls = 0
+
+    def count(_frame: object, event: str, _argument: object) -> None:
+        nonlocal calls
+        calls += event in ("call", "c_call")
+
+    sys.setprofile(count)
+    try:
+        read_formex(body)
+    finally:
+        sys.setprofile(None)
+    return calls
+
+
+# What stands beside an element at every level: in front of what is inside it, and behind.
+_BESIDE = (
+    ("", ""),
+    ("w ", " w"),
+    ("<HT>w</HT>", "<HT/>"),
+    ("", "<OVER/>b"),
+    ("b<OVER/>", ""),
+    ("<ROOT/>", ""),
+    ("<NO.P>1.</NO.P>", ""),
+    ("", "<FORMULA>a</FORMULA>"),
+    ("", '<ARTICLE IDENTIFIER="002"><ALINEA>y</ALINEA></ARTICLE>'),
+)
+
+
+@pytest.mark.parametrize(
+    "nested",
+    [
+        # Elements that hold themselves in the stored files, or that the reader treats apart.
+        *("P", "HT", "FT", "TXT", "EXPR", "IND", "EXPONENT", "ROOT", "OVERLINE", "SUM"),
+        *("FORMULA", "FUNCTION", "NOTE", "QUOT.S", "GR.SEQ", "BLK", "NP", "DIVISION"),
+        *("CONTENTS", "ALINEA", "PARAG", "CONSID", "ARTICLE", "TITLE", "OTHER"),
+        "FRACTION DIVIDEND/<DIVISOR>2</DIVISOR>",
+        "LIST ITEM",
+        "DLIST DLIST.ITEM DEFINITION",
+        "TBL CORPUS ROW CELL",
+    ],
+)
+def test_the_work_follows_the_size_however_deep_an_element_holds_itself(nested: str) -> None:
+    # Three times a level read all that was inside it again: seconds for a small made-up file.
+    names, _, last = nested.partition("/")
+    opening = "".join(f"<{name}>" for name in names.split())
+    closings = [f"</{name}>" for name in reversed(names.split())]
+    closing = "".join([closings[0], last, *closings[1:]])
+    article = '<ARTICLE IDENTIFIER="001"><ALINEA>x</ALINEA></ARTICLE>'
+    for (front, behind), item in product(_BESIDE, ("<HT/>", "<HT>w</HT> ")):
+        level = (opening + front, item, behind + closing)
+        for around in "{}", "<P><FORMULA>{}</FORMULA></P>":
+            both, wide, deep = (
+                _calls(around.format(level[0] * d + level[1] * w + level[2] * d) + article)
+                for d, w in ((30, 200), (1, 200), (30, 1))
+            )
+            assert both < 1.7 * (wide + deep), level
+
+
+@pytest.mark.parametrize("tag", ["P", "HT"])
+def test_every_element_is_looked_at_once_however_deep_it_stands(
+    tag: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Whether an article stands further in was asked again at every level (W60).
+    looked: Counter[int] = Counter()
+
+    def counted(element: ET.Element) -> bool:
+        looked[id(element)] += 1
+        return has_loose_text(element)
+
+    monkeypatch.setattr("lawc.collectors.eu_cellar.formex.has_loose_text", counted)
+    deep = f"<{tag}><HT><HT/></HT>" * 100 + _article("001", "One.") + f"</{tag}>" * 100
+    files = {"a.doc.xml": sheet(), "act.xml": notice(deep)}
+    assert texts(zipped(files)) == {"art_1": "One."}
+    assert max(looked.values()) <= 2
+
+
+def test_an_included_annex_does_not_count_for_the_acts_own() -> None:
+    own = f"<ANNEX>{'<TITLE><TI><P>Annex</P></TI></TITLE>'}<CONTENTS><P>Own.</P></CONTENTS></ANNEX>"
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": notice(f"<P>{include('two.xml')}</P>{own}"),
+        "two.xml": annex("0001.0001", "Body.", title="Appendix"),
+    }
+    found = {p.path: (p.number, p.text) for p in provisions(zipped(files))}
+    assert found == {"anx_1@2": ("1", "Body."), "anx_1": ("1", "Own.")}
 
 
 def test_an_included_text_takes_no_path_of_the_acts_own() -> None:
@@ -592,7 +728,7 @@ def test_text_between_the_units_is_kept() -> None:
     article = '<ARTICLE IDENTIFIER="001"><ALINEA>One.</ALINEA></ARTICLE>'
     body = f"<P>a <HT>b</HT> c {article} d</P>"
     assert texts(zipped({"a.doc.xml": sheet(), "act.xml": notice(body)})) == {
-        "txt": "a\nb\nc\nd",
+        "txt": "a b c\nd",
         "art_1": "One.",
     }
 
@@ -682,6 +818,19 @@ def test_a_name_in_two_other_folders_is_not_guessed() -> None:
         "y/two.xml": annex("0001.0001", "Other."),
     }
     with pytest.raises(ParseError, match="2 text files that nothing lists or includes"):
+        read_formex(zipped(files))
+
+
+def test_a_name_in_another_folder_is_not_used_in_a_zip_with_two_sheets() -> None:
+    # It can be a file of the other act. The include is named as missing, and as nothing
+    # else includes the file, the ZIP is refused.
+    files = {
+        "a.doc.xml": sheet(),
+        "act.xml": act(include("two.xml")),
+        "x/b.doc.xml": sheet(),
+        "x/two.xml": annex("0001.0001", "Of the other act."),
+    }
+    with pytest.raises(ParseError, match="nothing lists or includes"):
         read_formex(zipped(files))
 
 

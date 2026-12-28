@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5, §6: [included files](../../tests/collectors/eu_cellar/test_cellar_included_files.py), [mixed-up names](../../tests/collectors/eu_cellar/test_cellar_mixed_names.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7 ([discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5, §6: [formulas](../../tests/collectors/eu_cellar/test_cellar_formulas.py), [included files](../../tests/collectors/eu_cellar/test_cellar_included_files.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7 ([discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -605,7 +605,8 @@ included, and XHTML gives such a document a `doc_<n>`.
 
 - **Articles** (`ARTICLE` in Formex, `div id="art_N"` in XHTML): `art_<n>`, the number
   from the Formex `IDENTIFIER` without leading zeros (`001` gives `1`, `004a` gives
-  `4a`); the heading is the article's subtitle (`STI.ART`). Articles quoted inside an
+  `4a`); the heading is the article's subtitle (`STI.ART`), after what the label says besides
+  the number (`(renumbered as Article 10)`, W60). Articles quoted inside an
   amendment (`QUOT.S`) are text of the article that quotes them, not provisions. An XHTML
   article line that says anything but the number in the path (`Article 5 (SAA Article 8)`,
   `Article IV`) stays in the text.
@@ -643,6 +644,28 @@ are taken out of the running text and follow the provision's text as `note <n>: 
 first those of its heading, then those of its text, its table cells and its notes (W57).
 In XHTML the consolidation markers (`►B`, `►M1`, `◄`) and the page furniture (the OJ
 header, the disclaimer) are left out. A file with no text is refused (`ParseError`).
+
+**Formulas (W60).** Formex gives a formula as a tree (`FORMULA`), with its signs as codes.
+The reader writes it as one line that keeps the order of calculation:
+
+| In Formex | In the text |
+| --- | --- |
+| a sign: `OP.CMP`, `OP.MATH` | `=` `≠` `<` `>` `≤` `≥` `≈`, `+` `−` `±` `×` `·` `/` |
+| brackets: `EXPR` with a `TYPE` | `( )`, `[ ]`, `{ }`, and vertical bars |
+| a fraction: `FRACTION`, or an empty `OVER` | `a / (b + c)`; `(a / b) x` when something stands right beside it, also in the sentence around the formula; plain numbers `1 1/2` |
+| an index or exponent: `IND`, `EXPONENT` | `x_i`, `x^2`; `10^(n + 1)` when it has more than one term, `x_(1,2)` when it is a decimal or a list |
+| `SUM`, `PRODUCT`, `INTEGRAL` with limits | `∑_(i = 1)^n x_i`, `∏`, `∫` |
+| a root, a bar above | `√(x)`, `√[3](x)`, `overline(x)` |
+
+A formula in a sentence stays in its line; one that is a block has a line of its own. A
+displayed formula (`TYPE="OUTLINE"`) in a sentence has a space on both sides, and no formula
+is glued to a word beside it, unless the publisher ended the formula in the middle of that
+word. Behind a slash or `÷` a fraction gets brackets, also when a space stands between them. `_`
+and `^` get this meaning inside formulas only.
+
+What the reader does not know keeps its text and shows its name in square brackets (`[IE]`),
+with a line in the log. So does a fraction of another form, and a root or bar whose reach is
+not clear: 79 places in some 35,000 formulas of the stored files.
 
 **Schema versions.** `source.toml` lists `formex-01` to `formex-06` and `xhtml`. The Formex schema file changes with each minor release
 (`formex-05.55-20141201`, `formex-06.02.3-20250123`, `formex-06.02.4-20260721` were all
@@ -741,21 +764,25 @@ such an annex held two quotation marks and nothing else. The rules:
 - **The act's own provisions get their paths first.** An included annex 1 is `anx_1@2` when
   the act has an annex 1, also when it comes before that one (42026X1130).
 - **An include in the label of an article** is a `ParseError`: the label becomes the number.
+- **An included annex does not count** when the act's own annexes without a number are counted.
 - **An appendix** can be listed inside its annex. It follows that annex and is read once.
 - **A file both listed and included** is read where it is included.
 - **A file that would be read twice** any other way is a `ParseError`.
 - **A text that nothing lists or includes** is a `ParseError`. Two kinds are left out: the
-  texts of another act, in a ZIP with several description sheets (7 of 161,774 files), and
-  the packing list (root `REQUEST`) in the ZIPs of one 2015 consolidation.
+  texts of another act, in a ZIP with several description sheets (7 of the 161,774 files read
+  for W57), and the packing list (root `REQUEST`) in the ZIPs of one 2015 consolidation.
 - **A file that is named but not in the ZIP** gives a warning in the log with its name, and
   the rest is read (8 files, two acts). When it is the act itself, the files are chosen by
   what they hold, as for mixed-up names, so an annex is never read as the act.
 - **A name** is looked for as given, then in the folder of the file that gives it, then in all
-  folders, where it must be the only one: 16 files have a folder for each of their files.
+  folders, where it must be the only one: 16 files have a folder for each of their files. In
+  a ZIP with several description sheets it is not looked for in other folders: the file there
+  can be another act's.
 - **Two XML files with one name** are a `ParseError`.
 
-Checked on 2026-12-28 on all 161,762 stored Formex files the reader accepts: every letter,
-digit and sign of their texts is in the document, except what the known limits below name.
+Checked on 2026-12-28 on 179,142 stored Formex files, all of that day but the 152 the reader
+refuses and the 28 largest: every letter, digit, sign and quotation mark of their texts
+is in the document, except what the known limits below name.
 
 **ZIP bounds.** A Formex ZIP is opened within bounds, so a hostile or broken archive is a
 `ParseError` naming the member before it can exhaust a worker's memory. The largest
@@ -835,11 +862,15 @@ refused both consolidations.
   a line in the log, also when no sheet lists it: the ZIP of 32012D0826 holds five annexes of
   the act before it. An XML text under a picture's name (`.tif`) is not looked at, unless the
   names are mixed up.
-- In a formula the operators (`OP.MATH`, `OP.CMP`) are codes that are not shown, so `a = b + c`
-  reads `a b c`: 1,050 of the stored files on 2026-12-28.
-- A quotation mark inside a point's number (`‘9.`) is not shown (20,160 files). An article's
-  label is kept as its number only, so words behind the number are lost (133 files).
-- A consolidated agreement (`CONS.OTH`) starts with some of its metadata as text (8 files).
+- A quotation mark in front of an article's own label (`‘Article 5a`) is not shown, as the
+  label is kept as its number (21 of the stored files on 2026-12-28). The same goes for the word
+  in a label that is not `Article`: `Section 245`, `Rule 3`, `Chapitre 18`.
+- In a formula, a bar above two letters is shown as `AB^—`, as its reach is not clear. A document
+  with more than about 140 roots inside each other is refused; the deepest stored formula has 13
+  levels.
+- Documents published before W60 keep their text until they are read again: signs of formulas
+  and quotation marks in front of a point's number are missing there.
+- A consolidated agreement (`CONS.OTH`) starts with some of its metadata as text (13 files).
 - Images are not text. A formula, a character the OJ typesets as an image (the
   consolidation of Regulation (EU) No 36/2012 has 696 such inline references) or a
   figure is an `INCL.ELEMENT` pointing at a TIFF in the ZIP; the text has nothing in its

@@ -46,7 +46,8 @@ from typing import ClassVar
 
 from lawc.collectors.base import ParseError
 from lawc.collectors.eu_cellar._xml import check_elements, count_elements, local, read_xml
-from lawc.collectors.eu_cellar.text import Units, collapse, has_loose_text, render, render_notes
+from lawc.collectors.eu_cellar.formulas import FORMULAS
+from lawc.collectors.eu_cellar.text import INLINE, Units, has_loose_text, render, render_notes
 
 log = logging.getLogger("lawc.collectors.eu_cellar")
 
@@ -307,6 +308,8 @@ class FormexZip(BoundedZip):
         by_file_name: dict[str, list[str]] = {}
         for name in names:
             by_file_name.setdefault(posixpath.basename(name), []).append(name)
+        if list(self._kinds.values()).count(_DESCRIPTOR) > 1:
+            return  # the file can be one of the other act
         self._by_file_name = {
             file: found[0] for file, found in by_file_name.items() if not found[1:]
         }
@@ -333,7 +336,7 @@ class FormexZip(BoundedZip):
     def resolve(self, given: str, by: str) -> str | None:
         """The member that the file `by` calls `given`: its name in the ZIP, or in the
         folder of `by`, or else the only one of that name in any folder: some ZIPs have a
-        folder for every file. None when there is none."""
+        folder for every file. None when there is none, or when it could be another act's."""
         for name in (given, posixpath.join(posixpath.dirname(by), given)):
             if name in self._kinds:
                 return name
@@ -574,7 +577,7 @@ def read_formex(body: bytes) -> FormexText:
     units = Units()
     title_element = next((e for e in _own_titles(main) if not _inside_metadata(main, e)), None)
     title = " ".join(render(title_element)) if title_element is not None else None
-    _walk(main, units)
+    _walk(main, units, _Inside())
     # A file that is listed and was included by one before it has had its place.
     annexes = (name for name in files[1:] if not archive.is_read(name))
     for position, name in enumerate(annexes, start=1):
@@ -620,27 +623,59 @@ def _inside_metadata(root: ET.Element, target: ET.Element) -> bool:
     return False
 
 
-def _has_units(element: ET.Element, *, loose: bool = False) -> bool:
-    """Whether a unit starts inside `element` (not inside a quotation). An included file
-    with loose text beside it, here or further out, is part of that text and starts none;
-    one that stands alone between the blocks does, as if its text stood in this file."""
-    loose = loose or has_loose_text(element)
-    for child in element:
-        if child.tag in ("ARTICLE", "CONSID", "CONS.ANNEX", "ANNEX"):
-            return True
-        if child.tag == "QUOT.S" or child.tag in _METADATA or (loose and child.tag == _INCLUDE):
-            continue
-        if _has_units(child, loose=loose):
-            return True
-    return False
+_UNITS = frozenset({"ARTICLE", "CONSID", "CONS.ANNEX", "ANNEX"})
+_IN_A_SENTENCE = INLINE | FORMULAS
 
 
-def _walk(element: ET.Element, units: Units, *, included: bool = False) -> None:
+class _Inside:
+    """Whether a unit starts inside an element. Every element is looked at once and the
+    answer kept, so the time follows the size of the file, however deep it goes."""
+
+    def __init__(self) -> None:
+        self._known: dict[tuple[ET.Element, bool], bool] = {}
+
+    def has_units(self, element: ET.Element, *, loose: bool) -> bool:
+        """Not counting those inside a quotation. An included file with loose text beside it,
+        here or further out (`loose`), is part of that text and starts none; one that stands
+        alone between the blocks does, as if its text stood in this file."""
+        key = (element, loose)
+        if key not in self._known:
+            self._known[key] = self._look(element, loose=loose or has_loose_text(element))
+        return self._known[key]
+
+    def _look(self, element: ET.Element, *, loose: bool) -> bool:
+        for child in element:
+            if child.tag in _UNITS:
+                return True
+            if child.tag == "QUOT.S" or child.tag in _METADATA:
+                continue
+            if loose and child.tag == _INCLUDE:
+                continue
+            if self.has_units(child, loose=loose):
+                return True
+        return False
+
+
+def _walk(
+    element: ET.Element,
+    units: Units,
+    inside: _Inside,
+    *,
+    included: bool = False,
+    loose: bool = False,
+) -> None:
     """Units for the articles, recitals and annexes; everything else to `txt`, also the text
-    between them."""
+    between them. `loose` is that of `_Inside`."""
     included = included or element.tag == _INCLUDE
-    _loose(element.text, units)
+    loose = loose or has_loose_text(element)
+    between = _Between(element.text, units)
     for child in element:
+        if child.tag not in _UNITS and child.tag not in _METADATA:
+            part_of_text = loose and child.tag == _INCLUDE
+            if part_of_text or not inside.has_units(child, loose=loose):
+                between.append(child)
+                continue
+        between.end()
         if child.tag in _METADATA:
             pass
         elif child.tag == "ARTICLE":
@@ -650,18 +685,75 @@ def _walk(element: ET.Element, units: Units, *, included: bool = False) -> None:
             number = _recital_number(child)
             units.add("rct", number, None, lines, notes, included=included)
         elif child.tag in ("CONS.ANNEX", "ANNEX"):
-            _annex(child, units, units.count("anx") + 1, included=included)
-        elif _has_units(child):
-            _walk(child, units, included=included)
+            _annex(child, units, units.count("anx", included=included) + 1, included=included)
         else:
-            lines, notes = render_notes(child)
-            units.text(lines, notes)
-        _loose(child.tail, units)
+            _walk(child, units, inside, included=included, loose=loose)
+        between = _Between(child.tail, units)
+    between.end()
 
 
-def _loose(text: str | None, units: Units) -> None:
-    if line := collapse(text or ""):
-        units.text([line], [])
+class _Between:
+    """The text and the elements between two units. A sentence is read as a whole, with the
+    words in bold and the formulas in it; every other element is read by itself."""
+
+    def __init__(self, text: str | None, units: Units) -> None:
+        self._units = units
+        self._begin(text)
+
+    def _begin(self, text: str | None) -> None:
+        self._sentence = ET.Element("P")
+        self._sentence.text = text
+
+    def append(self, element: ET.Element) -> None:
+        if element.tag in _IN_A_SENTENCE:
+            self._sentence.append(element)
+            return
+        self.end()
+        self._units.text(*render_notes(element))
+        self._begin(element.tail)
+
+    def end(self) -> None:
+        self._units.text(*render_notes(self._sentence))
+
+
+# A number in a label: figures or a Roman numeral, letters (`5a`, `2ab`, `9 A`), the numerals behind
+# it (`bis`, `octiesquinquies`), and more numbers (`3 and 4`, `98 to 110`).
+_NUMERAL = (
+    r"(?:bis|ter|quater|quarter|quin(?:qu)?ies|quinter|sexies|septies|octies|nonies|novies"
+    r"|\w{0,9}?(?:decies|vicies|tricies))"
+)
+_TO_THE_NEXT = r"(?:, ?| (?:and|und|en|et|to|tot en met|tot|t/m|bis|\u00e0) )"
+# A letter apart from the number is part of it, unless a word follows: `Article 9 A new rule`.
+# Nor does it belong to the number in `Article 5 - L'objet` and `Article 5 E-commerce`.
+_LETTER = (
+    rf"[^\W\d_]\b(?!(?!{_TO_THE_NEXT}\d| {_NUMERAL}\b) [^\W\d_]{{2}})"
+    rf"(?!['\u2019]\w|-(?!{_NUMERAL}\b)\w)"
+)
+_ONE_NUMBER = (
+    r"(?:\d+(?:[./]\d+)*|\bpremier\b|\b(?-i:[IVXLC]+)(?=\b|bis|ter|quater)(?!['\u2019]))"
+    rf"(?:(?:er|[^\W\d_]{{1,2}})?{_NUMERAL}{{0,5}}\b)?"
+    rf"(?:[ \u2013\u2014-]{{1,3}}(?:{_NUMERAL}{{1,5}}|premier)\b|[ -]{{1,3}}{_LETTER})*"
+)
+_NUMBER_OF_LABEL = re.compile(
+    rf"{_ONE_NUMBER}(?:{_TO_THE_NEXT}{_ONE_NUMBER})*",
+    re.ASCII | re.IGNORECASE,
+)
+_ONCE_MORE = re.compile(r"(?:\w )?arti[ck]\w{0,4}(?: \d\S*)?", re.IGNORECASE)
+
+
+def _words_of_label(label: str) -> list[str]:
+    """What an article's label says besides its number: `(new)` in `Article 7 (new)`. The whole
+    label when it is a sentence around the number: `(Articles 98 to 110: free)`."""
+    number = _NUMBER_OF_LABEL.search(label)
+    if number is None:
+        return []
+    in_front = label[: number.start()]
+    if sum(re.search(r"[^\W\d_]{2}", word) is not None for word in in_front.split()) > 1:
+        return [label]
+    rest = label[number.end() :].lstrip(" ,.:)-\N{EN DASH}\N{EM DASH}")
+    if not re.search(r"[^\W\d_]{2}", rest) or _ONCE_MORE.fullmatch(rest):
+        return []  # nothing, or the number once more: `4.Article 4`, `5 b artikla`
+    return [label if in_front.startswith("(") else rest]
 
 
 def _article(element: ET.Element, units: Units, *, included: bool) -> None:
@@ -683,6 +775,11 @@ def _article(element: ET.Element, units: Units, *, included: bool) -> None:
         child_lines, child_notes = render_notes(child)
         lines += child_lines
         notes += child_notes
+    if words := _words_of_label(" ".join(label_lines)):
+        if not (lines or notes or heading):  # an article without a text is no provision
+            units.text(label_lines, [])
+            return
+        heading = " ".join([*words, *heading_lines])
     units.add("art", identifier or None, heading or None, lines, notes, included=included)
 
 
