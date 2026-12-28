@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 ([`/readyz`](../tests/api/test_api_readyz.py)); 2026-12-21 ([the API tests](../tests/api/) against Postgres 17; §8's policies re-read against `app.py`; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-27 ([`/readyz`](../tests/api/test_api_readyz.py)); 2026-12-21 ([the API tests](../tests/api/) against Postgres 17; §8's policies re-read against `app.py`; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -677,7 +677,7 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
 | `version` | the version the event is about: the new one, or the withdrawn one (its ids stay in the event; its text is no longer served) |
 | `previous_version_id` | the version it was compared with; equal to `version.id` for an in-place correction |
 | `provision` | provision events: `path`/`number` after the change (null for `removed`), `previous_path`/`previous_number` before it (null for `added`); `text_changed` and `similarity` for `renumbered` |
-| `correction` | the source corrected a version's text in place |
+| `correction` | a version's own text was corrected in place: the source changed it without a new version, or we read the same file better. The second says nothing new about the law |
 | `withdrawal` | for `withdrawn`: `reason`, `source_withdrawn` or `takedown` |
 | `provenance` | the version's provenance; null for `withdrawn` |
 

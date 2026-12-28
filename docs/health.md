@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-27 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -67,7 +67,7 @@ through `first_verdict`, in this order; the first rule that objects decides the 
 |   | `fetch_failures` | the fetch failure rate is above `health_fetch_failure_rate_max` | `quarantined` |
 |   | `volume` | the volume is anomalously low (section 4) | `quarantined` |
 | 4 | `unverified` | the unverified rate is above `health_unverified_rate_max` (daily and manual runs) or `health_unverified_rate_max_backfill` (backfills) | `held` |
-| 5 | W6's `hold_rule` | the changed share is above `health.change_threshold` | `held` |
+| 5 | W6's `hold_rule` | the changed share is above `health.change_threshold`, or the run corrects published documents ([collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions)) | `held` |
 | - | none of the above | | `publishable` |
 
 The checks in row 3 form one rule: all of them run, and the reason lists every one
@@ -193,7 +193,7 @@ the evaluator's verdict is stored (section 7.1).
 | Verdict | Cause | Actions |
 | --- | --- | --- |
 | `publishable` | | none |
-| `held` | too much changed at once, or too many unverified documents | `await_release`: the owner reviews it and runs `lawc release` |
+| `held` | too much changed at once, too many unverified documents, or a correction of published documents | `await_release`: the owner reviews it and runs `lawc release` |
 | `blocked` | WAF, bot challenge, 403 | `back_off_and_alert` |
 | `quarantined` | transient: the failures are network errors, 5xx or 429 | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
 | `quarantined` | drift: anything else (parse failures, blank fields, schema drift, low volume, 404s, a collector error) | `quarantine`, `try_fallback_route`, `open_incident` |

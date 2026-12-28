@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([the comparison's bound](../tests/pipeline/test_align.py), [refused documents](../tests/runs/test_refused_documents.py), [the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py), [disk writes](../tests/pipeline/test_publish_writes.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([the hold rule](../tests/pipeline/test_verdicts.py), [the comparison's bound](../tests/pipeline/test_align.py), [refused documents](../tests/runs/test_refused_documents.py), [the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -168,7 +168,7 @@ rule that returns a verdict wins; if neither does, the run is `publishable`.
 | Rule | Function | Verdict |
 | --- | --- | --- |
 | The run did not succeed (status `failed` or `cancelled`) | `completion_rule` | `quarantined` |
-| The changed share is above `health.change_threshold` | `hold_rule` | `held` |
+| The changed share is above `health.change_threshold`, or the run corrects published documents (`stats.corrects`, [collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions)) | `hold_rule` | `held` |
 
 **The changed share** is `works changed or withdrawn by the run / the source's works
 published before the run`, and 0 when nothing was published yet. It is measured
@@ -242,7 +242,7 @@ and never recreates them.
 | --- | --- |
 | belongs to a work the source withdrew, and was retrieved after the withdrawal was staged | the work is **restored** (section 7), then the document is applied by the rows below |
 | belongs to a withdrawn work, or is itself withdrawn, in any other case | skipped (`skipped_withdrawn`) |
-| matches a stored one that was retrieved later than this copy | skipped (`stale`): an older observation never overwrites a newer one |
+| matches a stored one that was retrieved later than this copy, or, in a correction ([collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions)), one that a later run wrote | skipped (`stale`): an older observation never overwrites a newer one |
 | matches a stored one, same provisions and metadata | only `retrieved_at` and `run_id` move to this later observation (`unchanged`) |
 | matches a stored one, same provisions, other metadata or order | updated in place, no new expression, no events (`metadata_updates`) |
 | matches a stored one, different provisions | corrected in place: links rewritten, metadata updated, provision events with `correction: true` |
@@ -397,7 +397,7 @@ holds what the columns do not:
 | `path`, `number` | provision events | the provision's path and number (the old ones for `removed`) |
 | `previous_path`, `previous_number` | `modified`, `renumbered` | the old path and number (`previous_path` equals `path` for a renumbering in place) |
 | `text_changed`, `similarity` | `renumbered` | whether heading or text changed too; the content ratio (1.0 for an exact move) |
-| `correction` | provision events | true when an expression's own text was corrected in place, else false |
+| `correction` | provision events | true when an expression's own text was corrected in place, by the source or by reading its file again, else false |
 | `reason`, `note` | `withdrawn` | `source_withdrawn` or `takedown`, and the source's remark |
 | `restored` | `added` of a restored work | true; absent from every other event |
 
@@ -511,7 +511,8 @@ consumer that validates kinds.
   the events, in one transaction. The hold rule is not applied again. If an item
   cannot be applied, nothing is published, the run stays held, and the error names the
   staged item. Release refuses, and says why, a run that is unknown, still running,
-  already published, quarantined, blocked, or never judged.
+  already published, quarantined, blocked, or never judged, and a correction older than a
+  published one of its source.
 - **Never judged.** A run cancelled mid-way (the worker stopped) keeps verdict NULL and
   its staged rows; nothing is published from it. The next run discovers its items again.
 - **A publish that died.** A run `succeeded` with verdict NULL had its publish die:

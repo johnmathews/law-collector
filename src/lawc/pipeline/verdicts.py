@@ -10,7 +10,8 @@ is applied, so a run it rejects then writes none of its documents.
 
 - `completion_rule`: a run that did not succeed is `quarantined`.
 - `hold_rule`: a run whose changed share is above the source's
-  `health.change_threshold` is `held` for review (`lawc release`).
+  `health.change_threshold` is `held` for review (`lawc release`), and so is every
+  correction of published documents (`CORRECTS`), whatever its share.
 - `DefaultVerdictProvider` applies both, in that order. `default_verdict_provider()`
   returns W10's health evaluator (`lawc.health.HealthEvaluator`) instead, which composes
   both rules with its own checks through `first_verdict` (docs/health.md §3).
@@ -27,6 +28,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc.collectors.source_config import SourceConfig
 from lawc.db.models import RunKind, RunStatus, RunVerdict
+
+CORRECTS = "corrects"
+"""The `run.stats` key of a run that reads published documents again (`lawc.runs.correct`).
+In the stats, not in the provider: a worker that takes up a dead publish holds it too."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,7 +225,19 @@ def _share(review: RunReview) -> str:
 
 
 def hold_rule(review: RunReview) -> Verdict | None:
-    """`held` when the changed share is above the source's `health.change_threshold`."""
+    """`held` when the changed share is above the source's `health.change_threshold`, or
+    when the run corrects published documents: a person looks at each correction first."""
+    if (corrects := review.run.stats.get(CORRECTS)) is not None:
+        run = review.run
+        return Verdict(
+            RunVerdict.HELD,
+            f"{_share(review)}; {run.failed_count} of {run.discovered_count} documents could not "
+            f"be read and stay as they are, and {corrects.get('kept_documents', 0)} read "
+            "differently in a field other than the text, which keeps its published value; "
+            "a correction of published documents is always held: check the "
+            "change summary in the run's stats and a sample of the staged texts, then publish "
+            f"it with `lawc release {review.run.id}`",
+        )
     threshold = review.config.health.change_threshold
     if review.changes.changed_share <= threshold:
         return None

@@ -68,6 +68,7 @@ from lawc.pipeline.errors import (
 )
 from lawc.pipeline.staging import StagedItemError, stream_staged
 from lawc.pipeline.verdicts import (
+    CORRECTS,
     ChangeSummary,
     RunFacts,
     RunReview,
@@ -486,6 +487,28 @@ def _refusal(locked: _LockedRun | None, run_id: int) -> str | None:
     )
 
 
+async def _newer_correction(session: AsyncSession, run: RunFacts) -> str | None:
+    """Why a held correction is too old to release, or None. A document that the newer one
+    read and did not have to change does not show it, so this looks at the runs."""
+    if CORRECTS not in run.stats:
+        return None
+    newer = await session.scalar(
+        select(func.max(Run.id)).where(
+            Run.source_id == run.source_id,
+            Run.id > run.id,
+            Run.verdict == RunVerdict.PUBLISHABLE,
+            Run.stats.has_key(CORRECTS),
+        )
+    )
+    if newer is None:
+        return None
+    return (
+        f"a newer correction of {run.source_key} is published (run {newer}), and this one could "
+        "put older text over it; correct its documents again, and release corrections in the "
+        "order they ran"
+    )
+
+
 async def release_run(
     session_factory: async_sessionmaker[AsyncSession],
     run_id: int,
@@ -497,7 +520,8 @@ async def release_run(
     The hold rule is not applied again: a person reviewed the run. After the commit the
     last-good gauge advances, and the verdict gauge shows `publishable` if it showed
     this run (docs/health.md §7.1). Raises
-    `ReleaseRefusedError` for a run that is not held, and `PublishFailedError` when a
+    `ReleaseRefusedError` for a run that is not held and for a correction older than a
+    published one, and `PublishFailedError` when a
     staged item cannot be applied (the run stays held, nothing is published).
     """
     try:
@@ -508,6 +532,8 @@ async def release_run(
                 raise ReleaseRefusedError(run_id, refusal or "")
             run = locked.facts
             await _source_lock(session, run.source_id)
+            if (refusal := await _newer_correction(session, run)) is not None:
+                raise ReleaseRefusedError(run_id, refusal)
             await _raise_write_settings(session)
 
             changes = ChangeSummary(published_works=await _published_works(session, run.source_id))

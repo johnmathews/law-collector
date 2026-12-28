@@ -45,6 +45,10 @@ Sources:
     lawc release <run_id>        publish a run the pipeline held for review, and heal the
                                  source's open incident (docs/operations.md §2)
     lawc publish <run_id>        publish again a run whose publish died (docs/pipeline.md §8)
+    lawc reparse <source> --expressions FILE
+                                 read published documents again from their stored raw
+                                 files, with no request to the source, as a new run that
+                                 is always held (docs/collectors.md §6.4)
     lawc reparse <source> --run N [--all]
                                  re-parse a backfill's parse failures from the stored raw
                                  files, with no request to the source, as a new run; with
@@ -142,6 +146,7 @@ from lawc.roles import run_api
 from lawc.runs.cancel import CancelRefusedError, UnknownRunError, cancel_run
 from lawc.runs.compare import NothingCollectedError, compare_route
 from lawc.runs.compare import report as comparison_report
+from lawc.runs.correct import correct_expressions
 from lawc.runs.jobs import conninfo_from_url, create_app, defer_run
 from lawc.runs.locking import SourceBusyError
 from lawc.runs.reparse import reparse_run
@@ -323,17 +328,23 @@ def _parser() -> argparse.ArgumentParser:
 
     reparse = commands.add_parser(
         "reparse",
-        help="re-parse a backfill's parse failures from the stored raw files, with no "
-        "request to the source, as a new run",
+        help="re-parse a backfill's parse failures, or published documents, from the stored "
+        "raw files, with no request to the source, as a new run",
     )
     reparse.add_argument("source")
-    reparse.add_argument(
+    what = reparse.add_mutually_exclusive_group(required=True)
+    what.add_argument(
         "--run",
         dest="run_id",
         type=int,
-        required=True,
         metavar="N",
         help="the finished backfill whose parse failures to re-parse",
+    )
+    what.add_argument(
+        "--expressions",
+        metavar="FILE",
+        help="read these published documents again: one `expression.native_id` a line, or - "
+        "for standard input; the run is always held for `lawc release` (eu_cellar)",
     )
     reparse.add_argument(
         "--all",
@@ -553,19 +564,40 @@ def _judged(key: str, summary: dict[str, Any], run: RunOutcome, publish: Publish
     return EXIT_OK if run.status == "succeeded" else EXIT_FAILED
 
 
+def _read_lines(name: str) -> list[str]:
+    """The lines of a file, or of standard input for `-`, without the empty ones."""
+    text = sys.stdin.read() if name == "-" else Path(name).read_text(encoding="utf-8")
+    lines = text.removeprefix("\ufeff").splitlines()  # some editors start a file with a mark
+    return [line.strip() for line in lines if line.strip()]
+
+
 async def _reparse(args: argparse.Namespace, settings: Settings) -> int:
-    """Re-parse run N's parse failures (with --all, every document) from storage as a new
-    run (`lawc.runs.reparse`)."""
+    """Re-parse run N's parse failures (with --all, every document), or read published
+    documents again (--expressions), from storage as a new run (`lawc.runs.reparse`,
+    `lawc.runs.correct`)."""
     try:
         source = load_registry().get(args.source)
     except UnknownSourceError as error:
         _error(str(error.args[0]))
         return EXIT_USAGE
+    names: list[str] = []
+    if args.expressions is not None:
+        if args.all_documents:
+            _error("--all goes with --run; --expressions reads every document it names")
+            return EXIT_USAGE
+        try:
+            names = _read_lines(args.expressions)
+        except (OSError, UnicodeDecodeError) as error:
+            _error(f"cannot read the list {args.expressions}: {error}")
+            return EXIT_USAGE
     environment = open_environment(settings)
     try:
-        outcome = await reparse_run(
-            environment, source, args.run_id, all_documents=args.all_documents
-        )
+        if args.expressions is not None:
+            outcome = await correct_expressions(environment, source, names)
+        else:
+            outcome = await reparse_run(
+                environment, source, args.run_id, all_documents=args.all_documents
+            )
     except SourceBusyError as error:
         _error(str(error))
         return EXIT_BUSY

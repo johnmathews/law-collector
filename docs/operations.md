@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -240,6 +240,31 @@ withdrawal tombstoned (`publishable` with `unknown_withdrawals` 0), and when the
 itself withdrew works that way. It checks the later runs again under the source's
 run lock when it starts reading. Collect the window again instead
 ([collectors §6.1](collectors.md#61-re-parsing-a-runs-failures-lawc-reparse), step 1).
+
+**Correcting published documents (`--expressions`).** After a parser fix, `lawc reparse
+<source> --expressions FILE` reads the named published documents again from storage, with no
+request to the source ([collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions)).
+Mount the list, one document id a line:
+
+```bash
+docker compose -f compose.prod.yml run --rm --name lawc-correct \
+  -v "$PWD/documents.txt:/documents.txt:ro" \
+  worker reparse <source> --expressions /documents.txt
+```
+
+1. Run `lawc compare` first if you need it: afterwards it cannot call the documents whose text
+   changed `gone`.
+2. Try about 40 documents of every kind first, with at most one that the parser refuses: above
+   5% the run is quarantined.
+3. The run is always held, and the reason says how many documents failed. Compare a sample of
+   its staged texts with the published ones, and read `stats.publish` (`corrections`,
+   `unchanged`, `stale`) and `stats.corrects` (`unread` names the documents that failed, `kept`
+   counts the other fields that read differently and keep their published value). Documents that
+   the database refused are named in `stats.failed_snapshots` instead.
+4. Release it with `lawc release <run id>`, or leave it: a held run publishes nothing, and its
+   staged rows stay until someone deletes them (§10.8). Start no other run of the source in
+   between: what that run collects again is newer, and the release leaves it alone. Release
+   corrections in the order they ran: after a newer one, an older one is refused.
 
 **Re-reading a quarantined backfill (`--all`).** When a backfill window was quarantined
 as a whole (too many parse failures, or schema drift), its good documents never
