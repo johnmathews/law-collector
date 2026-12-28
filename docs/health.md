@@ -42,6 +42,7 @@ applying the run; nothing is fetched again.
 | Unverified rate | `run.stats["unverified"]` | documents kept as `unverified` / `run.fetched_count`: their source declared a size and hash that both differ from the file it serves, a stale record ([fetch layer §4.1](fetch-layer.md#41-declared-hashes-and-integrity)). They were fetched, so they are not fetch failures |
 | Status-class mix | `run.stats["fetch_outcomes"]` | fetch-layer outcomes counted: `ok`, `not_modified`, `no_content`, `blocked`, `not_found`, `gone`, `throttled`, `error` |
 | Blocked | `fetch_outcomes["blocked"]` | requests refused by a WAF, a bot challenge or a 403 |
+| Stopped | `run.stats["stopped"]` | the run ended early through no fault of its collector: it lost its run lock (`lock`), Postgres stayed away (`database`), or a portal asked for too long a wait (`pause`, with the portal in `stopped_host`) |
 | Schema-version change | `run.stats["schema_drift"]` | files declaring a version that `source.toml` does not list (F15) |
 | Share of documents changed | `RunReview.changes` | works changed or withdrawn ÷ works published before the run (W6's share) |
 
@@ -197,24 +198,29 @@ the evaluator's verdict is stored (section 7.1).
 | `publishable` | | none |
 | `held` | too much changed at once, too many unverified documents, or a correction of published documents | `await_release`: the owner reviews it and runs `lawc release` |
 | `blocked` | WAF, bot challenge, 403 | `back_off_and_alert` |
-| `quarantined` | transient: the failures are network errors, 5xx or 429 | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
+| `quarantined` | transient: the failures are network errors, 5xx or 429, or the run was stopped (`lock`, `database`, `pause`) | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
 | `quarantined` | drift: anything else (parse failures, blank fields, schema drift, low volume, 404s, a collector error) | `quarantine`, `try_fallback_route`, `open_incident` |
 
 A failure counts as transient when the run's `error` and `throttled` fetch outcomes
 outnumber its `not_found` and `gone` ones and no document failed a hash or host check.
 `error` is every answer without an outcome of its own, so a 401 counts as transient too.
+A run that did not complete because it was stopped (section 2) is transient whatever its
+counts are, unless a document failed a hash or host check: the 404s it met before that say
+nothing about why it stopped (W61).
 Triage looks only at the deciding rule's checks: for a run that did not complete, that
 is the completion rule alone, because its other counts are partial.
 
 **When a retry fails too.** A transient decision carries `failing_host`: the host with the
-most `error` and `throttled` outcomes in `stats.fetch_outcomes_by_host`. From the second
+most `error` and `throttled` outcomes in `stats.fetch_outcomes_by_host`. For a run stopped
+by a pause it is the host that asked for the pause, and for one stopped by its lock or the
+database there is none, since no host is at fault. From the second
 quarantined run in the window on, the triage job queues the next route that does not
 contact that host (`jobs.next_route`), under the same bound and delays as a retry. It
-keeps retrying the same route when no such route exists, when two hosts failed equally
-often, for a run stored before the counts per host, and when a run in the window was
-`blocked` or had a request refused: a block is never worked around. The two Dutch sources have such a
-route for their search service (SRU), and none for the repository's file host: every route
-downloads its documents there.
+keeps retrying the same route when no host is named, when no such route exists, when two
+hosts failed equally often, for a run stored before the counts per host, and when a run in
+the window was `blocked` or had a request refused: a block is never worked around. The two
+Dutch sources have such a route for their search service (SRU), and none for the
+repository's file host: every route downloads its documents there.
 
 A route is also skipped, here and after drift, when the run's window starts further back
 than its `history_days`: it would leave out the older days without saying so.

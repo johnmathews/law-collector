@@ -77,8 +77,8 @@ A portal here is one host name. Rates are in **requests per minute**.
 - **`lawc discover`, `lawc count` and `lawc compare`** use the shared pace too. The first two also work
   without a reachable database: they print a warning and use the start rate alone. A laptop cannot
   see what the server has closed, so the onboarding steps say: ask a portal from the server. In
-  production they do not go on alone (changed while building: a slow database would have been enough to
-  ask a closed portal).
+  production they do not go on alone (changed while building: a slow database or a missing setting would
+  have been enough to ask a closed portal).
 - **Requests are evenly spaced.** The burst of two on the Dutch document server goes away.
 
 ## 5. What makes a portal slow down or stop

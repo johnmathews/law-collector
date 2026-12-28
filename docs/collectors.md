@@ -292,6 +292,8 @@ primary succeeds, the window starts at the source's first run ever.
 | `corrects` | only for a correction with `--expressions`: how many documents and stored answers it read, and what it could not read (section 6.4) |
 | `required_fields` | per `health.required_fields` path: `{"blank": n, "total": n}` over parsed documents |
 | `schema_drift` | only when present: `{"undeclared": {version: count}, "declared": [...]}` |
+| `closed_host` | only when a host refused a request or was closed: that host. The run's staged documents stay until it is open again |
+| `stopped`, `stopped_host` | only for a run that ended early through no fault of its collector: `lock`, `database` or `pause`, and for a pause the host that asked for it. Triage runs the source again ([health §6](health.md#6-triage)) |
 | `cancelled` | only for a run cancelled by hand: `{"by": "operator", "reason", "at"}` (`lawc runs cancel`) |
 
 **Progress.** `stats` is written when the run ends. Until then a run logs one INFO line
@@ -832,11 +834,12 @@ Two locks keep runs of one source apart:
    finds the lock taken ends with `status: busy` and no run.
 
    **A run can outlive that connection (W61):** it waits up to 10 minutes for a Postgres that
-   is away. So it checks the lock before each request, and once more before it ends, and takes
-   it again when it was lost. It stops as `failed`, with the reason in `error`, when the lock is
-   taken, or when its own row is no longer `running`: another run came meanwhile. The lock can
-   also be held by the lost connection itself, which Postgres may keep for a while after a network
-   fault. `--reuse-run` continues a backfill that stopped like this. Triage counts it as passing.
+   is away. So it checks the lock before each request, before it stores a document, and once more
+   before it ends, and takes it again when it was lost. It stops as `failed`, with the reason in
+   `error` and `stats.stopped`, when the lock is taken, or when its own row is no longer
+   `running`: another run came meanwhile. The lock can also be held by the lost connection itself,
+   which Postgres may keep for a while after a network fault. `--reuse-run` continues a backfill
+   that stopped like this. Triage counts it as passing ([health §6](health.md#6-triage)).
 
 The worker serves `/metrics` on `LAWC_METRICS_PORT` (9100). Started before the
 migrations (a fresh `make up`), it waits, logging `run make migrate`, until

@@ -378,7 +378,8 @@ somebody closed it. Every process has stopped asking it.
 
 **Ask a portal from the server,** with `exec worker` as above. A laptop cannot see the server's pace,
 nor that a portal is closed. There `lawc discover` and `lawc count` warn when they reach no database,
-and go on alone. In production they never do.
+and go on alone. In production they never do. Wrong settings stop them everywhere, and without
+`LAWC_ENV` the settings count as production.
 
 **What `lawc rates` does not reach:**
 

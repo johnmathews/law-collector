@@ -103,11 +103,12 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
 - **No database, no request.** The turn tries again for 10 minutes, with growing waits. Then it
   raises `PaceUnavailableError`, and the run stops. Only the pace waits like this: when Postgres goes
   away during another query of a run, such as one that stores a document, the run fails at once.
-- **A run checks its run lock before each request,** because Postgres drops the lock with its
-  connection, and the run outlives that ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)).
+- **A run checks its run lock before each request and each document it stores,** because Postgres
+  drops the lock with its connection, and the run outlives that
+  ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)).
 - **`MemoryPace`** knows one process only. Tests with their own clock use it, and a re-parse, which
   sends no request. Outside production, `lawc discover` and `lawc count` fall back to it with a
-  warning when they reach no database.
+  warning when they reach no database. Wrong settings stop them.
 
 [Operations](operations.md#21-a-portals-request-rate) has the commands.
 
@@ -126,8 +127,9 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
   signs start the hour again and do not halve again.
 - **After a change, signs count again after 10 minutes,** so one problem counts once. A refusal
   always counts.
-- **HTTP 300, 204, 404 and 410 are no signs.** They say something about a document. A redirect that is
-  followed is no problem at all, and not in `fetch_issue`.
+- **HTTP 300, 204, 404 and 410 are no signs.** They say something about a document.
+- **A redirect that is followed is no problem,** and not in `fetch_issue`. One that is not followed is
+  there, with where it led: a portal may send its visitors to a check elsewhere.
 - **The repair agent chooses addresses itself,** and a page it reads can influence that. So a 403
   ends its session only, and its server errors are recorded but are no sign. A bot check, a 429 and a
   `Retry-After` count for everyone.

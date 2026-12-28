@@ -35,7 +35,15 @@ the alert "portal closed". The [design](../docs/specs/261228-request-rates.md) h
   as spaces, and the agent's server errors are no sign of strain.
 - A run that waits for Postgres outlives its run lock, because Postgres drops the lock with its
   connection. Two real processes then collected one source side by side. A run now checks its lock
-  before each request and before it ends, and stops when it may have been replaced.
+  before each request, each document and its end, and stops when it may have been replaced.
+- **One 404 would have turned a lost lock into an incident.** Triage counts errors against 404s, and
+  the stop counted as one error. With the healer on, that queues a paid repair session. The run now
+  records why it stopped, and triage reads that. The other way out, counting more errors than there
+  were, would have made the record untrue.
+- The first draft of that rule excused a failed hash and could blame a healthy portal for a lost lock.
+  The coordinator found both by reading. Each has a test.
+- A redirect to a captcha elsewhere was in the record as "all is well". Only a redirect that is
+  followed is.
 - The run tests opened a database connection per query, and Docker Desktop dropped connections under
   them. With a pool, as in production, 55 of them take 7 seconds instead of 14.
 
