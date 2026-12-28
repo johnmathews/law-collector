@@ -322,6 +322,21 @@ def test_a_file_that_is_not_in_the_zip_is_named_and_the_rest_is_read(
     assert caplog.records == []
 
 
+def test_a_file_found_by_its_contents_is_not_named_as_missing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The sheet calls the annex `act.xml`, and the act by a name the ZIP does not have.
+    body = zipped(
+        {
+            "a.doc.xml": sheet(ANNEX_1),
+            "act.xml": annex("0001.0001", "First."),
+            "other.xml": act(),
+        }
+    )
+    assert texts(body) == {"art_1": "In force.", "anx_1": "First."}
+    assert caplog.records == []
+
+
 def test_an_include_under_wrong_names_is_refused() -> None:
     # The names say nothing here, so neither does the name an include gives.
     body = zipped(
@@ -527,6 +542,11 @@ def _point(number: str, inside: str) -> str:
         ),
         pytest.param(_point("1.", "") + "<P>Text.</P>", "1. Text.", id="text after the point"),
         pytest.param(_point("1.", _point("(a)", "")) + "<P>Text.</P>", "1. (a) Text.", id="nested"),
+        pytest.param(
+            _point("1.", "") + "<P>Text <NO.P>(a)</NO.P> more.</P>",
+            "1. Text (a) more.",
+            id="a number inside a line",
+        ),
         pytest.param(
             _point("(c)", "") + _point("(d)", "<TXT>Text.</TXT>"), "(c)\n(d) Text.", id="no text"
         ),

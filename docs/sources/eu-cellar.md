@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); durations in §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5 and §6: [mixed-up names](../../tests/collectors/eu_cellar/test_cellar_mixed_names.py), [parsing](../../tests/collectors/eu_cellar/test_cellar_parse.py)); on 2026-12-27 §4.3; on 2026-12-21 the rest of §4 and §7 ([discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); durations in §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5, §6: [included files](../../tests/collectors/eu_cellar/test_cellar_included_files.py), [mixed-up names](../../tests/collectors/eu_cellar/test_cellar_mixed_names.py)); on 2026-12-27 §4.3; on 2026-12-21 the rest of §4, §7 ([discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -633,11 +633,14 @@ included, and XHTML gives such a document a `doc_<n>`.
   in document order.
 
 Text is one line per paragraph, list item, table row and title line. Inline markup
-continues the line; numbers of paragraphs and points stay in front; table cells are
+continues the line; numbers of paragraphs and points stay in front, also when a point of
+its own or a dash comes first (`2. (a) ...`), and before a table the number has its own line
+(W57); table cells are
 joined with ` | `; quotation marks are restored from `QUOT.START`/`QUOT.END`. A mark whose
 `CODE` names no character XML allows becomes `"`: the French Directive 2005/36/EC has one
 closing mark with code `00` (seen 2026-12-27). Footnotes
-are taken out of the running text and follow the provision's text as `note <n>: <text>`.
+are taken out of the running text and follow the provision's text as `note <n>: <text>`:
+first those of its heading, then those of its text, its table cells and its notes (W57).
 In XHTML the consolidation markers (`►B`, `►M1`, `◄`) and the page furniture (the OJ
 header, the disclaimer) are left out. A file with no text is refused (`ParseError`).
 
@@ -714,6 +717,7 @@ compares the start of every `.xml` member with its name:
 - **The sheet lists an `ANNEX` file as the act:** the names are wrong as well, though each
   file looks right by itself. The same rules apply.
 - **Two annexes under each other's names** are not noticed: the names decide.
+- **A text includes another file:** refused, because the name it gives says nothing here.
 
 With wrong names any doubt is a `ParseError`, never a guess: more or fewer than one sheet,
 another number of texts than the sheet lists, numbers that do not match one for one, a member
@@ -721,6 +725,26 @@ that is neither UTF-8 XML nor a TIFF picture, two members of one name, or a shee
 that state a different number, language or CELEX number. A sheet or a table of contents is
 never read as text, whatever its name. Consolidations state no number of their own; all 54
 opened on 2026-12-28 hold one text.
+
+**Every text of a Formex ZIP is read, once (W57).** A Formex file can include another:
+`<INCL.ELEMENT FILEREF="...xml"/>` stands where that file's text belongs. An amending act
+does this with the new annex it quotes. Until 2026-12-28 the reader skipped includes, so
+such an annex held two quotation marks and nothing else. The rules:
+
+- **An included file** is read where it is included, without its metadata, as part of that
+  provision. Its title is text there, never the name of the annex that quotes it. Files can
+  include each other, to a depth of 20. All count towards the element and size bounds.
+- **An appendix** can be listed inside its annex. It follows that annex and is read once.
+- **A file both listed and included** is read where it is included.
+- **A file that would be read twice** any other way is a `ParseError`.
+- **A text that nothing lists or includes** is a `ParseError`. Two kinds are left out: the
+  texts of another act, in a ZIP with several description sheets (7 of 161,774 files), and
+  the packing list (root `REQUEST`) in the ZIPs of one 2015 consolidation.
+- **A file that is named but not in the ZIP** gives a warning in the log with its name, and
+  the rest is read (8 files, two acts).
+
+Checked on 2026-12-28 on all 161,762 stored Formex files the reader accepts: every letter,
+digit and sign of their texts is in the document, except what the known limits below name.
 
 **ZIP bounds.** A Formex ZIP is opened within bounds, so a hostile or broken archive is a
 `ParseError` naming the member before it can exhaust a worker's memory. The largest
@@ -794,6 +818,13 @@ refused both consolidations.
   `ANLAGE I` where the rest say annex I).
 - The two or more files of an XHTML ZIP are one document to the API: `source_url` names the
   ZIP, not the file a provision came from.
+- The languages of Regulation (EU) 2017/1486 hold about 490,000 elements with their included
+  files, over the element bound, so that act is refused (W57). Before, it was read without them.
+- In a formula the operators (`OP.MATH`, `OP.CMP`) are codes that are not shown, so `a = b + c`
+  reads `a b c`: 1,050 of the stored files on 2026-12-28.
+- A quotation mark inside a point's number (`‘9.`) is not shown (20,160 files). An article's
+  label is kept as its number only, so words behind the number are lost (133 files).
+- A consolidated agreement (`CONS.OTH`) starts with some of its metadata as text (8 files).
 - Images are not text. A formula, a character the OJ typesets as an image (the
   consolidation of Regulation (EU) No 36/2012 has 696 such inline references) or a
   figure is an `INCL.ELEMENT` pointing at a TIFF in the ZIP; the text has nothing in its
