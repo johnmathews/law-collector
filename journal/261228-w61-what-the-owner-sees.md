@@ -21,7 +21,7 @@ portals with a graph per portal, from two pictures.
   Grafana's first reminder. A second message, "resolved", follows and means nothing more.
 - **Problems are counted per day in the database,** with the day as a label. Prometheus cannot give the
   count of a day in Amsterdam: its days begin at midnight UTC, and it knows nothing from before the metric.
-- **The dashboard was tried in Grafana 13.0.2 with made-up numbers** before it was loaded: all states, a
+- **The dashboard was tried in Grafana 13.0.2 with made-up numbers**, not yet with the worker's: all states, a
   portal without problems, and one portal chosen.
 - **Going back to migration `0009` keeps an ended pause** as a note, with who, why and when.
 
@@ -39,9 +39,16 @@ portals with a graph per portal, from two pictures.
   taken the time steps of the test below it, and the pause ended by itself in the same step. It passed
   with a `resume` that did nothing.
 - **The message about a trial could change after it went out,** and Grafana sends a changed label as a
-  new message. It now waits a minute, and leaves out the five minutes in which the trial held.
+  new message. It now waits six minutes, until the five-minute slot in which the trial finished is full.
 - **"Before the trial" was the last rate that held.** After weeks at a lower rate that is another rate
   than the one in use, and the message said that nothing was recorded.
-- **A read that hangs no longer hides a closed portal.** Each read stops after ten seconds.
-- **The two new alerts look at the last ten minutes.** One missed reading, or a deploy, would else end
-  the alert and send it again.
+- **A read that waits for an answer no longer hides a closed portal.** It stops after ten seconds. A
+  database that falls silent in the milliseconds while the session closes can still hold it up.
+- **The alerts look at the last ten minutes.** One missed reading, or a deploy, would else end the
+  alert and send it again. A deploy had left "portal closed" without data for half a minute.
+- **`lawc rates resume` could end a longer pause than the owner had seen,** when the portal asked for it
+  while the command waited. It now refuses, and the record keeps which pause was ended.
+- **A trial that ends with its portal closed** said that the rate was back to the last one that held. It
+  now sends nothing of its own.
+- **A refused `lawc rates set` offered the highest rate that held** for opening the portal, also when the
+  owner had asked for less.

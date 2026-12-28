@@ -154,7 +154,9 @@ def test_the_closed_portal_alert_reads_both_names_of_the_label(labels: dict[str,
     (rule,) = [r for r in _rules() if r["uid"] == "lawc-fetch-host-closed"]
     [query] = _queries(rule)
     quoted = ", ".join(['"(.+)"'] * 4)
-    form = rf"max by \(portal\) \(label_replace\(lawc_fetch_host_closed, {quoted}\)\)"
+    # Ten minutes back, so that a missed reading or a deploy does not say "resolved".
+    metric = r"max_over_time\(lawc_fetch_host_closed\[10m\]\)"
+    form = rf"max by \(portal\) \(label_replace\({metric}, {quoted}\)\)"
     asked = re.fullmatch(form, query)
     assert asked, query
     target, replacement, source, pattern = asked.groups()
@@ -303,6 +305,28 @@ def test_each_state_has_its_sign_and_colour_in_the_table(state: str, shown: str)
             found.append(match.expand(result["text"].replace("$", "\\")))
             assert result["color"]
     assert found == [shown]
+
+
+def test_the_table_does_not_show_a_low_rate_as_none() -> None:
+    """One request in five minutes is 0.2 a minute, and 0 says that none went out."""
+    [column] = [
+        override["properties"]
+        for override in _portal_panels()[0]["fieldConfig"]["overrides"]
+        if override["matcher"]["options"] == "reached"
+    ]
+    [[mapping]] = [p["value"] for p in column if p["id"] == "mappings"]
+    assert mapping["type"] == "range"
+    assert 0 < mapping["options"]["from"] < 0.01
+    assert 0.5 <= mapping["options"]["to"] < 1
+    assert mapping["options"]["result"]["text"] == "below 1"
+
+
+def test_the_command_in_a_message_runs_as_it_stands() -> None:
+    """The shell reads `<` as a file."""
+    for title, key, text in _annotations():
+        for command in re.findall(r"`(lawc [^`]+)`", text):
+            assert "<" not in command, f"{title} [{key}]"
+        assert text.count("lawc release") == text.count("`lawc release"), f"{title} [{key}]"
 
 
 def test_the_problems_graph_names_every_kind_the_worker_counts() -> None:

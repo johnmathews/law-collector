@@ -72,16 +72,20 @@ def next_step(held: int, policy: HostPolicy) -> int:
     return min(policy.ceiling, _largest_step(held))
 
 
-def open_command(row: FetchHost, policy: HostPolicy) -> str:
-    """How the owner opens the host. A message names it before any words of the portal."""
-    return f"`lawc rates open {row.host} --rate {held_rate(row, policy)} --by WHO --why WHY`"
+def open_command(row: FetchHost, policy: HostPolicy, most: int | None = None) -> str:
+    """How the owner opens the host: at the rate that held, or at `most` when that is lower.
+    A message names it before any words of the portal."""
+    held = held_rate(row, policy)
+    rate = held if most is None else max(1, min(most, held))
+    return f"`lawc rates open {row.host} --rate {rate} --by WHO --why WHY`"
 
 
 def set_rate(row: FetchHost, policy: HostPolicy, now: datetime, rate: int) -> list[Change]:
     """The owner sets a rate. Above the last one that held, a trial starts."""
     old, held = set_or_start_rate(row, policy), held_rate(row, policy)
     if row.closed_at is not None:
-        msg = f"{row.host} is closed; {open_command(row, policy)} opens it. {row.closed_reason}"
+        command = open_command(row, policy, most=rate)
+        msg = f"{row.host} is closed; {command} opens it. {row.closed_reason}"
         raise RateRefusedError(msg)
     if rate < 1:
         msg = "a rate is at least 1 request a minute"
@@ -139,11 +143,20 @@ def pause(
     return [Change(FetchHostEventKind.PAUSED, rate, rate, f"for {seconds:.0f}s: {why}")]
 
 
-def resume(row: FetchHost, policy: HostPolicy, now: datetime) -> list[Change]:
-    """The owner ends a pause that the host asked for. It opens no closed host, and the rate,
-    a trial and half speed stay as they are. The host can ask for a pause again."""
+def resume(
+    row: FetchHost, policy: HostPolicy, now: datetime, seen: datetime | None
+) -> list[Change]:
+    """The owner ends a pause that the host asked for, until `seen` as the owner knew it. It
+    opens no closed host, and the rate, a trial and half speed stay as they are. The host can
+    ask for a pause again."""
     if row.paused_until is None or row.paused_until <= now:
         msg = f"{row.host} has no pause to end"
+        raise RateRefusedError(msg)
+    if seen is None or row.paused_until > seen:
+        msg = (
+            f"{row.host} asked for a longer pause just now, so nothing was changed. `lawc rates` "
+            f"shows it, and `lawc rates resume {row.host} --by WHO --why WHY` ends it"
+        )
         raise RateRefusedError(msg)
     row.paused_until = row.pause_reason = None
     rate = rate_in_force(row, policy, now)

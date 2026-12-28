@@ -352,7 +352,8 @@ async def test_a_run_that_waits_goes_on_when_the_owner_ends_the_pause(sessions: 
     async def resume() -> None:
         if len(clock.sleeps) == 3:
             async with sessions.begin() as session:
-                await rates.resume(session, HOST, POLICY, by="john", why="they are back")
+                seen = (await session.get_one(FetchHost, HOST)).paused_until
+                await rates.resume(session, HOST, POLICY, seen, by="john", why="they are back")
 
     clock = SkippingClock(resume)
     pace = make(sessions, clock)

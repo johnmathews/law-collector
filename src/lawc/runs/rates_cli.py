@@ -120,7 +120,7 @@ async def run_rates(
             elif command == "resume":
                 before = await session.get(FetchHost, host) or FetchHost(host=host)
                 until, asked = before.paused_until, before.pause_reason
-                row = await rates.resume(session, host, policy, **said)
+                row = await rates.resume(session, host, policy, until, **said)
                 message = f"{host}: the pause until {when(until or _now())} is over ({asked})."
                 if row.closed_at is not None:
                     message += " The portal is still closed."

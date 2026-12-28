@@ -486,7 +486,7 @@
       "id": 18,
       "type": "table",
       "title": "Portals now (requests a minute)",
-      "description": "The rate set (half of it at half speed), the rate reached over the last hour while requests went out (0: none did), and the ceiling a rate can be set to. Problems: server errors, no answer, told to wait and refused, over seven days with today. `lawc rates show <portal>` has the details.",
+      "description": "The rate set (at half speed a portal is asked at half of it), the rate reached over the last hour while requests went out (0: none did), and the ceiling a rate can be set to. Problems: server errors, no answer, told to wait and refused, over seven days with today. `lawc rates show <portal>` has the details.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -676,6 +676,30 @@
                         "text": "✕ closed",
                         "color": "red",
                         "index": 4
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "reached"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 0.0001,
+                      "to": 0.99,
+                      "result": {
+                        "text": "below 1",
+                        "index": 0
                       }
                     }
                   }

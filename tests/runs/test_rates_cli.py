@@ -1,5 +1,6 @@
 """`lawc rates`, and the pace of `lawc discover` and `lawc count` (W61)."""
 
+import asyncio
 import re
 import shlex
 from collections.abc import AsyncIterator
@@ -10,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -21,7 +22,7 @@ from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchIssue, FetchSlo
 from lawc.db.session import create_session_factory
 from lawc.fetch.shared import SharedPace
 from lawc.runs import rates_cli
-from lawc.runs.rates import AtRate, policies_by_host
+from lawc.runs.rates import AtRate, policies_by_host, when
 
 if TYPE_CHECKING:
     from tests.runs.conftest import ToyApi
@@ -193,7 +194,37 @@ async def test_the_owner_ends_a_pause_and_it_is_in_the_record(
     assert (await host(database)).paused_until is None
     async with database() as session:
         [event] = await session.scalars(select(FetchHostEvent))
-    assert (event.kind.value, event.who, event.why) == ("resumed", "john", "they are back")
+    assert (event.kind.value, event.who) == ("resumed", "john")
+    assert event.why == f"they are back (it ends the pause until {when(until)}: HTTP 503)"
+
+
+async def test_a_pause_that_grows_while_the_command_waits_is_not_ended(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A run holds the row and stores a longer pause; the command had read the short one."""
+    now = datetime.now(UTC)
+    async with database.begin() as session:
+        session.add(
+            FetchHost(host=EU, paused_until=now + timedelta(minutes=40), pause_reason="HTTP 503")
+        )
+    async with database.begin() as session:
+        row = await session.get_one(FetchHost, EU, with_for_update=True)
+        row.paused_until = now + timedelta(days=2)
+        await session.flush()
+        command = asyncio.create_task(rates("resume", EU, *BY))
+        async with database() as other:
+            for _ in range(200):
+                waiting = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                here = "AND datname = current_database()"
+                if await other.scalar(text(waiting + here)):
+                    break
+                await asyncio.sleep(0.02)
+            else:
+                pytest.fail("the command never waited for the row")
+    assert await command == 2
+    refused = capsys.readouterr().err
+    assert commands(refused) == [["lawc", "rates"], RESUME]
+    assert (await host(database)).paused_until == now + timedelta(days=2)
 
 
 async def test_ending_a_pause_opens_no_closed_portal(
@@ -207,6 +238,9 @@ async def test_ending_a_pause_opens_no_closed_portal(
     assert await rates("resume", EU, *BY) == 0
     assert "still closed" in capsys.readouterr().out
     assert (await host(database)).closed_at is not None
+
+
+RESUME = ["lawc", "rates", "resume", EU, "--by", "WHO", "--why", "WHY"]
 
 
 def commands(said: str) -> list[list[str]]:
@@ -231,15 +265,20 @@ async def test_the_commands_in_the_messages_run_as_they_stand(
     opening = ["lawc", "rates", "open", EU, "--rate", "48", "--by", "WHO", "--why", "WHY"]
     assert commands(capsys.readouterr().out)[0] == opening
 
-    assert await rates("set", EU, "40", *BY) == 2
+    assert await rates("set", EU, "30", *BY) == 2
     refused = capsys.readouterr().err
-    assert commands(refused)[0] == opening
+    [lower] = [[*opening[:5], "30", *opening[6:]]]
+    assert commands(refused)[0] == lower, "never a higher rate than the owner asked for"
+    assert await rates("set", EU, "60", *BY) == 2
+    assert commands(capsys.readouterr().err)[0] == opening, "nor one above the last that held"
+    assert await rates("set", EU, "0", *BY) == 2
+    assert commands(capsys.readouterr().err)[0] == [*opening[:5], "1", *opening[6:]]
     assert refused.index("lawc rates open") < refused.index("HTTP 503")
 
     assert await rates("open", EU, "--rate", "48", *BY) == 0
     said = capsys.readouterr().out
     assert "still paused until" in said
-    assert commands(said)[0] == ["lawc", "rates", "resume", EU, "--by", "WHO", "--why", "WHY"]
+    assert commands(said)[0] == RESUME
     assert "HTTP 503" not in said
 
 

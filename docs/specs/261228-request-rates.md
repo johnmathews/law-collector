@@ -131,8 +131,10 @@ rate that held, and it becomes the last rate that held. Every step up from there
    of the signs in section 5. Time counts in slots of 5 minutes with at least 75% of the possible
    requests, so quiet hours do not count.
 3. **Without work, a trial waits.** The rate stays, and the hours count on with the next work.
-4. **The result reaches the owner** as one Pushover message: the trial held, with the command for the
-   next step, or it ended and why. It gives the answer times before and during the trial.
+4. **The result reaches the owner** as a Pushover message: the trial held, with the command for the
+   next step, or it ended and why. It gives the answer times before and during the trial. Grafana
+   sends a second one, "resolved", about three hours later; it means nothing more. When the trial
+   ended because the portal closed, only "portal closed" comes.
 5. **Nothing goes up without the owner.** Going down, or back to a rate that held, works at once.
 
 **Slower answers do not end a trial by themselves.** Discovery pages, redirects and files take

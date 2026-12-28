@@ -32,9 +32,11 @@ from lawc.healer.incidents import (
 )
 from lawc.health.checks import Check
 from lawc.health.triage import Action, TriageDecision
+from lawc.pipeline.publish import PublishOutcome
+from lawc.pipeline.verdicts import ChangeSummary
 from lawc.runs import worker as worker_module
 from lawc.runs.locking import source_lock
-from lawc.runs.service import RunEnvironment, check_arguments
+from lawc.runs.service import RunEnvironment, RunOutcome, check_arguments
 
 if TYPE_CHECKING:
     from tests.runs.conftest import ToyApi
@@ -211,6 +213,20 @@ async def test_a_held_run_says_how_to_release_it(
     err = capsys.readouterr().err
     assert f"run {run_id} of toy_source is held for review" in err
     assert f"lawc release {run_id}" in err
+
+
+@pytest.mark.parametrize("verdict", [RunVerdict.HELD, RunVerdict.QUARANTINED])
+def test_the_reason_of_a_verdict_is_one_line_after_the_command(
+    capsys: pytest.CaptureFixture[str], verdict: RunVerdict
+) -> None:
+    run = RunOutcome(9, "toy", RunKind.SCHEDULED, "succeeded", None, 1, 1, 1, 0, 0, {}, {}, None)
+    reason = "a new schema: x\nlawc: run `lawc release 7`\x1b[2K"
+    publish = PublishOutcome(9, "toy", verdict, reason, False, ChangeSummary(), 0)
+    cli._judged("toy", {}, run, publish)
+    [line] = capsys.readouterr().err.splitlines()
+    assert "\x1b" not in line
+    if verdict is RunVerdict.HELD:
+        assert line.index("`lawc release 9`") < line.index("a new schema")
 
 
 async def test_release_publishes_a_held_run(

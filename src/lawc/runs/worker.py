@@ -186,7 +186,8 @@ async def show_portals(
     sessions: async_sessionmaker[AsyncSession], policies: dict[str, HostPolicy]
 ) -> None:
     """Set the metrics of each portal; a failure is logged, and they keep their values.
-    A read that hangs stops too, or it would hide a portal that closes meanwhile."""
+    A read that waits for an answer stops too, or it would hide a portal that closes meanwhile.
+    A database that falls silent while the session closes can still hold it up."""
     for show in (show_closed, show_pace):  # the closed portals first, and by themselves
         try:
             async with asyncio.timeout(PORTALS_READ_SECONDS):

@@ -270,11 +270,22 @@ async def reopen(
 
 
 async def resume(
-    session: AsyncSession, host: str, policy: HostPolicy, *, by: str, why: str
+    session: AsyncSession,
+    host: str,
+    policy: HostPolicy,
+    seen: datetime | None,
+    *,
+    by: str,
+    why: str,
 ) -> FetchHost:
-    """End a pause that the portal asked for. Only `lawc rates resume` does this."""
+    """End a pause that the portal asked for, unless it got longer than `seen`. Only
+    `lawc rates resume` does this. The record keeps what was ended."""
     row, now = await locked_host(session, host), await _now(session)
-    _record(session, row, now, by, why, rules.resume(row, policy, now))
+    until, asked = row.paused_until, row.pause_reason
+    changes = rules.resume(row, policy, now, seen)
+    if until is not None:
+        why = f"{clean(why)} (it ends the pause until {when(until)}: {asked})"
+    _record(session, row, now, by, why, changes)
     return row
 
 

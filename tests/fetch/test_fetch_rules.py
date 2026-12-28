@@ -196,7 +196,7 @@ def test_only_resume_ends_a_pause_and_it_changes_nothing_else() -> None:
         closed_by="run 9",
         closed_reason="a bot check",
     )
-    [event] = rules.resume(row, POLICY, NOW)
+    [event] = rules.resume(row, POLICY, NOW, seen=NOW + HOUR)
     assert (event.kind, event.old_rate, event.new_rate) == (FetchHostEventKind.RESUMED, 24, 24)
     assert (row.paused_until, row.pause_reason) == (None, None)
     assert (row.rate_per_minute, row.held_per_minute, row.trial_since) == (48, 40, NOW)
@@ -206,7 +206,16 @@ def test_only_resume_ends_a_pause_and_it_changes_nothing_else() -> None:
 @pytest.mark.parametrize("until", [None, NOW])
 def test_a_pause_that_is_not_in_force_cannot_be_ended(until: datetime | None) -> None:
     with pytest.raises(RateRefusedError, match="no pause"):
-        rules.resume(host(paused_until=until), POLICY, NOW)
+        rules.resume(host(paused_until=until), POLICY, NOW, seen=until)
+
+
+@pytest.mark.parametrize("seen", [None, NOW + HOUR])
+def test_a_pause_that_got_longer_meanwhile_is_not_ended(seen: datetime | None) -> None:
+    """The owner decided about 40 minutes, and the portal has asked for two days since."""
+    row = host(paused_until=NOW + 48 * HOUR, pause_reason="HTTP 503")
+    with pytest.raises(RateRefusedError, match="longer"):
+        rules.resume(row, POLICY, NOW, seen=seen)
+    assert row.paused_until == NOW + 48 * HOUR
 
 
 def test_setting_a_rate_closing_and_opening_end_no_pause() -> None:

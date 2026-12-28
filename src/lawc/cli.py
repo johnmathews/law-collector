@@ -147,6 +147,7 @@ from lawc.pipeline import (
     release_run,
     run_pipeline,
 )
+from lawc.pipeline.errors import one_line
 from lawc.pipeline.publish import PublishOutcome
 from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_retention
@@ -560,17 +561,18 @@ async def _reusing_backfill(
 
 
 def _judged(key: str, summary: dict[str, Any], run: RunOutcome, publish: PublishOutcome) -> int:
-    """Print a pipeline run's summary and why it is not published; its exit code."""
+    """Print a pipeline run's summary and why it is not published; its exit code. The reason
+    comes last, on one line."""
     _print_json(summary)
-    verdict = publish.verdict
+    verdict, reason = publish.verdict, one_line(publish.reason)
     if verdict is RunVerdict.HELD:
         _error(
-            f"run {run.run_id} of {key} is held for review: {publish.reason}. "
-            f"Nothing is published until you run `lawc release {run.run_id}`"
+            f"run {run.run_id} of {key} is held for review. Nothing is published until you run "
+            f"`lawc release {run.run_id}`. The reason: {reason}"
         )
         return EXIT_OK
     if verdict is not RunVerdict.PUBLISHABLE:
-        _error(f"run {run.run_id} of {key} is {verdict.value}: {publish.reason}")
+        _error(f"run {run.run_id} of {key} is {verdict.value}: {reason}")
         return EXIT_FAILED
     return EXIT_OK if run.status == "succeeded" else EXIT_FAILED
 

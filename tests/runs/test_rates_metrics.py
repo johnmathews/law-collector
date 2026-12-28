@@ -58,6 +58,15 @@ async def test_the_worker_shows_the_rate_the_rate_reached_and_the_ceiling(
     assert series("lawc_fetch_host_ceiling") == {(): 60}
 
 
+async def test_at_half_speed_the_rate_set_is_still_shown_in_full(sessions: Sessions) -> None:
+    """The state says that the portal is asked at half of it."""
+    async with sessions.begin() as session:
+        slow = datetime.now(UTC) + timedelta(minutes=30)
+        session.add(FetchHost(host=EU, rate_per_minute=48, held_per_minute=48, slow_until=slow))
+    await show_pace(sessions, POLICIES)
+    assert series("lawc_fetch_host_rate") == {(): 48}
+
+
 async def test_the_problems_are_counted_per_day_in_amsterdam_over_seven_days(
     sessions: Sessions,
 ) -> None:
@@ -212,7 +221,7 @@ TIMES = "half within 0.25 s before and 0.5 s during, 95% within 1 s before and 5
 async def test_a_trial_that_held_gives_the_times_and_the_command_for_the_next_step(
     sessions: Sessions,
 ) -> None:
-    await tried(sessions, FetchHostEventKind.TRIAL_HELD, "24 hours", timedelta(minutes=5))
+    await tried(sessions, FetchHostEventKind.TRIAL_HELD, "24 hours", timedelta(minutes=10))
     await show_pace(sessions, POLICIES)
     message = said()
     assert "the trial at 48 a minute held" in message
@@ -222,38 +231,57 @@ async def test_a_trial_that_held_gives_the_times_and_the_command_for_the_next_st
     assert (args.rates_command, args.host, args.rate) == ("set", EU, 60)
 
 
-async def test_the_message_does_not_change_once_it_is_out(sessions: Sessions) -> None:
-    """It is a label: another text would be a second message. A trial holds at the first
-    request of a slot, and that slot goes on filling."""
-    await tried(sessions, FetchHostEventKind.TRIAL_HELD, "24 hours", timedelta(seconds=30))
+@pytest.mark.parametrize("result", [FetchHostEventKind.TRIAL_HELD, FetchHostEventKind.TRIAL_ENDED])
+async def test_the_message_waits_until_the_last_slot_of_the_trial_is_full(
+    sessions: Sessions, result: FetchHostEventKind
+) -> None:
+    """It is a label: another text would be a second message. A late answer still counts in
+    the slot in which the trial finished, up to five minutes later."""
+    await tried(sessions, result, "HTTP 429", timedelta(minutes=5, seconds=30))
     await show_pace(sessions, POLICIES)
-    assert series("lawc_fetch_trial_result") == {}, (
-        "requests at that rate can still be on their way"
-    )
-    async with sessions.begin() as session:
-        await session.execute(
-            update(FetchHostEvent).values(at=FetchHostEvent.at - timedelta(minutes=1))
-        )
-    await show_pace(sessions, POLICIES)
-    message = said()
+    assert series("lawc_fetch_trial_result") == {}
     async with sessions.begin() as session:
         end = await session.scalar(select(func.max(FetchHostEvent.at)))
         assert end is not None
         session.add(
             FetchSlot(
                 host=EU,
-                started_at=end - timedelta(minutes=2),
+                started_at=end - timedelta(seconds=1),
                 rate_per_minute=48,
                 requests=900,
                 first_byte={"60": 900},
             )
         )
+        await session.execute(
+            update(FetchHostEvent).values(at=FetchHostEvent.at - timedelta(seconds=40))
+        )
+        await session.execute(
+            update(FetchSlot)
+            .where(FetchSlot.first_byte.has_key("60"), FetchSlot.rate_per_minute == 48)
+            .values(started_at=FetchSlot.started_at - timedelta(seconds=40))
+        )
     await show_pace(sessions, POLICIES)
-    assert said() == message
+    assert "95% within 1 s before and 60 s during" in said()
+
+
+@pytest.mark.parametrize("result", [FetchHostEventKind.TRIAL_HELD, FetchHostEventKind.TRIAL_ENDED])
+async def test_a_closed_portal_gets_no_message_about_its_trial(
+    sessions: Sessions, result: FetchHostEventKind
+) -> None:
+    """The alert "portal closed" speaks. "The rate is back to 40" or a next step would be wrong."""
+    await tried(sessions, result, "a bot check", timedelta(minutes=20))
+    async with sessions.begin() as session:
+        await session.execute(
+            update(FetchHost).values(
+                closed_at=func.now(), closed_by="run 60", closed_reason="a bot check"
+            )
+        )
+    await show_pace(sessions, POLICIES)
+    assert series("lawc_fetch_trial_result") == {}
 
 
 async def test_a_short_trial_is_compared_by_the_slot_in_which_it_ended(sessions: Sessions) -> None:
-    await tried(sessions, FetchHostEventKind.TRIAL_ENDED, "HTTP 429", timedelta(minutes=5))
+    await tried(sessions, FetchHostEventKind.TRIAL_ENDED, "HTTP 429", timedelta(minutes=10))
     async with sessions.begin() as session:
         end = await session.scalar(select(func.max(FetchHostEvent.at)))
         assert end is not None
@@ -270,7 +298,7 @@ async def test_before_is_the_rate_in_use_before_the_trial_not_the_last_that_held
     sessions: Sessions,
 ) -> None:
     """Held 60, lowered to 40 for weeks, then 48 is tried."""
-    await tried(sessions, FetchHostEventKind.TRIAL_ENDED, "HTTP 429", timedelta(minutes=5))
+    await tried(sessions, FetchHostEventKind.TRIAL_ENDED, "HTTP 429", timedelta(minutes=10))
     async with sessions.begin() as session:
         await session.execute(
             update(FetchHostEvent)
@@ -287,7 +315,7 @@ async def test_without_answers_from_before_the_trial_the_message_says_so(
     sessions: Sessions,
 ) -> None:
     """Backfills from before the record left none, so this is what a first trial can meet."""
-    await tried(sessions, FetchHostEventKind.TRIAL_HELD, "24 hours", timedelta(minutes=5))
+    await tried(sessions, FetchHostEventKind.TRIAL_HELD, "24 hours", timedelta(minutes=10))
     async with sessions.begin() as session:
         await session.execute(delete(FetchSlot).where(FetchSlot.rate_per_minute == 40))
     await show_pace(sessions, POLICIES)
@@ -298,7 +326,7 @@ async def test_without_answers_from_before_the_trial_the_message_says_so(
 
 
 async def test_a_trial_that_held_at_the_ceiling_names_no_next_step(sessions: Sessions) -> None:
-    await tried(sessions, FetchHostEventKind.TRIAL_HELD, "24 hours", timedelta(minutes=5))
+    await tried(sessions, FetchHostEventKind.TRIAL_HELD, "24 hours", timedelta(minutes=10))
     await show_pace(sessions, {EU: POLICY.model_copy(update={"ceiling_per_minute": 48})})
     message = said()
     assert "its ceiling" in message
@@ -307,7 +335,7 @@ async def test_a_trial_that_held_at_the_ceiling_names_no_next_step(sessions: Ses
 
 async def test_a_trial_that_ended_gives_the_cause_last(sessions: Sessions) -> None:
     cause = "HTTP 429 `lawc rates open x`" + "y" * 2000
-    await tried(sessions, FetchHostEventKind.TRIAL_ENDED, cause, timedelta(minutes=5))
+    await tried(sessions, FetchHostEventKind.TRIAL_ENDED, cause, timedelta(minutes=10))
     await show_pace(sessions, POLICIES)
     message = said()
     assert "the trial at 48 a minute ended" in message

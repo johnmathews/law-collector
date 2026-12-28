@@ -20,8 +20,8 @@ LONG_PAUSE_SECONDS = 3600
 """A run waits this long for a portal (`RUN_PATIENCE`): the alert "long pause" starts here."""
 RESULT_SHOWN = timedelta(hours=3)
 """Long enough for a deploy in between, and shorter than Grafana's first reminder."""
-RESULT_SETTLES = timedelta(minutes=1)
-"""Requests at the trial's rate can still be on their way when it ends. The message is a label,
+RESULT_SETTLES = rules.SLOT + timedelta(minutes=1)
+"""The slot in which a trial finished goes on filling with late answers. The message is a label,
 so one that changed would arrive as a second message."""
 COMPARED_WITH = timedelta(days=30)
 CAUSE_LIMIT = 200
@@ -34,7 +34,9 @@ HOST_CLOSED = Gauge(
     ["portal"],
 )
 HOST_RATE = Gauge(
-    "lawc_fetch_host_rate", "The portal's rate in force, in requests a minute.", ["portal"]
+    "lawc_fetch_host_rate",
+    "The rate set for the portal, in requests a minute. At half speed it is asked at half of it.",
+    ["portal"],
 )
 HOST_REACHED = Gauge(
     "lawc_fetch_host_reached",
@@ -88,7 +90,7 @@ async def show_pace(
         for line in await overview(session, policies):
             if line.policy is None:
                 continue
-            HOST_RATE.labels(line.host).set(rules.rate_in_force(line.row, line.policy, line.now))
+            HOST_RATE.labels(line.host).set(rules.set_or_start_rate(line.row, line.policy))
             HOST_REACHED.labels(line.host).set(line.reached or 0)
             HOST_CEILING.labels(line.host).set(line.policy.ceiling)
             _say(HOST_STATE, line.host, _state(line), 1)
@@ -155,8 +157,11 @@ def _show_problems(host: str, counts: Mapping[tuple[str, str], int]) -> None:
 
 
 async def _trial_result(session: AsyncSession, line: HostRate, policy: HostPolicy) -> str | None:
-    """The message about a trial that finished lately, while no new rate was set since."""
+    """The message about a trial that finished lately, while no new rate was set since. A closed
+    portal has none: its own alert speaks, and no rate is in use."""
     event = line.last
+    if line.row.closed_at is not None:
+        return None
     if event is None or not RESULT_SETTLES <= line.now - event.at < RESULT_SHOWN:
         return None
     if event.kind is FetchHostEventKind.TRIAL_HELD:
@@ -199,8 +204,6 @@ async def _times(session: AsyncSession, event: FetchHostEvent, tried: int) -> st
     if start is None or start.old_rate is None:
         return "Its start is not in the record, so there are no answer times to compare."
     before, started, end = start.old_rate, start.at, event.at
-    if event.kind is FetchHostEventKind.TRIAL_HELD:
-        end -= rules.SLOT  # the rate stays, so the slot in which it held goes on filling
     # The slot in which the trial began has the old rate's answers under the old rate.
     old = await by_rate(
         session,
