@@ -26,6 +26,7 @@
 | `lawc.runs.reparse` | `lawc reparse`: a backfill's parse failures, or with `--all` every document of a quarantined backfill, re-parsed from storage as a new run (section 6.1) |
 | `lawc.runs.correct` | `lawc reparse --expressions`: published documents, read again from storage as a new run (section 6.4) |
 | `lawc.runs.reuse` | `lawc backfill --reuse-run`: a backfill that died, run again with the files it stored (section 6.3) |
+| `lawc.runs.rates` | what `lawc rates` shows and changes, and the gauge of closed portals (section 8) |
 | `lawc.runs.compare` | `lawc compare`: a route's list against what is published (section 8) |
 | `lawc.runs.locking`, `lawc.runs.fetch_state` | the per-source run lock; fetch state and raw rows in Postgres |
 | `lawc.runs.jobs`, `lawc.runs.worker` | the procrastinate app, the periodic jobs, the worker process |
@@ -65,9 +66,10 @@ sru = "https://zoekservice.overheid.nl/sru/Search"
 
 [hosts."zoekservice.overheid.nl"]  # the fetch layer's HostPolicy, one per host
 accept = "application/xml"         # required: some APIs answer 406 without it
-rate_per_second = 2
+rate_per_second = 1                # the start rate; `lawc rates` changes it while runs collect
 crawl_delay_seconds = 0
-max_concurrency = 2
+ceiling_per_minute = 60            # the most `lawc rates set` accepts; default: the start rate
+max_concurrency = 1
 
 [schedule]
 cron = "0 3 * * *"                 # five fields, checked by croniter
@@ -89,7 +91,8 @@ takedown = "Withdrawn regulations become tombstones in the next run."
 ```
 
 Every endpoint's host must have a `[hosts]` policy, and the fetch layer refuses any
-other host. `refused_schema_versions` (default empty) lists versions the collector names
+other host. Sources that share a host must agree about its rate, ceiling and concurrency (a test
+checks). `refused_schema_versions` (default empty) lists versions the collector names
 but refuses on purpose, such as nl_op's editing-tool export
 ([nl-op §5](sources/nl-op.md#5-from-a-publication-to-a-document)): `parse` raises for
 them, so such a file counts as a parse failure, not as schema drift. A name in both
@@ -249,7 +252,7 @@ green.
 | Status | When |
 | --- | --- |
 | `succeeded` | discovery finished, even if some documents failed |
-| `failed` | discovery broke off (a blocked feed, an error in the collector); `error` says why |
+| `failed` | discovery broke off (an error in the collector), or no request may go out any more: the portal refused one or is closed, it asked for too long a pause, or the database that holds its pace stayed away ([fetch layer §3](fetch-layer.md#3-host-policy-and-pace)); `error` says why |
 | `cancelled` | the process was stopped mid-run (a worker shutting down), or a person cancelled a run stopped by hand (`lawc runs cancel`, section 7) |
 
 `run_source` leaves `verdict` NULL and writes no expressions, provisions or change
@@ -639,7 +642,8 @@ documents, run N may still hold more. Reuse the one with the most staged documen
 other's are not read.
 
 **Run N's rows.** Those of a failed run stay if its verdict is `quarantined`. If it is
-`blocked` (the source refused a request), they are deleted 3 days after the run ended. The
+`blocked` (the source refused a request), they stay while the portal is closed and for 3 days after
+the owner opened it ([operations §2.1](operations.md#21-a-portals-request-rate)). The
 rerun closes a killed run as abandoned, as any run of the source would, which starts the same
 staging retention. The hourly retention job skips every source whose lock is held, and the rerun
 holds it until its publish ends.
@@ -867,6 +871,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc discover <key> --date D [--route R]` | runs discovery alone, from the start of day D (UTC) to now, through the real fetch layer with the source's host policies: prints each reference (kind, native id, version id) and the counts; downloads no document and writes nothing to the database or the blob store |
 | `lawc count <key> [--route R ...] [--from D --to D]` | counts, read-only, the works the routes would read in a backfill (default: every route that can count, and today for both dates), through the real fetch layer: per route the works, estimated documents and days, and with more than one route the sum, the overlap (sum less the distinct count of their union) and the distinct total. Only a `CountsWorks` collector's countable routes can count; anything else is exit `2` ([eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)) |
 | `lawc compare <key> --route R` | compares, per work and language, a route's list with the published documents: what is missing, what was refused before, what gives no document, and what is gone with the reason found; ends with the `lawc backfill --works` commands for what is missing. Collects nothing and writes no document, run or staged row; exit `1` when the result is incomplete, `2` for a source or route that cannot be compared, `3` while a run holds the source ([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)) |
+| `lawc rates` | lists each portal's rate, the rate reached, its ceiling and its state; `lawc rates set <host> <rate>`, `close <host>`, `open <host> --rate N` and `note <host>` change it while runs collect and ask `--by` and `--why`; exit `2` for a change the rules refuse ([operations §2.1](operations.md#21-a-portals-request-rate)) |
 | `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)), then heals the source's active incident as a publishable worker run does (left alone while a session is investigating it) and prints it as `incident` (key and state, or null); exit `1` if the run published but the heal failed |
 | `lawc publish <run_id>` | publishes a finished run that was never judged, because its publish died (the worker was killed mid-publish); the maintenance sweep does this on its own, at most twice ([held and quarantined runs](pipeline.md#8-held-and-quarantined-runs)); exit `3` while the source is busy |
 | `lawc reparse <key> --run N [--all]` | re-parses backfill N's parse failures from the stored raw files, with no request to the source, as a new backfill run through the pipeline, and prints its outcome as `backfill` does (section 6.1); with `--all`, every document of quarantined backfill N, its staged documents from their rows (section 6.2); exit `2` for a run it refuses, `3` while the source is busy |

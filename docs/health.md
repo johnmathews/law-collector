@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-27 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -85,8 +85,10 @@ Why this order:
 
 - **Blocked first.** A source that refuses us usually breaks discovery too, so the run
   ends `failed`. Blocked must still win: it calls for backing off, not for a parser fix.
-  The fetch layer stops contacting a host for the rest of the run once it blocks, so a
-  single `blocked` outcome already means the run is incomplete.
+  A block closes the host for every process
+  ([fetch layer §3.2](fetch-layer.md#32-what-slows-a-host-down-or-closes-it)) and stops the run, so a
+  single `blocked` outcome already means the run is incomplete. A run that finds the host closed
+  counts one `blocked` without a request, and gets the same verdict.
 - **Completion before the health checks.** The counts of a run that broke off say
   nothing about the source.
 - **Quarantine before hold.** A broken parser that blanks every article also "changes"
@@ -353,6 +355,7 @@ home server's scrape-target alert covers a worker that is down altogether.
 | Metric | From | Labels |
 | --- | --- | --- |
 | `lawc_fetch_results_total` | the fetch layer ([§6](fetch-layer.md#6-metrics)) | `host`, `outcome` |
+| `lawc_fetch_host_closed` | the worker, from `fetch_host` ([fetch layer §6](fetch-layer.md#6-metrics)) | `host` |
 | `lawc_run_schema_drift_total` | runs ([§6](collectors.md#6-runs)) | `source`, `schema_version` |
 | `lawc_fetch_unverified_total` | runs ([fetch layer §6](fetch-layer.md#6-metrics)) | `source` |
 | `lawc_runs_total` | runs | `source`, `kind`, `status` |
@@ -409,6 +412,7 @@ these rules treat that as normal.
 | --- | --- | --- | --- |
 | law-collector: source stale | hours since `lawc_health_last_good_run_timestamp_seconds` | more than 36 h | look at the source's recent runs and their verdict reasons; a run may be quarantined, held or not running at all |
 | law-collector: source blocked | `lawc_health_run_verdict{verdict="blocked"}` | 1 | the source refused us; never work around it. Check the hosts' rate limits, then ask the source owner |
+| law-collector: portal closed | `lawc_fetch_host_closed` | 1 | no process asks this portal any more, after a bot check, a 403 or `lawc rates close`; only the owner opens it ([operations §2.1](operations.md#21-a-portals-request-rate)). It fires within a minute or two, also for a backfill container. A run the worker judged `blocked` raises "source blocked" as well |
 | law-collector: run quarantined | `lawc_health_run_verdict{verdict="quarantined"}` | 1 | read the run's `verdict_reason`; the incident (W12) tracks the fix |
 | law-collector: run held for review | `lawc_health_run_verdict{verdict="held"}` | 1 | check the run's change summary, then `lawc release <run_id>` |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand |
@@ -449,7 +453,7 @@ at 36 hours: never commit a shorter threshold.
   it: there is no minimum count.
 - **Triage acts only on runs the worker runs** (section 6): an inline `lawc run` is
   judged and published, but no retry, fallback or incident follows from it.
-- **A run outside the worker raises no alert either,** such as a one-off backfill
+- **A run outside the worker raises no alert either,** except "portal closed" (section 8), such as a one-off backfill
   container ([operations §2](operations.md#2-deploying-and-upgrading)), `lawc run` or `lawc reparse`. Its process sets
   its own gauges, but Prometheus does not scrape it, and it exits when the run ends. So a
   quarantined or failed one-off backfill sends no Pushover notification: watch its log

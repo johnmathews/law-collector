@@ -1,6 +1,6 @@
 # Request rates per portal: set, measure and tune them while collecting
 
-**Status:** approved by the owner on 2026-12-28, not built yet. **Last updated:** 2026-12-28. **Last verified:** not yet: nothing is built. **Supersedes:** none.
+**Status:** approved by the owner on 2026-12-28; the first part (W61a, section 8) is built, the second is not. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([two processes](../../tests/runs/test_two_processes.py), [the shared pace](../../tests/runs/test_shared_pace.py)); not yet on the server. **Supersedes:** none.
 
 > Purpose
 >
@@ -97,7 +97,8 @@ A portal here is one host name. Rates are in **requests per minute**.
   download errors of the EU run of 26 December were HTTP 300.
 - **A 403 to the repair agent** ends that session only: the agent chooses addresses itself, so it can
   ask for one that no run would. The commands ask only what a source's own code asks, so there a 403
-  closes the host.
+  closes the host. For the same reason its server errors are recorded but are no sign (added while
+  building, after a security review).
 
 **What a run does:**
 

@@ -119,9 +119,9 @@ end `busy`). A run outside the worker is not triaged and raises no alert: no inc
 and no Pushover notification, because Prometheus does not scrape the one-off container
 ([health §9](health.md#9-known-limits)). So watch its log and its run's verdict.
 
-**A run that goes quiet** may be waiting because the source asked it to. eu_cellar waits up
-to an hour at a time and three hours a run ([fetch layer §3.1](fetch-layer.md#31-long-waits)),
-and each wait starts with a warning:
+**A run that goes quiet** may be waiting because the source asked it to. A run waits up
+to an hour at a time and three hours in all ([fetch layer §3.3](fetch-layer.md#33-pauses)),
+and each wait starts with a warning (`lawc rates` shows the pause too, §2.1):
 
 ```bash
 docker logs lawc-backfill 2>&1 | grep '"msg": "waiting ' | tail -1
@@ -327,10 +327,57 @@ docker compose -f compose.prod.yml run --rm --name lawc-reparse \
 **Rolling back.** Set `LAWC_IMAGE_TAG=sha-<short sha>` (a tag `release.yml` pushed) in
 `.env` and run `up` again. If the newer image added a migration, first downgrade with the
 newer image: `docker compose -f compose.prod.yml run --rm migrate downgrade <revision>`.
+Downgrading `0009` to `0008` drops every rate that was set, every closed portal and the record of
+the portals' answers. The older image then uses the start rates, and asks a portal that was closed.
 Before rolling back past W34 (2026-12-18), release or cancel every held run and let any
 running publish finish: an older image cannot read the document references W34 stages
 (they carry the manifest's `size`), so it fails on those staged items with
 `StagedItemError`.
+
+### 2.1 A portal's request rate
+
+`lawc rates` shows how fast each portal is asked. A change reaches the running jobs, backfill
+containers included, within 5 seconds and without a restart
+([fetch layer §3.1](fetch-layer.md#31-one-pace-per-host)):
+
+```bash
+alias lawc-prod='docker compose -f compose.prod.yml exec worker lawc'
+lawc-prod rates
+lawc-prod rates set publications.europa.eu 48 --by <who> --why '<why>'
+lawc-prod rates close <host> --by <who> --why '<why>'
+lawc-prod rates open <host> --rate <N> --by <who> --why '<why>'
+lawc-prod rates note <host> --by <who> --why '<what the portal said>'
+```
+
+```text
+portal                                        rate  reached  ceiling  state
+publications.europa.eu                          48       47       60  trial: 9.1 of 24 hours, no strain
+repository.officiele-overheidspublicaties.nl   120        -      180  held
+```
+
+- **Rates are in requests per minute.** `reached` is the average of the last hour's busy
+  five-minute slots.
+- **The owner approves every step up.** `set` takes at most 25% above the last rate that held, and
+  never more than the ceiling in `source.toml`. A higher ceiling is a pull request.
+- **A step up is a trial.** It holds after 24 hours of collecting without strain. At a sign of strain
+  the rate goes back by itself, and `lawc rates` says why
+  ([the signs](fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
+- **Going down, or back to a rate that held, works at once.**
+
+**The alert "portal closed"** means that a portal answered with a bot check or a 403, or that
+somebody closed it. Every process has stopped asking it.
+
+1. Read why: `lawc rates`, and the run's log.
+2. Do not try again, and do not use another address or a VPN. That would work around the
+   protection.
+3. The owner decides when to go on, if need be after asking the portal's owner.
+4. Open it at a rate that held, or a lower one: `lawc rates open`. Every step up from there is a trial
+   again.
+5. Continue a backfill that stopped with `--reuse-run <run id>`. Its staged documents stay while the
+   portal is closed and for the staging retention after it opened (§10.5).
+
+**Ask a portal from the server,** with `exec worker` as above. A laptop cannot see the server's pace,
+nor that a portal is closed. `lawc discover` and `lawc count` warn when they reach no database.
 
 ## 3. Migrations
 
@@ -769,8 +816,9 @@ read back as in step 6.
 A finished run's staged documents stay in Postgres (`staged_item`) for
 `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS`, **3** by default; the hourly housekeeping then
 deletes them, 20,000 rows a job (§1). Each source's latest published run keeps its
-items whatever the value, and so do held, quarantined and running runs. A backfill run
-in windows leaves every earlier window's documents for the whole period.
+items whatever the value, and so do held, quarantined and running runs. A run that stopped at a
+closed portal keeps its items while the portal is closed, and for this period after it opened (§2.1).
+A backfill run in windows leaves every earlier window's documents for the whole period.
 
 Three days is the owner's choice of 2026-12-21. The default was 14; the home server ran 3
 in `lawc.env` through the first backfills, and the value stays. W26's recovery needs

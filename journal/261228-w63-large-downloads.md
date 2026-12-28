@@ -4,7 +4,7 @@
 into memory up to the limit and refused it then, once per language. That brought the running backfill
 to 950 of its 1,024 MB.
 
-**What changed** ([fetch layer §3.2](../docs/fetch-layer.md#32-large-bodies)):
+**What changed** ([fetch layer §3.4](../docs/fetch-layer.md#34-large-bodies)):
 
 - A size stated over the limit is refused before the body is read.
 - A body above 32 MiB goes to a temporary file while it is read, and is counted there.

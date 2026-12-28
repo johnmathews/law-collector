@@ -12,7 +12,8 @@
 > CI fails if one is missing (`scripts/check_adr_digest.py`). A new ADR updates
 > this file in the same pull request.
 
-Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016 and 0017.
+Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016 and 0017, and
+2026-12-28 for 0020.
 
 ## 1. Toolchain and code
 
@@ -33,10 +34,11 @@ Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016 and 00
 
 - **Collectors use official machine interfaces only, through the fetch layer `lawc.fetch`.** No HTML scraping and no circumvention of bot protection. Self-healing switches API routes. ([0005](0005-httpx-fetch-layer-official-apis.md))
 - **The fetch layer's HTTP client is httpx2,** the maintained successor of httpx; tests mock it with `MockTransport`. Replaced: 0005 §2 (httpx) → 0014. ([0014](0014-httpx2-http-client.md))
+- **Every process keeps one pace per portal, in Postgres.** `source.toml` holds the start rate and a ceiling, a refusal closes the portal for every process, and only the owner raises a rate. ([0020](0020-shared-pace-per-portal.md))
 - **NL gazettes: national collections and parliamentary papers only.** Municipal, provincial and water board gazettes are excluded. ([0011](0011-nl-gazette-scope-national.md))
 - **EU: metadata in all 24 languages, full text in nl, en, de and fr.** ([0012](0012-eu-languages.md))
 
-- **In force:** 0011, 0012, 0014
+- **In force:** 0011, 0012, 0014, 0020
 - **In force in part:** 0005
 
 ## 4. Data and change

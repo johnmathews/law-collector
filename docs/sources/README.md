@@ -1,6 +1,6 @@
 # Onboarding a new source
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-27 ([the window rule](../../tests/runs/test_run_service.py), [the scaffold test](../../tests/collectors/test_scaffold.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins); the M1 collectors (W7 to W9) are built and each passes the contract suite. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-27 ([the window rule](../../tests/runs/test_run_service.py), [the scaffold test](../../tests/collectors/test_scaffold.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins); the M1 collectors (W7 to W9) are built and each passes the contract suite. **Supersedes:** none.
 
 > Purpose
 >
@@ -67,8 +67,8 @@ Settle these first. A portal that fails here is not onboarded, however good its 
 
 1. **Scaffold the package** with `uv run lawc new-source <jurisdiction>_<source>`. It
    copies a working template into `src/lawc/collectors/<key>/`, disabled.
-2. **Fill in `source.toml`:** endpoints, one `[hosts]` policy per API host (rate
-   limit, crawl delay, concurrency, the default `Accept` header), the schedule, the
+2. **Fill in `source.toml`:** endpoints, one `[hosts]` policy per API host (start rate and
+   ceiling, crawl delay, concurrency, the default `Accept` header), the schedule, the
    declared schema versions, the expected volume band, the required fields, the
    change-share threshold, the licence, the attribution text and the takedown policy
    ([the annotated example](../collectors.md#2-a-source-package)).

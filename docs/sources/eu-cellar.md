@@ -94,15 +94,14 @@ The documents and formats:
   `create` and `update` notifications, and a `delete` notification is skipped and
   counted, never turned into a withdrawal (section 3). A work CELLAR stops serving
   stays published until the owner takes it down (`lawc.pipeline.takedown`).
-- **Rate (W55).** At least 1.5 seconds between two request starts on
-  `publications.europa.eu`, redirects included, burst 1, one request at a time, for every run
-  (section 2.1).
+- **Rate (W55, W61).** The start rate on `publications.europa.eu` is 40 requests a minute: at least
+  1.5 seconds between two request starts, redirects included, over all processes together. The owner
+  can change it while runs collect, up to a ceiling of 60 (section 2.1).
 - **When CELLAR is down (W49).** It answers `503` and says when to come back; on
   2026-12-26 a page of the acts part got `Retry-After: 1800`. A run waits as long as it
   asks, up to an hour at a time and three hours in all, and then asks again, three tries a
-  request ([fetch layer §3.1](../fetch-layer.md#31-long-waits)). An outage that outlasts
-  that still fails the run at its next SPARQL request. A WAF challenge or a 403 is never
-  waited out.
+  request ([fetch layer §3.3](../fetch-layer.md#33-pauses)). An outage that outlasts
+  that fails the run. A WAF challenge or a 403 is never waited out.
 - **Volume.** Section 7.
 
 ### 2.1 The WAF block of 2026-12-19 and the request rate (W37, W55)
@@ -137,10 +136,17 @@ new rate is a trial:
 - `crawl_delay_seconds = 1.5` holds the gap from start to start exactly. `rate_per_second`
   cannot, because 1/1.5 has no exact decimal; at 0.67 it is a backstop that never adds to
   the gap.
-- **On any block:** stop the run, send no further request, ask the owner. No retry.
-- **The way back to 0.5 a second:** in `source.toml`, `rate_per_second = 0.5` and
-  `crawl_delay_seconds = 0`; in `collector.py`, `SECONDS_PER_DOCUMENT = 4.1`. Then the tests
-  that pin them, and the durations in sections 4.1 and 7.
+- **On any block** the portal closes for every process, and only the owner opens it
+  ([operations §2.1](../operations.md#21-a-portals-request-rate)).
+
+**Since W61 the rate changes without a release** (`lawc rates set`):
+
+- **The next steps the owner approved are 48 and 60 a minute.** Each is a trial, and each needs a yes of
+  its own. The first waits for a job of more than 24 hours, such as the older acts.
+- **60 is the ceiling,** because run 7 ran at up to 60 for 41 hours without a refusal. The bot check
+  came 53 minutes after it.
+- **The way back to 30 a minute:** `lawc rates set publications.europa.eu 30`. The durations in
+  sections 4.1 and 7 and `SECONDS_PER_DOCUMENT` in `collector.py` assume 40.
 
 `test_cellar_hosts.py` pins the values, and the gap between requests under them.
 

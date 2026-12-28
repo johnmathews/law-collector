@@ -1,0 +1,35 @@
+# 2026-12-28: one pace per portal, changed while runs collect (W61, first part)
+
+**Why:** the owner wants to set the request rate of each portal without a release, and to find a good
+one by careful steps, with evidence. Until today each process paced itself, so two processes on one
+portal added up, and after a bot check the next run asked again.
+
+**Built:** the pace in Postgres ([ADR-0020](../docs/adr/0020-shared-pace-per-portal.md)), `lawc rates`,
+trials that count their own hours, the record of each portal's answers with what was known before, and
+the alert "portal closed". The [design](../docs/specs/261228-request-rates.md) has the owner's approval.
+
+**Choices while building:**
+
+- **A closed portal stops a run at once.** Before, the run went on and marked each later document as
+  failed without asking for it. The same now holds for a pause that is too long.
+- **A pause belongs to the portal, patience to the caller.** The two settings for long waits left
+  `eu_cellar`'s `source.toml`. A run waits up to an hour on any portal, a command one minute.
+- **Strain is counted over two slots of five minutes,** the running one and the one before. So the
+  window is 5 to 10 minutes long, and one table serves both the record and the rule.
+- **The rule for a wrong rate is in SQL and in Python.** The turn is one statement, and `lawc rates`
+  needs the same answer. A test compares the two.
+- **The worker reads the closed portals from the table every 30 seconds.** Prometheus does not scrape
+  a backfill container, and that is where most requests come from.
+
+**Found on the way:**
+
+- An impossible date in `Retry-After` raised an error before the bot check in the same answer was
+  noted. A refusal now closes the portal whatever its other headers say.
+- A review found that a portal's header text could steer the terminal that shows it, and that a page
+  could make the repair agent slow a portal down for every run. Unprintable characters are now stored
+  as spaces, and the agent's server errors are no sign of strain.
+- The run tests opened a database connection per query, and Docker Desktop dropped connections under
+  them. With a pool, as in production, 55 of them take 7 seconds instead of 14.
+
+**Not yet:** `lawc rates show`, the dashboard, the alert "trial ended" and the onboarding steps are the
+second part. No portal has been asked at a new rate.
