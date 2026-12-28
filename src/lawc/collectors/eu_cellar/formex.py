@@ -719,19 +719,22 @@ class _Between:
 # A number in a label: figures or a Roman numeral, letters (`5a`, `2ab`, `9 A`), the numerals behind
 # it (`bis`, `octiesquinquies`), and more numbers (`3 and 4`, `98 to 110`).
 _NUMERAL = (
-    r"(?:bis|ter|quater|quarter|quin(?:qu)?ies|sexies|septies|octies|nonies|novies"
+    r"(?:bis|ter|quater|quarter|quin(?:qu)?ies|quinter|sexies|septies|octies|nonies|novies"
     r"|\w{0,9}?(?:decies|vicies|tricies|gies))"
 )
+_TO_THE_NEXT = r"(?:, ?| (?:and|und|en|et|to|tot en met|tot|t/m|bis|\u00e0) )"
+# A letter apart from the number is part of it, unless a word follows: `Article 9 A new rule`.
+_LETTER = rf"[^\W\d_]\b(?!(?!{_TO_THE_NEXT}\d| {_NUMERAL}\b) [^\W\d_]{{2}})"
 _ONE_NUMBER = (
-    r"(?:\d+(?:[./]\d+)*|\b(?-i:[IVXLC]+)(?=\b|bis|ter|quater)(?!['\u2019]))"
+    r"(?:\d+(?:[./]\d+)*|\bpremier\b|\b(?-i:[IVXLC]+)(?=\b|bis|ter|quater)(?!['\u2019]))"
     rf"(?:(?:er|[^\W\d_]{{1,2}})?{_NUMERAL}{{0,5}}\b)?"
-    rf"(?:[ -]{{1,3}}(?:{_NUMERAL}{{1,5}}|premier|[^\W\d_](?! [^\W\d_]{{2}}))\b)*"
+    rf"(?:[ \u2013\u2014-]{{1,3}}(?:{_NUMERAL}{{1,5}}|premier)\b|[ -]{{1,3}}{_LETTER})*"
 )
-_TO_THE_NEXT = r"(?:, ?| (?:and|und|en|et|to|tot|t/m|bis|\u00e0) )"
 _NUMBER_OF_LABEL = re.compile(
     rf"{_ONE_NUMBER}(?:{_TO_THE_NEXT}{_ONE_NUMBER})*",
     re.ASCII | re.IGNORECASE,
 )
+_ONCE_MORE = re.compile(r"(?:\w )?arti\w+(?: \S+)?", re.IGNORECASE)
 
 
 def _words_of_label(label: str) -> list[str]:
@@ -740,13 +743,13 @@ def _words_of_label(label: str) -> list[str]:
     number = _NUMBER_OF_LABEL.search(label)
     if number is None:
         return []
-    rest = label[number.end() :].lstrip(" ,.:-\N{EN DASH}\N{EM DASH}")
-    if not re.search(r"[^\W\d_]{2}", rest) or re.fullmatch(r"Arti\w+ \S+", rest):
-        return []  # nothing, or the number once more: `4.Article 4`
     in_front = label[: number.start()]
-    if in_front.startswith("(") or len(re.findall(r"[^\W\d_]{2,}", in_front)) > 1:
+    if sum(re.search(r"[^\W\d_]{2}", word) is not None for word in in_front.split()) > 1:
         return [label]
-    return [rest]
+    rest = label[number.end() :].lstrip(" ,.:-\N{EN DASH}\N{EM DASH}")
+    if not re.search(r"[^\W\d_]{2}", rest) or _ONCE_MORE.fullmatch(rest):
+        return []  # nothing, or the number once more: `4.Article 4`, `5 b artikla`
+    return [label if in_front.startswith("(") else rest]
 
 
 def _article(element: ET.Element, units: Units, *, included: bool) -> None:

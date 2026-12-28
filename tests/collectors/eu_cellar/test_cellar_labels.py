@@ -49,6 +49,12 @@ def article(label: str, heading: str = "") -> NormalizedProvision:
         ("Articles 3 and 4 Scope", "Scope"),
         ("Article IV Scope", "Scope"),
         ("Article 5 (ex Article 7)", "(ex Article 7)"),
+        ("Artikel 57h [Artikel 57f]", "[Artikel 57f]"),
+        ("Article premier \u2013 Objet", "Objet"),
+        (
+            "(Er zijn geen artikelen 98 tot en met 110)",
+            "(Er zijn geen artikelen 98 tot en met 110)",
+        ),
         # Words in front of the number: the label is a sentence, and is kept whole.
         ("(Articles 98 to 110: free)", "(Articles 98 to 110: free)"),
         (
@@ -92,6 +98,14 @@ def test_words_behind_the_number_become_the_heading(label: str, heading: str) ->
         "Sole Article",
         "ARTICLE LIMINAIRE",
         "Artikel 2ab",
+        "Artikel 59 \u2014 bis",
+        "Artikel 160 a bis 160 c",
+        "Artikelen 160 tot en met 160 C",
+        "Article 34 quinter",
+        "Artic&lt;le premier",
+        "Article premier (10) (15)",
+        "5 b artikla",
+        "Article 3 a bis",
         "Article 369zc",
         "Articles 3 \u00e0 5",
         "Artikel 3 t/m 5",

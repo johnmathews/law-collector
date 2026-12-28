@@ -652,15 +652,18 @@ The reader writes it as one line that keeps the order of calculation:
 | --- | --- |
 | a sign: `OP.CMP`, `OP.MATH` | `=` `≠` `<` `>` `≤` `≥` `≈`, `+` `−` `±` `×` `·` `/` |
 | brackets: `EXPR` with a `TYPE` | `( )`, `[ ]`, `{ }`, and vertical bars |
-| a fraction: `FRACTION`, or an empty `OVER` | `a / (b + c)`; `(a / b) x` when something stands right beside it; plain numbers `1 1/2` |
-| an index or exponent: `IND`, `EXPONENT` | `x_i`, `x^2`; `10^(n + 1)` when it has more than one term |
+| a fraction: `FRACTION`, or an empty `OVER` | `a / (b + c)`; `(a / b) x` when something stands right beside it, also in the sentence around the formula; plain numbers `1 1/2` |
+| an index or exponent: `IND`, `EXPONENT` | `x_i`, `x^2`; `10^(n + 1)` when it has more than one term, `x_(1,2)` when it is a decimal or a list |
 | `SUM`, `PRODUCT`, `INTEGRAL` with limits | `∑_(i = 1)^n x_i`, `∏`, `∫` |
 | a root, a bar above | `√(x)`, `√[3](x)`, `overline(x)` |
 
-A formula in a sentence stays in its line; one that is a block has a line of its own. `_` and
-`^` get this meaning inside formulas only. What the reader does not know keeps its text and
-shows its name in square brackets (`[IE]`), with a line in the log: 29 places in
-the 21,950 formulas of the stored files.
+A formula in a sentence stays in its line; one that is a block has a line of its own. A
+displayed formula (`TYPE="OUTLINE"`) in a sentence has a space on both sides, and no formula
+is glued to a word beside it. `_` and `^` get this meaning inside formulas only.
+
+What the reader does not know keeps its text and shows its name in square brackets (`[IE]`),
+with a line in the log. So does a fraction of another form, and a root or bar whose reach is
+not clear: @@FALL@@ places in the @@NFORM@@ formulas of the stored files.
 
 **Schema versions.** `source.toml` lists `formex-01` to `formex-06` and `xhtml`. The Formex schema file changes with each minor release
 (`formex-05.55-20141201`, `formex-06.02.3-20250123`, `formex-06.02.4-20260721` were all
@@ -764,7 +767,7 @@ such an annex held two quotation marks and nothing else. The rules:
 - **A file both listed and included** is read where it is included.
 - **A file that would be read twice** any other way is a `ParseError`.
 - **A text that nothing lists or includes** is a `ParseError`. Two kinds are left out: the
-  texts of another act, in a ZIP with several description sheets (7 of 161,774 files), and
+  texts of another act, in a ZIP with several description sheets (7 of the 161,774 files read for W57), and
   the packing list (root `REQUEST`) in the ZIPs of one 2015 consolidation.
 - **A file that is named but not in the ZIP** gives a warning in the log with its name, and
   the rest is read (8 files, two acts). When it is the act itself, the files are chosen by
@@ -775,9 +778,9 @@ such an annex held two quotation marks and nothing else. The rules:
   can be another act's.
 - **Two XML files with one name** are a `ParseError`.
 
-Checked on 2026-12-28 on all 161,762 stored Formex files the reader accepts: every letter,
-digit and sign of their texts is in the document, except what the known limits below name.
-W60 repeated this with the signs of formulas and the quotation marks counted.
+Checked on 2026-12-28 on @@NREAD@@ stored Formex files, all of that day but the 152 the reader
+refuses and the @@NSKIP@@ largest: every letter, digit, sign and quotation mark of their texts
+is in the document, except what the known limits below name.
 
 **ZIP bounds.** A Formex ZIP is opened within bounds, so a hostile or broken archive is a
 `ParseError` naming the member before it can exhaust a worker's memory. The largest
@@ -858,7 +861,11 @@ refused both consolidations.
   the act before it. An XML text under a picture's name (`.tif`) is not looked at, unless the
   names are mixed up.
 - A quotation mark in front of an article's own label (`‘Article 5a`) is not shown, as the
-  label is kept as its number (17 of the stored files on 2026-12-28).
+  label is kept as its number (@@Q17@@ of the stored files on 2026-12-28). The same goes for the word
+  in a label that is not `Article`: `Section 245`, `Rule 3`, `Chapitre 18`.
+- In a formula, a bar above two letters is shown as `AB^—`, as its reach is not clear. A document
+  with more than about 140 roots inside each other is refused; the deepest stored formula has 13
+  levels.
 - Documents published before W60 keep their text until they are read again: signs of formulas
   and quotation marks in front of a point's number are missing there.
 - A consolidated agreement (`CONS.OTH`) starts with some of its metadata as text (8 files).
