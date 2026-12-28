@@ -605,6 +605,63 @@ class CountsWorks(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class ListedWork:
+    """What a run would collect of one work in a route's list (`ComparesWorks`)."""
+
+    work: str
+    """The work's id in the source, as `lawc backfill --works` takes it."""
+    name: str
+    """What people call this version of it (a CELEX number), or empty."""
+    documents: Mapping[str, str]
+    """The `expression_native_id` of the document in each language."""
+    left_out: str | None = None
+    """Why the work gives no document, when it gives none."""
+
+
+@runtime_checkable
+class ComparesWorks(CountsWorks, Protocol):
+    """Optional: a collector whose lists can be compared with what is published
+    (`lawc compare`, `lawc.runs.compare`). Read-only: it asks the source, collects nothing.
+
+    `named_works_route` and `named_works_max` say how `lawc backfill --works` takes the
+    works found missing.
+    """
+
+    named_works_route: str
+    named_works_max: int
+
+    def comparable_routes(self) -> Sequence[str]:
+        """The routes that list what the source holds now, whatever the window."""
+        ...
+
+    def covers(self, route: str, work_type: str, metadata: Mapping[str, object]) -> bool:
+        """Whether a published work is of the kind the route lists, from its type and its
+        stored `sector` and `celex`. No request."""
+        ...
+
+    def work_of(self, expression_native_id: str) -> str:
+        """The id in the source of the work a document belongs to. No request."""
+        ...
+
+    def listed_pages(self, route: str) -> AsyncIterator[list[str]]:
+        """The ids of the works in the route's list, page by page."""
+        ...
+
+    def describe_batch(self) -> int:
+        """How many works one request describes."""
+        ...
+
+    async def describe_works(self, works: Sequence[str]) -> list[ListedWork]:
+        """What a run would collect of each work, for at most `describe_batch()` works."""
+        ...
+
+    async def why_gone(self, route: str, works: Sequence[str]) -> dict[str, str]:
+        """Why works are not in the route's list, for at most `describe_batch()` works. A
+        work without a known reason is left out."""
+        ...
+
+
 @runtime_checkable
 class CollectsNamedWorks(Protocol):
     """Optional: a collector that can collect works named by their ids in the source, in

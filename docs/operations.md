@@ -130,7 +130,7 @@ docker logs lawc-backfill 2>&1 | grep '"msg": "waiting ' | tail -1
 Leave it: the run keeps its lock and its staged documents, and goes on by itself. In the
 worker, which runs one source at a time, the other sources' queued runs wait too.
 
-`lawc run`, `backfill`, `release`, `reparse` and `publish` log JSON lines on stderr at
+`lawc run`, `backfill`, `compare`, `release`, `reparse` and `publish` log JSON lines on stderr at
 `LAWC_LOG_LEVEL`, as the worker does; stdout carries only the outcome. The HTTP client's
 line for each request is left out: over a long backfill it would rotate every other line
 out of the container's log. To see the documents a source's parser refused so far:

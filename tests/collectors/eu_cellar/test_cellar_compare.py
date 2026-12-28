@@ -1,0 +1,854 @@
+"""`lawc compare eu_cellar --route R` (W64): the EU's list of a route against what is published.
+
+A document is one work in one language. The command reports each listed document that is not
+published, each published one that is no longer listed, with the reason found, and each listed
+work that gives no document. The refutation it must survive is a document in the list that is
+neither published nor reported: `everything_listed_is_accounted_for` checks it in the main tests.
+
+CELLAR is the scripted `CellarApi`, so no test sends a request to the EU. The published
+documents are rows written straight into a private Postgres database.
+"""
+
+from collections import Counter
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, urlsplit
+
+import httpx2
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from lawc import cli
+from lawc.blobstore import InMemoryBlobStore
+from lawc.collectors.base import ComparesWorks
+from lawc.collectors.eu_cellar import collector as collector_module
+from lawc.collectors.eu_cellar import sparql as sparql_module
+from lawc.collectors.eu_cellar.collector import METADATA_BATCH, EuCellarCollector
+from lawc.collectors.eu_cellar.sparql import (
+    ACTS_IN_FORCE,
+    CONSOLIDATED_IN_FORCE,
+    ScopePart,
+    standing_query,
+)
+from lawc.collectors.registry import RegisteredSource
+from lawc.config import get_settings
+from lawc.db.models import (
+    ChangeEvent,
+    Expression,
+    RawSnapshot,
+    Run,
+    RunKind,
+    RunStatus,
+    RunVerdict,
+    Source,
+    Tombstone,
+    TombstoneReason,
+    Work,
+)
+from lawc.db.models.staging import StagedItem
+from lawc.db.session import create_session_factory
+from lawc.fetch import ManualClock
+from lawc.runs.locking import source_lock
+from lawc.runs.service import RunEnvironment
+
+if TYPE_CHECKING:
+    from tests.collectors.eu_cellar.conftest import CellarApi, Kit, MakeCollector
+
+CONSOLIDATED = "sparql-consolidated-in-force"
+ACTS = "sparql-acts-in-force"
+CDM = "http://publications.europa.eu/ontology/cdm#"
+CODES = {"nl": "NLD", "en": "ENG", "de": "DEU", "fr": "FRA"}
+DAY = date(2026, 12, 17)
+NOW = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
+
+
+def uuid(number: int) -> str:
+    return f"00000000-0000-4000-8000-{number:012x}"
+
+
+def consolidation(celex: str, languages: str = "nl en de fr", **extra: list[str]) -> dict[str, Any]:
+    """The metadata of one consolidated version of the act `celex` starts with."""
+    return {
+        "type": [f"{CDM}act_consolidated"],
+        "celex": [celex],
+        "based_on_celex": [f"3{celex[1:].partition('-')[0]}"],
+        "format": [f"{CODES[language]}|fmx4" for language in languages.split()],
+        "base_in_force": ["1"],
+        **extra,
+    }
+
+
+def act(celex: str, languages: str = "nl en de fr", **extra: list[str]) -> dict[str, Any]:
+    """The metadata of one act in force."""
+    return {
+        "type": [f"{CDM}resource_legal"],
+        "sector": ["3"],
+        "celex": [celex],
+        "format": [f"{CODES[language]}|fmx4" for language in languages.split()],
+        "in_force": ["1"],
+        **extra,
+    }
+
+
+@dataclass
+class Portal:
+    """CELLAR with a list of works for one part, and requests that can be made to fail."""
+
+    api: "CellarApi"
+    kit: "type[Kit]"
+    part: ScopePart = CONSOLIDATED_IN_FORCE
+    fail: Callable[[str], int | None] = lambda query: None
+    """The status a query gets in place of its answer, or None."""
+    answer: Callable[[str], bytes | None] = lambda query: None
+    """The body a query gets in place of CELLAR's, or None."""
+    queries: list[str] = field(default_factory=list)
+
+    def works(self, works: dict[str, dict[str, Any]], *, listed: Sequence[str]) -> None:
+        """What CELLAR knows of each work, and which of them the part lists."""
+        for work, metadata in works.items():
+            for key, values in metadata.items():
+                for value in values:
+                    self.api.rows.append(
+                        {
+                            "work": {"type": "uri", "value": f"{self.kit.cellar}{work}"},
+                            "k": {"type": "literal", "value": key},
+                            "v": {"type": "literal", "value": value},
+                        }
+                    )
+        ordered, size = sorted(listed), sparql_module.PAGE_SIZE
+        for start in range(0, len(ordered) + 1, size):
+            after = f"{self.kit.cellar}{ordered[start - 1]}" if start else self.kit.first
+            page = self.kit.sweep_rows(ordered[start : start + size])
+            self.api.scoped[self.part.where(DAY, DAY), after] = page
+
+    def counts(self, *answers: int) -> None:
+        """The answers of the next COUNTs, one each, in place of the list's own size."""
+        self.count_answers = list(answers)
+
+    count_answers: list[int] = field(default_factory=list)
+
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
+        query = parse_qs(urlsplit(str(request.url)).query)["query"][0]
+        self.queries.append(query)
+        if status := self.fail(query):
+            return httpx2.Response(status, text="no")
+        if body := self.answer(query):
+            return httpx2.Response(200, content=body)
+        if is_count(query) and self.count_answers:
+            return httpx2.Response(200, content=self.kit.count_answer(self.count_answers.pop(0)))
+        return self.api.handle(request)
+
+
+def is_count(query: str) -> bool:
+    return "COUNT(DISTINCT ?work)" in query
+
+
+def is_page(query: str) -> bool:
+    return "SELECT DISTINCT ?work ?modified" in query
+
+
+def is_standing(query: str) -> bool:
+    return '"base_in_force"' in query
+
+
+def is_metadata(query: str) -> bool:
+    return "?work ?k ?v WHERE" in query and not is_standing(query)
+
+
+@pytest.fixture
+def portal(kit: "type[Kit]") -> Portal:
+    return Portal(kit.Api(), kit)
+
+
+@pytest.fixture
+def database(fresh_database_url: str) -> Iterator[str]:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("LAWC_DATABASE_URL", fresh_database_url)
+        get_settings.cache_clear()
+        yield fresh_database_url
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+async def env(
+    database: str, portal: Portal, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[RunEnvironment]:
+    engine = create_async_engine(database, poolclass=NullPool)
+    env = RunEnvironment(
+        engine=engine,
+        session_factory=create_session_factory(engine),
+        blobstore=InMemoryBlobStore(),
+        transport=httpx2.MockTransport(portal.handle),
+        clock=ManualClock(),
+    )
+    monkeypatch.setattr(cli, "open_environment", lambda settings: env)
+    try:
+        yield env
+    finally:
+        await engine.dispose()
+
+
+@dataclass
+class Published:
+    """Writes published documents and past failures as a run leaves them."""
+
+    env: RunEnvironment
+    source_id: int = 0
+    run_id: int = 0
+
+    async def start(self) -> None:
+        async with self.env.session_factory.begin() as session:
+            source = Source(key="eu_cellar", name="CELLAR", jurisdiction="EU")
+            session.add(source)
+            await session.flush()
+            self.source_id = source.id
+            session.add(RawSnapshot(sha256="a" * 64, blob_key="a", size_bytes=1))
+        self.run_id = await self.run({"route": CONSOLIDATED})
+
+    async def run(self, stats: dict[str, Any]) -> int:
+        async with self.env.session_factory.begin() as session:
+            run = Run(
+                source_id=self.source_id,
+                kind=RunKind.BACKFILL,
+                status=RunStatus.SUCCEEDED,
+                verdict=RunVerdict.PUBLISHABLE,
+                finished_at=NOW,
+                stats=stats,
+            )
+            session.add(run)
+            await session.flush()
+            return run.id
+
+    async def work(
+        self,
+        work: str,
+        metadata: dict[str, Any],
+        languages: str = "nl en de fr",
+        run_id: int | None = None,
+    ) -> None:
+        """The documents of one CELLAR work, stored as the parser stores them."""
+        celex = next(iter(metadata["celex"]), None)
+        cls = metadata["type"][0].removeprefix(CDM)
+        series = cls == "act_consolidated"
+        native_id = f"consolidated:{metadata['based_on_celex'][0]}" if series else work
+        shared = {"class": cls} if series else {"class": cls, "celex": celex}
+        if sector := metadata.get("sector"):
+            shared["sector"] = sector[0]
+        async with self.env.session_factory.begin() as session:
+            found = await session.scalar(select(Work).where(Work.native_id == native_id))
+            row = found or Work(
+                source_id=self.source_id,
+                jurisdiction="EU",
+                native_id=native_id,
+                type=cls,
+                source_metadata=shared,
+            )
+            session.add(row)
+            await session.flush()
+            for language in languages.split():
+                session.add(
+                    Expression(
+                        work_id=row.id,
+                        native_id=f"{work}.{language}",
+                        language=language,
+                        valid_from=DAY,
+                        source_declared=True,
+                        authoritative=not series,
+                        source_url=f"https://example.test/{work}",
+                        retrieved_at=NOW,
+                        raw_sha256="a" * 64,
+                        source_format="fmx4",
+                        run_id=run_id or self.run_id,
+                        source_metadata={"cellar": work, "celex": celex} if series else {},
+                    )
+                )
+
+
+@pytest.fixture
+async def published(env: RunEnvironment) -> Published:
+    published = Published(env)
+    await published.start()
+    return published
+
+
+@dataclass
+class Report:
+    code: int
+    out: str
+    err: str
+
+    def lines(self, state: str) -> list[list[str]]:
+        """The tab-separated lines of one state, without the state."""
+        rows = [line.split("\t") for line in self.out.splitlines()]
+        return [row[1:] for row in rows if row[0] == state]
+
+    def documents(self, state: str) -> set[str]:
+        return {f"{row[0]}.{row[1]}" for row in self.lines(state)}
+
+
+Compare = Callable[..., Any]
+
+
+@pytest.fixture
+def compare(env: RunEnvironment, capsys: pytest.CaptureFixture[str]) -> Compare:
+    async def run(route: str = CONSOLIDATED) -> Report:
+        capsys.readouterr()
+        code = await cli.main_async(["compare", "eu_cellar", "--route", route])
+        captured = capsys.readouterr()
+        return Report(code, captured.out, captured.err)
+
+    return run
+
+
+async def everything_listed_is_accounted_for(
+    env: RunEnvironment, portal: Portal, report: Report, listed: Sequence[str]
+) -> None:
+    """Every (work, language) of the list is published or reported, never neither."""
+    async with env.session_factory() as session:
+        published = set((await session.scalars(select(Expression.native_id))).all())
+    reported = report.documents("missing") | report.documents("refused")
+    without = {row[0] for row in report.lines("no document")}
+    unread = {row[0] for row in report.lines("not read")}
+    formats = [(r["work"]["value"], r["v"]["value"]) for r in portal.api.rows if is_format(r)]
+    for work in listed:
+        codes = {v.partition("|")[0] for uri, v in formats if uri.endswith(work)}
+        documents = {f"{work}.{language}" for language, code in CODES.items() if code in codes}
+        if work in unread:
+            continue
+        assert documents or work in without, f"{work} is in the list and not reported"
+        assert documents <= published | reported, f"{work}: a language is not reported"
+
+
+def is_format(row: dict[str, Any]) -> bool:
+    return bool(row["k"]["value"] == "format")
+
+
+# --- what is new --------------------------------------------------------------------- #
+
+
+async def test_a_missing_language_of_a_published_work_is_reported(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    whole, partly = uuid(1), uuid(2)
+    works = {
+        whole: consolidation("02016R0679-20160504"),
+        partly: consolidation("01995R1683-20200101"),
+    }
+    portal.works(works, listed=[whole, partly])
+    await published.work(whole, works[whole])
+    await published.work(partly, works[partly], "en de fr")
+
+    report = await compare()
+
+    assert report.code == cli.EXIT_OK, report.err
+    assert report.lines("missing") == [[partly, "nl", "01995R1683-20200101", ""]]
+    assert report.lines("gone") == report.lines("refused") == report.lines("no document") == []
+    await everything_listed_is_accounted_for(env, portal, report, [whole, partly])
+
+
+async def test_missing_refused_and_without_text_are_told_apart(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    new, silent, unreadable, too_large, failed, invalid = (uuid(n) for n in range(1, 7))
+    works = {
+        new: consolidation("02024R0001-20260101", "nl en"),
+        silent: consolidation("02015R0830-20150529", ""),
+        unreadable: consolidation("02011R1169-20250401", "de"),
+        too_large: consolidation("02024R1679-20260101", "fr"),
+        failed: consolidation("02014R0361-20200101", "de"),
+        invalid: consolidation("02014R0362-20200101", "nl"),
+    }
+    portal.works(works, listed=list(works))
+    run = await published.run(
+        {
+            "failed_snapshots": [[f"{unreadable}.de", "b" * 64]],
+            "failed_documents": [
+                {
+                    "expression_native_id": f"{invalid}.nl",
+                    "stage": "invalid_document",
+                    "reason": "two provisions\nof one name",
+                },
+                {
+                    "expression_native_id": f"{too_large}.fr",
+                    "stage": "fetch",
+                    "reason": "fetch error for x: response body exceeds the 536870912 bytes limit",
+                },
+                {
+                    "expression_native_id": f"{failed}.de",
+                    "stage": "fetch",
+                    "reason": "fetch error for x: HTTP 500",
+                },
+            ],
+        }
+    )
+
+    report = await compare()
+
+    assert report.code == cli.EXIT_OK, report.err
+    assert report.documents("missing") == {f"{new}.nl", f"{new}.en", f"{failed}.de"}
+    [note] = [row[3] for row in report.lines("missing") if row[0] == failed]
+    assert note == f"run {run}, fetch: fetch error for x: HTTP 500"
+    assert report.documents("refused") == {f"{unreadable}.de", f"{too_large}.fr", f"{invalid}.nl"}
+    notes = {row[0]: row[3] for row in report.lines("refused")}
+    assert notes[unreadable] == f"run {run}, parse"
+    assert "536870912 bytes limit" in notes[too_large]
+    assert notes[invalid] == f"run {run}, invalid_document: two provisions of one name"
+    assert report.lines("no document") == [[silent, "", "02015R0830-20150529", "no_text_language"]]
+    await everything_listed_is_accounted_for(env, portal, report, list(works))
+
+
+async def test_the_last_failure_of_a_document_is_the_one_named(
+    portal: Portal, published: Published, compare: Compare
+) -> None:
+    """A document refused once and only failing to download since is missing, not refused."""
+    works = {uuid(1): consolidation("02024R0001-20260101", "nl")}
+    portal.works(works, listed=[uuid(1)])
+    named = {"expression_native_id": f"{uuid(1)}.nl", "stage": "fetch", "reason": "HTTP 500"}
+    await published.run({"failed_snapshots": [[f"{uuid(1)}.nl", "b" * 64]]})
+    last = await published.run({"failed_documents": [named]})
+    report = await compare()
+    assert report.lines("refused") == []
+    [row] = report.lines("missing")
+    assert row[3] == f"run {last}, fetch: HTTP 500"
+
+
+async def test_the_new_works_come_in_lists_that_the_works_option_takes(
+    portal: Portal,
+    published: Published,
+    compare: Compare,
+    eu_cellar: RegisteredSource,
+) -> None:
+    works = {uuid(n): consolidation(f"02024R{n:04}-20260101", "nl en") for n in range(1, 104)}
+    portal.works(works, listed=list(works))
+
+    report = await compare()
+
+    commands = [
+        line.split() for line in report.out.splitlines() if line.startswith("lawc backfill")
+    ]
+    assert [len(command[6:]) for command in commands] == [100, 3]
+    parser = cli._parser()
+    collector = eu_cellar.create()
+    assert isinstance(collector, EuCellarCollector)
+    named: list[str] = []
+    for command in commands:
+        args = parser.parse_args(command[1:])
+        assert (args.command, args.source) == ("backfill", "eu_cellar")
+        collector.check_works(args.works, args.route)  # raises for a list it cannot take
+        named += args.works
+    assert named == sorted(works)  # each work once, though it misses two languages
+
+
+# --- what is gone -------------------------------------------------------------------- #
+
+
+async def test_a_gone_version_has_its_reason_or_is_unexplained(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    stays, fresh, replaced, unknown, repealed, unmarked, textless, puzzling = (
+        uuid(n) for n in range(1, 9)
+    )
+    same = "02005L0029-20260927"
+    known = {
+        stays: consolidation("02016R0679-20160504", "nl en"),
+        fresh: consolidation(same, "nl"),
+        repealed: consolidation("01995L0046-20031120", "nl", base_in_force=["0"]),
+        unmarked: consolidation("01996L0001-20031120", "nl", base_in_force=[]),
+        textless: consolidation("02017A1207-20260609", ""),
+        puzzling: consolidation("02024R1028-20240429", "nl", base_in_force=["true"]),
+    }
+    portal.works(known, listed=[stays, fresh])
+    await published.work(stays, known[stays], "nl en de")
+    await published.work(fresh, known[fresh], "nl")
+    await published.work(replaced, consolidation(same), "nl")
+    await published.work(unknown, consolidation("02026R1738-20260724"), "de")
+    for work in (repealed, unmarked, textless, puzzling):
+        await published.work(work, known[work], "nl")
+    await published.work(uuid(20), act("32019R0023"), "nl")  # an act: not of this route's kind
+
+    report = await compare()
+
+    assert report.code == cli.EXIT_OK, report.err
+    reasons = {(row[0], row[1]): row[3] for row in report.lines("gone")}
+    assert reasons == {
+        (stays, "de"): "the EU does not offer this language",
+        (replaced, "nl"): f"the list has the same version under another id: {fresh}",
+        (unknown, "de"): "the EU does not know this work (no_metadata)",
+        (repealed, "nl"): "its base act is not in force",
+        (unmarked, "nl"): "its base act has no in-force mark",
+        (textless, "nl"): "it gives no document (no_text_language)",
+        (puzzling, "nl"): "unexplained",
+    }
+    assert "gone from the list: 7 (1 unexplained)" in report.out
+    assert "nothing is withdrawn" in report.out
+    async with env.session_factory() as session:
+        assert await session.scalar(select(func.count()).select_from(Tombstone)) == 0
+
+
+async def test_a_listed_work_that_lost_all_its_texts_says_so_for_each_document(
+    portal: Portal, published: Published, compare: Compare
+) -> None:
+    now = consolidation("02016R0679-20160504", "")
+    portal.works({uuid(1): now}, listed=[uuid(1)])
+    await published.work(uuid(1), consolidation("02016R0679-20160504"), "nl")
+    report = await compare()
+    assert [row[3] for row in report.lines("gone")] == [
+        "its work is listed and gives no document (no_text_language)"
+    ]
+
+
+async def test_the_acts_in_force_are_compared_with_the_acts_alone(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    stays, covered, repealed, moved, puzzling, notice, version = (uuid(n) for n in range(1, 8))
+    unmarked, replaced, nameless, nameless_too = (uuid(n) for n in range(8, 12))
+    works = {
+        stays: act("32019R0023", "nl en"),
+        covered: act("32019R0024", "nl", consolidated_as=["02019R0024-20250101", "02019R0024-2"]),
+        repealed: act("32019R0035", "nl", in_force=["false"]),
+        moved: act("32019R0036", "nl", sector=["5"]),
+        puzzling: act("32019R0037", "nl"),
+        nameless: {**act("", "nl"), "celex": []},
+        nameless_too: {**act("", "nl"), "celex": []},
+    }
+    portal.part = ACTS_IN_FORCE
+    portal.works(works, listed=[stays, nameless])
+    published.run_id = await published.run({"route": ACTS})
+    await published.work(stays, works[stays], "nl")
+    for work in (covered, repealed, moved, puzzling):
+        await published.work(work, act(works[work]["celex"][0]), "nl")
+    await published.work(unmarked, {**act("32019R0040"), "sector": []}, "nl")
+    await published.work(replaced, act("32019R0023"), "nl")
+    await published.work(nameless, works[nameless], "nl")
+    await published.work(nameless_too, works[nameless_too], "nl")
+    # Neither is an act of sector 3, so this route never lists them: not gone.
+    oj = {"type": [f"{CDM}official-journal-act"], "celex": ["C/2026/6591"], "sector": ["C"]}
+    await published.work(notice, oj, "nl")
+    await published.work(version, consolidation("02016R0679-20160504"), "nl")
+
+    report = await compare(ACTS)
+
+    assert report.code == cli.EXIT_OK, report.err
+    assert report.documents("missing") == {f"{stays}.en"}
+    assert {row[0]: row[3] for row in report.lines("gone")} == {
+        covered: "a consolidated version covers it: 02019R0024-20250101",
+        repealed: "it is not in force",
+        moved: "it is not legislation (sector 3)",
+        puzzling: "unexplained",
+        unmarked: "the EU does not know this work (no_metadata)",
+        replaced: f"the list has the same version under another id: {stays}",
+        nameless_too: "unexplained",
+    }
+
+
+async def test_a_document_of_another_route_is_not_called_gone(
+    portal: Portal, published: Published, compare: Compare
+) -> None:
+    """The feed and the OJ route publish works that the in-force list may never have held."""
+    repealed = consolidation("01995L0046-20031120", "nl", base_in_force=["0"])
+    listed = consolidation("02016R0679-20160504", "nl")
+    portal.works({uuid(1): repealed, uuid(2): listed}, listed=[uuid(2)])
+    feed = await published.run({"route": "feed"})
+    await published.work(uuid(1), repealed, "nl", run_id=feed)
+    await published.work(uuid(2), listed, "nl", run_id=feed)
+    report = await compare()
+    assert report.lines("gone") == report.lines("missing") == []
+    assert report.lines("not listed") == [
+        [uuid(1), "nl", "01995L0046-20031120", "its base act is not in force"]
+    ]
+    assert (
+        "last collected through another route and not in the list: 1 (0 unexplained)" in report.out
+    )
+
+
+async def test_a_tombstoned_document_is_not_published(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    works = {uuid(1): consolidation("02016R0679-20160504", "nl")}
+    portal.works(works, listed=[uuid(1)])
+    await published.work(uuid(1), works[uuid(1)], "nl")
+    async with env.session_factory.begin() as session:
+        expression = await session.scalar(select(Expression.id))
+        session.add(
+            Tombstone(
+                expression_id=expression, reason=TombstoneReason.TAKEDOWN, run_id=published.run_id
+            )
+        )
+    report = await compare()
+    assert report.documents("missing") == {f"{uuid(1)}.nl"}
+
+
+# --- an incomplete result -------------------------------------------------------------- #
+
+
+@pytest.fixture
+def two_pages(portal: Portal, monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
+    """Three listed works on two pages, two works a metadata batch."""
+    for module in (sparql_module, collector_module):
+        monkeypatch.setattr(module, "PAGE_SIZE", 2)
+    monkeypatch.setattr(collector_module, "METADATA_BATCH", 2)
+    works = {uuid(n): consolidation(f"02024R{n:04}-20260101", "nl") for n in range(1, 4)}
+    portal.works(works, listed=list(works))
+    return works
+
+
+@pytest.mark.parametrize(("status", "tries"), [(500, 3), (403, 1)])
+async def test_a_page_that_fails_makes_the_result_incomplete_and_nothing_gone(
+    status: int,
+    tries: int,
+    portal: Portal,
+    published: Published,
+    compare: Compare,
+    two_pages: dict[str, dict[str, Any]],
+) -> None:
+    await published.work(uuid(3), two_pages[uuid(3)], "nl")  # listed on the page that fails
+    portal.fail = lambda query: (
+        status if is_page(query) and "FILTER(STR(?work) >" in query else None
+    )
+    report = await compare()
+    assert report.code == cli.EXIT_FAILED
+    assert "INCOMPLETE" in report.out.splitlines()[0]
+    assert report.lines("gone") == []
+    assert "gone from the list: not compared" in report.out
+    assert [row[0] for row in report.lines("not read")] == [uuid(1), uuid(2)]
+    # The failed page is the last thing the EU is asked, and a bot check is not retried.
+    assert [is_page(query) for query in portal.queries[-tries:]] == [True] * tries
+    assert len(portal.queries) == 2 + tries  # one count, the first page
+
+
+@pytest.mark.parametrize(("status", "tries", "said"), [(403, 1, "blocked"), (500, 3, "HTTP 500")])
+async def test_a_failed_request_ends_the_asking_and_names_what_was_not_read(
+    status: int,
+    tries: int,
+    said: str,
+    env: RunEnvironment,
+    portal: Portal,
+    published: Published,
+    compare: Compare,
+    two_pages: dict[str, dict[str, Any]],
+) -> None:
+    """A bot check (403) is met once and never retried; a failure is retried by the fetch layer."""
+    portal.fail = lambda query: status if is_metadata(query) and uuid(3) in query else None
+    await published.work(uuid(3), two_pages[uuid(3)], "nl")  # listed, not read: not gone
+    await published.work(uuid(9), consolidation("02026R1738-20260724"), "de")
+    report = await compare()
+    assert report.code == cli.EXIT_FAILED
+    assert "INCOMPLETE" in report.out.splitlines()[0]
+    assert said in report.out
+    assert report.documents("missing") == {f"{uuid(1)}.nl", f"{uuid(2)}.nl"}
+    assert [row[0] for row in report.lines("not read")] == [uuid(3)]
+    # The list itself is whole, so the document is gone; nobody was asked why.
+    assert [(row[0], row[3]) for row in report.lines("gone")] == [(uuid(9), "reason not asked")]
+    asked = [is_metadata(query) and uuid(3) in query for query in portal.queries]
+    assert asked == [False] * (len(asked) - tries) + [True] * tries  # nothing after it
+    await everything_listed_is_accounted_for(env, portal, report, list(two_pages))
+
+
+async def test_a_reason_that_cannot_be_asked_is_not_called_unexplained(
+    portal: Portal, published: Published, compare: Compare
+) -> None:
+    gone = consolidation("02026R1738-20260724")
+    portal.works({uuid(1): gone}, listed=[])
+    await published.work(uuid(1), gone, "de")
+    portal.fail = lambda query: 500 if is_standing(query) else None
+    report = await compare()
+    assert report.code == cli.EXIT_FAILED
+    assert [row[3] for row in report.lines("gone")] == ["reason not asked"]
+    assert "INCOMPLETE" in report.out.splitlines()[0]
+
+
+async def test_reasons_that_may_have_been_cut_short_are_not_used(
+    portal: Portal,
+    published: Published,
+    compare: Compare,
+    kit: "type[Kit]",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An answer of as many rows as the query allows may miss the mark that matters."""
+    gone = consolidation("02026R1738-20260724")
+    portal.works({uuid(1): gone}, listed=[])
+    await published.work(uuid(1), gone, "de")
+    monkeypatch.setattr(collector_module, "METADATA_ROW_CAP", 50)
+    portal.answer = lambda query: (
+        kit.sparql_answer(portal.api.rows[:1] * 50) if is_standing(query) else None
+    )
+    report = await compare()
+    assert report.code == cli.EXIT_FAILED
+    assert [row[3] for row in report.lines("gone")] == ["reason not asked"]
+    assert "reached the cap of 50 rows" in report.out
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "complete"),
+    [(3, 3, True), (2, 3, True), (3, 2, True), (4, 3, True), (4, 4, False), (2, 2, False)],
+)
+async def test_the_counts_must_agree_with_the_works_found(
+    before: int,
+    after: int,
+    complete: bool,
+    portal: Portal,
+    published: Published,
+    compare: Compare,
+    two_pages: dict[str, dict[str, Any]],
+) -> None:
+    """The list may move while it is read, so the works found lie between the two counts."""
+    portal.counts(before, after)
+    report = await compare()
+    assert report.code == (cli.EXIT_OK if complete else cli.EXIT_FAILED)
+    assert ("INCOMPLETE" in report.out) is not complete
+    assert f"counted {before} before and {after} after" in report.out
+    assert len(report.documents("missing")) == 3  # the comparison itself goes on
+
+
+@pytest.mark.parametrize(("failing", "gone"), [(0, 0), (1, 1)])
+async def test_a_count_that_fails_ends_the_comparison(
+    failing: int,
+    gone: int,
+    portal: Portal,
+    published: Published,
+    compare: Compare,
+    two_pages: dict[str, dict[str, Any]],
+) -> None:
+    """The second count fails after the last page: the list was read to its end, so what is
+    not in it is gone, but nobody was asked why."""
+    await published.work(uuid(9), consolidation("02026R1738-20260724"), "de")
+
+    def fail(query: str) -> int | None:
+        return 403 if is_count(query) and sum(map(is_count, portal.queries)) > failing else None
+
+    portal.fail = fail
+    report = await compare()
+    assert report.code == cli.EXIT_FAILED
+    assert "INCOMPLETE" in report.out.splitlines()[0]
+    assert is_count(portal.queries[-1])
+    assert [row[3] for row in report.lines("gone")] == ["reason not asked"] * gone
+    assert len(report.lines("not read")) == 3 * gone
+
+
+# --- what it must not do -------------------------------------------------------------- #
+
+
+async def test_it_writes_no_document_run_or_staged_row_and_no_raw_file(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    works = {uuid(n): consolidation(f"02024R{n:04}-20260101", "nl") for n in range(1, 4)}
+    portal.works(works, listed=[uuid(1), uuid(2)])
+    await published.work(uuid(1), works[uuid(1)], "nl")
+    await published.work(uuid(3), works[uuid(3)], "nl")
+    tables = (Source, Run, Work, Expression, RawSnapshot, StagedItem, Tombstone, ChangeEvent)
+
+    async def sizes() -> list[int | None]:
+        async with env.session_factory() as session:
+            return [
+                await session.scalar(select(func.count()).select_from(table)) for table in tables
+            ]
+
+    before = await sizes()
+    report = await compare()
+    assert report.code == cli.EXIT_OK
+    assert (len(report.lines("missing")), len(report.lines("gone"))) == (1, 1)
+    assert await sizes() == before
+    assert isinstance(env.blobstore, InMemoryBlobStore)
+    assert env.blobstore.writes == 0
+
+
+async def test_it_does_not_ask_the_eu_while_a_run_does(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    async with source_lock(env.engine, published.source_id, "eu_cellar"):
+        report = await compare()
+    assert report.code == cli.EXIT_BUSY
+    assert "already in progress" in report.err
+    assert portal.queries == []
+
+
+async def test_a_run_cannot_start_while_it_asks(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    held: list[bool] = []
+
+    async def watching(request: httpx2.Request) -> httpx2.Response:
+        try:
+            async with source_lock(env.engine, published.source_id, "eu_cellar"):
+                held.append(False)
+        except Exception:
+            held.append(True)
+        return portal.handle(request)
+
+    env.transport = httpx2.MockTransport(watching)
+    portal.works({}, listed=[])
+    assert (await compare()).code == cli.EXIT_OK
+    assert held and all(held)
+
+
+async def test_a_source_without_a_run_has_nothing_to_compare(
+    env: RunEnvironment, portal: Portal, compare: Compare
+) -> None:
+    report = await compare()
+    assert report.code == cli.EXIT_USAGE
+    assert "has collected nothing" in report.err
+    assert portal.queries == []
+    async with env.session_factory() as session:
+        assert await session.scalar(select(func.count()).select_from(Source)) == 0
+
+
+@pytest.mark.parametrize(
+    ("args", "said"),
+    [
+        (["nope", "--route", CONSOLIDATED], "no source has that key"),
+        (["nl_bwb", "--route", CONSOLIDATED], "nl_bwb cannot be compared"),
+        (["eu_cellar", "--route", "feed"], "route feed of eu_cellar cannot be compared"),
+        (["eu_cellar", "--route", "sparql-oj-by-date"], f"these can: {CONSOLIDATED}, {ACTS}"),
+    ],
+)
+async def test_what_cannot_be_compared_is_refused_before_any_request(
+    args: list[str],
+    said: str,
+    env: RunEnvironment,
+    portal: Portal,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert await cli.main_async(["compare", *args]) == cli.EXIT_USAGE
+    assert said in capsys.readouterr().err
+    assert portal.queries == []
+
+
+# --- the collector's part ------------------------------------------------------------- #
+
+
+async def test_it_describes_a_work_as_a_run_would_collect_it(
+    day_api: "CellarApi", online: "MakeCollector", kit: "type[Kit]"
+) -> None:
+    """The comparison and a run must agree on which documents a work gives."""
+    ids = [*sorted({row["work"]["value"].rsplit("/", 1)[1] for row in day_api.rows}), uuid(1)]
+    async with online(day_api) as collector:
+        assert isinstance(collector, EuCellarCollector)
+        described = {work.work: work for work in await collector.describe_works(ids)}
+        skipped: dict[str, str] = {}
+        refs = await collector._references(dict.fromkeys(ids), "sparql", Counter(), {}, skipped)
+    assert set(described) == set(ids)
+    collected: dict[str, dict[str, str]] = {}
+    for ref in refs:
+        work = str(ref.hints["cellar_id"])
+        assert ref.language and ref.expression_native_id
+        collected.setdefault(work, {})[ref.language] = ref.expression_native_id
+    assert {w: d.documents for w, d in described.items() if d.documents} == collected
+    assert {w: d.left_out for w, d in described.items() if d.left_out} == skipped
+    assert collected and skipped
+
+
+def test_the_standing_query_names_its_works_and_refuses_anything_else() -> None:
+    query = standing_query([uuid(1), uuid(2)])
+    assert f"cellar:{uuid(1)} cellar:{uuid(2)}" in query
+    with pytest.raises(ValueError, match="not a CELLAR id"):
+        standing_query(["} DROP"])
+
+
+def test_a_batch_is_the_metadata_batch(eu_cellar: RegisteredSource) -> None:
+    collector = eu_cellar.create()
+    assert isinstance(collector, ComparesWorks)
+    assert collector.describe_batch() == METADATA_BATCH

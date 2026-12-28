@@ -38,6 +38,10 @@ Sources:
     lawc count <source> [--route R ...] [--from DATE --to DATE]
                                  count the works a backfill's routes would read, and
                                  estimate its documents and days; collects nothing
+    lawc compare <source> --route R
+                                 compare a route's list with the published documents:
+                                 what is missing, what is gone and why, and what cannot
+                                 be collected; collects nothing (docs/collectors.md §8)
     lawc release <run_id>        publish a run the pipeline held for review, and heal the
                                  source's open incident (docs/operations.md §2)
     lawc publish <run_id>        publish again a run whose publish died (docs/pipeline.md §8)
@@ -55,16 +59,16 @@ Sources:
 `run`, `backfill` and `reparse` go through the pipeline: the run is staged, judged and
 published only if publishable (docs/pipeline.md).
 
-Exit codes: 0 success (for a run: published, or held for review); 1 a failed or
-quarantined run, a replay mismatch, a discovery or count that broke off, a release that
-could not publish (or published, but whose source's incident could not be healed), an
-OpenAPI description that could not be built, or a `runs cancel`
-refused because the source's run lock is held (the run or its publish is still going);
-2 a usage error (an unknown source, run id or key prefix, a bad argument, a route that
-cannot count or that is for backfill only in `lawc run`, a run that is not held, a run
-already judged for `runs cancel`, a run `reparse` or `backfill --reuse-run` refuses,
-`keys demo` without LAWC_ENV=local, an account command refused: a taken email, an
-unknown one, a password too short or typed differently twice, `accounts demo` without
+Exit codes: 0 success (for a run: published, or held for review); 1 a failed or quarantined
+run, a replay mismatch, a discovery or count that broke off, a comparison that is
+incomplete, a release that could not publish (or published, but whose source's incident
+could not be healed), an OpenAPI description that could not be built, or a `runs cancel`
+refused because the source's run lock is held (the run or its publish is still going); 2 a
+usage error (an unknown source, run id or key prefix, a bad argument, a route that cannot
+count or be compared or that is for backfill only in `lawc run`, a run that is not held, a
+run already judged for `runs cancel`, a run `reparse` or `backfill --reuse-run` refuses,
+`keys demo` without LAWC_ENV=local, an account command refused: a taken email, an unknown
+one, a password too short or typed differently twice, `accounts demo` without
 LAWC_ENV=local); 3 the source is busy (a run is in progress or already queued).
 """
 
@@ -109,6 +113,7 @@ from lawc.api.auth import (
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.base import (
     CollectorError,
+    ComparesWorks,
     CountsWorks,
     DocRefKind,
     SourceHttp,
@@ -135,6 +140,8 @@ from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_retention
 from lawc.roles import run_api
 from lawc.runs.cancel import CancelRefusedError, UnknownRunError, cancel_run
+from lawc.runs.compare import NothingCollectedError, compare_route
+from lawc.runs.compare import report as comparison_report
 from lawc.runs.jobs import conninfo_from_url, create_app, defer_run
 from lawc.runs.locking import SourceBusyError
 from lawc.runs.reparse import reparse_run
@@ -293,6 +300,18 @@ def _parser() -> argparse.ArgumentParser:
         default=today,
         metavar="DATE",
         help="the window, as the backfill would take it (default: today, for both)",
+    )
+
+    compare = commands.add_parser(
+        "compare",
+        help="compare a route's list with what is published; collects nothing",
+    )
+    compare.add_argument("source")
+    compare.add_argument(
+        "--route",
+        required=True,
+        metavar="R",
+        help="a route that lists what the source holds now, such as eu_cellar's in-force routes",
     )
 
     release = commands.add_parser("release", help="publish a run held for review")
@@ -701,6 +720,41 @@ async def _count(args: argparse.Namespace) -> int:
         print(line("distinct", distinct))
     print(f"estimates: {per_work} documents a work, {per_document} s a document")
     return EXIT_OK
+
+
+async def _compare(args: argparse.Namespace, settings: Settings) -> int:
+    """Compare a route's list with the published documents (`lawc.runs.compare`)."""
+    registry = load_registry()
+    try:
+        source = registry.get(args.source)
+    except UnknownSourceError:
+        known = ", ".join(registry.keys()) or "none"
+        _error(f"can't compare {args.source}: no source has that key (registered: {known})")
+        return EXIT_USAGE
+    offline = source.create()
+    if not isinstance(offline, ComparesWorks):
+        _error(f"{source.key} cannot be compared: none of its routes lists all it holds now")
+        return EXIT_USAGE
+    if args.route not in (comparable := offline.comparable_routes()):
+        _error(
+            f"route {args.route} of {source.key} cannot be compared; "
+            f"these can: {', '.join(comparable)}"
+        )
+        return EXIT_USAGE
+    environment = open_environment(settings)
+    try:
+        result = await compare_route(environment, source, args.route)
+    except NothingCollectedError as error:
+        _error(str(error))
+        return EXIT_USAGE
+    except SourceBusyError as error:
+        _error(f"{error}; compare when it has ended, so the source gets no double pace")
+        return EXIT_BUSY
+    finally:
+        await environment.aclose()
+    for line in comparison_report(result, (offline.named_works_route, offline.named_works_max)):
+        print(line)
+    return EXIT_FAILED if result.problems else EXIT_OK
 
 
 def _incident_tracker(
@@ -1210,8 +1264,8 @@ async def main_async(argv: Sequence[str] | None = None) -> int:
     return await _dispatch(args)
 
 
-LOGGED_ONE_OFFS = frozenset({"run", "backfill", "release", "reparse", "publish"})
-"""The commands that do a run's work in their own process, as a one-off container does."""
+LOGGED_ONE_OFFS = frozenset({"run", "backfill", "release", "reparse", "publish", "compare"})
+"""The commands that work long in their own process, as a one-off container does."""
 
 
 def _log_to_stderr(settings: Settings) -> None:
@@ -1244,6 +1298,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         _log_to_stderr(settings)
     if args.command in {"run", "backfill"}:
         return await _run_or_backfill(args, settings)
+    if args.command == "compare":
+        return await _compare(args, settings)
     if args.command == "release":
         return await _release(args, settings)
     if args.command == "reparse":

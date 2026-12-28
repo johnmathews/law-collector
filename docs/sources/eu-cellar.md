@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5, §6: [formulas](../../tests/collectors/eu_cellar/test_cellar_formulas.py), [included files](../../tests/collectors/eu_cellar/test_cellar_included_files.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7 ([discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5, §6: [formulas](../../tests/collectors/eu_cellar/test_cellar_formulas.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7 ([discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -515,6 +515,45 @@ lawc backfill eu_cellar --route sparql --works <CELLAR id> [<CELLAR id> ...]
 - **Afterwards:** a dead publish is recovered as for any run
   ([pipeline §8](../pipeline.md#8-held-and-quarantined-runs)). `lawc reparse` refuses a
   run of named works, since it has no window to replay: collect the works again.
+
+### 4.4 Comparing a list with what is published (W64)
+
+A list keeps moving while a backfill of days reads it, and a document that failed is in the list
+and not in the database. This command shows the difference:
+
+```bash
+lawc compare eu_cellar --route sparql-consolidated-in-force   # or sparql-acts-in-force
+```
+
+It compares **per document**, a work in one language. After a summary it prints one line per
+finding, with tabs between state, CELLAR id, language, CELEX and note:
+
+| State | Meaning |
+| --- | --- |
+| `missing` | listed, not published. The note names the last failed download, if a run recorded one |
+| `refused` | listed, and the last run that tried it could not take the file: a parse failure, or a file over the download limit. Collecting it again changes nothing until the code does |
+| `no document` | a listed work that gives none, mostly `no_text_language` (section 3) |
+| `gone` | published, last collected through this route, and not listed any more |
+| `not listed` | published, last collected through another route (the feed, the OJ route), and not in this list. It may never have been in it |
+| `not read` | listed, but the requests ended first |
+
+- **`gone` and `not listed` carry a reason, or `unexplained`.** The reasons: the list has the same
+  version under another id, CELLAR does not know the work, it gives no document, it (or the base
+  act) is not in force, a consolidated version covers it, the EU does not offer that language.
+  **Nothing is withdrawn:** leaving the list says nothing about the law.
+- **The last lines are commands** (`lawc backfill ... --works`, section 4.3) with the `missing`
+  works, at most 100 each. They collect all languages of a work, also the published ones.
+- **An incomplete result says so** on its first line, with the cause, and exits `1`. Any failed
+  request, a bot check included, ends the requests. What was read by then is still reported. If the
+  list itself broke off, nothing is called gone. The works found must also lie between the counts
+  before and after the list.
+- **It writes no document, run or staged row and no raw file.** It holds the source's run lock, so it
+  refuses to start during a run (exit `3`), and a run cannot start during it.
+- **The cost:** one request per 1,000 listed works, one per 40 works, and two per 40 works that are
+  gone or not listed. That is about 400 requests for the consolidated texts and 1,050 for the acts in
+  force: 10 and 27 minutes at one request every 1.5 seconds, plus the time CELLAR needs to answer.
+- **What it cannot see:** a run that is held or quarantined counts as not published. A run names its
+  first 50 failures and all parse failures, so a later failed download is `missing` without a note.
 
 ## 5. From a Formex or XHTML file to a document
 
@@ -1050,6 +1089,10 @@ Verified on 2026-12-14:
   count that fails stops the part before any page, a last one that fails gives way to
   the first; the OJ route warns when its window ends today. `test_cellar_count.py` runs `lawc count` on the recorded COUNT
   answers; run live on 2026-12-17, it printed the table in section 4.1.
+- **The comparison (W64, 2026-12-28).** `test_cellar_compare.py` runs `lawc compare` on made-up
+  lists and published documents: each state and reason of section 4.4, a failed page, a bot check,
+  counts that do not agree, and no write. The query behind the reasons (`standing_query`) was run
+  offline on a small graph with rdflib; CELLAR itself has not answered it yet.
 - **ZIP bounds (W36, 2026-12-19).** `test_cellar_parse.py`: an image over the expansion
   ratio no longer refuses its act; an XML member over it still does (seen red with the
   check switched off); an image still counted against the size bounds (until W47);

@@ -104,8 +104,8 @@ only eu_cellar sets them.
   in what is left is not started: the answer is `throttled`, and each later document is
   asked once. Waits of up to 60 s do not use the budget.
 - **Only a run waits.** `run_source` builds its Fetcher with `long_waits=True`. The repair
-  agent's page tool, `lawc discover` and `lawc count` use the same policies without it,
-  and get the answer at once.
+  agent's page tool, `lawc discover`, `lawc count` and `lawc compare` use the same policies
+  without it, and get the answer at once.
 - **A blocked answer is never waited out**, whatever its status or `Retry-After`.
 - **The log says so**, at WARNING: `waiting 1800s, as <host> asks (...); 9000s left of the
   run's 10800s for such waits`.
