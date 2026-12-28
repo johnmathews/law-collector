@@ -902,6 +902,16 @@ async def run_source(
             log.warning("%s", by_hand, extra={"source": source.key, "run_id": run_id})
             RUNS.labels(source.key, kind.value, RunStatus.CANCELLED.value).inc()
             raise
+        except (Exception, asyncio.CancelledError) as why:
+            log.error(
+                "run %d could not be closed (%s), so it stays `running` until the source's next "
+                "run; when the database is there, `lawc runs cancel %d` closes it",
+                run_id,
+                type(why).__name__,
+                run_id,
+                extra={"source": source.key, "run_id": run_id},
+            )
+            raise
         if ending is not None:
             RUNS.labels(source.key, kind.value, status.value).inc()
             raise ending

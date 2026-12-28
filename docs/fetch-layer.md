@@ -159,9 +159,12 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
   and that can take longer than 25 seconds.
 - **A process that is stopped meanwhile** tries for 10 more seconds: the worker, `lawc run`,
   `lawc backfill` and `lawc compare`. If that fails, the log names the command that closes the host by
-  hand. It does so too when the database refuses the record itself, which no new try can mend. The line can
-  be a false alarm when a second signal comes in the moment of the commit: `lawc rates` shows whether the
-  host is closed. Docker kills a container 10 seconds after `docker stop`, so give it a minute (`-t 60`).
+  hand. It does so too when Postgres refuses the record itself, for instance while it takes no writes: that
+  is not tried again. The line can be a false alarm when the process is stopped a second time in the moment
+  of the commit: `lawc rates` shows whether the host is closed.
+- **A second SIGTERM** ends `lawc run`, `backfill` and `compare` at once on a host. As the first process of a
+  container they do not notice it. Docker kills a container 10 seconds after `docker stop`, so give it a
+  minute (`-t 60`).
 
 A closed host raises `HostClosedError` before any request. A run then stops at once
 ([collectors §6](collectors.md#6-runs)). A request already on its way cannot be called back.
@@ -188,9 +191,12 @@ discovery with `503` and `Retry-After: 1800`, which ended a backfill after 3.5 h
   stops instead of failing every later document.
 - **Pauses of up to 60 s do not use the total.**
 - **A `Retry-After` counts for at most 7 days.** One that is no number and no date is ignored.
-- **A pause or a 429 counts from the answer's headers.** The connection can break in the body, or the run
-  can be stopped there: the other processes still hear of it. A stopped run tries for 10 seconds to
-  record it, and else says so in the log.
+- **A pause or a 429 needs only the answer's headers.** The connection can break in the body, or the run
+  can be stopped there: the other processes still hear of it. They hear of it when the answer ends, breaks
+  off or is given up, so a body that stalls holds it up for as long as the read timeout. A stopped run
+  tries each second for 10 seconds to record it, and else says so in the log.
+- **An answer that broke off is never a good one,** also with a status that the host declares in
+  `accept_statuses`. It is an `error`, and tried again.
 - **Only the owner ends a pause early,** with `lawc rates resume` and a reason. A caller that waits goes
   on within 5 seconds, but the whole pause stays counted in its total. No run, job or repair agent
   can end one. When the host asks for a longer pause while the command runs, nothing changes and the
@@ -319,7 +325,7 @@ has four operations: `put`, `head`, `get` and `key_for`.
 | `lawc_fetch_host_problems` | `portal`, `kind`, `day` | the problems in the record (`fetch_issue`) of each of the last seven days in Amsterdam, today included, each counted once: `server_error`, `no_answer`, `told_to_wait` (a 429), `refused` or `other`; 0 for a day without |
 | `lawc_fetch_host_pause_seconds` | `portal`, `until` | what is left of a pause the host asked for; absent without one |
 | `lawc_fetch_trial_result` | `portal`, `said` | 1 from six minutes until three hours after a trial held or ended, with the message for the owner; absent while the host is closed |
-| `lawc_fetch_portals_read_timestamp_seconds` | `what` | when the worker last read the portals from the tables: `closed`, and `pace` for the others. While a reading fails, they keep their old values |
+| `lawc_fetch_portals_read_timestamp_seconds` | `what` | when the worker last read the portals from the tables: `closed`, and `pace` for the others. 0 from the worker's start until its first reading. While a reading fails, they keep their old values |
 
 The last eight come from the tables of the shared pace. The worker reads them every 30 seconds
 (`lawc.runs.rates_metrics`), so they also show what a backfill container did.

@@ -189,7 +189,11 @@ def test_old_readings_of_the_portals_send_a_message() -> None:
     """While they are old, no alert can say that a portal closed."""
     (rule,) = [r for r in _rules() if r["uid"] == "lawc-fetch-readings-old"]
     [query] = _queries(rule)
-    assert query == "time() - min(max by (what) (lawc_fetch_portals_read_timestamp_seconds))"
+    # The hour remembers the last good reading of a worker that started again since: the metric
+    # itself is 0 from its start. No data means that no worker answers.
+    metric = "lawc_fetch_portals_read_timestamp_seconds"
+    assert query == f"time() - min(max by (what) (max_over_time({metric}[1h])))"
+    assert rule["noDataState"] == "Alerting"
     [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
     [condition] = threshold["conditions"]
     assert condition["evaluator"] == {"params": [900], "type": "gt"}

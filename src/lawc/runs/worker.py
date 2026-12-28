@@ -343,6 +343,8 @@ async def run_worker(
         healer=lambda: healer,
         maintenance=Maintenance(settings=settings, sessions=environment.session_factory),
     )
+    for what in ("closed", "pace"):  # nothing read yet, also while it waits for Postgres
+        PORTALS_READ.labels(what).set(0)
     server = start_metrics_server(settings.metrics_port)
     try:
         log.info(

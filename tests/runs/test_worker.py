@@ -46,6 +46,7 @@ from lawc.healer.incidents import (
 from lawc.health.metrics import LAST_GOOD
 from lawc.runs import worker as worker_module
 from lawc.runs.jobs import STALLED_TASK, conninfo_from_url, create_app
+from lawc.runs.rates_metrics import PORTALS_READ
 from lawc.runs.worker import QueueSchemaMissingError, queue_workers, wait_for_queue_schema
 
 
@@ -534,6 +535,26 @@ async def test_a_reading_that_cannot_be_ended_holds_up_neither_the_next_nor_the_
     finally:
         await engine.dispose()
     assert "TimeoutError" in caplog.text
+
+
+async def test_a_worker_that_has_read_nothing_yet_says_so_from_its_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """While Postgres is away it waits, for hours perhaps. A metric that is missing then would
+    send no message."""
+    seen: list[float | None] = []
+
+    async def waiting(conninfo: str) -> None:
+        seen.extend(REGISTRY.get_sample_value(READ_AT, {"what": w}) for w in ("closed", "pace"))
+        raise QueueSchemaMissingError("the database is unreachable")
+
+    for what in ("closed", "pace"):
+        PORTALS_READ.labels(what).set(5)  # another test's, in this process
+    monkeypatch.setattr(worker_module, "wait_for_queue_schema", waiting)
+    settings = Settings(_env_file=None, env="local", metrics_port=0)
+    with pytest.raises(QueueSchemaMissingError):
+        await worker_module.run_worker(settings, Registry([]), wait=False)
+    assert seen == [0, 0]
 
 
 async def test_the_metrics_say_when_the_portals_were_read(fresh_database_url: str) -> None:

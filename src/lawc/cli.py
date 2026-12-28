@@ -1372,7 +1372,7 @@ async def _until_stopped(work: Coroutine[Any, Any, int]) -> int:
         nonlocal stopping
         stopping = True
         loop.remove_signal_handler(signal.SIGTERM)
-        log.warning("stopping, as SIGTERM asks: no new request, and the run ends as cancelled")
+        log.warning("stopping, as SIGTERM asks: no new request goes out")
         task.cancel()
 
     loop.add_signal_handler(signal.SIGTERM, stop)
@@ -1384,11 +1384,7 @@ async def _until_stopped(work: Coroutine[Any, Any, int]) -> int:
     except Exception as error:
         if not stopping:
             raise
-        log.error(
-            "stopped, but the run could not be closed (%s); when the database is back, "
-            "`lawc runs cancel RUN_ID` closes it",
-            type(error).__name__,
-        )
+        log.error("stopped, and it ended with an error (%s)", type(error).__name__)
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
     return EXIT_STOPPED

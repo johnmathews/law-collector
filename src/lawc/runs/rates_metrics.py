@@ -36,7 +36,8 @@ _KINDS = ("server_error", "no_answer", "told_to_wait", "refused", "other")
 
 PORTALS_READ = Gauge(
     "lawc_fetch_portals_read_timestamp_seconds",
-    "When the worker last read the portals from the tables: which are closed, and their pace.",
+    "When the worker last read the portals from the tables: which are closed, and their pace. "
+    "0 until its first reading.",
     ["what"],
 )
 HOST_CLOSED = Gauge(

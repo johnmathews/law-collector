@@ -22,7 +22,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from lawc.db.models import Run, RunStatus
+from lawc.db.models import Run, RunStatus, Source
 from lawc.db.models.fetch import FetchHost
 from lawc.db.session import create_session_factory
 from lawc.fetch import HostPolicy
@@ -80,7 +80,7 @@ class Portal:
     def answer(self, path: str) -> bytes:
         """`ok`, or what the toy source's API says to a run of the source at `/<name>/`."""
         _, name, *rest = path.split("/")
-        if rest[0].startswith("changes"):
+        if rest[0].startswith(("changes", "all")):
             urls = {f"D{n}": f"{self.base}/{name}/docs/D{n}.json" for n in range(500)}
             items = [{"id": key, "action": "added", "url": url} for key, url in urls.items()]
             return http_json({"items": items})
@@ -348,27 +348,66 @@ async def test_a_run_that_lost_its_lock_stops_when_another_run_has_it(
                 await process.wait()
 
 
-async def lawc_run(tmp_path: Path, portal: Portal, database: str) -> asyncio.subprocess.Process:
-    """`lawc run toy_source`, as a container of its own runs it."""
+COMPARES = """
+    documents_per_work = seconds_per_document = 1.0
+    named_works_route, named_works_max = "all", 100
+
+    def countable_routes(self): return ()
+    async def count_works(self, routes, start, end): return 0
+    def comparable_routes(self): return ("all",)
+    def covers(self, route, work_type, metadata): return True
+    def work_of(self, expression_native_id): return expression_native_id
+    def describe_batch(self): return 100
+    async def describe_works(self, works): return []
+    async def why_gone(self, route, works): return {}
+
+    async def listed_pages(self, route):
+        for page in range(500):
+            await self.http.get(self.config.endpoint("all").replace("/all", f"/docs/D{page}.json"))
+            yield [f"D{page}"]
+"""
+"""What a collector needs for `lawc compare`, with a list of 500 pages."""
+
+
+async def lawc_command(
+    tmp_path: Path, portal: Portal, database: str, *arguments: str
+) -> asyncio.subprocess.Process:
+    """A `lawc` command, as a container of its own runs it."""
     source = toy_source(tmp_path / "sources", "toy_source", portal)
+    with (source / "collector.py").open("a", encoding="utf-8") as code:
+        code.write(COMPARES)
     return await asyncio.create_subprocess_exec(
         sys.executable,
         str(CLI_SCRIPT),
         str(source.parent),
-        "run",
-        "toy_source",
+        *arguments,
         env={**os.environ, "LAWC_ENV": "local", "LAWC_DATABASE_URL": database},
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
 
 
-async def test_a_run_that_is_told_to_stop_ends_as_cancelled(
-    portal: Portal, sessions: Sessions, fresh_database_url: str, tmp_path: Path
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ("run", "toy_source"),
+        ("backfill", "toy_source", "--from", "2026-01-01", "--to", "2026-01-31"),
+        ("compare", "toy_source", "--route", "all"),
+    ],
+    ids=lambda arguments: arguments[0],
+)
+async def test_a_command_that_is_told_to_stop_ends_and_closes_its_run(
+    arguments: tuple[str, ...],
+    portal: Portal,
+    sessions: Sessions,
+    fresh_database_url: str,
+    tmp_path: Path,
 ) -> None:
     """`docker stop` sends SIGTERM. Without an answer to it the process is killed later, and
     its run stays `running`."""
-    process = await lawc_run(tmp_path, portal, fresh_database_url)
+    async with sessions.begin() as session:  # `compare` wants a source that has collected
+        session.add(Source(key="toy_source", name="Toy source", jurisdiction="XX"))
+    process = await lawc_command(tmp_path, portal, fresh_database_url, *arguments)
     try:
         await more(portal, 5, "toy_source")
         process.send_signal(signal.SIGTERM)
@@ -381,9 +420,10 @@ async def test_a_run_that_is_told_to_stop_ends_as_cancelled(
     assert process.returncode == 128 + signal.SIGTERM, logged.decode()[-2000:]
     assert "Traceback" not in logged.decode()
     async with sessions() as session:
-        [run] = await session.scalars(select(Run))
-        assert (run.status, run.error) == (RunStatus.CANCELLED, "cancelled")
-        assert run.finished_at is not None
+        runs = list(await session.scalars(select(Run)))
+    ends = [(run.status, run.error, run.finished_at is not None) for run in runs]
+    closed = (RunStatus.CANCELLED, "cancelled", True)
+    assert ends == ([] if arguments[0] == "compare" else [closed])
 
 
 async def test_a_stopped_run_names_the_command_for_a_refusal_it_cannot_store(
@@ -392,7 +432,7 @@ async def test_a_stopped_run_names_the_command_for_a_refusal_it_cannot_store(
     way = Forwarder(fresh_database_url)
     portal.challenge_at = 5
     portal.during["/toy_source/docs/D3.json"] = way.cut
-    process = await lawc_run(tmp_path, portal, await way.open())
+    process = await lawc_command(tmp_path, portal, await way.open(), "run", "toy_source")
     try:
         async with asyncio.timeout(40):
             while portal.during:
@@ -407,5 +447,5 @@ async def test_a_stopped_run_names_the_command_for_a_refusal_it_cannot_store(
             await process.wait()
     lines = [json.loads(line)["msg"] for line in logged.decode().splitlines() if line[:1] == "{"]
     assert any(f"run `lawc rates close {HOST} " in line for line in lines), lines
-    assert any("lawc runs cancel" in line for line in lines), lines
+    assert any("`lawc runs cancel 1` closes it" in line for line in lines), lines
     assert process.returncode == 128 + signal.SIGTERM

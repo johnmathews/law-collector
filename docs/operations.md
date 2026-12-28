@@ -140,12 +140,19 @@ docker logs lawc-backfill 2>&1 | grep -cE 'document failed at (parse|invalid_doc
 ```
 
 **Stopping a backfill.** A backfill that is told to stop while it collects closes its run as
-`cancelled` and ends with exit code 143. Two cases still need `lawc runs cancel`: a run stopped
-while it published stays `succeeded` with no verdict, and within five minutes the worker's
-dead-publish sweep publishes what it staged
-([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)); and a run that Docker had to
-kill, or that could not reach the database, stays `running`. So always run both commands. The
-second changes nothing when the run is cancelled already (the first log line has its `run_id`):
+`cancelled` and ends with exit code 143. Three cases end otherwise:
+
+- **Stopped while it published:** the run stays `succeeded` with no verdict, and within five minutes the
+  worker's dead-publish sweep publishes what it staged
+  ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)).
+- **Killed by Docker, without a database, or stopped in the moment that its row was written** at the start
+  or the end: the run stays `running`. When it could not write the end, the log has the command with the
+  run's id.
+- **Stopped just after it published,** while the search index is tidied: the run is published, and the exit
+  code is still 143. `lawc runs cancel` then refuses, because nothing is left to stop.
+
+So always run both commands. The second changes nothing when the run is cancelled already (the first log
+line has its `run_id`):
 
 ```bash
 docker stop -t 60 lawc-backfill
@@ -158,7 +165,8 @@ again. It marks the run `cancelled` with `stats["cancelled"]` (`by`, `reason`, `
 which the sweep and `lawc publish` never touch, and refuses a run that already has a
 verdict (exit 2). While Postgres is away it says so (exit 1): run it again when the database is back.
 A run that waits for Postgres has lost its lock, so it can be cancelled then without being stopped
-first; it ends by itself and is not started again. Its staged items go with the staging retention (§10.5). To collect the
+first. It ends by itself, whatever it meets next, and keeps the reason you gave: nothing judges it or
+starts it again, and a stopping worker does not queue it. Its staged items go with the staging retention (§10.5). To collect the
 window after all, start the backfill again.
 
 **A backfill that died.** When its container was killed (`docker inspect` says `OOMKilled`),

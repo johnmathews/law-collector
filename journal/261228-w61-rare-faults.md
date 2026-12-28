@@ -14,7 +14,9 @@ things at once. No rate goes up on a real portal before they are fixed.
   reading for the second case; the first was in the live version.
 - **A run that a person cancelled while Postgres was away was started again.** The run lock goes with
   the connection, so the cancel succeeded. The run then wrote `failed` over `cancelled`, and triage
-  retried it.
+  retried it. The first fix only covered the check of the lock; the review found that a 403, a 404, a 503 or
+  a stop still wrote over it. A run's row is now closed in one place, which looks at it first, and the
+  publish looks too.
 - **A run rested 25 seconds after any error of the database.** After one that Postgres answered with it
   is 3 seconds now: no try hangs then, so the refusal of another process follows at once.
 - **A refusal had one way to the database when the first try failed within a second,** and no line in the
@@ -22,7 +24,10 @@ things at once. No rate goes up on a real portal before they are fixed.
 - **A reading of the portals that could not be ended stopped all later ones,** and the worker's own stop.
   It is left behind now, three at most.
 - **Old readings looked like new ones.** A metric has the time of the last reading, and an alert goes out
-  after 15 minutes without one.
+  after 15 minutes without one. It starts at 0 with the worker, and the alert looks an hour back: otherwise
+  a worker that waits for Postgres, or starts again and again, would have sent nothing.
+- **Half an answer could be stored as a whole one,** if a source declared 429 or a server error as good.
+  None does.
 - **Several portals in one push** could pass Pushover's 1,024 characters. Each portal has its own push.
 - **Texts:** an error that the database answers with is not called an outage, and `lawc compare` leaves a
   work id with a line break out of its commands.

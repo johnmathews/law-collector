@@ -430,13 +430,13 @@
             {
               "refId": "A",
               "relativeTimeRange": {
-                "from": 600,
+                "from": 3600,
                 "to": 0
               },
               "datasourceUid": "cethp6u3gnwg0b",
               "model": {
                 "editorMode": "code",
-                "expr": "time() - min(max by (what) (lawc_fetch_portals_read_timestamp_seconds))",
+                "expr": "time() - min(max by (what) (max_over_time(lawc_fetch_portals_read_timestamp_seconds[1h])))",
                 "instant": true,
                 "intervalMs": 1000,
                 "legendFormat": "__auto",
@@ -488,15 +488,15 @@
               }
             }
           ],
-          "noDataState": "OK",
+          "noDataState": "Alerting",
           "execErrState": "KeepLast",
           "isPaused": false,
           "labels": {
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "the worker has not read the state of the portals for more than 15 minutes, so a portal that closes meanwhile sends no message. Look at Postgres and at the worker's log; `lawc rates` shows the portals",
-            "description": "lawc_fetch_portals_read_timestamp_seconds is the time of the worker's last good reading of fetch_host and the record; it reads every 30 seconds. While readings fail, the portals' metrics keep their old values. law-collector docs/health.md section 8."
+            "summary": "the worker has not read the state of the portals for more than 15 minutes, or no worker answers, so a portal that closes meanwhile sends no message. Look at Postgres and at the worker's log; `lawc rates` shows the portals",
+            "description": "lawc_fetch_portals_read_timestamp_seconds is the time of the worker's last good reading of fetch_host and the record; it reads every 30 seconds, and the metric is 0 from the worker's start until its first reading. The query takes the last hour, so a worker that starts again and again is noticed, and a deploy sends nothing. Without any data for an hour the alert fires too. While readings fail, the portals' metrics keep their old values. law-collector docs/health.md section 8."
           },
           "notification_settings": {
             "receiver": "Pushover"

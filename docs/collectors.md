@@ -857,7 +857,7 @@ On SIGTERM or SIGINT all five of its workers take no new job and give the jobs i
 rest: a run is closed `cancelled`, and its job queues the same run again as a new job
 before it ends `aborted`, so the next worker reruns it at once and a deploy never counts
 as a stall. A run already waiting covers it instead. An abort someone asked for is not
-queued again. The production Compose file gives the worker 60 seconds in all
+queued again, and neither is a run that a person cancelled (`lawc runs cancel`). The production Compose file gives the worker 60 seconds in all
 ([operations §2](operations.md#2-deploying-and-upgrading)). A queue's worker that
 breaks, or stops when no stop was asked for, stops the others and the process, so
 Docker restarts the worker instead of leaving that queue unserved.
