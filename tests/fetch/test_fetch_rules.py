@@ -184,7 +184,32 @@ def test_a_pause_counts_also_just_after_a_change_of_rate() -> None:
     assert row.paused_until == NOW + timedelta(seconds=1800)
 
 
-def test_no_command_of_the_owner_ends_a_pause() -> None:
+def test_only_resume_ends_a_pause_and_it_changes_nothing_else() -> None:
+    row = host(
+        rate_per_minute=48,
+        held_per_minute=40,
+        trial_since=NOW,
+        slow_until=NOW + HOUR,
+        paused_until=NOW + HOUR,
+        pause_reason="HTTP 503",
+        closed_at=NOW,
+        closed_by="run 9",
+        closed_reason="a bot check",
+    )
+    [event] = rules.resume(row, POLICY, NOW)
+    assert (event.kind, event.old_rate, event.new_rate) == (FetchHostEventKind.RESUMED, 24, 24)
+    assert (row.paused_until, row.pause_reason) == (None, None)
+    assert (row.rate_per_minute, row.held_per_minute, row.trial_since) == (48, 40, NOW)
+    assert (row.slow_until, row.closed_at) == (NOW + HOUR, NOW)
+
+
+@pytest.mark.parametrize("until", [None, NOW])
+def test_a_pause_that_is_not_in_force_cannot_be_ended(until: datetime | None) -> None:
+    with pytest.raises(RateRefusedError, match="no pause"):
+        rules.resume(host(paused_until=until), POLICY, NOW)
+
+
+def test_setting_a_rate_closing_and_opening_end_no_pause() -> None:
     until = NOW + HOUR
     row = host(paused_until=until, pause_reason="HTTP 503")
     rules.set_rate(row, POLICY, NOW, 48)

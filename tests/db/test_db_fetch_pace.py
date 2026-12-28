@@ -52,6 +52,33 @@ async def test_an_event_needs_who_and_why(session: AsyncSession) -> None:
                 session.add(FetchHostEvent(host=EU, kind=FetchHostEventKind.NOTE, who=who, why=why))
 
 
+def test_0010_going_down_keeps_an_ended_pause_as_a_note(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+    engine = create_engine(empty_database_url)
+    insert = text(
+        "INSERT INTO fetch_host_event (host, kind, who, why) "
+        "VALUES ('a.example', 'resumed', 'john', 'they are back')"
+    )
+    kept = text("SELECT kind, who, why FROM fetch_host_event WHERE host = 'a.example'")
+    try:
+        with engine.begin() as connection:
+            connection.execute(insert)
+        command.downgrade(config, "0009")
+        with engine.connect() as connection:
+            [row] = connection.execute(kept)
+        assert tuple(row) == ("note", "john", "a pause ended early: they are back")
+        with pytest.raises(IntegrityError), engine.begin() as connection:
+            connection.execute(insert)
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(insert)
+    finally:
+        engine.dispose()
+
+
 def test_0009_goes_down_and_up_again(
     empty_database_url: str, make_alembic_config: Callable[[str], Config]
 ) -> None:

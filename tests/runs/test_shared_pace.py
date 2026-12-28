@@ -36,6 +36,7 @@ from lawc.fetch.errors import HostClosedError, PaceUnavailableError, PauseTooLon
 from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, Answer
 from lawc.fetch.shared import SharedPace
 from lawc.logging import JsonFormatter
+from lawc.runs import rates
 
 if TYPE_CHECKING:
     from tests.runs.conftest import TurnLog
@@ -348,6 +349,19 @@ def big_steps(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("big_steps")
+async def test_a_run_that_waits_goes_on_when_the_owner_ends_the_pause(sessions: Sessions) -> None:
+    async def resume() -> None:
+        if len(clock.sleeps) == 3:
+            async with sessions.begin() as session:
+                await rates.resume(session, HOST, POLICY, by="john", why="they are back")
+
+    clock = SkippingClock(resume)
+    pace = make(sessions, clock)
+    await ask(pace, BUSY)
+    await ask(pace)
+    assert sum(clock.sleeps) <= 4 * shared.LOOK_AGAIN_SECONDS
+
+
 async def test_a_run_stops_when_its_long_waits_are_used_up(sessions: Sessions) -> None:
     clock = SkippingClock()
     pace = make(sessions, clock)

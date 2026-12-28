@@ -125,6 +125,17 @@ def pause(
     return [Change(FetchHostEventKind.PAUSED, rate, rate, f"for {seconds:.0f}s: {why}")]
 
 
+def resume(row: FetchHost, policy: HostPolicy, now: datetime) -> list[Change]:
+    """The owner ends a pause that the host asked for. It opens no closed host, and the rate,
+    a trial and half speed stay as they are. The host can ask for a pause again."""
+    if row.paused_until is None or row.paused_until <= now:
+        msg = f"{row.host} has no pause to end"
+        raise RateRefusedError(msg)
+    row.paused_until = row.pause_reason = None
+    rate = rate_in_force(row, policy, now)
+    return [Change(FetchHostEventKind.RESUMED, rate, rate)]
+
+
 def close(row: FetchHost, policy: HostPolicy, now: datetime, who: str, why: str) -> list[Change]:
     """Close the host for every process, until the owner opens it again."""
     if row.closed_at is not None:

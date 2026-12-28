@@ -137,6 +137,15 @@ async def reopen(
     return row
 
 
+async def resume(
+    session: AsyncSession, host: str, policy: HostPolicy, *, by: str, why: str
+) -> FetchHost:
+    """End a pause that the portal asked for. Only `lawc rates resume` does this."""
+    row, now = await locked_host(session, host), await _now(session)
+    _record(session, row, now, by, why, rules.resume(row, policy, now))
+    return row
+
+
 async def note(session: AsyncSession, host: str, *, by: str, why: str) -> None:
     """Write something down about a portal, such as an answer from its owner."""
     session.add(

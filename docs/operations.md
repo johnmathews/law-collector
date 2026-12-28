@@ -328,6 +328,7 @@ docker compose -f compose.prod.yml run --rm --name lawc-reparse \
 **Rolling back.** Set `LAWC_IMAGE_TAG=sha-<short sha>` (a tag `release.yml` pushed) in
 `.env` and run `up` again. If the newer image added a migration, first downgrade with the
 newer image: `docker compose -f compose.prod.yml run --rm migrate downgrade <revision>`.
+Downgrading `0010` to `0009` turns each pause that a person ended into a note.
 Downgrading `0009` to `0008` drops every rate that was set, every closed portal and the record of
 the portals' answers. The older image then uses the start rates, and asks a portal that was closed.
 Before rolling back past W34 (2026-12-18), release or cancel every held run and let any
@@ -347,6 +348,7 @@ lawc-prod rates
 lawc-prod rates set publications.europa.eu 48 --by <who> --why '<why>'
 lawc-prod rates close <host> --by <who> --why '<why>'
 lawc-prod rates open <host> --rate <N> --by <who> --why '<why>'
+lawc-prod rates resume <host> --by <who> --why '<why>'
 lawc-prod rates note <host> --by <who> --why '<what the portal said>'
 ```
 
@@ -365,6 +367,10 @@ repository.officiele-overheidspublicaties.nl   120        -      180  held
   the rate goes back by itself, and `lawc rates` says why
   ([the signs](fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
 - **Going down, or back to a rate that held, works at once.**
+- **`resume` ends a pause that the portal asked for** ([fetch layer §3.3](fetch-layer.md#33-pauses)).
+  Do that only when the portal is known to be back, such as after an answer from its owner. It opens
+  no closed portal, and the portal can ask for a pause again. A run that stopped because of the pause
+  has to be started again.
 
 **The alert "portal closed"** means that a portal answered with a bot check or a 403, or that
 somebody closed it. Every process has stopped asking it.
@@ -393,7 +399,6 @@ and go on alone. In production they never do. Wrong settings stop them everywher
   `lawc rates`, stop the container and continue with `--reuse-run <run id>`.
 - **A lower ceiling in a new release.** A container that still runs an older image keeps the old
   ceiling. So set the lower rate with `lawc rates set` too.
-- **A pause that the portal asked for.** No command ends it early.
 
 **When the log says `could not record that <host> refused a request`,** the worker was stopped while
 Postgres was away, and the other processes do not know of the refusal. Close the portal by hand with the

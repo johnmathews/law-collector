@@ -1,5 +1,6 @@
 """`lawc rates`, and the pace of `lawc discover` and `lawc count` (W61)."""
 
+import re
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -126,6 +127,7 @@ async def test_a_step_up_starts_a_trial_and_the_list_counts_its_hours(
         (["set", EU, "0", *BY], "at least 1"),
         (["set", "eur-lex.europa.eu", "10", *BY], "no source asks eur-lex.europa.eu"),
         (["open", EU, "--rate", "40", *BY], "not closed"),
+        (["resume", EU, *BY], "no pause"),
         (["set", EU, "48", "--by", " ", "--why", "x"], "--by"),
         (["close", EU, "--by", "john", "--why", ""], "--why"),
     ],
@@ -139,7 +141,10 @@ async def test_a_refused_change_says_why_and_changes_nothing(
         assert await session.scalar(select(func.count()).select_from(FetchHostEvent)) == 0
 
 
-@pytest.mark.parametrize("args", [["set", EU, "48"], ["close", EU], ["open", EU], ["note", EU]])
+@pytest.mark.parametrize(
+    "args",
+    [["set", EU, "48"], ["close", EU], ["open", EU], ["resume", EU], ["note", EU]],
+)
 async def test_every_change_asks_who_and_why(args: list[str]) -> None:
     with pytest.raises(SystemExit):
         await rates(*args)
@@ -169,6 +174,44 @@ async def test_close_open_and_note_are_in_the_record(
         ("opened", "john", "the first step"),
         ("note", "john", "they answered our letter"),
     ]
+
+
+async def test_the_owner_ends_a_pause_and_it_is_in_the_record(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    until = datetime.now(UTC) + timedelta(days=2)
+    async with database.begin() as session:
+        session.add(FetchHost(host=EU, paused_until=until, pause_reason="HTTP 503"))
+    assert await rates("resume", EU, "--by", "john", "--why", "they are back") == 0
+    assert "HTTP 503" in capsys.readouterr().out
+    assert (await host(database)).paused_until is None
+    async with database() as session:
+        [event] = await session.scalars(select(FetchHostEvent))
+    assert (event.kind.value, event.who, event.why) == ("resumed", "john", "they are back")
+
+
+async def test_ending_a_pause_opens_no_closed_portal(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    until = datetime.now(UTC) + timedelta(days=2)
+    async with database.begin() as session:
+        session.add(FetchHost(host=EU, paused_until=until, pause_reason="HTTP 503"))
+    await rates("close", EU, *BY)
+    capsys.readouterr()
+    assert await rates("resume", EU, *BY) == 0
+    assert "still closed" in capsys.readouterr().out
+    assert (await host(database)).closed_at is not None
+
+
+def test_only_the_command_of_the_owner_ends_a_pause() -> None:
+    """No run, no job and no repair agent: nothing else in the package calls it."""
+    package = Path(cli.__file__).parent
+    calls = {
+        path.relative_to(package).as_posix()
+        for path in package.rglob("*.py")
+        if re.search(r"\b(rules|rates)\.resume\b", path.read_text())
+    }
+    assert calls == {"runs/rates.py", "runs/rates_cli.py"}
 
 
 async def test_the_list_says_how_a_trial_ended(

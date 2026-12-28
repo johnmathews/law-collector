@@ -50,8 +50,9 @@ def add_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") 
     opening.add_argument(
         "--rate", type=int, required=True, help="requests per minute, at most the last that held"
     )
+    resuming = action("resume", "end a pause that a portal asked for")
     noting = action("note", "write something down about a portal")
-    for changing in (setting, closing, opening, noting):
+    for changing in (setting, closing, opening, resuming, noting):
         changing.add_argument("--by", required=True, metavar="WHO", help="who decided it")
         changing.add_argument("--why", required=True, metavar="TEXT", help="the reason")
 
@@ -95,6 +96,14 @@ async def run_rates(
             elif command == "open":
                 await rates.reopen(session, host, policy, args.rate, **said)
                 message = f"{host} is open at {args.rate} a minute."
+            elif command == "resume":
+                before = await session.get(FetchHost, host) or FetchHost(host=host)
+                until, asked = before.paused_until, before.pause_reason
+                row = await rates.resume(session, host, policy, **said)
+                message = f"{host}: the pause until {when(until or _now())} is over ({asked})."
+                if row.closed_at is not None:
+                    message += " The portal is still closed."
+                message += " A run that stopped because of the pause has to be started again."
             else:
                 await rates.note(session, host, **said)
                 message = f"{host}: noted."

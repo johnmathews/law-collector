@@ -1,6 +1,6 @@
 # Request rates per portal: set, measure and tune them while collecting
 
-**Status:** approved by the owner on 2026-12-28; the first part (W61a, section 8) is built, the second is not. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([two processes](../../tests/runs/test_two_processes.py), [the shared pace](../../tests/runs/test_shared_pace.py)); not yet on the server. **Supersedes:** none.
+**Status:** approved by the owner on 2026-12-28; the first part (W61a, section 8) is built and on the server, the second is being built. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([two processes](../../tests/runs/test_two_processes.py), [the shared pace](../../tests/runs/test_shared_pace.py)). **Supersedes:** none.
 
 > Purpose
 >
@@ -114,6 +114,11 @@ A portal here is one host name. Rates are in **requests per minute**.
   says that its result is incomplete.
 - **A request already on its way cannot be called back.** No new one starts after the host closes.
 
+**Ending a pause early** (approved by the owner on 28 December 2026, after the first part): `lawc rates
+resume <host> --by <who> --why <why>`. A pause can last up to 7 days, and both Dutch sources share a
+host. Only a person can end one. It opens no closed host and raises no rate. An alert goes out when a
+pause is longer than a run waits, with the portal and the end of the pause.
+
 **Opening again:** `lawc rates open <host> --rate N --by <who> --why <why>`. N is at most the last
 rate that held, and it becomes the last rate that held. Every step up from there is a trial again.
 
@@ -183,18 +188,19 @@ zoekservice.overheid.nl                          60        -       60  held, at 
 
 - `lawc rates show <host>`: per rate the hours, requests, problems and answer times; then the
   history.
-- `lawc rates set | close | open | note <host>`: each asks for `--by` and `--why`.
-  `close` stops a portal by hand.
+- `lawc rates set | close | open | resume | note <host>`: each asks for `--by` and `--why`.
+  `close` stops a portal by hand. `resume` ends a pause early.
 - **Grafana:** the worker reads the tables and exposes the rate in use, the rate reached, the
   problems and "closed" per host. So backfills show up there for the first time.
-- **Two alerts:** a portal is closed; a trial ended.
+- **Three alerts:** a portal is closed; a trial ended; a pause is longer than a run waits.
 
-## 8. Two pull requests
+## 8. Three pull requests
 
 | Part | Holds |
 | --- | --- |
 | **W61a** | the tables, the shared pace, `ceiling_per_minute`, all of section 5, trials with their hours, the record with the known evidence, `lawc rates` with `set`, `close`, `open` and `note`, the "closed" alert, ADR-0020 |
-| **W61b** | `lawc rates show`, the dashboard, the "trial ended" alert, the onboarding steps |
+| **W61b** | `lawc rates show`, the dashboard, the "trial ended" alert, the onboarding steps, `lawc rates resume` and the "long pause" alert |
+| **W61c** | what happens in rare faults: a stopped `lawc run`, a database that fails for a moment, a deploy while a portal is closed |
 
 W61a is enough to run a trial safely. Until W61b, `lawc rates` shows how it ended, and no message goes
 out.
@@ -222,5 +228,6 @@ A test may bring its own clock, as most fetch tests do. It then gets today's pac
 
 ## 10. The owner's decision
 
-The owner approved this design on 28 December 2026, with the ceilings and steps of section 6. Each step
+The owner approved this design on 28 December 2026, with the ceilings and steps of section 6, and later
+that day the two additions about pauses in section 5. Each step
 up on a live portal still needs its own yes.

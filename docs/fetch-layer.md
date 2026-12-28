@@ -184,6 +184,9 @@ discovery with `503` and `Retry-After: 1800`, which ended a backfill after 3.5 h
   stops instead of failing every later document.
 - **Pauses of up to 60 s do not use the total.**
 - **A `Retry-After` counts for at most 7 days.** One that is no number and no date is ignored.
+- **Only the owner ends a pause early,** with `lawc rates resume` and a reason. A caller that waits goes
+  on within 5 seconds, but the whole pause stays counted in its total. No run, job or repair agent
+  can end one.
 - **A refusal is never waited out**, whatever its status or `Retry-After`.
 
 ### 3.4 Large bodies
