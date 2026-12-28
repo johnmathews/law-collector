@@ -687,9 +687,12 @@ def failing(sessions: Sessions, error: Exception, times: int) -> Any:
 GONE = OperationalError("SELECT 1", {}, Exception("the database system is shutting down"))
 
 
-async def test_a_run_survives_a_postgres_that_is_away_for_minutes(sessions: Sessions) -> None:
+@pytest.mark.parametrize("sign", [GONE, TimeoutError()], ids=["refuses", "hangs"])
+async def test_a_run_survives_a_postgres_that_is_away_for_minutes(
+    sessions: Sessions, sign: Exception
+) -> None:
     clock = SkippingClock()
-    pace = make(failing(sessions, GONE, 15), clock)
+    pace = make(failing(sessions, sign, 15), clock)
     assert await ask(pace) == 60
     assert 120 < sum(clock.sleeps) < 600
     assert max(clock.sleeps) <= 30
