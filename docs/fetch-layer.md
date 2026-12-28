@@ -194,7 +194,8 @@ discovery with `503` and `Retry-After: 1800`, which ended a backfill after 3.5 h
 - **A pause or a 429 needs only the answer's headers.** The connection can break in the body, or the run
   can be stopped there: the other processes still hear of it. They hear of it when the answer ends, breaks
   off or is given up, so a body that stalls holds it up for as long as the read timeout. A stopped run
-  tries each second for 10 seconds to record it, and else says so in the log.
+  has 10 seconds to record it: it tries each second, but one try that hangs can take them all. When it
+  fails, the log says so.
 - **An answer that broke off is never a good one,** also with a status that the host declares in
   `accept_statuses`. It is an `error`, and tried again.
 - **Only the owner ends a pause early,** with `lawc rates resume` and a reason. A caller that waits goes

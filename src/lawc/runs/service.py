@@ -904,8 +904,8 @@ async def run_source(
             raise
         except (Exception, asyncio.CancelledError) as why:
             log.error(
-                "run %d could not be closed (%s), so it stays `running` until the source's next "
-                "run; when the database is there, `lawc runs cancel %d` closes it",
+                "the end of run %d could not be confirmed (%s); when the database is there, "
+                "`lawc runs cancel %d` closes it if it is still open",
                 run_id,
                 type(why).__name__,
                 run_id,

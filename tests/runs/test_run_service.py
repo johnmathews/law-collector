@@ -455,7 +455,7 @@ async def test_a_run_that_cannot_be_closed_names_the_command_with_its_own_id(
     ended = asyncio.CancelledError if stopped == "while it closes" else OperationalError
     with pytest.raises(ended):
         await running
-    [line] = [r.getMessage() for r in caplog.records if "could not be closed" in r.getMessage()]
+    [line] = [r.getMessage() for r in caplog.records if "could not be confirmed" in r.getMessage()]
     [command] = re.findall(r"`(lawc [^`]+)`", line)
     args = cli._parser().parse_args(shlex.split(command)[1:])
     assert (args.command, args.runs_command, args.run_id) == ("runs", "cancel", 2)
