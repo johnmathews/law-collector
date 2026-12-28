@@ -720,11 +720,15 @@ class _Between:
 # it (`bis`, `octiesquinquies`), and more numbers (`3 and 4`, `98 to 110`).
 _NUMERAL = (
     r"(?:bis|ter|quater|quarter|quin(?:qu)?ies|quinter|sexies|septies|octies|nonies|novies"
-    r"|\w{0,9}?(?:decies|vicies|tricies|gies))"
+    r"|\w{0,9}?(?:decies|vicies|tricies))"
 )
 _TO_THE_NEXT = r"(?:, ?| (?:and|und|en|et|to|tot en met|tot|t/m|bis|\u00e0) )"
 # A letter apart from the number is part of it, unless a word follows: `Article 9 A new rule`.
-_LETTER = rf"[^\W\d_]\b(?!(?!{_TO_THE_NEXT}\d| {_NUMERAL}\b) [^\W\d_]{{2}})"
+# Nor does it belong to the number in `Article 5 - L'objet` and `Article 5 E-commerce`.
+_LETTER = (
+    rf"[^\W\d_]\b(?!(?!{_TO_THE_NEXT}\d| {_NUMERAL}\b) [^\W\d_]{{2}})"
+    rf"(?!['\u2019]\w|-(?!{_NUMERAL}\b)\w)"
+)
 _ONE_NUMBER = (
     r"(?:\d+(?:[./]\d+)*|\bpremier\b|\b(?-i:[IVXLC]+)(?=\b|bis|ter|quater)(?!['\u2019]))"
     rf"(?:(?:er|[^\W\d_]{{1,2}})?{_NUMERAL}{{0,5}}\b)?"
@@ -734,7 +738,7 @@ _NUMBER_OF_LABEL = re.compile(
     rf"{_ONE_NUMBER}(?:{_TO_THE_NEXT}{_ONE_NUMBER})*",
     re.ASCII | re.IGNORECASE,
 )
-_ONCE_MORE = re.compile(r"(?:\w )?arti\w+(?: \S+)?", re.IGNORECASE)
+_ONCE_MORE = re.compile(r"(?:\w )?arti[ck]\w{0,4}(?: \d\S*)?", re.IGNORECASE)
 
 
 def _words_of_label(label: str) -> list[str]:
@@ -746,7 +750,7 @@ def _words_of_label(label: str) -> list[str]:
     in_front = label[: number.start()]
     if sum(re.search(r"[^\W\d_]{2}", word) is not None for word in in_front.split()) > 1:
         return [label]
-    rest = label[number.end() :].lstrip(" ,.:-\N{EN DASH}\N{EM DASH}")
+    rest = label[number.end() :].lstrip(" ,.:)-\N{EN DASH}\N{EM DASH}")
     if not re.search(r"[^\W\d_]{2}", rest) or _ONCE_MORE.fullmatch(rest):
         return []  # nothing, or the number once more: `4.Article 4`, `5 b artikla`
     return [label if in_front.startswith("(") else rest]

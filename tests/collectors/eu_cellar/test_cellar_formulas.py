@@ -329,6 +329,8 @@ def test_a_formula_does_not_join_the_figures_and_words_beside_it() -> None:
         ("suivante:[PRE]", "suivante: PRE"),
         ("WL([F])", "WL(F)"),
         ("a [f = 1,]000", "a f = 1,000"),
+        # A displayed one also when it ends in a word, with a unit for example.
+        ("{m = 5 kg}where m", "m = 5 kg where m"),
         # The publisher ends two formulas in the middle of a word.
         ("[<EXPR>D<IND>t</IND> is expressed i</EXPR>]n days", "D_t is expressed in days"),
         ("[<EXPR>D<IND>t</IND> is</EXPR>]t gleich", "D_t ist gleich"),
@@ -355,6 +357,18 @@ def test_a_formula_is_not_glued_to_the_words_around_it(sentence: str, text: str)
         ("EUR/", frac("a", "b"), "", "EUR/(a / b)"),
         ("(1 + r)", frac("a", "b"), "", "(1 + r) (a / b)"),
         ("(", frac("a", "b"), ")", "(a / b)"),
+        ("y / ", frac("a", "b"), "", "y / (a / b)"),
+        ("y /\n        ", frac("a", "b"), "", "y / (a / b)"),
+        ("y /<HT> </HT>", frac("a", "b"), "", "y / (a / b)"),
+        ("y \u00f7 ", frac("a", "b"), "", "y \u00f7 (a / b)"),
+        ("y / ", frac("1", "2"), "", "y / (1/2)"),
+        (f"x = <FORMULA>y{DIV}</FORMULA>", frac("a", "b"), "", "x = y / (a / b)"),
+        (f"x = <FORMULA>y{DIV}</FORMULA> ", frac("a", "b"), "", "x = y / (a / b)"),
+        ("km/h ", frac("a", "b"), "", "km/h a / b"),
+        # Its own brackets stay: they make it a factor, not a mixed number.
+        ("5", "(1/2)", "", "5(1/2)"),
+        ("5", bracket(frac("1", "2")), "", "5(1 / 2)"),
+        ("is ", "(1/2)", "x", "is (1/2)x"),
         ("(1 + r)", frac("1", "2") + "x", "", "(1 + r) (1 / 2) x"),
         ("x = ", frac("1", "2"), "(1 + r)", "x = (1/2)(1 + r)"),
         ("EUR/", frac("1", "2"), "", "EUR/(1/2)"),
@@ -370,6 +384,13 @@ def test_a_fraction_at_the_edge_of_a_formula(
 ) -> None:
     found = lines(f"<P>{before}<FORMULA TYPE='INLINE'>{content}</FORMULA>{behind}</P>")
     assert found == [text]
+
+
+def test_a_number_in_front_of_a_fraction_that_starts_with_figures_stays() -> None:
+    over = f"{frac('90', '360')}{PLUS}r"
+    assert formula(f"P{EQ}100{frac(over, 'b')}") == "P = 100 ((90 / 360 + r) / b)"
+    assert formula(f"100{frac(frac('1', '2'), 'b')}") == "100 ((1 / 2) / b)"
+    assert formula(f"100<EXPR>{frac('1', '2')}<OVER/>b</EXPR>") == "100 ((1 / 2) / b)"
 
 
 def test_two_formulas_in_a_row_are_two_factors() -> None:
@@ -587,9 +608,14 @@ class _Formulas:
         return frac(over, under), value / amount
 
 
+_OF_FIGURES = re.compile(r"<FRACTION><DIVIDEND>\d+</DIVIDEND><DIVISOR>\d+</DIVISOR></FRACTION>")
+
+
 def _touch(one: str, other: str) -> bool:
     """Whether two factors would run together: two names, or a figure behind anything."""
     end = "" if one.endswith(("</EXPONENT>", "</IND>")) else re.sub("<[^>]*>", "", one)[-1:]
+    if other.startswith("<FRACTION>") and not _OF_FIGURES.match(other):
+        return False
     begin = re.sub("<[^>]*>", "", other)[:1]
     figures = end.isdigit() and other.startswith(("<FRACTION>", "<EXPR>"))
     words = begin.isalnum() and end.isalnum() and not (end.isdigit() and begin.isalpha())
@@ -631,9 +657,9 @@ class _Reader:
         value = self.factor()
         ends = ("", "+", "−", ")", "]", *("|" if self.in_bars else ()))
         while (token := self.tokens[self.place]) not in ends:
-            if token in "×·/":
+            if token in "×·/÷":
                 self._take()
-            value = value / self.factor() if token == "/" else value * self.factor()
+            value = value / self.factor() if token in "/÷" else value * self.factor()
         return value
 
     def factor(self) -> float:
@@ -664,6 +690,11 @@ def _same(text: str, value: float) -> bool:
     return math.isclose(_Reader(text).value(), value, rel_tol=1e-6, abs_tol=1e-6)
 
 
+def _all_figures(xml: str) -> list[str]:
+    """Every figure in it. The value alone does not show a term that is gone on both sides."""
+    return sorted(re.findall(r"\d", re.sub("<[^>]*>", "", xml)))
+
+
 @pytest.mark.parametrize("seed", range(20))
 def test_the_line_has_the_value_of_the_formula(seed: int) -> None:
     formulas = _Formulas(seed)
@@ -671,6 +702,7 @@ def test_the_line_has_the_value_of_the_formula(seed: int) -> None:
         xml, value = formulas.sum(4)
         text = formula(xml)
         assert _same(text, value), (xml, text)
+        assert _all_figures(text) == _all_figures(xml), (xml, text)
 
 
 @pytest.mark.parametrize("seed", range(10))
@@ -681,6 +713,7 @@ def test_both_sides_of_an_equation_keep_their_value(seed: int) -> None:
         equals = formulas.random.choice((EQ, "=", " = "))
         xml = f"<EXPR>{equals.join(xml for xml, _ in sides)}</EXPR>"
         found = formula(xml).split("=")
+        assert _all_figures("".join(found)) == _all_figures(xml), (xml, found)
         assert all(_same(t, v) for t, (_, v) in zip(found, sides, strict=True)), (xml, found)
 
 
@@ -703,12 +736,16 @@ def test_a_fraction_keeps_its_value_among_the_words_beside_it(seed: int) -> None
             # Names, as figures behind a figure are a mixed number.
             content = frac(f"{over[0]}{PLUS}a", under[0])
             amount = (over[1] + 2.5) / under[1]
+            if choice((True, False, False)):
+                content, amount = choice(((f"({content})", amount), ("(3/8)", 0.375)))
             value = value / amount if divided and number == 0 else value * amount
             if choice((True, False)):
                 content, value = f"{content}{TIMES}b", value * 3.25
             parts.append(f'<FORMULA TYPE="{choice(("INLINE", "OUTLINE"))}">{content}</FORMULA>')
         # `7/x%` is not clear on paper either.
         behind, amount = choice([one for one in behinds if not (divided and one[0] == "%")])
-        xml = f"<P>{front}{'/' if divided else ''}{''.join(parts)}{behind}</P>"
+        slash = choice(("/", " / ", "/ ", " \u00f7 ", f"<FORMULA>{DIV}</FORMULA>"))
+        xml = f"<P>{front}{slash if divided else ''}{''.join(parts)}{behind}</P>"
         (text,) = lines(f"<P><HT>.</HT>{xml[3:]}")
         assert _same(text.lstrip("."), value * amount), (xml, text)
+        assert _all_figures(text) == _all_figures(xml), (xml, text)

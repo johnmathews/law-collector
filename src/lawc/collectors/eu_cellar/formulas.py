@@ -74,7 +74,7 @@ _ONE_TERM = re.compile(
 _ONE_INDEX = re.compile(rf"{_SIGN}?(?:[^\W_]+%?|[.*'°]+)|{_SIGN}")
 _ONE_EXPONENT = re.compile(rf"{_SIGN}?(?:{_SCRIPT}|[.*'°]+)|{_SIGN}")
 _ONE_WORD = re.compile(_WORD)
-_NUMBER = re.compile(r"\(?(\d+) ?/ ?(\d+)\)?")
+_NUMBER = re.compile(r"(\d+) ?/ ?(\d+)")
 _WHOLE = re.compile(r"(?<![\w.,])\d+$")
 _DEGREE = re.compile(r"\d+|[^\W\d_]")
 _COMPARISON = re.compile("([=≠<>≤≥≈≡])")
@@ -100,7 +100,7 @@ class Line:
 
     def followed_by(self, character: str) -> str:
         """The text, when this character comes right behind it."""
-        if self.cut and character.islower():
+        if self.cut and character.islower() and not self.displayed:
             return self.text
         word = character.isalnum()
         touched = (
@@ -115,11 +115,16 @@ class Line:
 
 
 def formula(element: ET.Element, before: str, leaf: Leaf) -> Line:
-    """The formula's text. `before` is the character right in front of it, if any. `leaf`
+    """The formula's text. `before` is the end of the text in front of it, if any. `leaf`
     gives the text of what is no part of formulas, a quotation mark or a note, or None when
     it does not know it."""
-    touched = before.isalnum() or before in _TOUCHES_IN_FRONT
-    writer = _Writer(before if touched else "", leaf)
+    divides = before.rstrip()[-1:]
+    before = before[-1:]
+    if divides and divides in "/÷" and before.isspace():
+        touching = divides  # `y / ` divides by the whole fraction, also with a space
+    else:
+        touching = before if before.isalnum() or before in _TOUCHES_IN_FRONT else ""
+    writer = _Writer(touching, leaf)
     writer.content(element)
     if writer.unknown:
         log.warning("a formula holds what the reader does not know: %s", ", ".join(writer.unknown))
@@ -127,13 +132,15 @@ def formula(element: ET.Element, before: str, leaf: Leaf) -> Line:
     writer.settle("")
     beside = "".join(writer.out)
     script_last = writer.after_part
-    number = _NUMBER.fullmatch(text)
+    # Brackets of our own go again when all of it is one fraction of figures, `1/2`.
+    ours = writer.wrapped_first and text[:1] == "(" and text[-1:] == ")"
+    number = _NUMBER.fullmatch(text[1:-1] if ours else text)
     if number:
         text = "/".join(number.groups())
         beside = f"({text})"
         if before.isalnum():
             beside = f"{text} "  # one and a half: `1 1/2`
-        elif touched:
+        elif touching:
             text = beside
         script_last = True
     behind = " " if writer.space_due else ""
@@ -283,6 +290,8 @@ class _Writer:
     def _mixed(self, over: Sequence[Item], under: Sequence[Item]) -> bool:
         """Write a fraction of figures right behind a whole number as in `2 1/2`: in any
         other form it would be read as a factor."""
+        if self._start and not self._first:
+            return False  # a group has begun: the number stands in front of the group
         figures = [_figures(part) for part in (over, under)]
         if not all(figures):
             return False

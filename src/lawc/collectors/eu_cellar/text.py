@@ -166,10 +166,8 @@ class _Renderer:
             del self._waiting[place]
 
     def formula(self, element: ET.Element) -> None:
-        if self._waiting:
-            before = ""
-        else:
-            before = self._formula.text[-1] if self._formula else "".join(self._buffer[-1:])[-1:]
+        # A few pieces are enough to see a slash with a space behind it.
+        before = "" if self._waiting else "".join(self._buffer[-4:])
         line = formula(element, before, self._leaf)
         if not line.text:
             return
