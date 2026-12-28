@@ -4,6 +4,8 @@ The portal is a small server on this machine that notes when each request arrive
 here asks a real portal."""
 
 import asyncio
+import json
+import shutil
 import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -31,6 +33,14 @@ BOT_CHECK = (
     b"connection: close\r\n\r\n"
 )
 Sessions = async_sessionmaker[AsyncSession]
+RUN_SCRIPT = Path(__file__).with_name("run_process.py")
+TOY = Path(__file__).resolve().parents[1] / "collectors" / "toy_source"
+
+
+def http_json(content: object) -> bytes:
+    body = json.dumps(content).encode()
+    head = f"HTTP/1.1 200 OK\r\ncontent-length: {len(body)}\r\nconnection: close\r\n\r\n"
+    return head.encode() + body
 
 
 @dataclass
@@ -40,13 +50,30 @@ class Portal:
     base: str = ""
     seen: list[tuple[float, str]] = field(default_factory=list)
     challenge_at: int | None = None
+    during: dict[str, Callable[[], None]] = field(default_factory=dict)
+    """What happens once, while a request for this path is on its way."""
 
     async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         request = await reader.readuntil(b"\r\n\r\n")
         self.seen.append((time.monotonic(), request.split()[1].decode().split("/")[1]))
-        writer.write(BOT_CHECK if len(self.seen) == self.challenge_at else OK)
+        self.during.pop(request.split()[1].decode(), lambda: None)()
+        refuses = len(self.seen) == self.challenge_at
+        writer.write(BOT_CHECK if refuses else self.answer(request.split()[1].decode()))
         await writer.drain()
         writer.close()
+
+    def answer(self, path: str) -> bytes:
+        """`ok`, or what the toy source's API says to a run of the source at `/<name>/`."""
+        _, name, *rest = path.split("/")
+        if rest[0].startswith("changes"):
+            urls = {f"D{n}": f"{self.base}/{name}/docs/D{n}.json" for n in range(500)}
+            items = [{"id": key, "action": "added", "url": url} for key, url in urls.items()]
+            return http_json({"items": items})
+        if rest[0] == "docs":
+            law = {"id": rest[1].removesuffix(".json"), "schema": "toy-1", "language": "nl"}
+            articles = [{"number": "1", "text": "Tekst."}]
+            return http_json({**law, "valid_from": "2026-01-01", "articles": articles})
+        return OK
 
     def between(self, start: float, end: float) -> list[str]:
         return [name for at, name in self.seen if start <= at < end]
@@ -237,3 +264,50 @@ async def test_a_process_survives_a_postgres_that_goes_away(
     way.cut()
     async with sessions() as session:
         assert await session.scalar(text("SELECT sum(requests) FROM fetch_slot")) is not None
+
+
+async def test_a_run_that_lost_its_lock_stops_when_another_run_has_it(
+    portal: Portal, fresh_database_url: str, tmp_path: Path
+) -> None:
+    """Postgres drops the run lock with its connection. The first run waits for Postgres, and
+    meanwhile a second run of the source starts, here over a way that still works."""
+
+    async def begin(name: str, database: str) -> asyncio.subprocess.Process:
+        source = tmp_path / name
+        shutil.copytree(TOY, source, ignore=shutil.ignore_patterns("__pycache__"))
+        for file in ("source.toml", "collector.py"):
+            code = (source / file).read_text(encoding="utf-8")
+            code = code.replace("https://toy.example.test", f"{portal.base}/{name}")
+            code = code.replace("toy.example.test", HOST)
+            code = code.replace("rate_per_second = 1000", "rate_per_second = 10")
+            (source / file).write_text(code, encoding="utf-8")
+        return await asyncio.create_subprocess_exec(
+            sys.executable, str(RUN_SCRIPT), str(source), database, stdout=asyncio.subprocess.PIPE
+        )
+
+    way = Forwarder(fresh_database_url)
+    portal.during["/first/docs/D3.json"] = way.cut
+    first = await begin("first", await way.open())
+    second = None
+    try:
+        async with asyncio.timeout(20):
+            while portal.during:
+                await asyncio.sleep(0.02)
+        second = await begin("second", fresh_database_url)
+        await until(portal, {"second"})
+        await way.open()
+        back = time.monotonic()
+        async with asyncio.timeout(30):
+            while first.returncode is None and "first" not in portal.between(back, back + 60):
+                await asyncio.sleep(0.05)
+        assert "first" not in portal.between(back, back + 60), "two runs collect side by side"
+        said, _ = await first.communicate()
+        assert "failed: CallerReplacedError" in said.decode()
+        assert "lost its run lock" in said.decode()
+        assert second.returncode is None  # and the second run goes on
+    finally:
+        way.cut()
+        for process in (first, second):
+            if process is not None and process.returncode is None:
+                process.kill()
+                await process.wait()

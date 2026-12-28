@@ -831,6 +831,13 @@ Two locks keep runs of one source apart:
    the connection ends, so a crashed worker never leaves a source locked. A job that
    finds the lock taken ends with `status: busy` and no run.
 
+   **A run can outlive that connection (W61):** it waits up to 10 minutes for a Postgres that
+   is away. So it checks the lock before each request, and once more before it ends, and takes
+   it again when it was lost. It stops as `failed`, with the reason in `error`, when the lock is
+   taken, or when its own row is no longer `running`: another run came meanwhile. The lock can
+   also be held by the lost connection itself, which Postgres may keep for a while after a network
+   fault. `--reuse-run` continues a backfill that stopped like this. Triage counts it as passing.
+
 The worker serves `/metrics` on `LAWC_METRICS_PORT` (9100). Started before the
 migrations (a fresh `make up`), it waits, logging `run make migrate`, until
 procrastinate's tables exist, then moves any incident whose repair session was lost with

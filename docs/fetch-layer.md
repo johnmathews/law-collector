@@ -101,7 +101,10 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
 - **The rate in force:** the rate the owner set, or the start rate when none is set. A value below 1
   or above the ceiling counts as the start rate, with a warning in the log.
 - **No database, no request.** The turn tries again for 10 minutes, with growing waits. Then it
-  raises `PaceUnavailableError`, and the run stops as `failed`.
+  raises `PaceUnavailableError`, and the run stops. Only the pace waits like this: when Postgres goes
+  away during another query of a run, such as one that stores a document, the run fails at once.
+- **A run checks its run lock before each request,** because Postgres drops the lock with its
+  connection, and the run outlives that ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)).
 - **`MemoryPace`** knows one process only. Tests with their own clock use it, and a re-parse, which
   sends no request. `lawc discover` and `lawc count` fall back to it with a warning when they reach
   no database.

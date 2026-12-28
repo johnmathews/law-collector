@@ -136,7 +136,9 @@ class SharedPace:
     - `picks_addresses=True` is for the repair agent, which can ask for addresses no run
       would. A 403 then ends its session and closes the host for nobody else, and its server
       errors are recorded but slow nobody down. A bot check closes the host for everyone, as
-      always, and a 429 or a Retry-After counts for everyone too."""
+      always, and a 429 or a Retry-After counts for everyone too.
+    - `before_turn` is asked before each turn, with the host. It raises a FetchStoppedError
+      when the caller may not go on. A database error in it is waited out as any other."""
 
     def __init__(
         self,
@@ -146,6 +148,7 @@ class SharedPace:
         run_id: int | None = None,
         patience: Patience = SHORT_PATIENCE,
         picks_addresses: bool = False,
+        before_turn: Callable[[str], Awaitable[None]] | None = None,
         clock: Clock | None = None,
         ahead: Callable[[], float] = lambda: 0.0,
     ) -> None:
@@ -154,6 +157,7 @@ class SharedPace:
         self._run_id = run_id
         self._waits = Waits(patience)
         self._picks_addresses = picks_addresses
+        self._before_turn = before_turn
         self._clock = clock or SystemClock()
         self._ahead = ahead
         self._lanes: dict[str, _Lane] = {}
@@ -185,6 +189,8 @@ class SharedPace:
             await self._clock.sleep(min(max(asked.wait, 0.005), LOOK_AGAIN_SECONDS))
 
     async def _ask(self, session: AsyncSession, host: str, policy: HostPolicy) -> _Asked:
+        if self._before_turn is not None:
+            await self._before_turn(host)
         values = {
             "host": host,
             "ahead": self._ahead(),

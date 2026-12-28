@@ -31,6 +31,10 @@ class PaceUnavailableError(FetchStoppedError):
     """The database that holds the host's pace stayed away. Without it, no request goes out."""
 
 
+class CallerReplacedError(FetchStoppedError):
+    """The caller may not go on: something else may be doing its work now."""
+
+
 class HashMismatchError(FetchError):
     """The downloaded bytes do not match the hash the source declared for them."""
 

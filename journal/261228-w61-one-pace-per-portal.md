@@ -28,6 +28,9 @@ the alert "portal closed". The [design](../docs/specs/261228-request-rates.md) h
 - A review found that a portal's header text could steer the terminal that shows it, and that a page
   could make the repair agent slow a portal down for every run. Unprintable characters are now stored
   as spaces, and the agent's server errors are no sign of strain.
+- A run that waits for Postgres outlives its run lock, because Postgres drops the lock with its
+  connection. Two real processes then collected one source side by side. A run now checks its lock
+  before each request and before it ends, and stops when it may have been replaced.
 - The run tests opened a database connection per query, and Docker Desktop dropped connections under
   them. With a pool, as in production, 55 of them take 7 seconds instead of 14.
 
