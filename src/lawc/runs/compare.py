@@ -30,6 +30,7 @@ broke off nothing is called gone: the document may be on a page that was not rea
 """
 
 import logging
+import shlex
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -367,6 +368,12 @@ def _explained(items: Sequence[Item]) -> str:
     return f"{len(items)} ({unexplained} unexplained)"
 
 
+def _one_line(text: str) -> str:
+    """The source's names and errors without line breaks and escape codes: a line that they
+    made could pass for a command."""
+    return "".join(char if char.isprintable() else " " for char in text)
+
+
 def report(result: Comparison, named_works: tuple[str, int]) -> Iterator[str]:
     """The comparison as `lawc compare` prints it: a summary, one tab-separated line an item
     (state, work, language, name, note), then the commands that collect what is missing.
@@ -374,7 +381,7 @@ def report(result: Comparison, named_works: tuple[str, int]) -> Iterator[str]:
     head = f"{result.source}, route {result.route}, {result.compared_at:%Y-%m-%d %H:%M} UTC"
     yield head if not result.problems else f"{head}: INCOMPLETE"
     for problem in result.problems:
-        yield f"incomplete because {problem}"
+        yield f"incomplete because {_one_line(problem)}"
     before, after = ("?" if count is None else count for count in result.counted)
     yield f"listed works: {result.listed} (counted {before} before and {after} after the list)"
     yield f"documents of the works read: {result.documents}"
@@ -383,7 +390,7 @@ def report(result: Comparison, named_works: tuple[str, int]) -> Iterator[str]:
     yield f"missing: {len(missing)}, in {len({item.work for item in missing})} works"
     yield f"refused before: {len(result.of(State.REFUSED))}"
     reasons = Counter(item.note for item in result.of(State.NO_DOCUMENT))
-    by_reason = ", ".join(f"{reason} {count}" for reason, count in reasons.most_common())
+    by_reason = ", ".join(f"{_one_line(why)} {count}" for why, count in reasons.most_common())
     yield f"works that give no document: {reasons.total()}" + (by_reason and f" ({by_reason})")
     if result.list_is_whole:
         yield f"gone from the list: {_explained(result.of(State.GONE))}; nothing is withdrawn"
@@ -394,7 +401,8 @@ def report(result: Comparison, named_works: tuple[str, int]) -> Iterator[str]:
     yield f"works not read: {len(result.of(State.NOT_READ))}"
     for state in State:
         for item in result.of(state):
-            yield "\t".join((item.state, item.work, item.language, item.name, item.note))
+            said = (item.state, item.work, item.language, item.name, item.note)
+            yield "\t".join(map(_one_line, said))
     route, longest = named_works
     for works in batched(sorted({item.work for item in missing}), longest, strict=False):
-        yield f"lawc backfill {result.source} --route {route} --works {' '.join(works)}"
+        yield shlex.join(("lawc", "backfill", result.source, "--route", route, "--works", *works))
