@@ -149,6 +149,8 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
   long as the database is away, both ways try again each second.
 - **Once Postgres is back,** a run or command that noticed the outage sends nothing for 25 seconds. The
   refusal is stored first: a last try can hang for up to 20 seconds, and the next follows a second later.
+  After an error that Postgres itself answered with, such as a full disk, it is 3 seconds: no try hangs
+  then. A try that got no answer in 10 seconds counts as an outage, also when it only waited for a lock.
 - **What remains:** until the refusal is stored, a run that did not notice the outage, such as one
   that just started, can send requests. That is about a second after a restart of Postgres. When a
   network fault cut the last try off in its query, it was 16 seconds, or 32 requests at 120 a minute
@@ -157,7 +159,9 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
   and that can take longer than 25 seconds.
 - **A process that is stopped meanwhile** tries for 10 more seconds: the worker, `lawc run`,
   `lawc backfill` and `lawc compare`. If that fails, the log names the command that closes the host by
-  hand. Docker kills a container 10 seconds after `docker stop`, so give it a minute (`-t 60`).
+  hand. It does so too when the database refuses the record itself, which no new try can mend. The line can
+  be a false alarm when a second signal comes in the moment of the commit: `lawc rates` shows whether the
+  host is closed. Docker kills a container 10 seconds after `docker stop`, so give it a minute (`-t 60`).
 
 A closed host raises `HostClosedError` before any request. A run then stops at once
 ([collectors §6](collectors.md#6-runs)). A request already on its way cannot be called back.

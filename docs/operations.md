@@ -423,10 +423,10 @@ and go on alone. In production they never do. Wrong settings stop them everywher
   ceiling. So set the lower rate with `lawc rates set` too.
 
 **When the log says `could not record that <host> refused a request`,** the worker, a run or a
-backfill was stopped while Postgres was away, and the other processes do not know of the refusal. Close
-the portal by hand with the command that the line names, with your name in place of `WHO`. A process
-that was killed writes no such line. So after an outage look in its log for `refused a request` too, and
-close the portal when `lawc rates` does not show it as closed.
+backfill was stopped while Postgres was away, or the database refused the record, and the other
+processes do not know of the refusal. When `lawc rates` does not show the portal as closed, close it by
+hand with the command that the line names, with your name in place of `WHO`. A process that was killed
+writes no such line. So after an outage look in its log for `refused a request` too.
 
 ## 3. Migrations
 

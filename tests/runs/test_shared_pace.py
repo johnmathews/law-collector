@@ -13,7 +13,7 @@ import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
 import pytest
@@ -926,6 +926,39 @@ async def test_a_mistake_in_one_way_is_in_the_log(
     assert "relation does not exist" in caplog.text
 
 
+async def test_a_mistake_in_the_first_way_does_not_keep_the_other_from_trying(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pool's connections can be the fault, and it can show at once."""
+
+    async def broken() -> None:
+        raise ProgrammingError("SELECT 1", {}, Exception("relation does not exist"))
+
+    first_way(monkeypatch, broken)
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        await pace.answered(HOST, POLICY, turn, BOT_CHECK)
+    assert (await row(sessions)).closed_reason == BOT_CHECK.reason
+    assert "could not record" not in caplog.text
+
+
+async def test_when_both_ways_fail_the_log_names_the_command(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*args: Any, **options: Any) -> None:
+        raise ProgrammingError("SELECT 1", {}, Exception("relation does not exist"))
+
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        monkeypatch.setattr(SharedPace, "_patiently", broken)
+        with pytest.raises(ProgrammingError):
+            await pace.answered(HOST, POLICY, turn, BOT_CHECK)
+    assert f"run `lawc rates close {HOST} " in caplog.text
+    with pytest.raises(HostClosedError):  # this process asks no more, whatever the database says
+        async with pace.slot(HOST, POLICY):
+            pytest.fail("a request after a bot check")
+
+
 def test_the_rest_after_an_outage_is_longer_than_a_refusal_can_need() -> None:
     """The last try before the database is back can hang for its own time, and psycopg takes
     up to as long again to cancel it. The next one comes a moment later."""
@@ -949,6 +982,58 @@ async def test_every_request_of_a_process_rests_after_an_outage(sessions: Sessio
         async with pace.slot(HOST, policy):
             assert clock.ahead - before >= shared.AFTER_OUTAGE_SECONDS - 1
         await first
+
+
+class ServerSaysError(Exception):
+    """An error that Postgres itself answered with, as psycopg passes it on."""
+
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__(sqlstate)
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "long"),
+    [
+        ("55P03", False),  # a lock wait that took too long
+        ("40P01", False),  # a deadlock
+        ("53100", False),  # the disk is full
+        ("57P01", True),  # it is being shut down
+        ("57P03", True),  # it is starting
+        ("08006", True),  # the connection broke
+        ("53300", True),  # it takes no more connections
+    ],
+)
+async def test_the_long_rest_follows_an_outage_only(
+    sessions: Sessions, sqlstate: str, long: bool
+) -> None:
+    """While Postgres answers, no try hangs: the refusal of another process, tried each
+    second, needs a moment and not 25 seconds."""
+    clock = SkippingClock()
+    error = OperationalError("SELECT 1", {}, ServerSaysError(sqlstate))
+    pace = make(failing(sessions, error, 1), clock)
+    await ask(pace)
+    waited = sum(clock.sleeps) - 1  # the wait before the second try
+    if long:
+        assert waited >= shared.AFTER_OUTAGE_SECONDS - 1
+    else:
+        assert shared.REFUSAL_RETRY_SECONDS < waited <= 5
+
+
+async def test_a_short_rest_does_not_replace_a_long_one(sessions: Sessions) -> None:
+    """Postgres was away, and then answers with a lock wait before all is well."""
+    clock = SkippingClock()
+    away = failing(sessions, GONE, 1)
+    ask_again = away.__call__
+
+    def then_a_lock_wait() -> AsyncSession:
+        if away.left == 0 and away.error is GONE:
+            away.error, away.left = OperationalError("", {}, ServerSaysError("55P03")), 1
+        return cast(AsyncSession, ask_again())
+
+    pace = make(cast(Any, then_a_lock_wait), clock)
+    await ask(pace)
+    assert sum(clock.sleeps) >= shared.AFTER_OUTAGE_SECONDS
 
 
 async def test_after_an_outage_a_refusal_is_recorded_before_anybody_asks(
