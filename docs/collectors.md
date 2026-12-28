@@ -293,7 +293,7 @@ primary succeeds, the window starts at the source's first run ever.
 | `required_fields` | per `health.required_fields` path: `{"blank": n, "total": n}` over parsed documents |
 | `schema_drift` | only when present: `{"undeclared": {version: count}, "declared": [...]}` |
 | `closed_host` | only when a host refused a request or was closed: that host. The run's staged documents stay until it is open again |
-| `stopped`, `stopped_host` | only for a run that ended early through no fault of its collector: `lock`, `database` or `pause`, and for a pause the host that asked for it. Triage runs the source again ([health §6](health.md#6-triage)) |
+| `stopped`, `stopped_host` | only for a run that ended early through no fault of its collector: `lock`, `database` or `pause`, and for a pause the host that asked for it. Triage counts it as passing and runs the source again, except for a backfill: that one waits for `--reuse-run` ([health §6](health.md#6-triage)) |
 | `cancelled` | only for a run cancelled by hand: `{"by": "operator", "reason", "at"}` (`lawc runs cancel`) |
 
 **Progress.** `stats` is written when the run ends. Until then a run logs one INFO line

@@ -129,7 +129,7 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
   always counts.
 - **HTTP 300, 204, 404 and 410 are no signs.** They say something about a document.
 - **A redirect that is followed is no problem,** and not in `fetch_issue`. One that is not followed is
-  there, with where it led: a portal may send its visitors to a check elsewhere.
+  there, with the reason: a portal may send its visitors to a check on another host.
 - **The repair agent chooses addresses itself,** and a page it reads can influence that. So a 403
   ends its session only, and its server errors are recorded but are no sign. A bot check, a 429 and a
   `Retry-After` count for everyone.

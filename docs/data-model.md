@@ -290,13 +290,14 @@ pgvector is installed by migration `0001` and unused until M1.1.
 
 ## 10. Verification
 
-Verified on 2026-12-15 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
+Verified on 2026-12-28 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
 `LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api tests/healer tests/webhooks tests/runs tests/accounts`, which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
   database (through `0009`, the portals' pace), with nothing left after the
   downgrade; `0004` down to `0003`, `0005` down to `0004`, `0006` down to `0005`,
-  `0007` down to `0006` and `0008` down to `0007` (keeping the keys) and `0009` down to `0008`, and back, with the dispatcher's one row in place and the
+  `0007` down to `0006`, `0008` down to `0007` (keeping the keys) and `0009` down to
+  `0008`, and back, with the dispatcher's one row in place and the
   incident table's partial unique index; `0007`'s downgrade turning a stored
   `no_content` into `error` before it narrows the check; each watch's fairness state
   (its lease, `consecutive_failures` and `paused_until`) and the partial index on a
