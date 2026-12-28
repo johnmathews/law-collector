@@ -258,11 +258,13 @@ docker compose -f compose.prod.yml run --rm --name lawc-correct \
    5% the run is quarantined.
 3. The run is always held, and the reason says how many documents failed. Compare a sample of
    its staged texts with the published ones, and read `stats.publish` (`corrections`,
-   `unchanged`, `stale`) and `stats.corrects` (`unread` names the failed documents, `kept` counts
-   the other fields that read differently and keep their published value).
+   `unchanged`, `stale`) and `stats.corrects` (`unread` names the documents that failed, `kept`
+   counts the other fields that read differently and keep their published value). Documents that
+   the database refused are named in `stats.failed_snapshots` instead.
 4. Release it with `lawc release <run id>`, or leave it: a held run publishes nothing, and its
    staged rows stay until someone deletes them (§10.8). Start no other run of the source in
-   between: what that run collects again is newer, and the release leaves it alone.
+   between: what that run collects again is newer, and the release leaves it alone. Release
+   corrections in the order they ran: after a newer one, an older one is refused.
 
 **Re-reading a quarantined backfill (`--all`).** When a backfill window was quarantined
 as a whole (too many parse failures, or schema drift), its good documents never

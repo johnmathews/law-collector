@@ -232,7 +232,7 @@ def hold_rule(review: RunReview) -> Verdict | None:
         return Verdict(
             RunVerdict.HELD,
             f"{_share(review)}; {run.failed_count} of {run.discovered_count} documents could not "
-            f"be read and stay as they are, and {len(corrects.get('kept_in', ()))} read "
+            f"be read and stay as they are, and {corrects.get('kept_documents', 0)} read "
             "differently in a field other than the text, which keeps its published value; "
             "a correction of published documents is always held: check the "
             "change summary in the run's stats and a sample of the staged texts, then publish "

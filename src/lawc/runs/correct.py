@@ -17,8 +17,8 @@ person releases it (`lawc release`), and only then does the text change, all in 
   before the run that published it had finished. It need not be the one it was published with
   (a later run can have replaced that), which is why no field is taken from it.
 - **A newer text is never overwritten.** Publish leaves a document alone when the published
-  copy was retrieved after this one (`stale`): a run that collected it in between read it with
-  today's parser, or with a newer file.
+  copy was retrieved after this one, or was written by a later run (`stale`). And an older
+  correction cannot be released after a newer one is published.
 - **Checked before anything is written** (`ReparseRefusedError`, which names the documents):
   each one is published in one work, not withdrawn, and has a stored answer of its time.
 - **A document that cannot be read** is a counted and named failure, and its published text
@@ -143,6 +143,7 @@ class CorrectionPlan:
             "answers": len(self.answers),
             "missing": self.missing,
             "not_described": len(self.not_described),
+            "kept_documents": len(self.kept),
             "kept": dict(sorted(Counter(n for names in self.kept.values() for n in names).items())),
         }
 
@@ -159,8 +160,7 @@ class CorrectionPlan:
 
     def summary(self) -> dict[str, Any]:
         """The same for the command's output, with counts in place of the names."""
-        sizes = {"unread": len(self._unread()), "kept_in": len(self.kept)}
-        return {"window": None, CORRECTS: {**self._counts(), **sizes}}
+        return {"window": None, CORRECTS: {**self._counts(), "unread": len(self._unread())}}
 
 
 class CorrectedDocuments(BaseCollector):

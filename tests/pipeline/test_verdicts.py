@@ -90,7 +90,7 @@ def test_a_run_above_the_change_threshold_is_held(toy: RegisteredSource) -> None
 
 
 def test_a_correction_of_published_documents_is_always_held(toy: RegisteredSource) -> None:
-    stats = {CORRECTS: {"kept_in": {"a.en": ["title"]}}}
+    stats = {CORRECTS: {"kept_documents": 1}}
     review = _review(toy, published_works=1000, documents=1, changed=1, stats=stats)
     verdict = hold_rule(review)
     assert verdict is not None

@@ -48,7 +48,7 @@ from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.db.repository import expression_not_tombstoned
 from lawc.pipeline.align import AlignedProvision, ChangeOp, ProvisionItem, align, provision_items
 from lawc.pipeline.staging import StagedDocument, StagedEntry, StagedWithdrawal
-from lawc.pipeline.verdicts import ChangeSummary, RunFacts
+from lawc.pipeline.verdicts import CORRECTS, ChangeSummary, RunFacts
 
 log = logging.getLogger("lawc.pipeline")
 
@@ -605,7 +605,10 @@ class Applier:
         if await self._expression_tombstoned(existing.id):
             self.changes.skipped_withdrawn += 1
             return False
-        if normalized.retrieved_at < existing.retrieved_at:
+        # A correction (`lawc.runs.correct`) has the retrieval time of the copy it read again,
+        # so only the run tells that another run has written the document since.
+        overtaken = CORRECTS in self.run.stats and (existing.run_id or 0) > self.run.id
+        if overtaken or normalized.retrieved_at < existing.retrieved_at:
             self.changes.stale += 1  # an older copy than the one published
             return False
         old = await self._linked(existing.id)
