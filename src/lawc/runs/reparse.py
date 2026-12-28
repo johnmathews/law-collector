@@ -515,7 +515,8 @@ def _refuse_verdict_for_all(
     elif verdict is RunVerdict.BLOCKED:
         msg = (
             f"run {run_id} is blocked: the source refused it, so its collection is "
-            f"incomplete and --all cannot re-read it. Collect its window again: "
+            f"incomplete and --all cannot re-read it. Once the owner has opened the portal "
+            "(`lawc rates` shows which are closed), collect its window again: "
             f"`lawc backfill {key} --from {window[0]} --to {window[1]}`"
         )
     else:
@@ -571,7 +572,7 @@ async def load_past_run(
         msg = (
             f"run {run_id} collected named works, not a window, so its discovery cannot be "
             f"replayed from storage. Collect the works again: `lawc backfill {source.key} "
-            f"--route {stats.get('route')} --works ...`, with the ids in the run's stats"
+            f"--route {stats.get('route')} --works ID`, with the ids in the run's stats"
         )
         raise ReparseRefusedError(msg)
     if CORRECTS in stats:

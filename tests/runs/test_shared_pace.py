@@ -36,6 +36,7 @@ from lawc.fetch.errors import HostClosedError, PaceUnavailableError, PauseTooLon
 from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, Answer
 from lawc.fetch.shared import SharedPace
 from lawc.logging import JsonFormatter
+from lawc.runs import rates
 
 if TYPE_CHECKING:
     from tests.runs.conftest import TurnLog
@@ -345,6 +346,20 @@ def big_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     """Skip hours of pauses in few steps. That a run looks again every five seconds has its
     own test above."""
     monkeypatch.setattr(shared, "LOOK_AGAIN_SECONDS", 600.0)
+
+
+async def test_a_run_that_waits_goes_on_when_the_owner_ends_the_pause(sessions: Sessions) -> None:
+    async def resume() -> None:
+        if len(clock.sleeps) == 3:
+            async with sessions.begin() as session:
+                seen = (await session.get_one(FetchHost, HOST)).paused_until
+                await rates.resume(session, HOST, POLICY, seen, by="john", why="they are back")
+
+    clock = SkippingClock(resume)
+    pace = make(sessions, clock)
+    await ask(pace, BUSY)
+    await ask(pace)
+    assert sum(clock.sleeps) <= 4 * shared.LOOK_AGAIN_SECONDS
 
 
 @pytest.mark.usefixtures("big_steps")

@@ -432,6 +432,7 @@ async def test_a_run_that_cannot_be_reused_is_refused_and_nothing_is_written(
     await refused(f"lawc publish {dead}")
     await _set(run_env, dead, verdict=RunVerdict.QUARANTINED)
     await refused("is quarantined")
+    await refused(f"`lawc reparse toy_source --run {dead} --all`")
     await _set(run_env, dead, verdict=RunVerdict.BLOCKED)
     await refused("is blocked")
     await _set(run_env, dead, status=RunStatus.FAILED, verdict=None)

@@ -1,5 +1,8 @@
 """`lawc rates`, and the pace of `lawc discover` and `lawc count` (W61)."""
 
+import asyncio
+import re
+import shlex
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -8,18 +11,18 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from lawc import cli
 from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.config import get_settings
-from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchSlot
+from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchIssue, FetchSlot
 from lawc.db.session import create_session_factory
 from lawc.fetch.shared import SharedPace
 from lawc.runs import rates_cli
-from lawc.runs.rates import policies_by_host
+from lawc.runs.rates import AtRate, policies_by_host, when
 
 if TYPE_CHECKING:
     from tests.runs.conftest import ToyApi
@@ -126,6 +129,7 @@ async def test_a_step_up_starts_a_trial_and_the_list_counts_its_hours(
         (["set", EU, "0", *BY], "at least 1"),
         (["set", "eur-lex.europa.eu", "10", *BY], "no source asks eur-lex.europa.eu"),
         (["open", EU, "--rate", "40", *BY], "not closed"),
+        (["resume", EU, *BY], "no pause"),
         (["set", EU, "48", "--by", " ", "--why", "x"], "--by"),
         (["close", EU, "--by", "john", "--why", ""], "--why"),
     ],
@@ -139,7 +143,10 @@ async def test_a_refused_change_says_why_and_changes_nothing(
         assert await session.scalar(select(func.count()).select_from(FetchHostEvent)) == 0
 
 
-@pytest.mark.parametrize("args", [["set", EU, "48"], ["close", EU], ["open", EU], ["note", EU]])
+@pytest.mark.parametrize(
+    "args",
+    [["set", EU, "48"], ["close", EU], ["open", EU], ["resume", EU], ["note", EU]],
+)
 async def test_every_change_asks_who_and_why(args: list[str]) -> None:
     with pytest.raises(SystemExit):
         await rates(*args)
@@ -158,7 +165,9 @@ async def test_close_open_and_note_are_in_the_record(
     assert "by john: they asked us" in line
     assert ("CET" in line) or ("CEST" in line)
     assert await rates("open", EU, "--rate", "41", *BY) == 2
+    capsys.readouterr()
     assert await rates("open", EU, "--rate", "30", *BY) == 0
+    assert "closes again within ten minutes" in capsys.readouterr().out
     assert await rates("note", EU, "--by", "john", "--why", "they answered our letter") == 0
     row = await host(database)
     assert (row.closed_at, row.rate_per_minute, row.held_per_minute) == (None, 30, 30)
@@ -169,6 +178,151 @@ async def test_close_open_and_note_are_in_the_record(
         ("opened", "john", "the first step"),
         ("note", "john", "they answered our letter"),
     ]
+
+
+async def test_the_owner_ends_a_pause_and_it_is_in_the_record(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    until = datetime.now(UTC) + timedelta(days=2)
+    slow = datetime.now(UTC) + timedelta(minutes=50)
+    async with database.begin() as session:
+        session.add(
+            FetchHost(host=EU, paused_until=until, pause_reason="HTTP 503", slow_until=slow)
+        )
+    assert await rates("resume", EU, "--by", "john", "--why", "they are back") == 0
+    out = capsys.readouterr().out
+    assert "HTTP 503" in out
+    assert "Half speed until" in out
+    assert (await host(database)).paused_until is None
+    async with database() as session:
+        [event] = await session.scalars(select(FetchHostEvent))
+    assert (event.kind.value, event.who) == ("resumed", "john")
+    assert event.why == f"(ended the pause until {when(until)}: HTTP 503) they are back"
+
+
+async def test_long_words_push_neither_the_pause_nor_the_reason_out_of_the_record(
+    database: Sessions,
+) -> None:
+    until = datetime.now(UTC) + timedelta(days=2)
+    async with database.begin() as session:
+        session.add(FetchHost(host=EU, paused_until=until, pause_reason="HTTP 503 " + "x" * 1991))
+    assert await rates("resume", EU, "--by", "john", "--why", "they are back " + "y" * 1980) == 0
+    async with database() as session:
+        [event] = await session.scalars(select(FetchHostEvent))
+    assert event.why.startswith(f"(ended the pause until {when(until)}: HTTP 503 xxx")
+    assert ") they are back yyy" in event.why
+
+
+async def test_a_pause_that_grows_while_the_command_waits_is_not_ended(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A run holds the row and stores a longer pause; the command had read the short one."""
+    now = datetime.now(UTC)
+    async with database.begin() as session:
+        session.add(
+            FetchHost(host=EU, paused_until=now + timedelta(minutes=40), pause_reason="HTTP 503")
+        )
+    async with database.begin() as session:
+        row = await session.get_one(FetchHost, EU, with_for_update=True)
+        row.paused_until = now + timedelta(days=2)
+        await session.flush()
+        command = asyncio.create_task(rates("resume", EU, *BY))
+        async with database() as other:
+            for _ in range(200):
+                waiting = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                here = "AND datname = current_database()"
+                if await other.scalar(text(waiting + here)):
+                    break
+                await asyncio.sleep(0.02)
+            else:
+                pytest.fail("the command never waited for the row")
+    assert await command == 2
+    refused = capsys.readouterr().err
+    assert commands(refused) == [["lawc", "rates"], RESUME]
+    assert (await host(database)).paused_until == now + timedelta(days=2)
+
+
+async def test_ending_a_pause_opens_no_closed_portal(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    until = datetime.now(UTC) + timedelta(days=2)
+    async with database.begin() as session:
+        session.add(FetchHost(host=EU, paused_until=until, pause_reason="HTTP 503"))
+    await rates("close", EU, *BY)
+    capsys.readouterr()
+    assert await rates("resume", EU, *BY) == 0
+    assert "still closed" in capsys.readouterr().out
+    assert (await host(database)).closed_at is not None
+
+
+RESUME = ["lawc", "rates", "resume", EU, "--by", "WHO", "--why", "WHY"]
+
+
+def commands(said: str) -> list[list[str]]:
+    """The commands to copy in a message, each read by the real parser."""
+    found = [shlex.split(command) for command in re.findall(r"`(lawc [^`]+)`", said)]
+    for command in found:
+        cli._parser().parse_args(command[1:])
+    return found
+
+
+async def test_the_commands_in_the_messages_run_as_they_stand(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A portal's text comes after the command, where it cannot pose as a part of it."""
+    until = datetime.now(UTC) + timedelta(days=2)
+    portal_text = "HTTP 503 `lawc rates open x --rate 60 --by john --why ok`"
+    async with database.begin() as session:
+        session.add(
+            FetchHost(host=EU, held_per_minute=48, paused_until=until, pause_reason=portal_text)
+        )
+    await rates("close", EU, "--by", "john", "--why", portal_text)
+    opening = ["lawc", "rates", "open", EU, "--rate", "48", "--by", "WHO", "--why", "WHY"]
+    assert commands(capsys.readouterr().out)[0] == opening
+
+    assert await rates("set", EU, "30", *BY) == 2
+    refused = capsys.readouterr().err
+    [lower] = [[*opening[:5], "30", *opening[6:]]]
+    assert commands(refused)[0] == lower, "never a higher rate than the owner asked for"
+    assert await rates("set", EU, "60", *BY) == 2
+    assert commands(capsys.readouterr().err)[0] == opening, "nor one above the last that held"
+    assert await rates("set", EU, "0", *BY) == 2
+    assert commands(capsys.readouterr().err)[0] == [*opening[:5], "1", *opening[6:]]
+    assert refused.index("lawc rates open") < refused.index("HTTP 503")
+
+    assert await rates("open", EU, "--rate", "48", *BY) == 0
+    said = capsys.readouterr().out
+    assert "still paused until" in said
+    assert commands(said)[0] == RESUME
+    assert "HTTP 503" not in said
+
+
+@pytest.mark.parametrize("args", [[], ["show", EU], ["set", EU, "48", *BY]])
+async def test_without_a_database_the_command_says_so(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    monkeypatch.setenv("LAWC_DATABASE_URL", "postgresql+psycopg://u:hidden@127.0.0.1:1/none")
+    get_settings.cache_clear()
+    try:
+        assert await rates(*args) == 1
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "no answer from the database" in err
+    assert "hidden" not in err
+
+
+def test_only_the_command_of_the_owner_ends_a_pause() -> None:
+    """No run, no job and no repair agent: nothing else in the package calls it."""
+    package = Path(cli.__file__).parent
+    calls = {
+        path.relative_to(package).as_posix()
+        for path in package.rglob("*.py")
+        if re.search(r"\b(rules|rates)\.resume\b", path.read_text())
+    }
+    assert calls == {"runs/rates.py", "runs/rates_cli.py"}
 
 
 async def test_the_list_says_how_a_trial_ended(
@@ -187,6 +341,122 @@ async def test_the_list_says_how_a_trial_ended(
     line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith(EU))
     assert "the trial at 48 ended" in line
     assert "HTTP 429" in line
+
+
+# --- lawc rates show ---------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("first_byte", "half", "most"),
+    [
+        ({}, "-", "-"),
+        ({"0.25": 1}, "0.25 s", "0.25 s"),
+        ({"10": 5, "0.5": 95}, "0.5 s", "0.5 s"),
+        ({"10": 6, "0.5": 94}, "0.5 s", "10 s"),
+        ({"0.25": 50, "2": 50}, "0.25 s", "2 s"),
+        ({"0.25": 1, "more": 1}, "0.25 s", "over 60 s"),
+    ],
+)
+def test_the_answer_times_are_read_from_the_buckets(
+    first_byte: dict[str, int], half: str, most: str
+) -> None:
+    at = AtRate(rate=40, slots=1, requests=100, first_byte=first_byte)
+    assert (at.within(0.5), at.within(0.95)) == (half, most)
+
+
+async def test_show_compares_the_rates_and_gives_the_problems_and_the_history(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    noon = datetime(2026, 12, 27, 11, tzinfo=UTC)
+    async with database.begin() as session:
+        for n in range(24):
+            at = noon + n * timedelta(minutes=5)
+            session.add(
+                FetchSlot(
+                    host=EU,
+                    started_at=at,
+                    rate_per_minute=40,
+                    requests=195,
+                    statuses={"200": 195},
+                    first_byte={"0.25": 100, "0.5": 95},
+                )
+            )
+        session.add(
+            FetchSlot(
+                host=EU,
+                started_at=noon + timedelta(hours=3),
+                rate_per_minute=48,
+                requests=100,
+                server_errors=3,
+                no_answer=2,
+                refusals=1,
+                pauses=4,
+                first_byte={"0.5": 50, "5": 48},
+            )
+        )
+        session.add(FetchSlot(host=DUTCH, started_at=noon, rate_per_minute=77, requests=1))
+        for n in range(3):
+            session.add(
+                FetchIssue(
+                    host=EU,
+                    at=noon + timedelta(hours=3, minutes=n),
+                    url=f"https://{EU}/{n}",
+                    status=503 if n else None,
+                    outcome="throttled" if n else "error",
+                    rate_per_minute=48,
+                    detail=f"reason {n}",
+                )
+            )
+    await rates("set", EU, "48", *BY)
+    await rates("note", EU, "--by", "john", "--why", "they answered")
+    capsys.readouterr()
+
+    assert await rates("show", EU, "--last", "2") == 0
+
+    out = capsys.readouterr().out
+    lines = [line.split() for line in out.splitlines()]
+    assert ["40", "2.0", "4680", "39", "0", "0", "0", "0", "0.25", "s", "0.5", "s"] in lines
+    assert ["48", "0.1", "100", "20", "3", "2", "4", "1", "0.5", "s", "5", "s"] in lines
+    assert "77" not in {line[0] for line in lines if line}
+    assert "trial: 0 of 24 hours" in out
+    problems = [line for line in out.splitlines() if "reason" in line]
+    assert ["reason 2" in problems[0], "reason 1" in problems[1], len(problems)] == [True, True, 2]
+    assert "27 Dec 2026 15:02 CET" in problems[0]
+    assert "503" in problems[0]
+    assert f"https://{EU}/2" in problems[0]
+    assert "3 problems, the last 2" in out
+    history = out[out.index("2 changes") :]
+    assert history.index("they answered") < history.index("the first step")
+    assert "40 to 48" in history
+
+
+async def test_show_says_so_when_nothing_is_recorded_yet(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await rates("show", DUTCH) == 0
+    out = capsys.readouterr().out
+    assert "no requests recorded yet" in out
+    assert "no problems" in out
+    assert "no changes" in out
+
+
+async def test_show_keeps_the_record_of_a_portal_that_no_source_asks_any_more(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async with database.begin() as session:
+        session.add(FetchHostEvent(host="old.example", kind="note", who="john", why="it moved"))
+    assert await rates("show", "old.example") == 0
+    out = capsys.readouterr().out
+    assert "no source asks it" in out
+    assert "it moved" in out
+    assert await rates("show", "never.example") == 2
+    assert "no source asks never.example" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("last", ["0", "-1", "x"])
+async def test_show_takes_a_whole_number_of_lines(last: str) -> None:
+    with pytest.raises(SystemExit):
+        await rates("show", EU, "--last", last)
 
 
 async def test_the_list_shows_a_pause_half_speed_and_a_wrong_rate(

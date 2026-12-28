@@ -36,7 +36,7 @@ to them.
 | `uv run lawc run <key>` / `backfill <key> --from D --to D` | run a source now (`--defer` queues it for the worker) |
 | `uv run lawc compare <key> --route R` | compare a route's list with the published documents, read-only (`docs/sources/eu-cellar.md` §4.4) |
 | `uv run lawc reparse <key> --expressions FILE` | read published documents again from their stored files, as a run that is always held (`docs/collectors.md` §6.4) |
-| `uv run lawc rates [set\|close\|open\|note]` | each portal's request rate, and changing it while runs collect (`docs/operations.md` §2.1) |
+| `uv run lawc rates [show\|set\|close\|open\|resume\|note]` | each portal's request rate, and changing it while runs collect (`docs/operations.md` §2.1) |
 | `uv run lawc replay <key> [--update]` | re-parse a source's golden fixtures and compare every field |
 | `uv run lawc new-source <key>` | scaffold a source package from `collectors/_template` |
 | `uv run lawc accounts create\|set-password\|disable\|list\|demo\|prune` | subscriber accounts for the web app (`docs/web-app.md` §2) |

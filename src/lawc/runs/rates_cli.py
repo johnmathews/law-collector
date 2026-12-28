@@ -11,10 +11,9 @@ import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from lawc.collectors.registry import Registry
 from lawc.config import Settings, get_settings
@@ -25,9 +24,8 @@ from lawc.fetch.pace import MemoryPace, Pace
 from lawc.fetch.rules import RateRefusedError
 from lawc.fetch.shared import LOOK_AGAIN_SECONDS, SharedPace
 from lawc.runs import rates
-from lawc.runs.rates import HostRate
+from lawc.runs.rates import AMSTERDAM, HostRate, HostRecord, when
 
-AMSTERDAM = ZoneInfo("Europe/Amsterdam")
 CONNECT_SECONDS = 5.0
 
 
@@ -43,6 +41,14 @@ def add_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") 
         added.add_argument("host", type=str.lower, help="the portal's host name")
         return added
 
+    showing = action("show", "what a portal answered at each rate, its problems and its history")
+    showing.add_argument(
+        "--last",
+        type=_positive,
+        default=20,
+        metavar="N",
+        help="how many problems and changes to show, newest first (default: %(default)s)",
+    )
     setting = action("set", "set a portal's rate; above the last rate that held, a trial starts")
     setting.add_argument("rate", type=int, help="requests per minute")
     closing = action("close", "stop every request to a portal")
@@ -50,8 +56,9 @@ def add_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") 
     opening.add_argument(
         "--rate", type=int, required=True, help="requests per minute, at most the last that held"
     )
+    resuming = action("resume", "end a pause that a portal asked for")
     noting = action("note", "write something down about a portal")
-    for changing in (setting, closing, opening, noting):
+    for changing in (setting, closing, opening, resuming, noting):
         changing.add_argument("--by", required=True, metavar="WHO", help="who decided it")
         changing.add_argument("--why", required=True, metavar="TEXT", help="the reason")
 
@@ -59,10 +66,11 @@ def add_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") 
 async def run_rates(
     args: argparse.Namespace, settings: Settings, registry: Registry, error: Callable[[str], None]
 ) -> int:
-    """Run one `lawc rates` command: 0 when it is done, 2 when it is refused."""
+    """Run one `lawc rates` command: 0 when it is done, 2 when it is refused, 1 without a
+    database."""
     policies = rates.policies_by_host(registry)
     command: str | None = args.rates_command
-    if command is not None:
+    if command not in (None, "show"):
         for name in ("by", "why"):
             if not getattr(args, name).strip():
                 error(f"--{name} is empty; it goes into the record")
@@ -77,6 +85,16 @@ async def run_rates(
             async with sessions() as session:
                 print(table(await rates.overview(session, policies)))
             return 0
+        if command == "show":
+            async with sessions() as session:
+                found = await rates.record(
+                    session, args.host, policies.get(args.host), last=args.last
+                )
+            if found.empty and args.host not in policies:
+                error(f"no source asks {args.host}; the portals are: {', '.join(policies)}")
+                return 2
+            print(shown(found))
+            return 0
         host, policy = args.host, policies[args.host]
         said = {"by": args.by.strip(), "why": args.why.strip()}
         async with sessions.begin() as session:
@@ -87,14 +105,31 @@ async def run_rates(
                 message = f"{host}: {old} to {args.rate} a minute."
                 if row.trial_since is not None:
                     message += " This is a trial: it holds after 24 hours of collecting."
-                if row.slow_until is not None and rules.is_slow(row, row.changed_at or _now()):
-                    message += f" Half speed until {when(row.slow_until)}, as before."
+                message += _half_speed(row)
             elif command == "close":
-                await rates.close(session, host, policy, **said)
-                message = f"{host} is closed. `lawc rates open {host} --rate N` opens it."
+                row = await rates.close(session, host, policy, **said)
+                message = f"{host} is closed. {rules.open_command(row, policy)} opens it."
             elif command == "open":
-                await rates.reopen(session, host, policy, args.rate, **said)
+                row = await rates.reopen(session, host, policy, args.rate, **said)
                 message = f"{host} is open at {args.rate} a minute."
+                if row.paused_until is not None and row.paused_until > _now():
+                    message += (
+                        f" It is still paused until {when(row.paused_until)}, as it asked; "
+                        f"`lawc rates resume {host} --by WHO --why WHY` ends that."
+                    )
+                message += (
+                    " If it closes again within ten minutes, no new message comes: look at "
+                    "`lawc rates` ten minutes from now."
+                )
+            elif command == "resume":
+                before = await session.get(FetchHost, host) or FetchHost(host=host)
+                until, asked = before.paused_until, before.pause_reason
+                row = await rates.resume(session, host, policy, until, **said)
+                message = f"{host}: the pause until {when(until or _now())} is over ({asked})."
+                if row.closed_at is not None:
+                    message += " The portal is still closed."
+                message += _half_speed(row)
+                message += " A run that stopped because of the pause has to be started again."
             else:
                 await rates.note(session, host, **said)
                 message = f"{host}: noted."
@@ -108,17 +143,25 @@ async def run_rates(
     except RateRefusedError as refused:
         error(str(refused))
         return 2
+    except (DBAPIError, OSError) as away:
+        name = type(away.orig if isinstance(away, DBAPIError) else away).__name__
+        error(
+            f"no answer from the database ({name}); when it is back, `lawc rates` shows "
+            "whether a change was stored"
+        )
+        return 1
     finally:
         await engine.dispose()
 
 
+def _half_speed(row: FetchHost) -> str:
+    if row.slow_until is None or not rules.is_slow(row, _now()):
+        return ""
+    return f" Half speed until {when(row.slow_until)}, as before."
+
+
 def _now() -> datetime:
     return datetime.now(AMSTERDAM)
-
-
-def when(moment: datetime) -> str:
-    """A time as the owner reads it: Amsterdam's, with its zone."""
-    return f"{moment.astimezone(AMSTERDAM):%-d %b %H:%M %Z}"
 
 
 def table(lines: list[HostRate]) -> str:
@@ -132,6 +175,59 @@ def table(lines: list[HostRate]) -> str:
         reached = "-" if line.reached is None else f"{line.reached:.0f}"
         said.append(f"{line.host:{width}} {rate:>5} {reached:>8} {ceiling:>8}  {state(line)}")
     return "\n".join(said)
+
+
+def shown(found: HostRecord) -> str:
+    """The record of one portal, as `lawc rates show` prints it."""
+    said = [table([found.line]), ""]
+    if found.rates:
+        said.append(
+            f"{'rate':>5} {'hours':>7} {'requests':>9} {'reached':>8} {'5xx':>5} {'no answer':>10} "
+            f"{'told to wait':>13} {'refused':>8} {'half within':>12} {'95% within':>11}"
+        )
+        said += [
+            f"{at.rate:>5} {at.hours:>7.1f} {at.requests:>9} {at.reached:>8.0f} "
+            f"{at.server_errors:>5} {at.no_answer:>10} {at.pauses:>13} {at.refusals:>8} "
+            f"{at.within(0.5):>12} {at.within(0.95):>11}"
+            for at in found.rates
+        ]
+    else:
+        said.append("no requests recorded yet")
+    said += ["", _heading(found.issue_count, len(found.issues), "problem")]
+    for issue in found.issues:
+        run = "no run" if issue.run_id is None else f"run {issue.run_id}"
+        said.append(
+            f"  {_dated(issue.at)}  at {issue.rate_per_minute}  {issue.status or 'no answer'}  "
+            f"{issue.outcome}  {run}  {issue.detail}  {issue.url}"
+        )
+    said += ["", _heading(found.event_count, len(found.events), "change")]
+    for event in found.events:
+        steps = [str(rate) for rate in (event.old_rate, event.new_rate) if rate is not None]
+        said.append(
+            f"  {_dated(event.at)}  {event.kind.replace('_', ' ')}  "
+            f"{' to '.join(dict.fromkeys(steps)) or '-'}  {event.who}: {event.why}"
+            + (f" ({event.origin})" if event.origin else "")
+        )
+    return "\n".join(said)
+
+
+def _heading(count: int, listed: int, what: str) -> str:
+    if not count:
+        return f"no {what}s"
+    several = f"{count} {what}{'s' if count > 1 else ''}"
+    return f"{several}, the last {listed}:" if listed < count else f"{several}:"
+
+
+def _dated(moment: datetime) -> str:
+    return f"{moment.astimezone(AMSTERDAM):%-d %b %Y %H:%M %Z}"
+
+
+def _positive(text: str) -> int:
+    number = int(text)
+    if number < 1:
+        msg = f"{number} is less than 1"
+        raise argparse.ArgumentTypeError(msg)
+    return number
 
 
 def state(line: HostRate) -> str:

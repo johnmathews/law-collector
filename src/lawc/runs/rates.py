@@ -4,32 +4,46 @@ The rules are in `lawc.fetch.rules`; this module applies them to the host's lock
 writes the event. The hosts and their ceilings come from the registered sources.
 """
 
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
-from prometheus_client import Gauge
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import BigInteger, ColumnElement, cast, func, select, true
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc.collectors.registry import RegisteredSource
-from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchHostEventKind, FetchSlot
+from lawc.db.models.fetch import (
+    FetchHost,
+    FetchHostEvent,
+    FetchHostEventKind,
+    FetchIssue,
+    FetchSlot,
+)
 from lawc.fetch import HostPolicy, rules
 from lawc.fetch.rules import Change, RateRefusedError
-from lawc.fetch.shared import clean, full_slots, locked_host, record_changes
-
-REACHED_OVER = timedelta(hours=1)
-HOST_CLOSED = Gauge(
-    "lawc_fetch_host_closed",
-    "1 while no request may go to the portal (fetch_host.closed_at), else 0.",
-    ["host"],
+from lawc.fetch.shared import (
+    FIRST_BYTE_BUCKETS,
+    clean,
+    full_slots,
+    locked_host,
+    record_changes,
 )
+
+AMSTERDAM = ZoneInfo("Europe/Amsterdam")
+REACHED_OVER = timedelta(hours=1)
+REASON_KEPT = 200
 _OUTCOMES = (
     FetchHostEventKind.SET,
     FetchHostEventKind.OPENED,
     FetchHostEventKind.TRIAL_HELD,
     FetchHostEventKind.TRIAL_ENDED,
 )
+
+
+def when(moment: datetime) -> str:
+    """A time as the owner reads it: Amsterdam's, with its zone."""
+    return f"{moment.astimezone(AMSTERDAM):%-d %b %H:%M %Z}"
 
 
 def policies_by_host(sources: Iterable[RegisteredSource]) -> dict[str, HostPolicy]:
@@ -56,43 +70,162 @@ class HostRate:
     """The last time a rate was set or a trial finished."""
 
 
+@dataclass(frozen=True, slots=True)
+class AtRate:
+    """What a portal answered while it was asked at one rate."""
+
+    rate: int
+    slots: int
+    """The five-minute slots with at least one request."""
+    requests: int
+    server_errors: int = 0
+    no_answer: int = 0
+    pauses: int = 0
+    refusals: int = 0
+    first_byte: Mapping[str, int] = field(default_factory=dict)
+    """Answers per bucket of the time to their first byte (`FetchSlot.first_byte`)."""
+
+    @property
+    def hours(self) -> float:
+        return self.slots * rules.SLOT / timedelta(hours=1)
+
+    @property
+    def reached(self) -> float:
+        return self.requests / (self.slots * (rules.SLOT / timedelta(minutes=1)))
+
+    def within(self, share: float) -> str:
+        """The time within which this share of the answers began, as the bucket's bound."""
+        needed = share * sum(self.first_byte.values())
+        if not needed:
+            return "-"
+        counted = 0
+        for bound in FIRST_BYTE_BUCKETS:
+            counted += self.first_byte.get(f"{bound:g}", 0)
+            if counted >= needed:
+                return f"{bound:g} s"
+        return f"over {FIRST_BYTE_BUCKETS[-1]:g} s"
+
+
+@dataclass(frozen=True, slots=True)
+class HostRecord:
+    """Everything `lawc rates show` prints. `issues` and `events` are the newest ones."""
+
+    line: HostRate
+    rates: Sequence[AtRate]
+    issues: Sequence[FetchIssue]
+    issue_count: int
+    events: Sequence[FetchHostEvent]
+    event_count: int
+
+    @property
+    def empty(self) -> bool:
+        return not (self.rates or self.issue_count or self.event_count)
+
+
 async def overview(session: AsyncSession, policies: dict[str, HostPolicy]) -> list[HostRate]:
-    now = await _now(session)
     rows = {row.host: row for row in await session.scalars(select(FetchHost))}
-    lines = []
-    for host in [*policies, *sorted(rows.keys() - policies.keys())]:
-        row, policy = rows.get(host) or FetchHost(host=host), policies.get(host)
-        full = 0 if policy is None else await full_slots(session, row, policy)
-        last = await session.scalar(
-            select(FetchHostEvent)
-            .where(FetchHostEvent.host == host, FetchHostEvent.kind.in_(_OUTCOMES))
-            .order_by(FetchHostEvent.id.desc())
-            .limit(1)
-        )
-        lines.append(
-            HostRate(
-                host=host,
-                policy=policy,
-                row=row,
-                now=now,
-                reached=await _reached(session, host, now),
-                trial_hours=full * rules.SLOT / timedelta(hours=1),
-                last=last,
+    return [
+        await _host_rate(session, rows.get(host) or FetchHost(host=host), policies.get(host))
+        for host in [*policies, *sorted(rows.keys() - policies.keys())]
+    ]
+
+
+async def record(
+    session: AsyncSession, host: str, policy: HostPolicy | None, *, last: int
+) -> HostRecord:
+    """The record of one portal, with its `last` problems and changes, newest first."""
+    row = await session.get(FetchHost, host) or FetchHost(host=host)
+    issues = select(FetchIssue).where(FetchIssue.host == host)
+    events = select(FetchHostEvent).where(FetchHostEvent.host == host)
+    return HostRecord(
+        line=await _host_rate(session, row, policy),
+        rates=await by_rate(session, host),
+        issues=list(
+            await session.scalars(
+                issues.order_by(FetchIssue.at.desc(), FetchIssue.id.desc()).limit(last)
             )
-        )
-    return lines
+        ),
+        issue_count=await _count(session, FetchIssue, host),
+        events=list(
+            await session.scalars(
+                events.order_by(FetchHostEvent.at.desc(), FetchHostEvent.id.desc()).limit(last)
+            )
+        ),
+        event_count=await _count(session, FetchHostEvent, host),
+    )
 
 
-async def show_closed(sessions: async_sessionmaker[AsyncSession], hosts: Iterable[str]) -> set[str]:
-    """Set `lawc_fetch_host_closed` for each of `hosts` from the table; return the closed."""
-    async with sessions() as session:
-        found = await session.scalars(
-            select(FetchHost.host).where(FetchHost.closed_at.is_not(None))
+async def _count(session: AsyncSession, table: type[FetchIssue | FetchHostEvent], host: str) -> int:
+    counted = await session.scalar(
+        select(func.count()).select_from(table).where(table.host == host)
+    )
+    return counted or 0
+
+
+async def by_rate(session: AsyncSession, host: str, *where: ColumnElement[bool]) -> list[AtRate]:
+    """What the portal answered at each rate, over the slots that `where` keeps."""
+    bucket = func.jsonb_each_text(FetchSlot.first_byte).table_valued("key", "value").lateral()
+    times: dict[int, dict[str, int]] = {}
+    for rate, key, answers in await session.execute(
+        select(FetchSlot.rate_per_minute, bucket.c.key, func.sum(cast(bucket.c.value, BigInteger)))
+        .select_from(FetchSlot)
+        .join(bucket, true())
+        .where(FetchSlot.host == host, *where)
+        .group_by(FetchSlot.rate_per_minute, bucket.c.key)
+    ):
+        times.setdefault(rate, {})[key] = int(answers)
+    totals = await session.execute(
+        select(
+            FetchSlot.rate_per_minute.label("rate"),
+            func.count().label("slots"),
+            *(
+                func.sum(column).label(column.key)
+                for column in (
+                    FetchSlot.requests,
+                    FetchSlot.server_errors,
+                    FetchSlot.no_answer,
+                    FetchSlot.pauses,
+                    FetchSlot.refusals,
+                )
+            ),
         )
-        closed = set(found)
-    for host in hosts:
-        HOST_CLOSED.labels(host).set(host in closed)
-    return closed
+        .where(FetchSlot.host == host, *where)
+        .group_by(FetchSlot.rate_per_minute)
+        .order_by(FetchSlot.rate_per_minute)
+    )
+    return [
+        AtRate(
+            rate=total.rate,
+            slots=total.slots,
+            requests=int(total.requests),
+            server_errors=int(total.server_errors),
+            no_answer=int(total.no_answer),
+            pauses=int(total.pauses),
+            refusals=int(total.refusals),
+            first_byte=times.get(total.rate, {}),
+        )
+        for total in totals
+    ]
+
+
+async def _host_rate(session: AsyncSession, row: FetchHost, policy: HostPolicy | None) -> HostRate:
+    now = await _now(session)
+    full = 0 if policy is None else await full_slots(session, row, policy)
+    last = await session.scalar(
+        select(FetchHostEvent)
+        .where(FetchHostEvent.host == row.host, FetchHostEvent.kind.in_(_OUTCOMES))
+        .order_by(FetchHostEvent.id.desc())
+        .limit(1)
+    )
+    return HostRate(
+        host=row.host,
+        policy=policy,
+        row=row,
+        now=now,
+        reached=await _reached(session, row.host, now),
+        trial_hours=full * rules.SLOT / timedelta(hours=1),
+        last=last,
+    )
 
 
 async def _reached(session: AsyncSession, host: str, now: datetime) -> float | None:
@@ -134,6 +267,27 @@ async def reopen(
 ) -> FetchHost:
     row, now = await locked_host(session, host), await _now(session)
     _record(session, row, now, by, why, rules.reopen(row, policy, now, rate))
+    return row
+
+
+async def resume(
+    session: AsyncSession,
+    host: str,
+    policy: HostPolicy,
+    seen: datetime | None,
+    *,
+    by: str,
+    why: str,
+) -> FetchHost:
+    """End a pause that the portal asked for, unless it got longer than `seen`. Only
+    `lawc rates resume` does this. The record says first what was ended, and cuts the
+    portal's reason, so that neither side's words push out the other's."""
+    row, now = await locked_host(session, host), await _now(session)
+    until, asked = row.paused_until, row.pause_reason
+    changes = rules.resume(row, policy, now, seen)
+    if until is not None:
+        why = f"(ended the pause until {when(until)}: {(asked or '')[:REASON_KEPT]}) {clean(why)}"
+    _record(session, row, now, by, why, changes)
     return row
 
 

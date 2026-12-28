@@ -184,6 +184,10 @@ discovery with `503` and `Retry-After: 1800`, which ended a backfill after 3.5 h
   stops instead of failing every later document.
 - **Pauses of up to 60 s do not use the total.**
 - **A `Retry-After` counts for at most 7 days.** One that is no number and no date is ignored.
+- **Only the owner ends a pause early,** with `lawc rates resume` and a reason. A caller that waits goes
+  on within 5 seconds, but the whole pause stays counted in its total. No run, job or repair agent
+  can end one. When the host asks for a longer pause while the command runs, nothing changes and the
+  command says so. The record keeps when the pause would have ended, and the host's reason.
 - **A refusal is never waited out**, whatever its status or `Retry-After`.
 
 ### 3.4 Large bodies
@@ -300,7 +304,17 @@ has four operations: `put`, `head`, `get` and `key_for`.
 | `lawc_fetch_request_duration_seconds` | `host`, `status_class` | latency of those exchanges (histogram) |
 | `lawc_fetch_results_total` | `host`, `outcome` | one per `fetch`, by outcome |
 | `lawc_fetch_unverified_total` | `source` | documents a run kept as `unverified` ([§4.1](#41-declared-hashes-and-integrity)); set by the run (`lawc.runs.service`), which knows the source |
-| `lawc_fetch_host_closed` | `host` | 1 while the host is closed, else 0. The worker reads the table every 30 seconds, so it also shows a host that a backfill container closed |
+| `lawc_fetch_host_closed` | `portal` | 1 while the host is closed, else 0 |
+| `lawc_fetch_host_rate` | `portal` | the rate set, in requests a minute. At half speed the host is asked at half of it, and the state says so |
+| `lawc_fetch_host_reached` | `portal` | requests a minute over the last hour's five-minute slots that had any; 0 without |
+| `lawc_fetch_host_ceiling` | `portal` | the highest rate the owner can set |
+| `lawc_fetch_host_state` | `portal`, `state` | 1 for one of `normal`, `trial`, `half speed until …`, `paused until …` and `closed` |
+| `lawc_fetch_host_problems` | `portal`, `kind`, `day` | the problems in the record (`fetch_issue`) of each of the last seven days in Amsterdam, today included, each counted once: `server_error`, `no_answer`, `told_to_wait` (a 429), `refused` or `other`; 0 for a day without |
+| `lawc_fetch_host_pause_seconds` | `portal`, `until` | what is left of a pause the host asked for; absent without one |
+| `lawc_fetch_trial_result` | `portal`, `said` | 1 from six minutes until three hours after a trial held or ended, with the message for the owner; absent while the host is closed |
+
+The last eight come from the tables of the shared pace. The worker reads them every 30 seconds
+(`lawc.runs.rates_metrics`), so they also show what a backfill container did.
 
 Hosts come only from configured policies, so the number of label values stays small.
 

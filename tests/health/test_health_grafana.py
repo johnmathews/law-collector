@@ -12,9 +12,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from prometheus_client import CollectorRegistry
+from prometheus_client import CollectorRegistry, Gauge
 
 from lawc.health import HealthMetrics
+from lawc.runs import rates_metrics
+from lawc.runs.rates_metrics import LONG_PAUSE_SECONDS
 
 ROOT = Path(__file__).resolve().parents[2]
 GRAFANA = ROOT / "deploy" / "grafana"
@@ -29,6 +31,8 @@ REQUIRED_RULES = {
     "law-collector: source stale",
     "law-collector: source blocked",
     "law-collector: portal closed",
+    "law-collector: portal asked for a long pause",
+    "law-collector: trial of a rate finished",
     "law-collector: run quarantined",
     "law-collector: incident unhealed",
     "law-collector: agent budget exhausted",
@@ -126,6 +130,57 @@ def test_no_rule_or_panel_reads_a_label_that_the_scrape_sets() -> None:
         assert not named & SCRAPE_LABELS, f"{title} [{key}]"
 
 
+def test_every_label_in_a_message_is_a_label_of_its_query() -> None:
+    """A label that `by (...)` drops reads as nothing in the message."""
+    for rule in _rules():
+        named = set(re.findall(r"\$labels\.(\w+)", json.dumps(rule["annotations"])))
+        kept = {
+            label.strip()
+            for query in _queries(rule)
+            for labels in re.findall(r"\bby\s*\(([^)]*)\)", query)
+            for label in labels.split(",")
+        }
+        assert named <= kept, f"{rule['title']}: {sorted(named - kept)}"
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        {"host": "the-server", "exported_host": "portal.example"},  # a worker from before W61b
+        {"host": "the-server", "portal": "portal.example"},
+    ],
+)
+def test_the_closed_portal_alert_reads_both_names_of_the_label(labels: dict[str, str]) -> None:
+    (rule,) = [r for r in _rules() if r["uid"] == "lawc-fetch-host-closed"]
+    [query] = _queries(rule)
+    quoted = ", ".join(['"(.+)"'] * 4)
+    # Ten minutes back, so that a missed reading or a deploy does not say "resolved".
+    metric = r"max_over_time\(lawc_fetch_host_closed\[10m\]\)"
+    form = rf"max by \(portal\) \(label_replace\({metric}, {quoted}\)\)"
+    asked = re.fullmatch(form, query)
+    assert asked, query
+    target, replacement, source, pattern = asked.groups()
+    # As Prometheus does it: without a match the series keeps its labels.
+    if found := re.fullmatch(pattern, labels.get(source, "")):
+        labels = labels | {target: found.expand(replacement.replace("$", "\\"))}
+    assert labels["portal"] == "portal.example"
+
+
+@pytest.mark.parametrize("uid", ["lawc-fetch-long-pause", "lawc-fetch-trial-result"])
+def test_a_missed_reading_does_not_send_a_message_twice(uid: str) -> None:
+    """Prometheus drops a series at a failed scrape, and the worker restarts at a deploy."""
+    (rule,) = [r for r in _rules() if r["uid"] == uid]
+    [query] = _queries(rule)
+    assert re.search(r"\(max_over_time\(lawc_fetch_\w+\[10m\]\)\)$", query)
+
+
+def test_the_long_pause_alert_starts_where_a_run_stops_waiting() -> None:
+    (rule,) = [r for r in _rules() if r["uid"] == "lawc-fetch-long-pause"]
+    [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
+    [condition] = threshold["conditions"]
+    assert condition["evaluator"] == {"params": [LONG_PAUSE_SECONDS], "type": "gt"}
+
+
 def test_every_rule_queries_one_prometheus_data_source() -> None:
     sources = {
         d["datasourceUid"] for rule in _rules() for d in rule["data"] if "expr" in d["model"]
@@ -180,3 +235,120 @@ def test_the_dashboard_reads_prometheus_through_a_variable() -> None:
                 continue
             assert panel["datasource"]["uid"] == "${datasource}", panel["title"]
             assert panel["targets"], panel["title"]
+
+
+def _portal_panels() -> list[dict[str, Any]]:
+    """The panels of the row "How fast is each portal asked?"."""
+    panels: list[dict[str, Any]] = _load(DASHBOARDS / "law-collector-health.json")["panels"]
+    titles = [panel["title"] for panel in panels]
+    first = titles.index("How fast is each portal asked?") + 1
+    rows = [i for i, panel in enumerate(panels) if panel["type"] == "row" and i >= first]
+    return panels[first : rows[0] if rows else None]
+
+
+def _portal_gauges() -> dict[str, set[str]]:
+    """The metrics about the portals and their labels, as the worker exposes them."""
+    gauges = [value for value in vars(rates_metrics).values() if isinstance(value, Gauge)]
+    return {gauge._name: set(gauge._labelnames) for gauge in gauges}
+
+
+def test_the_portals_row_has_a_table_a_graph_per_portal_and_the_problems_per_day() -> None:
+    table, graph, problems = _portal_panels()
+    assert (table["type"], graph["type"], problems["type"]) == ("table", "timeseries", "barchart")
+    assert graph["repeat"] == "portal"
+    read = [
+        {name for target in panel["targets"] for name in METRIC.findall(target["expr"])}
+        for panel in (table, graph, problems)
+    ]
+    pace = {"lawc_fetch_host_rate", "lawc_fetch_host_reached", "lawc_fetch_host_ceiling"}
+    assert read[0] == pace | {"lawc_fetch_host_state", "lawc_fetch_host_problems"}
+    assert read[1] == pace
+    assert read[2] == {"lawc_fetch_host_problems"}
+
+
+def test_the_portals_row_reads_metrics_and_labels_that_the_worker_exposes() -> None:
+    gauges = _portal_gauges()
+    for panel in _portal_panels():
+        for target in panel["targets"]:
+            [name] = METRIC.findall(target["expr"])
+            kept = {
+                label.strip()
+                for labels in re.findall(r"\bby\s*\(([^)]*)\)", target["expr"])
+                for label in labels.split(",")
+            }
+            assert kept, target["expr"]
+            assert kept | set(re.findall(r"\{(\w+)=~", target["expr"])) <= gauges[name]
+
+
+@pytest.mark.parametrize(
+    ("state", "shown"),
+    [
+        ("normal", "✓ normal"),
+        ("trial", "● trial"),
+        ("half speed until 28 Dec 18:40 CET", "½ half speed until 28 Dec 18:40 CET"),
+        ("paused until 28 Dec 18:40 CET", "‖ paused until 28 Dec 18:40 CET"),
+        ("closed", "✕ closed"),
+    ],
+)
+def test_each_state_has_its_sign_and_colour_in_the_table(state: str, shown: str) -> None:
+    [column] = [
+        override["properties"]
+        for override in _portal_panels()[0]["fieldConfig"]["overrides"]
+        if override["matcher"]["options"] == "state"
+    ]
+    [mappings] = [p["value"] for p in column if p["id"] == "mappings"]
+    found = []
+    for mapping in mappings:
+        assert mapping["type"] == "regex"
+        pattern, result = mapping["options"]["pattern"], mapping["options"]["result"]
+        if match := re.search(pattern, state):
+            found.append(match.expand(result["text"].replace("$", "\\")))
+            assert result["color"]
+    assert found == [shown]
+
+
+def test_the_table_does_not_show_a_low_rate_as_none() -> None:
+    """One request in five minutes is 0.2 a minute, and 0 says that none went out."""
+    [column] = [
+        override["properties"]
+        for override in _portal_panels()[0]["fieldConfig"]["overrides"]
+        if override["matcher"]["options"] == "reached"
+    ]
+    [[mapping]] = [p["value"] for p in column if p["id"] == "mappings"]
+    assert mapping["type"] == "range"
+    assert 0 < mapping["options"]["from"] < 0.01
+    assert 0.5 <= mapping["options"]["to"] < 1
+    assert mapping["options"]["result"]["text"] == "below 1"
+
+
+def test_the_command_in_a_message_runs_as_it_stands() -> None:
+    """The shell reads `<` as a file."""
+    for title, key, text in _annotations():
+        for command in re.findall(r"`(lawc [^`]+)`", text):
+            assert "<" not in command, f"{title} [{key}]"
+        assert text.count("lawc release") == text.count("`lawc release"), f"{title} [{key}]"
+
+
+def test_the_problems_graph_names_every_kind_the_worker_counts() -> None:
+    [renamed] = [
+        t["options"]["renameByName"]
+        for t in _portal_panels()[2]["transformations"]
+        if t["id"] == "organize"
+    ]
+    assert set(rates_metrics._KINDS) <= set(renamed)
+
+
+def test_the_panels_of_a_dashboard_have_their_own_id_and_place() -> None:
+    for path in sorted(DASHBOARDS.glob("*.json")):
+        panels = _load(path)["panels"]
+        assert len({panel["id"] for panel in panels}) == len(panels)
+        taken: set[tuple[int, int]] = set()
+        for panel in panels:
+            at = panel["gridPos"]
+            cells = {
+                (x, y)
+                for x in range(at["x"], at["x"] + at["w"])
+                for y in range(at["y"], at["y"] + at["h"])
+            }
+            assert not cells & taken, panel["title"]
+            taken |= cells

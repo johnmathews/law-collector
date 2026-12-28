@@ -7,7 +7,8 @@ trial, a pause, and whether the host is closed. Every process takes its turn fro
 answer that was a problem.
 
 A host is not a source: two sources can ask one host, so these rows name no source.
-docs/fetch-layer.md §3 explains the pace; migration `0009` creates the tables.
+docs/fetch-layer.md §3 explains the pace; migration `0009` creates the tables, and `0010`
+adds the event `resumed`.
 """
 
 from datetime import datetime
@@ -67,6 +68,7 @@ class FetchHostEventKind(StrEnum):
     TRIAL_ENDED = "trial_ended"  # a sign of strain: back to the last rate that held
     SLOWED = "slowed"  # a sign of strain outside a trial: half speed
     PAUSED = "paused"  # the host asked for a pause
+    RESUMED = "resumed"  # the owner ended that pause early
     CLOSED = "closed"
     OPENED = "opened"
     NOTE = "note"

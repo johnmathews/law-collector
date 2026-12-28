@@ -87,6 +87,28 @@ Settle these first. A portal that fails here is not onboarded, however good its 
    `backfill(start, end)`, mark the route `backfill=True`, and try it with
    `uv run lawc backfill <key> --from <date> --to <date>`.
 
+### 3.1 How fast to ask the portal
+
+Too fast can get law-collector blocked, and a bot check is never worked around. So a new portal
+starts slowly, and each step up is a trial on real work
+([operations §2.1](../operations.md#21-a-portals-request-rate)).
+
+1. **Read what the portal publishes about limits:** the API documentation, the terms of use and
+   `robots.txt`. Write it down with its source: `lawc rates note <host> --by <who> --why '<what it says>'`.
+2. **Ask the portal's owner when nothing is published,** in the letter of section 1. Name the rate you
+   would like to reach. Building goes on meanwhile.
+3. **Set the start in `source.toml`:** 30 requests a minute (`rate_per_second = 0.5`), one at a time
+   (`max_concurrency = 1`), with `ceiling_per_minute = 60`. The scaffold has these values. When the
+   portal publishes a limit, the ceiling is 80% of it, and a start above the ceiling comes down to it.
+   Sources that share a host must agree (a test checks).
+4. **Run the first backfill at the start rate** and look at `lawc rates show <host>` after the first
+   hour and the first day: errors, waits asked for and answer times.
+5. **Use the rest of that backfill for the trials.** Each step needs the owner's yes, is at most 25%, and
+   holds after 24 hours of collecting without strain. A message says how it went and gives the command
+   for the next step. Daily runs are too short to finish a trial.
+6. **Write the outcome in the source's own document:** the rate that held, the ceiling and why, and any
+   refusal with its date. A higher ceiling is a pull request with that evidence.
+
 ## 4. Health baselines
 
 Before the first scheduled run, set what normal looks like, so the health evaluator

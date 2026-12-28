@@ -95,6 +95,7 @@ class ReusePlan:
     """What a rerun knows of run N, and what it counts. `load` builds the index."""
 
     env: RunEnvironment
+    source_key: str
     run_id: int
     reused: int = 0
     fetched: Counter[str] = field(default_factory=Counter)
@@ -110,7 +111,7 @@ class ReusePlan:
             row = (
                 await session.execute(select(Run.status, Run.verdict).where(Run.id == self.run_id))
             ).one()
-        if (refusal := _refusal(self.run_id, row.status, row.verdict)) is not None:
+        if (refusal := _refusal(self.source_key, self.run_id, row.status, row.verdict)) is not None:
             raise CollectorError(refusal)
         accepts: dict[str, str] = {}  # one string per format, not one per document
         last = 0
@@ -233,7 +234,7 @@ class ReusePlan:
         }
 
 
-def _refusal(run_id: int, status: RunStatus, verdict: RunVerdict | None) -> str | None:
+def _refusal(key: str, run_id: int, status: RunStatus, verdict: RunVerdict | None) -> str | None:
     """Why a run in this state cannot be reused, or None. One that did not finish (killed,
     cancelled or failed) can: a failed run is quarantined or blocked at once, so nothing of
     it was published."""
@@ -243,7 +244,8 @@ def _refusal(run_id: int, status: RunStatus, verdict: RunVerdict | None) -> str 
     if verdict is not None:
         return (
             f"run {run_id} is {verdict.value}: only a run that did not finish can be reused. A "
-            "quarantined backfill that did is read again with `lawc reparse --all`"
+            f"quarantined backfill that did is read again with `lawc reparse {key} --run {run_id} "
+            "--all`"
         )
     return (
         f"run {run_id} finished and waits for its verdict: `lawc publish {run_id}` judges "
@@ -285,7 +287,7 @@ async def load_reuse(
     if key != source.key:
         msg = f"run {run_id} is a run of {key}, not of {source.key}"
         raise ReuseRefusedError(msg)
-    if (refusal := _refusal(run_id, status, verdict)) is not None:
+    if (refusal := _refusal(key, run_id, status, verdict)) is not None:
         raise ReuseRefusedError(refusal)
     if status is RunStatus.RUNNING and locked:
         msg = (
@@ -299,7 +301,7 @@ async def load_reuse(
     if staged_route[0] != route:
         msg = f"run {run_id} was collected through route {staged_route[0]}, not {route}"
         raise ReuseRefusedError(msg)
-    return ReusePlan(env=env, run_id=run_id)
+    return ReusePlan(env=env, source_key=key, run_id=run_id)
 
 
 class ReusingCollector(BaseCollector):
