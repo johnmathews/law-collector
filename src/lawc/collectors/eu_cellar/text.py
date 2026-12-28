@@ -6,7 +6,7 @@ paragraph's or point's number (`NO.PARAG`, `NO.P`) goes in front of its text; ta
 cells are joined with ` | ` and empty ones are left out; `QUOT.START` and `QUOT.END`
 become the quotation marks their `CODE` names (`quotation_mark`). Footnotes (`NOTE`) are
 taken out of the running text and returned separately, so a provision lists them after its
-text.
+text. That goes for a note in a table cell, and for one inside another note, too (W57).
 
 `Units` collects provisions in document order: numbered units (`art_1`, `rct_1`,
 `anx_II`) and one `txt` provision for all text outside them, placed where that text
@@ -101,9 +101,9 @@ class _Renderer:
     def walk(self, element: ET.Element) -> None:
         tag = element.tag
         if tag == "NOTE":
-            note = collapse(" ".join(render(element)))
-            if note:
-                self.notes.append(note)
+            lines, notes = render_notes(element)
+            note = collapse(" ".join(lines))
+            self.notes += [note, *notes] if note else notes
             self.write(element.tail)
             return
         if tag in _PREFIXES:
@@ -116,7 +116,12 @@ class _Renderer:
             return
         if tag == "ROW":
             self.newline()
-            cells = [" ".join(render(cell)) for cell in element if cell.tag == "CELL"]
+            cells: list[str] = []
+            for cell in element:
+                if cell.tag == "CELL":
+                    lines, notes = render_notes(cell)
+                    cells.append(" ".join(lines))
+                    self.notes += notes
             row = " | ".join(cell for cell in cells if cell)
             if row:
                 self.lines.append(row)

@@ -16,6 +16,12 @@ turns them into provisions with `text.Units`:
 - all other text (the title, citations, chapter titles, the final formula and
   signatures, the whole of a short notice) goes, in order, to one provision `txt`.
 
+A file can include another: `<INCL.ELEMENT FILEREF="...xml"/>` stands where its text
+belongs, most often the new annex an amending act quotes. That text is read there, as part
+of the provision that includes it (W57). Every text file of the ZIP is read exactly once;
+one that would be read twice, or that nothing lists or includes, is a `ParseError`, so no
+text is ever dropped without a trace.
+
 Metadata blocks (`BIB.INSTANCE`, `FAM.COMP`, `INFO.CONSLEG` and the like) are read for
 facts, never as text.
 
@@ -26,16 +32,21 @@ The descriptor is never read as text.
 """
 
 import io
+import logging
+import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import ClassVar
 
 from lawc.collectors.base import ParseError
 from lawc.collectors.eu_cellar._xml import check_elements, count_elements, local, read_xml
 from lawc.collectors.eu_cellar.text import Units, render, render_notes
+
+log = logging.getLogger("lawc.collectors.eu_cellar")
 
 ZIP_MAGIC = b"PK\x03\x04"
 # The ZIP's bounds (docs/sources/eu-cellar.md §5). The largest archives seen, two
@@ -93,15 +104,22 @@ _DESCRIPTOR = "DOC"
 _CONTENTS = "PUBLICATION"  # the table of contents of an OJ issue
 _ANNEX = "ANNEX"
 _NO_TEXT = frozenset({_DESCRIPTOR, _CONTENTS})
+_PACKING_LIST = "REQUEST"  # names the files of an old consolidation's ZIP; never listed itself
 _PICTURE = "a TIFF picture"
 _TIFF_MAGIC = (b"II*\x00", b"MM\x00*")
 _ROOT = re.compile(
-    rb"(?:\xef\xbb\xbf)?+(?:\s++|<\?(?:(?!\?>).)*+\?>|<!--(?:(?!-->).)*+-->)*+<([A-Za-z_][\w.-]*+)",
+    rb"(?:\xef\xbb\xbf)?+"
+    rb"(?:\s++|<\?(?:(?!\?>).)*+\?>|<!--(?:(?!-->).)*+-->|<!DOCTYPE[^>\[]*+>)*+"
+    rb"<([A-Za-z_][\w.-]*+)",
     re.DOTALL,
 )
 _INSTANCE = re.compile(rb"<BIB\.INSTANCE>(.*?)</BIB\.INSTANCE>", re.DOTALL)
 _OWN_NUMBER = re.compile(rb"<NO\.SEQ>([^<]*)</NO\.SEQ>")
 _NUMBER = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9})*")
+
+_INCLUDE = "INCL.ELEMENT"
+MAX_INCLUDE_DEPTH = 20
+"""How deep files may include each other. The deepest seen is 4 (2026-12-28)."""
 
 type Number = tuple[int, ...]
 """An act's or annex's place in its OJ issue: `0018.0002` is annex 2 of act 18."""
@@ -268,6 +286,9 @@ class FormexZip(BoundedZip):
     def __init__(self, body: bytes) -> None:
         self._kinds: dict[str, str | None] = {}
         self._chosen: frozenset[str] | None = None
+        self._read: set[str] = set()  # the texts read so far
+        self.missing: list[str] = []
+        """The files the ZIP's own files name but that it does not hold."""
         super().__init__(body)
 
     def _look(self) -> None:
@@ -293,6 +314,71 @@ class FormexZip(BoundedZip):
                 return f"{name} is {kind if kind == _PICTURE else f'a {kind} file'}"
         return None
 
+    def resolve(self, given: str, by: str) -> str | None:
+        """The member that the file `by` calls `given`: its name in the ZIP, or in the
+        folder of `by`. None when there is none."""
+        return next(
+            (n for n in (given, posixpath.join(posixpath.dirname(by), given)) if n in self._kinds),
+            None,
+        )
+
+    def text(self, name: str, depth: int = 0) -> ET.Element:
+        """The tree of a file that is read as text, with the files it includes in their
+        places: never a descriptor or a table of contents, and no file twice."""
+        if name in self._read:
+            msg = f"the Formex ZIP's files give {name} more than once"
+            raise ParseError(msg)
+        if depth > MAX_INCLUDE_DEPTH:
+            msg = f"the Formex ZIP's files include each other more than {MAX_INCLUDE_DEPTH} deep"
+            raise ParseError(msg)
+        self._read.add(name)
+        root = self.xml(name)
+        if local(root.tag) in _NO_TEXT:
+            msg = (
+                f"the Formex file {name} is a {local(root.tag)} file, which holds no text of an act"
+            )
+            raise ParseError(msg)
+        for element in list(_includes(root)):
+            given = element.get("FILEREF", "")
+            if not given.lower().endswith(self.suffix):
+                continue  # a picture
+            if self._chosen is not None:
+                msg = f"the Formex ZIP's names are on the wrong files, and {name} includes {given}"
+                raise ParseError(msg)
+            if (included := self.resolve(given, name)) is None:
+                self.missing.append(given)
+                continue
+            tree = self.text(included, depth + 1)
+            for block in [child for child in tree if child.tag in _METADATA]:
+                tree.remove(block)
+            element.append(tree)
+        return root
+
+    def is_read(self, name: str) -> bool:
+        """Whether `text` has read the file."""
+        return name in self._read
+
+    def check_all_read(self, act: str) -> None:
+        """Refuse a ZIP with a text that was not read. A ZIP can hold several acts of an OJ
+        issue, each with its own descriptor: texts numbered as another act's are left out."""
+        left = [
+            name
+            for name, kind in self._kinds.items()
+            if self._is_read(name)
+            and name not in self._read
+            and kind not in (*_NO_TEXT, _PACKING_LIST)
+            and not name.endswith(_SKIPPED_SUFFIXES)
+        ]
+        number = self.own_number(act)
+        if left and number and list(self._kinds.values()).count(_DESCRIPTOR) > 1:
+            others = {n for n in left if (own := self.own_number(n)) and own[0] != number[0]}
+            log.info("the Formex ZIP of %s also holds %d files of other acts", act, len(others))
+            left = [name for name in left if name not in others]
+        if left:
+            files = "1 text file" if len(left) == 1 else f"{len(left)} text files"
+            msg = f"the Formex ZIP holds {files} that nothing lists or includes ({left[0]})"
+            raise ParseError(msg)
+
     def own_number(self, name: str) -> Number | None:
         """The number an act or annex file gives itself. A consolidation gives none."""
         instance = _INSTANCE.search(self.head(name))
@@ -315,19 +401,42 @@ class FormexZip(BoundedZip):
         texts = [n for n, kind in kinds.items() if kind not in _NO_TEXT and kind != _PICTURE]
         self._chosen = frozenset((*descriptors, *texts))
         self._unpacked = self._elements = 0  # what was read by name is read again
+        self._read.clear()
+        self.missing.clear()
         for name in sorted(self._chosen):
             self._check_size(self._zip.getinfo(name))
         self.size = self._check_total()
         return descriptors, texts
 
 
+def _includes(element: ET.Element) -> Iterator[ET.Element]:
+    """The includes that stand in the text: the metadata names the same files again."""
+    for child in element:
+        if child.tag == _INCLUDE:
+            yield child
+        elif child.tag not in _METADATA:
+            yield from _includes(child)
+
+
+_PARTS = ("DOC.MAIN.PUB", "DOC.SUB.PUB")
+
+
 def _listed(descriptor: ET.Element) -> list[tuple[Number | None, str]]:
-    """(number, file name) of the act and then its annexes, as the descriptor lists them."""
+    """(number, file name) of the act and then its annexes, as the descriptor lists them. An
+    appendix can be listed inside its annex: it follows that annex, under its own number."""
+
+    def files(part: ET.Element) -> Iterator[ET.Element]:
+        for child in part:
+            if child.tag == "REF.PHYS":
+                yield child
+            elif child.tag not in _PARTS:
+                yield from files(child)
+
     return [
         (_number(part.get("NO.SEQ")), name)
-        for tag in ("DOC.MAIN.PUB", "DOC.SUB.PUB")
+        for tag in _PARTS
         for part in descriptor.iter(tag)
-        for ref in part.iter("REF.PHYS")
+        for ref in files(part)
         if (name := ref.get("FILE")) and ref.get("TYPE", "DOC.XML") == "DOC.XML"
     ]
 
@@ -347,18 +456,18 @@ def _by_number(
 
 
 def _open(archive: FormexZip) -> tuple[ET.Element, list[str]]:
-    """The act's tree, and the names of its annex files in order."""
+    """The act's tree, and the names of the act's file and its annex files in order."""
     if (why := archive.misnamed()) is None:
         files = _files_by_name(archive)
-        act = _text(archive, files[0])
+        act = archive.text(files[0])
         if local(act.tag) != _ANNEX:
-            return act, files[1:]
+            return act, files
         why = f"{files[0]}, listed as the act, is an ANNEX file"
         del act  # the bounds start again, so its tree may not be held any longer
     descriptor, files = _files_by_content(archive, why)
-    act = _text(archive, files[0])
+    act = archive.text(files[0])
     _check_same_act(descriptor, act)
-    return act, files[1:]
+    return act, files
 
 
 def _files_by_name(archive: FormexZip) -> list[str]:
@@ -367,7 +476,13 @@ def _files_by_name(archive: FormexZip) -> list[str]:
     descriptors = [n for n in names if n.endswith(_DESCRIPTOR_SUFFIXES)]
     files: list[str] = []
     if descriptors:
-        files = [name for _, name in _listed(archive.xml(descriptors[0])) if name in names]
+        sheet = descriptors[0]
+        listed = [name for _, name in _listed(archive.xml(sheet))]
+        found = [archive.resolve(name, sheet) for name in listed]
+        files = [name for name in found if name is not None]
+        if files:  # else the list is of no use, and every text is read
+            pairs = zip(listed, found, strict=True)
+            archive.missing += [given for given, name in pairs if name is None]
     if not files:
         files = sorted(n for n in names if not n.endswith(_SKIPPED_SUFFIXES))
     if not files:
@@ -385,10 +500,7 @@ def _files_by_content(archive: FormexZip, why: str) -> tuple[ET.Element, list[st
         msg = f"{names_wrong}, and it holds {len(descriptors)} description sheets"
         raise ParseError(msg)
     descriptor = archive.xml(descriptors[0])
-    # An appendix is listed inside its annex, so `_listed` gives it under both numbers. The
-    # innermost, its own, comes last.
-    numbers = {name: number for number, name in _listed(descriptor)}
-    listed = [(number, name) for name, number in numbers.items()]
+    listed = _listed(descriptor)
     if len(listed) != len(texts) or not texts:
         msg = f"{names_wrong}; its sheet lists {len(listed)} texts and it holds {len(texts)}"
         raise ParseError(msg)
@@ -417,15 +529,6 @@ def _check_same_act(descriptor: ET.Element, act: ET.Element) -> None:
             raise ParseError(msg)
 
 
-def _text(archive: FormexZip, name: str) -> ET.Element:
-    """The tree of a file that is read as text: never a descriptor or a table of contents."""
-    root = archive.xml(name)
-    if local(root.tag) in _NO_TEXT:
-        msg = f"the Formex file {name} is a {local(root.tag)} file, which holds no text of an act"
-        raise ParseError(msg)
-    return root
-
-
 def schema_of(root: ET.Element) -> tuple[str | None, str | None]:
     """(schema file, family) from `xsi:noNamespaceSchemaLocation`: (`formex-06.02.3-20250123`,
     `formex-06`)."""
@@ -446,15 +549,25 @@ def declared_family(body: bytes) -> str | None:
 def read_formex(body: bytes) -> FormexText:
     """Read a Formex ZIP into its language, schema, title and provisions."""
     archive = FormexZip(body)
-    main, annexes = _open(archive)
+    main, files = _open(archive)
     schema_file, family = schema_of(main)
     language = _first_text(main, "LG.DOC")
     units = Units()
-    title_element = next((e for e in main.iter("TITLE") if not _inside_metadata(main, e)), None)
+    title_element = next((e for e in _own_titles(main) if not _inside_metadata(main, e)), None)
     title = " ".join(render(title_element)) if title_element is not None else None
     _walk(main, units)
+    # A file that is listed and was included by one before it has had its place.
+    annexes = (name for name in files[1:] if not archive.is_read(name))
     for position, name in enumerate(annexes, start=1):
-        _annex(_text(archive, name), units, position)
+        _annex(archive.text(name), units, position)
+    archive.check_all_read(files[0])
+    if archive.missing:
+        log.warning(
+            "the Formex ZIP of %s does not hold %d files it names: %s",
+            files[0],
+            len(archive.missing),
+            ", ".join(archive.missing[:5]),
+        )
     consolidation: dict[str, str] = {}
     info = main.find("INFO.CONSLEG")
     if info is not None:
@@ -462,6 +575,16 @@ def read_formex(body: bytes) -> FormexText:
             if value := info.get(attribute):
                 consolidation[key] = value
     return FormexText(language, schema_file, family, title or None, units, consolidation)
+
+
+def _own_titles(root: ET.Element) -> Iterator[ET.Element]:
+    """The `TITLE` elements of the file itself, in document order. That of a file it includes
+    is text: a replacement annex says the number it has in the act it goes into."""
+    for child in root:
+        if child.tag == "TITLE":
+            yield child
+        if child.tag != _INCLUDE:
+            yield from _own_titles(child)
 
 
 def _first_text(root: ET.Element, tag: str) -> str | None:
@@ -538,7 +661,7 @@ def _recital_number(element: ET.Element) -> str | None:
 def _annex(element: ET.Element, units: Units, position: int) -> None:
     title_element = element.find("TITLE")
     if title_element is None:
-        title_element = next(element.iter("TITLE"), None)
+        title_element = next(_own_titles(element), None)
     title_lines = render(title_element) if title_element is not None else []
     numeral = title_lines[0].split()[-1] if title_lines and title_lines[0].split() else ""
     number = numeral if _ROMAN_OR_NUMBER.match(numeral) else str(position)
