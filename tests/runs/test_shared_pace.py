@@ -35,6 +35,7 @@ from lawc.fetch import Fetcher, FetchOutcome, HostPolicy, rules, shared
 from lawc.fetch.errors import HostClosedError, PaceUnavailableError, PauseTooLongError
 from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, Answer
 from lawc.fetch.shared import SharedPace
+from lawc.logging import JsonFormatter
 
 if TYPE_CHECKING:
     from tests.runs.conftest import TurnLog
@@ -921,7 +922,7 @@ async def test_a_bot_check_that_cannot_be_recorded_is_in_the_log(
     sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The process is stopped while the database is away: the log is all that is left."""
-    said = "x-amzn-waf-action, the portal's `text` $(id)"
+    said = "waf'; id; echo '); run `id` once the database is back"  # the portal's own text
     monkeypatch.setattr(shared, "LAST_WORDS_SECONDS", 0.05)
     pace = make(sessions)
     async with pace.slot(HOST, POLICY) as turn:
@@ -932,11 +933,12 @@ async def test_a_bot_check_that_cannot_be_recorded_is_in_the_log(
         recording.cancel()
         with pytest.raises(asyncio.CancelledError):
             await recording
-    last = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"][-1]
-    assert f"refused a request ({said})" in last
-    # The operator runs the command as it stands there.
-    command = re.search("run `(lawc .*)` once the database is back", last)
+    last = [r for r in caplog.records if r.levelname == "ERROR"][-1]
+    assert said in last.getMessage()
+    # The operator copies the first command from the JSON line, as it is written there.
+    command = re.search("run `([^`]*)`", JsonFormatter().format(last))
     assert command is not None
-    args = cli._parser().parse_args(shlex.split(command[1])[1:])
-    assert (args.command, args.rates_command, args.host) == ("rates", "close", HOST)
-    assert (args.by, args.why) == ("WHO", said)
+    name, *rest = shlex.split(command[1])
+    args = cli._parser().parse_args(rest)
+    assert (name, args.command, args.rates_command, args.host) == ("lawc", "rates", "close", HOST)
+    assert (args.by, args.why) == ("WHO", "refused a request")

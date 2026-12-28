@@ -11,7 +11,6 @@ trouble does. Without the database no request goes out.
 
 import asyncio
 import logging
-import shlex
 from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -338,14 +337,15 @@ class SharedPace:
                 heard.cancel()
                 recording.cancel()  # when it is stored, only a dead connection is left to end
                 if not stored.is_set():
+                    # The operator copies the command: none of the portal's text in or before it.
                     logger.error(
-                        "could not record that %s refused a request (%s)%s",
+                        "could not record that %s refused a request%s (%s)",
                         host,
-                        reason,
-                        f"; run `lawc rates close {host} --by WHO --why {shlex.quote(reason)}` "
+                        f"; run `lawc rates close {host} --by WHO --why 'refused a request'` "
                         "once the database is back"
                         if everyone
                         else "",
+                        reason,
                         extra={"host": host},
                     )
             raise
