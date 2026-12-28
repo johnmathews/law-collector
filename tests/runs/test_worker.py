@@ -19,6 +19,7 @@ from alembic import command
 from alembic.config import Config
 from procrastinate.jobs import Status
 from prometheus_client import REGISTRY, CollectorRegistry
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -30,6 +31,7 @@ from sqlalchemy.pool import NullPool
 from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
 from lawc.config import Settings
 from lawc.db.models import Run, RunStatus, RunVerdict, Source
+from lawc.db.models.fetch import FetchHost
 from lawc.healer.incidents import (
     INCIDENT_METRICS,
     IncidentMetrics,
@@ -375,6 +377,55 @@ async def test_the_worker_restores_the_verdict_gauge_of_its_enabled_sources(
     # A disabled source is not scheduled: its old verdict would alert with nothing to fix.
     labels = {"source": f"{key}_off", "verdict": RunVerdict.QUARANTINED.value}
     assert REGISTRY.get_sample_value(VERDICT, labels) is None
+
+
+HOST_CLOSED = "lawc_fetch_host_closed"
+
+
+async def test_the_worker_shows_which_portals_are_closed_and_keeps_looking(
+    fresh_database_url: str,
+) -> None:
+    host, other = f"{uuid.uuid4().hex}.example", f"{uuid.uuid4().hex}.example"
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    sessions = async_sessionmaker(engine)
+
+    async def sample(expected: float) -> None:
+        async with asyncio.timeout(10):
+            while REGISTRY.get_sample_value(HOST_CLOSED, {"host": host}) != expected:
+                await asyncio.sleep(0.01)
+
+    try:
+        async with sessions.begin() as session:
+            session.add(FetchHost(host=host))
+        async with worker_module.closed_hosts_shown(sessions, [host, other], every=0.02):
+            assert REGISTRY.get_sample_value(HOST_CLOSED, {"host": host}) == 0
+            assert REGISTRY.get_sample_value(HOST_CLOSED, {"host": other}) == 0
+            closing = update(FetchHost).values(
+                closed_at=datetime.now(UTC), closed_by="run 9", closed_reason="a bot check"
+            )
+            async with sessions.begin() as session:
+                await session.execute(closing)
+            await sample(1)
+            opening = update(FetchHost).values(closed_at=None, closed_by=None, closed_reason=None)
+            async with sessions.begin() as session:
+                await session.execute(opening)
+            await sample(0)
+        assert REGISTRY.get_sample_value(HOST_CLOSED, {"host": other}) == 0
+    finally:
+        await engine.dispose()
+
+
+async def test_closed_portals_that_cannot_be_read_do_not_stop_the_worker(
+    caplog: pytest.LogCaptureFixture, empty_database_url: str
+) -> None:
+    engine = create_async_engine(empty_database_url, poolclass=NullPool)
+    try:
+        with caplog.at_level(logging.WARNING, logger="lawc.worker"):
+            async with worker_module.closed_hosts_shown(async_sessionmaker(engine), ["a.example"]):
+                pass
+    finally:
+        await engine.dispose()
+    assert "closed portals not read" in caplog.text
 
 
 async def test_a_verdict_gauge_that_cannot_be_read_does_not_stop_the_worker(

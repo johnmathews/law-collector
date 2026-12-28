@@ -168,6 +168,86 @@
           }
         },
         {
+          "uid": "lawc-fetch-host-closed",
+          "title": "law-collector: portal closed",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (host) (lawc_fetch_host_closed)",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.host }}: law-collector sends this portal no request any more, after a bot check, a 403 or `lawc rates close`. Never work around it. `lawc rates` says why; only the owner opens it again, with `lawc rates open`",
+            "description": "lawc_fetch_host_closed is 1 while the portal is closed in fetch_host. The worker reads it every 30 seconds, so a portal that a backfill container closed shows up too. Every process stops asking it, and a run that needs it stops as failed. Its collected files stay for --reuse-run. law-collector docs/fetch-layer.md section 3 and docs/operations.md section 2."
+          },
+          "notification_settings": {
+            "receiver": "Pushover"
+          }
+        },
+        {
           "uid": "lawc-health-run-quarantined",
           "title": "law-collector: run quarantined",
           "condition": "T",

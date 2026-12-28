@@ -1,0 +1,239 @@
+"""Two real processes, one portal, one Postgres (W61, acceptance criteria 2, 3 and 5).
+
+The portal is a small server on this machine that notes when each request arrives. Nothing
+here asks a real portal."""
+
+import asyncio
+import sys
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from lawc.db.models.fetch import FetchHost
+from lawc.db.session import create_session_factory
+from lawc.fetch import HostPolicy
+from lawc.fetch.shared import LOOK_AGAIN_SECONDS
+from lawc.runs import rates
+
+SCRIPT = Path(__file__).with_name("pace_process.py")
+HOST = "127.0.0.1"
+POLICY = HostPolicy(accept="*/*", rate_per_second=10, ceiling_per_minute=1200)
+OK = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok"
+BOT_CHECK = (
+    b"HTTP/1.1 202 Accepted\r\nx-amzn-waf-action: challenge\r\ncontent-length: 0\r\n"
+    b"connection: close\r\n\r\n"
+)
+Sessions = async_sessionmaker[AsyncSession]
+
+
+@dataclass
+class Portal:
+    """The server's notes: when each request came, and from which process."""
+
+    base: str = ""
+    seen: list[tuple[float, str]] = field(default_factory=list)
+    challenge_at: int | None = None
+
+    async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        request = await reader.readuntil(b"\r\n\r\n")
+        self.seen.append((time.monotonic(), request.split()[1].decode().split("/")[1]))
+        writer.write(BOT_CHECK if len(self.seen) == self.challenge_at else OK)
+        await writer.drain()
+        writer.close()
+
+    def between(self, start: float, end: float) -> list[str]:
+        return [name for at, name in self.seen if start <= at < end]
+
+
+@pytest.fixture
+async def portal() -> AsyncIterator[Portal]:
+    notes = Portal()
+    server = await asyncio.start_server(notes.serve, HOST, 0)
+    notes.base = f"http://{HOST}:{server.sockets[0].getsockname()[1]}"
+    async with server:
+        yield notes
+
+
+@pytest.fixture
+async def sessions(fresh_database_url: str) -> AsyncIterator[Sessions]:
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    yield create_session_factory(engine)
+    await engine.dispose()
+
+
+Start = Callable[..., Awaitable[asyncio.subprocess.Process]]
+
+
+@pytest.fixture
+async def start(portal: Portal, fresh_database_url: str) -> AsyncIterator[Start]:
+    running: list[asyncio.subprocess.Process] = []
+
+    async def begin(name: str, database: str = fresh_database_url) -> asyncio.subprocess.Process:
+        arguments = (str(SCRIPT), name, portal.base, database, POLICY.model_dump_json())
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, *arguments, stdout=asyncio.subprocess.PIPE
+        )
+        running.append(process)
+        return process
+
+    yield begin
+    for process in running:
+        if process.returncode is None:
+            process.kill()
+        await process.wait()
+
+
+async def until(portal: Portal, names: set[str], seconds: float = 20.0) -> None:
+    """Wait until each of `names` has sent a request."""
+    async with asyncio.timeout(seconds):
+        while not names <= {name for _, name in portal.seen}:
+            await asyncio.sleep(0.02)
+
+
+async def set_rate(sessions: Sessions, rate: int) -> float:
+    async with sessions.begin() as session:
+        await rates.set_rate(session, HOST, POLICY, rate, by="a test", why="a test")
+    return time.monotonic()
+
+
+async def test_together_they_stay_within_the_rate_and_follow_a_change(
+    portal: Portal, sessions: Sessions, start: Start
+) -> None:
+    await start("a")
+    await start("b")
+    await until(portal, {"a", "b"})
+    begun = time.monotonic()
+    await asyncio.sleep(3)
+    first = portal.between(begun, begun + 3)
+    # 600 a minute is 30 in three seconds. One more can fall on the edge.
+    assert len(first) <= 31
+    assert len(first) >= 15  # and they do collect, on a busy machine too
+    assert set(first) == {"a", "b"}
+
+    changed = await set_rate(sessions, 120)
+    await asyncio.sleep(4)
+    # The next turn has the new rate. A request on its way at that moment still arrives.
+    slower = portal.between(changed + 0.5, changed + 3.5)
+    assert 3 <= len(slower) <= 7  # 2 a second
+
+
+async def test_a_new_rate_reaches_processes_that_wait_within_five_seconds(
+    portal: Portal, sessions: Sessions, start: Start
+) -> None:
+    await set_rate(sessions, 1)
+    await start("a")
+    await start("b")
+    async with asyncio.timeout(20):
+        while not portal.seen:
+            await asyncio.sleep(0.02)
+    await asyncio.sleep(1.5)
+    assert len(portal.seen) == 1  # at one a minute the other waits
+    changed = await set_rate(sessions, 600)
+    async with asyncio.timeout(20):
+        while set(portal.between(changed, changed + 60)) != {"a", "b"}:
+            await asyncio.sleep(0.02)
+    assert time.monotonic() - changed <= LOOK_AGAIN_SECONDS + 1
+
+
+async def test_after_a_bot_check_to_one_nobody_asks_again(
+    portal: Portal, sessions: Sessions, start: Start
+) -> None:
+    portal.challenge_at = 12
+    processes = [await start("a"), await start("b")]
+    async with asyncio.timeout(30):
+        for process in processes:
+            assert await process.wait() == 3
+            assert process.stdout is not None
+            said = (await process.stdout.read()).decode()
+            assert "HostClosedError" in said
+            assert "x-amzn-waf-action" in said
+    # The other process may have had one request on its way when the bot check came.
+    assert len(portal.seen) <= 13
+
+    asked = len(portal.seen)
+    assert await (await start("c")).wait() == 3
+    assert len(portal.seen) == asked
+    async with sessions() as session:
+        host = (await session.scalars(select(FetchHost))).one()
+    assert host.closed_by in {"a", "b"}
+
+
+async def test_a_killed_process_does_not_hold_up_the_other(portal: Portal, start: Start) -> None:
+    killed = await start("a")
+    await start("b")
+    await until(portal, {"a", "b"})
+    killed.kill()
+    await killed.wait()
+    since = time.monotonic()
+    await asyncio.sleep(2)
+    assert len(portal.between(since, since + 2)) >= 10
+
+
+class Forwarder:
+    """A way to Postgres that can be cut and restored, as a restart of the server does."""
+
+    def __init__(self, database: str) -> None:
+        url = make_url(database)
+        self._target = (url.host or "127.0.0.1", url.port or 5432)
+        self._url = url
+        self._server: asyncio.Server | None = None
+        self._writers: set[asyncio.StreamWriter] = set()
+        self._port = 0
+
+    async def open(self) -> str:
+        self._server = await asyncio.start_server(self._forward, "127.0.0.1", self._port)
+        self._port = self._server.sockets[0].getsockname()[1]
+        url = self._url.set(host="127.0.0.1", port=self._port)
+        return url.render_as_string(hide_password=False)
+
+    def cut(self) -> None:
+        assert self._server is not None
+        self._server.close()
+        for writer in self._writers:
+            writer.transport.abort()
+        self._writers.clear()
+
+    async def _forward(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        there, back = await asyncio.open_connection(*self._target)
+        self._writers |= {writer, back}
+
+        async def pump(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
+            try:
+                while data := await source.read(65536):
+                    sink.write(data)
+                    await sink.drain()
+            except OSError:
+                pass
+            finally:
+                sink.close()
+
+        await asyncio.gather(pump(reader, back), pump(there, writer))
+
+
+async def test_a_process_survives_a_postgres_that_goes_away(
+    portal: Portal, sessions: Sessions, start: Start, fresh_database_url: str
+) -> None:
+    way = Forwarder(fresh_database_url)
+    process = await start("a", await way.open())
+    await until(portal, {"a"})
+    way.cut()
+    await asyncio.sleep(0.5)  # a request on its way still arrives
+    cut = time.monotonic()
+    await asyncio.sleep(3)
+    assert portal.between(cut, cut + 3) == []  # without its pace, no request
+    await way.open()
+    back = time.monotonic()
+    async with asyncio.timeout(20):
+        while not portal.between(back, back + 60):
+            await asyncio.sleep(0.05)
+    assert process.returncode is None
+    way.cut()
+    async with sessions() as session:
+        assert await session.scalar(text("SELECT sum(requests) FROM fetch_slot")) is not None
