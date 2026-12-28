@@ -659,7 +659,9 @@ The reader writes it as one line that keeps the order of calculation:
 
 A formula in a sentence stays in its line; one that is a block has a line of its own. A
 displayed formula (`TYPE="OUTLINE"`) in a sentence has a space on both sides, and no formula
-is glued to a word beside it. `_` and `^` get this meaning inside formulas only.
+is glued to a word beside it, unless the publisher ended the formula in the middle of that
+word. Behind a slash or `÷` a fraction gets brackets, also when a space stands between them. `_`
+and `^` get this meaning inside formulas only.
 
 What the reader does not know keeps its text and shows its name in square brackets (`[IE]`),
 with a line in the log. So does a fraction of another form, and a root or bar whose reach is
