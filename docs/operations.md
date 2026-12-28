@@ -383,8 +383,8 @@ and go on alone. In production they never do.
 **What `lawc rates` does not reach:**
 
 - **A container started on an image from before W61** (migration `0009`). It keeps its own pace beside
-  the others, ignores a closed portal and records no bot check. Stop it before closing a portal counts
-  for everything, and continue it with `--reuse-run <run id>`.
+  the others, ignores a closed portal and records no bot check. To bring its backfill under
+  `lawc rates`, stop the container and continue with `--reuse-run <run id>`.
 - **A lower ceiling in a new release.** A container that still runs an older image keeps the old
   ceiling. So set the lower rate with `lawc rates set` too.
 - **A pause that the portal asked for.** No command ends it early.
