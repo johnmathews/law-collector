@@ -9,10 +9,13 @@ BlobStore, and records metrics. Once a host answers with a bot challenge, the Fe
 stops contacting it: never hammer a WAF.
 """
 
+import contextlib
 import hashlib
 import logging
 import random
-from collections.abc import Callable, Collection, Mapping
+import re
+import tempfile
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -44,6 +47,13 @@ logger = logging.getLogger("lawc.fetch")
 PROJECT_URL = "https://github.com/johnmathews/law-collector"
 USER_AGENT = f"law-collector/{__version__} (+{PROJECT_URL})"
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
+SPOOL_BYTES = 32 * 1024 * 1024
+"""A body larger than this is gathered in a temporary file, not in memory."""
+_BYTE_COUNT = re.compile(r"[0-9]{1,18}")
+
+
+class _BodyRefusedError(Exception):
+    """A body that is not taken: over the host's limit, or no room to gather it."""
 
 
 @dataclass(slots=True)
@@ -320,30 +330,30 @@ class Fetcher:
                 async with self._client.stream(
                     "GET", url, headers=headers, timeout=policy.timeouts.as_httpx()
                 ) as raw:
-                    body = bytearray()
-                    too_large = False
-                    async for chunk in raw.aiter_bytes():
-                        body.extend(chunk)
-                        if len(body) > policy.max_body_bytes:
-                            too_large = True
-                            break
+                    body, refusal = b"", None
+                    try:
+                        body = await _read_body(raw, policy.max_body_bytes)
+                    except _BodyRefusedError as error:
+                        refusal = str(error)
             except httpx2.TransportError as error:
                 self._metrics.exchange(host, None, self._clock.monotonic() - started)
                 return _Response(
                     url=url, attempts=0, reason=f"{type(error).__name__}: {error}", retryable=True
                 )
         self._metrics.exchange(host, raw.status_code, self._clock.monotonic() - started)
-        if too_large:
+        outcome, reason = classify(
+            raw.status_code, raw.headers, body, policy, conditional=conditional
+        )
+        if refusal is not None:
+            blocked = outcome is FetchOutcome.BLOCKED  # its headers say so, whatever its size
             return _Response(
                 url=url,
                 attempts=0,
                 status=raw.status_code,
                 headers=raw.headers,
-                reason=f"response body exceeds the {policy.max_body_bytes} bytes limit",
+                outcome=outcome if blocked else FetchOutcome.ERROR,
+                reason=reason if blocked else refusal,
             )
-        outcome, reason = classify(
-            raw.status_code, raw.headers, bytes(body), policy, conditional=conditional
-        )
         marked = [
             f"{name}: {raw.headers[name]}" for name in sorted(incomplete) if name in raw.headers
         ]
@@ -353,7 +363,7 @@ class Fetcher:
                 attempts=0,
                 status=raw.status_code,
                 headers=raw.headers,
-                body=bytes(body),
+                body=body,
                 outcome=FetchOutcome.ERROR,
                 reason=f"HTTP {raw.status_code} answer marked incomplete ({'; '.join(marked)})",
                 retryable=True,
@@ -363,7 +373,7 @@ class Fetcher:
             attempts=0,
             status=raw.status_code,
             headers=raw.headers,
-            body=bytes(body),
+            body=body,
             outcome=outcome,
             reason=reason,
             # Never retry a challenge: that is hammering a WAF.
@@ -427,6 +437,56 @@ class Fetcher:
                 extra={"host": host, "status": response.status},
             )
         return result
+
+
+def _stated_size(response: httpx2.Response) -> int | None:
+    """The body's size by its Content-Length, or None. A 304 states the size of the
+    document it does not send. For a compressed body it is the compressed size."""
+    value = response.headers.get("content-length", "")
+    if response.status_code == 304 or not _BYTE_COUNT.fullmatch(value):
+        return None
+    return int(value)
+
+
+@contextlib.contextmanager
+def _spool_errors() -> Iterator[None]:
+    """A full disk costs one document, not the run."""
+    try:
+        yield
+    except OSError as error:
+        msg = f"no temporary file for the response body: {error}"
+        raise _BodyRefusedError(msg) from error
+
+
+async def _read_body(response: httpx2.Response, limit: int) -> bytes:
+    """The whole body, unpacked, or _BodyRefusedError once it is known to be over `limit`.
+
+    A size stated over the limit is refused unread. Any other body is counted while it is
+    read, since the stated size can be missing, wrong or that of a compressed body. Above
+    SPOOL_BYTES it is gathered in a temporary file, so a refused body never fills the
+    memory, and an accepted one is held once. The file has no name (POSIX), so nothing of
+    it is left after a refusal, an error, a cancelled run or a killed process.
+    """
+    stated = _stated_size(response)
+    if stated is not None and stated > limit:
+        msg = f"response body exceeds the {limit} bytes limit (it states {stated})"
+        raise _BodyRefusedError(msg)
+    size = 0
+    spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES)  # noqa: SIM115  (closed below)
+    try:
+        async for chunk in response.aiter_bytes():
+            size += len(chunk)
+            if size > limit:
+                msg = f"response body exceeds the {limit} bytes limit"
+                raise _BodyRefusedError(msg)
+            with _spool_errors():
+                spool.write(chunk)
+        with _spool_errors():
+            spool.seek(0)
+            return spool.read()
+    finally:
+        with contextlib.suppress(OSError):  # on a full disk the last flush fails here again
+            spool.close()
 
 
 def verify_body(url: str, body: bytes, expected: ExpectedDigests | None) -> Verification:

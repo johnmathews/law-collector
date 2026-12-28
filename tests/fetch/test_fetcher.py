@@ -5,13 +5,20 @@ asserts both the result and what was sent.
 """
 
 import asyncio
+import errno
+import gzip
 import hashlib
+import io
 import logging
-from collections.abc import Awaitable, Callable
+import tempfile
+import tracemalloc
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
-from typing import Any
+from pathlib import Path
+from typing import Any, NoReturn
+from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
@@ -32,6 +39,7 @@ from lawc.fetch import (
     PriorSnapshot,
     RetryPolicy,
 )
+from lawc.fetch import fetcher as fetcher_module
 from lawc.fetch.fetcher import verify_body
 from lawc.fetch.result import Integrity, IntegrityMismatch
 
@@ -1001,3 +1009,238 @@ async def test_a_challenge_with_a_retryable_status_is_still_not_retried(status: 
     assert result.outcome is FetchOutcome.BLOCKED
     assert len(h.calls) == 1
     assert h.clock.sleeps == []
+
+
+# --- large bodies (W63) ---------------------------------------------------------------
+
+MIB = 1024 * 1024
+SMALL_PEAK = 6 * MIB  # the spool of these tests (1 MiB), a chunk, and the test's own noise
+
+
+class Stream:
+    """A body made while it is read. `sent` counts the chunks the Fetcher asked for."""
+
+    def __init__(self, chunks: int, chunk: bytes = b"x" * (MIB // 4)) -> None:
+        self.chunks = chunks
+        self.chunk = chunk
+        self.sent = 0
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for _ in range(self.chunks):
+            self.sent += 1
+            yield self.chunk
+
+
+@pytest.fixture
+def spools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[Any]:
+    """Bodies over 1 MiB go to a file in `tmp_path`; the list holds every spool made."""
+    made: list[Any] = []
+    real = tempfile.SpooledTemporaryFile
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        made.append(real(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(fetcher_module, "SPOOL_BYTES", MIB)
+    monkeypatch.setattr(tempfile, "SpooledTemporaryFile", recording)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    return made
+
+
+async def peak_of(work: Awaitable[FetchResult]) -> tuple[FetchResult, int]:
+    """The result, and the most memory Python held above the start while making it."""
+    tracemalloc.start()
+    try:
+        before, _ = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        result = await work
+        return result, tracemalloc.get_traced_memory()[1] - before
+    finally:
+        tracemalloc.stop()
+
+
+async def test_a_declared_size_over_the_limit_is_refused_before_the_body_is_read() -> None:
+    body = Stream(chunks=8)
+    h = Harness(
+        sequence(httpx2.Response(200, headers={"content-length": str(2 * MIB)}, content=body)),
+        {SRU: fast("*/*", max_body_bytes=MIB)},
+    )
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert body.sent == 0
+    assert result.outcome is FetchOutcome.ERROR
+    assert result.attempts == 1
+    assert result.reason == f"response body exceeds the {MIB} bytes limit (it states {2 * MIB})"
+    assert h.store.writes == 0
+
+
+@pytest.mark.parametrize("stated", [None, "10"], ids=["no size stated", "a size too small"])
+async def test_a_body_that_grows_past_the_limit_is_refused_with_little_memory(
+    spools: list[Any], tmp_path: Path, stated: str | None
+) -> None:
+    body = Stream(chunks=200)  # 50 MiB
+    headers = {} if stated is None else {"content-length": stated}
+    h = Harness(
+        sequence(httpx2.Response(200, headers=headers, content=body)),
+        {SRU: fast("*/*", max_body_bytes=20 * MIB)},
+    )
+    async with h.fetcher:
+        result, peak = await peak_of(h.fetcher.fetch(SRU_URL))
+    assert result.outcome is FetchOutcome.ERROR
+    assert result.reason == f"response body exceeds the {20 * MIB} bytes limit"
+    assert body.sent == 81  # it stops at the first chunk over the limit
+    assert peak < SMALL_PEAK
+    assert [spool.closed for spool in spools] == [True]
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_a_compressed_body_that_grows_past_the_limit_is_refused_with_little_memory(
+    spools: list[Any],
+) -> None:
+    packed = gzip.compress(bytes(50 * MIB))
+    assert len(packed) < MIB  # its Content-Length says nothing about the limit
+    headers = {"content-encoding": "gzip", "content-length": str(len(packed))}
+    h = Harness(
+        sequence(httpx2.Response(200, headers=headers, content=Stream(1, packed))),
+        {SRU: fast("*/*", max_body_bytes=20 * MIB)},
+    )
+    async with h.fetcher:
+        result, peak = await peak_of(h.fetcher.fetch(SRU_URL))
+    assert result.outcome is FetchOutcome.ERROR
+    assert result.reason == f"response body exceeds the {20 * MIB} bytes limit"
+    assert peak < SMALL_PEAK
+    assert [spool.closed for spool in spools] == [True]
+
+
+async def test_an_accepted_body_is_unchanged_and_held_once(spools: list[Any]) -> None:
+    chunk = bytes(range(256)) * 1024  # 256 KiB
+    whole = chunk * 80  # 20 MiB, through the file
+    h = Harness(
+        sequence(
+            httpx2.Response(
+                200, headers={"content-length": str(len(whole))}, content=Stream(80, chunk)
+            )
+        ),
+        {SRU: fast("*/*", max_body_bytes=len(whole))},  # a body of exactly the limit is fine
+    )
+    put = AsyncMock(return_value=StoredBlob("0" * 64, "k", len(whole), created=True))
+    h.store.put = put  # type: ignore[method-assign]
+    async with h.fetcher:
+        result, peak = await peak_of(h.fetcher.fetch(SRU_URL))
+    assert result.outcome is FetchOutcome.OK
+    assert result.body == whole
+    put.assert_awaited_once_with(whole, content_type=None)
+    assert peak < len(whole) + SMALL_PEAK
+    assert [spool.closed for spool in spools] == [True]
+
+
+@pytest.mark.parametrize("stated", ["abc", "", "-5", "²", "9" * 5000])
+async def test_a_stated_size_that_is_no_number_means_nothing(stated: str) -> None:
+    headers = [(b"content-length", stated.encode("latin-1"))]
+    h = Harness(sequence(httpx2.Response(200, headers=headers, content=Stream(1, b"<x/>"))))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.OK
+    assert result.body == b"<x/>"
+
+
+async def test_a_304_that_states_the_documents_size_is_still_not_modified() -> None:
+    h = Harness(
+        sequence(httpx2.Response(304, headers={"content-length": str(2 * MIB)})),
+        {SRU: fast("*/*", max_body_bytes=MIB)},
+    )
+    stored = await h.store.put(SRU_BODY)
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL, prior=PriorSnapshot(stored.sha256, etag='"v1"'))
+    assert result.outcome is FetchOutcome.NOT_MODIFIED
+
+
+async def test_a_bot_check_with_a_body_over_the_limit_is_still_blocked() -> None:
+    headers = {"x-amzn-waf-action": "challenge", "content-length": str(2 * MIB)}
+    h = Harness(
+        sequence(httpx2.Response(202, headers=headers, content=Stream(1))),
+        {SRU: fast("*/*", max_body_bytes=MIB)},
+    )
+    async with h.fetcher:
+        first = await h.fetcher.fetch(SRU_URL)
+        second = await h.fetcher.fetch(SRU_URL)
+    assert first.outcome is second.outcome is FetchOutcome.BLOCKED
+    assert len(h.calls) == 1  # the host is not asked again
+
+
+async def test_a_body_cut_off_by_the_network_is_retried_and_leaves_no_file(
+    spools: list[Any], tmp_path: Path
+) -> None:
+    async def broken() -> AsyncIterator[bytes]:
+        yield b"x" * (3 * MIB)
+        raise httpx2.ReadError("the connection went away")
+
+    h = Harness(
+        sequence(httpx2.Response(200, content=broken()), httpx2.Response(200, content=b"<x/>"))
+    )
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.OK
+    assert result.body == b"<x/>"
+    assert result.attempts == 2
+    assert [spool.closed for spool in spools] == [True, True]
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_a_cancelled_fetch_leaves_no_file(spools: list[Any], tmp_path: Path) -> None:
+    waiting = asyncio.Event()
+
+    async def stuck() -> AsyncIterator[bytes]:
+        yield b"x" * (3 * MIB)
+        waiting.set()
+        await asyncio.Event().wait()
+
+    h = Harness(sequence(httpx2.Response(200, content=stuck())))
+    async with h.fetcher:
+        task = asyncio.create_task(h.fetcher.fetch(SRU_URL))
+        await waiting.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert [spool.closed for spool in spools] == [True]
+    assert list(tmp_path.iterdir()) == []
+
+
+class FullDisk(io.BytesIO):
+    """A temporary file on a full disk: it fails on `at`, and again when it is closed."""
+
+    def __init__(self, at: str) -> None:
+        super().__init__()
+        self.at = at
+
+    def _fail(self) -> NoReturn:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def write(self, data: Any) -> int:
+        return self._fail() if self.at == "write" else super().write(data)
+
+    def seek(self, *args: Any) -> int:
+        return self._fail() if self.at == "read" else super().seek(*args)
+
+    def close(self) -> None:
+        if not self.closed:
+            super().close()
+            self._fail()
+
+
+@pytest.mark.parametrize("at", ["write", "read"])
+async def test_a_full_disk_is_an_error_of_that_document_alone(
+    monkeypatch: pytest.MonkeyPatch, at: str
+) -> None:
+    disks = [FullDisk(at), io.BytesIO()]
+    monkeypatch.setattr(tempfile, "SpooledTemporaryFile", lambda *a, **k: disks.pop(0))
+    h = Harness(sequence(*(httpx2.Response(200, content=b"<x/>") for _ in range(2))))
+    async with h.fetcher:
+        failed = await h.fetcher.fetch(SRU_URL)
+        after = await h.fetcher.fetch(SRU_URL)
+    assert failed.outcome is FetchOutcome.ERROR
+    assert "No space left on device" in failed.reason
+    assert "temporary file" in failed.reason
+    assert failed.attempts == 1  # another try would fill the disk again
+    assert failed.body is None
+    assert after.outcome is FetchOutcome.OK
