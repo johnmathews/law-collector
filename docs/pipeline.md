@@ -513,8 +513,8 @@ consumer that validates kinds.
   staged item. Release refuses, and says why, a run that is unknown, still running,
   already published, quarantined, blocked, or never judged, and a correction older than a
   published one of its source.
-- **Never judged.** A run cancelled mid-way (the worker stopped), or by a person at any time before
-  its publish, keeps verdict NULL and its staged rows; nothing is published from it. The next run discovers its items again.
+- **Never judged.** A run cancelled mid-way (the worker stopped) keeps verdict NULL and
+  its staged rows; nothing is published from it. The next run discovers its items again.
 - **A publish that died.** A run `succeeded` with verdict NULL had its publish die:
   the process was killed (out of memory), or the transaction failed. Publishing is one
   transaction, so it wrote nothing and publishing it again is safe. The worker's
