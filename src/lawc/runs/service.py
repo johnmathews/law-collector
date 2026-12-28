@@ -666,29 +666,25 @@ async def _finish_run(
     stats: dict[str, Any],
     error: str | None,
 ) -> None:
-    async with env.session_factory.begin() as session:
-        await session.execute(
-            update(Run)
-            .where(Run.id == run_id)
-            .values(
-                status=status,
-                finished_at=func.now(),
-                discovered_count=tally.discovered,
-                fetched_count=tally.fetched,
-                parsed_count=tally.parsed,
-                failed_count=tally.failed,
-                schema_versions=storable(dict(tally.schema_versions)),
-                stats=storable(stats),
-                error=error,
-            )
-        )
+    """Close the run's row, whatever ended the run: the one place where that happens.
 
-
-async def _keep_what_it_did(env: RunEnvironment, run_id: int, stats: dict[str, Any]) -> None:
-    """The stats of a run that a person cancelled. How it ended stays as that person said."""
+    A person can cancel a run whose lock went with its connection (`lawc runs cancel`). That
+    stays its end, with the person's reason: only what the run did is added, and
+    RunCancelledError says so to the caller, who then neither judges it nor runs it again."""
     async with env.session_factory.begin() as session:
         run = await session.get_one(Run, run_id, with_for_update=True)
-        run.stats = {**storable(stats), **run.stats}
+        now = await session.scalar(select(func.now()))
+        by_hand = run.status is RunStatus.CANCELLED
+        run.discovered_count = tally.discovered
+        run.fetched_count = tally.fetched
+        run.parsed_count = tally.parsed
+        run.failed_count = tally.failed
+        run.schema_versions = storable(dict(tally.schema_versions))
+        run.stats = {**storable(stats), **(run.stats if by_hand else {})}
+        if not by_hand:
+            run.status, run.error, run.finished_at = status, error, now
+    if by_hand:
+        raise RunCancelledError(run_id)
 
 
 def _stats(
@@ -867,6 +863,7 @@ async def run_source(
         http: SourceHttp | None = None
         status, error = RunStatus.SUCCEEDED, None
         stopped: dict[str, str] = {}
+        ending: BaseException | None = None
         try:
             async with Fetcher(
                 source.config.host_policies(),
@@ -889,17 +886,8 @@ async def run_source(
                     await tally.handle(collector, ref)
                     tally.log_progress(env.progress)
             await still_ours()  # before the row says that it can be published
-        except (asyncio.CancelledError, KeyboardInterrupt):
-            stats = _stats(env, tally, http, route_name, since, window, works)
-            await _finish_run(env, run_id, RunStatus.CANCELLED, tally, stats, "cancelled")
-            RUNS.labels(source.key, kind.value, RunStatus.CANCELLED.value).inc()
-            raise
-        except RunCancelledError as by_hand:
-            log.warning("%s", by_hand, extra={"source": source.key, "run_id": run_id})
-            stats = _stats(env, tally, http, route_name, since, window, works)
-            await _keep_what_it_did(env, run_id, stats)
-            RUNS.labels(source.key, kind.value, RunStatus.CANCELLED.value).inc()
-            raise
+        except (asyncio.CancelledError, KeyboardInterrupt, RunCancelledError) as stop:
+            status, error, ending = RunStatus.CANCELLED, "cancelled", stop
         except Exception as caught:
             status, error = RunStatus.FAILED, storable(_describe(caught))
             log.warning("run failed: %s", error, extra={"source": source.key, "run_id": run_id})
@@ -908,7 +896,15 @@ async def run_source(
                 _count_not_sent(http, caught)
 
         stats = _stats(env, tally, http, route_name, since, window, works) | stopped
-        await _finish_run(env, run_id, status, tally, stats, error)
+        try:
+            await _finish_run(env, run_id, status, tally, stats, error)
+        except RunCancelledError as by_hand:
+            log.warning("%s", by_hand, extra={"source": source.key, "run_id": run_id})
+            RUNS.labels(source.key, kind.value, RunStatus.CANCELLED.value).inc()
+            raise
+        if ending is not None:
+            RUNS.labels(source.key, kind.value, status.value).inc()
+            raise ending
 
     drift = tally.drift()
     for version, count in drift.items():

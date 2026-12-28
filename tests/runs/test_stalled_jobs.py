@@ -14,7 +14,7 @@ queues it again as a new job, so a deploy never counts as a stall.
 import asyncio
 import logging
 import shutil
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import date, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from procrastinate.exceptions import AlreadyEnqueued
 from procrastinate.jobs import Job, Status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 import lawc.runs.jobs as jobs_module
 from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
@@ -30,6 +30,7 @@ from lawc.config import Settings
 from lawc.db.models import ChangeEvent, Expression, Run, RunKind, RunStatus
 from lawc.pipeline import run_pipeline
 from lawc.pipeline.verdicts import RunReview, Verdict
+from lawc.runs.cancel import cancel_run
 from lawc.runs.jobs import (
     QUEUE,
     RUN_TASK,
@@ -45,6 +46,7 @@ from lawc.runs.jobs import (
     recover_stalled_jobs,
     run_lock,
 )
+from lawc.runs.locking import RUN_LOCK_CLASS
 from lawc.runs.service import RunEnvironment, ensure_source
 
 if TYPE_CHECKING:
@@ -430,8 +432,13 @@ async def _jobs(app: RunApp) -> list[dict[str, Any]]:
     return list(rows)
 
 
-async def _stop_mid_run(app: RunApp, toy_api: "ToyApi", **options: Any) -> None:
-    """Start a worker, let it begin a run, then stop it as SIGTERM does."""
+async def _stop_mid_run(
+    app: RunApp,
+    toy_api: "ToyApi",
+    first: Callable[[], Awaitable[None]] | None = None,
+    **options: Any,
+) -> None:
+    """Start a worker, let it begin a run, do `first`, then stop it as SIGTERM does."""
     worker = asyncio.create_task(
         app.run_worker_async(
             queues=[QUEUE],
@@ -442,6 +449,8 @@ async def _stop_mid_run(app: RunApp, toy_api: "ToyApi", **options: Any) -> None:
         )
     )
     await asyncio.wait_for(toy_api.feed_entered.wait(), timeout=10)
+    if first is not None:
+        await first()
     worker.cancel()  # what `lawc worker` does on SIGTERM: a graceful stop
     await asyncio.gather(worker, return_exceptions=True)
 
@@ -482,6 +491,36 @@ async def test_a_run_a_stopping_worker_cuts_short_is_closed_and_queued_again(
         ("cancelled", None),
         ("succeeded", "publishable"),
     ]
+
+
+async def test_a_stopping_worker_does_not_queue_a_run_again_that_a_person_cancelled(
+    app: RunApp, run_env: RunEnvironment, toy_api: "ToyApi"
+) -> None:
+    """The run lost its lock in a restart of Postgres, a person cancelled it, and then the
+    worker stops, as at a deploy."""
+    toy_api.add("A")
+    toy_api.feed_gate = asyncio.Event()
+    await defer_run(app, "toy_source", route="all")
+    holder = (
+        "FROM pg_locks WHERE locktype = 'advisory' AND classid = CAST(:held AS integer) AND "
+        "database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+    )
+    held = {"held": RUN_LOCK_CLASS}
+
+    async def cancel() -> None:
+        await toy_api.feed_entered.wait()
+        async with run_env.session_factory() as session:
+            await session.execute(text(f"SELECT pg_terminate_backend(pid) {holder}"), held)
+            while await session.scalar(text(f"SELECT count(*) {holder}"), held):
+                await asyncio.sleep(0.01)
+        await cancel_run(run_env.engine, run_env.session_factory, 1, reason="wrong window")
+
+    await _stop_mid_run(app, toy_api, first=cancel)
+
+    [run] = await _runs(run_env)
+    assert (run.status, run.verdict) == (RunStatus.CANCELLED, None)
+    assert run.stats["cancelled"]["reason"] == "wrong window"
+    assert [job["status"] for job in await _jobs(app)] == ["succeeded"]
 
 
 async def test_a_run_cut_short_while_another_waits_is_covered_by_the_waiting_one(
