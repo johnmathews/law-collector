@@ -10,6 +10,7 @@ gives what `difflib` gives, and does a bounded amount of work however long the t
 import logging
 import random
 import sys
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
@@ -248,6 +249,31 @@ def test_a_short_pair_is_compared_whatever_long_pair_stands_before_it() -> None:
         ("renumbered", "anx1", "anx2"),
         ("renumbered", "art2", "art7"),
     ]
+
+
+def test_the_cheapest_pairs_are_compared_first() -> None:
+    def moved(old: Sequence[Spec], new: Sequence[Spec], steps: int) -> list[str]:
+        aligned = align(items(old), items(new), max_fuzzy_steps=steps)
+        return [pair.old.path for pair in aligned if pair.old and pair.new]
+
+    long_old, long_new = ("anx1", _table(50, first="old")), ("anx2", _table(50, first="new"))
+    enough = bisect_left(
+        range(1_000_000), True, key=lambda steps: bool(moved([long_old], [long_new], steps))
+    )
+    amended = D.replace("de vergoeding", "de hoogte van de vergoeding")
+    # The bound holds the long pair alone, but not both: the short one is not the victim.
+    both = moved([long_old, ("art2", D)], [long_new, ("art7", amended)], enough)
+    assert both == ["art2"]
+
+
+def test_every_step_counts_to_the_last_one() -> None:
+    # 100 different words, then one more. The first search finds all of them: 101 steps to
+    # read the new text, one for each old word and one for its place in the new text.
+    old = items([(f"art{i}", " ".join(f"{i}w{n}" for n in range(100))) for i in range(2)])
+    new = items([(f"new{i}", " ".join(f"{i}w{n}" for n in range(101))) for i in range(2)])
+    for steps, moves in ((300, 0), (301, 1), (601, 1), (602, 2)):
+        aligned = align(old, new, max_fuzzy_steps=steps)
+        assert sum(pair.op is ChangeOp.RENUMBERED for pair in aligned) == moves, steps
 
 
 def test_many_long_pairs_together_stay_within_the_bound(counted: type[CountingMatcher]) -> None:
