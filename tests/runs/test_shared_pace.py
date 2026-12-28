@@ -13,7 +13,7 @@ import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
 import pytest
@@ -331,6 +331,102 @@ async def test_a_pause_counts_for_every_run_and_is_waited_out(
     assert len(waits) == 1  # said once, not every five seconds
     assert re.search(r"HTTP 503.* 90[0-3]\ds left of 10800s", waits[0]), waits[0]
     assert await events(sessions) == [("paused", 60, 60), ("slowed", 60, 30)]
+
+
+TOO_MANY = answer(429, outcome=FetchOutcome.THROTTLED, reason="HTTP 429")
+
+
+@pytest.mark.parametrize(("reply", "kinds"), [(BUSY, ["paused", "slowed"]), (TOO_MANY, ["slowed"])])
+async def test_a_run_that_is_cancelled_still_records_that_the_host_asks_for_less(
+    sessions: Sessions, reply: Answer, kinds: list[str]
+) -> None:
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        recording = asyncio.create_task(pace.answered(HOST, POLICY, turn, reply))
+        await asyncio.sleep(0)  # the recording has started, and is not done
+        recording.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await recording
+    assert [kind for kind, _, _ in await events(sessions)] == kinds
+
+
+async def test_a_stopped_run_does_not_wait_for_ever_to_record_a_pause(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def never(*args: Any, **options: Any) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("lawc.fetch.shared.LAST_WORDS_SECONDS", 0.1)
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        before = asyncio.all_tasks()
+        monkeypatch.setattr(SharedPace, "_patiently", never)
+        reporting = asyncio.create_task(pace.answered(HOST, POLICY, turn, BUSY))
+        await asyncio.sleep(0.05)
+        reporting.cancel()
+        ended, _ = await asyncio.wait({reporting}, timeout=5)  # no second stop, as a timeout is
+        assert ended and reporting.cancelled()
+        await asyncio.sleep(0.05)
+        assert asyncio.all_tasks() == before
+    assert f"could not record that {HOST} asked for less (HTTP 503)" in caplog.text
+
+
+async def test_a_pause_whose_record_is_stopped_too_is_named_in_the_log(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An event loop that ends cancels every task, not only the caller's."""
+
+    async def never(*args: Any, **options: Any) -> None:
+        await asyncio.Event().wait()
+
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        before = asyncio.all_tasks()
+        monkeypatch.setattr(SharedPace, "_patiently", never)
+        reporting = asyncio.create_task(pace.answered(HOST, POLICY, turn, BUSY))
+        await asyncio.sleep(0.05)
+        for task in asyncio.all_tasks() - before:
+            task.cancel()
+        ended, _ = await asyncio.wait({reporting}, timeout=5)
+        assert ended and reporting.cancelled()
+    assert f"could not record that {HOST} asked for less (HTTP 503)" in caplog.text
+
+
+class SlowClock(SkippingClock):
+    """A wait of over a second does not end within the test."""
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        await asyncio.sleep(0.01 if seconds <= 1 else 3600)
+
+
+@pytest.mark.parametrize("tries_after_the_stop", [1, 3])
+async def test_a_stop_ends_the_wait_before_the_next_try_to_record_a_pause(
+    tries_after_the_stop: int, sessions: Sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    """While the database is away the tries are up to 30 seconds apart, and a stopped run has
+    ten seconds."""
+    clock, away, tries = SlowClock(), False, 0
+
+    def session() -> AsyncSession:
+        nonlocal tries
+        tries += away
+        if away and tries < 2 + tries_after_the_stop:
+            raise OperationalError("SELECT 1", {}, Exception("the database is starting up"))
+        return sessions()
+
+    pace = SharedPace(cast(Any, session), clock=clock, who="a test", patience=RUN_PATIENCE)
+    async with pace.slot(HOST, POLICY) as turn:
+        away = True
+        reporting = asyncio.create_task(pace.answered(HOST, POLICY, turn, BUSY))
+        async with asyncio.timeout(5):
+            while max(clock.sleeps, default=0) <= 1:
+                await asyncio.sleep(0.01)
+        reporting.cancel()
+        ended, _ = await asyncio.wait({reporting}, timeout=5)
+        assert ended and reporting.cancelled(), "it still waits for its next try"
+    assert [kind for kind, _, _ in await events(sessions)] == ["paused", "slowed"]
+    assert "could not record" not in caplog.text
 
 
 async def test_a_command_does_not_wait_out_a_long_pause(sessions: Sessions) -> None:
@@ -887,6 +983,39 @@ async def test_a_mistake_in_one_way_is_in_the_log(
     assert "relation does not exist" in caplog.text
 
 
+async def test_a_mistake_in_the_first_way_does_not_keep_the_other_from_trying(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pool's connections can be the fault, and it can show at once."""
+
+    async def broken() -> None:
+        raise ProgrammingError("SELECT 1", {}, Exception("relation does not exist"))
+
+    first_way(monkeypatch, broken)
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        await pace.answered(HOST, POLICY, turn, BOT_CHECK)
+    assert (await row(sessions)).closed_reason == BOT_CHECK.reason
+    assert "could not record" not in caplog.text
+
+
+async def test_when_both_ways_fail_the_log_names_the_command(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*args: Any, **options: Any) -> None:
+        raise ProgrammingError("SELECT 1", {}, Exception("relation does not exist"))
+
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        monkeypatch.setattr(SharedPace, "_patiently", broken)
+        with pytest.raises(ProgrammingError):
+            await pace.answered(HOST, POLICY, turn, BOT_CHECK)
+    assert f"run `lawc rates close {HOST} " in caplog.text
+    with pytest.raises(HostClosedError):  # this process asks no more, whatever the database says
+        async with pace.slot(HOST, POLICY):
+            pytest.fail("a request after a bot check")
+
+
 def test_the_rest_after_an_outage_is_longer_than_a_refusal_can_need() -> None:
     """The last try before the database is back can hang for its own time, and psycopg takes
     up to as long again to cancel it. The next one comes a moment later."""
@@ -910,6 +1039,58 @@ async def test_every_request_of_a_process_rests_after_an_outage(sessions: Sessio
         async with pace.slot(HOST, policy):
             assert clock.ahead - before >= shared.AFTER_OUTAGE_SECONDS - 1
         await first
+
+
+class ServerSaysError(Exception):
+    """An error that Postgres itself answered with, as psycopg passes it on."""
+
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__(sqlstate)
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "long"),
+    [
+        ("55P03", False),  # a lock wait that took too long
+        ("40P01", False),  # a deadlock
+        ("53100", False),  # the disk is full
+        ("57P01", True),  # it is being shut down
+        ("57P03", True),  # it is starting
+        ("08006", True),  # the connection broke
+        ("53300", True),  # it takes no more connections
+    ],
+)
+async def test_the_long_rest_follows_an_outage_only(
+    sessions: Sessions, sqlstate: str, long: bool
+) -> None:
+    """While Postgres answers, no try hangs: the refusal of another process, tried each
+    second, needs a moment and not 25 seconds."""
+    clock = SkippingClock()
+    error = OperationalError("SELECT 1", {}, ServerSaysError(sqlstate))
+    pace = make(failing(sessions, error, 1), clock)
+    await ask(pace)
+    waited = sum(clock.sleeps) - 1  # the wait before the second try
+    if long:
+        assert waited >= shared.AFTER_OUTAGE_SECONDS - 1
+    else:
+        assert shared.REFUSAL_RETRY_SECONDS < waited <= 5
+
+
+async def test_a_short_rest_does_not_replace_a_long_one(sessions: Sessions) -> None:
+    """Postgres was away, and then answers with a lock wait before all is well."""
+    clock = SkippingClock()
+    away = failing(sessions, GONE, 1)
+    ask_again = away.__call__
+
+    def then_a_lock_wait() -> AsyncSession:
+        if away.left == 0 and away.error is GONE:
+            away.error, away.left = OperationalError("", {}, ServerSaysError("55P03")), 1
+        return cast(AsyncSession, ask_again())
+
+    pace = make(cast(Any, then_a_lock_wait), clock)
+    await ask(pace)
+    assert sum(clock.sleeps) >= shared.AFTER_OUTAGE_SECONDS
 
 
 async def test_after_an_outage_a_refusal_is_recorded_before_anybody_asks(

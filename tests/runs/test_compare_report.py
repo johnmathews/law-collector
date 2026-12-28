@@ -13,6 +13,7 @@ def test_a_name_or_an_error_of_the_source_cannot_pose_as_a_command() -> None:
     result = Comparison("eu_cellar", "all", datetime(2026, 12, 28, tzinfo=UTC))
     result.items = [
         Item(State.MISSING, "a work; id", "nl", FALSE_COMMAND, FALSE_COMMAND),
+        Item(State.MISSING, FALSE_COMMAND, "nl", "", ""),
         Item(State.NO_DOCUMENT, "b", "", FALSE_COMMAND, FALSE_COMMAND),
     ]
     result.problems = [FALSE_COMMAND]
@@ -22,3 +23,4 @@ def test_a_name_or_an_error_of_the_source_cannot_pose_as_a_command() -> None:
     args = cli._parser().parse_args(shlex.split(command)[1:])
     assert (args.command, args.source, args.route) == ("backfill", "eu_cellar", "sparql")
     assert args.works == ["a work; id"]
+    assert "in no command, for the characters in their id: 1 works" in printed

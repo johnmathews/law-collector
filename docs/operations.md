@@ -139,12 +139,22 @@ out of the container's log. To see the documents a source's parser refused so fa
 docker logs lawc-backfill 2>&1 | grep -cE 'document failed at (parse|invalid_document)'
 ```
 
-**Stopping a backfill.** Stopping the container ends the process, not the run: a run
-stopped after discovery stays `succeeded` with no verdict and its staged items, and
-within five minutes the worker's dead-publish sweep publishes what it staged
-([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)). So stop it,
-then cancel its run straight away (`lawc run` printed its id; otherwise the newest run
-of the source):
+**Stopping a backfill.** A backfill that is told to stop while it collects closes its run as
+`cancelled` and ends with exit code 143. Four cases end otherwise:
+
+- **Stopped while it published:** the run stays `succeeded` with no verdict, and within five minutes the
+  worker's dead-publish sweep publishes what it staged
+  ([collectors §7](collectors.md#7-scheduling-locking-and-the-job-queue)).
+- **Killed by Docker, without a database, or stopped in the moment that its row was written** at the start
+  or the end: the run can still be `running`. When the end could not be confirmed, the log has the command
+  with the run's id.
+- **Stopped just after it published,** while the search index is tidied: the run is published, and the exit
+  code is still 143. `lawc runs cancel` then refuses, because nothing is left to stop.
+- **Stopped after a person had cancelled it** with `lawc runs cancel`, which can happen while Postgres is
+  away: the run keeps that person's reason, and the exit code is 1.
+
+So always run both commands. The second changes nothing when the run is cancelled already (the first log
+line has its `run_id`):
 
 ```bash
 docker stop -t 60 lawc-backfill
@@ -155,7 +165,12 @@ docker compose -f compose.prod.yml exec worker lawc runs cancel <run id> --reaso
 while the run or its publish is still going: wait for the container to stop and try
 again. It marks the run `cancelled` with `stats["cancelled"]` (`by`, `reason`, `at`),
 which the sweep and `lawc publish` never touch, and refuses a run that already has a
-verdict (exit 2). Its staged items go with the staging retention (§10.5). To collect the
+verdict (exit 2). While Postgres is away it says so (exit 1): run it again when the database is back.
+A run that waits for Postgres has lost its lock, so it can be cancelled then without being stopped
+first. It ends by itself, whatever it meets next, and keeps the reason you gave: nothing judges it or
+starts it again, and a stopping worker does not queue it. One moment is not covered: a worker that has to
+break off the run in the few milliseconds in which the run's row is closed queues it once more, and the next
+worker then collects it as a new run. Its staged items go with the staging retention (§10.5). To collect the
 window after all, start the backfill again.
 
 **A backfill that died.** When its container was killed (`docker inspect` says `OOMKilled`),
@@ -421,11 +436,11 @@ and go on alone. In production they never do. Wrong settings stop them everywher
 - **A lower ceiling in a new release.** A container that still runs an older image keeps the old
   ceiling. So set the lower rate with `lawc rates set` too.
 
-**When the log says `could not record that <host> refused a request`,** the worker was stopped while
-Postgres was away, and the other processes do not know of the refusal. Close the portal by hand with the
-command that the line names, with your name in place of `WHO`. A container of `lawc run` or
-`lawc backfill` does not write that line when it is stopped. So after an outage look in its log for
-`refused a request` too, and close the portal when `lawc rates` does not show it as closed.
+**When the log says `could not record that <host> refused a request`,** the worker, a run or a
+backfill was stopped while Postgres was away, or the database refused the record, and the other
+processes do not know of the refusal. When `lawc rates` does not show the portal as closed, close it by
+hand with the command that the line names, with your name in place of `WHO`. A process that was killed
+writes no such line. So after an outage look in its log for `refused a request` too.
 
 ## 3. Migrations
 

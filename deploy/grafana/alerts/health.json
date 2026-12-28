@@ -244,7 +244,12 @@
             "description": "lawc_fetch_host_closed is 1 while the portal is closed in fetch_host. The worker reads it every 30 seconds, so a portal that a backfill container closed shows up too. The query looks ten minutes back, so a deploy does not end the alert; it resolves ten minutes after the portal is opened. Every process stops asking it, and a run that needs it stops as failed. Its collected files stay for --reuse-run. law-collector docs/fetch-layer.md section 3 and docs/operations.md section 2."
           },
           "notification_settings": {
-            "receiver": "Pushover"
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "portal"
+            ]
           }
         },
         {
@@ -324,7 +329,12 @@
             "description": "lawc_fetch_host_pause_seconds is what is left of the pause in fetch_host. Fires while that is more than 3,600 seconds, the longest a run waits, and resolves in the last hour. law-collector docs/fetch-layer.md section 3.3 and docs/operations.md section 2.1."
           },
           "notification_settings": {
-            "receiver": "Pushover"
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "portal"
+            ]
           }
         },
         {
@@ -402,6 +412,91 @@
           "annotations": {
             "summary": "{{ $labels.portal }}: {{ $labels.said }}",
             "description": "lawc_fetch_trial_result is 1 for three hours after a trial held or ended, or until the next rate is set; then the alert resolves, which means nothing more. The worker writes the message (lawc.runs.rates_metrics). No rate goes up by itself. law-collector docs/operations.md section 2.1."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "portal"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-fetch-readings-old",
+          "title": "law-collector: portals not read",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 3600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "time() - min(max by (what) (max_over_time(lawc_fetch_portals_read_timestamp_seconds[1h])))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        900
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "the worker has not read the state of the portals for more than 15 minutes, or no worker answers, so a portal that closes meanwhile sends no message. Look at Postgres and at the worker's log; `lawc rates` shows the portals",
+            "description": "lawc_fetch_portals_read_timestamp_seconds is the time of the worker's last good reading of fetch_host and the record; it reads every 30 seconds, and the metric is 0 from the worker's start until its first reading. The query takes the last hour, so a worker that starts again and again is noticed, and a deploy sends nothing. Without any data for an hour the alert fires too. While readings fail, the portals' metrics keep their old values. law-collector docs/health.md section 8."
           },
           "notification_settings": {
             "receiver": "Pushover"

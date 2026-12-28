@@ -10,6 +10,7 @@ import asyncio
 import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -22,11 +23,16 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from lawc.collectors.registry import RegisteredSource, load_source_package
-from lawc.db.models import Run, RunKind
+from lawc.db.models import Run, RunKind, RunStatus
+from lawc.db.models.fetch import FetchHost
+from lawc.db.session import create_session_factory
 from lawc.fetch.errors import CallerReplacedError
 from lawc.health import Action, HealthEvaluator, TriageDecision
 from lawc.health.metrics import HealthMetrics
+from lawc.pipeline import service as pipeline_service
+from lawc.pipeline.publish import publish_run
 from lawc.pipeline.service import run_pipeline
+from lawc.runs.cancel import RunCancelledError, cancel_run
 from lawc.runs.locking import SourceBusyError, source_lock
 from lawc.runs.service import (
     CollectingSink,
@@ -287,6 +293,157 @@ async def test_a_run_stops_when_another_run_came_and_went(
     assert outcome.status == "failed"
     assert "lost its run lock" in (outcome.error or "")
     assert asked(toy_api) == ["/changes", "/docs/A.json"]
+
+
+async def test_a_run_that_a_person_cancelled_during_an_outage_stays_cancelled(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi", other: AsyncEngine
+) -> None:
+    """The lock went with its connection, so `lawc runs cancel` finds it free. Nothing may
+    call the run failed after that: a run that failed this way is started again."""
+    toy_api.add("A")
+    toy_api.add("B")
+
+    async def cancel() -> None:
+        await lose_the_lock(other)
+        await cancel_run(other, create_session_factory(other), 1, reason="wrong window")
+
+    decisions: list[TriageDecision] = []
+
+    async def triaged(decision: TriageDecision) -> None:
+        decisions.append(decision)
+
+    health = HealthEvaluator(metrics=HealthMetrics(CollectorRegistry()), on_triage=triaged)
+    env = at(run_env, toy_api, {"A": cancel})
+    with pytest.raises(RunCancelledError, match="run 1 was cancelled by hand"):
+        await run_pipeline(env, toy, kind=RunKind.SCHEDULED, verdicts=health)
+    [run] = await _runs(run_env)
+    assert (run.status, run.verdict) == (RunStatus.CANCELLED, None)
+    assert run.stats["cancelled"]["reason"] == "wrong window"
+    assert run.stats["fetch_outcomes"] == {"ok": 2}  # what it did stays known
+    assert decisions == []
+    assert asked(toy_api) == ["/changes", "/docs/A.json"]
+    async with source_lock(other, 1, "toy_source"):
+        pass
+
+
+async def _cancel_by_hand(other: AsyncEngine) -> None:
+    await lose_the_lock(other)
+    await cancel_run(other, create_session_factory(other), 1, reason="wrong window")
+
+
+def _watched() -> tuple[HealthEvaluator, list[TriageDecision]]:
+    decisions: list[TriageDecision] = []
+
+    async def triaged(decision: TriageDecision) -> None:
+        decisions.append(decision)
+
+    metrics = HealthMetrics(CollectorRegistry())
+    return HealthEvaluator(metrics=metrics, on_triage=triaged), decisions
+
+
+async def _assert_the_persons_end(env: RunEnvironment, decisions: list[TriageDecision]) -> None:
+    [run] = await _runs(env)
+    assert (run.status, run.error, run.verdict) == (RunStatus.CANCELLED, None, None)
+    assert run.stats["cancelled"]["reason"] == "wrong window"
+    assert decisions == [], "triage would run it again, or open an incident"
+
+
+REPLIES: dict[str, tuple[str, int, dict[str, str]]] = {
+    "a refusal": ("/docs/A.json", 403, {}),
+    "a pause that is too long": ("/changes", 503, {"retry-after": "7200"}),
+    "a list that is gone": ("/changes", 404, {}),
+    "an error of the database": ("/docs/A.json", 200, {}),
+    "a signal to stop": ("/docs/A.json", 200, {}),
+}
+
+
+@pytest.mark.parametrize("ending", REPLIES)
+async def test_whatever_ends_a_run_that_a_person_cancelled_it_stays_cancelled(
+    ending: str,
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    other: AsyncEngine,
+) -> None:
+    """The person cancels it while its last request is on its way, so what comes back ends the
+    run before it looks at its lock again."""
+    toy_api.add("A")
+    toy_api.add("B")
+    path, status, headers = REPLIES[ending]
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path != path:
+            return await toy_api.handle(request)
+        await _cancel_by_hand(other)
+        if ending == "an error of the database":
+            async with other.begin() as connection:
+                await connection.execute(text("ALTER TABLE fetch_state RENAME TO gone"))
+        if ending == "a signal to stop":
+            running.cancel()
+            await asyncio.sleep(0)
+        return httpx2.Response(status, headers=headers, content=toy_api.documents["A"])
+
+    health, decisions = _watched()
+    env = replace(run_env, transport=httpx2.MockTransport(handle))
+    running = asyncio.create_task(run_pipeline(env, toy, kind=RunKind.SCHEDULED, verdicts=health))
+    with pytest.raises(RunCancelledError, match="run 1 was cancelled by hand"):
+        await running
+    await _assert_the_persons_end(run_env, decisions)
+    async with run_env.session_factory() as session:
+        [host] = await session.scalars(select(FetchHost).where(FetchHost.last_at.is_not(None)))
+    assert (host.closed_at is not None) == (status == 403)  # a refusal still closes the portal
+
+
+async def test_a_run_that_a_person_cancelled_before_its_publish_is_not_judged(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    other: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The run has just succeeded, and the lock goes with its connection before the publish."""
+    toy_api.add("A")
+
+    async def cancelled_first(*args: Any, **options: Any) -> Any:
+        await _cancel_by_hand(other)
+        return await publish_run(*args, **options)
+
+    monkeypatch.setattr(pipeline_service, "publish_run", cancelled_first)
+    health, decisions = _watched()
+    with pytest.raises(RunCancelledError, match="run 1 was cancelled by hand"):
+        await run_pipeline(run_env, toy, kind=RunKind.SCHEDULED, verdicts=health)
+    await _assert_the_persons_end(run_env, decisions)
+
+
+@pytest.mark.parametrize("deaths", [0, 1])
+async def test_a_run_that_a_person_cancelled_is_not_published_again(
+    deaths: int,
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    other: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Also not when it was quarantined for a publish that died too often (`deaths`)."""
+    toy_api.add("A")
+    await run_source(run_env, toy, kind=RunKind.MANUAL)  # succeeded, with no verdict
+    pending = pipeline_service._pending
+
+    async def cancelled_after(*args: Any) -> Any:
+        found = await pending(*args)
+        await _cancel_by_hand(other)
+        return replace_attempts(found, deaths)
+
+    def replace_attempts(found: Any, attempts: int) -> Any:
+        return found._replace(attempts=attempts)
+
+    monkeypatch.setattr(pipeline_service, "_pending", cancelled_after)
+    health, decisions = _watched()
+    again = await pipeline_service.republish_run(
+        run_env, toy, 1, provider=health, retention=timedelta(days=3), limit=1
+    )
+    assert (again.status, again.publish) == ("not_pending", None)
+    await _assert_the_persons_end(run_env, decisions)
 
 
 async def test_the_check_of_the_runs_own_row_is_not_skipped_when_it_fails_once(

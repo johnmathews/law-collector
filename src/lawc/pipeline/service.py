@@ -36,6 +36,7 @@ from lawc.db.models import Run, RunKind, RunStatus
 from lawc.pipeline.publish import PublishOutcome, publish_run, quarantine_unpublished
 from lawc.pipeline.staging import StagingSink, staging_cutoff
 from lawc.pipeline.verdicts import Verdict, VerdictProvider, default_verdict_provider
+from lawc.runs.cancel import RunCancelledError
 from lawc.runs.locking import SourceBusyError
 from lawc.runs.service import (
     RunEnvironment,
@@ -283,6 +284,9 @@ async def republish_run(
                 log.warning("republish cancelled: its attempt is not counted", extra=extra)
                 raise
             return Republished(run_id, "published", outcome)
+    except RunCancelledError as by_hand:  # after `_pending` looked
+        log.warning("%s", by_hand, extra={"source": source.key, "run_id": run_id})
+        return Republished(run_id, "not_pending")
     except SourceBusyError:
         log.info(
             "republish skipped: a run or publish of the source holds its lock",

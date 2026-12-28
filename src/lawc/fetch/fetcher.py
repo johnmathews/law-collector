@@ -328,24 +328,25 @@ class Fetcher:
     ) -> _Response:
         """Send the request and read its body, up to the host's size limit.
 
-        A refusal counts from its status and headers, or from the start of its page. What
-        happens to the rest of its body does not matter. `tell` is called here only when the
-        fetch is cancelled meanwhile; the caller reports every answer that is returned."""
+        A refusal counts from its status and headers, or from the start of its page, and so
+        does an answer that asks for less (a 429, a Retry-After). What happens to the rest of
+        the body does not matter. `tell` is called here only when the fetch is cancelled
+        meanwhile; the caller reports every answer that is returned."""
         started = self._clock.monotonic()
         raw: httpx2.Response | None = None
         first_byte: float | None = None
         start = bytearray()
 
-        def refused_so_far() -> _Response | None:
+        def said_so_far(broken_by: BaseException) -> _Response | None:
             if raw is None:
                 return None
             outcome, reason = classify(
                 raw.status_code, raw.headers, bytes(start), policy, conditional=conditional
             )
-            if outcome is not FetchOutcome.BLOCKED:
-                return None
-            self._metrics.exchange(host, raw.status_code, self._clock.monotonic() - started)
-            return _Response(
+            if half := outcome.is_success:  # the host declares this status: not with half a body
+                outcome = FetchOutcome.ERROR
+                reason = f"HTTP {raw.status_code} broke off in its body: {_named(broken_by)}"
+            said = _Response(
                 url=url,
                 attempts=0,
                 status=raw.status_code,
@@ -354,7 +355,13 @@ class Fetcher:
                 body=bytes(start),
                 outcome=outcome,
                 reason=reason,
+                retryable=outcome is not FetchOutcome.BLOCKED
+                and (half or raw.status_code in policy.retry.retry_statuses),
             )
+            if not (outcome is FetchOutcome.BLOCKED or _answer(said).asks_for_less):
+                return None
+            self._metrics.exchange(host, raw.status_code, self._clock.monotonic() - started)
+            return said
 
         body, refusal = b"", None
         try:
@@ -369,15 +376,13 @@ class Fetcher:
                 except _BodyRefusedError as error:
                     refusal = str(error)
         except (httpx2.RequestError, TimeoutError) as error:
-            if (refused := refused_so_far()) is not None:
-                return refused
+            if (said := said_so_far(error)) is not None:
+                return said
             self._metrics.exchange(host, None, self._clock.monotonic() - started)
-            return _Response(
-                url=url, attempts=0, reason=f"{type(error).__name__}: {error}", retryable=True
-            )
-        except asyncio.CancelledError:
-            if (refused := refused_so_far()) is not None:
-                await tell(refused)
+            return _Response(url=url, attempts=0, reason=_named(error), retryable=True)
+        except asyncio.CancelledError as stop:
+            if (said := said_so_far(stop)) is not None:
+                await tell(said)
             raise
         self._metrics.exchange(host, raw.status_code, self._clock.monotonic() - started)
         outcome, reason = classify(
@@ -495,6 +500,10 @@ def _retry_after(response: _Response) -> float | None:
     except (TypeError, ValueError, OverflowError):
         return None
     return min(max(0.0, seconds), MAX_PAUSE_SECONDS)
+
+
+def _named(error: BaseException) -> str:
+    return f"{type(error).__name__}: {error}"
 
 
 def _answer(response: _Response) -> Answer:

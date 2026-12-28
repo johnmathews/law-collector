@@ -96,6 +96,7 @@ from lawc.fetch.metrics import FetchMetrics
 from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, MemoryPace, Pace, Patience
 from lawc.fetch.result import Integrity
 from lawc.fetch.shared import SharedPace
+from lawc.runs.cancel import RunCancelledError
 from lawc.runs.fetch_state import DbFetchState
 from lawc.runs.locking import SourceBusyError, SourceLock, source_lock
 
@@ -573,7 +574,8 @@ async def _still_ours(env: RunEnvironment, lock: SourceLock, run_id: int, host: 
     """Make sure that this run still has its lock, and that no other run came meanwhile.
 
     A run waits for a Postgres that is away, and Postgres drops the lock with its connection.
-    Another run that starts then closes this one's row as abandoned (`_close_abandoned`)."""
+    Another run that starts then closes this one's row as abandoned (`_close_abandoned`), and
+    `lawc runs cancel` can cancel it."""
     why = ""
     try:
         if not await lock.keep():
@@ -584,6 +586,8 @@ async def _still_ours(env: RunEnvironment, lock: SourceLock, run_id: int, host: 
             lock.confirm()
             log.warning("run %d took its run lock again", run_id)
             return
+        if status == RunStatus.CANCELLED:
+            raise RunCancelledError(run_id, host)
         why = "another run of the source closed this one meanwhile"
     except SourceBusyError:
         why = "the lock is taken now: by another run, or still by the lost connection"
@@ -662,22 +666,25 @@ async def _finish_run(
     stats: dict[str, Any],
     error: str | None,
 ) -> None:
+    """Close the run's row, whatever ended the run: the one place where that happens.
+
+    A person can cancel a run whose lock went with its connection (`lawc runs cancel`). That
+    stays its end, with the person's reason: only what the run did is added, and
+    RunCancelledError says so to the caller, who then neither judges it nor runs it again."""
     async with env.session_factory.begin() as session:
-        await session.execute(
-            update(Run)
-            .where(Run.id == run_id)
-            .values(
-                status=status,
-                finished_at=func.now(),
-                discovered_count=tally.discovered,
-                fetched_count=tally.fetched,
-                parsed_count=tally.parsed,
-                failed_count=tally.failed,
-                schema_versions=storable(dict(tally.schema_versions)),
-                stats=storable(stats),
-                error=error,
-            )
-        )
+        run = await session.get_one(Run, run_id, with_for_update=True)
+        now = await session.scalar(select(func.now()))
+        by_hand = run.status is RunStatus.CANCELLED
+        run.discovered_count = tally.discovered
+        run.fetched_count = tally.fetched
+        run.parsed_count = tally.parsed
+        run.failed_count = tally.failed
+        run.schema_versions = storable(dict(tally.schema_versions))
+        run.stats = {**storable(stats), **(run.stats if by_hand else {})}
+        if not by_hand:
+            run.status, run.error, run.finished_at = status, error, now
+    if by_hand:
+        raise RunCancelledError(run_id)
 
 
 def _stats(
@@ -856,6 +863,7 @@ async def run_source(
         http: SourceHttp | None = None
         status, error = RunStatus.SUCCEEDED, None
         stopped: dict[str, str] = {}
+        ending: BaseException | None = None
         try:
             async with Fetcher(
                 source.config.host_policies(),
@@ -878,11 +886,8 @@ async def run_source(
                     await tally.handle(collector, ref)
                     tally.log_progress(env.progress)
             await still_ours()  # before the row says that it can be published
-        except (asyncio.CancelledError, KeyboardInterrupt):
-            stats = _stats(env, tally, http, route_name, since, window, works)
-            await _finish_run(env, run_id, RunStatus.CANCELLED, tally, stats, "cancelled")
-            RUNS.labels(source.key, kind.value, RunStatus.CANCELLED.value).inc()
-            raise
+        except (asyncio.CancelledError, KeyboardInterrupt, RunCancelledError) as stop:
+            status, error, ending = RunStatus.CANCELLED, "cancelled", stop
         except Exception as caught:
             status, error = RunStatus.FAILED, storable(_describe(caught))
             log.warning("run failed: %s", error, extra={"source": source.key, "run_id": run_id})
@@ -891,7 +896,25 @@ async def run_source(
                 _count_not_sent(http, caught)
 
         stats = _stats(env, tally, http, route_name, since, window, works) | stopped
-        await _finish_run(env, run_id, status, tally, stats, error)
+        try:
+            await _finish_run(env, run_id, status, tally, stats, error)
+        except RunCancelledError as by_hand:
+            log.warning("%s", by_hand, extra={"source": source.key, "run_id": run_id})
+            RUNS.labels(source.key, kind.value, RunStatus.CANCELLED.value).inc()
+            raise
+        except (Exception, asyncio.CancelledError) as why:
+            log.error(
+                "the end of run %d could not be confirmed (%s); when the database is there, "
+                "`lawc runs cancel %d` closes it if it is still open",
+                run_id,
+                type(why).__name__,
+                run_id,
+                extra={"source": source.key, "run_id": run_id},
+            )
+            raise
+        if ending is not None:
+            RUNS.labels(source.key, kind.value, status.value).inc()
+            raise ending
 
     drift = tally.drift()
     for version, count in drift.items():

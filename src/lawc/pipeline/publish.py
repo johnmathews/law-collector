@@ -188,6 +188,23 @@ async def _lock_run(session: AsyncSession, run_id: int) -> _LockedRun | None:
     return _LockedRun(facts=facts, verdict=verdict, verdict_reason=row.verdict_reason)
 
 
+async def _lock_to_judge(session: AsyncSession, run_id: int) -> RunFacts:
+    """The run, its row locked, if it still waits for a verdict; else raises why not."""
+    locked = await _lock_run(session, run_id)
+    if locked is None:
+        raise UnknownRunError(run_id)
+    if locked.facts.status is RunStatus.RUNNING:
+        raise RunNotFinishedError(run_id)
+    if locked.facts.status is RunStatus.CANCELLED:
+        # Imported here, not at the top: lawc.runs imports lawc.pipeline.
+        from lawc.runs.cancel import RunCancelledError
+
+        raise RunCancelledError(run_id)
+    if locked.verdict is not None:
+        raise RunAlreadyJudgedError(run_id, locked.verdict.value)
+    return locked.facts
+
+
 async def _source_lock(session: AsyncSession, source_id: int) -> None:
     await session.execute(select(func.pg_advisory_xact_lock(PUBLISH_LOCK_CLASS, source_id)))
 
@@ -354,21 +371,16 @@ async def publish_run(
 ) -> PublishOutcome:
     """Judge a finished run and publish its staged items if the verdict is publishable.
 
-    Raises `UnknownRunError`, `RunNotFinishedError` or `RunAlreadyJudgedError` (nothing
-    is written then). A run that a `ScreeningProvider` rejects on its own statistics is
-    never applied. A staged item that cannot be applied, or a provider that raises, gives
-    the verdict `quarantined`. The health gauges are set from the stored verdict after the
-    commit; a transaction that fails moves none of them.
+    Raises `UnknownRunError`, `RunNotFinishedError`, `RunAlreadyJudgedError`, or
+    `RunCancelledError` for a run that a person cancelled (nothing is written then).
+
+    A run that a `ScreeningProvider` rejects on its own statistics is never applied. A
+    staged item that cannot be applied, or a provider that raises, gives the verdict
+    `quarantined`. The health gauges are set from the stored verdict after the commit; a
+    transaction that fails moves none of them.
     """
     async with session_factory() as session, session.begin():
-        locked = await _lock_run(session, run_id)
-        if locked is None:
-            raise UnknownRunError(run_id)
-        run = locked.facts
-        if run.status is RunStatus.RUNNING:
-            raise RunNotFinishedError(run_id)
-        if locked.verdict is not None:
-            raise RunAlreadyJudgedError(run_id, locked.verdict.value)
+        run = await _lock_to_judge(session, run_id)
         await _source_lock(session, run.source_id)
 
         changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
@@ -427,18 +439,11 @@ async def quarantine_unpublished(
     For a run whose publish died again and again (docs/pipeline.md §8): publishing it
     once more would die too. Nothing is published and the staged items stay. The health
     metrics count it as a failed apply (`check="apply"`), so the verdict gauge, and the
-    "run quarantined" alert, show it. Raises `UnknownRunError`, `RunNotFinishedError` or
-    `RunAlreadyJudgedError` as `publish_run` does.
+    "run quarantined" alert, show it. Raises what `publish_run` raises for a run that does
+    not wait for a verdict.
     """
     async with session_factory() as session, session.begin():
-        locked = await _lock_run(session, run_id)
-        if locked is None:
-            raise UnknownRunError(run_id)
-        run = locked.facts
-        if run.status is RunStatus.RUNNING:
-            raise RunNotFinishedError(run_id)
-        if locked.verdict is not None:
-            raise RunAlreadyJudgedError(run_id, locked.verdict.value)
+        run = await _lock_to_judge(session, run_id)
         await _source_lock(session, run.source_id)
         changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
         verdict = Verdict(RunVerdict.QUARANTINED, reason)

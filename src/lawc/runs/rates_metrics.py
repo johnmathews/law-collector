@@ -34,6 +34,12 @@ CAUSE_LIMIT = 200
 PROBLEM_DAYS = 7
 _KINDS = ("server_error", "no_answer", "told_to_wait", "refused", "other")
 
+PORTALS_READ = Gauge(
+    "lawc_fetch_portals_read_timestamp_seconds",
+    "When the worker last read the portals from the tables: which are closed, and their pace. "
+    "0 until its first reading.",
+    ["what"],
+)
 HOST_CLOSED = Gauge(
     "lawc_fetch_host_closed",
     "1 while no request may go to the portal (fetch_host.closed_at), else 0.",

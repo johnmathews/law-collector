@@ -1,9 +1,10 @@
 """`lawc runs cancel <run_id>`: end a run that was stopped by hand, so nothing publishes it.
 
-Stopping a backfill's one-off container (`docker stop`) ends its process but not its run:
-a run stopped after discovery is left `succeeded`, with no verdict and with its staged
-items, which is exactly what the dead-publish sweep (`lawc.runs.jobs.find_dead_publishes`)
-looks for, and within five minutes the worker would publish what it staged. `cancel_run`
+A backfill's one-off container that is stopped (`docker stop`) while it collects closes its
+run itself. One stopped while it publishes leaves the run `succeeded`, with no verdict and
+with its staged items, which is exactly what the dead-publish sweep
+(`lawc.runs.jobs.find_dead_publishes`) looks for, and within five minutes the worker would
+publish what it staged. A killed one leaves it `running`. `cancel_run`
 marks such a run `cancelled`, which the sweep, `lawc publish` and the publish job's
 `republish_run` all leave alone (they only take `succeeded` runs with no verdict).
 
@@ -26,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lawc.db.models import Run, RunStatus, Source
+from lawc.fetch.errors import CallerReplacedError
 from lawc.runs.locking import source_lock
 
 log = logging.getLogger("lawc.runs")
@@ -40,6 +42,16 @@ class UnknownRunError(LookupError):
     def __init__(self, run_id: int) -> None:
         self.run_id = run_id
         super().__init__(f"there is no run with id {run_id}; `lawc run` prints it as run_id")
+
+
+class RunCancelledError(CallerReplacedError):
+    """A person cancelled this run while it waited for a database that was away: its run lock
+    was gone, so `cancel_run` found it free. The run stops, and nothing judges it."""
+
+    def __init__(self, run_id: int, host: str = "") -> None:
+        self.run_id = run_id
+        msg = f"run {run_id} was cancelled by hand, so it stops and nothing of it is published"
+        super().__init__(host, msg)
 
 
 class CancelRefusedError(ValueError):
@@ -139,4 +151,11 @@ async def cancel_run(
     return Cancelled(run_id, key, was, changed=True, record=record)
 
 
-__all__ = ["CANCELLED", "CancelRefusedError", "Cancelled", "UnknownRunError", "cancel_run"]
+__all__ = [
+    "CANCELLED",
+    "CancelRefusedError",
+    "Cancelled",
+    "RunCancelledError",
+    "UnknownRunError",
+    "cancel_run",
+]

@@ -42,6 +42,7 @@ import asyncio
 import contextlib
 import logging
 import time
+from collections import defaultdict
 from collections.abc import AsyncIterator, Callable, Iterable
 from typing import Any
 
@@ -68,7 +69,7 @@ from lawc.runs.jobs import (
     recover_stalled_jobs,
 )
 from lawc.runs.rates import policies_by_host
-from lawc.runs.rates_metrics import show_closed, show_pace
+from lawc.runs.rates_metrics import PORTALS_READ, show_closed, show_pace
 from lawc.runs.service import RunEnvironment
 from lawc.webhooks.jobs import DISPATCH_QUEUE, WEBHOOK_QUEUE
 from lawc.webhooks.runtime import WebhookRuntime
@@ -78,6 +79,8 @@ log = logging.getLogger("lawc.worker")
 SCHEMA_POLL_SECONDS = 5.0
 PORTALS_SECONDS = 30.0
 PORTALS_READ_SECONDS = 10.0
+PORTALS_STUCK = 3
+"""How many readings of a kind may hang at once. Each can hold a connection."""
 
 
 class QueueSchemaMissingError(RuntimeError):
@@ -183,16 +186,33 @@ async def restore_verdict_gauges(
 
 
 async def show_portals(
-    sessions: async_sessionmaker[AsyncSession], policies: dict[str, HostPolicy]
+    sessions: async_sessionmaker[AsyncSession],
+    policies: dict[str, HostPolicy],
+    hanging: defaultdict[str, set[asyncio.Task[object]]] | None = None,
 ) -> None:
     """Set the metrics of each portal; a failure is logged, and they keep their values.
-    A read that waits for an answer stops too, or it would hide a portal that closes meanwhile.
-    A database that falls silent while the session closes can still hold it up."""
-    for show in (show_closed, show_pace):  # the closed portals first, and by themselves
+
+    A reading that takes too long is cancelled and left behind, not waited for: when the
+    database falls silent while a session closes, a cancel does not end it for a while.
+    `hanging` remembers those from one pass to the next."""
+    hanging = defaultdict(set) if hanging is None else hanging
+    # The closed portals first, and by themselves.
+    for what, show in (("closed", show_closed), ("pace", show_pace)):
+        if len(hanging[what]) >= PORTALS_STUCK:
+            log.warning("the portals' metrics not read: %d readings hang", len(hanging[what]))
+            continue
+        reading: asyncio.Task[object] = asyncio.create_task(show(sessions, policies))
+        hanging[what].add(reading)
+        reading.add_done_callback(hanging[what].discard)
         try:
-            async with asyncio.timeout(PORTALS_READ_SECONDS):
-                await show(sessions, policies)
-        except Exception as error:  # the worker still collects; the next pass tries again
+            ended, _ = await asyncio.wait({reading}, timeout=PORTALS_READ_SECONDS)
+        finally:
+            reading.cancel()
+        # The worker still collects after an error; the next pass tries again.
+        error = reading.exception() if ended else TimeoutError("no answer from the database")
+        if error is None:
+            PORTALS_READ.labels(what).set_to_current_time()
+        else:
             log.warning("the portals' metrics not read: %s: %s", type(error).__name__, error)
 
 
@@ -205,12 +225,14 @@ async def portals_shown(
     """Keep the metrics of each portal right while the worker runs. A backfill container is
     not scraped, so the worker reads from the tables what every process wrote."""
 
+    hanging: defaultdict[str, set[asyncio.Task[object]]] = defaultdict(set)
+
     async def watch() -> None:
         while True:
             await asyncio.sleep(every)
-            await show_portals(sessions, policies)
+            await show_portals(sessions, policies, hanging)
 
-    await show_portals(sessions, policies)
+    await show_portals(sessions, policies, hanging)
     watching = asyncio.create_task(watch(), name="lawc portals")
     try:
         yield
@@ -321,6 +343,8 @@ async def run_worker(
         healer=lambda: healer,
         maintenance=Maintenance(settings=settings, sessions=environment.session_factory),
     )
+    for what in ("closed", "pace"):  # nothing read yet, also while it waits for Postgres
+        PORTALS_READ.labels(what).set(0)
     server = start_metrics_server(settings.metrics_port)
     try:
         log.info(

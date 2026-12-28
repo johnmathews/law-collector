@@ -806,8 +806,8 @@ recover. Both are short, so triage waits seconds behind them at most.
   back; one queued before the retention cutoff and run after it does nothing. A dead run job is recovered first, in the same pass, so its
   lock no longer hides the source. `lawc publish <run_id>` does the same by hand, with
   no cap ([pipeline §8](pipeline.md#8-held-and-quarantined-runs)). A run a person
-  stopped on purpose (`docker stop` on a backfill's one-off container) looks the same,
-  so `lawc runs cancel <run_id>` (W34, `lawc.runs.cancel`) marks it `cancelled` under
+  stopped on purpose while it published (`docker stop` on a backfill's one-off container) looks
+  the same; one stopped while it collected closes itself as `cancelled`. So `lawc runs cancel <run_id>` (W34, `lawc.runs.cancel`) marks it `cancelled` under
   the source's run lock: the sweep, a publish job already queued for it and `lawc
   publish` all take only `succeeded` runs with no verdict, so none publishes it. It
   refuses while the lock is held, and a run that already has a verdict
@@ -857,7 +857,7 @@ On SIGTERM or SIGINT all five of its workers take no new job and give the jobs i
 rest: a run is closed `cancelled`, and its job queues the same run again as a new job
 before it ends `aborted`, so the next worker reruns it at once and a deploy never counts
 as a stall. A run already waiting covers it instead. An abort someone asked for is not
-queued again. The production Compose file gives the worker 60 seconds in all
+queued again, and neither is a run that a person cancelled (`lawc runs cancel`). The production Compose file gives the worker 60 seconds in all
 ([operations §2](operations.md#2-deploying-and-upgrading)). A queue's worker that
 breaks, or stops when no stop was asked for, stops the others and the process, so
 Docker restarts the worker instead of leaving that queue unserved.

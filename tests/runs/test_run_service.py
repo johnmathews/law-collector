@@ -8,17 +8,22 @@ leaves `verdict` NULL for W10 and writes no expressions (W6).
 
 import asyncio
 import json
+import re
+import shlex
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from prometheus_client import REGISTRY
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 
+from lawc import cli
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.base import DocRef, DocRefKind
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, FetchOutcome, FetchState, RawSnapshot, Run, RunKind, Source
+from lawc.runs import service
 from lawc.runs.service import (
     CollectingSink,
     RunEnvironment,
@@ -420,6 +425,40 @@ async def test_off_policy_hosts_and_invalid_documents_are_counted_not_fatal(
     invalid = [f for f in run.stats["failed_documents"] if f["stage"] == "invalid_document"]
     assert "language" in invalid[0]["reason"]
     assert run.schema_versions == {"toy-1": 2}
+
+
+@pytest.mark.parametrize("stopped", ["", "while it collects", "while it closes"])
+async def test_a_run_that_cannot_be_closed_names_the_command_with_its_own_id(
+    stopped: str,
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await run_source(run_env, toy, kind=RunKind.MANUAL)  # so that this one is run 2
+    toy_api.feed_gate = asyncio.Event()
+
+    async def away(*args: object) -> None:
+        if stopped == "while it closes":
+            running.cancel()
+            await asyncio.sleep(10)
+        raise OperationalError("UPDATE run", {}, Exception("the database is starting up"))
+
+    monkeypatch.setattr(service, "_finish_run", away)
+    toy_api.feed_entered.clear()
+    running = asyncio.create_task(run_source(run_env, toy, kind=RunKind.MANUAL))
+    await asyncio.wait_for(toy_api.feed_entered.wait(), timeout=10)
+    if stopped == "while it collects":
+        running.cancel()
+    toy_api.feed_gate.set()
+    ended = asyncio.CancelledError if stopped == "while it closes" else OperationalError
+    with pytest.raises(ended):
+        await running
+    [line] = [r.getMessage() for r in caplog.records if "could not be confirmed" in r.getMessage()]
+    [command] = re.findall(r"`(lawc [^`]+)`", line)
+    args = cli._parser().parse_args(shlex.split(command)[1:])
+    assert (args.command, args.runs_command, args.run_id) == ("runs", "cancel", 2)
 
 
 async def test_a_cancelled_run_is_closed_as_cancelled(

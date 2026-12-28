@@ -399,5 +399,8 @@ def report(result: Comparison, named_works: tuple[str, int]) -> Iterator[str]:
             said = (item.state, item.work, item.language, item.name, item.note)
             yield "\t".join(map(one_line, said))
     route, longest = named_works
-    for works in batched(sorted({item.work for item in missing}), longest, strict=False):
+    named = {item.work for item in missing}
+    if odd := {work for work in named if not work.isprintable()}:  # a line break, say
+        yield f"in no command, for the characters in their id: {len(odd)} works"
+    for works in batched(sorted(named - odd), longest, strict=False):
         yield shlex.join(("lawc", "backfill", result.source, "--route", route, "--works", *works))

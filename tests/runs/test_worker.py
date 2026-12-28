@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import logging
 import shutil
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
@@ -19,7 +20,7 @@ from alembic import command
 from alembic.config import Config
 from procrastinate.jobs import Status
 from prometheus_client import REGISTRY, CollectorRegistry
-from sqlalchemy import delete, update
+from sqlalchemy import delete, func, update
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -45,6 +46,7 @@ from lawc.healer.incidents import (
 from lawc.health.metrics import LAST_GOOD
 from lawc.runs import worker as worker_module
 from lawc.runs.jobs import STALLED_TASK, conninfo_from_url, create_app
+from lawc.runs.rates_metrics import PORTALS_READ
 from lawc.runs.worker import QueueSchemaMissingError, queue_workers, wait_for_queue_schema
 
 
@@ -381,6 +383,7 @@ async def test_the_worker_restores_the_verdict_gauge_of_its_enabled_sources(
 
 
 HOST_CLOSED = "lawc_fetch_host_closed"
+READ_AT = "lawc_fetch_portals_read_timestamp_seconds"
 
 
 async def test_the_worker_shows_which_portals_are_closed_and_keeps_looking(
@@ -487,6 +490,83 @@ async def test_a_closed_portal_is_shown_also_when_the_other_metrics_fail_or_hang
         await engine.dispose()
     assert REGISTRY.get_sample_value(HOST_CLOSED, {"portal": host}) == 1
     assert ("TimeoutError" if hangs else "a mistake") in caplog.text
+
+
+async def test_a_reading_that_cannot_be_ended_holds_up_neither_the_next_nor_the_worker(
+    caplog: pytest.LogCaptureFixture, fresh_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A database that falls silent while the session closes: a cancel does not end that."""
+    host = f"{uuid.uuid4().hex}.example"
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    sessions = async_sessionmaker(engine)
+    let_go = asyncio.Event()
+    started = 0
+
+    async def deaf(*_: object) -> None:
+        nonlocal started
+        started += 1
+        while not let_go.is_set():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(0.2)
+
+    monkeypatch.setattr(worker_module, "show_pace", deaf)
+    monkeypatch.setattr(worker_module, "PORTALS_READ_SECONDS", 0.05)
+    policies = {host: HostPolicy(accept="*/*")}
+    read = {"what": "pace"}
+    before = REGISTRY.get_sample_value(READ_AT, read)
+    try:
+        async with sessions.begin() as session:
+            session.add(FetchHost(host=host))
+        async with asyncio.timeout(20):
+            async with worker_module.portals_shown(sessions, policies, every=0.05):
+                try:
+                    await asyncio.sleep(0.5)
+                    assert started == worker_module.PORTALS_STUCK, "hanging readings pile up"
+                    assert REGISTRY.get_sample_value(READ_AT, read) == before
+                    closed = {"closed_by": "run 9", "closed_reason": "a bot check"}
+                    async with sessions.begin() as session:
+                        await session.execute(
+                            update(FetchHost).values(closed_at=func.now(), **closed)
+                        )
+                    while REGISTRY.get_sample_value(HOST_CLOSED, {"portal": host}) != 1:
+                        await asyncio.sleep(0.05)
+                finally:
+                    let_go.set()
+    finally:
+        await engine.dispose()
+    assert "TimeoutError" in caplog.text
+
+
+async def test_a_worker_that_has_read_nothing_yet_says_so_from_its_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """While Postgres is away it waits, for hours perhaps. A metric that is missing then would
+    send no message."""
+    seen: list[float | None] = []
+
+    async def waiting(conninfo: str) -> None:
+        seen.extend(REGISTRY.get_sample_value(READ_AT, {"what": w}) for w in ("closed", "pace"))
+        raise QueueSchemaMissingError("the database is unreachable")
+
+    for what in ("closed", "pace"):
+        PORTALS_READ.labels(what).set(5)  # another test's, in this process
+    monkeypatch.setattr(worker_module, "wait_for_queue_schema", waiting)
+    settings = Settings(_env_file=None, env="local", metrics_port=0)
+    with pytest.raises(QueueSchemaMissingError):
+        await worker_module.run_worker(settings, Registry([]), wait=False)
+    assert seen == [0, 0]
+
+
+async def test_the_metrics_say_when_the_portals_were_read(fresh_database_url: str) -> None:
+    """During an outage they keep their values, and look as good as new."""
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    before = time.time()
+    try:
+        await worker_module.show_portals(async_sessionmaker(engine), {})
+        for what in ("closed", "pace"):
+            assert (REGISTRY.get_sample_value(READ_AT, {"what": what}) or 0) >= before
+    finally:
+        await engine.dispose()
 
 
 async def test_a_verdict_gauge_that_cannot_be_read_does_not_stop_the_worker(

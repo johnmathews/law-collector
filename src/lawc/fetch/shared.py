@@ -60,6 +60,12 @@ AFTER_OUTAGE_SECONDS = 25.0
 that another process met meanwhile is recorded first: its last try can hang for
 `DATABASE_TRY_SECONDS` and ten more, in which psycopg tries to cancel it, and the next comes
 `REFUSAL_RETRY_SECONDS` later."""
+AFTER_AN_ERROR_SECONDS: Final = 3.0
+"""The same after an error that Postgres answered with, such as a full disk: no try hangs then,
+so the refusal of another process follows within a second or two."""
+_NOT_THERE: Final = ("08", "57P01", "57P02", "57P03", "53300")
+"""How the SQLSTATE of an outage starts: a broken connection, a server that stops or starts,
+or that takes no more connections."""
 LATE_TURNS: Final = 3
 """How many turns in a row are given up for being late. When every commit is slow, the row it
 holds keeps the requests apart."""
@@ -193,8 +199,8 @@ class SharedPace:
         self._charged: dict[str, datetime] = {}
         self._warned: defaultdict[str, set[int]] = defaultdict(set)
         self._late: defaultdict[str, int] = defaultdict(int)  # late turns in a row, by host
-        self._away = False  # whether the last try of any request found no database
-        self._back_at: float | None = None  # when the database was back after an outage
+        self._rest_due = 0.0  # what the failed tries since the last good one ask for
+        self._rest_until: float | None = None
 
     @asynccontextmanager
     async def slot(self, host: str, policy: HostPolicy) -> AsyncIterator[Turn]:
@@ -235,9 +241,7 @@ class SharedPace:
         return self._late[host] <= LATE_TURNS
 
     def _rest_after_outage(self) -> float:
-        if self._back_at is None:
-            return 0.0
-        return self._back_at + AFTER_OUTAGE_SECONDS - self._clock.monotonic()
+        return 0.0 if self._rest_until is None else self._rest_until - self._clock.monotonic()
 
     async def _ask(self, session: AsyncSession, host: str, policy: HostPolicy) -> _Asked:
         if self._before_turn is not None:
@@ -300,9 +304,14 @@ class SharedPace:
 
     async def answered(self, host: str, policy: HostPolicy, turn: Turn, answer: Answer) -> None:
         if not answer.refused:
-            await self._patiently(
-                host, lambda session: self._record(session, host, policy, turn, answer)
-            )
+
+            async def record(session: AsyncSession) -> None:
+                await self._record(session, host, policy, turn, answer)
+
+            if answer.asks_for_less:
+                await self._to_the_end(host, answer, record)
+            else:
+                await self._patiently(host, record)
             return
         # First what needs no database: this caller asks no more, and the log says why.
         reason = self._closed[host] = clean(answer.reason)
@@ -337,15 +346,38 @@ class SharedPace:
                 heard.cancel()
                 recording.cancel()  # when it is stored, only a dead connection is left to end
                 if not stored.is_set():
-                    # The operator copies the command: none of the portal's text in or before it.
+                    _say_not_recorded(host, reason, everyone=everyone)
+            raise
+        except Exception:  # a mistake in both ways, not an outage: another try cannot help
+            if not stored.is_set():
+                _say_not_recorded(host, reason, everyone=everyone)
+            raise
+
+    async def _to_the_end(
+        self, host: str, answer: Answer, record: Callable[[AsyncSession], Awaitable[None]]
+    ) -> None:
+        """Record what the host asks of every process, also when this one is being stopped."""
+        hurry, caller = asyncio.Event(), asyncio.current_task()
+        recording = asyncio.create_task(self._patiently(host, record, hurry=hurry))
+        try:
+            if caller is not None and caller.cancelling():
+                raise asyncio.CancelledError
+            await asyncio.shield(recording)
+        except asyncio.CancelledError:
+            hurry.set()
+            try:
+                await asyncio.wait({recording}, timeout=LAST_WORDS_SECONDS)
+            finally:  # also when it is stopped a second time, or its record is stopped too
+                stored = (
+                    recording.done() and not recording.cancelled() and recording.exception() is None
+                )
+                recording.cancel()
+                if not stored:
                     logger.error(
-                        "could not record that %s refused a request%s (%s)",
+                        "could not record that %s asked for less (%s); the other processes go "
+                        "on at their rate",
                         host,
-                        f"; run `lawc rates close {host} --by WHO --why 'refused a request'` "
-                        "once the database is back"
-                        if everyone
-                        else "",
-                        reason,
+                        clean(answer.reason),
                         extra={"host": host},
                     )
             raise
@@ -419,10 +451,12 @@ class SharedPace:
         *,
         give_up: bool = True,
         sessions: async_sessionmaker[AsyncSession] | None = None,
+        hurry: asyncio.Event | None = None,
     ) -> T:
         """Run `query` in a transaction of its own; while Postgres is away, try again for up
         to ten minutes with growing waits, or without end and each second. A backup or an
-        update of the database must not end a long run."""
+        update of the database must not end a long run. Once `hurry` is set, it tries each
+        second, and the wait it was in ends."""
         started, delay, quiet_until = self._clock.monotonic(), 1.0, 0.0
         sessions = sessions or self._sessions
         while True:
@@ -430,13 +464,14 @@ class SharedPace:
                 async with asyncio.timeout(DATABASE_TRY_SECONDS):
                     async with sessions() as session, session.begin():
                         result = await query(session)
-                if self._away:
-                    self._away, self._back_at = False, self._clock.monotonic()
+                if self._rest_due:
+                    until = self._clock.monotonic() + self._rest_due
+                    self._rest_due, self._rest_until = 0.0, max(until, self._rest_until or until)
                 return result
             except (DBAPIError, PoolTimeoutError, TimeoutError) as error:
                 if not _is_away(error):
                     raise
-                self._away = True
+                self._rest_due = max(self._rest_due, _rest_after(error))
                 away = self._clock.monotonic() - started
                 if give_up and away >= DATABASE_AWAY_SECONDS:
                     msg = (
@@ -444,7 +479,8 @@ class SharedPace:
                         f"{away / 60:.0f} minutes ({type(error).__name__})"
                     )
                     raise PaceUnavailableError(host, msg) from error
-                pause = delay if give_up else REFUSAL_RETRY_SECONDS
+                hurried = hurry is not None and hurry.is_set()
+                pause = delay if give_up and not hurried else REFUSAL_RETRY_SECONDS
                 if give_up or away >= quiet_until:  # each second would fill the log
                     logger.warning(
                         "the database is away (%s); no request to %s meanwhile, next try in %.0fs",
@@ -455,7 +491,22 @@ class SharedPace:
                     )
                     quiet_until = away + delay
                     delay = min(2 * delay, DATABASE_LONGEST_SLEEP)
-            await self._clock.sleep(pause)
+            if hurry is None or hurried:
+                await self._clock.sleep(pause)
+            else:
+                await self._sleep_until(hurry, pause)
+
+    async def _sleep_until(self, event: asyncio.Event, seconds: float) -> None:
+        """Sleep, but no longer than until `event` is set."""
+        either = {
+            asyncio.create_task(self._clock.sleep(seconds)),
+            asyncio.create_task(event.wait()),
+        }
+        try:
+            await asyncio.wait(either, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in either:
+                task.cancel()
 
     async def _by_every_way(
         self,
@@ -465,8 +516,8 @@ class SharedPace:
     ) -> None:
         """Run `query` until it has succeeded once, however long that takes.
 
-        First on a connection of the pool. When that takes more than a moment, on new
-        connections too: after a network fault every connection in the pool can be dead
+        First on a connection of the pool. When that takes more than a moment or fails, on
+        new connections too: after a network fault every connection in the pool can be dead
         without a sign, and at Postgres's connection limit only the pool still works. The
         first to succeed ends the other, and the rows it changes keep the two apart.
         Both can still succeed where two five-minute slots meet, or when the answer to a
@@ -475,7 +526,7 @@ class SharedPace:
         failed: BaseException | None = None
         try:
             finished, _ = await asyncio.wait(tries, timeout=REFUSAL_RETRY_SECONDS)
-            if not finished:
+            if not any(task.exception() is None for task in finished):
                 new = self._patiently(host, query, give_up=False, sessions=self._outside_the_pool())
                 tries.add(asyncio.create_task(new))
             waiting = set(tries)
@@ -505,6 +556,31 @@ def _is_away(error: Exception) -> bool:
     if isinstance(error, DBAPIError):
         return isinstance(error, OperationalError | InterfaceError) or error.connection_invalidated
     return True
+
+
+def _say_not_recorded(host: str, reason: str, *, everyone: bool) -> None:
+    """The operator copies the command: none of the portal's text in or before it."""
+    logger.error(
+        "could not record that %s refused a request%s (%s)",
+        host,
+        f"; run `lawc rates close {host} --by WHO --why 'refused a request'` "
+        "once the database is back"
+        if everyone
+        else "",
+        reason,
+        extra={"host": host},
+    )
+
+
+def is_answer(error: Exception) -> bool:
+    """Whether Postgres is there and answered with this error. A try without an answer is
+    taken for an outage: a lock wait looks the same."""
+    code = getattr(error.orig, "sqlstate", None) if isinstance(error, DBAPIError) else None
+    return code is not None and not str(code).startswith(_NOT_THERE)
+
+
+def _rest_after(error: Exception) -> float:
+    return AFTER_AN_ERROR_SECONDS if is_answer(error) else AFTER_OUTAGE_SECONDS
 
 
 async def _strain(session: AsyncSession, host: str, now: datetime, why: str) -> str | None:

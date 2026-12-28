@@ -1,7 +1,10 @@
 """The `lawc` command line: run, backfill, new-source, replay, sources, worker and api."""
 
+import asyncio
 import json
+import os
 import shutil
+import signal
 import urllib.request
 from collections.abc import AsyncIterator, Iterator
 from datetime import date
@@ -869,3 +872,26 @@ async def test_the_worker_serves_metrics_and_stops_when_idle(
         on_started=on_started,
     )
     assert "lawc_build_info" in served[0]
+
+
+@pytest.mark.parametrize("error", [None, OSError("the database went away")])
+async def test_a_stop_promises_only_what_every_command_can_keep(
+    error: Exception | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`compare` has no run, and a run that publishes already does not end as cancelled."""
+
+    async def work() -> int:
+        os.kill(os.getpid(), signal.SIGTERM)
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            if error is not None:
+                raise error from None
+            raise
+        return 0
+
+    assert await cli._until_stopped(work()) == cli.EXIT_STOPPED
+    said = [record.getMessage() for record in caplog.records]
+    assert "stopping, as SIGTERM asks: no new request goes out" in said
+    assert not any("runs cancel" in line or "as cancelled" in line for line in said)
+    assert any("OSError" in line for line in said) == (error is not None)
