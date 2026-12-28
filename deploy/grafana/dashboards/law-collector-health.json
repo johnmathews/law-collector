@@ -1,7 +1,7 @@
 {
   "uid": "lawc-health",
   "title": "law-collector health",
-  "description": "Is each source fresh, what did its runs find, and what went wrong. law-collector docs/health.md section 8.",
+  "description": "Is each source fresh, what did its runs find, what went wrong, and how fast is each portal asked. law-collector docs/health.md section 8.",
   "tags": [
     "law-collector"
   ],
@@ -37,6 +37,29 @@
           "refId": "source"
         },
         "definition": "label_values(lawc_health_run_verdict, source)",
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "refresh": 2,
+        "hide": 0
+      },
+      {
+        "name": "portal",
+        "label": "Portal",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(lawc_fetch_host_rate, portal)",
+          "refId": "portal"
+        },
+        "definition": "label_values(lawc_fetch_host_rate, portal)",
         "includeAll": true,
         "multi": true,
         "allValue": ".*",
@@ -447,13 +470,566 @@
       ]
     },
     {
+      "id": 17,
+      "type": "row",
+      "title": "How fast is each portal asked?",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 18,
+      "type": "table",
+      "title": "Portals now (requests a minute)",
+      "description": "The rate set (half of it at half speed), the rate reached over the last hour while requests went out (0: none did), and the ceiling a rate can be set to. Problems: server errors, no answer, told to wait and refused, over seven days with today. `lawc rates show <portal>` has the details.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (portal, state) (lawc_fetch_host_state{portal=~\"$portal\"})",
+          "legendFormat": "",
+          "refId": "state",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (portal) (lawc_fetch_host_rate{portal=~\"$portal\"})",
+          "legendFormat": "",
+          "refId": "rate",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (portal) (lawc_fetch_host_reached{portal=~\"$portal\"})",
+          "legendFormat": "",
+          "refId": "reached",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (portal) (lawc_fetch_host_ceiling{portal=~\"$portal\"})",
+          "legendFormat": "",
+          "refId": "ceiling",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (portal) (lawc_fetch_host_problems{portal=~\"$portal\"})",
+          "legendFormat": "",
+          "refId": "problems",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value #state": true
+            },
+            "indexByName": {
+              "portal": 0,
+              "state": 1,
+              "Value #rate": 2,
+              "Value #reached": 3,
+              "Value #ceiling": 4,
+              "Value #problems": 5
+            },
+            "renameByName": {
+              "Value #rate": "rate set",
+              "Value #reached": "reached",
+              "Value #ceiling": "ceiling",
+              "Value #problems": "problems, 7 days"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "portal"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 340
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 280
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^normal$",
+                      "result": {
+                        "text": "✓ normal",
+                        "color": "green",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^trial$",
+                      "result": {
+                        "text": "● trial",
+                        "color": "blue",
+                        "index": 1
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^(half speed until .+)$",
+                      "result": {
+                        "text": "½ $1",
+                        "color": "orange",
+                        "index": 2
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^(paused until .+)$",
+                      "result": {
+                        "text": "‖ $1",
+                        "color": "orange",
+                        "index": 3
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^closed$",
+                      "result": {
+                        "text": "✕ closed",
+                        "color": "red",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "portal",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "$portal (requests a minute)",
+      "description": "The rate set, and the rate reached over the last hour while requests went out. The scale ends at the portal's ceiling.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "repeat": "portal",
+      "repeatDirection": "h",
+      "maxPerRow": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (portal) (lawc_fetch_host_rate{portal=~\"$portal\"})",
+          "legendFormat": "rate set",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (portal) (lawc_fetch_host_reached{portal=~\"$portal\"})",
+          "legendFormat": "rate reached",
+          "refId": "B",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (portal) (lawc_fetch_host_ceiling{portal=~\"$portal\"})",
+          "legendFormat": "ceiling",
+          "refId": "C",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "configFromData",
+          "options": {
+            "configRefId": "C",
+            "mappings": [
+              {
+                "fieldName": "ceiling",
+                "handlerKey": "max",
+                "reducerId": "lastNotNull"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "lineWidth": 2,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rate set"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineInterpolation",
+                "value": "stepAfter"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rate reached"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 12
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "barchart",
+      "title": "Problems per day",
+      "description": "Of the portals chosen above, over the last seven days in Amsterdam, whatever the time range. Refused: a bot check or a 403.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (day, kind) (lawc_fetch_host_problems{portal=~\"$portal\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "day",
+                "desc": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "kind",
+            "rowField": "day",
+            "valueField": "Value",
+            "emptyValue": "zero"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "day\\kind": 0,
+              "server_errors": 1,
+              "no_answer": 2,
+              "pauses": 3,
+              "refusals": 4
+            },
+            "renameByName": {
+              "day\\kind": "day",
+              "server_errors": "server errors",
+              "no_answer": "no answer",
+              "pauses": "told to wait",
+              "refusals": "refused"
+            }
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "fields": {},
+            "conversions": [
+              {
+                "targetField": "day",
+                "destinationType": "time",
+                "dateFormat": "YYYY-MM-DD"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "fillOpacity": 100,
+            "lineWidth": 0,
+            "axisSoftMax": 5
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "day"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:ddd D"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "server errors"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "no answer"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "told to wait"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "refused"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "day",
+        "orientation": "vertical",
+        "stacking": "normal",
+        "barWidth": 0.4,
+        "showValue": "never",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
       "id": 13,
       "type": "row",
       "title": "Healer (W11, W12)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 64,
         "w": 24,
         "h": 1
       },
@@ -470,7 +1046,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 65,
         "w": 16,
         "h": 5
       },
@@ -504,7 +1080,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 41,
+        "y": 65,
         "w": 8,
         "h": 5
       },

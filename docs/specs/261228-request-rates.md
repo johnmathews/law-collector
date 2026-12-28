@@ -1,6 +1,6 @@
 # Request rates per portal: set, measure and tune them while collecting
 
-**Status:** approved by the owner on 2026-12-28; the first part (W61a, section 8) is built and on the server, the second is being built. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([two processes](../../tests/runs/test_two_processes.py), [the shared pace](../../tests/runs/test_shared_pace.py)). **Supersedes:** none.
+**Status:** approved by the owner on 2026-12-28; the first part (W61a, section 8) is on the server, the second (W61b) is built, the third is open. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([two processes](../../tests/runs/test_two_processes.py), [the shared pace](../../tests/runs/test_shared_pace.py)). **Supersedes:** none.
 
 > Purpose
 >
@@ -191,7 +191,9 @@ zoekservice.overheid.nl                          60        -       60  held, at 
 - `lawc rates set | close | open | resume | note <host>`: each asks for `--by` and `--why`.
   `close` stops a portal by hand. `resume` ends a pause early.
 - **Grafana:** the worker reads the tables and exposes the rate in use, the rate reached, the
-  problems and "closed" per host. So backfills show up there for the first time.
+  ceiling, the state and the problems per portal. So backfills show up there for the first time. The
+  dashboard has a table of all portals, a graph per portal and the problems per day (the owner's choice
+  from two pictures, 2026-12-28).
 - **Three alerts:** a portal is closed; a trial ended; a pause is longer than a run waits.
 
 ## 8. Three pull requests

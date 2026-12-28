@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from prometheus_client import CollectorRegistry
+from prometheus_client import CollectorRegistry, Gauge
 
 from lawc.health import HealthMetrics
+from lawc.runs import rates_metrics
 from lawc.runs.rates_metrics import LONG_PAUSE_SECONDS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -232,3 +233,98 @@ def test_the_dashboard_reads_prometheus_through_a_variable() -> None:
                 continue
             assert panel["datasource"]["uid"] == "${datasource}", panel["title"]
             assert panel["targets"], panel["title"]
+
+
+def _portal_panels() -> list[dict[str, Any]]:
+    """The panels of the row "How fast is each portal asked?"."""
+    panels: list[dict[str, Any]] = _load(DASHBOARDS / "law-collector-health.json")["panels"]
+    titles = [panel["title"] for panel in panels]
+    first = titles.index("How fast is each portal asked?") + 1
+    rows = [i for i, panel in enumerate(panels) if panel["type"] == "row" and i >= first]
+    return panels[first : rows[0] if rows else None]
+
+
+def _portal_gauges() -> dict[str, set[str]]:
+    """The metrics about the portals and their labels, as the worker exposes them."""
+    gauges = [value for value in vars(rates_metrics).values() if isinstance(value, Gauge)]
+    return {gauge._name: set(gauge._labelnames) for gauge in gauges}
+
+
+def test_the_portals_row_has_a_table_a_graph_per_portal_and_the_problems_per_day() -> None:
+    table, graph, problems = _portal_panels()
+    assert (table["type"], graph["type"], problems["type"]) == ("table", "timeseries", "barchart")
+    assert graph["repeat"] == "portal"
+    read = [
+        {name for target in panel["targets"] for name in METRIC.findall(target["expr"])}
+        for panel in (table, graph, problems)
+    ]
+    pace = {"lawc_fetch_host_rate", "lawc_fetch_host_reached", "lawc_fetch_host_ceiling"}
+    assert read[0] == pace | {"lawc_fetch_host_state", "lawc_fetch_host_problems"}
+    assert read[1] == pace
+    assert read[2] == {"lawc_fetch_host_problems"}
+
+
+def test_the_portals_row_reads_metrics_and_labels_that_the_worker_exposes() -> None:
+    gauges = _portal_gauges()
+    for panel in _portal_panels():
+        for target in panel["targets"]:
+            [name] = METRIC.findall(target["expr"])
+            kept = {
+                label.strip()
+                for labels in re.findall(r"\bby\s*\(([^)]*)\)", target["expr"])
+                for label in labels.split(",")
+            }
+            assert kept, target["expr"]
+            assert kept | set(re.findall(r"\{(\w+)=~", target["expr"])) <= gauges[name]
+
+
+@pytest.mark.parametrize(
+    ("state", "shown"),
+    [
+        ("normal", "✓ normal"),
+        ("trial", "● trial"),
+        ("half speed until 28 Dec 18:40 CET", "½ half speed until 28 Dec 18:40 CET"),
+        ("paused until 28 Dec 18:40 CET", "‖ paused until 28 Dec 18:40 CET"),
+        ("closed", "✕ closed"),
+    ],
+)
+def test_each_state_has_its_sign_and_colour_in_the_table(state: str, shown: str) -> None:
+    [column] = [
+        override["properties"]
+        for override in _portal_panels()[0]["fieldConfig"]["overrides"]
+        if override["matcher"]["options"] == "state"
+    ]
+    [mappings] = [p["value"] for p in column if p["id"] == "mappings"]
+    found = []
+    for mapping in mappings:
+        assert mapping["type"] == "regex"
+        pattern, result = mapping["options"]["pattern"], mapping["options"]["result"]
+        if match := re.search(pattern, state):
+            found.append(match.expand(result["text"].replace("$", "\\")))
+            assert result["color"]
+    assert found == [shown]
+
+
+def test_the_problems_graph_names_every_kind_the_worker_counts() -> None:
+    [renamed] = [
+        t["options"]["renameByName"]
+        for t in _portal_panels()[2]["transformations"]
+        if t["id"] == "organize"
+    ]
+    assert set(rates_metrics._KINDS) <= set(renamed)
+
+
+def test_the_panels_of_a_dashboard_have_their_own_id_and_place() -> None:
+    for path in sorted(DASHBOARDS.glob("*.json")):
+        panels = _load(path)["panels"]
+        assert len({panel["id"] for panel in panels}) == len(panels)
+        taken: set[tuple[int, int]] = set()
+        for panel in panels:
+            at = panel["gridPos"]
+            cells = {
+                (x, y)
+                for x in range(at["x"], at["x"] + at["w"])
+                for y in range(at["y"], at["y"] + at["h"])
+            }
+            assert not cells & taken, panel["title"]
+            taken |= cells

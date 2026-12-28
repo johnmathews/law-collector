@@ -362,8 +362,9 @@ home server's scrape-target alert covers a worker that is down altogether.
 | Metric | From | Labels |
 | --- | --- | --- |
 | `lawc_fetch_results_total` | the fetch layer ([§6](fetch-layer.md#6-metrics)) | `host`, `outcome` |
-| `lawc_fetch_host_closed`, `lawc_fetch_host_rate`, `lawc_fetch_host_reached` | the worker, from the tables ([fetch layer §6](fetch-layer.md#6-metrics)) | `portal` |
-| `lawc_fetch_host_problems` | the same | `portal`, `kind` |
+| `lawc_fetch_host_closed`, `lawc_fetch_host_rate`, `lawc_fetch_host_reached`, `lawc_fetch_host_ceiling` | the worker, from the tables ([fetch layer §6](fetch-layer.md#6-metrics)) | `portal` |
+| `lawc_fetch_host_state` | the same | `portal`, `state` |
+| `lawc_fetch_host_problems` | the same | `portal`, `kind`, `day` |
 | `lawc_fetch_host_pause_seconds` | the same | `portal`, `until` |
 | `lawc_fetch_trial_result` | the same | `portal`, `said` |
 | `lawc_run_schema_drift_total` | runs ([§6](collectors.md#6-runs)) | `source`, `schema_version` |
@@ -403,9 +404,15 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
   (hours since its last good run), what was each source's latest verdict, documents per
   run against the baseline, changes per run, quarantines by check, fetch outcomes,
   schema drift, runs by status and verdict, and unverified documents per day (a rise
-  is a source rewriting files without updating their declared hashes), then the
-  healer's incidents and budget. It reads Prometheus through a
-  `datasource` variable, and a `source` variable filters it to some sources.
+  is a source rewriting files without updating their declared hashes), then how fast each
+  portal is asked, and the healer's incidents and budget. It reads Prometheus through a
+  `datasource` variable; a `source` variable filters it to some sources, and `portal` to
+  some portals. The row about the portals has:
+  - a table: each portal's state, the rate set, the rate reached, the ceiling and the
+    problems of seven days
+  - a graph per portal: the rate set (dashed) and the rate reached, on a scale that ends at
+    the portal's ceiling. A new portal gets its graph by itself
+  - the problems per day and kind, always over the last seven days
 - `alerts/health.json`: the alert rules, one group (`law-collector health`) in folder
   `law-collector`, evaluated every minute, each sending to the `Pushover` contact point.
 - `alerts/healer.json`: the healer's rules, one group (`law-collector healer`) in the

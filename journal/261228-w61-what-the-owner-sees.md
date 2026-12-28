@@ -3,12 +3,13 @@
 **Why:** the first part ([entry](261228-w61-one-pace-per-portal.md)) made the pace shared and safe. To
 decide about a next step, the owner also needs the evidence at hand and a message when something ends.
 
-**Built:** `lawc rates show`, `lawc rates resume`, metrics of each portal's pace, and two messages: a
+**Built:** `lawc rates show`, `lawc rates resume`, metrics of each portal's pace, a row on the dashboard, and two messages: a
 trial finished, and a portal asked for a long pause. The checklist for a new portal has the steps for
 its rate.
 
 **Decided by the owner:** a person can end a pause early, and a pause longer than a run waits sends a
-message. Both came up while the first part was built.
+message. Both came up while the first part was built. For the dashboard the owner chose a table of all
+portals with a graph per portal, from two pictures.
 
 **Choices while building:**
 
@@ -18,6 +19,10 @@ message. Both came up while the first part was built.
   cannot compare two rates or name the next step, and no test could read the result.
 - **The result of a trial shows for three hours.** That is longer than a deploy, and shorter than
   Grafana's first reminder. A second message, "resolved", follows and means nothing more.
+- **Problems are counted per day in the database,** with the day as a label. Prometheus cannot give the
+  count of a day in Amsterdam: its days begin at midnight UTC, and it knows nothing from before the metric.
+- **The dashboard was tried in Grafana 13.0.2 with made-up numbers** before it was loaded: all states, a
+  portal without problems, and one portal chosen.
 - **Going back to migration `0009` keeps an ended pause** as a note, with who, why and when.
 
 **Found on the way:**

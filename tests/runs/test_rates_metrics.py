@@ -4,6 +4,7 @@ import re
 import shlex
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from prometheus_client import REGISTRY
@@ -16,6 +17,7 @@ from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchHostEventKind, 
 from lawc.fetch import HostPolicy
 from lawc.fetch.pace import RUN_PATIENCE
 from lawc.runs import rates_metrics
+from lawc.runs.rates import AMSTERDAM
 from lawc.runs.rates_metrics import show_pace
 
 EU = "publications.europa.eu"
@@ -43,34 +45,91 @@ def series(name: str) -> dict[tuple[tuple[str, str], ...], float]:
     }
 
 
-async def test_the_worker_shows_the_rate_the_rate_reached_and_the_problems_of_a_day(
+async def test_the_worker_shows_the_rate_the_rate_reached_and_the_ceiling(
     sessions: Sessions,
 ) -> None:
-    now = datetime.now(UTC)
     async with sessions.begin() as session:
         session.add(FetchHost(host=EU, rate_per_minute=48, held_per_minute=48))
-        for ago, problems in ((timedelta(minutes=20), 1), (timedelta(hours=20), 2)):
-            session.add(
-                FetchSlot(
-                    host=EU,
-                    started_at=now - ago,
-                    rate_per_minute=48,
-                    requests=235,
-                    server_errors=problems,
-                    refusals=problems,
-                )
-            )
-        old = now - timedelta(hours=25)
-        session.add(FetchSlot(host=EU, started_at=old, rate_per_minute=48, requests=9, no_answer=9))
+        at = datetime.now(UTC) - timedelta(minutes=20)
+        session.add(FetchSlot(host=EU, started_at=at, rate_per_minute=48, requests=235))
     await show_pace(sessions, POLICIES)
     assert series("lawc_fetch_host_rate") == {(): 48}
     assert series("lawc_fetch_host_reached") == {(): 47}
-    assert series("lawc_fetch_host_problems") == {
-        (("kind", "server_errors"),): 3,
-        (("kind", "no_answer"),): 0,
-        (("kind", "pauses"),): 0,
-        (("kind", "refusals"),): 3,
+    assert series("lawc_fetch_host_ceiling") == {(): 60}
+
+
+async def test_the_problems_are_counted_per_day_in_amsterdam_over_seven_days(
+    sessions: Sessions,
+) -> None:
+    today = datetime.now(AMSTERDAM).replace(hour=0, minute=0, second=0, microsecond=0)
+    days = [today - timedelta(days=ago) for ago in range(7)]  # each its own midnight
+    slots = {
+        today: {"server_errors": 1},
+        days[1]: {"server_errors": 2, "refusals": 1},
+        today - timedelta(minutes=5): {"server_errors": 4, "pauses": 1},  # still yesterday
+        days[6]: {"no_answer": 5},
+        days[6] - timedelta(minutes=5): {"no_answer": 100},  # an eighth day
     }
+    async with sessions.begin() as session:
+        for at, problems in slots.items():
+            session.add(
+                FetchSlot(
+                    host=EU,
+                    started_at=at,
+                    rate_per_minute=48,
+                    requests=200,
+                    statuses={},
+                    **problems,
+                )
+            )
+    rates_metrics.HOST_PROBLEMS.labels(EU, "pauses", "2020-01-01").set(3)  # left by an older day
+    await show_pace(sessions, POLICIES)
+    found = {
+        (dict(labels)["day"], dict(labels)["kind"]): value
+        for labels, value in series("lawc_fetch_host_problems").items()
+    }
+    kinds = ("server_errors", "no_answer", "pauses", "refusals")
+    names = [f"{day:%Y-%m-%d}" for day in days]
+    assert set(found) == {(day, kind) for day in names for kind in kinds}
+    assert {at: count for at, count in found.items() if count} == {
+        (names[0], "server_errors"): 1,
+        (names[1], "server_errors"): 6,
+        (names[1], "refusals"): 1,
+        (names[1], "pauses"): 1,
+        (names[6], "no_answer"): 5,
+    }
+
+
+HOUR = timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    ("row", "state"),
+    [
+        ({}, "normal"),
+        ({"rate_per_minute": 48, "trial_since": -HOUR}, "trial"),
+        ({"trial_since": -HOUR, "slow_until": HOUR}, r"half speed until TIME"),
+        ({"slow_until": -HOUR, "paused_until": -HOUR}, "normal"),
+        ({"slow_until": HOUR, "paused_until": 2 * HOUR}, r"paused until TIME"),
+        ({"closed_at": -HOUR, "paused_until": HOUR}, "closed"),
+    ],
+)
+async def test_the_state_is_what_stops_the_portal_most(
+    sessions: Sessions, row: dict[str, Any], state: str
+) -> None:
+    now = datetime.now(UTC)
+    columns = {k: now + v if isinstance(v, timedelta) else v for k, v in row.items()}
+    if "closed_at" in row:
+        columns |= {"closed_by": "john", "closed_reason": "a bot check"}
+    async with sessions.begin() as session:
+        session.add(FetchHost(host=EU, **columns))
+    await show_pace(sessions, POLICIES)
+    [(labels, value)] = series("lawc_fetch_host_state").items()
+    assert value == 1
+    assert re.fullmatch(state.replace("TIME", STATE_TIME), dict(labels)["state"])
+
+
+STATE_TIME = r"\d+ \w{3} \d\d:\d\d CES?T"
 
 
 async def test_a_portal_without_a_record_shows_its_start_rate_and_nothing_reached(

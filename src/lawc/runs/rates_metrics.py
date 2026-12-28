@@ -6,15 +6,15 @@ the words are made here, where a test can read them.
 """
 
 from collections.abc import Iterable, Mapping
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 from prometheus_client import Gauge
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, Date, cast, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchHostEventKind, FetchSlot
 from lawc.fetch import HostPolicy, rules
-from lawc.runs.rates import AtRate, HostRate, by_rate, overview, when
+from lawc.runs.rates import AMSTERDAM, AtRate, HostRate, by_rate, overview, when
 
 LONG_PAUSE_SECONDS = 3600
 """A run waits this long for a portal (`RUN_PATIENCE`): the alert "long pause" starts here."""
@@ -25,6 +25,7 @@ RESULT_SETTLES = timedelta(minutes=1)
 so one that changed would arrive as a second message."""
 COMPARED_WITH = timedelta(days=30)
 CAUSE_LIMIT = 200
+PROBLEM_DAYS = 7
 _KINDS = ("server_errors", "no_answer", "pauses", "refusals")
 
 HOST_CLOSED = Gauge(
@@ -40,10 +41,20 @@ HOST_REACHED = Gauge(
     "Requests a minute over the last hour's five-minute slots that had any; 0 without.",
     ["portal"],
 )
+HOST_CEILING = Gauge(
+    "lawc_fetch_host_ceiling",
+    "The highest rate the owner can set (ceiling_per_minute in source.toml).",
+    ["portal"],
+)
+HOST_STATE = Gauge(
+    "lawc_fetch_host_state",
+    "1 for what the portal's pace is now: normal, trial, half speed, paused or closed.",
+    ["portal", "state"],
+)
 HOST_PROBLEMS = Gauge(
     "lawc_fetch_host_problems",
-    "The portal's problem answers of the last 24 hours, by kind.",
-    ["portal", "kind"],
+    "The portal's problem answers of each of the last seven days in Amsterdam, by kind.",
+    ["portal", "kind", "day"],
 )
 HOST_PAUSE = Gauge(
     "lawc_fetch_host_pause_seconds",
@@ -79,8 +90,9 @@ async def show_pace(
                 continue
             HOST_RATE.labels(line.host).set(rules.rate_in_force(line.row, line.policy, line.now))
             HOST_REACHED.labels(line.host).set(line.reached or 0)
-            for kind, count in (await _problems(session, line)).items():
-                HOST_PROBLEMS.labels(line.host, kind).set(count)
+            HOST_CEILING.labels(line.host).set(line.policy.ceiling)
+            _say(HOST_STATE, line.host, _state(line), 1)
+            _show_problems(line.host, await _problems(session, line))
             until, left = line.row.paused_until, 0.0
             if until is not None:
                 left = (until - line.now).total_seconds()
@@ -99,16 +111,47 @@ def _say(gauge: Gauge, host: str, text: str | None, value: float) -> None:
             gauge.remove(host, other)
 
 
-async def _problems(session: AsyncSession, line: HostRate) -> Mapping[str, int]:
-    row = (
-        await session.execute(
-            select(*(func.sum(getattr(FetchSlot, kind)).label(kind) for kind in _KINDS)).where(
-                FetchSlot.host == line.host,
-                FetchSlot.started_at > line.now - timedelta(days=1),
-            )
+def _state(line: HostRate) -> str:
+    """In a few words what `lawc rates` says in full. What holds the portal back most wins."""
+    row = line.row
+    if row.closed_at is not None:
+        return "closed"
+    if row.paused_until is not None and row.paused_until > line.now:
+        return f"paused until {when(row.paused_until)}"
+    if row.slow_until is not None and rules.is_slow(row, line.now):
+        return f"half speed until {when(row.slow_until)}"
+    return "normal" if row.trial_since is None else "trial"
+
+
+async def _problems(session: AsyncSession, line: HostRate) -> Mapping[tuple[str, str], int]:
+    """The problems per kind and day, with a 0 for a day without: a graph needs every day."""
+    today = line.now.astimezone(AMSTERDAM).date()
+    days = [today - timedelta(days=ago) for ago in range(PROBLEM_DAYS)]
+    counts = {(kind, day.isoformat()): 0 for day in days for kind in _KINDS}
+    zone: ColumnElement[str] = literal_column(f"'{AMSTERDAM.key}'")
+    day = cast(func.timezone(zone, FetchSlot.started_at), Date)
+    for row in await session.execute(
+        select(
+            day.label("day"), *(func.sum(getattr(FetchSlot, kind)).label(kind) for kind in _KINDS)
         )
-    ).one()
-    return {kind: int(getattr(row, kind) or 0) for kind in _KINDS}
+        .where(
+            FetchSlot.host == line.host,
+            FetchSlot.started_at >= datetime.combine(days[-1], time(), AMSTERDAM),
+        )
+        .group_by(day)
+    ):
+        for kind in _KINDS:
+            counts[kind, row.day.isoformat()] = int(getattr(row, kind))
+    return counts
+
+
+def _show_problems(host: str, counts: Mapping[tuple[str, str], int]) -> None:
+    for (kind, day), count in counts.items():
+        HOST_PROBLEMS.labels(host, kind, day).set(count)
+    for sample in next(iter(HOST_PROBLEMS.collect())).samples:
+        kind, day = sample.labels["kind"], sample.labels["day"]
+        if sample.labels["portal"] == host and (kind, day) not in counts:
+            HOST_PROBLEMS.remove(host, kind, day)
 
 
 async def _trial_result(session: AsyncSession, line: HostRate, policy: HostPolicy) -> str | None:
