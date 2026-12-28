@@ -11,7 +11,7 @@ documents are rows written straight into a private Postgres database.
 
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
@@ -49,6 +49,7 @@ from lawc.db.models import (
     TombstoneReason,
     Work,
 )
+from lawc.db.models.fetch import FetchHost
 from lawc.db.models.staging import StagedItem
 from lawc.db.session import create_session_factory
 from lawc.fetch import ManualClock
@@ -852,3 +853,43 @@ def test_a_batch_is_the_metadata_batch(eu_cellar: RegisteredSource) -> None:
     collector = eu_cellar.create()
     assert isinstance(collector, ComparesWorks)
     assert collector.describe_batch() == METADATA_BATCH
+
+
+# --- the shared pace (W61) ------------------------------------------------------------- #
+
+EU_HOST = "publications.europa.eu"
+
+
+@pytest.fixture
+def shared_pace(env: RunEnvironment, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The command as it runs in production: no clock of its own, so the pace is in Postgres."""
+    monkeypatch.setattr(cli, "open_environment", lambda settings: replace(env, clock=None))
+
+
+@pytest.mark.usefixtures("shared_pace", "published")
+async def test_a_closed_portal_gets_no_request(
+    env: RunEnvironment, portal: Portal, compare: Compare
+) -> None:
+    async with env.session_factory.begin() as session:
+        session.add(
+            FetchHost(host=EU_HOST, closed_at=NOW, closed_by="run 9", closed_reason="a bot check")
+        )
+    report = await compare()
+    assert portal.queries == []
+    assert report.code == 1
+    assert "incomplete because the count before the list failed" in report.out
+    assert "is closed" in report.out
+
+
+@pytest.mark.usefixtures("shared_pace", "published")
+async def test_a_bot_check_during_the_comparison_closes_the_portal(
+    env: RunEnvironment, portal: Portal, compare: Compare
+) -> None:
+    portal.fail = lambda query: 403
+    report = await compare()
+    assert len(portal.queries) == 1
+    assert report.code == 1
+    async with env.session_factory() as session:
+        host = await session.get_one(FetchHost, EU_HOST)
+    assert host.closed_at is not None
+    assert host.closed_by == "lawc compare eu_cellar"

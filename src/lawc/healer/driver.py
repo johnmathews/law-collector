@@ -556,7 +556,7 @@ def host_tools(sessions: async_sessionmaker[AsyncSession]) -> ToolsFactory:
     @asynccontextmanager
     async def make(source: RegisteredSource) -> AsyncIterator[HostTools]:
         who = f"the repair agent for {source.key}"
-        pace = SharedPace(sessions, who=who, forbidden_closes=False)
+        pace = SharedPace(sessions, who=who, picks_addresses=True)
         async with HostTools(source.key, source.config, pace=pace) as tools:
             yield tools
 

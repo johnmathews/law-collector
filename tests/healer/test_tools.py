@@ -506,5 +506,5 @@ async def test_a_403_to_the_agent_closes_the_portal_for_nobody_else(
     async with host_tools_factory(sessions)(toy) as made:
         pace = made._fetcher._pace
     assert isinstance(pace, SharedPace)
-    assert pace._forbidden_closes is False
+    assert pace._picks_addresses is True
     assert pace._who == "the repair agent for toy_source"

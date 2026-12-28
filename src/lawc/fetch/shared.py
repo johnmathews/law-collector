@@ -133,8 +133,10 @@ class SharedPace:
     """A `Pace` whose state is in Postgres. One object serves one run, command or session.
 
     - `who` names the caller in the record ("run 52"), and `run_id` its run.
-    - `forbidden_closes=False` is for the repair agent, which picks addresses itself: a 403
-      ends its session and closes the host for nobody else. A bot check always closes it."""
+    - `picks_addresses=True` is for the repair agent, which can ask for addresses no run
+      would. A 403 then ends its session and closes the host for nobody else, and its server
+      errors are recorded but slow nobody down. A bot check closes the host for everyone, as
+      always, and a 429 or a Retry-After counts for everyone too."""
 
     def __init__(
         self,
@@ -143,7 +145,7 @@ class SharedPace:
         who: str,
         run_id: int | None = None,
         patience: Patience = SHORT_PATIENCE,
-        forbidden_closes: bool = True,
+        picks_addresses: bool = False,
         clock: Clock | None = None,
         ahead: Callable[[], float] = lambda: 0.0,
     ) -> None:
@@ -151,7 +153,7 @@ class SharedPace:
         self._who = who
         self._run_id = run_id
         self._waits = Waits(patience)
-        self._forbidden_closes = forbidden_closes
+        self._picks_addresses = picks_addresses
         self._clock = clock or SystemClock()
         self._ahead = ahead
         self._lanes: dict[str, _Lane] = {}
@@ -262,6 +264,7 @@ class SharedPace:
         """Count the answer, and do what the rules say about it. The slot is always changed
         before the host's row, so two processes cannot wait for each other."""
         paused = answer.retry_after is not None and answer.retry_after > 0
+        strain = answer.strain and not self._picks_addresses
         counted = (
             await session.execute(
                 _COUNT,
@@ -270,8 +273,8 @@ class SharedPace:
                     "ahead": self._ahead(),
                     "rate": turn.rate,
                     "statuses": {} if answer.status is None else {str(answer.status): 1},
-                    "server_errors": int(answer.strain and answer.status is not None),
-                    "no_answer": int(answer.status is None),
+                    "server_errors": int(strain and answer.status is not None),
+                    "no_answer": int(strain and answer.status is None),
                     "refusals": int(answer.refused),
                     "pauses": int(paused),
                     "first_byte": {}
@@ -294,9 +297,9 @@ class SharedPace:
                     detail=why,
                 )
             )
-        closes = answer.bot_check or (answer.refused and self._forbidden_closes)
+        closes = answer.bot_check or (answer.refused and not self._picks_addresses)
         sign = why if paused or answer.status == 429 else None
-        if sign is None and answer.strain:
+        if sign is None and strain:
             sign = await _strain(session, host, now, why)
         if not (closes or sign is not None or counted.new):
             return
@@ -429,6 +432,8 @@ def first_byte_bucket(seconds: float) -> str:
 
 
 def clean(value: str) -> str:
-    """A portal's text as Postgres takes it: no NUL, no half characters, not endless."""
-    plain = value.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
-    return plain[:TEXT_LIMIT] or "(no reason given)"
+    """A portal's text, safe to store and to print: a space for every character that is not
+    printable (NUL and half characters, which Postgres refuses, and escape codes, which
+    could steer the terminal that shows it), and not endless."""
+    plain = "".join(c if c.isprintable() else " " for c in value[:TEXT_LIMIT])
+    return plain.strip() or "(no reason given)"

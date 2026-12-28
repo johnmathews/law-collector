@@ -219,7 +219,7 @@ async def test_a_refusal_stops_a_run_that_waits_for_its_turn(sessions: Sessions)
 
 
 async def test_a_403_to_the_repair_agent_ends_its_own_session_only(sessions: Sessions) -> None:
-    agent = make(sessions, forbidden_closes=False)
+    agent = make(sessions, picks_addresses=True)
     await ask(agent, FORBIDDEN)
     with pytest.raises(HostClosedError):
         await ask(agent)
@@ -228,9 +228,30 @@ async def test_a_403_to_the_repair_agent_ends_its_own_session_only(sessions: Ses
 
 
 async def test_a_bot_check_to_the_repair_agent_closes_the_host(sessions: Sessions) -> None:
-    await ask(make(sessions, forbidden_closes=False), BOT_CHECK)
+    await ask(make(sessions, picks_addresses=True), BOT_CHECK)
     with pytest.raises(HostClosedError):
         await ask(make(sessions))
+
+
+async def test_errors_the_repair_agent_asks_for_slow_nobody_down(sessions: Sessions) -> None:
+    """A bad query of the agent, or an address a page talked it into, says little about load."""
+    agent = make(sessions, picks_addresses=True)
+    for _ in range(5):
+        await ask(agent, answer(500, outcome=FetchOutcome.ERROR, reason="HTTP 500"))
+        await ask(agent, answer(None, outcome=FetchOutcome.ERROR, reason="ReadTimeout"))
+    assert await ask(make(sessions), answer(500, outcome=FetchOutcome.ERROR)) == 60
+    assert await ask(make(sessions)) == 60
+    assert await events(sessions) == []
+    async with sessions() as session:
+        issues = (await session.scalars(select(FetchIssue.outcome))).all()
+    assert len(issues) == 11, "the record still shows every one of them"
+
+
+async def test_a_429_to_the_repair_agent_counts_for_everybody(sessions: Sessions) -> None:
+    """Too many requests is about the volume, whatever the address."""
+    agent = make(sessions, picks_addresses=True)
+    await ask(agent, answer(429, outcome=FetchOutcome.THROTTLED, reason="HTTP 429"))
+    assert [kind for kind, _, _ in await events(sessions)] == ["slowed"]
 
 
 async def test_a_run_that_is_cancelled_still_closes_the_host(sessions: Sessions) -> None:
@@ -431,6 +452,15 @@ async def test_a_portals_odd_text_does_not_break_the_record(sessions: Sessions) 
     assert closed.closed_reason is not None
     assert closed.closed_reason.startswith("nul ")
     assert len(closed.closed_reason) <= 2000
+
+
+async def test_a_portals_text_cannot_steer_the_terminal_that_shows_it(sessions: Sessions) -> None:
+    """`lawc rates` prints the reason, and a header can hold any byte a portal likes."""
+    odd = "challenge\x1b[2J\x1b]0;open\x07\r\nheld \x9b1m\u202egnp"
+    reply = answer(202, outcome=FetchOutcome.BLOCKED, reason=odd, bot_check=True)
+    await ask(make(sessions), reply)
+    closed = await row(sessions)
+    assert closed.closed_reason == "challenge [2J ]0;open   held  1m gnp"
 
 
 # --- Postgres is away -------------------------------------------------------------------- #
