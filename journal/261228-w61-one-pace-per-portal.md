@@ -52,8 +52,11 @@ the alert "portal closed". The [design](../docs/specs/261228-request-rates.md) h
   second, and a run that noticed the outage waits 25 seconds before it asks again. In the same test the
   other process now sends none.
 - **The first fix held only for a restart.** After a network fault the connections in the pool are dead
-  without a sign, and each cost a hanging try: 48 seconds with three of them. A refusal now gets a new
-  connection each time. The worst case measured is 16 seconds.
+  without a sign, and each cost a hanging try: 48 seconds with three of them. A refusal now gets new
+  connections as well. The worst case measured is 16 seconds.
+- **The second fix broke another case.** With only new connections, a refusal was never stored while
+  Postgres was at its connection limit, and the others noticed no outage. A review had named the case,
+  and it was put aside as unlikely; the gate did not accept that. Both ways are now tried.
 - **A slow commit or a late answer put two requests together.** A turn that arrives later than the gap
   is given up, three in a row at most.
 - **Several texts told the operator to wait for the next run.** That is no longer enough: the portal

@@ -315,7 +315,7 @@ async def test_a_run_that_lost_its_lock_stops_when_another_run_has_it(
     first = await begin("first", await way.open())
     second = None
     try:
-        async with asyncio.timeout(20):
+        async with asyncio.timeout(40):  # the start of a process included
             while portal.during:
                 await asyncio.sleep(0.02)
         second = await begin("second", fresh_database_url)

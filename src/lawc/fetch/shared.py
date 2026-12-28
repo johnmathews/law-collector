@@ -314,12 +314,9 @@ class SharedPace:
             "every process" if everyone else "this session",
             extra={"host": host},
         )
-        # Then the record, however long it takes. Without the database nobody can ask the
-        # host, and once it is back everybody can (`AFTER_OUTAGE_SECONDS`).
+        # Then the record, however long it takes. Until then the others can go on asking.
         recording = asyncio.create_task(
-            self._patiently(
-                host, lambda s: self._record(s, host, policy, turn, answer), give_up=False
-            )
+            self._by_every_way(host, lambda s: self._record(s, host, policy, turn, answer))
         )
         caller = asyncio.current_task()
         try:
@@ -410,12 +407,13 @@ class SharedPace:
         query: Callable[[AsyncSession], Awaitable[T]],
         *,
         give_up: bool = True,
+        sessions: async_sessionmaker[AsyncSession] | None = None,
     ) -> T:
         """Run `query` in a transaction of its own; while Postgres is away, try again for up
         to ten minutes with growing waits, or without end and each second. A backup or an
         update of the database must not end a long run."""
         started, delay, quiet_until = self._clock.monotonic(), 1.0, 0.0
-        sessions = self._sessions if give_up else self._outside_the_pool()
+        sessions = sessions or self._sessions
         while True:
             try:
                 async with asyncio.timeout(DATABASE_TRY_SECONDS):
@@ -448,9 +446,37 @@ class SharedPace:
                     delay = min(2 * delay, DATABASE_LONGEST_SLEEP)
             await self._clock.sleep(pause)
 
+    async def _by_every_way(
+        self, host: str, query: Callable[[AsyncSession], Awaitable[None]]
+    ) -> None:
+        """Run `query` until it has succeeded once, however long that takes.
+
+        First on a connection of the pool. When that takes more than a moment, on new
+        connections too: after a network fault every connection in the pool can be dead
+        without a sign, and at Postgres's connection limit only the pool still works. The
+        rows it changes keep two tries apart, and the first to succeed ends the other."""
+        tries = {asyncio.create_task(self._patiently(host, query, give_up=False))}
+        failed: BaseException | None = None
+        try:
+            finished, _ = await asyncio.wait(tries, timeout=REFUSAL_RETRY_SECONDS)
+            if not finished:
+                new = self._patiently(host, query, give_up=False, sessions=self._outside_the_pool())
+                tries.add(asyncio.create_task(new))
+            waiting = set(tries)
+            while waiting:
+                finished, waiting = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+                for task in finished:
+                    if (failed := task.exception()) is None:
+                        return
+        finally:
+            for task in tries:
+                task.cancel()
+            await asyncio.gather(*tries, return_exceptions=True)
+        if failed is not None:
+            raise failed
+
     def _outside_the_pool(self) -> async_sessionmaker[AsyncSession]:
-        """Sessions with a new connection each. After a network fault every connection in the
-        pool can be dead without a sign, and each would cost a refusal one hanging try."""
+        """Sessions with a new connection each."""
         engine = getattr(self._sessions, "kw", {}).get("bind")
         if not isinstance(engine, AsyncEngine):
             return self._sessions

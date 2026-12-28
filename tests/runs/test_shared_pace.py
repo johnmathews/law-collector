@@ -17,8 +17,14 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 import pytest
 from sqlalchemy import event, func, select, text, update
+from sqlalchemy.engine import URL
 from sqlalchemy.exc import OperationalError, ProgrammingError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from lawc.blobstore import InMemoryBlobStore
 from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchIssue, FetchSlot
@@ -746,6 +752,43 @@ async def test_a_refusal_does_not_need_a_connection_of_the_pool(
         await pace.answered(HOST, POLICY, turn, BOT_CHECK)
     assert (await row(create_session_factory(engine))).closed_reason == BOT_CHECK.reason
     await engine.dispose()
+
+
+async def test_a_refusal_does_not_need_a_new_connection_either(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Postgres is at its connection limit, or its name does not resolve for a moment. The
+    connections that are open still work, so the others notice nothing and go on asking."""
+
+    def nowhere(url: URL, **options: Any) -> AsyncEngine:
+        return create_async_engine(url.set(host="127.0.0.1", port=1), **options)
+
+    monkeypatch.setattr(shared, "create_async_engine", nowhere)
+    monkeypatch.setattr(shared, "LAST_WORDS_SECONDS", 0.05)
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        async with asyncio.timeout(5):
+            await pace.answered(HOST, POLICY, turn, BOT_CHECK)
+    assert (await row(sessions)).closed_reason == BOT_CHECK.reason
+
+
+async def test_a_refusal_that_is_stored_slowly_is_stored_once(sessions: Sessions) -> None:
+    """The second way starts while the first one waits for its commit."""
+    pace = make(sessions)
+    async with pace.slot(HOST, POLICY) as turn:
+        slow_commits(sessions, shared.REFUSAL_RETRY_SECONDS + 0.5, times=1)
+        await pace.answered(HOST, POLICY, turn, BOT_CHECK)
+    await asyncio.sleep(0.5)
+    async with sessions() as session:
+        assert await session.scalar(select(func.sum(FetchSlot.refusals))) == 1
+        assert await session.scalar(select(func.count()).select_from(FetchIssue)) == 1
+
+
+def test_the_rest_after_an_outage_is_longer_than_a_refusal_can_need() -> None:
+    """The last try before the database is back can hang for its own time, and psycopg takes
+    up to as long again to cancel it. The next one comes a moment later."""
+    longest = 2 * shared.DATABASE_TRY_SECONDS + shared.REFUSAL_RETRY_SECONDS
+    assert longest < shared.AFTER_OUTAGE_SECONDS
 
 
 async def test_every_request_of_a_process_rests_after_an_outage(sessions: Sessions) -> None:

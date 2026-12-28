@@ -143,17 +143,21 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
 **A refusal is never lost to something else:**
 
 - It counts from its status and headers. Its body is evidence only: it gets 5 seconds, and may break off.
-- It is written to the log first, and then stored. While Postgres is away the process tries again
-  each second, without end. Nobody can ask the host in that time.
-- Each try has a new connection. After a network fault the open ones can be dead without a sign.
+- It is written to the log first, and then stored. The first try uses an open connection. When that
+  takes more than a second, new connections are tried beside it: after a network fault the open ones
+  can be dead without a sign, and at Postgres's connection limit only the open ones work. While
+  neither works, both ways try again each second, without end.
 - **Once Postgres is back,** a run or command that noticed the outage sends nothing for 25 seconds. The
   refusal is stored first: a last try can hang for up to 20 seconds, and the next follows a second later.
-- **What remains:** a run that did not notice the outage, such as one that just started, can send
-  requests until the refusal is stored. That is about a second after a restart of Postgres. When a
+- **What remains:** until the refusal is stored, a run that did not notice the outage, such as one
+  that just started, can send requests. That is about a second after a restart of Postgres. When a
   network fault cut the last try off in its query, it was 16 seconds, or 32 requests at 120 a minute
   (measured), and it can be 21.
-- A process that is stopped meanwhile tries for 10 more seconds. If that fails, the log names the
-  command that closes the host by hand.
+- Postgres can also hold the rows of a try whose answer was lost. The refusal then waits for them,
+  and that can take longer than 25 seconds.
+- **A worker that is stopped meanwhile** tries for 10 more seconds. If that fails, the log names the
+  command that closes the host by hand. A `lawc run` or `lawc backfill` that gets SIGTERM, as from
+  `docker stop`, ends at once: its last word is then `refused a request`.
 
 A closed host raises `HostClosedError` before any request. A run then stops at once
 ([collectors §6](collectors.md#6-runs)). A request already on its way cannot be called back.
