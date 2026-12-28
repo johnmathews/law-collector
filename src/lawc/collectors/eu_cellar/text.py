@@ -2,7 +2,8 @@
 
 `render` turns an element into lines: one per paragraph, list item, table row or title
 line. Inline markup (emphasis, dates, references, links) continues the line; a
-paragraph's or point's number (`NO.PARAG`, `NO.P`) goes in front of its text; table
+paragraph's or point's number (`NO.PARAG`, `NO.P`) goes in front of its text, also when a
+point of its own comes first (`2. (a) ...`), and before a table it has its own line; table
 cells are joined with ` | ` and empty ones are left out; `QUOT.START` and `QUOT.END`
 become the quotation marks their `CODE` names (`quotation_mark`). Footnotes (`NOTE`) are
 taken out of the running text and returned separately, so a provision lists them after its
@@ -43,6 +44,7 @@ INLINE = frozenset(
     }
 )
 _PREFIXES = frozenset({"NO.P", "NO.PARAG"})
+_POINT = "NP"
 _LIST_MARKS = {"DASH": "—", "NDASH": "\u2013", "BULLET": "•"}
 _NOT_XML = re.compile("[\0-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 TXT = "txt"
@@ -77,13 +79,14 @@ class _Renderer:
         self.notes: list[str] = []
         self._buffer: list[str] = []
         self._prefix: str | None = None
+        self._past = False  # whether the point whose number waits has ended
 
     def write(self, text: str | None) -> None:
         if not text:
             return
         if self._prefix is not None and text.strip():
             self._buffer.append(f"{self._prefix} ")
-            self._prefix = None
+            self._prefix, self._past = None, False
         self._buffer.append(text)
 
     def newline(self) -> None:
@@ -93,10 +96,20 @@ class _Renderer:
             self.lines.append(line)
 
     def finish(self) -> None:
+        """End the line. A number that still waits for its text gets a line of its own."""
         self.newline()
         if self._prefix:
             self.lines.append(self._prefix)
-            self._prefix = None
+        self._prefix, self._past = None, False
+
+    def _number(self, number: str) -> None:
+        """Put a number in front of the text to come: after the number of the point it is in,
+        when that one still waits (`2. (a)`)."""
+        if not number:
+            return
+        if self._past:
+            self.finish()
+        self._prefix = f"{self._prefix} {number}" if self._prefix else number
 
     def walk(self, element: ET.Element) -> None:
         tag = element.tag
@@ -107,7 +120,7 @@ class _Renderer:
             self.write(element.tail)
             return
         if tag in _PREFIXES:
-            self._prefix = collapse("".join(element.itertext())) or None
+            self._number(collapse("".join(element.itertext())))
             self.write(element.tail)
             return
         if tag in ("QUOT.START", "QUOT.END"):
@@ -115,7 +128,7 @@ class _Renderer:
             self.write(element.tail)
             return
         if tag == "ROW":
-            self.newline()
+            self.finish()
             cells: list[str] = []
             for cell in element:
                 if cell.tag == "CELL":
@@ -135,10 +148,19 @@ class _Renderer:
         for child in element:
             if mark is not None and child.tag == "ITEM" and child.find(".//NO.P") is None:
                 self.newline()
-                self._prefix = mark
-            self.walk(child)
+                if self._past:
+                    self.finish()
+                waiting = self._prefix
+                self._number(mark)
+                self.walk(child)
+                if self._prefix is not None:  # an empty item: its mark goes
+                    self._prefix = waiting
+            else:
+                self.walk(child)
         if not inline:
             self.newline()
+        if tag == _POINT and self._prefix and element.find("NO.P") is not None:
+            self._past = True
         self.write(element.tail)
 
 
@@ -205,7 +227,8 @@ class Units:
         seen: dict[str, int] = {}
         out: list[NormalizedProvision] = []
         for position, unit in enumerate(self._units, start=1):
-            lines = list(unit.lines)
+            # Without text of its own a unit has its heading as text, also before its notes.
+            lines = list(unit.lines) or [unit.heading or ""] * bool(unit.heading and unit.notes)
             lines += [f"note {n}: {note}" for n, note in enumerate(unit.notes, start=1)]
             text = "\n".join(lines) or (unit.heading or "")
             if not text.strip():

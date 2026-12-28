@@ -635,15 +635,15 @@ def _walk(element: ET.Element, units: Units) -> None:
 
 def _article(element: ET.Element, units: Units) -> None:
     identifier = (element.get("IDENTIFIER") or "").strip().lstrip("0")
-    heading_element = element.find("STI.ART")
-    heading = " ".join(render(heading_element)) if heading_element is not None else None
+    label_lines, notes = render_notes(element.find("TI.ART"))
+    heading_lines, heading_notes = render_notes(element.find("STI.ART"))
+    notes += heading_notes
+    heading = " ".join(heading_lines)
     if not identifier:
-        label = element.find("TI.ART")
-        tokens = " ".join(render(label)).split() if label is not None else []
+        tokens = " ".join(label_lines).split()
         identifier = tokens[-1] if tokens else ""
     body = [child for child in element if child.tag not in ("TI.ART", "STI.ART")]
     lines: list[str] = []
-    notes: list[str] = []
     for child in body:
         child_lines, child_notes = render_notes(child)
         lines += child_lines
@@ -662,11 +662,12 @@ def _annex(element: ET.Element, units: Units, position: int) -> None:
     title_element = element.find("TITLE")
     if title_element is None:
         title_element = next(_own_titles(element), None)
-    title_lines = render(title_element) if title_element is not None else []
+    title_lines, title_notes = render_notes(title_element)
     numeral = title_lines[0].split()[-1] if title_lines and title_lines[0].split() else ""
     number = numeral if _ROMAN_OR_NUMBER.match(numeral) else str(position)
     lines: list[str] = []
-    notes: list[str] = []
+    # A title deeper in the annex is part of its text too, and its notes come with that.
+    notes = title_notes if title_element in list(element) else []
     for child in element:
         if child is title_element or child.tag in _METADATA:
             continue

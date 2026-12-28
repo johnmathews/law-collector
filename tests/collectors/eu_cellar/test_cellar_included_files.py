@@ -432,3 +432,106 @@ def test_a_note_in_a_note_follows_it() -> None:
     note = "<NOTE><P>Outer.<NOTE><P>Inner.</P></NOTE></P></NOTE>"
     body = zipped({"a.doc.xml": sheet(), "act.xml": act(f"Text.{note} More.<NOTE>Last.</NOTE>")})
     assert texts(body)["art_1"] == ("Text. More.\nnote 1: Outer.\nnote 2: Inner.\nnote 3: Last.")
+
+
+def test_a_note_in_a_heading_is_the_first_note() -> None:
+    articles = (
+        '<ARTICLE IDENTIFIER="001"><TI.ART>Article 1<NOTE><P>On the number.</P></NOTE></TI.ART>'
+        "<STI.ART><P>Scope<NOTE><P>On the heading.</P></NOTE></P></STI.ART>"
+        "<ALINEA>Text.<NOTE><P>On the text.</P></NOTE></ALINEA></ARTICLE>"
+    )
+    text = act().replace('<ARTICLE IDENTIFIER="001"><ALINEA>In force.</ALINEA></ARTICLE>', articles)
+    title = "ANNEX I</P></TI><STI><P>List<NOTE><P>As amended.</P></NOTE></P></STI><TI><P>"
+    files = {"a.doc.xml": sheet(ANNEX_1), "act.xml": text}
+    files["one.xml"] = annex("0001.0001", "Cod.<NOTE><P>Fresh.</P></NOTE>", title=title)
+    [article, added] = provisions(zipped(files))
+    assert (article.path, article.heading) == ("art_1", "Scope")
+    assert (
+        article.text
+        == "Text.\nnote 1: On the number.\nnote 2: On the heading.\nnote 3: On the text."
+    )
+    assert (added.path, added.heading) == ("anx_I", "ANNEX I List")
+    assert added.text == "Cod.\nnote 1: As amended.\nnote 2: Fresh."
+
+
+def test_a_note_in_a_title_that_is_also_text_comes_once() -> None:
+    # A title deeper in the annex is its heading and stays in its text.
+    inside = "<GR.SEQ><TITLE><TI><P>List<NOTE><P>As amended.</P></NOTE></P></TI></TITLE></GR.SEQ>"
+    files = {"a.doc.xml": sheet(ANNEX_1), "act.xml": act()}
+    files["one.xml"] = annex("0001.0001", "Cod.", title="").replace(
+        "<CONTENTS>", "<CONTENTS>" + inside
+    )
+    [_, added] = provisions(zipped(files))
+    assert (added.heading, added.text) == ("List", "List\nCod.\nnote 1: As amended.")
+
+
+def test_an_annex_of_notes_alone_keeps_its_heading_as_its_text() -> None:
+    title = "ANNEX I<NOTE><P>Repealed.</P></NOTE>"
+    files = {"a.doc.xml": sheet(ANNEX_1), "act.xml": act()}
+    files["one.xml"] = annex("0001.0001", "", title=title)
+    assert texts(zipped(files))["anx_I"] == "ANNEX I\nnote 1: Repealed."
+
+
+# --- numbers ---------------------------------------------------------------------------- #
+
+
+def _point(number: str, inside: str) -> str:
+    return f"<NP><NO.P>{number}</NO.P>{inside}</NP>"
+
+
+@pytest.mark.parametrize(
+    ("inside", "expected"),
+    [
+        pytest.param(
+            _point(
+                "2.",
+                f"<P><LIST><ITEM>{_point('(a)', '<TXT>One.</TXT>')}</ITEM>"
+                f"<ITEM>{_point('(b)', '<TXT>Two.</TXT>')}</ITEM></LIST></P>",
+            ),
+            "2. (a) One.\n(b) Two.",
+            id="another number",
+        ),
+        pytest.param(
+            _point("1.", f"<P>{_point('A.', _point('(i)', '<TXT>One.</TXT>'))}</P>"),
+            "1. A. (i) One.",
+            id="two more numbers",
+        ),
+        pytest.param(
+            _point(
+                "(a)",
+                '<P><LIST TYPE="DASH"><ITEM><P>One.</P></ITEM><ITEM><P>Two.</P></ITEM></LIST></P>',
+            ),
+            "(a) — One.\n— Two.",
+            id="a list with dashes",
+        ),
+        pytest.param(
+            _point(
+                "(b)",
+                "<TBL><CORPUS><ROW><CELL>Cod</CELL><CELL>5</CELL></ROW></CORPUS></TBL><P>Text.</P>",
+            ),
+            "(b)\nCod | 5\nText.",
+            id="a table",
+        ),
+        pytest.param(
+            _point(
+                "(a)",
+                '<P><LIST TYPE="DASH"><ITEM><P/></ITEM><ITEM><P>Two.</P></ITEM></LIST></P>',
+            ),
+            "(a) — Two.",
+            id="an empty dash",
+        ),
+        pytest.param(
+            _point("1.", "") + '<LIST TYPE="DASH"><ITEM><P/></ITEM></LIST><P>Text.</P>',
+            "1.\nText.",
+            id="an empty dash after the point",
+        ),
+        pytest.param(_point("1.", "") + "<P>Text.</P>", "1. Text.", id="text after the point"),
+        pytest.param(_point("1.", _point("(a)", "")) + "<P>Text.</P>", "1. (a) Text.", id="nested"),
+        pytest.param(
+            _point("(c)", "") + _point("(d)", "<TXT>Text.</TXT>"), "(c)\n(d) Text.", id="no text"
+        ),
+    ],
+)
+def test_a_number_that_no_text_follows_directly_is_kept(inside: str, expected: str) -> None:
+    body = zipped({"a.doc.xml": sheet(), "act.xml": act(inside)})
+    assert texts(body)["art_1"] == expected
