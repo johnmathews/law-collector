@@ -56,52 +56,77 @@ A portal here is one host name. Rates are in **requests per minute**.
 - **`source.toml` holds the start rate and a new ceiling,** `ceiling_per_minute`. A host without a
   ceiling cannot go above its start rate. A test fails when two sources give one host different
   values.
-- **The table `fetch_host` holds the rate in use,** one row per host.
+- **The table `fetch_host` holds what the owner set,** one row per host. Until the first
+  `lawc rates set`, the start rate applies. After it, the set rate wins, also over a later edit of
+  the start rate. The ceiling in the repository always wins.
 - **Before each request, a process asks the row for its turn.** One `UPDATE` takes the turn if the
   gap since the last request is over and the host is open. Otherwise the process sleeps and asks
   again. Postgres's clock decides.
 - **A change counts from the next request,** so within seconds. Only a pause that the portal asked
   for delays it.
-- **The rate is checked at every turn.** A value below 1 or above the ceiling counts as wrong: the
-  start rate applies, and the log says so.
-- **No database, no request.** A run stops, as it does today when Postgres is away.
-- **`lawc discover` and `lawc count`** use the shared pace too. Without a reachable database (a
-  laptop with no stack) they print a warning and use the start rate alone.
+- **A wrong value gives the start rate:** below 1 or above the ceiling. The log says so.
+- **Nothing stays locked.** A turn and a pause are times in the row, and they pass by themselves
+  when a process dies. Only a closed host waits for a person.
+- **The cost is small.** Measured on the development machine with 2 to 4 processes at 40 and 180 a
+  minute: a turn takes 12 to 26 ms (median) and the record 4 ms. The pace reached 98% to 99% of the
+  rate.
+- **No database, no request.** When Postgres is slow or restarts, the turn tries again for up to 10
+  minutes. After that the run stops as `failed`, and `--reuse-run` continues it. The other queries
+  of a run have no such retry today, and this unit does not add one.
+- **`lawc discover` and `lawc count`** use the shared pace too. Without a reachable database they
+  print a warning and use the start rate alone. A laptop cannot see what the server has closed, so
+  the onboarding steps say: ask a portal from the server.
 - **Requests are evenly spaced.** The burst of two on the Dutch document server goes away.
 
 ## 5. What makes a portal slow down or stop
 
 | Sign | What happens | How it ends |
 | --- | --- | --- |
-| A bot check or a 403 | the host closes for every process, and an alert goes out | `lawc rates open` |
-| 429, or a `Retry-After` | every process pauses as long as the portal asks; then the rate goes back | by itself |
-| 10 addresses with a server error or a timeout within 10 minutes | the rate goes back | by itself |
-| Answers twice as slow, during a trial only | the trial ends | by itself |
+| A bot check, or a 403 to a run | the host closes for every process, and an alert goes out | `lawc rates open` |
+| 429, or a `Retry-After` | every process pauses as long as the portal asks, and the rate goes back | by itself |
+| Within 10 minutes: at least 3 server errors or timeouts, and at least 1 in 5 requests | the rate goes back | by itself |
 
-- **"Goes back"** means: during a trial, to the last rate that held, and the trial ends. Outside a
-  trial, to half the rate, until one hour passes without a sign.
-- **The count is in addresses,** because one broken document in four languages gives 12 errors.
-- **HTTP 300, 204, 404 and 410 are no signs.** They say something about a document. The 32 traceable
-  download errors of the EU run of 26 December were all HTTP 300.
-- **Slowness compares the median time to the first byte** of the last hour with the last hour
-  before the trial, with at least 500 requests in each.
-- **Requests already on their way cannot be called back.** Each process looks at the host's state
-  again before every request, so no new one starts after the host closes.
-- **A run that meets a closed host** ends `blocked` and publishes nothing, as today.
-- **The waiting rules of a run stay** ([fetch layer §3.1](../fetch-layer.md#31-long-waits)): the
-  longest wait and the budget per run. A process that may not wait gets `throttled`.
+- **"Goes back" during a trial:** to the last rate that held. The trial ends.
+- **"Goes back" outside a trial:** to half the rate, until one hour passes without a sign. More signs
+  make the hour start again; they do not halve again.
+- **After a change, signs count again after 10 minutes,** so one problem counts once. A bot check
+  always counts.
+- **One broken document is not strain.** Four languages with three tries each give 12 errors, about
+  3% of ten minutes at 40 a minute.
+- **HTTP 300, 204, 404 and 410 are no signs.** They say something about a document. All 32 traceable
+  download errors of the EU run of 26 December were HTTP 300.
+- **A 403 to the repair agent or to `lawc discover`** ends that session only: they can ask for an
+  address that a run never would.
+
+**What a run does:**
+
+- **Closed host:** it stops at once as `failed` with the verdict `blocked`. Today it goes on and
+  marks every later document as failed. Its staged documents stay while the host is closed, so that
+  `--reuse-run` can continue. Today they go after three days.
+- **Pause:** it waits, up to an hour at a time and three hours in all. These are the limits of
+  `eu_cellar` today; now they hold for every host. Past them, the run stops as `failed`.
+- **`lawc discover`, `lawc count` and the repair agent** do not wait longer than 60 seconds.
+- **A request already on its way cannot be called back.** No new one starts after the host closes.
+
+**Opening again:** `lawc rates open <host> --rate N --by <who> --why <why>`. N is at most the last
+rate that held, and it becomes the last rate that held. Every step up from there is a trial again.
 
 ## 6. Experiments
 
 1. **The owner approves a step:** `lawc rates set publications.europa.eu 48 --by john --why "..."`.
    A rate above the last one that held starts a **trial**. The command refuses more than 25% above
-   that rate, and anything above the ceiling.
+   that rate, and anything above the ceiling. The start rate counts as held.
 2. **The trial runs on real work.** It holds after **24 hours of collecting at that rate** with none
    of the signs in section 5. Time counts in slots of 5 minutes with at least 75% of the possible
    requests, so quiet hours do not count.
-3. **The result reaches the owner** as one Pushover message: the trial held, with the command for the
-   next step, or it ended and why.
-4. **Nothing goes up without the owner.** Going down, or back to a rate that held, works at once.
+3. **Without work, a trial waits.** The rate stays, and the hours count on with the next work.
+4. **The result reaches the owner** as one Pushover message: the trial held, with the command for the
+   next step, or it ended and why. It gives the answer times before and during the trial.
+5. **Nothing goes up without the owner.** Going down, or back to a rate that held, works at once.
+
+**Slower answers do not end a trial by themselves.** Discovery pages, redirects and files take
+different times, so a different mix of requests would look like strain. The owner sees the times and
+decides about the next step.
 
 | Host | Start | Steps | Ceiling | Why this ceiling |
 | --- | --- | --- | --- | --- |
@@ -112,8 +137,13 @@ A portal here is one host name. Rates are in **requests per minute**.
 
 A higher ceiling is a pull request, with the evidence in it.
 
-**Large backfills are needed for this.** The daily runs take 1 to 25 minutes, so 24 hours of
-collecting would take weeks. The EU backfill that ends about 30 December is the last one planned.
+**Large backfills are needed for this.** The Dutch daily runs take 1 to 25 minutes, and the EU source
+has no daily run yet. Work that would fit: the 12,111 older EU acts (about 42,000 documents), if the
+owner wants them, and the first backfill of each new portal.
+
+**The EU backfill of 28 to 30 December is not used.** A restart reads the collected documents again,
+at about 270 a minute. At 12:00 CET on 29 December that is an estimated 40,000 documents, or 2.5
+hours, and 48 a minute would win about 2.7 hours. The trial could not complete its 24 hours either.
 
 **A new portal** starts at 30 a minute, one request at a time, with a ceiling of 60. When the portal
 publishes a limit, the ceiling is 80% of it. The onboarding checklist gets these steps: read the
@@ -123,7 +153,7 @@ published rules, ask the portal's owner, start slowly, then use the first backfi
 
 | Table | One row per | Holds |
 | --- | --- | --- |
-| `fetch_host` | host | rate in use, last rate that held, pause, closed since when and why |
+| `fetch_host` | host | rate set, last rate that held, half speed until, pause until, closed since when and why |
 | `fetch_host_event` | change | what, old and new rate, who, when, why |
 | `fetch_slot` | host, 5 minutes and rate | requests, count per status, bot checks, network errors, waits asked for, times to the first byte in buckets |
 | `fetch_issue` | problem answer | time, run, address, status, rate, the header or error that names the problem |
@@ -146,6 +176,7 @@ zoekservice.overheid.nl                          60        -       60  held, at 
 - `lawc rates show <host>`: per rate the hours, requests, problems and answer times; then the
   history.
 - `lawc rates set | close | open | note <host>`: each asks for `--by` and `--why`.
+  `close` stops a portal by hand.
 - **Grafana:** the worker reads the tables and exposes the rate in use, the rate reached, the
   problems and "closed" per host. So backfills show up there for the first time.
 - **Two alerts:** a portal is closed; a trial ended.
@@ -154,15 +185,15 @@ zoekservice.overheid.nl                          60        -       60  held, at 
 
 | Part | Holds |
 | --- | --- |
-| **W61a** | the tables, the shared pace, `ceiling_per_minute`, going back and closing, the record, `lawc rates` with `set`, `close`, `open` and `note`, the "closed" alert, ADR-0020 |
-| **W61b** | counting a trial's hours, the slowness rule, `lawc rates show`, the known evidence, the dashboard, the "trial ended" alert, the onboarding steps |
+| **W61a** | the tables, the shared pace, `ceiling_per_minute`, all of section 5, trials with their hours, the record with the known evidence, `lawc rates` with `set`, `close`, `open` and `note`, the "closed" alert, ADR-0020 |
+| **W61b** | `lawc rates show`, the dashboard, the "trial ended" alert, the onboarding steps |
 
-W61a is enough to change a rate safely and to record what happens. Until W61b, a person reads the
-hours of a trial from the table.
+W61a is enough to run a trial safely. Until W61b, `lawc rates` shows how it ended, and no message goes
+out.
 
 **Files besides lane c's own:** `src/lawc/cli.py`, `src/lawc/db/models/fetch.py` (new),
-`src/lawc/runs/service.py`, `src/lawc/runs/worker.py`, `src/lawc/healer/tools.py`,
-`src/lawc/healer/driver.py`, one line in each `source.toml` (`eu_cellar`, `nl_bwb`, `nl_op`,
+`src/lawc/runs/service.py`, `src/lawc/runs/worker.py`, `src/lawc/runs/jobs.py`,
+`src/lawc/healer/tools.py`, `src/lawc/healer/driver.py`, one line in each `source.toml` (`eu_cellar`, `nl_bwb`, `nl_op`,
 `_template`), `deploy/grafana/**`, their tests, `docs/adr/0020-*.md`, `docs/adr/in-force.md`,
 `docs/README.md`, `docs/data-model.md`, `docs/health.md`, `docs/operations.md`,
 `docs/sources/README.md`, `docs/sources/eu-cellar.md` §2.1 and `CLAUDE.md` (commands).
@@ -175,12 +206,12 @@ processes share one Postgres:
 - together they stay within the rate
 - a new rate reaches both while they collect, within 5 seconds
 - after a bot check to one of them, neither sends another request, and a new process does not either
+- a process that is killed does not hold up the other
+- a run survives a Postgres that is away for a minute between two turns
 - a missing, zero or too high value gives the start rate
 
 A test may bring its own clock, as most fetch tests do. It then gets today's pace in memory.
 
-## 10. Decisions for the owner
+## 10. Decision for the owner
 
-1. The ceilings and steps in section 6.
-2. Whether the current EU backfill tries 48 a minute. It needs one more restart, about 50 minutes.
-   Proposed: yes, if W61a is live by 12:00 CET on 29 December; otherwise the next large backfill.
+Approve this design, with the ceilings and steps of section 6.
