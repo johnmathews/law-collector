@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5, §6: [formulas](../../tests/collectors/eu_cellar/test_cellar_formulas.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7 ([discovery](../../tests/collectors/eu_cellar/test_cellar_discover.py)). **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5, §6: [formulas](../../tests/collectors/eu_cellar/test_cellar_formulas.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -554,6 +554,20 @@ finding, with tabs between state, CELLAR id, language, CELEX and note:
   force: 10 and 27 minutes at one request every 1.5 seconds, plus the time CELLAR needs to answer.
 - **What it cannot see:** a run that is held or quarantined counts as not published. A run names its
   first 50 failures and all parse failures, so a later failed download is `missing` without a note.
+
+### 4.5 Correcting published documents (W59)
+
+`lawc reparse eu_cellar --expressions FILE` reads published documents again from their stored
+files after a fix of the reader, with no request to CELLAR
+([collectors §6.4](../collectors.md#64-correcting-published-documents-lawc-reparse---expressions)). A document's id
+is `<CELLAR work id>.<language>`.
+
+- **The metadata** comes from the stored answers of the metadata query, each about up to 40 works.
+  Its URL holds the whole query, so the works it describes are read from there. An answer is used
+  only while today's query for the same works is the same text: after a change of
+  `metadata_query`, older documents cannot be corrected this way and are refused by name.
+- **The format** is the one of the stored file, as for a re-parse (§4.2): a document that fell back
+  to XHTML stays XHTML.
 
 ## 5. From a Formex or XHTML file to a document
 

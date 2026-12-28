@@ -38,7 +38,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 from zoneinfo import ZoneInfo
 
 from prometheus_client import Counter as PrometheusCounter
@@ -128,6 +128,8 @@ _FORMEX_MEMBER = re.compile(r"^([A-Z]+)_(\d{4})(\d{5})([A-Z]{2})\.")
 """A Formex member name of an OJ act since 2023: series, year, number, language."""
 _OJ_REFERENCE = re.compile(r"^(?:([A-Z]+)/)?(\d{4})/(\d+)$")
 OJ_COLLECTION_PREFIX = "OJ-"
+_QUERIED_WORK = re.compile(r"cellar:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})")
+"""A work named in a SPARQL query, as `metadata_query` names it."""
 
 METADATA_HALVINGS = PrometheusCounter(
     "lawc_collector_metadata_batch_halvings",
@@ -436,6 +438,26 @@ class EuCellarCollector(BaseCollector):
         return {work: reason for work, reason in reasons.items() if reason is not None}
 
     # --- references ------------------------------------------------------------------ #
+
+    # --- published documents, read again from storage (lawc reparse --expressions) ------ #
+
+    def described_works(self, url: str) -> Sequence[str]:
+        """The works of a stored metadata answer, by its URL. None for another question, for
+        another form of this one, and for works that `_references` would not ask for in this
+        one question: more than a batch, or in another order."""
+        base, _, parameters = url.partition("?")
+        if base != self.config.endpoint("sparql"):
+            return []
+        query = parse_qs(parameters).get("query", [""])[0]
+        works = _QUERIED_WORK.findall(query)
+        if not works or len(works) > METADATA_BATCH or works != sorted(set(works)):
+            return []
+        return works if query == metadata_query(works, limit=METADATA_ROW_CAP) else []
+
+    async def described_documents(self, works: Sequence[str]) -> list[DocRef]:
+        """The documents of these works, from their metadata: no feed, no sweep. A work that
+        is out of scope today gives none."""
+        return await self._references(dict.fromkeys(works), SPARQL, Counter(), {})
 
     async def _references(
         self,

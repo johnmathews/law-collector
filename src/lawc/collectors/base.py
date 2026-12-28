@@ -677,6 +677,30 @@ class CollectsNamedWorks(Protocol):
         ...
 
 
+@runtime_checkable
+class DescribesFromStorage(Protocol):
+    """Optional: a collector that can make the reference of a document it collected before
+    again, from the answers of the source that are still stored (`lawc reparse
+    --expressions`, `lawc.runs.correct`)."""
+
+    def work_of(self, expression_native_id: str) -> str:
+        """The id in the source of the work a document belongs to. No request."""
+        ...
+
+    def described_works(self, url: str) -> Sequence[str]:
+        """The works that the answer stored for this URL describes; none for any other
+        request, and for one that `described_documents` would not send again as it is."""
+        ...
+
+    async def described_documents(self, works: Sequence[str]) -> list[DocRef]:
+        """The documents of the works of one stored answer, asked for with its URL."""
+        ...
+
+    def stored_snapshot_ref(self, ref: DocRef, body: bytes) -> DocRef:
+        """The reference as a fetch of this stored file would have left it."""
+        ...
+
+
 class BaseCollector(ABC):
     """Subclass this in `<source>/collector.py`.
 

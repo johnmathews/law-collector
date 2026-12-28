@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py); W55: [the count](../tests/collectors/eu_cellar/test_cellar_count.py); on 2026-12-27 W54: [refused documents](../tests/runs/test_refused_documents.py); W51: [named works](../tests/collectors/eu_cellar/test_cellar_named_works.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py); W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py); W55: [the count](../tests/collectors/eu_cellar/test_cellar_count.py); on 2026-12-27 W54: [refused documents](../tests/runs/test_refused_documents.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -24,6 +24,7 @@
 | `lawc.runs.replay` | golden-fixture replay, value comparison, the purity guard |
 | `lawc.runs.service` | `run_source`: one run of one source, recorded in `run` |
 | `lawc.runs.reparse` | `lawc reparse`: a backfill's parse failures, or with `--all` every document of a quarantined backfill, re-parsed from storage as a new run (section 6.1) |
+| `lawc.runs.correct` | `lawc reparse --expressions`: published documents, read again from storage as a new run (section 6.4) |
 | `lawc.runs.reuse` | `lawc backfill --reuse-run`: a backfill that died, run again with the files it stored (section 6.3) |
 | `lawc.runs.compare` | `lawc compare`: a route's list against what is published (section 8) |
 | `lawc.runs.locking`, `lawc.runs.fetch_state` | the per-source run lock; fetch state and raw rows in Postgres |
@@ -285,6 +286,7 @@ primary succeeds, the window starts at the source's first run ever.
 | `failed_snapshots` | every `parse` and `invalid_document` failure, up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
 | `reparse_of`, `reparse` | only for a re-parse: the run it re-parsed, and its pairing and `--all` counts (section 6.1) |
 | `reuse` | only for a rerun with `--reuse-run`: the run whose files it took, and how many (section 6.3) |
+| `corrects` | only for a correction with `--expressions`: how many documents and stored answers it read, and what it could not read (section 6.4) |
 | `required_fields` | per `health.required_fields` path: `{"blank": n, "total": n}` over parsed documents |
 | `schema_drift` | only when present: `{"undeclared": {version: count}, "declared": [...]}` |
 | `cancelled` | only for a run cancelled by hand: `{"by": "operator", "reason", "at"}` (`lawc runs cancel`) |
@@ -650,6 +652,45 @@ parsing took 15 minutes and the publish 28. The database grew by 5.3 GB: 1.8 GB 
 3.5 GB published. The largest page we hold (130 MB) is over the reader's limit: it was
 fetched, stored and refused at a peak of 421 MB.
 
+### 6.4 Correcting published documents (`lawc reparse --expressions`)
+
+A parser fix changes nothing that is already published: a run reads a document again only
+when the source changes it. `lawc reparse <key> --expressions FILE`
+(`lawc.runs.correct.correct_expressions`) reads the named documents again with today's parser,
+from the raw files they were published from, with no request to the source. The file holds one
+`expression.native_id` a line; `-` reads standard input.
+
+It is a new `backfill` run through the pipeline, staged and judged as any run, and **always
+held**, whatever its share: nothing changes until a person runs `lawc release`. The hold is in
+the pipeline's own rule, so a publish that the worker takes up after a crash is held too.
+
+- **Checked first.** Each document must be published and not withdrawn, and have stored
+  metadata of its time (below). Otherwise the command exits `2`, names the documents and
+  writes nothing.
+- **Only the text changes.** The parser also needs the source's metadata of the work, and the
+  published rows hold only a part of it. The source's answers are stored, so each document is
+  read with the newest answer that was stored before the run that published it had finished.
+  Its other fields, its source URL and its `retrieved_at` stay as they are, whatever the source
+  says today.
+- **A newer copy is left alone** (`stale`): a run that collected the document in between read
+  it with today's parser.
+- **A document that cannot be read** is a counted and named failure, and its published text
+  stays: the parser refuses it (`parse`), its raw file is gone (`snapshot_missing`), or its
+  metadata no longer puts it in scope, or puts it in another work (`not_rediscovered`). These
+  count in the health rules, so a short list with more than 5% of them is quarantined.
+
+A corrected document gets events with `correction: true`; one that reads the same gets none.
+Both then carry the correction's `run_id`, so `lawc compare` calls such a document `not listed`
+when it leaves the list, not `gone`: compare before correcting.
+
+`stats.corrects` holds `documents`, `answers` (the stored answers read), `missing` (raw files)
+and `not_described`; `stats.window` is null. A correction cannot itself be re-parsed: name the
+documents again.
+
+**Collectors.** It needs `DescribesFromStorage` (`collectors/base.py`): `described_works` says
+which works a stored answer describes, and `described_documents` makes their references from
+it. Only eu_cellar has it ([eu_cellar §4.5](sources/eu-cellar.md#45-correcting-published-documents-w59)).
+
 ## 7. Scheduling, locking and the job queue
 
 The worker (`lawc worker`) runs procrastinate on Postgres. `lawc.runs.jobs` defines
@@ -818,6 +859,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)), then heals the source's active incident as a publishable worker run does (left alone while a session is investigating it) and prints it as `incident` (key and state, or null); exit `1` if the run published but the heal failed |
 | `lawc publish <run_id>` | publishes a finished run that was never judged, because its publish died (the worker was killed mid-publish); the maintenance sweep does this on its own, at most twice ([held and quarantined runs](pipeline.md#8-held-and-quarantined-runs)); exit `3` while the source is busy |
 | `lawc reparse <key> --run N [--all]` | re-parses backfill N's parse failures from the stored raw files, with no request to the source, as a new backfill run through the pipeline, and prints its outcome as `backfill` does (section 6.1); with `--all`, every document of quarantined backfill N, its staged documents from their rows (section 6.2); exit `2` for a run it refuses, `3` while the source is busy |
+| `lawc reparse <key> --expressions FILE` | reads the published documents named in FILE again from storage, as a new run that is always held for `lawc release` (section 6.4); exit `2` for a list it refuses, `3` while the source is busy |
 | `lawc runs cancel <run_id> [--reason TEXT]` | marks a run stopped by hand `cancelled`, so the dead-publish sweep never publishes it (section 7); exit `1` while the source's run lock is held (nothing changes), `2` for an unknown run or one that already has a verdict; a run already cancelled is left as it is |
 | `lawc replay <key> [--case C] [--update]` | replays golden fixtures (section 4) |
 | `lawc new-source <key> [--dest DIR]` | scaffolds a source package |

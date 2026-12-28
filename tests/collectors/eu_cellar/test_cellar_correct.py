@@ -1,0 +1,715 @@
+"""`lawc reparse eu_cellar --expressions FILE` (W59): published documents read again.
+
+End to end on a private Postgres database. A `sparql` backfill publishes two works through the
+mock CELLAR with an older reader, which loses the last provision of the documents in `broken`:
+an OJ C notice in English and Dutch (Formex) and a decision in English (XHTML). The correction
+then reads named documents again with today's reader. Its network fails on any call, so every
+test also proves that nothing is asked from the EU.
+"""
+
+import io
+import json
+from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlencode
+
+import httpx2
+import pytest
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from lawc import cli
+from lawc.blobstore import InMemoryBlobStore
+from lawc.collectors.base import NormalizedDocument, ParseError, RawSnapshot
+from lawc.collectors.eu_cellar.collector import EuCellarCollector
+from lawc.collectors.eu_cellar.sparql import (
+    METADATA_ROW_CAP,
+    metadata_query,
+    modified_query,
+    standing_query,
+)
+from lawc.collectors.registry import RegisteredSource, load_source_package
+from lawc.config import get_settings
+from lawc.db.models import (
+    ChangeEvent,
+    Expression,
+    FetchState,
+    Run,
+    RunKind,
+    RunVerdict,
+    Source,
+    Tombstone,
+    TombstoneReason,
+    Work,
+)
+from lawc.db.models import RawSnapshot as RawSnapshotRow
+from lawc.db.repository import Repository
+from lawc.db.session import create_session_factory
+from lawc.fetch import ManualClock
+from lawc.pipeline import DefaultVerdictProvider, release_run, run_pipeline
+from lawc.pipeline.service import republish_run
+from lawc.pipeline.verdicts import CORRECTS, RunReview, Verdict, VerdictProvider
+from lawc.runs import correct
+from lawc.runs.correct import correct_expressions
+from lawc.runs.reparse import ReparseRefusedError, reparse_run
+from lawc.runs.service import RunEnvironment
+
+if TYPE_CHECKING:
+    from tests.collectors.eu_cellar.conftest import CellarApi, Kit
+
+NOTICE = "642e787c-f503-11f1-a9c0-01aa75ed71a1"  # C/2026/6591
+DECISION = "f516335b-bd75-43db-bad5-ec03de8b88c2"  # 2006/914/EC
+EN, NL, XHTML = f"{NOTICE}.en", f"{NOTICE}.nl", f"{DECISION}.en"
+DAY = date(2026, 12, 11)
+
+
+class NoNetwork(httpx2.AsyncBaseTransport):
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        msg = f"a correction sent a request: {request.method} {request.url}"
+        raise AssertionError(msg)
+
+
+class Held:
+    async def judge(self, review: RunReview) -> Verdict:
+        return Verdict(RunVerdict.HELD, "held for the test")
+
+
+def rows(kit: "type[Kit]", work: str, fixture: str, **changed: list[str]) -> list[dict[str, Any]]:
+    """What CELLAR says of a work: the fixture's metadata, with some values changed."""
+    meta = json.loads((kit.fixtures / f"{fixture}.meta.json").read_bytes())
+    metadata: dict[str, list[str]] = {**meta["ref"]["hints"]["metadata"], **changed}
+    uri = {"type": "uri", "value": f"{kit.cellar}{work}"}
+    return [
+        {"work": uri, "k": {"type": "literal", "value": key}, "v": {"type": "literal", "value": v}}
+        for key, values in metadata.items()
+        for v in values
+    ]
+
+
+def notice(kit: "type[Kit]", **changed: list[str]) -> list[dict[str, Any]]:
+    return rows(kit, NOTICE, "oj_c_notice_en", **{"format": ["ENG|fmx4", "NLD|fmx4"], **changed})
+
+
+def decision(kit: "type[Kit]", **changed: list[str]) -> list[dict[str, Any]]:
+    return rows(kit, DECISION, "xhtml_decision_with_agreement_en", **changed)
+
+
+@pytest.fixture
+def api(kit: "type[Kit]") -> "CellarApi":
+    page = (kit.fixtures / "xhtml_decision_with_agreement_en.raw.xhtml").read_bytes()
+    return kit.Api(
+        rows=notice(kit) + decision(kit, format=["ENG|fmx4", "ENG|xhtml"]),  # it has no Formex
+        sweeps={
+            ("2026-12-11T00:00:00+00:00", kit.first): kit.sweep_rows([NOTICE, DECISION]),
+            ("2026-12-12T00:00:00+00:00", kit.first): kit.sweep_rows([NOTICE]),
+        },
+        files={
+            (NOTICE, "ENG", "fmx4"): (kit.fixtures / "oj_c_notice_en.raw.zip").read_bytes(),
+            (NOTICE, "NLD", "fmx4"): (kit.fixtures / "oj_c_notice_nl.raw.zip").read_bytes(),
+            (DECISION, "ENG", "xhtml"): page,
+        },
+    )
+
+
+@pytest.fixture
+def database(fresh_database_url: str) -> Iterator[str]:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("LAWC_DATABASE_URL", fresh_database_url)
+        get_settings.cache_clear()
+        yield fresh_database_url
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+async def env(
+    database: str, api: "CellarApi", monkeypatch: pytest.MonkeyPatch, pin_now: Callable[..., None]
+) -> AsyncIterator[RunEnvironment]:
+    engine = create_async_engine(database, poolclass=NullPool)
+    env = RunEnvironment(
+        engine=engine,
+        session_factory=create_session_factory(engine),
+        blobstore=InMemoryBlobStore(),
+        transport=api.transport(),
+        clock=ManualClock(),
+    )
+    monkeypatch.setattr(cli, "open_environment", lambda settings: env)
+    try:
+        yield env
+    finally:
+        await engine.dispose()
+
+
+@dataclass
+class Library:
+    """The published documents, and what a correction does to them."""
+
+    env: RunEnvironment
+    source: RegisteredSource
+    api: "CellarApi"
+    monkeypatch: pytest.MonkeyPatch
+    run_id: int = 0
+
+    async def collect(
+        self,
+        *,
+        day: date = DAY,
+        broken: frozenset[str] = frozenset({EN, NL, XHTML}),
+        verdicts: VerdictProvider | None = None,
+    ) -> int:
+        """One run over CELLAR with the older reader; its id."""
+        real = EuCellarCollector.parse
+
+        def older(collector: EuCellarCollector, raw: RawSnapshot) -> NormalizedDocument:
+            document = real(collector, raw)
+            if raw.ref.expression_native_id not in broken:
+                return document
+            return document.model_copy(update={"provisions": document.provisions[:-1]})
+
+        with self.monkeypatch.context() as patch:
+            patch.setattr(EuCellarCollector, "parse", older)
+            outcome = await run_pipeline(
+                self.env,
+                self.source,
+                kind=RunKind.BACKFILL,
+                window=(day, day),
+                route="sparql",
+                verdicts=verdicts or DefaultVerdictProvider(),
+            )
+        assert outcome.run.failed == 0, outcome.run
+        return outcome.run.run_id
+
+    async def correct(self, *documents: str, verdicts: VerdictProvider | None = None) -> Any:
+        self.env.transport, self.env.clock = NoNetwork(), None
+        return await correct_expressions(self.env, self.source, documents, verdicts=verdicts)
+
+    async def paths(self, document: str) -> list[str]:
+        """The published provisions of a document, in order."""
+        async with self.env.session_factory() as session:
+            found = await session.scalar(
+                select(Expression.id).where(Expression.native_id == document)
+            )
+            assert found is not None
+            return [item.path for item in await Repository(session).provisions_of(found)]
+
+    async def fields(self) -> dict[str, dict[str, Any]]:
+        """Every column of every document and work, but the run that wrote it and when."""
+        async with self.env.session_factory() as session:
+            found = [
+                *(await session.scalars(select(Expression))),
+                *(await session.scalars(select(Work))),
+            ]
+        return {
+            f"{type(row).__name__} {row.native_id}": {
+                column.key: getattr(row, column.key)
+                for column in row.__mapper__.column_attrs
+                if column.key not in {"run_id", "updated_at"}
+            }
+            for row in found
+        }
+
+    async def events(self, run_id: int) -> list[ChangeEvent]:
+        async with self.env.session_factory() as session:
+            return list(
+                await session.scalars(
+                    select(ChangeEvent).where(ChangeEvent.run_id == run_id).order_by(ChangeEvent.id)
+                )
+            )
+
+    async def stats(self, run_id: int) -> dict[str, Any]:
+        async with self.env.session_factory() as session:
+            run = await session.get_one(Run, run_id)
+        return run.stats
+
+    async def requests(self) -> list[tuple[Any, ...]]:
+        """What is remembered of each request to the source."""
+        async with self.env.session_factory() as session:
+            rows = await session.scalars(select(FetchState).order_by(FetchState.url))
+            return [(s.url, s.raw_sha256, s.last_outcome, s.last_fetched_at) for s in rows]
+
+    async def count(self, model: Any) -> int:
+        async with self.env.session_factory() as session:
+            return await session.scalar(select(func.count()).select_from(model)) or 0
+
+
+@pytest.fixture
+async def library(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    api: "CellarApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> Library:
+    library = Library(env, eu_cellar, api, monkeypatch)
+    library.run_id = await library.collect()
+    return library
+
+
+# --- what a correction does ----------------------------------------------------------- #
+
+
+async def test_only_the_text_changes_and_only_after_the_release(library: Library) -> None:
+    before = {name: await library.paths(name) for name in (EN, NL, XHTML)}
+    fields, state = await library.fields(), await library.requests()
+    raw_files = await library.count(RawSnapshotRow)
+
+    outcome = await library.correct(EN, NL, XHTML)
+
+    run = outcome.run
+    assert (run.discovered, run.parsed, run.failed) == (3, 3, 0), run.error
+    assert outcome.publish.verdict is RunVerdict.HELD
+    assert {name: await library.paths(name) for name in before} == before
+    assert await library.fields() == fields
+
+    released = await release_run(library.env.session_factory, run.run_id)
+
+    assert released.changes.corrections == 3
+    assert released.changes.metadata_updates == 0
+    for name, paths in before.items():
+        after = await library.paths(name)
+        assert after[:-1] == paths, name  # the provision the older reader lost is back
+        assert len(after) == len(paths) + 1, name
+    assert await library.fields() == fields  # every other field and every date
+    events = await library.events(run.run_id)
+    assert events
+    assert all(event.details["correction"] is True for event in events)
+    assert all(event.previous_expression_id == event.expression_id for event in events)
+    assert await library.requests() == state
+    assert await library.count(RawSnapshotRow) == raw_files
+
+
+async def test_a_document_that_reads_the_same_gives_no_event(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    api: "CellarApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    library = Library(env, eu_cellar, api, monkeypatch)
+    await library.collect(broken=frozenset({NL}))
+
+    outcome = await library.correct(EN, NL, XHTML)
+
+    changes = outcome.publish.changes
+    assert (changes.corrections, changes.unchanged, changes.changed_works) == (1, 2, 1)
+    async with env.session_factory() as session:
+        dutch = await session.scalar(select(Expression.id).where(Expression.native_id == NL))
+    assert dutch is not None
+    await release_run(env.session_factory, outcome.run.run_id)
+    assert {e.expression_id for e in await library.events(outcome.run.run_id)} == {dutch}
+
+
+async def test_only_the_named_documents_are_read(library: Library) -> None:
+    outcome = await library.correct(EN, EN)  # named twice, read once
+
+    assert outcome.run.discovered == 1
+    assert (await library.stats(outcome.run.run_id))["duplicates"] == 0
+    assert outcome.publish.changes.documents == 1
+
+
+@pytest.fixture
+async def unchanged(
+    env: RunEnvironment,
+    eu_cellar: RegisteredSource,
+    api: "CellarApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> Library:
+    """Documents that today's reader reads as they are published."""
+    library = Library(env, eu_cellar, api, monkeypatch)
+    await library.collect(broken=frozenset())
+    return library
+
+
+async def test_a_correction_is_held_even_when_it_changes_nothing(unchanged: Library) -> None:
+    outcome = await unchanged.correct(EN)
+
+    assert outcome.publish.changes.changed_works == 0
+    assert outcome.publish.verdict is RunVerdict.HELD
+    assert f"lawc release {outcome.run.run_id}" in outcome.publish.reason
+
+
+async def test_a_correction_whose_publish_died_is_held_when_the_worker_takes_it_up(
+    unchanged: Library,
+) -> None:
+    run_id = (await unchanged.correct(EN)).run.run_id
+    async with unchanged.env.session_factory.begin() as session:  # as a killed process leaves it
+        await session.execute(
+            update(Run).where(Run.id == run_id).values(verdict=None, verdict_reason=None)
+        )
+
+    again = await republish_run(
+        unchanged.env,
+        unchanged.source,
+        run_id,
+        provider=DefaultVerdictProvider(),
+        retention=timedelta(days=3),
+    )
+
+    assert again.publish is not None
+    assert again.publish.verdict is RunVerdict.HELD
+
+
+async def test_what_the_run_records(library: Library) -> None:
+    outcome = await library.correct(EN, XHTML)
+
+    stats = await library.stats(outcome.run.run_id)
+    assert stats["window"] is None  # it collected no days
+    assert stats[CORRECTS] == {
+        "documents": 2,
+        "answers": 1,
+        "missing": 0,
+        "not_described": 0,
+    }
+    assert outcome.summary()[CORRECTS] == stats[CORRECTS]
+    with pytest.raises(ReparseRefusedError, match="is a correction"):
+        await reparse_run(library.env, library.source, outcome.run.run_id)
+
+
+# --- which metadata a document is read with -------------------------------------------- #
+
+
+async def test_a_newer_answer_does_not_change_the_other_fields(
+    library: Library, kit: "type[Kit]"
+) -> None:
+    fields = await library.fields()
+    library.api.rows = notice(kit, title=["ENG|Another title", "NLD|Een andere titel"])
+    newer = await library.collect(day=DAY + timedelta(days=1), verdicts=Held())
+    assert (await library.stats(newer))["publish"]["metadata_updates"] == 2  # it would change them
+
+    outcome = await library.correct(EN, NL)
+    await release_run(library.env.session_factory, outcome.run.run_id)
+
+    assert await library.fields() == fields
+
+
+async def test_the_newest_answer_of_its_time_is_used(library: Library, kit: "type[Kit]") -> None:
+    library.api.rows = notice(kit, title=["ENG|Another title", "NLD|Een andere titel"])
+    await library.collect(day=DAY + timedelta(days=1))  # published, so it is the current title
+    fields = await library.fields()
+    assert fields[f"Expression {EN}"]["title"] == "Another title"
+
+    outcome = await library.correct(EN)
+    await release_run(library.env.session_factory, outcome.run.run_id)
+
+    assert await library.fields() == fields
+
+
+async def test_a_file_older_than_its_run_is_read_with_the_answer_of_the_run(
+    library: Library, kit: "type[Kit]"
+) -> None:
+    """A run that reuses a dead run's files publishes them with the time they were fetched."""
+    library.api.rows = notice(kit, title=["ENG|Another title", "NLD|Een andere titel"])
+    await library.collect(day=DAY + timedelta(days=1))
+    async with library.env.session_factory.begin() as session:
+        first = await session.scalar(select(func.min(RawSnapshotRow.created_at)))
+        assert first is not None
+        old = first - timedelta(days=1)
+        await session.execute(update(Expression).values(retrieved_at=old))
+    fields = await library.fields()
+
+    outcome = await library.correct(EN)
+    await release_run(library.env.session_factory, outcome.run.run_id)
+
+    assert await library.fields() == fields
+    assert fields[f"Expression {EN}"]["title"] == "Another title"
+
+
+async def test_a_document_with_only_a_newer_answer_is_refused(
+    library: Library, kit: "type[Kit]"
+) -> None:
+    library.api.rows = notice(kit, title=["ENG|Another title"]) + decision(
+        kit, format=["ENG|xhtml"]
+    )
+    await library.collect(verdicts=Held())  # the same question: its answer replaces the first
+    runs = await library.count(Run)
+
+    with pytest.raises(ReparseRefusedError, match="no stored metadata") as refused:
+        await library.correct(EN, XHTML)
+
+    assert EN in str(refused.value)
+    assert XHTML in str(refused.value)
+    assert await library.count(Run) == runs
+
+
+@pytest.mark.parametrize("moved", [False, True])
+async def test_a_document_its_metadata_no_longer_gives_is_a_named_failure(
+    library: Library, monkeypatch: pytest.MonkeyPatch, moved: bool
+) -> None:
+    """Today's collector leaves the document out, or puts it in another work: published there,
+    it would be a second copy beside the wrong one."""
+    real = EuCellarCollector.described_documents
+
+    async def without_dutch(collector: EuCellarCollector, works: Any) -> Any:
+        found = await real(collector, works)
+        dutch = [ref for ref in found if ref.expression_native_id == NL]
+        elsewhere = [ref.model_copy(update={"native_id": "another"}) for ref in dutch if moved]
+        return [ref for ref in found if ref not in dutch] + elsewhere
+
+    monkeypatch.setattr(EuCellarCollector, "described_documents", without_dutch)
+
+    outcome = await library.correct(EN, NL)
+
+    assert (outcome.run.parsed, outcome.run.failed) == (1, 1)
+    stats = await library.stats(outcome.run.run_id)
+    assert stats["failures"] == {"not_rediscovered": 1}
+    [named] = stats["failed_documents"]
+    assert (named["expression_native_id"], named["native_id"]) == (NL, NOTICE)
+    assert stats[CORRECTS]["not_described"] == 1
+    assert await library.count(Work) == 2
+
+
+# --- documents that are left as they are ------------------------------------------------ #
+
+
+async def test_a_newer_published_copy_is_left_alone(library: Library) -> None:
+    outcome = await library.correct(EN, NL)
+    async with library.env.session_factory.begin() as session:  # a daily run in between
+        await session.execute(
+            update(Expression)
+            .where(Expression.native_id == EN)
+            .values(retrieved_at=Expression.retrieved_at + timedelta(seconds=1))
+        )
+    before = await library.paths(EN)
+
+    released = await release_run(library.env.session_factory, outcome.run.run_id)
+
+    assert (released.changes.stale, released.changes.corrections) == (1, 1)
+    assert await library.paths(EN) == before
+
+
+async def test_a_document_todays_reader_refuses_stays_as_it_is(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = EuCellarCollector.parse
+
+    def refusing(collector: EuCellarCollector, raw: RawSnapshot) -> NormalizedDocument:
+        if raw.ref.language == "nl":
+            msg = "the names are on the wrong files"
+            raise ParseError(msg)
+        return real(collector, raw)
+
+    monkeypatch.setattr(EuCellarCollector, "parse", refusing)
+    before = await library.paths(NL)
+
+    outcome = await library.correct(EN, NL, verdicts=DefaultVerdictProvider())
+    assert (outcome.run.parsed, outcome.run.failed) == (1, 1)
+    stats = await library.stats(outcome.run.run_id)
+    assert [d["expression_native_id"] for d in stats["failed_documents"]] == [NL]
+    released = await release_run(library.env.session_factory, outcome.run.run_id)
+
+    assert released.changes.corrections == 1
+    assert await library.paths(NL) == before
+
+
+async def test_a_raw_file_that_is_gone_is_a_named_failure(library: Library) -> None:
+    async with library.env.session_factory() as session:
+        sha256 = await session.scalar(
+            select(Expression.raw_sha256).where(Expression.native_id == NL)
+        )
+    store = library.env.blobstore
+    assert isinstance(store, InMemoryBlobStore)
+    assert sha256 is not None
+    kept = InMemoryBlobStore()
+    async with library.env.session_factory() as session:
+        for stored in await session.scalars(select(RawSnapshotRow.sha256)):
+            if stored != sha256:
+                await kept.put(await store.get(stored))
+    library.env.blobstore = kept
+
+    outcome = await library.correct(EN, NL)
+
+    stats = await library.stats(outcome.run.run_id)
+    assert stats["failures"] == {"snapshot_missing": 1}
+    assert stats["failed_documents"][0]["expression_native_id"] == NL
+    assert stats[CORRECTS]["missing"] == 1
+
+
+# --- refused before anything is written ------------------------------------------------- #
+
+
+@pytest.mark.parametrize("whole_work", [True, False])
+async def test_a_withdrawn_document_is_refused(library: Library, whole_work: bool) -> None:
+    async with library.env.session_factory.begin() as session:
+        found = await session.scalar(select(Expression).where(Expression.native_id == NL))
+        assert found is not None
+        target = {"work_id": found.work_id} if whole_work else {"expression_id": found.id}
+        session.add(Tombstone(reason=TombstoneReason.TAKEDOWN, **target))
+    runs = await library.count(Run)
+
+    with pytest.raises(ReparseRefusedError, match="withdrawn") as refused:
+        await library.correct(NL, XHTML)
+
+    assert NL in str(refused.value)
+    assert XHTML not in str(refused.value)
+    assert await library.count(Run) == runs
+
+
+async def test_unknown_documents_are_refused_and_named(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(correct, "MAX_LISTED", 2)
+    monkeypatch.setattr(correct, "ID_BATCH", 2)
+    unknown = [f"00000000-0000-4000-8000-00000000000{n}.en" for n in range(3)]
+    runs = await library.count(Run)
+
+    with pytest.raises(ReparseRefusedError, match="3 are not published") as refused:
+        await library.correct(EN, *unknown)
+
+    assert unknown[0] in str(refused.value)
+    assert unknown[2] not in str(refused.value)
+    assert "and 1 more" in str(refused.value)
+    assert EN not in str(refused.value)
+    assert await library.count(Run) == runs
+
+
+@pytest.mark.parametrize(
+    ("moved", "words"), [(Work, "not published by eu_cellar"), (FetchState, "no stored metadata")]
+)
+async def test_another_sources_rows_are_not_used(library: Library, moved: Any, words: str) -> None:
+    async with library.env.session_factory.begin() as session:
+        other = Source(key="other", name="Another source", jurisdiction="EU")
+        session.add(other)
+        await session.flush()
+        await session.execute(update(moved).values(source_id=other.id))
+
+    with pytest.raises(ReparseRefusedError, match=words):
+        await library.correct(EN)
+
+
+async def test_a_list_longer_than_a_batch_is_read_whole(
+    library: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(correct, "ID_BATCH", 2)
+
+    outcome = await library.correct(EN, NL, XHTML)
+
+    assert outcome.run.parsed == 3
+
+
+async def test_an_empty_list_is_refused(library: Library) -> None:
+    with pytest.raises(ReparseRefusedError, match="names no document"):
+        await library.correct()
+
+
+async def test_a_source_that_cannot_rebuild_its_references_is_refused(
+    library: Library,
+) -> None:
+    toy = load_source_package(Path(__file__).resolve().parents[1] / "toy_source")
+    with pytest.raises(ReparseRefusedError, match="toy_source cannot"):
+        await correct_expressions(library.env, toy, [EN])
+
+
+# --- the stored answers ------------------------------------------------------------------ #
+
+
+def test_only_a_metadata_answer_names_its_works(eu_cellar: RegisteredSource) -> None:
+    collector = eu_cellar.create()
+    assert isinstance(collector, EuCellarCollector)
+    endpoint = eu_cellar.config.endpoint("sparql")
+    works = sorted([NOTICE, DECISION])
+
+    def asked(query: str, base: str = endpoint) -> list[str]:
+        return list(collector.described_works(f"{base}?{urlencode({'query': query})}"))
+
+    query = metadata_query(works, limit=METADATA_ROW_CAP)
+    assert asked(query) == works
+    assert asked(query, "https://example.test/sparql") == []
+    assert asked(query.replace("DISTINCT", "")) == []  # another form of the question
+    assert asked(metadata_query(works[::-1], limit=METADATA_ROW_CAP)) == []  # not asked again so
+    assert asked(standing_query(works)) == []
+    assert asked(modified_query(datetime(2026, 12, 11, tzinfo=UTC), None)) == []
+    assert list(collector.described_works(endpoint)) == []
+    assert list(collector.described_works(f"{endpoint}?format=json")) == []
+
+
+def test_a_batch_larger_than_one_question_is_not_used(
+    eu_cellar: RegisteredSource, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    collector = eu_cellar.create()
+    assert isinstance(collector, EuCellarCollector)
+    works = sorted([NOTICE, DECISION])
+    query = metadata_query(works, limit=METADATA_ROW_CAP)
+    url = f"{eu_cellar.config.endpoint('sparql')}?{urlencode({'query': query})}"
+    monkeypatch.setattr("lawc.collectors.eu_cellar.collector.METADATA_BATCH", 1)
+
+    assert list(collector.described_works(url)) == []
+
+
+# --- the command -------------------------------------------------------------------------- #
+
+
+async def _command(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
+    capsys.readouterr()
+    code = await cli.main_async(["reparse", "eu_cellar", *args])
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+async def test_the_command_reads_the_list_from_a_file(
+    library: Library, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library.env.transport, library.env.clock = NoNetwork(), None
+    names = tmp_path / "documents.txt"
+    names.write_text(f"{EN}\n\n  {XHTML}  \n{EN}\n")
+
+    code, out, err = await _command(capsys, "--expressions", str(names))
+
+    assert code == cli.EXIT_OK
+    summary = json.loads(out)
+    assert summary[CORRECTS]["documents"] == 2
+    assert summary["verdict"] == "held"
+    assert f"lawc release {summary['run_id']}" in err
+
+
+async def test_the_command_reads_the_list_from_standard_input(
+    library: Library, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library.env.transport, library.env.clock = NoNetwork(), None
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"{NL}\n"))
+
+    code, out, _ = await _command(capsys, "--expressions", "-")
+
+    assert code == cli.EXIT_OK
+    assert json.loads(out)[CORRECTS]["documents"] == 1
+
+
+@pytest.mark.parametrize(
+    ("content", "extra", "words"),
+    [
+        (None, [], "cannot read"),
+        (b"\xff\xfe\x00", [], "cannot read"),
+        (b"\n", [], "names no document"),
+        (b"x.en\n", [], "not published"),
+        (b"x.en\n", ["--all"], "--all goes with --run"),
+    ],
+)
+async def test_the_command_refuses_a_bad_list(
+    library: Library,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    content: bytes | None,
+    extra: list[str],
+    words: str,
+) -> None:
+    names = tmp_path / "documents.txt"
+    if content is not None:
+        names.write_bytes(content)
+    runs = await library.count(Run)
+
+    code, out, err = await _command(capsys, "--expressions", str(names), *extra)
+
+    assert (code, out) == (cli.EXIT_USAGE, "")
+    assert words in err
+    assert await library.count(Run) == runs
+
+
+@pytest.mark.parametrize("args", [[], ["--run", "1", "--expressions", "list.txt"]])
+async def test_the_command_takes_a_run_or_a_list(
+    args: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        await cli.main_async(["reparse", "eu_cellar", *args])
+
+    assert stopped.value.code == cli.EXIT_USAGE
+    assert "--expressions" in capsys.readouterr().err

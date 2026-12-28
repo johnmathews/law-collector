@@ -122,7 +122,7 @@ from lawc.fetch.metrics import FetchMetrics
 from lawc.fetch.result import Integrity, IntegrityMismatch
 from lawc.pipeline.publish import PublishOutcome
 from lawc.pipeline.service import PipelineOutcome, run_pipeline
-from lawc.pipeline.verdicts import VerdictProvider
+from lawc.pipeline.verdicts import CORRECTS, VerdictProvider
 from lawc.runs.service import (
     MAX_FAILED_SNAPSHOTS,
     PARSE_STAGES,
@@ -571,6 +571,12 @@ async def load_past_run(
             f"run {run_id} collected named works, not a window, so its discovery cannot be "
             f"replayed from storage. Collect the works again: `lawc backfill {source.key} "
             f"--route {stats.get('route')} --works ...`, with the ids in the run's stats"
+        )
+        raise ReparseRefusedError(msg)
+    if CORRECTS in stats:
+        msg = (
+            f"run {run_id} is a correction of published documents: name them again with "
+            f"`lawc reparse {source.key} --expressions FILE`"
         )
         raise ReparseRefusedError(msg)
     window = stats.get("window")
@@ -1635,6 +1641,7 @@ async def reparse_run(
 
 
 __all__ = [
+    "MAX_LISTED",
     "MAX_NAMED",
     "NOT_REDISCOVERED",
     "REPARSE_OF",
