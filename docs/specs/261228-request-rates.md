@@ -1,6 +1,6 @@
 # Request rates per portal: set, measure and tune them while collecting
 
-**Status:** proposed, waits for the owner's approval. **Last updated:** 2026-12-28. **Last verified:** not yet: nothing is built. **Supersedes:** none.
+**Status:** approved by the owner on 2026-12-28, not built yet. **Last updated:** 2026-12-28. **Last verified:** not yet: nothing is built. **Supersedes:** none.
 
 > Purpose
 >
@@ -216,6 +216,7 @@ processes share one Postgres:
 
 A test may bring its own clock, as most fetch tests do. It then gets today's pace in memory.
 
-## 10. Decision for the owner
+## 10. The owner's decision
 
-Approve this design, with the ceilings and steps of section 6.
+The owner approved this design on 28 December 2026, with the ceilings and steps of section 6. Each step
+up on a live portal still needs its own yes.
