@@ -146,6 +146,98 @@ def test_it_reads_as_the_same_files_under_their_right_names(body: bytes) -> None
     assert provisions(body) == provisions(zipped({**sheets, **right, **pictures}))
 
 
+# --- an annex under the act's name -------------------------------------------------------- #
+
+
+def test_an_annex_under_the_acts_name_is_put_in_order_by_number() -> None:
+    files = {
+        "X.doc.xml": sheet(("0001", "X.xml"), ("0001.0001", "Y.xml")),
+        "X.xml": annex("0001.0001", "Annex text."),
+        "Y.xml": act(),
+    }
+    body = zipped(files)
+    assert [(p.path, p.text) for p in provisions(body)] == [
+        ("art_1", "In force."),
+        ("anx_1", "Annex text."),
+    ]
+    assert declared_family(body) == "formex-05"
+
+
+def test_an_appendix_that_the_sheet_nests_in_its_annex_is_one_text() -> None:
+    nested = sheet(("0001", "X.xml"), ("0001.0001", "Y.xml")).replace(
+        "</DOC.SUB.PUB>",
+        '<DOC.SUB.PUB NO.SEQ="0001.0001.0001"><REF.PHYS FILE="Z.xml" TYPE="DOC.XML"/>'
+        "</DOC.SUB.PUB></DOC.SUB.PUB>",
+    )
+    files = {
+        "X.doc.xml": nested,
+        "X.xml": annex("0001.0001.0001", "Appendix."),
+        "Y.xml": act(),
+        "Z.xml": annex("0001.0001", "Annex text."),
+    }
+    texts = [p.text for p in provisions(zipped(files))]
+    assert texts == ["In force.", "Annex text.", "Appendix."]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"Y.xml": act("0002")},  # another act
+        {"Y.xml": act(), "Z.xml": annex("0001.0002", "Not in the sheet.")},
+        {"Y.xml": annex("0001.0002", "No act at all.")},
+    ],
+)
+def test_an_annex_under_the_acts_name_is_refused_when_the_order_is_in_doubt(
+    extra: dict[str, str | bytes],
+) -> None:
+    body = zipped(
+        {
+            "X.doc.xml": sheet(("0001", "X.xml"), ("0001.0001", "Y.xml")),
+            "X.xml": annex("0001.0001", "Annex text."),
+            **extra,
+        }
+    )
+    with pytest.raises(ParseError, match=r"X\.xml, listed as the act, is an ANNEX file"):
+        read_formex(body)
+    assert declared_family(body) is None
+
+
+# --- nothing but a ParseError -------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("number", ["1" * 5000, "0001." * 3000 + "1", "\u0661", "0001.", ""])
+def test_a_number_that_is_none_says_nothing(number: str) -> None:
+    right = zipped({"X.doc.xml": sheet((number, "X.xml")), "X.xml": act(number)})
+    assert paths(right) == ["art_1"]
+    assert declared_family(right) == "formex-05"
+    files = {
+        "X.xml": sheet((number, "X.xml"), ("0001.0001", "Y.xml")),
+        "X.doc.xml": act(number),
+        "Y.xml": annex("0001.0001", "a"),
+    }
+    with pytest.raises(ParseError, match="order of its 2 texts"):
+        read_formex(zipped(files))
+    assert declared_family(zipped(files)) is None
+
+
+@pytest.mark.parametrize("name", ["\u00e9.tif", "\u00e9.xml"])
+def test_a_local_name_that_is_not_utf_8_is_a_parse_error(name: str) -> None:
+    body = bytearray(zipped({"X.xml": sheet(("0001", "X.xml")), name: act()}))
+    body[body.index(name.encode())] = 0xFF  # the first is the local header's
+    with pytest.raises(ParseError, match="is neither XML nor a TIFF picture"):
+        read_formex(bytes(body))
+    assert declared_family(bytes(body)) is None
+
+
+def test_a_local_name_that_is_not_utf_8_is_a_parse_error_when_names_are_right() -> None:
+    name = "\u00e9.xml"
+    body = bytearray(zipped({"X.doc.xml": sheet(("0001", name)), name: act()}))
+    body[body.index(name.encode(), body.index(b"</DOC>") if b"</DOC>" in body else 0)] = 0xFF
+    with pytest.raises(ParseError, match="cannot be read"):
+        read_formex(bytes(body))
+    assert declared_family(bytes(body)) is None
+
+
 # --- names that are right, or say nothing ------------------------------------------------ #
 
 
@@ -346,6 +438,20 @@ def test_the_element_bound_holds_under_a_picture_name(monkeypatch: pytest.Monkey
     monkeypatch.setattr(_xml, "MAX_ELEMENTS", 10)
     with pytest.raises(ParseError, match="elements, more than 10"):
         read_formex(hidden(act()))
+
+
+def test_what_was_read_by_name_is_not_counted_twice(monkeypatch: pytest.MonkeyPatch) -> None:
+    files = {
+        "X.doc.xml": sheet(("0001", "X.xml"), ("0001.0001", "Y.xml")),
+        "X.xml": annex("0001.0001", "Annex text."),
+        "Y.xml": act(),
+    }
+    elements = sum(_xml.count_elements(text.encode()) for text in files.values())
+    monkeypatch.setattr(_xml, "MAX_ELEMENTS", elements)
+    assert paths(zipped(files)) == ["art_1", "anx_1"]
+    monkeypatch.setattr(_xml, "MAX_ELEMENTS", elements - 1)
+    with pytest.raises(ParseError, match="elements, more than"):
+        read_formex(zipped(files))
 
 
 @pytest.mark.parametrize(

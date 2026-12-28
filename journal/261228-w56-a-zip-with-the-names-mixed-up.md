@@ -18,7 +18,8 @@ reader trusted the names, so it read the description sheet as the act.
   file of an OJ act states its number, and the sheet lists the same.
 - **With wrong names, any doubt is a refusal.** A missing document is counted and can be
   read later. A wrong text is not noticed.
-- **With right names, the names decide.** The numbers could also show two annexes under each
-  other's names, but none was found, and the EU gives an annex and its appendix the same
-  number in some acts. A rule for a case never seen would only add risk.
+- **An annex listed as the act is a wrong name too.** The review asked for it, and the stored
+  files had it: four of the first 33,108 published ZIPs, all of early 2015, all wrong.
+- **Two annexes under each other's names stay unnoticed.** Their numbers could show it, but
+  the reader does not read nested appendices right yet. That comes first.
 - **A description sheet is never text,** wherever it turns up.

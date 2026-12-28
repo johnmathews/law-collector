@@ -711,15 +711,16 @@ compares the start of every `.xml` member with its name:
   (`DOC`), a table of contents (`PUBLICATION`) or a text. One text is read as it is. Several
   are put in the order of their numbers: each file of an OJ act states its own
   (`BIB.INSTANCE/NO.SEQ`, `0018.0002` for annex 2 of act 18), and the sheet lists the same.
-- **Two annexes under each other's names** would look right by their contents, and the
-  names would decide. None was found among 15,712 stored ZIPs compared on 2026-12-28.
+- **The sheet lists an `ANNEX` file as the act:** the names are wrong as well, though each
+  file looks right by itself. The same rules apply.
+- **Two annexes under each other's names** are not noticed: the names decide.
 
 With wrong names any doubt is a `ParseError`, never a guess: more or fewer than one sheet,
 another number of texts than the sheet lists, numbers that do not match one for one, a member
 that is neither UTF-8 XML nor a TIFF picture, two members of one name, or a sheet and an act
 that state a different number, language or CELEX number. A sheet or a table of contents is
 never read as text, whatever its name. Consolidations state no number of their own; all 54
-opened that day hold one text.
+opened on 2026-12-28 hold one text.
 
 **ZIP bounds.** A Formex ZIP is opened within bounds, so a hostile or broken archive is a
 `ParseError` naming the member before it can exhaust a worker's memory. The largest

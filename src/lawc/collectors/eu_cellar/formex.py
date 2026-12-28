@@ -61,7 +61,14 @@ MIN_RATIO_SIZE = 1024 * 1024  # a member up to this size is harmless whatever it
 # member count and the compression method are still checked for every member.
 CHUNK = 64 * 1024
 _METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})  # what CELLAR uses
-_READ_ERRORS = (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError)
+_READ_ERRORS = (
+    zipfile.BadZipFile,
+    zlib.error,
+    EOFError,
+    NotImplementedError,
+    RuntimeError,
+    UnicodeDecodeError,  # a member's own header names it in bytes that are not UTF-8
+)
 _SCHEMA_ATTR = "{http://www.w3.org/2001/XMLSchema-instance}noNamespaceSchemaLocation"
 _SCHEMA_FILE = re.compile(r"(formex-(\d+)[0-9.]*(?:-\d+)?)")
 _ROMAN_OR_NUMBER = re.compile(r"^(?:[IVXLCDM]+|\d+[a-z]?)$")
@@ -84,6 +91,7 @@ _SKIPPED_SUFFIXES = (*_DESCRIPTOR_SUFFIXES, *_CONTENTS_SUFFIXES)
 HEAD = 4096
 _DESCRIPTOR = "DOC"
 _CONTENTS = "PUBLICATION"  # the table of contents of an OJ issue
+_ANNEX = "ANNEX"
 _NO_TEXT = frozenset({_DESCRIPTOR, _CONTENTS})
 _PICTURE = "a TIFF picture"
 _TIFF_MAGIC = (b"II*\x00", b"MM\x00*")
@@ -93,6 +101,7 @@ _ROOT = re.compile(
 )
 _INSTANCE = re.compile(rb"<BIB\.INSTANCE>(.*?)</BIB\.INSTANCE>", re.DOTALL)
 _OWN_NUMBER = re.compile(rb"<NO\.SEQ>([^<]*)</NO\.SEQ>")
+_NUMBER = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9})*")
 
 type Number = tuple[int, ...]
 """An act's or annex's place in its OJ issue: `0018.0002` is annex 2 of act 18."""
@@ -245,8 +254,8 @@ def _kind(head: bytes) -> str | None:
 
 
 def _number(text: str | None) -> Number | None:
-    parts = (text or "").strip().split(".")
-    return tuple(int(p) for p in parts) if all(p.isdecimal() for p in parts) else None
+    number = (text or "").strip()
+    return tuple(int(p) for p in number.split(".")) if _NUMBER.fullmatch(number) else None
 
 
 class FormexZip(BoundedZip):
@@ -305,6 +314,7 @@ class FormexZip(BoundedZip):
         descriptors = [name for name, kind in kinds.items() if kind == _DESCRIPTOR]
         texts = [n for n, kind in kinds.items() if kind not in _NO_TEXT and kind != _PICTURE]
         self._chosen = frozenset((*descriptors, *texts))
+        self._unpacked = self._elements = 0  # what was read by name is read again
         for name in sorted(self._chosen):
             self._check_size(self._zip.getinfo(name))
         self.size = self._check_total()
@@ -340,7 +350,10 @@ def _open(archive: FormexZip) -> tuple[ET.Element, list[str]]:
     """The act's tree, and the names of its annex files in order."""
     if (why := archive.misnamed()) is None:
         files = _files_by_name(archive)
-        return _text(archive, files[0]), files[1:]
+        act = _text(archive, files[0])
+        if local(act.tag) != _ANNEX:
+            return act, files[1:]
+        why = f"{files[0]}, listed as the act, is an ANNEX file"
     descriptor, files = _files_by_content(archive, why)
     act = _text(archive, files[0])
     _check_same_act(descriptor, act)
@@ -371,7 +384,10 @@ def _files_by_content(archive: FormexZip, why: str) -> tuple[ET.Element, list[st
         msg = f"{names_wrong}, and it holds {len(descriptors)} description sheets"
         raise ParseError(msg)
     descriptor = archive.xml(descriptors[0])
-    listed = _listed(descriptor)
+    # An appendix is listed inside its annex, so `_listed` gives it under both numbers. The
+    # innermost, its own, comes last.
+    numbers = {name: number for number, name in _listed(descriptor)}
+    listed = [(number, name) for name, number in numbers.items()]
     if len(listed) != len(texts) or not texts:
         msg = f"{names_wrong}; its sheet lists {len(listed)} texts and it holds {len(texts)}"
         raise ParseError(msg)
