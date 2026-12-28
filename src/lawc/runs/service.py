@@ -325,6 +325,8 @@ class _Tally:
     failed_snapshots: list[list[str | None]] = field(default_factory=list)
     blanks: dict[str, list[int]] = field(default_factory=dict)
     progress_logged: int = 0
+    still_ours: Callable[[], Awaitable[None]] | None = None
+    """Raises when the run may have been replaced: it then hands nothing more to the sink."""
 
     @property
     def failed(self) -> int:
@@ -394,6 +396,10 @@ class _Tally:
             extra={"source": self.source.key, "run_id": self.run_id},
         )
 
+    async def _check_that_it_is_ours(self) -> None:
+        if self.still_ours is not None:
+            await self.still_ours()
+
     async def handle(self, collector: BaseCollector, ref: DocRef) -> None:
         if ref.dedup_key in self.seen:
             self.duplicates += 1
@@ -409,6 +415,7 @@ class _Tally:
                 )
                 raise CollectorError(msg)
             if self.sink is not None:
+                await self._check_that_it_is_ours()
                 await self.sink.withdrawal(self.run_id, ref)
             return
 
@@ -459,6 +466,7 @@ class _Tally:
             return
         self.note_version(declared or document.expression.schema_version)
         if self.sink is not None:
+            await self._check_that_it_is_ours()
             try:
                 await self.sink.document(self.run_id, raw, with_integrity(document, raw))
             except DocumentRefusedError as error:
@@ -741,22 +749,33 @@ def pace_for(
 _NOT_SENT = {
     HostClosedError: FetchOutcome.BLOCKED,
     PauseTooLongError: FetchOutcome.THROTTLED,
-    PaceUnavailableError: FetchOutcome.ERROR,
-    CallerReplacedError: FetchOutcome.ERROR,
 }
 
 
 def _count_not_sent(http: SourceHttp, error: FetchStoppedError) -> None:
-    """Count the request that could not go out, as what stopped it. The health rules read a
-    run's fetch outcomes: a run stopped by a closed host must be `blocked`, also when another
-    process met the bot check, and one stopped by a pause, the database or a lost lock is no
-    fault of the collector: without the count, triage would open an incident."""
+    """Count the request that a host's own answers kept from going out. The health rules read
+    a run's fetch outcomes: a run stopped by a closed host must be `blocked`, also when another
+    process met the bot check."""
     if isinstance(error.__cause__, FetchFailedError):
         return  # the refusal itself: counted when its answer came
-    outcome = _NOT_SENT.get(type(error), FetchOutcome.ERROR).value
-    http.outcomes[outcome] += 1
-    if error.host:  # none when the lock was lost after the last request
-        http.outcomes_by_host[error.host][outcome] += 1
+    outcome = _NOT_SENT.get(type(error))
+    if outcome is not None:
+        http.outcomes[outcome.value] += 1
+        http.outcomes_by_host[error.host][outcome.value] += 1
+
+
+def _why_stopped(error: Exception) -> dict[str, str]:
+    """For the run's stats: what ended it through no fault of its collector. Triage reads it
+    and runs the source again, where it would open an incident for a broken collector."""
+    match error:
+        case CallerReplacedError():
+            return {"stopped": "lock"}
+        case PaceUnavailableError():
+            return {"stopped": "database"}
+        case PauseTooLongError():
+            return {"stopped": "pause", "stopped_host": error.host}
+        case _:
+            return {}
 
 
 async def _references(
@@ -832,9 +851,11 @@ async def run_source(
                 **named,
             },
         )
-        tally = _Tally(source=source, run_id=run_id, sink=sink)
+        still_ours = partial(_still_ours, env, lock, run_id)
+        tally = _Tally(source=source, run_id=run_id, sink=sink, still_ours=still_ours)
         http: SourceHttp | None = None
         status, error = RunStatus.SUCCEEDED, None
+        stopped: dict[str, str] = {}
         try:
             async with Fetcher(
                 source.config.host_policies(),
@@ -847,7 +868,7 @@ async def run_source(
                     who=f"run {run_id}",
                     run_id=run_id,
                     patience=RUN_PATIENCE,
-                    before_turn=partial(_still_ours, env, lock, run_id),
+                    before_turn=still_ours,
                 ),
             ) as fetcher:
                 state = env.fetch_state_store or DbFetchState(env.session_factory, source_id)
@@ -856,7 +877,7 @@ async def run_source(
                 async for ref in _references(collector, kind, since, window, route, works):
                     await tally.handle(collector, ref)
                     tally.log_progress(env.progress)
-            await _still_ours(env, lock, run_id)  # before the row says that it can be published
+            await still_ours()  # before the row says that it can be published
         except (asyncio.CancelledError, KeyboardInterrupt):
             stats = _stats(env, tally, http, route_name, since, window, works)
             await _finish_run(env, run_id, RunStatus.CANCELLED, tally, stats, "cancelled")
@@ -865,10 +886,11 @@ async def run_source(
         except Exception as caught:
             status, error = RunStatus.FAILED, storable(_describe(caught))
             log.warning("run failed: %s", error, extra={"source": source.key, "run_id": run_id})
+            stopped = _why_stopped(caught)
             if http is not None and isinstance(caught, FetchStoppedError):
                 _count_not_sent(http, caught)
 
-        stats = _stats(env, tally, http, route_name, since, window, works)
+        stats = _stats(env, tally, http, route_name, since, window, works) | stopped
         await _finish_run(env, run_id, status, tally, stats, error)
 
     drift = tally.drift()

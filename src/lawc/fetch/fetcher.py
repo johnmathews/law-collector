@@ -80,6 +80,8 @@ class _Response:
     reason: str = ""
     retryable: bool = False
     first_byte: float | None = None
+    following: httpx2.URL | None = None
+    """Where to go on, for a redirect that is followed."""
 
 
 class Fetcher:
@@ -217,26 +219,36 @@ class Fetcher:
         attempts = 0
         redirects = 0
         while True:
-            response = await self._hop(url, extra, conditional=conditional, incomplete=incomplete)
+            response = await self._hop(
+                url, extra, conditional=conditional, incomplete=incomplete, redirects=redirects
+            )
             response.attempts += attempts
             attempts = response.attempts
-            if response.outcome is FetchOutcome.BLOCKED or response.status not in _REDIRECTS:
-                return response
-            location = response.headers.get("location")
-            if not location:
-                response.reason = f"HTTP {response.status} redirect without a Location header"
-                return response
-            if redirects >= self._max_redirects:
-                response.reason = f"too many redirects (more than {self._max_redirects})"
-                return response
-            following = url.join(location)
-            if following.host.lower() not in self._policies:
-                response.reason = (
-                    f"redirect to {following.host}, which has no fetch policy: {following}"
-                )
+            if response.following is None:
                 return response
             redirects += 1
-            url = following
+            url = response.following
+
+    def _redirect(self, response: _Response, redirects: int) -> None:
+        """Say on the response where its redirect leads, or why it is not followed."""
+        location = response.headers.get("location")
+        if not location:
+            response.reason = f"HTTP {response.status} redirect without a Location header"
+            return
+        if redirects >= self._max_redirects:
+            response.reason = f"too many redirects (more than {self._max_redirects})"
+            return
+        try:
+            following = response.url.join(location)
+        except httpx2.InvalidURL as error:
+            response.reason = f"redirect to an impossible address: {error}"
+            return
+        if following.host.lower() in self._policies:
+            response.following = following
+        else:
+            response.reason = (
+                f"redirect to {following.host}, which has no fetch policy: {following}"
+            )
 
     async def _hop(
         self,
@@ -244,9 +256,10 @@ class Fetcher:
         extra: dict[str, str],
         *,
         conditional: bool,
-        incomplete: frozenset[str] = frozenset(),
+        incomplete: frozenset[str],
+        redirects: int,
     ) -> _Response:
-        """One URL, with retries. Returns the last response."""
+        """One URL, after `redirects` others, with retries. Returns the last response."""
         host, policy = self._policy(url)
         request_headers = {**policy.headers(), **extra}
         retry = policy.retry
@@ -254,7 +267,7 @@ class Fetcher:
         while True:
             attempt += 1
             response = await self._exchange(
-                url, host, policy, request_headers, conditional, incomplete
+                url, host, policy, request_headers, conditional, incomplete, redirects
             )
             response.attempts = attempt
             if attempt >= retry.max_attempts or not response.retryable:
@@ -287,7 +300,8 @@ class Fetcher:
         policy: HostPolicy,
         headers: dict[str, str],
         conditional: bool,
-        incomplete: frozenset[str] = frozenset(),
+        incomplete: frozenset[str],
+        redirects: int,
     ) -> _Response:
         """One HTTP request at the host's pace. The pace hears of the answer before the place
         in flight is free, so nothing follows a refusal."""
@@ -297,6 +311,8 @@ class Fetcher:
                 await self._pace.answered(host, policy, turn, _answer(response))
 
             response = await self._send(url, host, policy, headers, conditional, incomplete, tell)
+            if response.outcome is not FetchOutcome.BLOCKED and response.status in _REDIRECTS:
+                self._redirect(response, redirects)
             await tell(response)
         return response
 
@@ -484,8 +500,8 @@ def _retry_after(response: _Response) -> float | None:
 def _answer(response: _Response) -> Answer:
     refused = response.outcome is FetchOutcome.BLOCKED
     outcome, reason = response.outcome, response.reason
-    if not refused and response.status in _REDIRECTS and "location" in response.headers:
-        outcome, reason = FetchOutcome.OK, ""  # as it should be: `_follow` goes on from here
+    if response.following is not None:
+        outcome, reason = FetchOutcome.OK, ""  # as it should be: the fetch goes on from here
     return Answer(
         url=str(response.url),
         status=response.status,

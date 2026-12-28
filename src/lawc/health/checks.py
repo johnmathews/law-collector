@@ -309,7 +309,8 @@ def _rejecting(
 ) -> list[tuple[ScreeningRule, list[Finding]]]:
     """Rules 1 to 3, in order, each with its findings: those that need no change summary."""
     blocked = _blocked(signals)
-    completion = _as_finding(Check.COMPLETION, completion_rule(review), transient=signals.transient)
+    passing = signals.transient or signals.stop_is_passing
+    completion = _as_finding(Check.COMPLETION, completion_rule(review), transient=passing)
     health = _health(review, signals, baseline, thresholds)
     return [
         (_joined(blocked), blocked),

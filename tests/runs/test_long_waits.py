@@ -108,6 +108,7 @@ async def test_a_source_down_for_every_document_stops_the_run_when_its_waits_are
     async with run_env.session_factory() as session:
         stats = (await session.scalars(select(Run.stats))).one()
     assert stats["fetch_outcomes"] == {"ok": 1, "error": 2, "throttled": 2}
+    assert (stats["stopped"], stats["stopped_host"]) == ("pause", "toy.example.test")
     assert "closed_host" not in stats
 
 

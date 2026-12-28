@@ -245,4 +245,5 @@ async def test_a_run_stops_when_the_database_of_the_pace_stays_away(
     assert outcome.publish.verdict is RunVerdict.QUARANTINED
     async with run_env.session_factory() as session:
         stats = (await session.scalars(select(Run.stats))).one()
-    assert stats["fetch_outcomes"] == {"error": 1}
+    assert (stats["stopped"], stats["fetch_outcomes"]) == ("database", {}), "nothing was asked"
+    assert "stopped_host" not in stats

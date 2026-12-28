@@ -493,6 +493,36 @@ async def test_a_redirect_that_is_followed_is_no_problem(sessions: Sessions) -> 
     assert counted == {"303": 1, "200": 1, "300": 1}
 
 
+@pytest.mark.parametrize(
+    ("location", "reason"),
+    [
+        ("https://captcha.example/check", "captcha.example"),
+        ("/again", "too many redirects"),
+        ("https://portal.example:port/", "impossible address"),
+    ],
+)
+async def test_a_redirect_that_is_not_followed_is_in_the_record(
+    sessions: Sessions, location: str, reason: str
+) -> None:
+    """A portal that sends its visitors to a check elsewhere is what the record is for."""
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(302, headers={"location": location})
+
+    pace = make(sessions)
+    pace._ahead = itertools.count(0, 10).__next__
+    transport = httpx2.MockTransport(handle)
+    async with Fetcher(
+        {HOST: POLICY}, InMemoryBlobStore(), transport=transport, pace=pace
+    ) as fetcher:
+        result = await fetcher.fetch(f"https://{HOST}/work")
+    assert result.outcome is FetchOutcome.ERROR
+    async with sessions() as session:
+        issues = (await session.scalars(select(FetchIssue))).all()
+    assert [issue.status for issue in issues] == [302], "the last one, and only that one"
+    assert reason in issues[0].detail
+
+
 async def test_turns_that_waited_for_the_row_keep_their_distance(
     sessions: Sessions, fresh_database_url: str
 ) -> None:

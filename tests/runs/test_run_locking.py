@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
 import pytest
+from prometheus_client import CollectorRegistry
 from sqlalchemy import select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -23,8 +24,17 @@ from sqlalchemy.pool import NullPool
 from lawc.collectors.registry import RegisteredSource, load_source_package
 from lawc.db.models import Run, RunKind
 from lawc.fetch.errors import CallerReplacedError
+from lawc.health import Action, HealthEvaluator, TriageDecision
+from lawc.health.metrics import HealthMetrics
+from lawc.pipeline.service import run_pipeline
 from lawc.runs.locking import SourceBusyError, source_lock
-from lawc.runs.service import RunEnvironment, _still_ours, holding_source, run_source
+from lawc.runs.service import (
+    CollectingSink,
+    RunEnvironment,
+    _still_ours,
+    holding_source,
+    run_source,
+)
 
 if TYPE_CHECKING:
     from tests.runs.conftest import ToyApi
@@ -216,15 +226,48 @@ async def test_a_run_stops_when_another_run_took_its_lock(
 
     env = at(run_env, toy_api, {"A": take_over})
     try:
-        outcome = await run_source(env, toy, kind=RunKind.MANUAL)
+        sink = CollectingSink()
+        outcome = await run_source(env, toy, kind=RunKind.MANUAL, sink=sink)
         assert outcome.status == "failed"
         assert "lost its run lock" in (outcome.error or "")
         assert asked(toy_api) == ["/changes", "/docs/A.json"]
+        assert sink.documents == [], "A was on its way when the lock was lost"
         with pytest.raises(SourceBusyError):  # the other run's lock is untouched
             async with source_lock(run_env.engine, 1, "toy_source"):
                 pass
     finally:
         await second.__aexit__(None, None, None)
+
+
+async def test_a_run_that_lost_its_lock_opens_no_incident(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi", other: AsyncEngine
+) -> None:
+    """Also after an ordinary 404. An incident could start a paid repair session."""
+    toy_api.add("A")
+    toy_api.add("B")
+    toy_api.statuses["A"] = 404
+    second = source_lock(other, 1, "toy_source")
+
+    async def take_over() -> None:
+        await lose_the_lock(other)
+        await second.__aenter__()
+
+    decisions: list[TriageDecision] = []
+
+    async def triaged(decision: TriageDecision) -> None:
+        decisions.append(decision)
+
+    health = HealthEvaluator(metrics=HealthMetrics(CollectorRegistry()), on_triage=triaged)
+    env = at(run_env, toy_api, {"A": take_over})
+    try:
+        outcome = await run_pipeline(env, toy, kind=RunKind.SCHEDULED, verdicts=health)
+    finally:
+        await second.__aexit__(None, None, None)
+    assert "lost its run lock" in (outcome.run.error or "")
+    stats = (await _runs(run_env))[0].stats
+    assert (stats["stopped"], stats["fetch_outcomes"]) == ("lock", {"ok": 1, "not_found": 1})
+    assert [decision.actions for decision in decisions] == [(Action.QUARANTINE, Action.RETRY)]
+    assert decisions[0].failing_host is None
 
 
 async def test_a_run_stops_when_another_run_came_and_went(
@@ -289,8 +332,7 @@ async def test_a_run_replaced_after_its_last_request_does_not_succeed(
     async with run_env.session_factory() as session:
         run = await session.get_one(Run, 1)
     assert run.error == outcome.error
-    assert run.stats["fetch_outcomes"] == {"ok": 2, "error": 1}  # passing, so no incident
-    assert "" not in run.stats["fetch_outcomes_by_host"]
+    assert (run.stats["stopped"], run.stats["fetch_outcomes"]) == ("lock", {"ok": 2})
 
 
 async def test_a_lock_lost_at_the_last_document_is_taken_again_before_the_publish(

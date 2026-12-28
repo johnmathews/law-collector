@@ -13,7 +13,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -166,16 +165,14 @@ async def command_pace(who: str, clock: Clock | None) -> AsyncIterator[Pace]:
 
     It is the shared one when the settings lead to a migrated database. Otherwise the
     command says so and keeps to the start rate by itself, but never in production: there a
-    slow database would let it ask a portal that is closed. Tests bring their own `clock`."""
+    slow database or a missing setting would let it ask a portal that is closed. So wrong
+    settings stop the command (they count as production without `LAWC_ENV`). Tests bring
+    their own `clock`."""
     if clock is not None:
         yield MemoryPace(clock)
         return
-    try:
-        settings = get_settings()
-        engine = create_engine(settings)
-    except (ValidationError, ValueError) as error:
-        yield _alone(error)
-        return
+    settings = get_settings()
+    engine = create_engine(settings)
     try:
         sessions = create_session_factory(engine)
         if settings.env == "production":

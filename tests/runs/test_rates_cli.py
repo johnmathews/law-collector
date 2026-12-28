@@ -2,10 +2,12 @@
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx2
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -280,5 +282,26 @@ async def test_on_the_server_discover_never_asks_without_the_database(
     try:
         async with rates_cli.command_pace("lawc discover toy_source", None) as pace:
             assert isinstance(pace, SharedPace)
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("env", ["production", None])
+async def test_on_the_server_a_wrong_setting_stops_discover(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: str | None
+) -> None:
+    """A new image can need a setting that the server does not have yet. Without LAWC_ENV
+    the settings count as production too."""
+    monkeypatch.chdir(tmp_path)  # no `.env` here
+    if env is None:
+        monkeypatch.delenv("LAWC_ENV", raising=False)
+    else:
+        monkeypatch.setenv("LAWC_ENV", env)
+    monkeypatch.delenv("LAWC_WEB_CLIENT_IP_HEADER", raising=False)
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(ValidationError):
+            async with rates_cli.command_pace("lawc discover toy_source", None):
+                pass
     finally:
         get_settings.cache_clear()
