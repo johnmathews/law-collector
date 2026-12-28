@@ -98,9 +98,9 @@ class Line:
     number: bool  # whether it is a fraction of figures only, `1/2`
     cut: bool  # whether it ends in words, so that a letter behind it is the rest of a word
 
-    def followed_by(self, character: str) -> str:
-        """The text, when this character comes right behind it."""
-        if self.cut and character.islower() and not self.displayed:
+    def followed_by(self, character: str, *, in_formula: bool = False) -> str:
+        """The text, when this character comes right behind it, in a formula or in words."""
+        if self.cut and character.islower() and not (self.displayed or in_formula):
             return self.text
         word = character.isalnum()
         touched = (
@@ -158,12 +158,15 @@ def formula(element: ET.Element, before: str, leaf: Leaf) -> Line:
 
 def _ends_in_words(element: ET.Element) -> bool:
     """Whether the last text is words outside any emphasis, as in `is expressed i`: the
-    publisher now and then ends a formula in the middle of a word."""
+    publisher now and then ends a formula in the middle of a word. Words under a fraction
+    bar are a part of the fraction."""
+    barred = any(map(_is_bar, element))
     while len(element) and not element[-1].tail:
         element = element[-1]
+        barred = barred or any(map(_is_bar, element))
     text = element[-1].tail if len(element) else element.text
     plain = element.tag in ("EXPR", *FORMULAS)
-    return plain and _CUT_WORD.search(text or "") is not None
+    return plain and not barred and _CUT_WORD.search(text or "") is not None
 
 
 def _in_front(

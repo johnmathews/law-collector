@@ -393,6 +393,17 @@ def test_a_number_in_front_of_a_fraction_that_starts_with_figures_stays() -> Non
     assert formula(f"100<EXPR>{frac('1', '2')}<OVER/>b</EXPR>") == "100 ((1 / 2) / b)"
 
 
+@pytest.mark.parametrize("under", ["3 own funds", "<EXPR>own funds</EXPR>"])
+def test_words_under_a_bar_are_not_the_start_of_the_next_word(under: str) -> None:
+    value = f"<FORMULA><EXPR>r<OVER/>{under}</EXPR></FORMULA>"
+    text = f"(r / ({re.sub('<[^>]*>', '', under)})) a"
+    assert lines(f"<P>is {value}a</P>") == [f"is {text}"]
+    assert lines(f"<P>is {value}<FORMULA>a</FORMULA></P>") == [f"is {text}"]
+    # Nor does a word go on in the next formula.
+    words = "<FORMULA>x is</FORMULA><FORMULA>t</FORMULA>"
+    assert lines(f"<P>so {words}</P>") == ["so x is t"]
+
+
 def test_a_slash_at_the_end_of_a_line_does_not_reach_the_next_line() -> None:
     value = f"<FORMULA>{frac('a', 'b')}</FORMULA>"
     assert lines(f"<ALINEA><P>x /</P><P> {value} is</P></ALINEA>") == ["x /", "a / b is"]

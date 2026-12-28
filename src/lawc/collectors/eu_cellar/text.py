@@ -127,10 +127,10 @@ class _Renderer:
             self._buffer.append(" ")
         self._append(f"{self._take()} ")
 
-    def _settle(self, following: str) -> None:
+    def _settle(self, following: str, *, in_formula: bool = False) -> None:
         """What comes right behind the last formula is known."""
         if self._formula is not None:
-            self._buffer[-1] = self._formula.followed_by(following)
+            self._buffer[-1] = self._formula.followed_by(following, in_formula=in_formula)
             self._formula = None
 
     def _take(self) -> str:
@@ -180,7 +180,7 @@ class _Renderer:
         if self._waiting and line.text.strip():
             self._write_number()
         if self._formula is not None:  # two formulas right behind each other
-            self._settle(line.text.lstrip()[:1])
+            self._settle(line.text.lstrip()[:1], in_formula=True)
             self._buffer.append(" ")
         self._append(line.text)
         self._formula = line
