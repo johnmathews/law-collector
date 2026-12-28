@@ -663,7 +663,7 @@ is glued to a word beside it. `_` and `^` get this meaning inside formulas only.
 
 What the reader does not know keeps its text and shows its name in square brackets (`[IE]`),
 with a line in the log. So does a fraction of another form, and a root or bar whose reach is
-not clear: @@FALL@@ places in the @@NFORM@@ formulas of the stored files.
+not clear: 79 places in some 35,000 formulas of the stored files.
 
 **Schema versions.** `source.toml` lists `formex-01` to `formex-06` and `xhtml`. The Formex schema file changes with each minor release
 (`formex-05.55-20141201`, `formex-06.02.3-20250123`, `formex-06.02.4-20260721` were all
@@ -767,8 +767,8 @@ such an annex held two quotation marks and nothing else. The rules:
 - **A file both listed and included** is read where it is included.
 - **A file that would be read twice** any other way is a `ParseError`.
 - **A text that nothing lists or includes** is a `ParseError`. Two kinds are left out: the
-  texts of another act, in a ZIP with several description sheets (7 of the 161,774 files read for W57), and
-  the packing list (root `REQUEST`) in the ZIPs of one 2015 consolidation.
+  texts of another act, in a ZIP with several description sheets (7 of the 161,774 files read
+  for W57), and the packing list (root `REQUEST`) in the ZIPs of one 2015 consolidation.
 - **A file that is named but not in the ZIP** gives a warning in the log with its name, and
   the rest is read (8 files, two acts). When it is the act itself, the files are chosen by
   what they hold, as for mixed-up names, so an annex is never read as the act.
@@ -778,8 +778,8 @@ such an annex held two quotation marks and nothing else. The rules:
   can be another act's.
 - **Two XML files with one name** are a `ParseError`.
 
-Checked on 2026-12-28 on @@NREAD@@ stored Formex files, all of that day but the 152 the reader
-refuses and the @@NSKIP@@ largest: every letter, digit, sign and quotation mark of their texts
+Checked on 2026-12-28 on 179,142 stored Formex files, all of that day but the 152 the reader
+refuses and the 28 largest: every letter, digit, sign and quotation mark of their texts
 is in the document, except what the known limits below name.
 
 **ZIP bounds.** A Formex ZIP is opened within bounds, so a hostile or broken archive is a
@@ -861,14 +861,14 @@ refused both consolidations.
   the act before it. An XML text under a picture's name (`.tif`) is not looked at, unless the
   names are mixed up.
 - A quotation mark in front of an article's own label (`‘Article 5a`) is not shown, as the
-  label is kept as its number (@@Q17@@ of the stored files on 2026-12-28). The same goes for the word
+  label is kept as its number (21 of the stored files on 2026-12-28). The same goes for the word
   in a label that is not `Article`: `Section 245`, `Rule 3`, `Chapitre 18`.
 - In a formula, a bar above two letters is shown as `AB^—`, as its reach is not clear. A document
   with more than about 140 roots inside each other is refused; the deepest stored formula has 13
   levels.
 - Documents published before W60 keep their text until they are read again: signs of formulas
   and quotation marks in front of a point's number are missing there.
-- A consolidated agreement (`CONS.OTH`) starts with some of its metadata as text (8 files).
+- A consolidated agreement (`CONS.OTH`) starts with some of its metadata as text (13 files).
 - Images are not text. A formula, a character the OJ typesets as an image (the
   consolidation of Regulation (EU) No 36/2012 has 696 such inline references) or a
   figure is an `INCL.ELEMENT` pointing at a TIFF in the ZIP; the text has nothing in its

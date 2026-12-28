@@ -5,10 +5,10 @@
 The check of W57 counted letters and figures. Signs were still missing:
 
 - **Formulas:** Formex writes `=` and `+` as codes, and a fraction, an index and a root as
-  elements. The reader showed only the letters, one per line: `L`, `motor`, `max`. @@CF@@ of
+  elements. The reader showed only the letters, one per line: `L`, `motor`, `max`. 2,454 of
   the stored files changed when this was fixed.
-- **A quotation mark in front of a point's number** (`‘9.`) was dropped: @@CM@@ files.
-- **Words in an article's label** (`Article 9A (renumbered as Article 10)`): @@CL@@ files.
+- **A quotation mark in front of a point's number** (`‘9.`) was dropped: 21,891 files.
+- **Words in an article's label** (`Article 9A (renumbered as Article 10)`): 26 files.
 
 ## What was decided
 
@@ -17,7 +17,8 @@ The check of W57 counted letters and figures. Signs were still missing:
   fraction with something right beside it.
 - **`_` and `^` inside formulas only.** They are text anywhere else.
 - **Unknown means shown, never guessed.** An element the reader does not know keeps its
-  text and shows its name (`[IE]`), and the log says so: @@FALL@@ places in @@NFORM@@ formulas.
+  text and shows its name (`[IE]`), and the log says so: 79 places in
+  some 35,000 formulas.
 - **A label's words go in front of the article's heading.** The number and the path stay. An
   article without any text is still no provision; the words in its label go to `txt`.
 - **Text between two articles** is read as a sentence, so a formula or a word in bold in it
@@ -30,10 +31,11 @@ The check of W57 counted letters and figures. Signs were still missing:
 - Tests make 4,000 random formulas, 3,000 sides of equations and 2,000 sentences with formulas
   in them. Each is written as a line, the line is calculated, and the result must be the value
   of the formula. Another test puts elements in any order and finds every word back once.
-- @@NREAD@@ stored Formex files were compared with the live reader: @@CD@@ differ, and no path or
-  number changed. Every letter, sign and quotation mark was counted again.
-- The largest formula has 129 elements, the deepest 13 levels: 0.15 ms at most. 100,000
-  fractions in a row take 0.4 seconds, so the time follows the size.
+- 179,294 of the 179,322 stored Formex files were compared with the live reader; the other 28 are
+  too large for the script. 23,868 differ, and no path or number changed. Every letter, sign and
+  quotation mark was counted again.
+- The largest formula has 129 elements, the deepest 13 levels: 0.18 ms at most. 100,000
+  fractions in a row take 0.5 seconds, so the time follows the size.
 - The security review of the commit found that the reader asked at every level again whether
   an article stands further in: 10 seconds for a made-up file that is 200 levels deep. Every
   answer is now kept, and that file takes 0.5 seconds.
@@ -45,11 +47,14 @@ see that, because it only made formulas that stand alone:
 
 - **Text beside a formula:** `follows:a = bwhere`, and `a / b(1 + r)` for a fraction times
   `(1 + r)`. The reader now looks at what stands in front of a formula and behind it.
-- **A bar as a bracket:** `|c|` and then `−a / b` read as a subtraction.
-- **Rare forms, none of them in a stored file:** a mixed number inside a formula, a root in
-  front of a fraction, a comparison sign beside an older fraction bar, loose text in a fraction.
+- **A bar as a bracket:** `|c|` and then `−a / b` read as a subtraction. 8 stored files have a
+  bar beside a fraction.
+- **A comparison beside an older fraction bar:** `(L = 10) / t` for `L = 10 / t`, in 4 files.
+- **Forms that no stored file has:** a mixed number inside a formula, a root in front of a
+  fraction, loose text in a fraction.
 - **Numbers of articles:** `5a`, `3 bis` and `10.17` in front of a title. All distinct labels of
-  the stored files were read again; one version made headings of `2ab` and was corrected.
+  the stored files were read again; one version made headings of `2ab`, another of
+  `98 tot en met 110`.
 
 Two lessons:
 
@@ -63,6 +68,6 @@ Two lessons:
 
 ## For the next reader
 
-- A quotation mark in front of an article's own label is still lost (17 files).
+- A quotation mark in front of an article's own label is still lost (21 files).
 - Published documents keep the old text until W59 reads them again. The quotation mark alone
   touches about 16,600 of them; whether they are corrected for that is the owner's decision.

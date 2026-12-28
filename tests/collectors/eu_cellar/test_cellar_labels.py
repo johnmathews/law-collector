@@ -42,6 +42,7 @@ def article(label: str, heading: str = "") -> NormalizedProvision:
         ("Article 51 on re-use and refill states:", "on re-use and refill states:"),
         ("Article 9 A (renuméroté en tant qu'article 10)", "(renuméroté en tant qu'article 10)"),
         ("Article 2 \u2013 Seat", "Seat"),
+        ("Article 9 A new rule", "A new rule"),
         ("Article 5a \u2013 Scope", "Scope"),
         ("Article 3 bis \u2013 Title", "Title"),
         ("Article 1 octies quinquies: Title", "Title"),
