@@ -13,6 +13,7 @@ docs/pipeline.md describes the whole.
 
 from lawc.pipeline.align import (
     MAX_FUZZY_PAIRS,
+    MAX_FUZZY_STEPS,
     SIMILARITY_THRESHOLD,
     AlignedProvision,
     ChangeOp,
@@ -63,6 +64,7 @@ from lawc.pipeline.verdicts import (
 
 __all__ = [
     "MAX_FUZZY_PAIRS",
+    "MAX_FUZZY_STEPS",
     "PUBLISH_LOCK_CLASS",
     "SIMILARITY_THRESHOLD",
     "AlignedProvision",

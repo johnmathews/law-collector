@@ -14,7 +14,10 @@ passes, in order:
 4. Fuzzy fallback: among what is left, pairs whose word-level `difflib.SequenceMatcher`
    ratio is at least `SIMILARITY_THRESHOLD` are taken greedily, best ratio first, ties
    by old then new position: `renumbered` with `text_changed`. When more than
-   `MAX_FUZZY_PAIRS` pairs would need comparing, the pass is skipped and logged.
+   `MAX_FUZZY_PAIRS` pairs would need comparing, the pass is skipped and logged. Long
+   texts are bounded too: the pass compares the cheapest pairs first and leaves out, and
+   logs, those that no longer fit in `MAX_FUZZY_STEPS`. Steps are counted, not timed, so
+   the result does not depend on the machine.
 
 What is left is `removed` (old) or `added` (new). The result lists the new list's
 provisions in document order, then the removed ones in old order. Input order does not
@@ -27,6 +30,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from enum import StrEnum
+from itertools import accumulate
 from typing import Self
 
 from lawc.collectors.base import NormalizedDocument
@@ -44,6 +48,12 @@ SIMILARITY_THRESHOLD = 0.7
 
 MAX_FUZZY_PAIRS = 100_000
 """The most leftover pairs the fuzzy pass compares before it gives up."""
+
+MAX_FUZZY_STEPS = 20_000_000
+"""The most steps the fuzzy pass takes, over all its pairs: once for the quick check of the
+pairs and once for comparing those that pass it. A comparison takes a step for every place
+in one text of every word of the other, so two annexes of 200,000 words with tables take
+more than a thousand million (W58)."""
 
 
 class ChangeOp(StrEnum):
@@ -141,16 +151,123 @@ def _same_path_pair(old: ProvisionItem, new: ProvisionItem) -> AlignedProvision:
     return AlignedProvision(ChangeOp.UNCHANGED, old, new)
 
 
-def _similarity(old: ProvisionItem, new: ProvisionItem, threshold: float) -> float | None:
-    """The word-level ratio of two contents, or None when it is below `threshold`."""
-    a, b = old.words, new.words
-    if not a or not b:
-        return None
-    matcher = SequenceMatcher(None, a, b, autojunk=False)
-    if matcher.real_quick_ratio() < threshold or matcher.quick_ratio() < threshold:
-        return None
-    ratio = matcher.ratio()
-    return ratio if ratio >= threshold else None
+class _Budget:
+    """Steps left to take."""
+
+    def __init__(self, steps: int) -> None:
+        self.left = steps
+
+    def take(self, steps: int) -> bool:
+        """Take `steps`, or nothing and False when there are not so many left."""
+        if steps > self.left:
+            return False
+        self.left -= steps
+        return True
+
+
+class _Words:
+    """A leftover provision's words, and how often each occurs."""
+
+    def __init__(self, item: ProvisionItem) -> None:
+        self.item = item
+        self.words = item.words
+        self.counts = Counter(self.words)
+
+
+def _ratio(matches: int, old: _Words, new: _Words) -> float:
+    return 2.0 * matches / (len(old.words) + len(new.words))
+
+
+def _may_match(old: _Words, new: _Words, threshold: float) -> bool:
+    """Whether the lengths alone allow a ratio of `threshold`."""
+    shorter = min(len(old.words), len(new.words))
+    return shorter > 0 and _ratio(shorter, old, new) >= threshold
+
+
+def _common(old: _Words, new: _Words) -> tuple[int, int]:
+    """How many words the two have in common in any order, which bounds the matches from
+    above; and for each such word its places in one times its places in the other, summed:
+    the steps of the first search for a match."""
+    fewer, more = sorted((old.counts, new.counts), key=len)
+    common = steps = 0
+    for word, count in fewer.items():
+        if other := more.get(word):
+            common += min(count, other)
+            steps += count * other
+    return common, steps
+
+
+def _similarity(old: _Words, new: _Words, first_search: int, budget: _Budget) -> float | None:
+    """The word-level ratio of two contents, as `SequenceMatcher.ratio` gives it, or None
+    when the budget does not hold the steps it takes. `first_search` is what `_common`
+    says the first search takes."""
+    reading = len(old.words) + len(new.words)
+    if reading + first_search > budget.left:
+        return None  # before the matcher is built, which reads both texts
+    budget.take(len(new.words))
+    # What a search may cost, from the start of `old` to each of its words: each word, and
+    # every place it has in `new`. A search of part of the texts costs at most its part.
+    cost = list(accumulate((1 + new.counts[word] for word in old.words), initial=0))
+    matcher = SequenceMatcher(None, old.words, new.words, autojunk=False)
+    matches = 0
+    ranges = [(0, len(old.words), 0, len(new.words))]
+    while ranges:  # `get_matching_blocks`, with the budget
+        old_from, old_to, new_from, new_to = ranges.pop()
+        if not budget.take(cost[old_to] - cost[old_from]):
+            return None
+        i, j, size = matcher.find_longest_match(old_from, old_to, new_from, new_to)
+        if not size:
+            continue
+        matches += size
+        if old_from < i and new_from < j:
+            ranges.append((old_from, i, new_from, j))
+        if i + size < old_to and j + size < new_to:
+            ranges.append((i + size, old_to, j + size, new_to))
+    return _ratio(matches, old, new)
+
+
+def _fuzzy_candidates(
+    left_old: Sequence[ProvisionItem],
+    left_new: Sequence[ProvisionItem],
+    threshold: float,
+    max_steps: int,
+) -> list[tuple[float, ProvisionItem, ProvisionItem]]:
+    """The pairs whose ratio is at least `threshold`, with it.
+
+    The cheapest pairs go first, so what the budget leaves out is the longest texts, never
+    a short article that happens to stand behind one.
+    """
+    olds, news = [_Words(item) for item in left_old], [_Words(item) for item in left_new]
+    pairs = [(old, new) for old in olds for new in news if _may_match(old, new, threshold)]
+    pairs.sort(key=lambda pair: min(len(pair[0].counts), len(pair[1].counts)))
+    budget = _Budget(max_steps)
+    uncompared = 0
+    alike: list[tuple[int, _Words, _Words]] = []
+    for old, new in pairs:
+        if not budget.take(min(len(old.counts), len(new.counts))):
+            uncompared += 1
+            continue
+        common, steps = _common(old, new)
+        if _ratio(common, old, new) >= threshold:
+            alike.append((steps, old, new))
+
+    alike.sort(key=lambda pair: (pair[0], pair[1].item.ordinal, pair[2].item.ordinal))
+    budget = _Budget(max_steps)
+    candidates: list[tuple[float, ProvisionItem, ProvisionItem]] = []
+    for first_search, old, new in alike:
+        ratio = _similarity(old, new, first_search, budget)
+        if ratio is None:
+            uncompared += 1
+        elif ratio >= threshold:
+            candidates.append((ratio, old.item, new.item))
+    if uncompared:
+        log.warning(
+            "alignment: left %d of %d leftover pairs uncompared, over the bound of %d steps",
+            uncompared,
+            len(left_old) * len(left_new),
+            max_steps,
+        )
+    return candidates
 
 
 def align(
@@ -159,6 +276,7 @@ def align(
     *,
     threshold: float = SIMILARITY_THRESHOLD,
     max_fuzzy_pairs: int = MAX_FUZZY_PAIRS,
+    max_fuzzy_steps: int = MAX_FUZZY_STEPS,
 ) -> list[AlignedProvision]:
     """Align `old` with `new` (each with unique paths); see the module docstring."""
     olds, news = _by_position(old, "old"), _by_position(new, "new")
@@ -211,12 +329,7 @@ def align(
                 len(left_new),
             )
         else:
-            candidates = [
-                (ratio, previous, item)
-                for previous in left_old
-                for item in left_new
-                if (ratio := _similarity(previous, item, threshold)) is not None
-            ]
+            candidates = _fuzzy_candidates(left_old, left_new, threshold, max_fuzzy_steps)
             candidates.sort(key=lambda c: (-c[0], c[1].ordinal, c[2].ordinal))
             for ratio, previous, item in candidates:
                 if previous.path in used_old or item.path in pairs:
