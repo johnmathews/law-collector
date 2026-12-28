@@ -67,9 +67,9 @@ def _largest_step(held: int) -> int:
     return max(held + 1, math.floor(held * MAX_STEP))
 
 
-def next_step(row: FetchHost, policy: HostPolicy) -> int:
-    """The highest rate that `set_rate` takes now."""
-    return min(policy.ceiling, _largest_step(held_rate(row, policy)))
+def next_step(held: int, policy: HostPolicy) -> int:
+    """The highest rate that `set_rate` takes while `held` is the last rate that held."""
+    return min(policy.ceiling, _largest_step(held))
 
 
 def open_command(row: FetchHost, policy: HostPolicy) -> str:

@@ -261,7 +261,7 @@
               "datasourceUid": "cethp6u3gnwg0b",
               "model": {
                 "editorMode": "code",
-                "expr": "max by (portal, until) (lawc_fetch_host_pause_seconds)",
+                "expr": "max by (portal, until) (max_over_time(lawc_fetch_host_pause_seconds[10m]))",
                 "instant": true,
                 "intervalMs": 1000,
                 "legendFormat": "__auto",
@@ -341,7 +341,7 @@
               "datasourceUid": "cethp6u3gnwg0b",
               "model": {
                 "editorMode": "code",
-                "expr": "max by (portal, said) (lawc_fetch_trial_result)",
+                "expr": "max by (portal, said) (max_over_time(lawc_fetch_trial_result[10m]))",
                 "instant": true,
                 "intervalMs": 1000,
                 "legendFormat": "__auto",

@@ -348,7 +348,6 @@ def big_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shared, "LOOK_AGAIN_SECONDS", 600.0)
 
 
-@pytest.mark.usefixtures("big_steps")
 async def test_a_run_that_waits_goes_on_when_the_owner_ends_the_pause(sessions: Sessions) -> None:
     async def resume() -> None:
         if len(clock.sleeps) == 3:
@@ -362,6 +361,7 @@ async def test_a_run_that_waits_goes_on_when_the_owner_ends_the_pause(sessions: 
     assert sum(clock.sleeps) <= 4 * shared.LOOK_AGAIN_SECONDS
 
 
+@pytest.mark.usefixtures("big_steps")
 async def test_a_run_stops_when_its_long_waits_are_used_up(sessions: Sessions) -> None:
     clock = SkippingClock()
     pace = make(sessions, clock)

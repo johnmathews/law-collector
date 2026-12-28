@@ -308,7 +308,7 @@ has four operations: `put`, `head`, `get` and `key_for`.
 | `lawc_fetch_host_reached` | `portal` | requests a minute over the last hour's five-minute slots that had any; 0 without |
 | `lawc_fetch_host_problems` | `portal`, `kind` | the last 24 hours' `server_errors`, `no_answer`, `pauses` and `refusals` |
 | `lawc_fetch_host_pause_seconds` | `portal`, `until` | what is left of a pause the host asked for; absent without one |
-| `lawc_fetch_trial_result` | `portal`, `said` | 1 for three hours after a trial held or ended, with the message for the owner |
+| `lawc_fetch_trial_result` | `portal`, `said` | 1 from a minute until three hours after a trial held or ended, with the message for the owner |
 
 The last six come from the tables of the shared pace. The worker reads them every 30 seconds
 (`lawc.runs.rates_metrics`), so they also show what a backfill container did.

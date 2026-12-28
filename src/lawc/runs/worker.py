@@ -77,6 +77,7 @@ log = logging.getLogger("lawc.worker")
 
 SCHEMA_POLL_SECONDS = 5.0
 PORTALS_SECONDS = 30.0
+PORTALS_READ_SECONDS = 10.0
 
 
 class QueueSchemaMissingError(RuntimeError):
@@ -184,12 +185,14 @@ async def restore_verdict_gauges(
 async def show_portals(
     sessions: async_sessionmaker[AsyncSession], policies: dict[str, HostPolicy]
 ) -> None:
-    """Set the metrics of each portal; a failure is logged, and they keep their values."""
-    try:
-        await show_closed(sessions, policies)  # by itself: no other failure may hide this one
-        await show_pace(sessions, policies)
-    except Exception as error:  # the worker still collects; the next pass tries again
-        log.warning("the portals' metrics not read: %s", error)
+    """Set the metrics of each portal; a failure is logged, and they keep their values.
+    A read that hangs stops too, or it would hide a portal that closes meanwhile."""
+    for show in (show_closed, show_pace):  # the closed portals first, and by themselves
+        try:
+            async with asyncio.timeout(PORTALS_READ_SECONDS):
+                await show(sessions, policies)
+        except Exception as error:  # the worker still collects; the next pass tries again
+            log.warning("the portals' metrics not read: %s: %s", type(error).__name__, error)
 
 
 @contextlib.asynccontextmanager

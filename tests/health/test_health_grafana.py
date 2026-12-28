@@ -163,6 +163,14 @@ def test_the_closed_portal_alert_reads_both_names_of_the_label(labels: dict[str,
     assert labels["portal"] == "portal.example"
 
 
+@pytest.mark.parametrize("uid", ["lawc-fetch-long-pause", "lawc-fetch-trial-result"])
+def test_a_missed_reading_does_not_send_a_message_twice(uid: str) -> None:
+    """Prometheus drops a series at a failed scrape, and the worker restarts at a deploy."""
+    (rule,) = [r for r in _rules() if r["uid"] == uid]
+    [query] = _queries(rule)
+    assert re.search(r"\(max_over_time\(lawc_fetch_\w+\[10m\]\)\)$", query)
+
+
 def test_the_long_pause_alert_starts_where_a_run_stops_waiting() -> None:
     (rule,) = [r for r in _rules() if r["uid"] == "lawc-fetch-long-pause"]
     [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]

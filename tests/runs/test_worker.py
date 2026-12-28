@@ -459,26 +459,34 @@ async def test_portals_that_cannot_be_read_do_not_stop_the_worker(
     assert "the portals' metrics not read" in caplog.text
 
 
-async def test_a_closed_portal_is_shown_also_when_the_other_metrics_fail(
-    caplog: pytest.LogCaptureFixture, fresh_database_url: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("hangs", [False, True])
+async def test_a_closed_portal_is_shown_also_when_the_other_metrics_fail_or_hang(
+    caplog: pytest.LogCaptureFixture,
+    fresh_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    hangs: bool,
 ) -> None:
     host = f"{uuid.uuid4().hex}.example"
     engine = create_async_engine(fresh_database_url, poolclass=NullPool)
     sessions = async_sessionmaker(engine)
 
     async def broken(*_: object) -> None:
+        if hangs:
+            await asyncio.sleep(3600)
         raise ValueError("a mistake")
 
     monkeypatch.setattr(worker_module, "show_pace", broken)
+    monkeypatch.setattr(worker_module, "PORTALS_READ_SECONDS", 1.0)
     try:
         async with sessions.begin() as session:
             closed = {"closed_by": "run 9", "closed_reason": "a bot check"}
             session.add(FetchHost(host=host, closed_at=datetime.now(UTC), **closed))
-        await worker_module.show_portals(sessions, {host: HostPolicy(accept="*/*")})
+        async with asyncio.timeout(20):
+            await worker_module.show_portals(sessions, {host: HostPolicy(accept="*/*")})
     finally:
         await engine.dispose()
     assert REGISTRY.get_sample_value(HOST_CLOSED, {"portal": host}) == 1
-    assert "a mistake" in caplog.text
+    assert ("TimeoutError" if hangs else "a mistake") in caplog.text
 
 
 async def test_a_verdict_gauge_that_cannot_be_read_does_not_stop_the_worker(

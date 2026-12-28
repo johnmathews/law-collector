@@ -30,3 +30,13 @@ message. Both came up while the first part was built.
 - **Some messages named a command after a source's own words.** The command now comes first, and the
   source's words follow on one line.
 - **A portal closed by hand was reported as a refusal by the source.** The text now names both.
+- **A review found a test that proved nothing.** The test for "a waiting run goes on after `resume`" had
+  taken the time steps of the test below it, and the pause ended by itself in the same step. It passed
+  with a `resume` that did nothing.
+- **The message about a trial could change after it went out,** and Grafana sends a changed label as a
+  new message. It now waits a minute, and leaves out the five minutes in which the trial held.
+- **"Before the trial" was the last rate that held.** After weeks at a lower rate that is another rate
+  than the one in use, and the message said that nothing was recorded.
+- **A read that hangs no longer hides a closed portal.** Each read stops after ten seconds.
+- **The two new alerts look at the last ten minutes.** One missed reading, or a deploy, would else end
+  the alert and send it again.

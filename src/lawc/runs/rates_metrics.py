@@ -6,7 +6,7 @@ the words are made here, where a test can read them.
 """
 
 from collections.abc import Iterable, Mapping
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from prometheus_client import Gauge
 from sqlalchemy import func, select
@@ -20,6 +20,9 @@ LONG_PAUSE_SECONDS = 3600
 """A run waits this long for a portal (`RUN_PATIENCE`): the alert "long pause" starts here."""
 RESULT_SHOWN = timedelta(hours=3)
 """Long enough for a deploy in between, and shorter than Grafana's first reminder."""
+RESULT_SETTLES = timedelta(minutes=1)
+"""Requests at the trial's rate can still be on their way when it ends. The message is a label,
+so one that changed would arrive as a second message."""
 COMPARED_WITH = timedelta(days=30)
 CAUSE_LIMIT = 200
 _KINDS = ("server_errors", "no_answer", "pauses", "refusals")
@@ -111,7 +114,7 @@ async def _problems(session: AsyncSession, line: HostRate) -> Mapping[str, int]:
 async def _trial_result(session: AsyncSession, line: HostRate, policy: HostPolicy) -> str | None:
     """The message about a trial that finished lately, while no new rate was set since."""
     event = line.last
-    if event is None or event.at <= line.now - RESULT_SHOWN:
+    if event is None or not RESULT_SETTLES <= line.now - event.at < RESULT_SHOWN:
         return None
     if event.kind is FetchHostEventKind.TRIAL_HELD:
         before, tried = event.old_rate, event.new_rate
@@ -121,14 +124,14 @@ async def _trial_result(session: AsyncSession, line: HostRate, policy: HostPolic
         return None
     if before is None or tried is None:
         return None
-    times = await _times(session, event, before, tried)
+    times = await _times(session, event, tried)
     if event.kind is FetchHostEventKind.TRIAL_ENDED:
         cause = event.why if len(event.why) <= CAUSE_LIMIT else f"{event.why[:CAUSE_LIMIT]}…"
         return (
             f"the trial at {tried} a minute ended, and the rate is back to {before}. {times} "
             f"`lawc rates show {line.host}` gives the record. The cause: {cause}"
         )
-    following = rules.next_step(line.row, policy)
+    following = rules.next_step(tried, policy)
     if following <= tried:
         step = f"This is its ceiling: a rate above {tried} takes a pull request."
     else:
@@ -137,18 +140,24 @@ async def _trial_result(session: AsyncSession, line: HostRate, policy: HostPolic
     return f"the trial at {tried} a minute held. {times} {step}"
 
 
-async def _times(session: AsyncSession, event: FetchHostEvent, before: int, tried: int) -> str:
-    """The answer times at the rate before the trial, and at the rate it tried."""
-    started: datetime | None = await session.scalar(
-        select(func.max(FetchHostEvent.at)).where(
+async def _times(session: AsyncSession, event: FetchHostEvent, tried: int) -> str:
+    """The answer times at the rate in use before the trial, and at the rate it tried."""
+    start = await session.scalar(
+        select(FetchHostEvent)
+        .where(
             FetchHostEvent.host == event.host,
             FetchHostEvent.kind == FetchHostEventKind.SET,
             FetchHostEvent.new_rate == tried,
             FetchHostEvent.id < event.id,
         )
+        .order_by(FetchHostEvent.id.desc())
+        .limit(1)
     )
-    if started is None:
+    if start is None or start.old_rate is None:
         return "Its start is not in the record, so there are no answer times to compare."
+    before, started, end = start.old_rate, start.at, event.at
+    if event.kind is FetchHostEventKind.TRIAL_HELD:
+        end -= rules.SLOT  # the rate stays, so the slot in which it held goes on filling
     # The slot in which the trial began has the old rate's answers under the old rate.
     old = await by_rate(
         session,
@@ -160,7 +169,7 @@ async def _times(session: AsyncSession, event: FetchHostEvent, before: int, trie
         session,
         event.host,
         FetchSlot.rate_per_minute == tried,
-        FetchSlot.started_at.between(started - rules.SLOT, event.at),
+        FetchSlot.started_at.between(started - rules.SLOT, end),
     )
     first, second = (found[0] if found else AtRate(0, 0, 0) for found in (old, new))
     half, most = ((first.within(share), second.within(share)) for share in (0.5, 0.95))

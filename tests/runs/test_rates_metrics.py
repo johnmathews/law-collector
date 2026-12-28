@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from prometheus_client import REGISTRY
-from sqlalchemy import delete, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -161,6 +161,67 @@ async def test_a_trial_that_held_gives_the_times_and_the_command_for_the_next_st
     [command] = re.findall(r"`(lawc [^`]+)`", message)
     args = cli._parser().parse_args(shlex.split(command)[1:])
     assert (args.rates_command, args.host, args.rate) == ("set", EU, 60)
+
+
+async def test_the_message_does_not_change_once_it_is_out(sessions: Sessions) -> None:
+    """It is a label: another text would be a second message. A trial holds at the first
+    request of a slot, and that slot goes on filling."""
+    await tried(sessions, FetchHostEventKind.TRIAL_HELD, "24 hours", timedelta(seconds=30))
+    await show_pace(sessions, POLICIES)
+    assert series("lawc_fetch_trial_result") == {}, (
+        "requests at that rate can still be on their way"
+    )
+    async with sessions.begin() as session:
+        await session.execute(
+            update(FetchHostEvent).values(at=FetchHostEvent.at - timedelta(minutes=1))
+        )
+    await show_pace(sessions, POLICIES)
+    message = said()
+    async with sessions.begin() as session:
+        end = await session.scalar(select(func.max(FetchHostEvent.at)))
+        assert end is not None
+        session.add(
+            FetchSlot(
+                host=EU,
+                started_at=end - timedelta(minutes=2),
+                rate_per_minute=48,
+                requests=900,
+                first_byte={"60": 900},
+            )
+        )
+    await show_pace(sessions, POLICIES)
+    assert said() == message
+
+
+async def test_a_short_trial_is_compared_by_the_slot_in_which_it_ended(sessions: Sessions) -> None:
+    await tried(sessions, FetchHostEventKind.TRIAL_ENDED, "HTTP 429", timedelta(minutes=5))
+    async with sessions.begin() as session:
+        end = await session.scalar(select(func.max(FetchHostEvent.at)))
+        assert end is not None
+        await session.execute(
+            update(FetchSlot)
+            .where(FetchSlot.rate_per_minute == 48)
+            .values(started_at=end - timedelta(minutes=2))
+        )
+    await show_pace(sessions, POLICIES)
+    assert TIMES in said()
+
+
+async def test_before_is_the_rate_in_use_before_the_trial_not_the_last_that_held(
+    sessions: Sessions,
+) -> None:
+    """Held 60, lowered to 40 for weeks, then 48 is tried."""
+    await tried(sessions, FetchHostEventKind.TRIAL_ENDED, "HTTP 429", timedelta(minutes=5))
+    async with sessions.begin() as session:
+        await session.execute(
+            update(FetchHostEvent)
+            .where(FetchHostEvent.kind == FetchHostEventKind.TRIAL_ENDED)
+            .values(new_rate=60)
+        )
+    await show_pace(sessions, POLICIES)
+    message = said()
+    assert "back to 60" in message
+    assert TIMES in message
 
 
 async def test_without_answers_from_before_the_trial_the_message_says_so(
