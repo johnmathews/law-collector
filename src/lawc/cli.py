@@ -140,6 +140,7 @@ from lawc.config import Settings, get_settings
 from lawc.db.models import Run, RunKind, RunVerdict, Source
 from lawc.db.session import create_engine, create_session_factory
 from lawc.fetch import Clock, Fetcher, FetchError
+from lawc.fetch.shared import is_answer
 from lawc.healer.incidents import IncidentRecord, IncidentTracker, SqlIncidentStore
 from lawc.health.triage import TriageDecision
 from lawc.logging import configure_logging
@@ -939,6 +940,9 @@ async def _runs(args: argparse.Namespace, settings: Settings) -> int:
         return EXIT_FAILED
     except (DBAPIError, OSError) as away:
         name = type(away.orig if isinstance(away, DBAPIError) else away).__name__
+        if is_answer(away):
+            _error(f"the database refused it ({name}), so run {args.run_id} is not cancelled")
+            return EXIT_FAILED
         _error(
             f"no answer from the database ({name}); when it is back, run the command again: "
             "it changes nothing when the run is cancelled already"

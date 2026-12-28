@@ -33,6 +33,7 @@ REQUIRED_RULES = {
     "law-collector: portal closed",
     "law-collector: portal asked for a long pause",
     "law-collector: trial of a rate finished",
+    "law-collector: portals not read",
     "law-collector: run quarantined",
     "law-collector: incident unhealed",
     "law-collector: agent budget exhausted",
@@ -172,6 +173,26 @@ def test_a_missed_reading_does_not_send_a_message_twice(uid: str) -> None:
     (rule,) = [r for r in _rules() if r["uid"] == uid]
     [query] = _queries(rule)
     assert re.search(r"\(max_over_time\(lawc_fetch_\w+\[10m\]\)\)$", query)
+
+
+@pytest.mark.parametrize(
+    "uid", ["lawc-fetch-host-closed", "lawc-fetch-long-pause", "lawc-fetch-trial-result"]
+)
+def test_each_portal_has_a_push_of_its_own(uid: str) -> None:
+    """Pushover cuts a message at 1,024 characters, and with it the last portals' commands."""
+    (rule,) = [r for r in _rules() if r["uid"] == uid]
+    grouped = rule["notification_settings"]["group_by"]
+    assert grouped == ["grafana_folder", "alertname", "portal"]
+
+
+def test_old_readings_of_the_portals_send_a_message() -> None:
+    """While they are old, no alert can say that a portal closed."""
+    (rule,) = [r for r in _rules() if r["uid"] == "lawc-fetch-readings-old"]
+    [query] = _queries(rule)
+    assert query == "time() - min(max by (what) (lawc_fetch_portals_read_timestamp_seconds))"
+    [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
+    [condition] = threshold["conditions"]
+    assert condition["evaluator"] == {"params": [900], "type": "gt"}
 
 
 def test_the_long_pause_alert_starts_where_a_run_stops_waiting() -> None:

@@ -22,7 +22,7 @@ from lawc.db.session import create_engine, create_session_factory
 from lawc.fetch import Clock, SystemClock, rules
 from lawc.fetch.pace import MemoryPace, Pace
 from lawc.fetch.rules import RateRefusedError
-from lawc.fetch.shared import LOOK_AGAIN_SECONDS, SharedPace
+from lawc.fetch.shared import LOOK_AGAIN_SECONDS, SharedPace, is_answer
 from lawc.runs import rates
 from lawc.runs.rates import AMSTERDAM, HostRate, HostRecord, when
 
@@ -145,6 +145,9 @@ async def run_rates(
         return 2
     except (DBAPIError, OSError) as away:
         name = type(away.orig if isinstance(away, DBAPIError) else away).__name__
+        if is_answer(away):
+            error(f"the database refused it ({name}), so nothing was changed")
+            return 1
         error(
             f"no answer from the database ({name}); when it is back, `lawc rates` shows "
             "whether a change was stored"

@@ -8,6 +8,8 @@ passes only if no request leaves the process: discovery is answered from `fetch_
 and the blob store, the document from the raw file run N recorded.
 """
 
+import re
+import shlex
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
@@ -17,6 +19,7 @@ import pytest
 from prometheus_client import REGISTRY
 from sqlalchemy import delete, func, insert, select, update
 
+from lawc import cli
 from lawc.blobstore import BlobStoreError, InMemoryBlobStore
 from lawc.collectors.base import DocRef, ParseError, RawSnapshot
 from lawc.collectors.registry import RegisteredSource
@@ -990,3 +993,17 @@ async def test_a_run_that_did_not_publish_and_lost_staged_rows_is_refused_by_eli
     recorded = [[B_VERSION, run.stats["failed_documents"][0]["raw_sha256"]]]
     await _set_stats(run_env, run_id, failed_snapshots=recorded)
     assert (await load_past_run(run_env, toy, run_id)).complete
+
+
+async def test_the_hint_for_a_run_of_named_works_runs_as_it_stands(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi", break_parser: BreakParser
+) -> None:
+    past = await _past_run(run_env, toy, toy_api, break_parser)
+    async with run_env.session_factory.begin() as session:
+        run = await session.get_one(Run, past)
+        run.stats = {**run.stats, "works": ["W1"]}
+    with pytest.raises(ReparseRefusedError) as refused:
+        await reparse_run(run_env, toy, past)
+    [command] = re.findall(r"`(lawc [^`]+)`", str(refused.value))
+    args = cli._parser().parse_args(shlex.split(command)[1:])
+    assert (args.command, args.source, args.works) == ("backfill", "toy_source", ["ID"])

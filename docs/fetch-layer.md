@@ -319,6 +319,7 @@ has four operations: `put`, `head`, `get` and `key_for`.
 | `lawc_fetch_host_problems` | `portal`, `kind`, `day` | the problems in the record (`fetch_issue`) of each of the last seven days in Amsterdam, today included, each counted once: `server_error`, `no_answer`, `told_to_wait` (a 429), `refused` or `other`; 0 for a day without |
 | `lawc_fetch_host_pause_seconds` | `portal`, `until` | what is left of a pause the host asked for; absent without one |
 | `lawc_fetch_trial_result` | `portal`, `said` | 1 from six minutes until three hours after a trial held or ended, with the message for the owner; absent while the host is closed |
+| `lawc_fetch_portals_read_timestamp_seconds` | `what` | when the worker last read the portals from the tables: `closed`, and `pace` for the others. While a reading fails, they keep their old values |
 
 The last eight come from the tables of the shared pace. The worker reads them every 30 seconds
 (`lawc.runs.rates_metrics`), so they also show what a backfill container did.

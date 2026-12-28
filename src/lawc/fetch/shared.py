@@ -546,11 +546,15 @@ def _say_not_recorded(host: str, reason: str, *, everyone: bool) -> None:
     )
 
 
-def _rest_after(error: Exception) -> float:
-    """A try without an answer is taken for an outage: a lock wait looks the same."""
+def is_answer(error: Exception) -> bool:
+    """Whether Postgres is there and answered with this error. A try without an answer is
+    taken for an outage: a lock wait looks the same."""
     code = getattr(error.orig, "sqlstate", None) if isinstance(error, DBAPIError) else None
-    answered = code is not None and not str(code).startswith(_NOT_THERE)
-    return AFTER_AN_ERROR_SECONDS if answered else AFTER_OUTAGE_SECONDS
+    return code is not None and not str(code).startswith(_NOT_THERE)
+
+
+def _rest_after(error: Exception) -> float:
+    return AFTER_AN_ERROR_SECONDS if is_answer(error) else AFTER_OUTAGE_SECONDS
 
 
 async def _strain(session: AsyncSession, host: str, now: datetime, why: str) -> str | None:

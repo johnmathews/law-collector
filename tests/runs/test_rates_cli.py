@@ -1,5 +1,6 @@
 """`lawc rates`, and the pace of `lawc discover` and `lawc count` (W61)."""
 
+import ast
 import asyncio
 import re
 import shlex
@@ -320,9 +321,67 @@ def test_only_the_command_of_the_owner_ends_a_pause() -> None:
     calls = {
         path.relative_to(package).as_posix()
         for path in package.rglob("*.py")
-        if re.search(r"\b(rules|rates)\.resume\b", path.read_text())
+        if ends_a_pause(path.read_text())
     }
-    assert calls == {"runs/rates.py", "runs/rates_cli.py"}
+    assert calls == {"fetch/rules.py", "runs/rates.py", "runs/rates_cli.py"}
+
+
+def ends_a_pause(code: str) -> bool:
+    """Whether the code calls or imports `resume` of the rates, or empties `paused_until` of a
+    portal by itself. A webhook's watch has a `paused_until` of its own."""
+    for node in ast.walk(ast.parse(code)):
+        match node:
+            case ast.Attribute(value=ast.Name(id="rules" | "rates"), attr="resume"):
+                return True
+            case ast.ImportFrom(module="lawc.fetch.rules" | "lawc.runs.rates", names=names):
+                if any(name.name == "resume" for name in names):
+                    return True
+            case ast.Assign(targets=targets, value=ast.Constant(value=None)):
+                ended = [t for t in targets if isinstance(t, ast.Attribute)]
+                if any(t.attr == "paused_until" and not _of_a_watch(t) for t in ended):
+                    return True
+            case ast.keyword(arg="paused_until", value=ast.Constant(value=None)):
+                return True
+            case ast.Constant(value=str(text)) if re.search(r"(?i)paused_until\s*=\s*null", text):
+                return True
+    return False
+
+
+def _of_a_watch(target: ast.Attribute) -> bool:
+    return isinstance(target.value, ast.Name) and target.value.id == "watch"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "rates.resume(session)",
+        "from lawc.runs.rates import resume",
+        "from lawc.fetch.rules import pause, resume as go",
+        "row.paused_until = None",
+        "row.paused_until = row.pause_reason = None",
+        "update(FetchHost).values(paused_until=None)",
+        "text('UPDATE fetch_host SET paused_until = NULL')",
+    ],
+)
+def test_the_guard_sees_each_way_to_end_a_pause(code: str) -> None:
+    assert ends_a_pause(code)
+
+
+async def test_an_error_that_the_database_answers_with_is_not_called_an_outage(
+    database: Sessions, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Such as `resume` on a database that still lacks the migration for it."""
+    until = datetime.now(UTC) + timedelta(days=2)
+    async with database.begin() as session:
+        session.add(FetchHost(host=EU, paused_until=until, pause_reason="HTTP 503"))
+        await session.execute(
+            text("ALTER TABLE fetch_host_event ADD CONSTRAINT old CHECK (kind <> 'resumed')")
+        )
+    assert await rates("resume", EU, *BY) == 1
+    err = capsys.readouterr().err
+    assert "the database refused it (CheckViolation), so nothing was changed" in err
+    assert "no answer" not in err
+    assert (await host(database)).paused_until == until
 
 
 async def test_the_list_says_how_a_trial_ended(
