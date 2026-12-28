@@ -1,0 +1,384 @@
+"""A Formex ZIP whose file names are on the wrong files (W56).
+
+In some of CELLAR's ZIPs the description sheet, the act and the pictures carry each other's
+names. The sheet was then read as the act (a title and some numbers), or a picture as XML.
+Three real ZIPs, byte-identical as CELLAR served them:
+
+- `swapped_names_consolidation_en` (a golden fixture): Regulation (EC) No 403/2009. Sheet
+  and act carry each other's names.
+- `formex-names-on-pictures-32014L0047-en.zip`: Directive 2014/47/EU. Both XML names are on
+  pictures, the sheet and the act have picture names.
+- `formex-names-moved-32013D0410-en.zip`: Decision 2013/410/EU, an act and seven annexes.
+  Every name has moved one place.
+"""
+
+import io
+import re
+import zipfile
+from collections.abc import Mapping
+from pathlib import Path
+
+import pytest
+
+from lawc.collectors.base import NormalizedProvision, ParseError
+from lawc.collectors.eu_cellar import _xml, formex
+from lawc.collectors.eu_cellar.formex import declared_family, read_formex
+
+RECORDED = Path(__file__).with_name("recorded")
+FIXTURES = Path(formex.__file__).with_name("fixtures")
+SWAPPED = (FIXTURES / "swapped_names_consolidation_en.raw.zip").read_bytes()
+ON_PICTURES = (RECORDED / "formex-names-on-pictures-32014L0047-en.zip").read_bytes()
+MOVED = (RECORDED / "formex-names-moved-32013D0410-en.zip").read_bytes()
+SHEET_WORDS = ("20090514", "20140403", "20130710")  # a date as only the sheets print it
+
+SCHEMA = (
+    'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+    'xsi:noNamespaceSchemaLocation="http://formex.publications.europa.eu/schema/'
+    'formex-05.51-20130501.xd"'
+)
+PICTURE = b"II*\x00" + bytes(range(256))
+
+
+def provisions(body: bytes) -> tuple[NormalizedProvision, ...]:
+    return tuple(read_formex(body).units.provisions())
+
+
+def paths(body: bytes) -> list[str]:
+    return [p.path for p in provisions(body)]
+
+
+def zipped(files: Mapping[str, str | bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def members(body: bytes) -> dict[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(body)) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
+
+
+def sheet(*listed: tuple[str | None, str], language: str = "EN", celex: str | None = None) -> str:
+    """A description sheet that lists (number, file name) for the act and its annexes."""
+    parts = []
+    for place, (number, name) in enumerate(listed):
+        tag = "DOC.SUB.PUB" if place else "DOC.MAIN.PUB"
+        attribute = f' NO.SEQ="{number}"' if number else ""
+        facts = "" if place else f"<LG.DOC>{language}</LG.DOC>"
+        if celex and not place:
+            facts += f"<NO.CELEX>{celex}</NO.CELEX>"
+        parts.append(f'<{tag}{attribute}>{facts}<REF.PHYS FILE="{name}" TYPE="DOC.XML"/></{tag}>')
+    return f"<DOC {SCHEMA}><FMX>{''.join(parts)}</FMX></DOC>"
+
+
+def instance(number: str | None, language: str = "EN") -> str:
+    own = f"<NO.SEQ>{number}</NO.SEQ>" if number else ""
+    return f"<BIB.INSTANCE><LG.DOC>{language}</LG.DOC>{own}</BIB.INSTANCE>"
+
+
+def act(number: str | None = "0001", *, language: str = "EN", celex: str = "") -> str:
+    family = f"<FAM.COMP><NO.CELEX>{celex}</NO.CELEX></FAM.COMP>" if celex else ""
+    return (
+        f"<ACT {SCHEMA}>{instance(number, language)}{family}<ENACTING.TERMS>"
+        '<ARTICLE IDENTIFIER="001"><ALINEA>In force.</ALINEA></ARTICLE></ENACTING.TERMS></ACT>'
+    )
+
+
+def annex(number: str | None, text: str) -> str:
+    return (
+        f"<ANNEX {SCHEMA}>{instance(number)}<TITLE><TI><P>ANNEX</P></TI></TITLE>"
+        f"<CONTENTS><P>{text}</P></CONTENTS></ANNEX>"
+    )
+
+
+# --- the real ZIPs ---------------------------------------------------------------------- #
+
+
+def test_a_swapped_sheet_and_act_give_the_act() -> None:
+    found = provisions(SWAPPED)
+    assert [p.path for p in found if p.path.startswith("art_")] == ["art_1", "art_2"]
+    assert "L-valine" in " ".join(p.text for p in found)
+    assert not any(word in p.text for p in found for word in SHEET_WORDS)
+
+
+def test_an_act_and_sheet_under_picture_names_are_found() -> None:
+    found = provisions(ON_PICTURES)
+    assert len(found) == 35
+    assert sum(len(p.text) for p in found) > 100_000
+    assert not any(word in p.text for p in found for word in SHEET_WORDS)
+
+
+def test_an_act_with_seven_annexes_is_put_in_order_by_number() -> None:
+    found = provisions(MOVED)
+    assert [p.path for p in found if p.path.startswith("art_")]
+    annexes = [p for p in found if p.path.startswith("anx_")]
+    numerals = ["I", "II", "III", "IV", "V", "VI", "VII"]
+    assert [(p.heading or "").split()[:2] for p in annexes] == [["ANNEX", n] for n in numerals]
+    assert not any(word in p.text for p in found for word in SHEET_WORDS)
+
+
+@pytest.mark.parametrize("body", [SWAPPED, ON_PICTURES, MOVED])
+def test_the_declared_family_is_that_of_the_text_that_is_read(body: bytes) -> None:
+    family = read_formex(body).family
+    assert family is not None
+    assert declared_family(body) == family
+
+
+@pytest.mark.parametrize("body", [SWAPPED, ON_PICTURES, MOVED])
+def test_it_reads_as_the_same_files_under_their_right_names(body: bytes) -> None:
+    texts: dict[str, bytes] = {}
+    sheets: dict[str, bytes] = {}
+    pictures: dict[str, bytes] = {}
+    for data in members(body).values():
+        head = data[:600]
+        if not head.lstrip().startswith(b"<"):
+            pictures[f"{len(pictures)}.tif"] = data
+        elif b"<DOC " in head:
+            sheets["X.doc.xml"] = data
+        else:
+            own = re.search(rb"<NO\.SEQ>([^<]+)</NO\.SEQ>", data.partition(b"</BIB.INSTANCE>")[0])
+            texts[own.group(1).decode() if own else "0001"] = data
+    listing = re.findall(rb'NO\.SEQ="([^"]+)".*?<REF\.PHYS FILE="([^"]+)"', sheets["X.doc.xml"])
+    right = {name.decode(): texts[number.decode()] for number, name in listing}
+    assert len(right) == len(texts)
+    assert provisions(body) == provisions(zipped({**sheets, **right, **pictures}))
+
+
+# --- names that are right, or say nothing ------------------------------------------------ #
+
+
+def test_right_names_need_no_numbers() -> None:
+    files = {
+        "X.doc.xml": sheet((None, "X.xml"), (None, "Y.xml")),
+        "X.xml": act(None),
+        "Y.xml": annex(None, "First."),
+    }
+    assert paths(zipped(files)) == ["art_1", "anx_1"]
+
+
+@pytest.mark.parametrize(
+    ("listed", "own"),
+    [
+        (("0001.0001", "0001.0002"), ("0001.0001", "0001.0001")),  # double in the files
+        (("0001.0001", "0001.0001"), ("0001.0002", "0001.0001")),  # double in the sheet
+        (("0001.0001", "0001.0001"), ("0001.0001", "0001.0001")),  # double in both
+        (("0001.0001", "0001.0002"), ("0001.0002", None)),  # missing in a file
+        ((None, "0001.0002"), ("0001.0002", "0001.0001")),  # missing in the sheet
+        (("0001.0001", "0001.0002"), ("0001.0002", "0001.0003")),  # another number
+        (("0001.0001", "0001.0002"), ("0001.0002", "0001.0001")),  # the other way round
+    ],
+)
+def test_right_names_decide_whatever_the_numbers_say(
+    listed: tuple[str | None, str | None], own: tuple[str | None, str | None]
+) -> None:
+    files = {
+        "X.doc.xml": sheet(("0001", "X.xml"), (listed[0], "Y.xml"), (listed[1], "Z.xml")),
+        "X.xml": act(),
+        "Y.xml": annex(own[0], "Under Y."),
+        "Z.xml": annex(own[1], "Under Z."),
+    }
+    assert [p.text for p in provisions(zipped(files))] == ["In force.", "Under Y.", "Under Z."]
+
+
+@pytest.mark.parametrize(
+    ("listed", "own", "message"),
+    [
+        (("001.001", "001.002"), ("0001.0002", "0001.0001"), None),  # of another width
+        (("0001.0001", "0001.0001"), ("0001.0001", "0001.0001"), "order of its 3 texts"),
+        (("0001.0001", "0001.0001"), ("0001.0001", "0001.0002"), "order of its 3 texts"),
+        (("0001.0001", "0001.0002"), ("0001.0001", "0001.0001"), "order of its 3 texts"),
+        ((None, "0001.0002"), ("0001.0002", "0001.0001"), "order of its 3 texts"),
+    ],
+)
+def test_wrong_names_need_numbers_that_match_one_for_one(
+    listed: tuple[str | None, str], own: tuple[str, str], message: str | None
+) -> None:
+    body = zipped(
+        {
+            "X.doc.xml": annex(own[0], f"Annex {own[0]}."),
+            "X.xml": sheet(("0001", "X.xml"), (listed[0], "Y.xml"), (listed[1], "Z.xml")),
+            "Y.xml": act(),
+            "Z.xml": annex(own[1], f"Annex {own[1]}."),
+        }
+    )
+    if message is None:
+        texts = [p.text for p in provisions(body)]
+        assert texts == ["In force.", "Annex 0001.0001.", "Annex 0001.0002."]
+        return
+    with pytest.raises(ParseError, match=message):
+        read_formex(body)
+
+
+# --- the sheet never becomes text -------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"X.xml": sheet(("0001", "X.xml"))},  # alone, under the act's name
+        {"X.doc.xml": sheet(("0001", "X.xml")), "X.xml": sheet(("0001", "X.xml"))},
+        {"X.xml": act(), "Y.xml": sheet(("0001", "X.xml"), ("0001.0001", "Y.xml"))},
+        {  # as an annex
+            "X.doc.xml": sheet(("0001", "X.xml"), ("0001.0001", "Y.xml")),
+            "X.xml": act(),
+            "Y.xml": sheet(("0001", "X.xml")),
+        },
+        {  # the sheet's root too far into the file to be seen at its start
+            "X.doc.xml": sheet(("0001", "X.xml")),
+            "X.xml": f"<!--{'x' * 100_000}-->" + sheet(("0001", "X.xml")),
+        },
+        {  # the same, as an annex
+            "X.doc.xml": sheet((None, "X.xml"), (None, "Y.xml")),
+            "X.xml": act(None),
+            "Y.xml": f"<!--{'x' * 100_000}-->" + sheet(("0001", "X.xml")),
+        },
+        {
+            "X.doc.xml": sheet(("0001", "X.xml")),
+            "X.xml": f"<PUBLICATION {SCHEMA}><P>a</P></PUBLICATION>",
+        },
+    ],
+)
+def test_a_sheet_never_becomes_a_document_or_a_provision(files: dict[str, str | bytes]) -> None:
+    with pytest.raises(ParseError):
+        read_formex(zipped(files))
+
+
+def test_without_a_descriptor_name_the_act_is_still_found() -> None:
+    files: dict[str, str | bytes] = {"A.xml": sheet(("0001", "B.xml")), "B.xml": act()}
+    assert paths(zipped(files)) == ["art_1"]
+
+
+# --- wrong names that leave a doubt are refused ------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("files", "message"),
+    [
+        (
+            {
+                "X.xml": sheet(("0001", "X.xml"), ("0001.0001", "Y.xml")),
+                "Y.xml": act(),
+                "X.doc.xml": annex(None, "a"),
+            },
+            "order of its 2 texts is not known",
+        ),
+        (
+            {
+                "X.xml": sheet(("0001", "X.xml"), ("0001.0001", "Y.xml")),
+                "Y.xml": act(),
+                "X.doc.xml": annex("0001.0002", "a"),
+            },
+            "order of its 2 texts is not known",
+        ),
+        (
+            {"X.xml": sheet(("0001", "X.xml"), ("0001.0001", "Y.xml")), "X.doc.xml": act()},
+            "lists 2 texts and it holds 1",
+        ),
+        ({"X.xml": PICTURE, "X.doc.xml": act()}, "0 description sheets"),
+        (
+            {
+                "X.xml": sheet(("0001", "X.xml")),
+                "Y.xml": sheet(("0001", "X.xml")),
+                "X.doc.xml": act(),
+            },
+            "2 description sheets",
+        ),
+        ({"X.xml": PICTURE, "X.doc.xml": sheet(("0001", "X.xml"))}, "lists 1 texts and it holds 0"),
+        (
+            {"X.xml": sheet(("0001", "X.xml")), "X.doc.xml": act(), "X.bin": b"\x01\x02"},
+            r"X\.bin is neither XML nor a TIFF picture",
+        ),
+        ({"X.xml": sheet(("0001", "X.xml"), language="NL"), "X.doc.xml": act()}, "language"),
+        (
+            {
+                "X.xml": sheet(("0001", "X.xml"), celex="32009R0403"),
+                "X.doc.xml": act(celex="32009R0404"),
+            },
+            "32009R0403.*32009R0404",
+        ),
+        ({"X.xml": sheet(("0002", "X.xml")), "X.doc.xml": act("0001")}, "number"),
+    ],
+)
+def test_wrong_names_that_leave_a_doubt_are_refused(
+    files: dict[str, str | bytes], message: str
+) -> None:
+    body = zipped(files)
+    with pytest.raises(ParseError, match=message):
+        read_formex(body)
+    assert declared_family(body) is None
+
+
+def test_the_sheet_and_the_act_are_compared_on_the_whole_act() -> None:
+    late = act(celex="32009R0404").replace("<FAM.COMP>", f"<!--{'x' * 100_000}--><FAM.COMP>")
+    files = {"X.xml": sheet(("0001", "X.xml"), celex="32009R0403"), "X.doc.xml": late}
+    with pytest.raises(ParseError, match="differ in CELEX number"):
+        read_formex(zipped(files))
+
+
+# --- the bounds hold under a picture's name ----------------------------------------------- #
+
+
+def hidden(text: str) -> bytes:
+    """An act under a picture's name, its own name on a picture."""
+    return zipped({"X.doc.xml": sheet(("0001", "X.xml")), "X.xml": PICTURE, "X.tif": text})
+
+
+def test_the_size_and_ratio_bounds_hold_under_a_picture_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert paths(hidden(act())) == ["art_1"]
+    padded = act() + " " * (2 * 1024 * 1024)
+    with pytest.raises(ParseError, match=r"X\.tif expands"):
+        read_formex(hidden(padded))
+    monkeypatch.setattr(formex, "MAX_RATIO", 10**6)
+    assert paths(hidden(padded)) == ["art_1"]
+    monkeypatch.setattr(formex, "MAX_UNCOMPRESSED", len(padded))
+    with pytest.raises(ParseError, match="of XML in all"):
+        read_formex(hidden(padded))
+    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", len(padded) - 1)
+    with pytest.raises(ParseError, match=r"X\.tif unpacks to"):
+        read_formex(hidden(padded))
+
+
+def test_the_element_bound_holds_under_a_picture_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_xml, "MAX_ELEMENTS", 10)
+    with pytest.raises(ParseError, match="elements, more than 10"):
+        read_formex(hidden(act()))
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ('<?xml version="1.0"?><!DOCTYPE ACT [<!ENTITY a "b">]>' + act(), "neither XML nor"),
+        (act().replace("In force.", '<!ENTITY a "b">'), "ENTITY"),
+        (act().replace("In force.", "<!DOCTYPE a>"), "DOCTYPE"),
+        (act().replace("In force.", "In\0force."), "NUL byte"),
+        (act().replace("In force.", "<P>"), "not well-formed"),
+    ],
+)
+def test_the_xml_refusals_hold_under_a_picture_name(text: str, message: str) -> None:
+    with pytest.raises(ParseError, match=message):
+        read_formex(hidden(text))
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-16-be"])
+def test_utf_16_under_a_picture_name_is_refused(encoding: str) -> None:
+    body = zipped(
+        {
+            "X.doc.xml": sheet(("0001", "X.xml")),
+            "X.xml": PICTURE,
+            "X.tif": act().encode(encoding),
+        }
+    )
+    with pytest.raises(ParseError, match=r"X\.tif is neither XML nor a TIFF picture"):
+        read_formex(body)
+
+
+def test_two_members_of_one_name_are_refused_when_names_are_wrong() -> None:
+    buffer = io.BytesIO(hidden(act()))
+    with zipfile.ZipFile(buffer, "a") as archive, pytest.warns(UserWarning, match="Duplicate"):
+        archive.writestr("X.tif", act().replace("In force.", "Not in force."))
+    with pytest.raises(ParseError, match="two files named"):
+        read_formex(buffer.getvalue())

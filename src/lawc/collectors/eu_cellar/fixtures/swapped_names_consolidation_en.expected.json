@@ -1,0 +1,192 @@
+{
+  "work": {
+    "jurisdiction": "EU",
+    "native_id": "consolidated:32009R0403",
+    "type": "act_consolidated",
+    "aliases": [
+      {
+        "scheme": "cellar",
+        "value": "0bf26576-c571-489a-bec5-abd3420dedd3"
+      },
+      {
+        "scheme": "celex",
+        "value": "02009R0403-20150730"
+      },
+      {
+        "scheme": "eli",
+        "value": "http://data.europa.eu/eli/reg/2009/403/2015-07-30"
+      },
+      {
+        "scheme": "consolidation",
+        "value": "2009R0403/20150730"
+      }
+    ],
+    "metadata": {
+      "class": "act_consolidated",
+      "cdm_types": [
+        "act_consolidated",
+        "resource_legal"
+      ],
+      "titles": {
+        "BUL": "Регламент (ЕО) № 403/2009 на Комисията от 14 май 2009 година относно разрешително за употреба на препарата L-валин като фуражна добавка (текст от значение за ЕИП)",
+        "CES": "Nařízení Komise (ES) č. 403/2009 ze dne 14. května 2009 o povolení přípravku L-valin jako doplňkové látky (Text s významem pro EHP)",
+        "DAN": "Kommissionens forordning (EF) n r. 403/2009 af 14. maj 2009 om godkendelse af præparatet af L-valin som fodertilsætningsstof (EØS-relevant tekst)",
+        "DEU": "Verordnung (EG) Nr. 403/2009 der Kommission vom 14. Mai 2009 zur Zulassung einer Zubereitung aus L-Valin als Futtermittelzusatzstoff (Text von Bedeutung für den EWR)",
+        "ELL": "Κανονισμός (ΕΚ) αριθ. 403/2009 της Επιτροπής της 14ης Μαΐου 2009 σχετικά με τη χορήγηση άδειας για τη χρήση του παρασκευάσματος L-βαλίνη ως πρόσθετης ύλης ζωοτροφών (Κείμενο που παρουσιάζει ενδιαφέρον για τον ΕΟΧ)",
+        "ENG": "Commission Regulation (EC) No 403/2009 of 14 May 2009 concerning the authorisation of a preparation of L-valine as a feed additive (Text with EEA relevance)",
+        "EST": "Komisjoni määrus (EÜ) nr 403/2009, 14. mai 2009 , L-valiini valmistise lubamise kohta söödalisandina (EMPs kohaldatav tekst)",
+        "FIN": "Komission asetus (EY) N:o 403/2009, annettu 14 päivänä toukokuuta 2009 , L-valiini -valmisteen hyväksymisestä rehun lisäaineena (ETA:n kannalta merkityksellinen teksti)",
+        "FRA": "Règlement (CE) n o 403/2009 de la Commission du 14 mai 2009 concernant l’autorisation d'une préparation de L-valine en tant qu’additif pour l'alimentation animale (Texte présentant de l'intérêt pour l'EEE)",
+        "HRV": "Uredba Komisije (EZ) br. 403/2009 od 14. svibnja 2009. o odobrenju pripravka L-valina kao dodatka hrani za životinje (Tekst značajan za EGP)",
+        "HUN": "A Bizottság 403/2009/EK rendelete ( 2009. május 14. ) az L-valin készítmény takarmány-adalékanyagként való engedélyezéséről (EGT-vonatkozású szöveg)",
+        "ITA": "Regolamento (CE) n . 403/2009 della Commissione del 14 maggio 2009 relativo all'autorizzazione di un preparato di L-valina come additivo per mangimi (Testo rilevante ai fini del SEE)",
+        "LAV": "Komisijas Regula (EK) Nr. 403/2009 ( 2009. gada 14. maijs ) par atļauju izmantot preparātu L-valīnu kā dzīvnieku barības piedevu (Dokuments attiecas uz EEZ)",
+        "LIT": "Komisijos reglamentas (EB) Nr. 403/2009 2009 m. gegužės 14 d. dėl leidimo naudoti L–valiną kaip pašarų priedą (Tekstas svarbus EEE)",
+        "MLT": "Regolament tal-Kummissjoni (KE) Nru 403/2009 tal- 14 ta' Mejju 2009 dwar l-awtorizzazzjoni ta' preparazzjoni ta' L-valine bħala addittiv fl-għalf (Test b’relevanza għaż-ŻEE)",
+        "NLD": "Verordening (EG) n r. 403/2009 van de Commissie van 14 mei 2009 tot verlening van een vergunning voor een preparaat van L-valine als toevoegingsmiddel voor diervoeding (Voor de EER relevante tekst)",
+        "POL": "Rozporządzenie Komisji (WE) nr 403/2009 z dnia 14 maja 2009 r. dotyczące zezwolenia na stosowanie preparatu L-waliny jako dodatku paszowego (Tekst mający znaczenie dla EOG)",
+        "POR": "Regulamento (CE) n . o 403/2009 da Comissão de 14 de Maio de 2009 relativo à autorização de uma preparação de L-valina como aditivo em alimentos para animais (Texto relevante para efeitos do EEE)",
+        "RON": "Regulamentul (CE) nr . 403/2009 al Comisiei din 14 mai 2009 privind autorizarea unui preparat de L-valină ca aditiv furajer (Text cu relevanță pentru SEE)",
+        "SLK": "Nariadenie Komisie (ES) č. 403/2009 zo 14. mája 2009 o povolení prípravku L-valín ako kŕmnej doplnkovej látky (Text s významom pre EHP)",
+        "SLV": "Uredba Komisije (ES) št. 403/2009 z dne 14. maja 2009 o izdaji dovoljenja za pripravek L-valin kot krmnega dodatka (Besedilo velja za EGP)",
+        "SPA": "Reglamento (CE) n o 403/2009 de la Comisión de 14 de mayo de 2009 relativo a la autorización de la L-valina como aditivo para la alimentación animal (Texto pertinente a efectos del EEE)",
+        "SWE": "Kommissionens förordning (EG) nr 403/2009 av den 14 maj 2009 om godkännande av ett preparat av L-valin som fodertillsats (Text av betydelse för EES)"
+      },
+      "languages": [
+        "BUL",
+        "CES",
+        "DAN",
+        "DEU",
+        "ELL",
+        "ENG",
+        "EST",
+        "FIN",
+        "FRA",
+        "HRV",
+        "HUN",
+        "ITA",
+        "LAV",
+        "LIT",
+        "MLT",
+        "NLD",
+        "POL",
+        "POR",
+        "RON",
+        "SLK",
+        "SLV",
+        "SPA",
+        "SWE"
+      ],
+      "sector": "0",
+      "base_act": {
+        "cellar": "a9f0fb57-0998-465e-87ec-6a490a0f1107",
+        "celex": "32009R0403",
+        "eli": "http://data.europa.eu/eli/reg/2009/403/oj"
+      },
+      "legal_value": "none: a consolidated text is a documentation tool with no legal effect; the authentic acts are those published in the Official Journal"
+    }
+  },
+  "expression": {
+    "native_id": "0bf26576-c571-489a-bec5-abd3420dedd3.en",
+    "language": "en",
+    "title": "Commission Regulation (EC) No 403/2009 of 14 May 2009 concerning the authorisation of a preparation of L-valine as a feed additive (Text with EEA relevance)",
+    "valid_from": "2015-07-30",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "source_declared": true,
+    "authoritative": false,
+    "authentic_url": "http://data.europa.eu/eli/reg/2009/403/oj/eng/pdf",
+    "source_url": "http://publications.europa.eu/resource/cellar/0bf26576-c571-489a-bec5-abd3420dedd3.0020.01/zip",
+    "retrieved_at": "2026-12-27T22:31:29.616131Z",
+    "raw_sha256": "97a7abd40aab9fa9fc7c12534b162a7ddf3c212abfdef4903ea17edecdad44ce",
+    "source_format": "formex",
+    "schema_version": "formex-05",
+    "metadata": {
+      "format": "fmx4",
+      "cellar": "0bf26576-c571-489a-bec5-abd3420dedd3",
+      "celex": "02009R0403-20150730",
+      "date_document": "2015-07-30",
+      "dates_entry_into_force": [
+        "2015-07-30"
+      ],
+      "eli": "http://data.europa.eu/eli/reg/2009/403/2015-07-30",
+      "consolidation_number": "2009R0403/20150730",
+      "consolidation_date": "2015-07-30",
+      "amending_acts": [
+        "02009R0403-20140825",
+        "32014R0848",
+        "32015R1114"
+      ],
+      "schema_file": "formex-05.51-20130501",
+      "consolidation_period": {
+        "start": "20150730",
+        "end": "99999999"
+      }
+    }
+  },
+  "provisions": [
+    {
+      "path": "txt",
+      "number": null,
+      "heading": null,
+      "text": "Commission Regulation (EC) No 403/2009\nof 14 May 2009\nconcerning the authorisation of a preparation of L-valine as a feed additive\n(Text with EEA relevance)\nTHE COMMISSION OF THE EUROPEAN COMMUNITIES,\nHaving regard to the Treaty establishing the European Community,\nHaving regard to Regulation (EC) No 1831/2003 of the European Parliament and of the Council of 22 September 2003 on additives for use in animal nutrition, and in particular Article 9(2) thereof,\nWhereas:\nHAS ADOPTED THIS REGULATION:\nThis Regulation shall be binding in its entirety and directly applicable in all Member States.\nnote 1: OJ L 268, 18.10.2003, p. 29."
+    },
+    {
+      "path": "rct_1",
+      "number": "1",
+      "heading": null,
+      "text": "(1) Regulation (EC) No 1831/2003 provides for the authorisation of additives for use in animal nutrition and for the grounds and procedures for granting such authorisation."
+    },
+    {
+      "path": "rct_2",
+      "number": "2",
+      "heading": null,
+      "text": "(2) In accordance with Article 7 of Regulation (EC) No 1831/2003, an application was submitted for the authorisation of the preparation set out in the Annex to this Regulation. That application was accompanied by the particulars and documents required under Article 7(3) of Regulation (EC) No 1831/2003."
+    },
+    {
+      "path": "rct_3",
+      "number": "3",
+      "heading": null,
+      "text": "(3) The application concerns a new authorisation of the amino acid L-valine with a purity of at least 98 %, produced by Escherichia coli (K-12 AG314) FERM ABP-10640 as a feed additive for all species, to be classified in the additive category ‘nutritional additives’."
+    },
+    {
+      "path": "rct_4",
+      "number": "4",
+      "heading": null,
+      "text": "(4) From the opinions of the European Food Safety Authority (the Authority) of 30 January 2008 and of 18 November 2008 it results that the amino acid L-valine with a purity of at least 98 %, does not have an adverse effect on animal health, human health or the environment and that it is considered a source of available valine for all species. The Authority does not consider that there is a need for specific requirements of post-market monitoring. It also verified the report on the method of analysis of the feed additive in feed submitted by the Community Reference Laboratory set up by Regulation (EC) No 1831/2003.\nnote 1: The EFSA Journal (2008) 695, 1-21.\nnote 2: The EFSA Journal (2008) 872, 1-6."
+    },
+    {
+      "path": "rct_5",
+      "number": "5",
+      "heading": null,
+      "text": "(5) The assessment of that preparation shows that the conditions for authorisation, provided for in Article 5 of Regulation (EC) No 1831/2003, are satisfied. Accordingly, the use of that preparation should be authorised as specified in the Annex to this Regulation."
+    },
+    {
+      "path": "rct_6",
+      "number": "6",
+      "heading": null,
+      "text": "(6) The measures provided for in this Regulation are in accordance with the opinion of the Standing Committee on the Food Chain and Animal Health,"
+    },
+    {
+      "path": "art_1",
+      "number": "1",
+      "heading": null,
+      "text": "The preparation specified in the Annex, belonging to the additive category ‘nutritional additives’ and to the functional group ‘amino acids, their salts and analogues’, is authorised as an additive in animal nutrition subject to the conditions laid down in that Annex."
+    },
+    {
+      "path": "art_2",
+      "number": "2",
+      "heading": null,
+      "text": "This Regulation shall enter into force on the 20th day following its publication in the Official Journal of the European Union."
+    },
+    {
+      "path": "anx_1",
+      "number": "1",
+      "heading": "ANNEX",
+      "text": "Identification number of the additive | Name of the holder of authorisation | Additive | Composition, chemical formula, description, analytical method | Species or category of animal | Maximum age | Minimum content | Maximum content | Other provisions | End of period of authorisation\nmg/kg of complete feedingstuff with a moisture content of 12 %\nCategory of nutritional additives. Functional group: amino acids and their salts and analogues\n3c370 | - | L-valine | Additive composition: L-valine with a purity of at least of 98 % (on dry matter) produced by Escherichia coli (K-12 AG314) FERM ABP-10640 Characterisation of the active substance: L-valine (C5H11NO2) Analytical method: Community method for the determination of amino acids (Commission Regulation (EC) No 152/2009) | All species | - | - | - | The moisture content shall be indicated. Where voluntary declaration of the additive is made on the labelling of feed materials and compound feed, the following shall be included: name and identification number of the additive, added amount of the additive. | 3 June 2019\nnote 1: OJ L 54, 26.2.2009, p. 1."
+    }
+  ]
+}

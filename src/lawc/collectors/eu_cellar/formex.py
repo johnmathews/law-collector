@@ -18,6 +18,11 @@ turns them into provisions with `text.Units`:
 
 Metadata blocks (`BIB.INSTANCE`, `FAM.COMP`, `INFO.CONSLEG` and the like) are read for
 facts, never as text.
+
+In some of CELLAR's ZIPs the names are on the wrong files (W56). So the start of each XML
+member is compared with its name first. When they do not match, the files are chosen by
+what they hold, whatever their names, and anything that leaves a doubt is a `ParseError`.
+The descriptor is never read as text.
 """
 
 import io
@@ -29,7 +34,7 @@ from dataclasses import dataclass, field
 from typing import ClassVar
 
 from lawc.collectors.base import ParseError
-from lawc.collectors.eu_cellar._xml import check_elements, count_elements, read_xml
+from lawc.collectors.eu_cellar._xml import check_elements, count_elements, local, read_xml
 from lawc.collectors.eu_cellar.text import Units, render, render_notes
 
 ZIP_MAGIC = b"PK\x03\x04"
@@ -73,7 +78,24 @@ _METADATA = frozenset(
     }
 )
 _DESCRIPTOR_SUFFIXES = (".doc.xml", ".doc.fmx.xml")
-_SKIPPED_SUFFIXES = (*_DESCRIPTOR_SUFFIXES, ".toc.fmx.xml", ".toc.xml")
+_CONTENTS_SUFFIXES = (".toc.fmx.xml", ".toc.xml")
+_SKIPPED_SUFFIXES = (*_DESCRIPTOR_SUFFIXES, *_CONTENTS_SUFFIXES)
+# What a member is, from its first bytes: a TIFF picture, or the name of its root element.
+HEAD = 4096
+_DESCRIPTOR = "DOC"
+_CONTENTS = "PUBLICATION"  # the table of contents of an OJ issue
+_NO_TEXT = frozenset({_DESCRIPTOR, _CONTENTS})
+_PICTURE = "a TIFF picture"
+_TIFF_MAGIC = (b"II*\x00", b"MM\x00*")
+_ROOT = re.compile(
+    rb"(?:\xef\xbb\xbf)?+(?:\s++|<\?(?:(?!\?>).)*+\?>|<!--(?:(?!-->).)*+-->)*+<([A-Za-z_][\w.-]*+)",
+    re.DOTALL,
+)
+_INSTANCE = re.compile(rb"<BIB\.INSTANCE>(.*?)</BIB\.INSTANCE>", re.DOTALL)
+_OWN_NUMBER = re.compile(rb"<NO\.SEQ>([^<]*)</NO\.SEQ>")
+
+type Number = tuple[int, ...]
+"""An act's or annex's place in its OJ issue: `0018.0002` is annex 2 of act 18."""
 
 
 @dataclass(slots=True)
@@ -108,21 +130,41 @@ class BoundedZip:
             msg = f"the {self.what} ZIP holds {len(infos)} members, more than {MAX_MEMBERS}"
             raise ParseError(msg)
         for info in infos:
-            self._check_member(info)
-        self.size = sum(info.file_size for info in infos if self._is_read(info.filename))
+            self._check_method(info)
+        self._look()
+        for info in infos:
+            if self._is_read(info.filename):
+                self._check_size(info)
+        self.size = self._check_total()
         """What the members that are read declare to unpack to, together: `read` gives no
         member more than it declares."""
-        if self.size > MAX_UNCOMPRESSED:
-            msg = (
-                f"the {self.what} ZIP unpacks to {self.size} bytes of {self.content} in all, "
-                f"more than {MAX_UNCOMPRESSED}"
-            )
-            raise ParseError(msg)
         self._unpacked = 0  # bytes read so far, across members
         self._elements = 0  # elements parsed so far, across members
 
+    def _check_total(self) -> int:
+        size = sum(i.file_size for i in self._zip.infolist() if self._is_read(i.filename))
+        if size > MAX_UNCOMPRESSED:
+            msg = (
+                f"the {self.what} ZIP unpacks to {size} bytes of {self.content} in all, "
+                f"more than {MAX_UNCOMPRESSED}"
+            )
+            raise ParseError(msg)
+        return size
+
+    def _look(self) -> None:
+        """For a subclass that looks into the members before their sizes are checked."""
+
     def names(self) -> list[str]:
         return self._zip.namelist()
+
+    def head(self, name: str) -> bytes:
+        """The member's first `HEAD` bytes, whatever its name, or nothing when they cannot be
+        read. No more than that is inflated, so a head is outside the size bounds."""
+        try:
+            with self._zip.open(name) as member:
+                return member.read(HEAD)
+        except _READ_ERRORS:
+            return b""
 
     def read(self, name: str) -> bytes:
         """The member's bytes, read `CHUNK` at a time. More than it declares, than
@@ -171,19 +213,18 @@ class BoundedZip:
     def _is_read(self, name: str) -> bool:
         return name.lower().endswith(self.suffix)
 
-    def _check_member(self, info: zipfile.ZipInfo) -> None:
-        """One member's header within the method bound, and for a member the parser reads
-        within the size and expansion bounds, or ParseError."""
-        name, size = info.filename, info.file_size
-        member = f"the {self.what} ZIP member {name}"
+    def _check_method(self, info: zipfile.ZipInfo) -> None:
         if info.compress_type not in _METHODS:
             msg = (
-                f"{member} is compressed with method {info.compress_type}; "
-                "only stored (0) and deflated (8) are read"
+                f"the {self.what} ZIP member {info.filename} is compressed with method "
+                f"{info.compress_type}; only stored (0) and deflated (8) are read"
             )
             raise ParseError(msg)
-        if not self._is_read(name):
-            return
+
+    def _check_size(self, info: zipfile.ZipInfo) -> None:
+        """A member the parser reads: its header within the size and expansion bounds."""
+        size = info.file_size
+        member = f"the {self.what} ZIP member {info.filename}"
         if size > MAX_MEMBER_SIZE:
             msg = f"{member} unpacks to {size} bytes, more than {MAX_MEMBER_SIZE}"
             raise ParseError(msg)
@@ -195,33 +236,177 @@ class BoundedZip:
             raise ParseError(msg)
 
 
+def _kind(head: bytes) -> str | None:
+    """What a member is by its first bytes: a picture, its root element, or not known."""
+    if head.startswith(_TIFF_MAGIC):
+        return _PICTURE
+    root = _ROOT.match(head)
+    return root.group(1).decode() if root else None
+
+
+def _number(text: str | None) -> Number | None:
+    parts = (text or "").strip().split(".")
+    return tuple(int(p) for p in parts) if all(p.isdecimal() for p in parts) else None
+
+
 class FormexZip(BoundedZip):
-    """A Formex ZIP: its XML members are read."""
+    """A Formex ZIP: its XML members are read. A picture under an `.xml` name is not one."""
 
     what = "Formex"
     suffix = ".xml"
     content = "XML"
 
+    def __init__(self, body: bytes) -> None:
+        self._kinds: dict[str, str | None] = {}
+        self._chosen: frozenset[str] | None = None
+        super().__init__(body)
 
-def _document_files(archive: FormexZip) -> list[str]:
+    def _look(self) -> None:
+        names = {name for name in self.names() if super(FormexZip, self)._is_read(name)}
+        self._kinds = {name: _kind(self.head(name)) for name in sorted(names)}
+
+    def _is_read(self, name: str) -> bool:
+        if self._chosen is not None:
+            return name in self._chosen
+        return super()._is_read(name) and self._kinds.get(name) != _PICTURE
+
+    def misnamed(self) -> str | None:
+        """Why the names are on the wrong files, or None. A member whose start says nothing
+        is no reason: it is read, and refused, under the name it has."""
+        for name, kind in self._kinds.items():
+            if name.endswith(_DESCRIPTOR_SUFFIXES):
+                right = kind == _DESCRIPTOR
+            elif name.endswith(_CONTENTS_SUFFIXES):
+                right = kind == _CONTENTS
+            else:
+                right = kind not in _NO_TEXT and kind != _PICTURE
+            if kind is not None and not right:
+                return f"{name} is {kind if kind == _PICTURE else f'a {kind} file'}"
+        return None
+
+    def own_number(self, name: str) -> Number | None:
+        """The number an act or annex file gives itself. A consolidation gives none."""
+        instance = _INSTANCE.search(self.head(name))
+        own = _OWN_NUMBER.search(instance.group(1)) if instance else None
+        return _number(own.group(1).decode(errors="replace")) if own else None
+
+    def choose(self) -> tuple[list[str], list[str]]:
+        """The descriptors and the texts among all members, by what they hold. From here on
+        only these are read, whatever their names, within the same bounds."""
+        names = self.names()
+        if twice := sorted({name for name in names if names.count(name) > 1}):
+            msg = f"the Formex ZIP holds two files named {twice[0]}"
+            raise ParseError(msg)
+        kinds = {name: _kind(self.head(name)) for name in names}
+        for name, kind in kinds.items():
+            if kind is None:
+                msg = f"the Formex ZIP member {name} is neither XML nor a TIFF picture"
+                raise ParseError(msg)
+        descriptors = [name for name, kind in kinds.items() if kind == _DESCRIPTOR]
+        texts = [n for n, kind in kinds.items() if kind not in _NO_TEXT and kind != _PICTURE]
+        self._chosen = frozenset((*descriptors, *texts))
+        for name in sorted(self._chosen):
+            self._check_size(self._zip.getinfo(name))
+        self.size = self._check_total()
+        return descriptors, texts
+
+
+def _listed(descriptor: ET.Element) -> list[tuple[Number | None, str]]:
+    """(number, file name) of the act and then its annexes, as the descriptor lists them."""
+    return [
+        (_number(part.get("NO.SEQ")), name)
+        for tag in ("DOC.MAIN.PUB", "DOC.SUB.PUB")
+        for part in descriptor.iter(tag)
+        for ref in part.iter("REF.PHYS")
+        if (name := ref.get("FILE")) and ref.get("TYPE", "DOC.XML") == "DOC.XML"
+    ]
+
+
+def _by_number(
+    archive: FormexZip, listed: list[tuple[Number | None, str]], texts: list[str]
+) -> list[str] | None:
+    """`texts` in the order the descriptor lists their numbers, or None unless the numbers
+    of the two match one for one."""
+    own = {archive.own_number(name): name for name in texts}
+    numbers = [number for number, _ in listed]
+    if None in own or len(own) != len(texts) or len(numbers) != len(texts):
+        return None
+    if set(numbers) != set(own):
+        return None
+    return [own[number] for number in numbers]
+
+
+def _open(archive: FormexZip) -> tuple[ET.Element, list[str]]:
+    """The act's tree, and the names of its annex files in order."""
+    if (why := archive.misnamed()) is None:
+        files = _files_by_name(archive)
+        return _text(archive, files[0]), files[1:]
+    descriptor, files = _files_by_content(archive, why)
+    act = _text(archive, files[0])
+    _check_same_act(descriptor, act)
+    return act, files[1:]
+
+
+def _files_by_name(archive: FormexZip) -> list[str]:
     """The main file, then the annex files, as the descriptor lists them."""
     names = [n for n in archive.names() if n.endswith(".xml")]
     descriptors = [n for n in names if n.endswith(_DESCRIPTOR_SUFFIXES)]
     files: list[str] = []
     if descriptors:
-        descriptor = archive.xml(descriptors[0])
-        for tag in ("DOC.MAIN.PUB", "DOC.SUB.PUB"):
-            for part in descriptor.iter(tag):
-                for ref in part.iter("REF.PHYS"):
-                    name = ref.get("FILE")
-                    if name and ref.get("TYPE", "DOC.XML") == "DOC.XML" and name in names:
-                        files.append(name)
+        files = [name for _, name in _listed(archive.xml(descriptors[0])) if name in names]
     if not files:
         files = sorted(n for n in names if not n.endswith(_SKIPPED_SUFFIXES))
     if not files:
         msg = "the ZIP holds no Formex document (only a descriptor or no XML at all)"
         raise ParseError(msg)
     return files
+
+
+def _files_by_content(archive: FormexZip, why: str) -> tuple[ET.Element, list[str]]:
+    """The descriptor's tree and the files in its order, for a ZIP whose names are on the
+    wrong files (W56). A guess could publish the wrong text, so any doubt is refused."""
+    names_wrong = f"the Formex ZIP's names are on the wrong files ({why})"
+    descriptors, texts = archive.choose()
+    if len(descriptors) != 1:
+        msg = f"{names_wrong}, and it holds {len(descriptors)} description sheets"
+        raise ParseError(msg)
+    descriptor = archive.xml(descriptors[0])
+    listed = _listed(descriptor)
+    if len(listed) != len(texts) or not texts:
+        msg = f"{names_wrong}; its sheet lists {len(listed)} texts and it holds {len(texts)}"
+        raise ParseError(msg)
+    if len(texts) > 1:
+        ordered = _by_number(archive, listed, texts)
+        if ordered is None:
+            msg = f"{names_wrong}, and the order of its {len(texts)} texts is not known"
+            raise ParseError(msg)
+        texts = ordered
+    return descriptor, texts
+
+
+def _check_same_act(descriptor: ET.Element, act: ET.Element) -> None:
+    """What the descriptor and the act both say of the act must agree: its number in the
+    issue, its language and its CELEX number."""
+    main = descriptor.find(".//DOC.MAIN.PUB")
+    if main is None:
+        return
+    for what, sheet, own in (
+        ("number", _number(main.get("NO.SEQ")), _number(act.findtext("BIB.INSTANCE/NO.SEQ"))),
+        ("language", _first_text(main, "LG.DOC"), _first_text(act, "LG.DOC")),
+        ("CELEX number", _first_text(main, "NO.CELEX"), _first_text(act, "NO.CELEX")),
+    ):
+        if sheet and own and sheet != own:
+            msg = f"the Formex ZIP's sheet and its act differ in {what}: {sheet}, {own}"
+            raise ParseError(msg)
+
+
+def _text(archive: FormexZip, name: str) -> ET.Element:
+    """The tree of a file that is read as text: never a descriptor or a table of contents."""
+    root = archive.xml(name)
+    if local(root.tag) in _NO_TEXT:
+        msg = f"the Formex file {name} is a {local(root.tag)} file, which holds no text of an act"
+        raise ParseError(msg)
+    return root
 
 
 def schema_of(root: ET.Element) -> tuple[str | None, str | None]:
@@ -236,8 +421,7 @@ def schema_of(root: ET.Element) -> tuple[str | None, str | None]:
 def declared_family(body: bytes) -> str | None:
     """The schema family the main Formex file declares, or None when there is none."""
     try:
-        archive = FormexZip(body)
-        return schema_of(archive.xml(_document_files(archive)[0]))[1]
+        return schema_of(_open(FormexZip(body))[0])[1]
     except ParseError:
         return None
 
@@ -245,16 +429,15 @@ def declared_family(body: bytes) -> str | None:
 def read_formex(body: bytes) -> FormexText:
     """Read a Formex ZIP into its language, schema, title and provisions."""
     archive = FormexZip(body)
-    files = _document_files(archive)
-    main = archive.xml(files[0])
+    main, annexes = _open(archive)
     schema_file, family = schema_of(main)
     language = _first_text(main, "LG.DOC")
     units = Units()
     title_element = next((e for e in main.iter("TITLE") if not _inside_metadata(main, e)), None)
     title = " ".join(render(title_element)) if title_element is not None else None
     _walk(main, units)
-    for position, name in enumerate(files[1:], start=1):
-        _annex(archive.xml(name), units, position)
+    for position, name in enumerate(annexes, start=1):
+        _annex(_text(archive, name), units, position)
     consolidation: dict[str, str] = {}
     info = main.find("INFO.CONSLEG")
     if info is not None:
