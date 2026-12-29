@@ -882,7 +882,8 @@ gauges from the `incident` table, restores each enabled source's last-good gauge
 the verdict of its latest judged run from the database
 ([health §7.1](health.md#71-the-health-evaluators-metrics)), and recovers stalled jobs. A step that fails logs a warning and the worker starts anyway.
 While it runs, it reads those two gauges and each portal's state again every 30 seconds, so
-they also show what another process did, such as `lawc release`.
+they also show what another process did, such as `lawc release`. As often, it reads the figures of the
+sources, the repair agent, Postgres and the job queue ([health §7](health.md#7-metrics)).
 On SIGTERM or SIGINT all five of its workers take no new job and give the jobs in hand
 `LAWC_WORKER_SHUTDOWN_GRACE_SECONDS` (30) to finish. Then procrastinate cancels the
 rest: a run is closed `cancelled`, and its job queues the same run again as a new job

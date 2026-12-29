@@ -619,8 +619,8 @@ class NoStore:
     """Adds `Cache-Control: no-store` to every response, errors included; with `prefix`,
     only to responses for that path and the paths under it.
 
-    The main app installs it outermost for `/app/api`, so answers made before the web
-    API runs (a 413 from the body limit) are not cached either.
+    The main app installs it outside the body limit for `/app/api`, so answers made before
+    the web API runs (that limit's 413) are not cached either.
     """
 
     def __init__(self, app: ASGIApp, prefix: str = "") -> None:

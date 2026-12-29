@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
 from prometheus_client import REGISTRY, CollectorRegistry
-from prometheus_client.core import GaugeMetricFamily
+from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
 from prometheus_client.registry import Collector
 from sqlalchemy import Date, Row, and_, cast, exists, func, literal, or_, select, true, union_all
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -184,6 +184,14 @@ class _Counted:
     whole_at: datetime
 
 
+_Family = CounterMetricFamily | GaugeMetricFamily
+
+
+def _family(name: str) -> type[CounterMetricFamily] | type[GaugeMetricFamily]:
+    """A name in `_total` is a count that somebody else keeps, such as Postgres."""
+    return CounterMetricFamily if name.endswith("_total") else GaugeMetricFamily
+
+
 class SourceFigures(Collector):
     """The latest reading, as Prometheus scrapes it."""
 
@@ -195,13 +203,13 @@ class SourceFigures(Collector):
     ) -> None:
         self._metrics = metrics
         self._read_at_name = read_at
-        self._families: list[GaugeMetricFamily] = []
+        self._families: list[_Family] = []
         self._read_at = 0.0
         self.counted: dict[int, _Counted] = {}
         if registry is not None:
             registry.register(self)
 
-    def collect(self) -> Iterator[GaugeMetricFamily]:
+    def collect(self) -> Iterator[_Family]:
         return iter(self._families)
 
     def show(self, samples: Iterable[Sample], read_at: float) -> None:
@@ -210,8 +218,8 @@ class SourceFigures(Collector):
         if 0 < read_at < self._read_at:
             return
         self._read_at = read_at
-        families = {
-            name: GaugeMetricFamily(name, text, labels=labels)
+        families: dict[str, _Family] = {
+            name: _family(name)(name, text, labels=labels)
             for name, (text, labels) in self._metrics.items()
         }
         if self._read_at_name is not None:

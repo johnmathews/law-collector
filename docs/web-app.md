@@ -1,6 +1,6 @@
 # Subscriber web app
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 ([the landing pages' end-to-end tests](#12-verification)); 2026-12-17 ([the account tests against Postgres 17 and the web app's checks](#12-verification)). **Covers:** `src/lawc/accounts/**`, `src/lawc/api/routes/account.py`, `src/lawc/db/models/accounts.py`, `web/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 ([the account tests](../tests/accounts/) against Postgres 17 and the web app's checks); 2026-12-21 ([the landing pages' end-to-end tests](#12-verification)). **Covers:** `src/lawc/accounts/**`, `src/lawc/api/routes/account.py`, `src/lawc/db/models/accounts.py`, `web/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -116,7 +116,7 @@ another origin cannot read any `/app/api` answer.
 
 **Every `/app/api` answer carries `Cache-Control: no-store`,** errors included, and a
 `413` from the body limit too: the main app adds the header for every path under
-`/app/api`, outside every other middleware. `LAWC_ENV=production` refuses a plain
+`/app/api`, outside the body limit and the rate-limit headers. `LAWC_ENV=production` refuses a plain
 `http://` entry in `LAWC_WEB_ALLOWED_ORIGINS`.
 
 **The shared origin.** The web app shares its origin with `/guides`, `/docs` and the landing pages at `/` and `/how-it-works`. A script

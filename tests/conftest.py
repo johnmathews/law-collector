@@ -29,6 +29,10 @@ def _isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         if name.startswith("LAWC_"):
             monkeypatch.delenv(name)
     monkeypatch.setenv("LAWC_ENV", TEST_ENV)
+    # `lawc.cli.main` names the process's connections with it. Set first, so that the end of
+    # the test takes away what a command left.
+    monkeypatch.setenv("PGAPPNAME", "")
+    monkeypatch.delenv("PGAPPNAME")
     # Ignore any `.env` file, so a developer's local values cannot leak into a test.
     monkeypatch.setitem(Settings.model_config, "env_file", None)
     get_settings.cache_clear()

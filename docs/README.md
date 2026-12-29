@@ -37,8 +37,9 @@
   as a change; alignment and renumbering; the change events' kinds and payload;
   quarantine, held runs and `lawc release`; tombstones.
 - [Health checks, metrics and alerts](health.md): how a run's verdict is decided (signals,
-  the 28-day baseline, the order of the rules), triage, the `lawc_health_` metrics, and
-  the Grafana dashboard and alert rules that page the owner.
+  the 28-day baseline, the order of the rules), triage, the metrics, the Grafana alert
+  rules that page the owner, and the dashboards, with that of
+  [the machine, the database and the job queue](health.md#74-the-machine-the-database-and-the-job-queue).
 - [API](api.md): API keys and how they are checked, daily quotas, `api_usage` and the
   rate-limit headers, the problem-details errors, provenance, the data endpoints
   (coverage, works as of a date, versions, provisions, diffs with a redline, the change
