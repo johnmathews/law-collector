@@ -491,7 +491,7 @@ that runs the healer, exposes them with exactly these names and labels:
 | `lawc_healer_incidents` | gauge | `source`, `state` | incidents now in each state (`open`, `investigating`, `fix_proposed`, `unhealed`, `partly_healed`, `healed`) | W12 |
 | `lawc_healer_investigating_since_timestamp_seconds` | gauge | `source` | when the source's current repair session started (Unix time), or 0 when none is `investigating` | W12 |
 | `lawc_healer_agent_budget_exhausted` | gauge | none | 1 when this month's agent spend has reached the cap, else 0 | W11 |
-| `lawc_healer_state` | gauge | `state` | 1 for what the agent does now: `off`, `ready`, `working`, or `spent` (no session fits in this month's money) | W69 |
+| `lawc_healer_state` | gauge | `state` | 1 for what the agent does now: `off`, `ready`, `working`, `spent` (no session fits in this month's money), or `no gate` (switched on, but [the agent gate](specs/261229-agent-gate.md#5-when-the-gate-is-not-there) does not answer) | W69, W70 |
 | `lawc_healer_month_usd` | gauge | `figure` | this UTC month's money: `spent` by settled sessions, `held` by a running one, `left`, and the `cap` | W69 |
 | `lawc_healer_half_spent_timestamp_seconds` | gauge | none | when the settled sessions of this UTC month reached half of the cap; absent until then | W69 |
 | `lawc_healer_sessions` | gauge | `month` | sessions started in each month, refused ones aside, from the month of the first one, at most 12 | W69 |

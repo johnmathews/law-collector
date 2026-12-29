@@ -7,9 +7,11 @@ the cap is checked against (`lawc.healer.budget.month_money`).
 No label holds a text of a session. A panel turns `outcome` into a sign and words.
 """
 
+import logging
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -24,13 +26,20 @@ from lawc.db.models.healer import (
     SessionEnd,
 )
 from lawc.healer.budget import AgentBudget, month_money, month_start
+from lawc.healer.sandbox import gate_answers
 from lawc.runs.source_metrics import Metrics, Sample, SourceFigures
+
+log = logging.getLogger(__name__)
 
 RECENT_SESSIONS = 10
 MONTHS = 12
 
 STATES = ("off", "ready", "working", "spent")
 """What the agent is doing now: switched off, ready, in a session, or out of money."""
+
+NO_GATE = "no gate"
+"""Switched on, but the agent gate does not answer, so no session can start. The dashboard has no
+words of its own for this one: it shows the name as it is."""
 
 # The codes a panel turns into words (docs/health.md §7.3 has the table; a test compares).
 OUTCOME_CODES = {
@@ -49,8 +58,8 @@ READ_AT = "lawc_healer_read_timestamp_seconds"
 READ: Metrics = {
     READ_AT: ("When the worker last read the repair agent's tables. 0 until it did.", ()),
     "lawc_healer_state": (
-        "1 for what the repair agent is doing now: off, ready, working, or spent (no session "
-        "fits in this month's money any more).",
+        "1 for what the repair agent is doing now: off, ready, working, spent (no session "
+        "fits in this month's money any more), or no gate (the agent gate does not answer).",
         ("state",),
     ),
     "lawc_healer_month_usd": (
@@ -169,6 +178,21 @@ async def _half_spent_at(session: AsyncSession, month: date, cap: Decimal) -> da
     return found
 
 
+_gate_was_away = False
+
+
+def _say_if_the_gate_is_away(state: str) -> None:
+    """In the log once, when it goes and when it is back: the figures are read every 30 s."""
+    global _gate_was_away
+    away = state == NO_GATE
+    if away and not _gate_was_away:
+        log.warning("the agent gate does not answer: no repair session can start")
+    elif _gate_was_away and state == "ready":
+        log.info("the agent gate answers again")
+    if away or state in {"ready", "off"}:
+        _gate_was_away = away
+
+
 async def show_agent(
     sessions: async_sessionmaker[AsyncSession],
     settings: Settings,
@@ -217,6 +241,9 @@ async def show_agent(
         state = "working"
     elif exhausted:
         state = "spent"
+    elif not await gate_answers(Path(settings.healer_gate_socket)):
+        state = NO_GATE
+    _say_if_the_gate_is_away(state)
     cap = budget.monthly_cap_usd
     samples: list[Sample] = [("lawc_healer_state", (state,), 1)]
     for figure, amount in (

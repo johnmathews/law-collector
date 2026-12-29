@@ -73,7 +73,15 @@ LABEL org.opencontainers.image.source="https://github.com/johnmathews/law-collec
       org.opencontainers.image.description="law-collector: collects law documents from official portals"
 
 RUN groupadd --system --gid 10001 lawc \
-    && useradd --system --uid 10001 --gid lawc --no-create-home --shell /usr/sbin/nologin lawc
+    && useradd --system --uid 10001 --gid lawc --no-create-home --shell /usr/sbin/nologin lawc \
+    # The agent gate (ADR-0021) runs as a user of its own. It shares only its group with the
+    # worker, for the socket in this folder; a new named volume takes over the folder's rights.
+    && useradd --system --uid 10002 --gid lawc --no-create-home --shell /usr/sbin/nologin lawc-gate \
+    && install -d -o lawc-gate -g lawc -m 0750 /run/agent-gate
+
+# The `docker` program, for the agent gate. Without Docker's socket it can do nothing, and
+# only the gate gets that (deploy/compose.prod.yml).
+COPY --from=docker:29.0.1-cli /usr/local/bin/docker /usr/local/bin/docker
 
 COPY --from=build /app/.venv /app/.venv
 

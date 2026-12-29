@@ -58,7 +58,8 @@ to them.
     `healer-triage`, `healer`; `docs/collectors.md` §7).
   - `health/`: verdicts, triage, the `lawc_health_` metrics (`docs/health.md`).
     `healer/`: the repair agent's sandbox and budget, incidents, the heal driver and the
-    GitHub App pull requests (`docs/repair-agent.md`). `webhooks/`: watches and signed
+    GitHub App pull requests (`docs/repair-agent.md`); `gate.py` is the agent gate, the only
+    process with access to Docker (`python -m lawc.healer.gate`, ADR-0021). `webhooks/`: watches and signed
     deliveries (`docs/webhooks.md`).
 - `migrations/`: Alembic, one linear chain. A new revision takes the next number
   (`alembic revision --rev-id 0003 ...`) and must pass the up/down/up and model-drift tests.

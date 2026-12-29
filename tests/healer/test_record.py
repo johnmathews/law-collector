@@ -14,6 +14,7 @@ import json
 import logging
 import signal
 import sys
+import tempfile
 import time
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, date, datetime, timedelta
@@ -123,9 +124,7 @@ class Stub(Sandbox):
     ) -> None:
         super().__init__(
             SandboxConfig(
-                runner_image="runner:test",
-                proxy_image="proxy:test",
-                api_key_file=Path("/nonexistent/key"),
+                gate_socket=Path("/nonexistent/gate.sock"),
                 model="claude-opus-5-5",
                 session_cap_usd=Decimal(5),
                 max_turns=5,
@@ -687,6 +686,18 @@ async def test_old_texts_go_and_the_row_stays_and_an_open_incident_keeps_its_cop
 # --- the figures --------------------------------------------------------------------- #
 
 
+@pytest.fixture
+async def gate_socket() -> AsyncIterator[Path]:
+    """The socket of a gate that only listens."""
+
+    async def look(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.close()
+
+    with tempfile.TemporaryDirectory(prefix="lawcgate") as folder:  # short, for its path
+        async with await asyncio.start_unix_server(look, path=Path(folder, "gate.sock")):
+            yield Path(folder, "gate.sock")
+
+
 async def shown(
     sessions: Sessions, now: datetime = NOW, **changes: Any
 ) -> dict[tuple[str, tuple[str, ...]], float]:
@@ -732,15 +743,34 @@ async def test_the_months_figures_are_the_sum_that_the_cap_is_checked_against(
     assert after["lawc_healer_month_usd", ("left",)] == 38.75
 
 
-async def test_the_state_is_one_word(sessions: Sessions) -> None:
+async def test_the_state_is_one_word(sessions: Sessions, gate_socket: Path) -> None:
     def state(now: dict[Any, float]) -> list[str]:
         return [key[1][0] for key in now if key[0] == "lawc_healer_state"]
 
     assert state(await shown(sessions, healer_enabled=False)) == ["off"]
-    assert state(await shown(sessions)) == ["ready"]
+    assert state(await shown(sessions, healer_gate_socket=str(gate_socket))) == ["ready"]
     await run(sessions, Stub([], ended(spent="4")))
     tight = {"healer_monthly_cap_usd": Decimal(8)}
     assert state(await shown(sessions, NOW + timedelta(hours=2), **tight)) == ["spent"]
+
+
+async def test_switched_on_without_a_gate_it_says_so_once_in_the_log_too(
+    sessions: Sessions, gate_socket: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    name = ("lawc_healer_state", ("no gate",))
+    with caplog.at_level(logging.INFO, logger="lawc.healer.metrics"):
+        for _ in range(3):
+            away = await shown(sessions, healer_gate_socket="/nonexistent/gate.sock")
+            assert away[name] == 1
+        assert name not in await shown(sessions, healer_gate_socket=str(gate_socket))
+        # Switched off, nothing is missing.
+        assert name not in await shown(
+            sessions, healer_enabled=False, healer_gate_socket="/nonexistent/gate.sock"
+        )
+    assert [line.message for line in caplog.records] == [
+        "the agent gate does not answer: no repair session can start",
+        "the agent gate answers again",
+    ]
 
 
 async def test_a_month_without_a_session_has_no_amount(sessions: Sessions) -> None:

@@ -6,6 +6,7 @@ and rotate keys: [docs/operations.md](../docs/operations.md).
 | Path | What it is |
 | --- | --- |
 | `compose.prod.yml` | the home server's Compose file: Postgres, Garage, `garage-init`, `migrate`, `worker`, `api`; the repair agent's images only under the `healer` profile. The home server mounts a disk of its own over the `pgdata` volume ([operations §10.6](../docs/operations.md#106-the-vms-two-disks)); nothing in this file shows it |
+| `compose.agent-gate.yml` | the repair agent, as a second file beside the first: the agent gate, the only service with access to Docker, and the worker's way to it ([operations §7](../docs/operations.md#7-the-repair-agent)). Without this file the agent is off |
 | `garage/garage.toml` | Garage's single-node configuration, shared by the local stack and the home server; its secrets come from the environment. `data_fsync` syncs each block before a PUT succeeds: on the home server the blocks are on a NAS share ([operations §10](../docs/operations.md#10-garages-blocks-on-the-nas-and-the-vms-disk)) |
 | `garage/init.py` | the one-shot `garage-init`: node layout, S3 key, bucket; idempotent |
 | `grafana/` | the dashboard and alert rules, in Grafana's file-provisioning format ([health §8](../docs/health.md#8-grafana-dashboard-and-alert-rules)) |
@@ -44,6 +45,24 @@ Optional:
 | `LAWC_S3_BUCKET` | `lawc-raw` | the bucket |
 | `LAWC_HOME_PUBLIC_IP` | empty | the home's public address, refused as a webhook target too |
 | `LAWC_EXTRA_REFUSED_HOSTS` | empty | every other hostname the tunnel and Traefik serve (Grafana's and the rest), comma-separated, or the zone apex, which covers every name under it: refused as webhook targets too, since a Cloudflare-proxied name resolves to a public address ([webhooks §6](../docs/webhooks.md#6-requests-only-to-the-public-internet)) |
+
+Only for `compose.agent-gate.yml`:
+
+| Variable | Default | Holds |
+| --- | --- | --- |
+| `LAWC_DOCKER_GID` | required | the group of the VM's Docker socket (`stat -c %g /var/run/docker.sock`) |
+| `LAWC_HEALER_ENABLED` | `false` | the repair agent's switch, for the worker and the gate |
+| `LAWC_HEALER_API_KEY_FILE` | empty | the path on the VM of the Anthropic key's file; the gate does not start without it when switched on |
+| `LAWC_HEALER_GATE_DIR` | `/srv/law-collector/agent-gate` | the gate's folder on the VM, which must exist |
+| `LAWC_HEALER_GITHUB_KEY_DIR` | `/srv/law-collector/github-app` | the folder on the VM with the GitHub App's key, which the worker sees at `/run/github-app` |
+| `LAWC_HEALER_MONTHLY_CAP_USD`, `LAWC_HEALER_SESSION_CAP_USD`, `LAWC_HEALER_SESSION_TIMEOUT_SECONDS` | `50`, `5`, `1800` | the limits. Set them here and not in `lawc.env`: the gate does not read that file, and both need the same |
+
+**When the home server starts to use the second file,** its role must do two more things:
+
+- **Check it.** Add `deploy/compose.agent-gate.yml` to the files that the deploy script compares with the
+  image's commit. Otherwise the server's copy can fall behind without anybody seeing it.
+- **Use both files in every command** of the deploy script (pull, migrate, up, ps), and name `agent-gate` in the
+  last `up`. Otherwise a deploy switches the agent off, or the gate stays on the old image.
 
 **`lawc.env`** holds the other `LAWC_*` settings for the API and the worker. One is
 required: `LAWC_WEB_CLIENT_IP_HEADER=CF-Connecting-IP`, the header that carries the

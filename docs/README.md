@@ -72,6 +72,9 @@
   tools and the tool channel, the budget and its alert, and the threat model; incidents
   and their states, the worker's triage and heal jobs, the host-judged replay, and the
   agent's pull requests through a GitHub App (with its setup steps).
+- [The agent gate](specs/261229-agent-gate.md): how a session gets its containers without giving the
+  worker access to Docker, and the two counts of the month's money
+  ([ADR-0021](adr/0021-agent-gate.md)).
 - [Operations: the home server](operations.md): the production Compose file, deploys and
   upgrades, migrations, backups and a test restore, rotating keys, stopping a source,
   switching the repair agent on, the owner's steps, and Garage in one page.

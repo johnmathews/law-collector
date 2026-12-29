@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (§7: [the two files](../tests/deploy/test_compose_agent_gate.py)); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -38,7 +38,8 @@ metrics whatever Traefik routes; only the local stack (`LAWC_ENV=local`, publish
 `production` in the file itself; the setting's default is also `production`, so a
 container that lost it would still refuse the local stack's credentials. (The local
 stack gets `LAWC_ENV=local` from `.env`, which `make up` copies from `.env.example`.)
-The repair agent is off (§7).
+The repair agent is off, and
+its `agent-gate` service (128 MiB) is in a Compose file of its own (§7).
 
 **Housekeeping** runs inside the worker, on the `healer-triage` queue: stalled-job
 recovery every five minutes, and staged-item retention every hour, at most 20,000 rows
@@ -563,38 +564,54 @@ withdrawal of a work never published, the re-parse refuses them for good (§2,
 
 ## 7. The repair agent
 
-It is off: `LAWC_HEALER_ENABLED` is `"false"` in the Compose file. Triage still runs and
-records incidents, and their alerts fire; no heal job is queued. Switching it on is a
-pull request to `deploy/compose.prod.yml` (a test guards every one of these), after:
+It is off. Triage still runs and records incidents, and their alerts fire; no heal job is queued.
 
-1. **The `docker` CLI in the image.** The sandbox starts the runner and the egress proxy
-   with `docker run`; the app image has no `docker` CLI yet.
-2. **Docker daemon access, the owner's decision.** The daemon is root on the VM. The
-   choices: the VM's socket mounted into the worker (whoever controls the worker owns
-   the VM, which holds nothing else), a socket proxy that allows only the container
-   calls the sandbox makes, or a rootless daemon. The Compose file mounts none today.
-3. **Keys as files.** The Anthropic key: a file on the VM, its path in
-   `LAWC_HEALER_API_KEY_FILE`; the proxy mounts it and the worker never opens it. The
-   GitHub App ([repair agent §10.3](repair-agent.md#103-setting-up-the-github-app-the-owner-once)):
-   its private key as a file mounted into the worker (a Compose `secrets:` entry), its
-   path in `LAWC_HEALER_GITHUB_APP_PRIVATE_KEY_FILE`, and the App and installation ids.
-4. **The bundle directory** at the same path in the worker and on the VM (a bind mount
-   such as `/srv/law-collector/bundles` on both sides), in `LAWC_HEALER_BUNDLE_DIR`.
-5. **The images:** `docker compose -f compose.prod.yml --profile healer pull` fetches the
-   runner and the egress proxy; `docker run` would not refresh a stale `latest`.
-6. **Then** set `LAWC_HEALER_ENABLED: "true"` in the Compose file and the other
-   `LAWC_HEALER_*` settings in `lawc.env` ([repair agent §8](repair-agent.md#8-settings-and-operation)).
+What it needs is in [`deploy/compose.agent-gate.yml`](../deploy/compose.agent-gate.yml), a second file
+beside `compose.prod.yml`. It adds the **agent gate**, the only service with access to Docker, and gives
+the worker the gate's socket ([the design](specs/261229-agent-gate.md)).
 
-A deploy cuts a running session short after the worker's 30-second grace: its
-containers are removed, and the incident goes to `unhealed` once its session counts as
-lost (twice the session timeout). So deploy while no session runs.
+**Every command then names both files,** in the deploy script too:
 
-To switch it off again, set it back to `"false"` and run `up`.
+```bash
+docker compose -f compose.prod.yml -f compose.agent-gate.yml up -d --wait api worker agent-gate
+```
 
-**What it did and what it cost:** `docker compose -f compose.prod.yml exec worker lawc agent list`,
-then `... lawc agent show 13` for one session with every step
-([repair agent §7.1](repair-agent.md#71-the-record-of-a-session)). The steps, patches and replays go
-after 90 days, in the hourly job that also prunes the staged items.
+A deploy with the first file only switches the agent off: the worker goes on without it, and the dashboard
+says "switched off".
+
+### 7.1 Switching it on
+
+1. **The gate's folder,** `/srv/law-collector/agent-gate`: owner 10002, mode 0700. It holds the files of a
+   running session and the gate's count of the money.
+2. **The Anthropic key,** in a file: owner 10003, mode 0400. Only the egress proxy reads it. Its path goes in
+   `LAWC_HEALER_API_KEY_FILE`. Set a monthly limit on the key in the Anthropic Console.
+3. **The GitHub App's key,** in a file in `/srv/law-collector/github-app`: owner 10001, mode 0400
+   ([repair agent §10.3](repair-agent.md#103-setting-up-the-github-app-the-owner-once)). In `lawc.env`:
+   `LAWC_HEALER_GITHUB_APP_PRIVATE_KEY_FILE=/run/github-app/<file>` and the App's two ids.
+4. **The images:** `docker compose -f compose.prod.yml --profile healer pull`. The gate never pulls one. Do
+   this again to get newer ones, and keep them when cleaning up images (§10.8).
+5. **`.env`:** `LAWC_DOCKER_GID` (`stat -c %g /var/run/docker.sock`) and `LAWC_HEALER_ENABLED=true`
+   ([all variables](../deploy/README.md)). Then `up` with both files.
+
+**To check it:** `docker compose ... ps` shows `agent-gate` healthy, and the dashboard says "ready". "no gate"
+means that the worker cannot reach it: `docker compose ... logs agent-gate` has the reason.
+
+### 7.2 Switching it off
+
+Take `LAWC_HEALER_ENABLED` out of `.env` and run the same `up`. The worker asks for nothing, and the gate
+refuses everything. In a hurry: `docker compose -f compose.prod.yml -f compose.agent-gate.yml stop agent-gate`
+ends a running session, and removes its containers.
+
+### 7.3 What it did and what it cost
+
+`docker compose -f compose.prod.yml exec worker lawc agent list`, then `... lawc agent show 13` for one
+session with every step ([repair agent §7.1](repair-agent.md#71-the-record-of-a-session)). The steps, patches
+and replays go after 90 days, in the hourly job that also prunes the staged items.
+
+- **"the gate's own count says $…"** on an incident: the gate counted more than Postgres, and the higher count
+  decides ([design §3](specs/261229-agent-gate.md#3-two-counts-of-the-months-money)).
+- **A deploy ends a running session.** Its containers are removed, and its incident goes to `unhealed` once the
+  session counts as lost (twice the session timeout). So deploy while no session runs.
 
 ## 8. Owner steps
 

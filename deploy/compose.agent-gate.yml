@@ -1,0 +1,85 @@
+# The repair agent on the home server (ADR-0021): a second Compose file beside compose.prod.yml.
+# Without it, the worker starts no repair session and nothing here has access to Docker.
+#
+#   docker compose -f compose.prod.yml -f compose.agent-gate.yml up -d
+#
+# `LAWC_HEALER_ENABLED=true` in `.env` switches the agent on, and taking that line out and
+# running `up` again switches it off, in the worker and in the gate. Variables: deploy/README.md.
+# How to switch it on: docs/operations.md section 7.
+
+# The same for the worker, which asks for a session, and the gate, which starts one.
+x-healer: &healer
+  LAWC_HEALER_ENABLED: "${LAWC_HEALER_ENABLED:-false}"
+  LAWC_HEALER_MONTHLY_CAP_USD: "${LAWC_HEALER_MONTHLY_CAP_USD:-50}"
+  LAWC_HEALER_SESSION_CAP_USD: "${LAWC_HEALER_SESSION_CAP_USD:-5}"
+  LAWC_HEALER_SESSION_TIMEOUT_SECONDS: "${LAWC_HEALER_SESSION_TIMEOUT_SECONDS:-1800}"
+
+services:
+  worker:
+    environment:
+      <<: *healer
+      # The worker's own: it writes a session's files here, and sends them to the gate.
+      LAWC_HEALER_BUNDLE_DIR: /tmp/lawc-bundles
+    volumes:
+      # Only the gate's socket. Nothing waits for the gate: without it a repair is refused,
+      # and all other work goes on.
+      - agent-gate:/run/agent-gate:ro
+      # The key of the GitHub App that opens the pull requests: `lawc.env` names the file in
+      # here. An empty folder is fine: a patch then waits on its incident.
+      - ${LAWC_HEALER_GITHUB_KEY_DIR:-/srv/law-collector/github-app}:/run/github-app:ro
+
+  # The only service with access to Docker, which is as good as root on this VM. It starts the
+  # repair agent's containers when the worker asks, and refuses everything else. So: no network,
+  # no `lawc.env`, no secret, a user of its own, and nothing to write to but its folder and its
+  # socket.
+  agent-gate:
+    image: ghcr.io/johnmathews/law-collector:${LAWC_IMAGE_TAG:-latest}
+    entrypoint: ["python", "-m", "lawc.healer.gate"]
+    command: []
+    environment:
+      <<: *healer
+      LAWC_HEALER_GATE_DIR: ${LAWC_HEALER_GATE_DIR:-/srv/law-collector/agent-gate}
+      # Where the key's file is on the VM. The gate names it to Docker and cannot read it.
+      LAWC_HEALER_API_KEY_FILE: ${LAWC_HEALER_API_KEY_FILE:-}
+      DOCKER_CONFIG: /tmp
+    user: "10002:10001"
+    # The group of the VM's Docker socket (`stat -c %g /var/run/docker.sock`).
+    group_add: ["${LAWC_DOCKER_GID:?set LAWC_DOCKER_GID in .env to the group of the Docker socket}"]
+    network_mode: none
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+      # At the same path on both sides: Docker mounts a session's files from the VM's.
+      - type: bind
+        source: ${LAWC_HEALER_GATE_DIR:-/srv/law-collector/agent-gate}
+        target: ${LAWC_HEALER_GATE_DIR:-/srv/law-collector/agent-gate}
+        bind:
+          create_host_path: false
+      - agent-gate:/run/agent-gate
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket as s; c = s.socket(s.AF_UNIX); c.settimeout(3); c.connect('/run/agent-gate/gate.sock')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    # On SIGTERM it ends a session, counts its cost and removes its containers.
+    stop_grace_period: 60s
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    restart: unless-stopped
+
+volumes:
+  agent-gate:
