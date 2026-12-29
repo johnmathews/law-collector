@@ -493,8 +493,9 @@ that runs the healer, exposes them with exactly these names and labels:
 | `lawc_healer_agent_budget_exhausted` | gauge | none | 1 when this month's agent spend has reached the cap, else 0 | W11 |
 | `lawc_healer_state` | gauge | `state` | 1 for what the agent does now: `off`, `ready`, `working`, or `spent` (no session fits in this month's money) | W69 |
 | `lawc_healer_month_usd` | gauge | `figure` | this UTC month's money: `spent` by settled sessions, `held` by a running one, `left`, and the `cap` | W69 |
-| `lawc_healer_month_sessions` | gauge | none | sessions started this UTC month, refused ones aside | W69 |
-| `lawc_healer_spent_usd` | gauge | `month` | what each month's sessions cost, from the month of the first one, at most 12 | W69 |
+| `lawc_healer_half_spent_timestamp_seconds` | gauge | none | when the settled sessions of this UTC month reached half of the cap; absent until then | W69 |
+| `lawc_healer_sessions` | gauge | `month` | sessions started in each month, refused ones aside, from the month of the first one, at most 12 | W69 |
+| `lawc_healer_spent_usd` | gauge | `month` | what each month's settled sessions cost; a month without one is absent, not 0 | W69 |
 | `lawc_healer_recent_id` | gauge | `nth`, `source`, `incident` | the number of each of the newest 10 sessions, `01` the newest | W69 |
 | `lawc_healer_recent` | gauge | `nth`, `figure` | of those sessions: `started`, `seconds`, `attempt`, `outcome`, `steps`, `tokens`, `spent_usd`, `pull_request`; what is not known is absent | W69 |
 | `lawc_healer_read_timestamp_seconds` | gauge | none | when the worker last read the figures of W69; 0 until it did | W69 |
@@ -503,8 +504,8 @@ that runs the healer, exposes them with exactly these names and labels:
 start and every 30 seconds, also while the agent is off, so a restart loses nothing. `spent` and
 `held` together are the sum that the cap is checked against: one function makes both. A lost
 session is `held` at its whole cap, then `spent`. `outcome` is a code: 1 fix proposed, 2 part of a
-fix, 3 no fix, 4 out of time, 5 failed, 6 worker stopped, 7 refused for the budget, 8 working. No
-label holds a text of a session.
+fix, 3 no fix, 4 out of time, 5 failed, 6 worker stopped, 7 refused for the budget, 8 working, 9
+finished without an outcome (its patch is being checked, or that was cut off). No label holds a text of a session.
 
 The worker sets both incident gauges from the `incident` table at start, after the
 queue schema wait and the sweep of lost sessions, and after every incident change. The
@@ -574,7 +575,7 @@ these rules treat that as normal, except "portals not read".
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
 | law-collector: fix proposed | `lawc_healer_incidents{state="fix_proposed"}` | above 0 | review the agent's pull request; it never merges itself |
 | law-collector: incident partly healed | `lawc_healer_incidents{state="partly_healed"}` | above 0 | review the agent's draft pull request, and fix the fields still failing by hand |
-| law-collector: repair agent at half of its month's money | `lawc_healer_month_usd`, `spent` against `cap` | half of the cap or more ($25) | look with `lawc agent list` whether the sessions are worth it. The agent goes on. It comes once a month: the query looks ten minutes back, so a deploy does not send it again |
+| law-collector: repair agent at half of its month's money | `lawc_healer_month_usd`, `spent`, for three hours after `lawc_healer_half_spent_timestamp_seconds` | half of the cap is reached ($25) | look with `lawc agent list` whether the sessions are worth it. The agent goes on. It comes once a month: the tables say when half was reached, and the rule fires for three hours from then, also across a deploy or a gap in the data. Then it resolves by itself; that second message means nothing more |
 | law-collector: repair session lost | seconds since `lawc_healer_investigating_since_timestamp_seconds` | more than 3600 | the worker is hung or can't reach Postgres ([§7.3](#73-the-healers-metrics-a-contract-for-w11-and-w12)) |
 
 The held rule is not in the M1 plan's list; it is there because a held run publishes

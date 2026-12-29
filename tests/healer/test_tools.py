@@ -6,6 +6,7 @@ fetch layer makes is recorded, so a refused URL can be shown never to have left.
 
 import difflib
 import json
+import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -97,9 +98,13 @@ async def tools(toy: RegisteredSource, api: ToyApi) -> AsyncIterator[HostTools]:
     ],
 )
 async def test_fetch_page_refuses_hosts_outside_the_source(
-    tools: HostTools, api: ToyApi, url: str
+    tools: HostTools, api: ToyApi, url: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    reply = await tools.handle("fetch_page", {"url": url})
+    with caplog.at_level(logging.INFO):
+        reply = await tools.handle("fetch_page", {"url": url})
+    # The agent wrote the URL, so no part of it goes into the log.
+    [line] = [record for record in caplog.records if record.message == "agent fetch refused"]
+    assert (httpx2.URL(url).host or url) not in str(vars(line))
 
     assert reply.ok is False
     assert "not one of the source's hosts" in reply.text

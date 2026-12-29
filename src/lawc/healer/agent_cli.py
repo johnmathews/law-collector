@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from lawc.config import Settings
 from lawc.db.models.healer import AgentSession, AgentSessionStatus, AgentStep, Incident
@@ -111,6 +112,7 @@ async def _list(session: AsyncSession, settings: Settings, last: int) -> list[st
         await session.execute(
             select(AgentSession, Incident.key)
             .outerjoin(Incident, Incident.id == AgentSession.incident_id)
+            .options(defer(AgentSession.proposal), defer(AgentSession.replay))
             .order_by(AgentSession.id.desc())
             .limit(last)
         )

@@ -352,15 +352,15 @@ keeps the record in the `agent_session` table ([data model](data-model.md#7-tabl
   when the session was stopped, whether it finished or failed. When that cannot be read,
   it records the whole session cap.
 - **When the database is away** at the end of a session, the settlement is tried again every
-  10 seconds for five minutes, so the measured cost is not lost. After that, or when the
-  worker is stopping, the row stays `running`.
+  10 seconds for five minutes, so the measured cost is not lost. After that the row stays
+  `running`. A worker that is stopping tries once, for 6 seconds.
 - **A session left `running`** by a crash keeps its reservation. The worker marks such a row
   `failed`, stopped, with its whole cap spent, once it is twice the session timeout old: it
   looks every 30 seconds, and so does every reservation.
 - **The alert.** The gauge `lawc_healer_agent_budget_exhausted` (no labels) is 1 while
   this month's spend plus one session cap would exceed the monthly cap, so no further
   session can start, and 0 otherwise. What a running session holds counts once a session was
-  refused for it. It is set by every reservation, refusal and
+  refused for it. A worker that starts while the database is away says 0 until its first reading. It is set by every reservation, refusal and
   settlement, and by `AgentBudget.refresh`, which the worker calls at its start and every 30
   seconds. The
   Grafana rule "law-collector: agent budget exhausted" pages the owner
@@ -385,7 +385,9 @@ Everything a session did can be read afterwards ([the design](specs/261229-repai
   Past them, or when the database stays away, a step is only counted, and the record says how many
   are missing.
 - **Each attempt has its own row.** The incident shows the latest attempt; an earlier one stays
-  beside its session.
+  beside its session. The outcome is saved with the same retries as the cost, also when another
+  process moved the incident meanwhile. "No outcome" means that the session finished and its patch
+  is still being checked, or that this was cut off.
 - **After `LAWC_HEALER_TEXT_DAYS` days** the worker's hourly housekeeping deletes the texts, and the
   row says when.
 - **The texts go nowhere else,** with one exception. No metric or panel holds one. An error around a

@@ -31,12 +31,10 @@ from pathlib import Path
 from typing import Any, Self
 from uuid import uuid4
 
-from sqlalchemy.exc import SQLAlchemyError
-
 from lawc.config import Settings
 from lawc.db.models.healer import SessionEnd
 from lawc.healer.budget import AgentBudget, ModelUse, Reservation
-from lawc.healer.record import StepLog, for_the_log, kind_of, storable
+from lawc.healer.record import StepLog, for_the_log, saved_in_the_end, storable
 from lawc.healer.tools import ToolHandler, ToolReply
 
 log = logging.getLogger(__name__)
@@ -51,10 +49,7 @@ MAX_LINE = 8 * 1024 * 1024
 MAX_CALLS = 500
 MAX_EVENTS = 2000
 EVENT_TEXT = 2000
-# How long the settlement of a session is tried again when the database does not take it.
-SETTLE_FOR_SECONDS = 300.0
-SETTLE_AGAIN_SECONDS = 10.0
-SETTLE_SECONDS = 30.0
+EVENT_DEPTH = 50
 # A Docker host user for root workers: the sandbox never runs anything as root.
 FALLBACK_USER = "10001:10001"
 _SESSION_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -248,14 +243,17 @@ StepSink = Callable[[Any], None]
 """Takes each step of a session as it comes in. It must not wait and must not fail."""
 
 
-def _clip(value: Any) -> Any:
-    """A transcript value with every string cut to EVENT_TEXT characters."""
+def _clip(value: Any, depth: int = 0) -> Any:
+    """A transcript value with every string cut to EVENT_TEXT characters, and nothing nested
+    deeper than EVENT_DEPTH."""
+    if depth > EVENT_DEPTH:
+        return "[cut]"
     if isinstance(value, str):
         return value if len(value) <= EVENT_TEXT else value[:EVENT_TEXT] + " [cut]"
     if isinstance(value, Mapping):
-        return {str(key)[:100]: _clip(item) for key, item in list(value.items())[:50]}
+        return {str(key)[:100]: _clip(item, depth + 1) for key, item in list(value.items())[:50]}
     if isinstance(value, list):
-        return [_clip(item) for item in value[:50]]
+        return [_clip(item, depth + 1) for item in value[:50]]
     if isinstance(value, bool | int | float) or value is None:
         return value
     return str(value)[:EVENT_TEXT]
@@ -320,7 +318,7 @@ class _Channel:
     def _dispatch(self, line: bytes) -> bool:
         try:
             message = json.loads(line)
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
             self.error = "the runner sent a line that is not JSON"
             return False
         if not isinstance(message, dict):
@@ -728,38 +726,27 @@ _ENDS = {
 async def _settle(
     budget: AgentBudget, reservation: Reservation, result: SessionResult | None, *, stopped: bool
 ) -> None:
-    """Settle the session, and keep trying for a while when the database is away. After that
-    the row stays `running`, and is settled at its whole cap once it is stale. A worker that
-    stops tries once: it has no time left, and its stop must not turn into another error."""
+    """Settle the session, and keep trying for a while when the database is away. After that,
+    or when the worker stops, the row stays `running`, and is settled at its whole cap once it
+    is stale."""
     known = result is not None and result.spent_usd is not None
     spent = result.spent_usd if result is not None else None
     ended = SessionEnd.STOPPED if stopped else SessionEnd.FAILED
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + SETTLE_FOR_SECONDS
-    while True:
-        try:
-            async with asyncio.timeout(SETTLE_SECONDS):
-                await budget.settle(
-                    reservation,
-                    spent_usd=reservation.reserved_usd if spent is None else spent,
-                    failed=result is None or result.status is not SessionStatus.FINISHED,
-                    spent_is_cap=not known,
-                    ended=_ENDS[result.status] if result is not None else ended,
-                    detail=storable(result.detail) if result is not None else None,
-                    use=result.use if result is not None else None,
-                )
-            return
-        except (SQLAlchemyError, OSError) as error:  # TimeoutError is an OSError
-            log.warning(
-                "repair agent session not settled yet: %s",
-                kind_of(error),
-                extra={"session_key": reservation.session_key},
-            )
-            if stopped:
-                return
-            if loop.time() + SETTLE_AGAIN_SECONDS > deadline:
-                raise
-            await asyncio.sleep(SETTLE_AGAIN_SECONDS)
+
+    async def settle() -> None:
+        await budget.settle(
+            reservation,
+            spent_usd=reservation.reserved_usd if spent is None else spent,
+            failed=result is None or result.status is not SessionStatus.FINISHED,
+            spent_is_cap=not known,
+            ended=_ENDS[result.status] if result is not None else ended,
+            detail=storable(result.detail) if result is not None else None,
+            use=result.use if result is not None else None,
+        )
+
+    await saved_in_the_end(
+        settle, what="cost", session_key=reservation.session_key, stopping=stopped
+    )
 
 
 async def run_budgeted_session(

@@ -29,8 +29,18 @@ The design is `docs/specs/261229-repair-agent-record.md`.
 - **"Spent per month" used `sort_by_label`,** which Prometheus only runs with an experimental flag. The
   local picture had the flag on. The panel sorts in Grafana now.
 
+## What the gate found
+
+- **The alert would have repeated until the month ended.** It fired on "more than half", and Grafana
+  repeats a firing alert. The worker now reads from the tables when half was reached, and the alert
+  fires for three hours after that moment. `promtool` ran it over simulated days with a restart,
+  outages and a new month: one message each time.
+- **A finished session could read "worker stopped"** when its outcome was not saved at the first try.
+- **A month without a session showed $0** in the bars.
+- **A stop on a silent connection took 40 seconds.** Nothing waits for such a save any more.
+
 ## How it was checked
 
-Breaking the code in 22 places turned a test red each time. The first round did not: the test that a
+Breaking the code in 31 places turned a test red each time. The first round did not: the test that a
 stopping worker stops at once could not fail, because the expected cancellation hid the timeout. It
 counts the tries now.

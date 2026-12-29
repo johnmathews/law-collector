@@ -70,6 +70,7 @@ from lawc.healer.record import (
     SessionOutcomes,
     for_the_log,
     kind_of,
+    saved_in_the_end,
     without_values,
 )
 from lawc.healer.sandbox import (
@@ -825,25 +826,55 @@ class HealDriver:
         return result
 
     async def _write_outcome(self, before: IncidentRecord, after: IncidentRecord) -> None:
-        """Write what came of the attempt beside its session. The incident has the result
-        already, so a failure here is logged and changes nothing."""
-        key = after.session_key
-        if self.outcomes is None or key is None or key == before.session_key:
+        """Write what came of the attempt beside its session."""
+        if after.session_key == before.session_key:
+            return  # no session
+        # The incident keeps an earlier attempt's patch when this one has none.
+        await self._save_outcome(
+            after,
+            proposal=after.proposal if after.proposal is not before.proposal else None,
+            replay=after.replay if after.replay is not before.replay else None,
+        )
+
+    async def _save_outcome(
+        self,
+        record: IncidentRecord,
+        *,
+        proposal: Mapping[str, Any] | None,
+        replay: Mapping[str, Any] | None,
+    ) -> None:
+        """Save it, trying again while the database is away. The incident has the result
+        already, so in the end a failure is logged and changes nothing."""
+        outcomes, key = self.outcomes, record.session_key
+        if outcomes is None or key is None:
             return
         try:
-            await self.outcomes(
-                after,
+            await saved_in_the_end(
+                lambda: outcomes(record, session_key=key, proposal=proposal, replay=replay),
+                what="outcome",
                 session_key=key,
-                # The incident keeps an earlier attempt's patch when this one has none.
-                proposal=after.proposal if after.proposal is not before.proposal else None,
-                replay=after.replay if after.replay is not before.replay else None,
             )
         except Exception as error:
             log.warning(
                 "the outcome of a repair session is not saved: %s",
                 kind_of(error),
-                extra={"incident": after.key, "session_key": key},
+                extra={"incident": record.key, "session_key": key},
             )
+
+    async def _move(
+        self, incident: IncidentRecord, to: IncidentState, *, detail: str, **changes: Any
+    ) -> IncidentRecord:
+        """Move the incident to what its session came to. When another process moved it
+        first, that one wins, and the session's own row still gets its outcome."""
+        try:
+            return await self.tracker.transition(incident, to, detail=detail, **changes)
+        except StaleIncidentError:
+            await self._save_outcome(
+                replace(incident, state=to, detail=detail, **changes),
+                proposal=changes.get("proposal"),
+                replay=changes.get("replay"),
+            )
+            raise
 
     async def _attempt(self, incident: IncidentRecord, logs: Iterable[str]) -> IncidentRecord:
         unhealed = functools.partial(self.tracker.transition, to=IncidentState.UNHEALED)
@@ -881,8 +912,9 @@ class HealDriver:
                 result = await self.run_session(request, tools)
                 proposal = tools.proposal
             if proposal is None:
-                return await unhealed(
+                return await self._move(
                     incident,
+                    IncidentState.UNHEALED,
                     detail=f"the agent proposed no patch (session {result.status.value}: "
                     f"{result.detail[:300]})",
                 )
@@ -911,7 +943,9 @@ class HealDriver:
                     **for_the_log(error),
                 },
             )
-            return await unhealed(incident, detail=f"the heal attempt failed: {why}")
+            return await self._move(
+                incident, IncidentState.UNHEALED, detail=f"the heal attempt failed: {why}"
+            )
         finally:
             if bundle is not None:
                 self.bundles.remove(bundle)
@@ -925,7 +959,7 @@ class HealDriver:
     ) -> IncidentRecord:
         proposal_json: Mapping[str, Any] = json.loads(proposal.as_json())
         unhealed = functools.partial(
-            self.tracker.transition, incident, IncidentState.UNHEALED, proposal=proposal_json
+            self._move, incident, IncidentState.UNHEALED, proposal=proposal_json
         )
         try:
             patches = parse_patch(proposal.diff, source.key)
@@ -977,7 +1011,7 @@ class HealDriver:
             if pull is not None
             else f"{summary}; no GitHub App is set up, so the patch waits on the incident"
         )
-        return await self.tracker.transition(
+        return await self._move(
             incident,
             state,
             detail=detail,

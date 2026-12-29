@@ -692,6 +692,7 @@ def test_thousands_are_short_everywhere_but_in_the_last_hour() -> None:
 def test_every_figure_of_the_agent_is_documented_and_read() -> None:
     assert set(READ) <= _documented()
     read = {n for query in _dashboard_queries() for n in METRIC.findall(query)}
+    read |= {n for rule in _rules() for query in _queries(rule) for n in METRIC.findall(query)}
     # For a person who asks why the figures are old; the panels say it in words.
     assert set(READ) - read == {"lawc_healer_read_timestamp_seconds"}
 
@@ -699,7 +700,7 @@ def test_every_figure_of_the_agent_is_documented_and_read() -> None:
 def test_the_agents_panels_group_and_filter_by_labels_and_figures_that_exist() -> None:
     code = (ROOT / "src" / "lawc" / "healer" / "metrics.py").read_text(encoding="utf-8")
     queries = [q for q in _dashboard_queries() if set(METRIC.findall(q)) & set(READ)]
-    assert len(queries) == 13
+    assert len(queries) == 14
     for query in queries:
         for name, label, value in re.findall(r'(lawc_healer_\w+)\{(\w+)="(\w+)"\}', query):
             assert label in READ[name][1], query
@@ -720,7 +721,8 @@ def test_the_page_has_words_for_every_state_and_outcome_of_the_agent() -> None:
 
 def test_a_month_without_a_session_is_never_shown_as_0_dollars() -> None:
     panel = _panel("Spent this month")
-    assert panel["targets"][0]["expr"].endswith("or (max(lawc_healer_month_sessions) == 0) - 1")
+    spent = 'max(lawc_healer_month_usd{figure="spent"})'
+    assert panel["targets"][0]["expr"] == f"{spent} > 0 or ({spent} == 0) - 1"
     [mapping] = panel["fieldConfig"]["defaults"]["mappings"]
     assert mapping["options"]["-1"]["text"] == "none yet this month"
     for title in ("Spent this month", "The agent now"):
@@ -737,10 +739,26 @@ def test_the_amounts_in_words_are_those_of_the_settings() -> None:
     assert defaults["max"] == defaults["thresholds"]["steps"][1]["value"] == cap
 
 
-def test_the_alert_at_half_of_the_cap_says_the_amount_and_survives_a_deploy() -> None:
+def test_the_bars_keep_a_month_without_a_session_and_give_it_no_amount() -> None:
+    panel = _panel("Spent per month")
+    assert [target["expr"] for target in panel["targets"]] == [
+        "max by (month) (lawc_healer_spent_usd)",
+        "max by (month) (lawc_healer_sessions)",  # every month, so the axis has no gap
+    ]
+    merge, organize, _ = panel["transformations"]
+    assert merge["id"] == "merge"
+    assert organize["options"]["excludeByName"]["Value #B"]
+
+
+def test_the_alert_at_half_of_the_cap_comes_once() -> None:
+    """For three hours after the moment that the tables give, so neither a restart nor a gap
+    starts it again; and three hours is shorter than any repeat."""
     (rule,) = [r for r in _rules() if r["uid"] == "lawc-healer-half-spent"]
     [query] = _queries(rule)
-    spent = 'max(max_over_time(lawc_healer_month_usd{figure="spent"}[10m]))'
-    cap = spent.replace("spent", "cap")
-    assert query == f"{spent} and on () ({spent} >= {cap} / 2)"
+    assert query == (
+        'max(max_over_time(lawc_healer_month_usd{figure="spent"}[3h])) and on () (time() - '
+        "max(max_over_time(lawc_healer_half_spent_timestamp_seconds[3h])) < 10800)"
+    )
+    assert rule["notification_settings"]["repeat_interval"] == "1d"
+    assert rule["notification_settings"]["group_by"] == ["grafana_folder", "alertname"]
     assert rule["noDataState"] == "OK"

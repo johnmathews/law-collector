@@ -13,6 +13,7 @@ from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import defer
 
 from lawc.config import Settings
 from lawc.db.models.healer import (
@@ -41,6 +42,7 @@ OUTCOME_CODES = {
     "worker stopped": 6,
     "refused": 7,
     "working": 8,
+    "no outcome": 9,  # it finished; its patch is being checked, or that was cut off
 }
 
 READ_AT = "lawc_healer_read_timestamp_seconds"
@@ -56,10 +58,17 @@ READ: Metrics = {
         "one, left of the cap, and the cap.",
         ("figure",),
     ),
-    "lawc_healer_month_sessions": ("Sessions started this UTC month, refused ones aside.", ()),
+    "lawc_healer_half_spent_timestamp_seconds": (
+        "When the settled sessions of this UTC month reached half of the cap. Absent until then.",
+        (),
+    ),
+    "lawc_healer_sessions": (
+        "Sessions started in each UTC month, refused ones aside, from the month of the first "
+        "session, at most 12 months.",
+        ("month",),
+    ),
     "lawc_healer_spent_usd": (
-        "What the sessions of each UTC month cost, from the month of the first session, at "
-        "most 12 months.",
+        "What the settled sessions of each UTC month cost. A month without one is absent, not 0.",
         ("month",),
     ),
     "lawc_healer_recent_id": (
@@ -100,7 +109,9 @@ def outcome_of(row: AgentSession, now: datetime, stale: timedelta) -> str:
         return "failed"
     if row.outcome is not None:
         return "no fix"
-    # It runs, or its patch is being checked. When neither ends, its worker is gone.
+    if row.ended is not None:
+        return "no outcome"
+    # It runs. When it does not end, its worker is gone.
     return "working" if now - row.started_at <= stale else "worker stopped"
 
 
@@ -139,6 +150,25 @@ def _months(first: date, last: date) -> Iterator[date]:
         month = (month - timedelta(days=1)).replace(day=1)
 
 
+async def _half_spent_at(session: AsyncSession, month: date, cap: Decimal) -> datetime | None:
+    """When the money spent this month reached half of the cap: a fact of the tables, so a
+    restart or a gap in the readings does not move it, and the alert on it comes once."""
+    so_far = (
+        select(
+            AgentSession.finished_at.label("at"),
+            func.sum(AgentSession.spent_usd)
+            .over(order_by=(AgentSession.finished_at, AgentSession.id))
+            .label("spent"),
+        )
+        .where(AgentSession.month == month, AgentSession.spent_usd.is_not(None))
+        .subquery()
+    )
+    found: datetime | None = await session.scalar(
+        select(func.min(so_far.c.at)).where(so_far.c.spent >= cap / 2)
+    )
+    return found
+
+
 async def show_agent(
     sessions: async_sessionmaker[AsyncSession],
     settings: Settings,
@@ -160,7 +190,7 @@ async def show_agent(
             for when, spent, count in await session.execute(
                 select(
                     AgentSession.month,
-                    func.coalesce(func.sum(AgentSession.spent_usd), 0),
+                    func.sum(AgentSession.spent_usd),
                     func.count(),
                 )
                 .where(started)
@@ -171,14 +201,19 @@ async def show_agent(
             await session.execute(
                 select(AgentSession, Incident.key)
                 .outerjoin(Incident, Incident.id == AgentSession.incident_id)
+                .options(defer(AgentSession.proposal), defer(AgentSession.replay))
                 .order_by(AgentSession.id.desc())
                 .limit(RECENT_SESSIONS)
             )
         ).all()
+        half = await _half_spent_at(session, month, budget.monthly_cap_usd)
+        healing = await session.scalar(
+            select(func.count()).where(Incident.state == IncidentState.INVESTIGATING)
+        )
     state = "ready"
     if not settings.healer_enabled:
         state = "off"
-    elif money.held_usd or any(outcome_of(row, now, stale) == "working" for row, _ in rows):
+    elif money.held_usd or healing:
         state = "working"
     elif exhausted:
         state = "spent"
@@ -191,11 +226,14 @@ async def show_agent(
         ("cap", cap),
     ):
         samples.append(("lawc_healer_month_usd", (figure,), float(amount)))
-    samples.append(("lawc_healer_month_sessions", (), per_month.get(month, (0, 0))[1]))
+    if half is not None:
+        samples.append(("lawc_healer_half_spent_timestamp_seconds", (), half.timestamp()))
     if per_month:
         for when in _months(min(per_month), month):
-            spent = float(per_month.get(when, (0, 0))[0])
-            samples.append(("lawc_healer_spent_usd", (f"{when:%Y-%m}",), spent))
+            spent, count = per_month.get(when, (None, 0))
+            samples.append(("lawc_healer_sessions", (f"{when:%Y-%m}",), count))
+            if spent is not None:
+                samples.append(("lawc_healer_spent_usd", (f"{when:%Y-%m}",), float(spent)))
     for place, (row, incident) in enumerate(rows, start=1):
         nth = f"{place:02}"
         samples.append(("lawc_healer_recent_id", (nth, row.source_key, incident or "none"), row.id))

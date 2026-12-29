@@ -3064,7 +3064,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "(max(lawc_healer_month_usd{figure=\"spent\"}) and on () max(lawc_healer_month_sessions) > 0) or (max(lawc_healer_month_sessions) == 0) - 1",
+          "expr": "max(lawc_healer_month_usd{figure=\"spent\"}) > 0 or (max(lawc_healer_month_usd{figure=\"spent\"}) == 0) - 1",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -3480,6 +3480,11 @@
                         "index": 7,
                         "text": "… working",
                         "color": "blue"
+                      },
+                      "9": {
+                        "index": 8,
+                        "text": "– finished, no outcome",
+                        "color": "#8e8e8e"
                       }
                     }
                   }
@@ -3493,7 +3498,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 150
+                "value": 185
               }
             ]
           },
@@ -3618,7 +3623,7 @@
       "id": 105,
       "type": "barchart",
       "title": "Spent per month",
-      "description": "What the sessions of each month (UTC) cost, from the month of the first session, at most 12 months. The dashed line is the cap of $50.",
+      "description": "What the sessions of each month (UTC) cost, from the month of the first session, at most 12 months. A month without a finished session has no bar and no amount. The dashed line is the cap of $50.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3641,17 +3646,34 @@
           "instant": true,
           "range": false,
           "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (month) (lawc_healer_sessions)",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "range": false,
+          "format": "table"
         }
       ],
       "transformations": [
         {
+          "id": "merge",
+          "options": {}
+        },
+        {
           "id": "organize",
           "options": {
             "excludeByName": {
-              "Time": true
+              "Time": true,
+              "Value #B": true
             },
             "renameByName": {
-              "Value": "spent"
+              "Value #A": "spent"
             }
           }
         },

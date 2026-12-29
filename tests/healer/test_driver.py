@@ -48,6 +48,7 @@ from lawc.config import Settings
 from lawc.db.models import Run, Source
 from lawc.db.models.healer import AgentSession, AgentSessionStatus
 from lawc.fetch import FetchMetrics
+from lawc.healer import record
 from lawc.healer.budget import AgentBudget, BudgetExhaustedError, HealerMetrics
 from lawc.healer.bundle import BundleBuilder
 from lawc.healer.driver import (
@@ -76,6 +77,7 @@ from lawc.healer.incidents import (
     IncidentTracker,
     InMemoryIncidentStore,
     SqlIncidentStore,
+    StaleIncidentError,
 )
 from lawc.healer.sandbox import (
     AgentDisabledError,
@@ -566,12 +568,14 @@ class Outcomes:
     """An `OutcomeWriter` that remembers, or fails."""
 
     raises: Exception | None = None
+    fails: int = 1000  # how often, before it works
     written: list[tuple[str, IncidentState, Any, Any]] = field(default_factory=list)
 
     async def __call__(
         self, incident: IncidentRecord, *, session_key: str, proposal: Any, replay: Any
     ) -> None:
-        if self.raises is not None:
+        if self.raises is not None and self.fails > 0:
+            self.fails -= 1
             raise self.raises
         self.written.append((session_key, incident.state, proposal, replay))
 
@@ -593,9 +597,51 @@ async def test_each_attempt_writes_its_own_outcome_beside_its_own_session(world:
     assert requests == [(one[0], first.key, 1), (two[0], first.key, 2)]
 
 
-async def test_an_outcome_that_cannot_be_saved_changes_nothing_and_quotes_nothing(
-    world: World, caplog: pytest.LogCaptureFixture
+async def test_an_outcome_is_saved_once_the_database_is_back(
+    world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(record, "AGAIN_SECONDS", 0.01)
+    away = OperationalError("UPDATE agent_session", {}, OSError())
+    outcomes = world.driver.outcomes = Outcomes(away, fails=3)
+    world.agent.edit = comment_in_collector
+    healed = await world.driver.heal(await world.incident())
+    [(key, state, proposal, replay)] = outcomes.written
+    assert (key, state) == (healed.session_key, S.FIX_PROPOSED)
+    assert proposal["diff"] and replay["total"] > 0
+
+
+@pytest.mark.parametrize("edit", [comment_in_collector, None])
+async def test_a_session_whose_incident_was_moved_meanwhile_still_gets_its_outcome(
+    world: World, edit: Edit | None
+) -> None:
+    """The sweep took the incident for lost, or its source published again."""
+    outcomes = world.driver.outcomes = Outcomes()
+    world.agent.edit = edit
+    session = world.driver.run_session
+
+    async def overtaken(request: SessionRequest, tools: HostTools) -> SessionResult:
+        result = await session(request, tools)
+        current = await world.tracker.store.get("20261215-abcdef")
+        assert current is not None
+        await world.tracker.transition(current, S.UNHEALED, detail="session lost")
+        return result
+
+    world.driver.run_session = overtaken
+    with pytest.raises(StaleIncidentError):
+        await world.driver.heal(await world.incident())
+    [(key, state, proposal, _)] = outcomes.written
+    assert key == world.agent.requests[0].session_key
+    assert state is (S.FIX_PROPOSED if edit else S.UNHEALED)
+    assert (proposal is not None) == (edit is not None)
+    current = await world.tracker.store.get("20261215-abcdef")
+    assert current is not None and current.detail == "session lost"  # that one wins
+
+
+async def test_an_outcome_that_cannot_be_saved_changes_nothing_and_quotes_nothing(
+    world: World, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(record, "AGAIN_SECONDS", 0.01)
+    monkeypatch.setattr(record, "KEEP_TRYING_SECONDS", 0.05)
     world.driver.outcomes = Outcomes(
         OperationalError("UPDATE agent_session", {"proposal": "MARKED"}, OSError("MARKED"))
     )
@@ -622,7 +668,7 @@ async def test_a_database_error_in_a_session_quotes_none_of_its_values(
 
 def _written(caplog: pytest.LogCaptureFixture) -> str:
     """The log as it goes to stdout, with every extra field and traceback."""
-    return "\n".join(JsonFormatter().format(record) for record in caplog.records)
+    return "\n".join(JsonFormatter().format(line) for line in caplog.records)
 
 
 @pytest.mark.parametrize("what", ["no patch", "a crash", "a replay error", "a wrong patch"])

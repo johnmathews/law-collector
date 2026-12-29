@@ -360,7 +360,8 @@ async def agent_shown(
 ) -> AsyncIterator[None]:
     """Keep the repair agent's figures right while the worker runs (`lawc.healer.metrics`),
     also while the agent is off. The first reading is done before any job starts, so a new
-    worker never says that there is money left when there is none."""
+    worker knows from its start that the money is spent. Until a first reading works, as while
+    the database is away, "budget exhausted" is 0, so that alert can end and come again."""
     hanging: set[asyncio.Task[object]] = set()
     failing: set[str] = set()
 

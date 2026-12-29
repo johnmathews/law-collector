@@ -7,11 +7,13 @@ sandbox is a stub that reports steps and an end.
 
 import argparse
 import asyncio
+import contextlib
 import importlib.util
 import json
 import logging
 import signal
 import sys
+import time
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -36,7 +38,7 @@ from lawc.db.models.healer import (
     IncidentState,
     SessionEnd,
 )
-from lawc.healer import agent_cli, sandbox
+from lawc.healer import agent_cli, record, sandbox
 from lawc.healer.agent_cli import plain, run_agent
 from lawc.healer.budget import (
     AgentBudget,
@@ -331,8 +333,8 @@ async def test_what_postgres_refuses_in_json_is_replaced(sessions: Sessions) -> 
 async def test_without_the_database_memory_is_bounded_and_the_cost_still_arrives(
     sessions: Sessions, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setattr(sandbox, "SETTLE_AGAIN_SECONDS", 0.05)
-    monkeypatch.setattr(sandbox, "SETTLE_FOR_SECONDS", 10.0)
+    monkeypatch.setattr(record, "AGAIN_SECONDS", 0.05)
+    monkeypatch.setattr(record, "KEEP_TRYING_SECONDS", 10.0)
     away = Away(sessions, away=False)
     logs: list[StepLog] = []
 
@@ -371,7 +373,7 @@ async def test_without_the_database_memory_is_bounded_and_the_cost_still_arrives
     assert (row.status, row.spent_usd) == (AgentSessionStatus.FINISHED, Decimal("1.25"))
     assert row.steps == len(await steps_of(sessions)) > 0
     assert row.steps + row.steps_missing == 40
-    assert "not settled yet: OperationalError (OSError)" in caplog.text
+    assert "cost of a repair session is not saved yet: OperationalError (OSError)" in caplog.text
     # Said once, not at every try.
     assert caplog.text.count("steps of a repair session not saved yet") == 1
     assert MARK not in caplog.text
@@ -380,8 +382,8 @@ async def test_without_the_database_memory_is_bounded_and_the_cost_still_arrives
 async def test_a_settlement_that_never_arrives_is_an_error_and_the_row_stays_reserved(
     sessions: Sessions, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setattr(sandbox, "SETTLE_AGAIN_SECONDS", 0.01)
-    monkeypatch.setattr(sandbox, "SETTLE_FOR_SECONDS", 0.05)
+    monkeypatch.setattr(record, "AGAIN_SECONDS", 0.01)
+    monkeypatch.setattr(record, "KEEP_TRYING_SECONDS", 0.05)
     away = Away(sessions, away=False)
 
     async def gone() -> None:
@@ -415,7 +417,7 @@ async def test_steps_that_the_database_refuses_end_nothing_and_quote_nothing(
     row = await row_of(sessions)
     assert (row.ended, row.spent_usd) == (SessionEnd.FINISHED, Decimal("1.25"))
     assert (row.steps, row.steps_missing) == (0, 2)
-    written = "\n".join(JsonFormatter().format(record) for record in caplog.records)
+    written = "\n".join(JsonFormatter().format(line) for line in caplog.records)
     assert "not saved yet: IntegrityError (CheckViolation)" in written
     assert "Failing row" not in written
     assert MARK not in written
@@ -430,12 +432,76 @@ async def test_a_worker_that_stops_without_a_database_stops_at_once(
         away.away = True
 
     stub = Stub([says(MARK)], asyncio.CancelledError(), then=gone)
-    monkeypatch.setattr(sandbox, "SETTLE_AGAIN_SECONDS", 1.0)
-    monkeypatch.setattr(sandbox, "SETTLE_FOR_SECONDS", 3.0)
+    monkeypatch.setattr(record, "AGAIN_SECONDS", 1.0)
+    monkeypatch.setattr(record, "KEEP_TRYING_SECONDS", 3.0)
     with pytest.raises(asyncio.CancelledError), caplog.at_level(logging.DEBUG):
         await run(sessions, stub, budget=budget_of(the(away)))
-    assert caplog.text.count("not settled yet") == 1
+    assert caplog.text.count("cost of a repair session is not saved yet") == 1
     assert MARK not in caplog.text
+
+
+class Silent:
+    """A database that takes a connection and then never answers, also not to a cancel."""
+
+    def __init__(self, real: Sessions) -> None:
+        self.real, self.silent, self.asked = real, False, 0
+
+    def __call__(self) -> Any:
+        self.asked += 1
+        return self if self.silent else self.real()
+
+    async def __aenter__(self) -> Any:
+        while self.silent:
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(0.02)
+        raise OSError
+
+    async def __aexit__(self, *_: object) -> None: ...
+
+
+async def test_a_worker_that_stops_on_a_silent_connection_stops_in_time(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(record, "STOP_SAVE_SECONDS", 0.2)
+    monkeypatch.setattr(record, "STOP_SECONDS", 0.6)
+    database = Silent(sessions)
+
+    def often(factory: Sessions, key: str) -> StepLog:
+        return StepLog(factory, key, every=0.01)
+
+    monkeypatch.setattr(sandbox, "StepLog", often)
+
+    async def goes_silent() -> None:
+        database.silent = True
+        await asyncio.sleep(0.2)  # a save hangs by now
+
+    factory = cast("Sessions", database)
+    stub = Stub([says("a")], asyncio.CancelledError(), then=goes_silent)
+    began = time.monotonic()
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await run(sessions, stub, budget=budget_of(factory))
+        assert time.monotonic() - began < 1.5  # 0.2 of work, 0.6 for the cost, 0.2 for steps
+        assert database.asked <= 3, "the reservation, one save and the settlement"
+    finally:
+        database.silent = False
+        await asyncio.sleep(0.1)
+    assert (await row_of(sessions)).status is AgentSessionStatus.RUNNING  # its cap is held
+
+
+def test_the_time_a_stop_takes_fits_before_docker_kills_the_worker() -> None:
+    grace = settings().worker_shutdown_grace_seconds
+    assert grace + record.STOP_SECONDS + 2 * record.STOP_SAVE_SECONDS <= 45  # of the 60
+
+
+async def test_a_step_nested_too_deeply_ends_nothing(sessions: Sessions) -> None:
+    deep: Any = "x"
+    for _ in range(1200):
+        deep = {"a": deep}
+    await run(sessions, Stub([{"kind": "tool_use", "input": deep}, says("after it")]))
+    first, second = await steps_of(sessions)
+    assert first["note"] == "left out: nested too deeply"
+    assert second == says("after it")
 
 
 async def test_a_session_that_does_nothing_new_writes_nothing(sessions: Sessions) -> None:
@@ -565,7 +631,7 @@ async def test_the_months_figures_are_the_sum_that_the_cap_is_checked_against(
         )
         assert total == Decimal(str(usd["spent"]))
         assert (await month_money(session, date(2026, 11, 1))).total == 9
-    assert now["lawc_healer_month_sessions", ()] == 3
+    assert now["lawc_healer_sessions", ("2026-12",)] == 3
     assert now["lawc_healer_spent_usd", ("2026-12",)] == 6.25
     assert now["lawc_healer_spent_usd", ("2026-11",)] == 9
     assert ("lawc_healer_spent_usd", ("2026-10",)) not in now
@@ -589,6 +655,40 @@ async def test_the_state_is_one_word(sessions: Sessions) -> None:
     assert state(await shown(sessions, NOW + timedelta(hours=2), **tight)) == ["spent"]
 
 
+async def test_a_month_without_a_session_has_no_amount(sessions: Sessions) -> None:
+    october = budget_of(sessions, lambda: NOW - timedelta(days=60))
+    await run(sessions, Stub([], ended(spent="9")), "october", october)
+    await budget_of(sessions).reserve(source_key="nl_op", model="m", session_key="runs")
+    now = await shown(sessions)
+    months = {k[1][0]: v for k, v in now.items() if k[0] == "lawc_healer_sessions"}
+    assert months == {"2026-10": 1, "2026-11": 0, "2026-12": 1}
+    spent = {k[1][0]: v for k, v in now.items() if k[0] == "lawc_healer_spent_usd"}
+    assert spent == {"2026-10": 9}  # and none for December: its session still runs
+
+
+async def test_the_moment_that_half_is_spent_stays_where_it_is(sessions: Sessions) -> None:
+    """The alert goes by it, so a restart must not move it and a new month must end it."""
+    name = ("lawc_healer_half_spent_timestamp_seconds", ())
+    for nth in range(7):  # $4 each: half of $50 is passed at the seventh
+        assert name not in await shown(sessions, NOW + timedelta(days=nth))
+        budget = budget_of(sessions, lambda nth=nth: NOW + timedelta(days=nth))  # type: ignore[misc]
+        await run(sessions, Stub([], ended(spent="4")), f"s-{nth}", budget)
+    crossed = (NOW + timedelta(days=6)).timestamp()
+    for later in (timedelta(days=6), timedelta(days=9)):
+        assert (await shown(sessions, NOW + later))[name] == crossed
+    more = budget_of(sessions, lambda: NOW + timedelta(days=9))
+    await run(sessions, Stub([], ended(spent="4")), "more", more)
+    assert (await shown(sessions, NOW + timedelta(days=9)))[name] == crossed
+    assert name not in await shown(sessions, datetime(2027, 1, 1, tzinfo=UTC))
+
+
+async def test_the_agent_is_working_while_its_patch_is_checked(sessions: Sessions) -> None:
+    started: dict[str, Any] = {"investigating_since": NOW, "attempts": 1}
+    await an_incident(sessions, state=IncidentState.INVESTIGATING, **started)
+    await run(sessions, Stub([]))  # the session is over, the heal job is not
+    assert ("lawc_healer_state", ("working",)) in await shown(sessions)
+
+
 async def test_without_a_session_nothing_is_shown_as_a_zero_that_was_measured(
     sessions: Sessions,
 ) -> None:
@@ -596,7 +696,8 @@ async def test_without_a_session_nothing_is_shown_as_a_zero_that_was_measured(
     names = {name for name, _ in now}
     assert "lawc_healer_spent_usd" not in names
     assert "lawc_healer_recent" not in names
-    assert now["lawc_healer_month_sessions", ()] == 0  # so a panel can say it in words
+    assert "lawc_healer_sessions" not in names
+    assert now["lawc_healer_month_usd", ("spent",)] == 0  # the panel says it in words
 
 
 async def test_the_last_ten_sessions_with_what_came_of_each(sessions: Sessions) -> None:
@@ -608,7 +709,7 @@ async def test_the_last_ten_sessions_with_what_came_of_each(sessions: Sessions) 
         ("no fix", ended(), IncidentState.UNHEALED),
         ("out of time", ended(SessionStatus.TIMEOUT), IncidentState.UNHEALED),
         ("failed", ended(SessionStatus.FAILED), IncidentState.UNHEALED),
-        ("working", ended(), None),  # its patch is being checked
+        ("no outcome", ended(), None),  # its patch is being checked, or that was cut off
     ]
     for word, end, outcome in ends:
         key = word.replace(" ", "-")
@@ -631,8 +732,8 @@ async def test_the_last_ten_sessions_with_what_came_of_each(sessions: Sessions) 
     assert sources == {("nl_bwb", "20261214-abcdef")}
 
     late = await shown(sessions, NOW + timedelta(hours=2))
-    assert late["lawc_healer_recent", ("01", "outcome")] == OUTCOME_CODES["worker stopped"]
-    assert ("lawc_healer_recent", ("01", "seconds")) not in late
+    assert late["lawc_healer_recent", ("01", "outcome")] == OUTCOME_CODES["no outcome"]
+    assert late["lawc_healer_recent", ("01", "spent_usd")] == 1.25
     for n in range(6):
         await run(sessions, Stub([]), f"more-{n}")
     assert len([key for key in await shown(sessions) if key[0] == "lawc_healer_recent_id"]) == 10
@@ -650,7 +751,7 @@ async def test_no_figure_and_no_log_line_holds_a_text_of_a_session(
         await delete_old_texts(sessions, older_than=timedelta(0), now=NOW + timedelta(days=1))
     assert MARK not in str(now)
     assert MARK not in caplog.text
-    assert MARK not in str([vars(record) for record in caplog.records])
+    assert MARK not in str([vars(line) for line in caplog.records])
 
 
 # --- `lawc agent` ---------------------------------------------------------------------- #

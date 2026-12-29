@@ -17,13 +17,13 @@ import json
 import logging
 import math
 import traceback
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from sqlalchemy import CursorResult, delete, insert, select, update
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.db.models.healer import AgentSession, AgentStep, Incident, IncidentState
@@ -40,6 +40,14 @@ MAX_ONE_STEP_BYTES = 64 * 1024
 SAVE_EVERY_SECONDS = 2.0
 SAVE_SECONDS = 15.0
 """How long one save may take."""
+STOP_SAVE_SECONDS = 2.0
+STOP_SECONDS = 6.0
+"""How long the last steps, and the cost, may take when the worker stops. Docker kills it 60
+seconds after a stop, and the jobs get 30 of them (`LAWC_WORKER_SHUTDOWN_GRACE_SECONDS`)."""
+# How long the cost and the outcome of a session are tried again when the database is away.
+KEEP_TRYING_SECONDS = 300.0
+AGAIN_SECONDS = 10.0
+ONE_TRY_SECONDS = 30.0
 
 
 def _utcnow() -> datetime:
@@ -67,6 +75,51 @@ def for_the_log(error: BaseException) -> dict[str, str]:
         "error": kind_of(error),
         "at": "".join(traceback.format_tb(error.__traceback__)),
     }
+
+
+def _seen(task: asyncio.Task[None]) -> None:
+    """Take the error of a task that nobody waits for any more, so asyncio does not log it:
+    it can quote a text."""
+    if not task.cancelled():
+        task.exception()
+
+
+async def saved_in_the_end(
+    save: Callable[[], Coroutine[Any, Any, None]],
+    *,
+    what: str,
+    session_key: str,
+    stopping: bool = False,
+) -> None:
+    """Run `save` until the database takes it, for `KEEP_TRYING_SECONDS`, then raise its error.
+    `save` must be safe to repeat. A worker that stops tries once and raises nothing: it has no
+    time left, and its stop must not turn into another error."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + KEEP_TRYING_SECONDS
+    while True:
+        # Its own task, and not waited for at the end: a silent connection ignores a cancel.
+        trying = asyncio.create_task(save(), name="lawc agent record")
+        trying.add_done_callback(_seen)
+        try:
+            await asyncio.wait({trying}, timeout=STOP_SECONDS if stopping else ONE_TRY_SECONDS)
+            if not trying.done():
+                raise TimeoutError
+            return trying.result()
+        except (SQLAlchemyError, OSError) as error:  # TimeoutError is an OSError
+            log.warning(
+                "the %s of a repair session is not saved yet: %s",
+                what,
+                kind_of(error),
+                extra={"session_key": session_key},
+            )
+            if stopping:
+                return None
+            refused = isinstance(error, IntegrityError | DataError)  # again gives the same
+            if refused or loop.time() + AGAIN_SECONDS > deadline:
+                raise
+        finally:
+            trying.cancel()
+        await asyncio.sleep(AGAIN_SECONDS)
 
 
 def storable(value: Any) -> Any:
@@ -106,12 +159,16 @@ class StepLog:
     _full: bool = field(default=False, init=False)
     _waiting: list[dict[str, Any]] = field(default_factory=list, init=False)
     _failing: bool = field(default=False, init=False)
+    _saving: asyncio.Task[None] | None = field(default=None, init=False)
     _counted: int = field(default=0, init=False)  # `missing`, as the row has it
 
     def add(self, event: Any) -> None:
         """Take one step, as the runner reported it."""
-        content = storable(event if isinstance(event, Mapping) else {"value": event})
-        size = len(json.dumps(content, ensure_ascii=False).encode("utf-8"))
+        try:
+            content = storable(event if isinstance(event, Mapping) else {"value": event})
+            size = len(json.dumps(content, ensure_ascii=False).encode("utf-8"))
+        except RecursionError:
+            content, size = {"kind": "unknown", "note": "left out: nested too deeply"}, 100
         if size > MAX_ONE_STEP_BYTES:
             kind = storable(str(content.get("kind")))[:40]
             content = {"kind": kind, "note": f"left out: {size:,} bytes"}
@@ -136,28 +193,41 @@ class StepLog:
         watching = asyncio.create_task(watch(), name="lawc agent steps")
         try:
             yield self
+        except asyncio.CancelledError:  # the worker stops, and has no time left
+            self.last_save = min(self.last_save, STOP_SAVE_SECONDS)
+            raise
         finally:
             watching.cancel()
-            # Not longer: a save on a silent connection does not end at a cancel.
-            await asyncio.wait({watching}, timeout=self.last_save)
+            await asyncio.wait({watching})
 
     async def finish(self) -> None:
         """Save what still waits, now that the session is over. What the database does not
         take is counted as missing."""
-        if await self._try_save():
-            return
+        while await self._try_save():
+            if not self._waiting and self.missing == self._counted:
+                return
         self.missing += len(self._waiting)
         self._waiting.clear()
         log.warning(
             "steps of a repair session are lost: the database did not take them",
             extra={"session_key": self.session_key, "steps": self.missing},
         )
+        if self._saving is not None and not self._saving.done():
+            self._saving.cancel()  # a silent connection: no other try, and no wait for its end
+            return
         await self._try_save()  # the count alone
 
     async def _try_save(self) -> bool:
+        # A save on a silent connection does not end at a cancel. So it goes on by itself, no
+        # second one starts beside it, and nothing waits for it longer than `last_save`.
+        if self._saving is None or self._saving.done():
+            self._saving = asyncio.create_task(self._save(), name="lawc agent save")
+            self._saving.add_done_callback(_seen)
         try:
-            async with asyncio.timeout(self.last_save):
-                await self._save()
+            await asyncio.wait({self._saving}, timeout=self.last_save)
+            if not self._saving.done():
+                raise TimeoutError
+            self._saving.result()
         except Exception as error:  # the session goes on; the steps wait for the next try
             if not self._failing:
                 log.warning(
