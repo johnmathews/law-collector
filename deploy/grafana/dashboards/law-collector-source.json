@@ -1002,7 +1002,7 @@
       "id": 10,
       "type": "table",
       "title": "Its portals",
-      "description": "The addresses this source is collected from, and how fast they are asked. Other sources can use the same portal.",
+      "description": "The addresses this source is collected from, and how fast they are asked. Other sources can use the same portal. None recorded: no request went out, or a run on an older version of law-collector is asking, which does not record its requests.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1172,6 +1172,10 @@
               {
                 "id": "custom.width",
                 "value": 130
+              },
+              {
+                "id": "noValue",
+                "value": "none recorded"
               }
             ]
           },

@@ -1986,7 +1986,7 @@
       "id": 18,
       "type": "table",
       "title": "Portals now (requests a minute)",
-      "description": "The rate set (at half speed a portal is asked at half of it), the rate reached over the last 24 hours while requests went out, and the ceiling a rate can be set to. Problems: every bad answer of seven days with today, each counted once. `lawc rates show <portal>` has the details.",
+      "description": "The rate set (at half speed a portal is asked at half of it), the rate reached over the last 24 hours while requests went out, and the ceiling a rate can be set to. Problems: every bad answer of seven days with today, each counted once. `lawc rates show <portal>` has the details. None recorded: no request went out, or a run on an older version of law-collector is asking, which does not record its requests.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2027,7 +2027,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (portal) (lawc_fetch_host_reached{portal=~\"$portal\"})",
+          "expr": "max by (portal) (lawc_fetch_host_reached{portal=~\"$portal\"}) > 0",
           "legendFormat": "",
           "refId": "reached",
           "instant": true,
@@ -2218,6 +2218,10 @@
                     }
                   }
                 ]
+              },
+              {
+                "id": "noValue",
+                "value": "none recorded"
               }
             ]
           },
@@ -2234,6 +2238,10 @@
               {
                 "id": "unit",
                 "value": "dateTimeFromNow"
+              },
+              {
+                "id": "noValue",
+                "value": "none recorded"
               }
             ]
           }
@@ -2254,7 +2262,7 @@
       "id": 23,
       "type": "barchart",
       "title": "Requests per day",
-      "description": "Every request to the portals chosen above, from every process, over 14 days in Amsterdam. Counted since 28 December 2026.",
+      "description": "Every request to the portals chosen above, from every process, over 14 days in Amsterdam. Counted since 28 December 2026. A day without a bar has none recorded: a run on an older version of law-collector does not record its requests.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2644,7 +2652,7 @@
       "id": 19,
       "type": "timeseries",
       "title": "$portal (requests a minute)",
-      "description": "The rate set, and the rate reached over the last 24 hours while requests went out. The scale ends at the portal's ceiling.",
+      "description": "The rate set, and the rate reached over the last 24 hours while requests went out. The scale ends at the portal's ceiling. None recorded: no request went out, or a run on an older version of law-collector is asking, which does not record its requests.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2675,7 +2683,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (portal) (lawc_fetch_host_reached{portal=~\"$portal\"})",
+          "expr": "max by (portal) (lawc_fetch_host_reached{portal=~\"$portal\"}) > 0",
           "legendFormat": "rate reached",
           "refId": "B",
           "instant": false,
@@ -2689,6 +2697,17 @@
           "expr": "max by (portal) (lawc_fetch_host_ceiling{portal=~\"$portal\"})",
           "legendFormat": "ceiling",
           "refId": "C",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (portal) (lawc_fetch_host_reached{portal=~\"$portal\"} @ end()) == 0",
+          "legendFormat": "rate reached: none recorded in 24 hours",
+          "refId": "D",
           "instant": false,
           "range": true
         }
@@ -2763,6 +2782,43 @@
               {
                 "id": "custom.fillOpacity",
                 "value": 12
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rate reached: none recorded in 24 hours"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "none recorded",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
               }
             ]
           }

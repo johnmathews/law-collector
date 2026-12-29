@@ -350,8 +350,37 @@ def test_each_state_has_its_sign_and_colour_in_the_table(state: str, shown: str)
     assert found == [shown]
 
 
+def _properties(panel: dict[str, Any], column: str) -> dict[str, Any]:
+    [found] = [
+        override["properties"]
+        for override in panel["fieldConfig"]["overrides"]
+        if override["matcher"]["options"] == column
+    ]
+    return {each["id"]: each["value"] for each in found}
+
+
+def test_a_rate_that_nobody_recorded_is_never_shown_as_0() -> None:
+    """The rate is an average over slots with requests, so 0 is no rate: nothing was recorded.
+    A run on an image from before W61 collects for days without recording a request."""
+    said = 'max by (portal) (lawc_fetch_host_reached{portal=~"$portal"}'
+    queries = [query for query in _dashboard_queries() if "lawc_fetch_host_reached" in query]
+    assert sorted(queries) == sorted([f"{said}) > 0", f"{said}) > 0", f"{said} @ end()) == 0"])
+    graph = _portal_panels()[3]
+    [nothing] = [t["legendFormat"] for t in graph["targets"] if t["expr"].endswith("== 0")]
+    assert "none recorded" in nothing
+    hidden = _properties(graph, nothing)  # its name is in the legend, and it draws no line
+    assert (hidden["custom.lineWidth"], hidden["custom.fillOpacity"]) == (0, 0)
+    assert not graph["fieldConfig"]["defaults"]["custom"].get("spanNulls", False)
+    table = _portal_panels()[0]
+    assert _properties(table, "reached, 24 hours")["noValue"] == "none recorded"
+    for panel in (table, _panel("Its portals", ONE)):
+        assert _properties(panel, "last asked")["noValue"] == "none recorded"
+    for panel in (table, _portal_panels()[1], graph, _panel("Its portals", ONE)):
+        assert "older version" in panel["description"], panel["title"]
+
+
 def test_the_table_does_not_show_a_low_rate_as_none() -> None:
-    """One request in five minutes is 0.2 a minute, and 0 says that none went out."""
+    """One request in five minutes is 0.2 a minute."""
     [column] = [
         override["properties"]
         for override in _portal_panels()[0]["fieldConfig"]["overrides"]

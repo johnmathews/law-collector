@@ -522,7 +522,9 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
     set, the rate reached over 24 hours, the ceiling and the problems of seven days. Then the requests
     and the problems per day, and a graph per portal of the rate set (dashed; at half speed the state
     says so) and the rate reached, on a scale that ends at its ceiling. A new portal gets its graph by
-    itself.
+    itself. `lawc_fetch_host_reached` is 0 when no request was recorded in 24 hours, which is not a
+    rate: the page says "none recorded" and draws no line. That is also so while a run collects on
+    an image from before W61, which does not record its requests.
   - *Repair agent*: the incidents and the budget.
 
   The bars show 14 days, and the portals' problems seven, whatever the time range. Collecting happens
