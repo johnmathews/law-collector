@@ -62,6 +62,10 @@ Sources:
                | note <host>
                                  change it while runs collect; each asks --by and --why
                                  (docs/operations.md §2)
+    lawc agent list [--last N]   the repair agent's sessions, with outcome and cost
+    lawc agent show <session> [--full] [--patch]
+                                 one session: its outcome, its cost and every step
+                                 (docs/repair-agent.md §7.1)
     lawc runs cancel <run_id> [--reason TEXT]
                                  mark a run stopped by hand `cancelled`, so nothing
                                  publishes it (docs/operations.md §2)
@@ -141,6 +145,8 @@ from lawc.db.models import Run, RunKind, RunVerdict, Source
 from lawc.db.session import create_engine, create_session_factory
 from lawc.fetch import Clock, Fetcher, FetchError
 from lawc.fetch.shared import is_answer
+from lawc.healer.agent_cli import add_parser as add_agent_parser
+from lawc.healer.agent_cli import run_agent
 from lawc.healer.incidents import IncidentRecord, IncidentTracker, SqlIncidentStore
 from lawc.health.triage import TriageDecision
 from lawc.logging import configure_logging
@@ -399,6 +405,7 @@ def _parser() -> argparse.ArgumentParser:
     new_source.add_argument("--dest", type=Path, help="parent directory (default: lawc/collectors)")
 
     add_rates_parser(commands)
+    add_agent_parser(commands)
     keys = commands.add_parser("keys", help="issue, list and revoke API keys")
     key_commands = keys.add_subparsers(dest="keys_command", required=True)
     create = key_commands.add_parser("create", help="issue a key; it is printed once")
@@ -1422,6 +1429,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await _publish(args, settings)
     if args.command == "runs":
         return await _runs(args, settings)
+    if args.command == "agent":
+        return await run_agent(args, settings, _error)
     if args.command == "rates":
         return await run_rates(args, settings, load_registry(), _error)
     if args.command == "keys":

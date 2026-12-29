@@ -65,6 +65,11 @@ from lawc.healer.incidents import (
     IncidentTracker,
     StaleIncidentError,
 )
+from lawc.healer.record import (
+    OutcomeWriter,
+    SessionOutcomes,
+    saved_in_the_end,
+)
 from lawc.healer.sandbox import (
     AgentDisabledError,
     DockerCLI,
@@ -745,6 +750,7 @@ class HealDriver:
         sources: Callable[[str], RegisteredSource],
         tools: ToolsFactory,
         github: PullRequestOpener | None = None,
+        outcomes: OutcomeWriter | None = None,
     ) -> None:
         self.settings = settings
         self.tracker = tracker
@@ -754,6 +760,7 @@ class HealDriver:
         self.sources = sources
         self.github = github
         self.tools = tools
+        self.outcomes = outcomes
 
     @classmethod
     def from_settings(
@@ -788,6 +795,7 @@ class HealDriver:
             sources=sources,
             tools=host_tools(sessions),
             github=GitHubApp.from_settings(settings),
+            outcomes=SessionOutcomes(sessions),
         )
 
     async def heal(self, incident: IncidentRecord, *, logs: Iterable[str] = ()) -> IncidentRecord:
@@ -808,10 +816,62 @@ class HealDriver:
             log.info("heal refused: the incident's attempts are spent", extra=extra)
             return incident
         result = await self._attempt(incident, logs)
+        await self._write_outcome(incident, result)
         if result.state is IncidentState.UNHEALED and result.attempts >= limit:
             # Once, when the last allowed session ends unhealed; the alert stays on.
             log.warning("heal attempts spent: incident stays unhealed", extra=extra)
         return result
+
+    async def _write_outcome(self, before: IncidentRecord, after: IncidentRecord) -> None:
+        """Write what came of the attempt beside its session."""
+        if after.session_key == before.session_key:
+            return  # no session
+        # The incident keeps an earlier attempt's patch when this one has none.
+        await self._save_outcome(
+            after,
+            proposal=after.proposal if after.proposal is not before.proposal else None,
+            replay=after.replay if after.replay is not before.replay else None,
+        )
+
+    async def _save_outcome(
+        self,
+        record: IncidentRecord,
+        *,
+        proposal: Mapping[str, Any] | None,
+        replay: Mapping[str, Any] | None,
+    ) -> None:
+        """Save it, trying again while the database is away. The incident has the result
+        already, so in the end a failure is logged and changes nothing."""
+        outcomes, key = self.outcomes, record.session_key
+        if outcomes is None or key is None:
+            return
+        try:
+            await saved_in_the_end(
+                lambda: outcomes(record, session_key=key, proposal=proposal, replay=replay),
+                what="outcome",
+                session_key=key,
+            )
+        except Exception as error:
+            log.warning(
+                "the outcome of a repair session is not saved: %s",
+                error,
+                extra={"incident": record.key, "session_key": key},
+            )
+
+    async def _move(
+        self, incident: IncidentRecord, to: IncidentState, *, detail: str, **changes: Any
+    ) -> IncidentRecord:
+        """Move the incident to what its session came to. When another process moved it
+        first, that one wins, and the session's own row still gets its outcome."""
+        try:
+            return await self.tracker.transition(incident, to, detail=detail, **changes)
+        except StaleIncidentError:
+            await self._save_outcome(
+                replace(incident, state=to, detail=detail, **changes),
+                proposal=changes.get("proposal"),
+                replay=changes.get("replay"),
+            )
+            raise
 
     async def _attempt(self, incident: IncidentRecord, logs: Iterable[str]) -> IncidentRecord:
         unhealed = functools.partial(self.tracker.transition, to=IncidentState.UNHEALED)
@@ -843,12 +903,15 @@ class HealDriver:
                     prompt=session_prompt(incident),
                     hosts=tools.hosts,
                     session_key=session_key,
+                    incident_key=incident.key,
+                    attempt=attempt,
                 )
                 result = await self.run_session(request, tools)
                 proposal = tools.proposal
             if proposal is None:
-                return await unhealed(
+                return await self._move(
                     incident,
+                    IncidentState.UNHEALED,
                     detail=f"the agent proposed no patch (session {result.status.value}: "
                     f"{result.detail[:300]})",
                 )
@@ -871,8 +934,9 @@ class HealDriver:
                 "heal attempt failed",
                 extra={"source": incident.source_key, "incident": incident.key},
             )
-            return await unhealed(
+            return await self._move(
                 incident,
+                IncidentState.UNHEALED,
                 detail=f"the heal attempt failed: {type(error).__name__}: {str(error)[:300]}",
             )
         finally:
@@ -888,7 +952,7 @@ class HealDriver:
     ) -> IncidentRecord:
         proposal_json: Mapping[str, Any] = json.loads(proposal.as_json())
         unhealed = functools.partial(
-            self.tracker.transition, incident, IncidentState.UNHEALED, proposal=proposal_json
+            self._move, incident, IncidentState.UNHEALED, proposal=proposal_json
         )
         try:
             patches = parse_patch(proposal.diff, source.key)
@@ -940,7 +1004,7 @@ class HealDriver:
             if pull is not None
             else f"{summary}; no GitHub App is set up, so the patch waits on the incident"
         )
-        return await self.tracker.transition(
+        return await self._move(
             incident,
             state,
             detail=detail,

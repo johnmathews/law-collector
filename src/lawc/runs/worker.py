@@ -58,6 +58,7 @@ from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.config import Settings
 from lawc.fetch import HostPolicy
 from lawc.healer.incidents import IncidentTracker
+from lawc.healer.metrics import AGENT, show_agent
 from lawc.health.metrics import restore_last_good, restore_verdicts
 from lawc.metrics import start_metrics_server
 from lawc.runs.jobs import (
@@ -351,6 +352,28 @@ async def sources_shown(
 
 
 @contextlib.asynccontextmanager
+async def agent_shown(
+    sessions: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    every: float = PORTALS_SECONDS,
+) -> AsyncIterator[None]:
+    """Keep the repair agent's figures right while the worker runs (`lawc.healer.metrics`),
+    also while the agent is off. The first reading is done before any job starts, so a new
+    worker knows from its start that the money is spent. Until a first reading works, as while
+    the database is away, "budget exhausted" is 0, so that alert can end and come again."""
+    hanging: set[asyncio.Task[object]] = set()
+    failing: set[str] = set()
+
+    async def show() -> None:
+        reading = show_agent(sessions, settings)
+        await _read_or_log("repair agent's figures", reading, hanging, failing)
+
+    await show()
+    async with _repeated(show, every, "lawc agent"):
+        yield
+
+
+@contextlib.asynccontextmanager
 async def documents_counted(
     sessions: async_sessionmaker[AsyncSession],
     sources: Iterable[RegisteredSource],
@@ -487,6 +510,7 @@ async def run_worker(
         PORTALS_READ.labels(what).set(0)
     SOURCES.show([], read_at=0)
     DOCUMENT_COUNTS.show([], read_at=0)
+    AGENT.show([], read_at=0)
     show_facts(registry)  # from the settings, so also while the database is away
     server = start_metrics_server(settings.metrics_port)
     try:
@@ -515,6 +539,7 @@ async def run_worker(
             health_shown(environment.session_factory, enabled),
             portals_shown(environment.session_factory, policies),
             sources_shown(environment.session_factory, registry, policies),
+            agent_shown(environment.session_factory, settings),
             documents_counted(environment.session_factory, registry),
             app.open_async(),
         ):

@@ -44,6 +44,8 @@ HEALER_TABLES = {"agent_session"}
 WEBHOOK_TABLES = {"watch", "webhook_delivery", "webhook_attempt", "webhook_dispatch_state"}
 # Migration 0007 adds the healer's incidents (W12).
 INCIDENT_TABLES = {"incident"}
+# Migration 0011 (W69): the repair agent's steps.
+AGENT_RECORD_TABLES = {"agent_step"}
 # Migration 0009 adds the pace of each portal and the record of its answers (W61).
 FETCH_PACE_TABLES = {"fetch_host", "fetch_host_event", "fetch_slot", "fetch_issue"}
 # Migration 0008 adds accounts, their web sessions and sign-in attempts (W17).
@@ -112,7 +114,8 @@ def test_offline_sql_creates_the_extension_and_every_table(
     sql = config.output_buffer.getvalue()
     assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
     tables = M1_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES | WEBHOOK_TABLES
-    for table in tables | INCIDENT_TABLES | ACCOUNT_TABLES | FETCH_PACE_TABLES:
+    tables |= INCIDENT_TABLES | ACCOUNT_TABLES | FETCH_PACE_TABLES | AGENT_RECORD_TABLES
+    for table in tables:
         assert f"CREATE TABLE {table} " in sql, table
 
 
@@ -126,7 +129,7 @@ def test_upgrade_downgrade_upgrade(
     # Migration 0002 adds procrastinate's queue tables (W5), 0003 the staging table (W6),
     # 0004 the API's keys and usage (W13), 0005 the agent's budget record (W11), 0006
     # watches and webhook deliveries (W15), 0007 the healer's incidents (W12), 0008
-    # accounts (W17), 0009 the pace of each portal (W61).
+    # accounts (W17), 0009 the pace of each portal (W61), 0011 the agent's steps (W69).
     assert upgraded["tables"] == (
         M1_TABLES
         | QUEUE_TABLES
@@ -137,6 +140,7 @@ def test_upgrade_downgrade_upgrade(
         | INCIDENT_TABLES
         | ACCOUNT_TABLES
         | FETCH_PACE_TABLES
+        | AGENT_RECORD_TABLES
         | {"alembic_version"}
     )
     assert "vector" in upgraded["extensions"]
@@ -449,6 +453,45 @@ def test_0006_gives_each_watch_its_fairness_state(
     assert "(watch_id, id)" in index and "WHERE" in index and "'pending'" in index
     command.downgrade(config, "0005")
     assert not _schema(empty_database_url)["tables"] & WEBHOOK_TABLES
+
+
+def test_0011_keeps_the_sessions_of_before_and_their_money(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "0010")
+    engine = create_engine(_sync_url(empty_database_url), poolclass=NullPool)
+    money = text("SELECT status, spent_usd FROM agent_session WHERE session_key = 'before'")
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO agent_session (session_key, source_key, model, month, status, "
+                    "monthly_cap_usd, session_cap_usd, reserved_usd, spent_usd, started_at, "
+                    "finished_at) VALUES ('before', 'nl_bwb', 'm', '2026-12-01', 'finished', "
+                    "50, 5, 5, 1.25, now(), now())"
+                )
+            )
+        command.upgrade(config, "0011")
+        with engine.begin() as conn:
+            row = conn.execute(
+                text("SELECT ended, attempt, steps, steps_missing, spent_is_cap FROM agent_session")
+            ).one()
+            assert tuple(row) == (None, None, 0, 0, False)
+            conn.execute(
+                text(
+                    "INSERT INTO agent_step (session_id, nth, at, content) "
+                    "SELECT id, 1, now(), '{}' FROM agent_session"
+                )
+            )
+        command.downgrade(config, "0010")
+        assert not _schema(empty_database_url)["tables"] & AGENT_RECORD_TABLES
+        with engine.connect() as conn:
+            assert [str(value) for value in conn.execute(money).one()] == ["finished", "1.250000"]
+        command.upgrade(config, "0011")
+        assert _schema(empty_database_url)["tables"] >= AGENT_RECORD_TABLES
+    finally:
+        engine.dispose()
 
 
 def _diff(connection: Connection, metadata: MetaData) -> list[object]:
