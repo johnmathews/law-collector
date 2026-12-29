@@ -44,6 +44,8 @@ class Older:
     since: list[datetime] = field(default_factory=list)
     skipped: dict[str, int] = field(default_factory=dict)
     broken: Exception | None = None
+    paused: str | None = None
+    """The document whose download is answered with 503 and `headers`."""
 
 
 @pytest.fixture
@@ -97,6 +99,9 @@ def env(run_env: RunEnvironment, toy_api: "ToyApi", older: Older) -> RunEnvironm
             toy_api.requests.append(request)
             status = older.statuses.get(int(request.url.path.rpartition("/")[2]), 200)
             return httpx2.Response(status, json={}, headers=older.headers if status != 200 else {})
+        if request.url.path == f"/docs/{older.paused}.json":
+            toy_api.requests.append(request)
+            return httpx2.Response(503, headers=older.headers)
         return await toy_api.handle(request)
 
     return replace(run_env, clock=ManualClock(), transport=httpx2.MockTransport(handle))
@@ -476,16 +481,26 @@ async def test_a_mistake_in_a_collectors_look_back_does_not_lose_the_day(
     assert "KeyError" in (await looked(env, outcome))["error"]
 
 
+@pytest.mark.parametrize("where", ["list", "document"])
 async def test_a_long_pause_asked_in_the_look_back_ends_only_the_look_back(
-    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+    where: str, env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
 ) -> None:
+    """The answer that asks for the pause is a failure like another. The next request is the
+    one that is not sent, and that must not fail the run."""
     toy_api.add("NEW")
-    older.batches, older.statuses = [["A"]], {0: 503}
-    older.headers = {"Retry-After": str(24 * 3600)}
+    offer(toy_api, "B")
+    older.batches, older.headers = [["A", "B"]], {"Retry-After": str(24 * 3600)}
+    if where == "list":
+        older.statuses = {0: 503}
+    else:
+        older.paused = "A"
     outcome = await collect()
     assert outcome.run.status == "succeeded"
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
     assert await published(env) == ["NEW"]
-    assert (await looked(env, outcome))["error"]
+    error = (await looked(env, outcome))["error"]
+    assert ("PauseTooLongError" in error) is (where == "document")
+    assert downloads(toy_api) == (["NEW"] if where == "list" else ["NEW", "A"])
 
 
 @pytest.mark.parametrize("where", ["list", "document"])
