@@ -16,11 +16,11 @@ from sqlalchemy.ext.asyncio import create_async_engine as _create_async_engine
 
 from lawc.config import Settings, get_settings
 from lawc.db.models.accounts import Account, AccountSession, LoginAttempt
+from lawc.db.models.api import ApiKey
 
 ASYNC_DRIVER = "postgresql+psycopg"
-_ACCOUNT_TABLE = re.compile(
-    rf"\b({'|'.join(model.__tablename__ for model in (Account, AccountSession, LoginAttempt))})\b"
-)
+_ACCOUNT_TABLES = (Account, AccountSession, LoginAttempt, ApiKey)
+_ACCOUNT_TABLE = re.compile(rf"\b({'|'.join(model.__tablename__ for model in _ACCOUNT_TABLES)})\b")
 
 
 def async_database_url(url: str) -> str:

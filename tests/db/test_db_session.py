@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from lawc.config import Settings
 from lawc.db.models import Source
 from lawc.db.models.accounts import Account, AccountSession, LoginAttempt
+from lawc.db.models.api import ApiKey
 from lawc.db.session import async_database_url, create_engine, create_session_factory
 
 
@@ -137,7 +138,7 @@ async def test_an_error_about_the_failed_write_does_not_repeat_it(session: Async
     nothing_private(caught.value)
 
 
-@pytest.mark.parametrize("table", ["account_session", "login_attempt"])
+@pytest.mark.parametrize("table", ["account_session", "login_attempt", "api_key"])
 async def test_the_other_account_tables_are_covered(table: str, session: AsyncSession) -> None:
     now = datetime.now(UTC)
     if table == "account_session":
@@ -150,6 +151,8 @@ async def test_the_other_account_tables_are_covered(table: str, session: AsyncSe
                 user_agent="the-browser",
             )
         )
+    elif table == "api_key":
+        session.add(ApiKey(prefix="the-token", key_sha256=OTHER, owner=EMAIL, label="the-browser"))
     else:
         session.add(
             LoginAttempt(
