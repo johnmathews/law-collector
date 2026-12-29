@@ -1,6 +1,6 @@
 # Data model
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -9,7 +9,7 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migrations `0001` and `0003` to `0010`. Migration `0002` adds the job queue's own tables
+> migrations `0001` and `0003` to `0011`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
 > which are not models; `0003` adds `staged_item`, where a run stages what it found
 > until [the pipeline](pipeline.md) judges and publishes it; `0004` adds `api_key` and
@@ -21,7 +21,8 @@
 > one broken source being healed ([repair agent §9](repair-agent.md#9-incidents)), and
 > lets `fetch_state.last_outcome` hold `no_content`; `0008` adds `account`,
 > `account_session` and `login_attempt`, the web app's accounts, sessions and sign-in
-> attempts, and `api_key.account_id` ([web app](web-app.md)). Why the model looks like this:
+> attempts, and `api_key.account_id` ([web app](web-app.md)); `0011` adds `agent_step` and
+> what a repair session did to `agent_session`. Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -220,7 +221,8 @@ database.
 | `account_session` | One signed-in browser: `account_id`, `token_sha256` (the SHA-256 of the cookie's token, never the token), `created_at`, `expires_at` (the absolute end), `last_seen_at` (written at most once a minute), `revoked_at`, `user_agent` | `token_sha256` unique, lowercase hex; ends after it starts; `user_agent` at most 200 characters; `account_id` indexed ([web app §4](web-app.md#4-sessions)) |
 | `login_attempt` | One sign-in attempt that checked a password: `email` (lowercased, as typed), `client_ip` (the throttling key: an IPv4 address or an IPv6 /64 network), `attempted_at`, `succeeded` (recorded false before the check, set true on a match) | indexes on (`email`, `attempted_at`) and (`client_ip`, `attempted_at`) for throttling; a throttled attempt is not recorded; rows past the window are pruned ([web app §6](web-app.md#6-sign-in-throttling)) |
 | `api_usage` | A key's requests on one UTC day: `requests` (counted toward the quota) and `throttled` (refused with a 429) | Key (`api_key_id`, `day`); counts not negative; one atomic upsert per request ([API §4.3](api.md#43-the-usage-table)) |
-| `agent_session` | One repair-agent session, or one refused: `session_key`, `source_key`, `model`, `month` (the first day of the UTC month it counts against), the caps in force, `reserved_usd` (the session cap while running), `spent_usd` (the proxy's committed amount: the metered spend plus the worst case of any request in flight when the session stopped, or the whole cap when that is unknown), `refusal_reason` | `session_key` unique; `month` the first of a month, indexed; money `NUMERIC(12,6)`, not negative; `finished_at` set exactly when the status is not `running`; `spent_usd` set exactly when it is `finished` or `failed`; a refusal has a reason and reserves nothing ([repair agent §7](repair-agent.md#7-budget)) |
+| `agent_session` | One repair-agent session, or one refused: `session_key`, `source_key`, `model`, `month` (the first day of the UTC month it counts against), the caps in force, `reserved_usd` (the session cap while running), `spent_usd` (the proxy's committed amount: the metered spend plus the worst case of any request in flight when the session stopped, or the whole cap when that is unknown), `spent_is_cap` (true: the real cost is not known), `refusal_reason`; `incident_id` and `attempt`; `ended` and `ended_detail` (how the session ended); `outcome` and `outcome_detail` (the state it left the incident in, and why), `proposal` and `replay`, `pr_number`, `pr_url`; `model_calls` and the four token counts; `steps` and `steps_missing`; `texts_deleted_at` | `session_key` unique; `incident_id` a foreign key, indexed; `ended` only when settled; NULL is not known, also for sessions from before `0011`; `month` the first of a month, indexed; money `NUMERIC(12,6)`, not negative; `finished_at` set exactly when the status is not `running`; `spent_usd` set exactly when it is `finished` or `failed`; a refusal has a reason and reserves nothing ([repair agent §7](repair-agent.md#7-budget)) |
+| `agent_step` | One step of a repair session, as the runner reported it: `nth` (from 1), `at`, `content` (JSON) | Key (`session_id`, `nth`); goes with its session, and after 90 days ([repair agent §7.1](repair-agent.md#71-the-record-of-a-session)) |
 | `incident` | One broken source being healed: `key` (such as `20261215-3fa9c1`, in branch names), `source_key`, `state`, `run_id` (the run that opened it) and `last_run_id` (the latest failure that joined it), `reason` and `checks` (the triage's), `route`, `attempts` and `session_key` (the latest agent session), `detail` (why it is in its state), `proposal` and `replay` (the agent's accepted patch and the host's replay of it, JSON), `branch`, `pr_number`, `pr_url`, `opened_at`, `updated_at` (a joining run moves it too), `closed_at`, `investigating_since` (when the current agent session started) | `key` unique; a partial unique index on `source_key` where the state is not `healed` (`ix_incident_source_key_active`): at most one active incident per source; `closed_at` set exactly when `healed`; `investigating_since` set exactly when `investigating` (an incident past twice the session timeout has lost its session); `updated_at` no earlier than `opened_at`; `checks` a JSON array; `attempts` not negative; a pull request only with a branch; both runs are foreign keys to `run` ([repair agent §9](repair-agent.md#9-incidents)) |
 | `fetch_host` | The pace of one portal: `rate_per_minute` (what the owner set; NULL: the start rate), `held_per_minute` (the last rate that held), `trial_since`, `changed_at`, `slow_until`, `paused_until` with `pause_reason`, `last_at` (the last request of any process), `closed_at` with `closed_by` and `closed_reason`, `opened_at` | Key `host`, lowercase; closed says who and why. No check on the rate: a wrong one counts as the start rate ([fetch layer §3.1](fetch-layer.md#31-one-pace-per-host)) |
 | `fetch_host_event` | Each change of a portal's pace: `kind`, `old_rate`, `new_rate`, `who`, `why`, `at`; `origin` for what was known before `0009` | `who` and `why` not empty; `origin` exactly when the kind is `known` |
@@ -248,6 +250,8 @@ can add or remove one in a single transaction):
 | `watch.status` | `active`, `disabled` (after a 410 or about three days of failures; stays disabled) |
 | `webhook_delivery.status` | `pending`, `succeeded`, `failed` (out of attempts, or a 410), `cancelled` (the watch was disabled or deleted, its key revoked, or the event's work or version withdrawn since) |
 | `agent_session.status` | `running` (its cap reserved), `finished`, `failed` (both settled with the proxy's committed amount), `refused` (would have crossed the monthly cap; no container started) |
+| `agent_session.ended` | `finished`, `failed`, `timeout`, `stopped` (its worker stopped) |
+| `agent_session.outcome` | the states of `incident.state` |
 | `incident.state` | `open`, `investigating`, `fix_proposed`, `partly_healed`, `unhealed`, `healed` (final) ([repair agent §9](repair-agent.md#9-incidents)) |
 
 `FetchStateRepository.record_fetch` upserts a URL's state. An `ok` replaces the
@@ -313,7 +317,8 @@ Verified on 2026-12-28 against Postgres 17.12 (pgvector 1.0.0) in the local stac
   with 20 concurrent requests admitting exactly the quota (`tests/api`)
 - `agent_session`: reservations, refusals at the monthly cap, settlement, concurrent
   reservations of which only those that fit are admitted, and its constraints
-  (`tests/healer/test_budget.py`)
+  (`tests/healer/test_budget.py`); and what a session did, what came of it, the limits and the
+  term of its texts (`tests/healer/test_record.py`)
 - `incident`: one active incident per source, compare-and-set moves, the whole
   record round-tripping, and a lost session's incident found by `investigating_since`
   and swept to `unhealed` (`tests/healer/test_incidents.py`)

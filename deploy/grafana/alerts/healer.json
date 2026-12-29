@@ -246,6 +246,86 @@
           "notification_settings": {
             "receiver": "Pushover"
           }
+        },
+        {
+          "uid": "lawc-healer-half-spent",
+          "title": "law-collector: repair agent at half of its month's money",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max(max_over_time(lawc_healer_month_usd{figure=\"spent\"}[10m])) and on () (max(max_over_time(lawc_healer_month_usd{figure=\"spent\"}[10m])) >= max(max_over_time(lawc_healer_month_usd{figure=\"cap\"}[10m])) / 2)",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "the repair agent has spent {{ with $values.A }}${{ printf \"%.2f\" .Value }}{{ else }}[no data]{{ end }} this month, half of its cap or more: look whether its sessions are worth it (lawc agent list, or the row \"Repair agent\" in Grafana)",
+            "description": "lawc_healer_month_usd is this UTC month's money of the repair agent, the sum that the cap is checked against (law-collector docs/health.md section 7.3). Sent once a month: the query has a value from half of the cap on, and looks ten minutes back, so a deploy does not send it again. The agent goes on; LAWC_HEALER_ENABLED=false stops it. It resolves when the month ends. No data is OK."
+          },
+          "notification_settings": {
+            "receiver": "Pushover"
+          }
         }
       ]
     }

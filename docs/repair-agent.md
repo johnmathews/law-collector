@@ -1,6 +1,6 @@
 # The repair agent: its sandbox, incidents and pull requests
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the tools](../tests/healer/test_tools.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (§7: [the record](../tests/healer/test_record.py), [the budget](../tests/healer/test_budget.py)), 2026-12-28 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the tools](../tests/healer/test_tools.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
 
 > Purpose
 >
@@ -351,15 +351,59 @@ keeps the record in the `agent_session` table ([data model](data-model.md#7-tabl
   (section 4): the metered spend, plus the worst case of any request still in flight
   when the session was stopped, whether it finished or failed. When that cannot be read,
   it records the whole session cap.
-- **A session left `running`** by a crash keeps its reservation. The next reservation
-  marks such a row `failed` with its whole cap spent, once it is twice the session timeout
-  old.
+- **When the database is away** at the end of a session, the settlement is tried again every
+  10 seconds for five minutes, so the measured cost is not lost. After that, or when the
+  worker is stopping, the row stays `running`.
+- **A session left `running`** by a crash keeps its reservation. The worker marks such a row
+  `failed`, stopped, with its whole cap spent, once it is twice the session timeout old: it
+  looks every 30 seconds, and so does every reservation.
 - **The alert.** The gauge `lawc_healer_agent_budget_exhausted` (no labels) is 1 while
   this month's spend plus one session cap would exceed the monthly cap, so no further
   session can start, and 0 otherwise. It is set by every reservation, refusal and
-  settlement, and by `AgentBudget.refresh`, which the worker calls at start (W12). The
+  settlement, and by `AgentBudget.refresh`, which the worker calls at its start and every 30
+  seconds. The
   Grafana rule "law-collector: agent budget exhausted" pages the owner
   ([health checks §7.3](health.md#73-the-healers-metrics-a-contract-for-w11-and-w12)).
+
+### 7.1 The record of a session
+
+Everything a session did can be read afterwards ([the design](specs/261229-repair-agent-record.md)).
+`lawc.healer.record` writes it, also for a session that failed, ran out of time or lost its worker.
+
+| What | Where | How long |
+| --- | --- | --- |
+| source, incident, attempt, start, end, how it ended, outcome with its reason, pull request, calls, tokens, cost | the session's row in `agent_session` | for good |
+| each step: what the agent said, each tool call and its answer | `agent_step` | 90 days |
+| the patch and the replay of each fixture | the session's row, and the incident's | 90 days; an incident that is not closed keeps its copy |
+
+- **The steps are saved within two seconds** while the session runs, so a killed worker leaves
+  what was done until then. When the database is away, the session goes on and the steps wait in
+  memory.
+- **The limits:** 2,000 characters a text (the runner cuts it), 2,000 steps and 2 MiB a session.
+  Past them, or when the database stays away, a step is only counted, and the record says how many
+  are missing.
+- **Each attempt has its own row.** The incident shows the latest attempt; an earlier one stays
+  beside its session.
+- **After `LAWC_HEALER_TEXT_DAYS` days** the worker's hourly housekeeping deletes the texts, and the
+  row says when.
+- **The texts go nowhere else.** No log line, metric or panel holds one, also not through a database
+  error, which quotes its values: only its type is logged. The pull request holds what section 10
+  says, and nothing from the steps.
+- **Tokens and calls** come from the proxy's log. When it cannot be read they are unknown, and the
+  cost is the whole cap.
+
+To read it, on the server ([operations §7](operations.md#7-the-repair-agent)):
+
+| Command | What it prints |
+| --- | --- |
+| `lawc agent list [--last N]` | the sessions, newest first: outcome, time, cost, pull request |
+| `lawc agent show 13` | one session: outcome, cost, tokens and a line per step |
+| `lawc agent show 13 --full` | every text whole, as saved |
+| `lawc agent show 13 --patch` | the patch and the replay of each fixture as well |
+
+The commands replace control characters in the texts, so a page the agent read cannot steer the
+terminal. Grafana shows the money and the last 10 sessions
+([health checks §7.3](health.md#73-the-healers-metrics-a-contract-for-w11-and-w12)).
 
 ## 8. Settings and operation
 
@@ -375,6 +419,7 @@ keeps the record in the `agent_session` table ([data model](data-model.md#7-tabl
 | `LAWC_HEALER_EGRESS_NETWORK` | `bridge` | the Docker network the proxy reaches the internet on |
 | `LAWC_HEALER_SESSION_TIMEOUT_SECONDS` | `1800` | a session still running after this is killed; an incident `investigating` for twice this has lost its session and is swept to `unhealed` (section 9; the "repair session lost" alert's 3600 s assumes the default) |
 | `LAWC_HEALER_MAX_TURNS` | `60` | the agent's turn limit |
+| `LAWC_HEALER_TEXT_DAYS` | `90` | days a session's steps, patch and replay are kept (section 7.1) |
 | `LAWC_HEALER_BUNDLE_DIR` | empty | where bundles are written: a path the worker and the Docker host both see at the same place |
 | `LAWC_HEALER_GITHUB_APP_ID` | empty | the GitHub App's id (section 10.3); set all three App settings or none |
 | `LAWC_HEALER_GITHUB_INSTALLATION_ID` | empty | the App's installation on this repository |

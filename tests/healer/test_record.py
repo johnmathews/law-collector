@@ -331,6 +331,7 @@ async def test_without_the_database_memory_is_bounded_and_the_cost_still_arrives
     sessions: Sessions, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(sandbox, "SETTLE_AGAIN_SECONDS", 0.05)
+    monkeypatch.setattr(sandbox, "SETTLE_FOR_SECONDS", 10.0)
     away = Away(sessions, away=False)
     logs: list[StepLog] = []
 
@@ -393,7 +394,7 @@ async def test_a_settlement_that_never_arrives_is_an_error_and_the_row_stays_res
 
 
 async def test_a_worker_that_stops_without_a_database_stops_at_once(
-    sessions: Sessions, caplog: pytest.LogCaptureFixture
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     away = Away(sessions, away=False)
 
@@ -401,10 +402,11 @@ async def test_a_worker_that_stops_without_a_database_stops_at_once(
         away.away = True
 
     stub = Stub([says(MARK)], asyncio.CancelledError(), then=gone)
-    async with asyncio.timeout(5):
-        with pytest.raises(asyncio.CancelledError), caplog.at_level(logging.DEBUG):
-            await run(sessions, stub, budget=budget_of(the(away)))
-    assert "not settled yet" in caplog.text
+    monkeypatch.setattr(sandbox, "SETTLE_AGAIN_SECONDS", 1.0)
+    monkeypatch.setattr(sandbox, "SETTLE_FOR_SECONDS", 3.0)
+    with pytest.raises(asyncio.CancelledError), caplog.at_level(logging.DEBUG):
+        await run(sessions, stub, budget=budget_of(the(away)))
+    assert caplog.text.count("not settled yet") == 1
     assert MARK not in caplog.text
 
 

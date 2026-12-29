@@ -14,6 +14,9 @@ from typing import Any
 import pytest
 from prometheus_client import CollectorRegistry, Gauge
 
+from lawc.config import Settings
+from lawc.healer.metrics import OUTCOME_CODES, READ
+from lawc.healer.metrics import STATES as AGENT_STATES
 from lawc.health import HealthMetrics
 from lawc.health.causes import CAUSES
 from lawc.runs import rates_metrics
@@ -48,6 +51,7 @@ REQUIRED_RULES = {
     "law-collector: run quarantined",
     "law-collector: incident unhealed",
     "law-collector: agent budget exhausted",
+    "law-collector: repair agent at half of its month's money",
 }
 
 
@@ -676,7 +680,67 @@ def test_the_page_with_every_source_never_shows_a_key_or_a_colour_per_source() -
 def test_thousands_are_short_everywhere_but_in_the_last_hour() -> None:
     for file in (EVERY, ONE):
         for panel in _panels(file):
-            if panel["type"] == "barchart":
+            if panel["type"] == "barchart" and "_usd" not in str(panel["targets"]):
                 assert panel["fieldConfig"]["defaults"]["unit"] == "si: ", panel["title"]
     text = (DASHBOARDS / EVERY).read_text(encoding="utf-8")
     assert text.count('"locale"') == 1  # "in the last hour": 1,164 says more than 1.2 k
+
+
+# --- W69: the repair agent, from the tables --------------------------------------------- #
+
+
+def test_every_figure_of_the_agent_is_documented_and_read() -> None:
+    assert set(READ) <= _documented()
+    read = {n for query in _dashboard_queries() for n in METRIC.findall(query)}
+    # For a person who asks why the figures are old; the panels say it in words.
+    assert set(READ) - read == {"lawc_healer_read_timestamp_seconds"}
+
+
+def test_the_agents_panels_group_and_filter_by_labels_and_figures_that_exist() -> None:
+    code = (ROOT / "src" / "lawc" / "healer" / "metrics.py").read_text(encoding="utf-8")
+    queries = [q for q in _dashboard_queries() if set(METRIC.findall(q)) & set(READ)]
+    assert len(queries) == 13
+    for query in queries:
+        for name, label, value in re.findall(r'(lawc_healer_\w+)\{(\w+)="(\w+)"\}', query):
+            assert label in READ[name][1], query
+            assert f'"{value}"' in code, query
+        for kept, name in re.findall(r"by \(([^)]*)\) \((lawc_healer_\w+)", query):
+            assert _labels(kept) <= set(READ[name][1]), query
+
+
+def test_the_page_has_words_for_every_state_and_outcome_of_the_agent() -> None:
+    overrides = _panel("The agent now")["fieldConfig"]["overrides"]
+    assert {o["matcher"]["options"] for o in overrides} == set(AGENT_STATES)
+    table = _panel("Last 10 sessions (all of one: lawc agent show <session>)")
+    said = _codes(table, "outcome")
+    assert set(said) == set(OUTCOME_CODES.values())
+    for outcome, code in OUTCOME_CODES.items():
+        assert outcome in said[code]
+
+
+def test_a_month_without_a_session_is_never_shown_as_0_dollars() -> None:
+    panel = _panel("Spent this month")
+    assert panel["targets"][0]["expr"].endswith("or (max(lawc_healer_month_sessions) == 0) - 1")
+    [mapping] = panel["fieldConfig"]["defaults"]["mappings"]
+    assert mapping["options"]["-1"]["text"] == "none yet this month"
+    for title in ("Spent this month", "The agent now"):
+        assert "does not answer" in _panel(title)["fieldConfig"]["defaults"]["noValue"]
+
+
+def test_the_amounts_in_words_are_those_of_the_settings() -> None:
+    settings = Settings(_env_file=None)
+    cap, one = settings.healer_monthly_cap_usd, settings.healer_session_cap_usd
+    left = _panel(f"Left this month (cap ${cap:.0f})")
+    assert f"less the ${one:.0f} that a working session holds" in left["description"]
+    assert f"Below ${one:.0f} no session starts" in left["description"]
+    defaults = _panel("Spent per month")["fieldConfig"]["defaults"]
+    assert defaults["max"] == defaults["thresholds"]["steps"][1]["value"] == cap
+
+
+def test_the_alert_at_half_of_the_cap_says_the_amount_and_survives_a_deploy() -> None:
+    (rule,) = [r for r in _rules() if r["uid"] == "lawc-healer-half-spent"]
+    [query] = _queries(rule)
+    spent = 'max(max_over_time(lawc_healer_month_usd{figure="spent"}[10m]))'
+    cap = spent.replace("spent", "cap")
+    assert query == f"{spent} and on () ({spent} >= {cap} / 2)"
+    assert rule["noDataState"] == "OK"

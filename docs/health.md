@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [early rejection](../tests/health/test_health_screening.py); §6: [the jobs](../tests/runs/test_run_jobs.py); §7: [the worker](../tests/runs/test_worker.py), [the figures](../tests/runs/test_source_metrics.py); §8: [the dashboards](../tests/health/test_health_grafana.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [early rejection](../tests/health/test_health_screening.py); §6: [the jobs](../tests/runs/test_run_jobs.py); §7: [the worker](../tests/runs/test_worker.py), [the figures](../tests/runs/test_source_metrics.py); §7.3: [the repair agent](../tests/healer/test_record.py); §8: [the dashboards](../tests/health/test_health_grafana.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -491,6 +491,20 @@ that runs the healer, exposes them with exactly these names and labels:
 | `lawc_healer_incidents` | gauge | `source`, `state` | incidents now in each state (`open`, `investigating`, `fix_proposed`, `unhealed`, `partly_healed`, `healed`) | W12 |
 | `lawc_healer_investigating_since_timestamp_seconds` | gauge | `source` | when the source's current repair session started (Unix time), or 0 when none is `investigating` | W12 |
 | `lawc_healer_agent_budget_exhausted` | gauge | none | 1 when this month's agent spend has reached the cap, else 0 | W11 |
+| `lawc_healer_state` | gauge | `state` | 1 for what the agent does now: `off`, `ready`, `working`, or `spent` (no session fits in this month's money) | W69 |
+| `lawc_healer_month_usd` | gauge | `figure` | this UTC month's money: `spent` by settled sessions, `held` by a running one, `left`, and the `cap` | W69 |
+| `lawc_healer_month_sessions` | gauge | none | sessions started this UTC month, refused ones aside | W69 |
+| `lawc_healer_spent_usd` | gauge | `month` | what each month's sessions cost, from the month of the first one, at most 12 | W69 |
+| `lawc_healer_recent_id` | gauge | `nth`, `source`, `incident` | the number of each of the newest 10 sessions, `01` the newest | W69 |
+| `lawc_healer_recent` | gauge | `nth`, `figure` | of those sessions: `started`, `seconds`, `attempt`, `outcome`, `steps`, `tokens`, `spent_usd`, `pull_request`; what is not known is absent | W69 |
+| `lawc_healer_read_timestamp_seconds` | gauge | none | when the worker last read the figures of W69; 0 until it did | W69 |
+
+**The figures of W69 come from the tables** (`lawc.healer.metrics`). The worker reads them at its
+start and every 30 seconds, also while the agent is off, so a restart loses nothing. `spent` and
+`held` together are the sum that the cap is checked against: one function makes both. A lost
+session is `held` at its whole cap, then `spent`. `outcome` is a code: 1 fix proposed, 2 part of a
+fix, 3 no fix, 4 out of time, 5 failed, 6 worker stopped, 7 refused for the budget, 8 working. No
+label holds a text of a session.
 
 The worker sets both incident gauges from the `incident` table at start, after the
 queue schema wait and the sweep of lost sessions, and after every incident change. The
@@ -525,7 +539,10 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
     itself. `lawc_fetch_host_reached` is 0 when no request was recorded in 24 hours, which is not a
     rate: the page says "none recorded" and draws no line. That is also so while a run collects on
     an image from before W61, which does not record its requests.
-  - *Repair agent*: the incidents and the budget.
+  - *Repair agent*: what it does now, this month's money spent and left, the incidents by state, the
+    last 10 sessions with their outcome and cost, and the money per month with the cap as a line. A
+    month without a session says "none yet this month", not $0. Every step of a session is in
+    `lawc agent show` ([repair agent §7.1](repair-agent.md#71-the-record-of-a-session)).
 
   The bars show 14 days, and the portals' problems seven, whatever the time range. Collecting happens
   once a day, so nothing is shown per hour, except how far a run is.
@@ -534,7 +551,7 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
 - `alerts/health.json`: the alert rules, one group (`law-collector health`) in folder
   `law-collector`, evaluated every minute, each sending to the `Pushover` contact point.
 - `alerts/healer.json`: the healer's rules, one group (`law-collector healer`) in the
-  same folder, evaluated and routed the same way (the last three rows below).
+  same folder, evaluated and routed the same way (the last four rows below).
 
 **Alerting in plain words.** A Grafana alert rule runs a Prometheus query every minute
 (query `A`), tests the result against a threshold (expression `T`), and fires for each
@@ -557,6 +574,7 @@ these rules treat that as normal, except "portals not read".
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
 | law-collector: fix proposed | `lawc_healer_incidents{state="fix_proposed"}` | above 0 | review the agent's pull request; it never merges itself |
 | law-collector: incident partly healed | `lawc_healer_incidents{state="partly_healed"}` | above 0 | review the agent's draft pull request, and fix the fields still failing by hand |
+| law-collector: repair agent at half of its month's money | `lawc_healer_month_usd`, `spent` against `cap` | half of the cap or more ($25) | look with `lawc agent list` whether the sessions are worth it. The agent goes on. It comes once a month: the query looks ten minutes back, so a deploy does not send it again |
 | law-collector: repair session lost | seconds since `lawc_healer_investigating_since_timestamp_seconds` | more than 3600 | the worker is hung or can't reach Postgres ([§7.3](#73-the-healers-metrics-a-contract-for-w11-and-w12)) |
 
 The held rule is not in the M1 plan's list; it is there because a held run publishes
