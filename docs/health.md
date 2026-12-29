@@ -424,8 +424,8 @@ seconds, for every registered source, scheduled or not:
 
 **How it behaves:**
 
-- **A source adds 71 series and 2 per document type** with W67, whatever happens: 109 for nl_bwb, the
-  most. A place in a list is a label (`nth`), never a run's id.
+- **A source adds 69 series, 1 per portal and 2 per document type** with W67, whatever happens: 109
+  for nl_bwb, the most. A place in a list is a label (`nth`), never a run's id.
 - **The hourly count has a loop of its own.** The worker's start and stop, its runs and the readings
   of every 30 seconds never wait for it. The database ends it after 50 seconds, for that transaction
   only, and the worker gives it up after 60. The last counts then stay, with their time, and it tries
@@ -449,7 +449,10 @@ seconds, for every registered source, scheduled or not:
 - **A run that succeeded and has no verdict** is being published. After a day it counts as `stopped`.
   One that failed or was cancelled without a verdict counts as `stopped` at once.
 - **A run whose process was killed** still says `running` in its row. It counts as going on only while
-  the source's run lock is held, and as `stopped` once the source's next run closes it.
+  the source's run lock is held (also by another command that takes it, such as `lawc compare`), and as
+  `stopped` once the source's next run or `lawc runs cancel` closes it. It counts on the day it was
+  closed. How long it took and what it read were never written down, so `lawc_source_recent` has no
+  `seconds`, `documents` or `failed` for it.
 - **A run released later** counts its changes on the day it ended. Released after 14 days, they never
   show.
 - **Documents read twice count twice**: `--reuse-run` continues a stopped backfill, and

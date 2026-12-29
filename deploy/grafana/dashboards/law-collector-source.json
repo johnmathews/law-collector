@@ -415,7 +415,7 @@
       "id": 5,
       "type": "stat",
       "title": "Documents",
-      "description": "Those that are not withdrawn. Counted once an hour.",
+      "description": "Those that are not withdrawn. Counted once an hour; \"not yet\" until the first count after a restart.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -432,7 +432,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(lawc_source_documents{source=\"$source\"})",
+          "expr": "sum(lawc_source_documents{source=\"$source\"}) or max(lawc_source_info{source=\"$source\"}) * 0 - (max(lawc_source_counted_timestamp_seconds) == bool 0)",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -447,7 +447,17 @@
             "mode": "fixed",
             "fixedColor": "text"
           },
-          "noValue": "not yet"
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "index": 0,
+                  "text": "not yet"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -486,7 +496,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(lawc_source_texts{source=\"$source\"})",
+          "expr": "sum(lawc_source_texts{source=\"$source\"}) or max(lawc_source_info{source=\"$source\"}) * 0 - (max(lawc_source_counted_timestamp_seconds) == bool 0)",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -501,7 +511,17 @@
             "mode": "fixed",
             "fixedColor": "text"
           },
-          "noValue": "not yet"
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "index": 0,
+                  "text": "not yet"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -536,7 +556,7 @@
       "id": 8,
       "type": "table",
       "title": "Document types",
-      "description": "The documents that are not withdrawn, by type, counted once an hour. The portal's own name is what the API calls the type. Other: types that the source's settings do not name yet.",
+      "description": "The documents that are not withdrawn, by type, counted once an hour. Name in the API: what the API calls the type. Other: types that the source's settings do not name yet.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -592,7 +612,7 @@
             },
             "renameByName": {
               "type_name": "type",
-              "type": "the portal's own name",
+              "type": "name in the API",
               "Value #d": "documents",
               "Value #t": "texts"
             }
@@ -660,7 +680,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "the portal's own name"
+              "options": "name in the API"
             },
             "properties": [
               {
@@ -686,7 +706,7 @@
       "id": 9,
       "type": "table",
       "title": "Its last 10 runs",
-      "description": "The newest first. Took: from the start to the end of collecting; empty when the run's process was killed. Changed: published changes, so 0 for a run that was not published.",
+      "description": "The newest first. Took: from the start to the end of collecting; documents and failed: what it read and could not read. All three are empty when the run's process was killed, because nobody wrote them down. Changed: published changes, so 0 for a run that was not published.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1449,7 +1469,7 @@
       "id": 22,
       "type": "barchart",
       "title": "Backfills and corrections, documents per day",
-      "description": "Documents of backfills and corrections, on the day the run ended. One that is still going on is in \"Being collected now\". Documents that are read a second time count twice: when a stopped backfill is continued, or a rejected one is read again from its stored files.",
+      "description": "Documents of backfills and corrections, on the day the run ended. One that is still going on is in \"Being collected now\" on the page with every source. Documents that are read a second time count twice: when a stopped backfill is continued, or a rejected one is read again from its stored files.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

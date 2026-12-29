@@ -978,6 +978,11 @@ async def test_the_worker_reads_every_registered_source_at_its_start(
     async def schema_ready(conninfo: str) -> None:
         read = REGISTRY.get_sample_value("lawc_source_read_timestamp_seconds")
         assert read == 0, "nothing is read yet"
+        # What each source is needs no database, which can be away for long here.
+        for source in (key, f"{key}_off"):
+            portal = {"source": source, "portal": "toy.example.test"}
+            assert REGISTRY.get_sample_value("lawc_source_portal", portal) == 1
+        assert REGISTRY.get_sample_value("lawc_source_counted_timestamp_seconds") == 0
 
     monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: _NoWorkers())
     monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
@@ -1021,21 +1026,6 @@ async def test_a_reading_of_the_sources_that_fails_is_logged_once(
 # --- W67: what each source is, and the hourly count of its documents -------------------- #
 
 COUNTED_AT = "lawc_source_counted_timestamp_seconds"
-
-
-async def test_what_a_source_is_shows_before_the_database_answers(
-    empty_database_url: str, tmp_path: Path, toy: RegisteredSource
-) -> None:
-    key = f"facts_{uuid.uuid4().hex[:8]}"
-    source = _toy_copy(toy.path, tmp_path / key, key, enabled=False)
-    engine = create_async_engine(empty_database_url, poolclass=NullPool)
-    try:
-        async with worker_module.sources_shown(async_sessionmaker(engine), [source], []):
-            pass
-    finally:
-        await engine.dispose()
-    portal = {"source": key, "portal": "toy.example.test"}
-    assert REGISTRY.get_sample_value("lawc_source_portal", portal) == 1
 
 
 async def test_the_documents_are_counted_at_the_start_and_again(

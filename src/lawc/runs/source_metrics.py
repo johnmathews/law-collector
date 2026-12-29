@@ -44,6 +44,7 @@ from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.rates import AMSTERDAM
 from lawc.runs.reparse import REPARSE_OF
+from lawc.runs.service import ABANDONED
 
 DAYS = 14
 RECOUNT = timedelta(minutes=10)
@@ -565,7 +566,11 @@ async def _recent(
     session: AsyncSession, keys: Collection[str], figures: SourceFigures, now: datetime
 ) -> list[Sample]:
     """The newest runs of each source. The label is a place in the list and not a run id, so a
-    new run makes no new series."""
+    new run makes no new series.
+
+    A run writes its counts and its end when it stops. One whose process was killed wrote
+    neither (its stats have no route): the source's next run or a person closed its row later.
+    So how long it took and what it read are not known, and have no series."""
     newest = (
         select(
             Run.id,
@@ -578,6 +583,10 @@ async def _recent(
             Run.changed_count,
             Run.failed_count,
             Run.stats.has_key(CORRECTS).label("corrects"),
+            or_(
+                Run.error == ABANDONED,
+                and_(Run.status == RunStatus.CANCELLED, ~Run.stats.has_key("route")),
+            ).label("closed_later"),
         )
         .where(Run.source_id == Source.id)
         .order_by(Run.started_at.desc(), Run.id.desc())
@@ -597,17 +606,18 @@ async def _recent(
             result = GOING_ON if run.at_work else STOPPED
         else:
             result = _result(run, now) or GOING_ON
-        staged = figures.counted.get(run.id) if result == GOING_ON else None
         values = {
             "run": run_code(run.id, CORRECTION if run.corrects else run.kind.value, result),
             "started": run.started_at.timestamp(),
-            "documents": staged.documents if staged else run.parsed_count,
             "changed": run.changed_count if run.verdict is RunVerdict.PUBLISHABLE else 0,
-            "failed": run.failed_count,
         }
-        # Nobody knows how long a run took whose process was killed.
-        if (until := run.finished_at or (now if result == GOING_ON else None)) is not None:
-            values["seconds"] = (until - run.started_at).total_seconds()
+        if run.finished_at is not None and not run.closed_later:
+            values["seconds"] = (run.finished_at - run.started_at).total_seconds()
+            values |= {"documents": run.parsed_count, "failed": run.failed_count}
+        elif result == GOING_ON:
+            values["seconds"] = (now - run.started_at).total_seconds()
+            if (staged := figures.counted.get(run.id)) is not None:
+                values["documents"] = staged.documents
         places[run.key] += 1
         nth = f"{places[run.key]:02}"
         samples += [

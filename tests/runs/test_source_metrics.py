@@ -4,7 +4,8 @@ from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from prometheus_client import generate_latest
@@ -19,7 +20,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
-from lawc.collectors.registry import RegisteredSource
+from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.db.models import (
     Expression,
     RawSnapshot,
@@ -34,8 +35,10 @@ from lawc.db.models import (
 )
 from lawc.db.models.fetch import FetchHost, FetchSlot
 from lawc.db.models.staging import StagedItem, StagedItemKind
+from lawc.runs.cancel import cancel_run
 from lawc.runs.locking import SourceLock, source_lock
 from lawc.runs.reparse import REPARSE_OF
+from lawc.runs.service import RunEnvironment, _close_abandoned
 from lawc.runs.source_metrics import (
     COUNTED,
     COUNTED_AT,
@@ -48,6 +51,7 @@ from lawc.runs.source_metrics import (
     RESULT_CODES,
     UNKNOWN,
     SourceFigures,
+    _collected,
     count_documents,
     day_code,
     run_code,
@@ -689,6 +693,61 @@ async def test_a_run_going_on_is_the_newest_with_its_time_so_far(
     assert ("seconds",) not in shown
 
 
+@pytest.mark.parametrize("closed_by", ["the next run", "hand"])
+async def test_a_killed_run_has_no_figures_that_nobody_knows(
+    closed_by: str,
+    engine: AsyncEngine,
+    sessions: Sessions,
+    figures: SourceFigures,
+    toy: RegisteredSource,
+) -> None:
+    """Whoever closes its row does it later, and what it had read was never written down."""
+    run_id = await _run(
+        sessions, kind=RunKind.BACKFILL, status=RunStatus.RUNNING, verdict=None,
+        started_at=NOW - timedelta(days=3), finished_at=None, parsed_count=0, failed_count=0,
+        stats={},
+    )  # fmt: skip
+    await _stage(sessions, run_id, 3)
+    if closed_by == "hand":
+        await cancel_run(engine, sessions, run_id)
+    else:
+        async with sessions() as session:
+            source_id = await session.scalar(select(Run.source_id).where(Run.id == run_id))
+        assert source_id is not None
+        await _close_abandoned(
+            cast(RunEnvironment, SimpleNamespace(session_factory=sessions)), source_id
+        )
+    async with sessions() as session:
+        run = await session.get_one(Run, run_id)
+        assert run.finished_at is not None
+    later = run.finished_at + timedelta(minutes=1)
+    await show_sources(sessions, [_source(toy)], [], figures, later)
+    assert seen(figures, RECENT, source="daily", nth="01") == {
+        ("run",): run_id * 100 + 35,
+        ("started",): (NOW - timedelta(days=3)).timestamp(),
+        ("changed",): 0,
+    }
+
+
+async def test_a_run_that_a_person_stopped_keeps_the_figures_it_wrote_itself(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    await _run(
+        sessions, status=RunStatus.CANCELLED, verdict=None, error="cancelled",
+        stats={"route": "changes"},
+    )  # fmt: skip
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    shown = seen(figures, RECENT, source="daily", nth="01")
+    assert (shown[("seconds",)], shown[("documents",)], shown[("failed",)]) == (3600, 10, 1)
+
+
+def test_every_source_with_a_schedule_is_collected_daily() -> None:
+    """Only a daily source can be late on the dashboard. Another schedule needs a rule there
+    first (`runs=~"daily.*"` in "What needs a look")."""
+    for source in Registry.discover().enabled():
+        assert _collected(source).startswith("daily at "), source.key
+
+
 async def test_a_correction_is_a_kind_of_its_own(
     sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
 ) -> None:
@@ -831,7 +890,7 @@ async def test_the_counts_time_limit_ends_with_its_transaction(
 async def test_a_source_has_a_small_and_fixed_number_of_new_series(
     sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
 ) -> None:
-    """71 and 2 per type, whatever happened (docs/health.md §7.2)."""
+    """69, 1 per portal and 2 per type, whatever happened (docs/health.md §7.2)."""
     for _ in range(15):
         await _run(sessions)
     await show_sources(sessions, [_source(toy)], [], figures, NOW)
@@ -839,4 +898,5 @@ async def test_a_source_has_a_small_and_fixed_number_of_new_series(
     show_facts([_source(toy)], facts)
     new = [seen(figures, name) for name in (RESULT, RECENT, DAILY)]
     new += [seen(facts, name) for name in FACTS]
-    assert sum(map(len, new)) == 7 + 60 + 1 + 1 + 1
+    assert len(toy.config.hosts) == 1
+    assert sum(map(len, new)) == 69 + 1

@@ -22,7 +22,9 @@ not in the API or the web app.
 - Documents are counted once an hour, in a loop of its own. The count takes about 1.5 seconds on the
   live database, and grows with it.
 - A run's id, kind and result travel in one number, and its place in the list is the label. That keeps
-  a source at 71 new series and 2 per document type.
+  a source at 69 new series, 1 per portal and 2 per document type.
+- A killed run's row is closed later, by the source's next run or by hand. Its end and its counts are
+  not its own then, so the page leaves them empty (review, round 1).
 - The tiles "Time since last good run" are gone: a tile per source does not work with hundreds.
 
 **Left out.** A map from country codes to names: the country is a field, so a new one needs no code.

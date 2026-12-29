@@ -567,6 +567,42 @@ def test_a_page_takes_the_packed_number_of_a_run_apart() -> None:
         assert f'label_replace({unpacked}, "figure", "{figure}", "", "")' in target["expr"]
 
 
+NAMED = re.compile(r'(?:in|[Tt]able|[Pp]anel|[Tt]ile|[Gg]raph) "([A-Z][^"]+)"')
+
+
+def test_a_panel_that_a_message_names_exists() -> None:
+    titles = {panel["title"] for file in (EVERY, ONE) for panel in _panels(file)}
+    named = {name for _, _, text in _annotations() for name in NAMED.findall(text)}
+    assert named == {"What needs a look"}
+    assert named <= titles
+
+
+@pytest.mark.parametrize("file", [EVERY, ONE])
+def test_a_panel_that_a_help_text_names_is_on_that_page(file: str) -> None:
+    titles = {panel["title"] for panel in _panels(file)}
+    for panel in _panels(file):
+        text = panel.get("description", "").replace(
+            '"Being collected now" on the page with every source', ""
+        )
+        assert set(NAMED.findall(text)) <= titles, panel["title"]
+
+
+def test_a_source_without_documents_is_not_one_that_was_not_counted() -> None:
+    """0 against "not yet", in the index and on the page of the source alike."""
+    not_counted = "(max(lawc_source_counted_timestamp_seconds) == bool 0)"
+    [index] = [t for t in _panel("Every source")["targets"] if t["refId"] == "d"]
+    assert not_counted in index["expr"]
+    for title in ("Documents", "Texts"):
+        tile = _panel(title, ONE)
+        assert not_counted in tile["targets"][0]["expr"]
+        [mapping] = tile["fieldConfig"]["defaults"]["mappings"]
+        assert mapping["options"]["-1"]["text"] == "not yet"
+    age = _panel("Age of these figures")
+    assert any(
+        "max(lawc_source_counted_timestamp_seconds) == 0" in t["expr"] for t in age["targets"]
+    )
+
+
 def _variable(file: str) -> dict[str, Any]:
     [found] = [v for v in _load(DASHBOARDS / file)["templating"]["list"] if v["name"] == "source"]
     return dict(found)

@@ -336,9 +336,8 @@ async def sources_shown(
 ) -> AsyncIterator[None]:
     """Keep the figures of every source right while the worker runs (`source_metrics`). When a
     reading fails they all keep their values, and the time of the last reading says how old
-    they are. What each source is comes from its settings, so it shows also without one."""
+    they are."""
     sources, hosts = list(sources), list(hosts)
-    show_facts(sources)
     hanging: set[asyncio.Task[object]] = set()
     failing: set[str] = set()
 
@@ -488,6 +487,7 @@ async def run_worker(
         PORTALS_READ.labels(what).set(0)
     SOURCES.show([], read_at=0)
     DOCUMENT_COUNTS.show([], read_at=0)
+    show_facts(registry)  # from the settings, so also while the database is away
     server = start_metrics_server(settings.metrics_port)
     try:
         log.info(

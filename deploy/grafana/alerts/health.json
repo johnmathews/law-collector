@@ -575,7 +575,7 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: the latest run was quarantined and nothing was published. Why: the table \"Sources now\" on the dashboard, and the run's verdict_reason; the healer opens an incident for drift",
+            "summary": "{{ $labels.source }}: the latest run was quarantined and nothing was published. Why: the table \"What needs a look\" on the dashboard, and the run's verdict_reason; the healer opens an incident for drift",
             "description": "lawc_health_run_verdict is 1 for the verdict of the source's latest judged run. Fires while that verdict is quarantined: the run failed, or a health check failed (schema drift, parse failures, blank required fields, fetch failures, low volume). Resolves when a later run is not quarantined. law-collector docs/health.md section 3."
           },
           "notification_settings": {

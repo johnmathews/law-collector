@@ -92,7 +92,7 @@
       "id": 101,
       "type": "table",
       "title": "What needs a look",
-      "description": "The sources that were not published, with the reason and what you can do. This table is never empty: it says so when all is well, and when nothing is known because the worker does not answer or its figures are older than five minutes.\n\nWaiting for you: nothing of that run is published until you release it. It stays here when a later run is published, unless that run read all of the same days again; a later run that was rejected or refused does not show here then, but the alerts tell you. A correction stays until you release it or a later correction is published.\n\nLate: no daily run was published for 26 hours, because a daily run may end a little later than the day before. The alert \"source stale\" waits for 36 hours, so that a run that is tried again has time. A run by hand does not end \"late\". A source that was just switched on is late until its first daily run.\n\nThe full reason of a run stays in the database; it can quote a document, so Grafana never gets it.",
+      "description": "The sources that were not published or are late, with the reason and what you can do. This table is never empty: it says so when all is well, and when nothing is known because the worker does not answer or its figures are older than five minutes.\n\nWaiting for you: nothing of that run is published until you release it. It stays here when a later run is published, unless that run read all of the same days again; a later run that was rejected or refused does not show here then, but the alerts tell you. A correction stays until you release it or a later correction is published.\n\nLate: no daily run was published for 26 hours, because a daily run may end a little later than the day before. The alert \"source stale\" waits for 36 hours, so that a run that is tried again has time. A run by hand does not end \"late\". A source that was just switched on is late until its first daily run.\n\nThe full reason of a run stays in the database; it can quote a document, so Grafana never gets it.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -372,7 +372,7 @@
       "id": 100,
       "type": "table",
       "title": "Every source",
-      "description": "One line for each source. Click a name for its page: what it is, its document types, its portals and its last runs.\n\nDocuments: what is not withdrawn, counted once an hour; \"not yet\" until the first count after a restart. Last published: any kind of run.\n\nThe numbered columns are the last 7 days, by day of the month (Amsterdam). The last run that ended on a day decides: ✓ published, ● waiting for you, ✕ rejected, ⊘ refused by the portal, – stopped, · no run, ? unknown. With a ✓ before it, an earlier run of that day was published.",
+      "description": "One line for each source. Click a name for its page: what it is, its document types, its portals and its last runs.\n\nDocuments: what is not withdrawn, counted once an hour; \"not yet\" until the first count after a restart. Last published: any kind of run.\n\nThe numbered columns are the last 7 days, by day of the month (Amsterdam). The last run that ended on a day decides: ✓ published, ● waiting for you, ✕ rejected, ⊘ refused by the portal, – stopped, · no run, ? unknown. With a ✓ before it, an earlier run of that day was published. A run whose process was killed counts on the day its row was closed, by the source's next run or by hand.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1045,7 +1045,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - (max(lawc_source_counted_timestamp_seconds) > 0)",
+          "expr": "time() - (max(lawc_source_counted_timestamp_seconds) > 0) or (max(lawc_source_counted_timestamp_seconds) == 0) - 2",
           "legendFormat": "documents",
           "refId": "B",
           "instant": true,
@@ -1081,6 +1081,11 @@
                   "index": 0,
                   "text": "no worker answers",
                   "color": "red"
+                },
+                "-2": {
+                  "index": 1,
+                  "text": "not counted yet",
+                  "color": "orange"
                 }
               }
             }
@@ -1611,7 +1616,7 @@
       "id": 12,
       "type": "barchart",
       "title": "Runs per day, by result",
-      "description": "Every run that ended, over 14 days. Refused: by the portal. Stopped: by a person or a deploy, or its process died.",
+      "description": "Every run that ended, over 14 days. Refused: by the portal. Stopped: by a person or a deploy, or its process died. One whose process died counts on the day its row was closed, by the source's next run or by hand.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
