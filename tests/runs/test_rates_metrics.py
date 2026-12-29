@@ -64,6 +64,19 @@ async def test_the_worker_shows_the_rate_the_rate_reached_and_the_ceiling(
     assert series("lawc_fetch_host_ceiling") == {(): 60}
 
 
+async def test_the_rate_reached_covers_a_day_and_only_the_slots_with_requests(
+    sessions: Sessions,
+) -> None:
+    """A portal that is asked once a day still shows how fast that went."""
+    async with sessions.begin() as session:
+        session.add(FetchHost(host=EU, rate_per_minute=48, held_per_minute=48))
+        for hours, requests in ((23, 200), (22, 100), (25, 5)):
+            at = datetime.now(UTC) - timedelta(hours=hours)
+            session.add(FetchSlot(host=EU, started_at=at, rate_per_minute=48, requests=requests))
+    await show_pace(sessions, POLICIES)
+    assert series("lawc_fetch_host_reached") == {(): 30}
+
+
 async def test_at_half_speed_the_rate_set_is_still_shown_in_full(sessions: Sessions) -> None:
     """The state says that the portal is asked at half of it."""
     async with sessions.begin() as session:

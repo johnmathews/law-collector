@@ -932,3 +932,78 @@ async def test_a_stop_asked_for_is_not_an_error(monkeypatch: pytest.MonkeyPatch)
     await asyncio.wait_for(running, timeout=10)
     assert sorted(app.cancelled) == sorted(app.started)
     assert app.cut_short == []  # each worker was asked to stop once, and finished
+
+
+# --- W66: the figures of every source -------------------------------------------------- #
+
+
+async def test_the_worker_shows_every_source_and_keeps_reading(
+    fresh_database_url: str, tmp_path: Path, toy: RegisteredSource
+) -> None:
+    """A source without a schedule too, but not in the gauges that the alerts read."""
+    key = f"byhand_{uuid.uuid4().hex[:8]}"
+    off = _toy_copy(toy.path, tmp_path / key, key, enabled=False)
+    await _published_run(
+        fresh_database_url, key, datetime(2026, 12, 29, 5, 30, tzinfo=UTC), RunVerdict.HELD
+    )
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    sessions = async_sessionmaker(engine)
+    labels = {"source": key, "runs": "by hand", "check": "other"}
+    try:
+        async with worker_module.sources_shown(sessions, [off], [], every=0.01):
+            held = REGISTRY.get_sample_value("lawc_source_state", labels | {"state": "held"})
+            async with sessions.begin() as session:
+                await session.execute(update(Run).values(verdict=RunVerdict.PUBLISHABLE))
+            released = labels | {"state": "published", "check": "none"}
+            async with asyncio.timeout(10):
+                while REGISTRY.get_sample_value("lawc_source_state", released) != 1:
+                    await asyncio.sleep(0.01)
+    finally:
+        await engine.dispose()
+    assert held == 1
+    assert REGISTRY.get_sample_value(LAST_GOOD, {"source": key}) is None
+
+
+async def test_the_worker_reads_every_registered_source_at_its_start(
+    fresh_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    toy: RegisteredSource,
+) -> None:
+    key = f"start_{uuid.uuid4().hex[:8]}"
+    enabled = _toy_copy(toy.path, tmp_path / key, key, enabled=True)
+    off = _toy_copy(toy.path, tmp_path / f"{key}_off", f"{key}_off", enabled=False)
+
+    async def schema_ready(conninfo: str) -> None:
+        read = REGISTRY.get_sample_value("lawc_source_read_timestamp_seconds")
+        assert read == 0, "nothing is read yet"
+
+    monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: _NoWorkers())
+    monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
+    settings = Settings(
+        _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
+    )
+    await worker_module.run_worker(settings, Registry([enabled, off]), wait=False)
+    shown = {
+        sample.labels["source"]
+        for family in REGISTRY.collect()
+        for sample in family.samples
+        if sample.name == "lawc_source_state"
+    }
+    assert shown == {key, f"{key}_off"}
+    assert REGISTRY.get_sample_value("lawc_source_read_timestamp_seconds")
+
+
+async def test_a_reading_of_the_sources_that_fails_is_logged_once(
+    caplog: pytest.LogCaptureFixture, empty_database_url: str, toy: RegisteredSource
+) -> None:
+    engine = create_async_engine(empty_database_url, poolclass=NullPool)
+    try:
+        with caplog.at_level(logging.WARNING, logger="lawc.worker"):
+            async with worker_module.sources_shown(
+                async_sessionmaker(engine), [toy], [], every=0.01
+            ):
+                await asyncio.sleep(0.3)
+    finally:
+        await engine.dispose()
+    assert caplog.text.count("the sources' figures not read") == 1

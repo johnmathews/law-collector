@@ -52,7 +52,7 @@ HOST_RATE = Gauge(
 )
 HOST_REACHED = Gauge(
     "lawc_fetch_host_reached",
-    "Requests a minute over the last hour's five-minute slots that had any; 0 without.",
+    "Requests a minute over the last 24 hours' five-minute slots that had any; 0 without.",
     ["portal"],
 )
 HOST_CEILING = Gauge(

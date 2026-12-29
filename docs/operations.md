@@ -374,8 +374,8 @@ publications.europa.eu                          48       47       60  trial: 9.1
 repository.officiele-overheidspublicaties.nl   120        -      180  held
 ```
 
-- **Rates are in requests per minute.** `reached` is the average of the last hour's busy
-  five-minute slots.
+- **Rates are in requests per minute.** `reached` is the average of the last 24 hours'
+  busy five-minute slots, so a portal that is asked once a day shows how fast that went.
 - **The owner approves every step up.** `set` takes at most 25% above the last rate that held (below
   4 a minute: one request a minute more), and never more than the ceiling in `source.toml`. A higher
   ceiling is a pull request.

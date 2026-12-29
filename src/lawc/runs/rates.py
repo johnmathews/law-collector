@@ -31,7 +31,7 @@ from lawc.fetch.shared import (
 )
 
 AMSTERDAM = ZoneInfo("Europe/Amsterdam")
-REACHED_OVER = timedelta(hours=1)
+REACHED_OVER = timedelta(hours=24)
 REASON_KEPT = 200
 _OUTCOMES = (
     FetchHostEventKind.SET,
@@ -64,7 +64,7 @@ class HostRate:
     row: FetchHost
     now: datetime
     reached: float | None
-    """Requests a minute over the last hour's five-minute slots that had any."""
+    """Requests a minute over the last 24 hours' five-minute slots that had any."""
     trial_hours: float
     last: FetchHostEvent | None
     """The last time a rate was set or a trial finished."""
