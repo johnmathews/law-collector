@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-27 ([`/readyz`](../tests/api/test_api_readyz.py)); 2026-12-21 ([the API tests](../tests/api/) against Postgres 17; §8's policies re-read against `app.py`; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 ([the API tests](../tests/api/) against Postgres 17; §10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies re-read against `app.py`; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -859,6 +859,8 @@ Inside Compose, `docker compose exec api python -m lawc keys demo` does the same
 | --- | --- | --- |
 | `lawc_api_requests_total` | `outcome` (`served`, `throttled`) | requests with an accepted key |
 | `lawc_api_auth_failures_total` | `problem` (the 401 type) | refused keys |
+| `lawc_http_requests_total` | `surface`, `answer` (`2xx` to `5xx`) | every request, with a key or not ([health §7.4](health.md#74-the-machine-the-database-and-the-job-queue)) |
+| `lawc_http_request_duration_seconds` | `surface` | the time to the end of each answer |
 
 No metric carries a key or a prefix. Logs name a key by its prefix only; the secret is
 never logged, and never reaches the database. A refused key, a 429 and every 500

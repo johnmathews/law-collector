@@ -20,6 +20,7 @@ from lawc.healer.metrics import STATES as AGENT_STATES
 from lawc.health import HealthMetrics
 from lawc.health.causes import CAUSES
 from lawc.runs import rates_metrics
+from lawc.runs.machine_metrics import READ as READ_OF_THE_MACHINE
 from lawc.runs.rates_metrics import LONG_PAUSE_SECONDS
 from lawc.runs.source_metrics import (
     KIND_CODES,
@@ -434,6 +435,7 @@ def test_the_panels_of_a_dashboard_have_their_own_id_and_place() -> None:
 
 
 EVERY, ONE = "law-collector-health.json", "law-collector-source.json"
+MACHINE = "law-collector-machine.json"
 
 
 def _panels(file: str = EVERY) -> list[dict[str, Any]]:
@@ -477,7 +479,7 @@ def test_every_panel_groups_and_filters_by_labels_that_its_metric_has() -> None:
     checked = set()
     for query in _dashboard_queries():
         names = set(METRIC.findall(query))
-        if not names <= set(METRICS):
+        if not names or not names <= set(METRICS):
             continue
         for kept, name, filters in direct.findall(query):
             used = _labels(kept) | set(re.findall(r"(\w+)[=!]", filters))
@@ -510,16 +512,21 @@ def test_the_graph_of_runs_names_every_result() -> None:
 
 
 def test_no_panel_counts_over_a_counter() -> None:
-    """A run a day gives a counter that starts at 1 in every new worker: `increase` sees 0."""
-    for query in _dashboard_queries():
-        assert "_total" not in query
+    """A run a day gives a counter that starts at 1 in every new worker: `increase` sees 0.
+    The page of the machine shows what happens every minute, so it can."""
+    for file in (EVERY, ONE):
+        for panel in _panels(file):
+            assert "_total" not in str(panel.get("targets")), panel["title"]
 
 
 def test_every_line_is_three_thick() -> None:
-    graphs = [panel for panel in _panels() if panel["type"] == "timeseries"]
+    """A stack is of filled bands, so it has no lines."""
+    graphs = [p for f in (EVERY, MACHINE) for p in _panels(f) if p["type"] == "timeseries"]
     assert graphs
     for graph in graphs:
-        assert graph["fieldConfig"]["defaults"]["custom"]["lineWidth"] == 3, graph["title"]
+        custom = graph["fieldConfig"]["defaults"]["custom"]
+        stacked = custom.get("stacking", {}).get("mode") == "normal"
+        assert custom["lineWidth"] == (0 if stacked else 3), graph["title"]
 
 
 # --- W67: what each source is, on a page with every source and a page of its own -------- #
@@ -684,6 +691,57 @@ def test_thousands_are_short_everywhere_but_in_the_last_hour() -> None:
                 assert panel["fieldConfig"]["defaults"]["unit"] == "si: ", panel["title"]
     text = (DASHBOARDS / EVERY).read_text(encoding="utf-8")
     assert text.count('"locale"') == 1  # "in the last hour": 1,164 says more than 1.2 k
+
+
+# --- the machine and the worker ---------------------------------------------------------- #
+
+
+def _machine_queries() -> list[str]:
+    return [str(t["expr"]) for panel in _panels(MACHINE) for t in panel.get("targets", [])]
+
+
+def test_every_figure_of_the_machine_is_documented_and_read_by_a_panel() -> None:
+    assert set(READ_OF_THE_MACHINE) <= _documented()
+    read = {name for query in _machine_queries() for name in METRIC.findall(query)}
+    traffic = {"lawc_http_requests_total", "lawc_http_request_duration_seconds_bucket"}
+    assert read == set(READ_OF_THE_MACHINE) | traffic
+
+
+def test_the_machine_page_uses_only_labels_and_words_that_its_figures_have() -> None:
+    words = {
+        "state": {"running", "due", "later"},
+        "result": {"committed", "rolled back", "finished", "failed"},
+        "figure": {"half", "longest"},
+        "source": {"memory", "disk"},
+    }
+    for query in _machine_queries():
+        for name, filters in re.findall(r"(lawc_(?:db|jobs|fetch)\w*)\{([^}]*)\}", query):
+            for label, value in re.findall(r'(\w+)="([^"]*)"', filters):
+                assert label in READ_OF_THE_MACHINE[name][1], query
+                assert value in words[label], query
+        for kept, name in re.findall(r"by \((\w+)\) \((lawc_\w+)", query):
+            assert kept in READ_OF_THE_MACHINE[name][1], query
+
+
+def test_the_machine_page_shows_this_machine_only() -> None:
+    """The home server's Prometheus has every machine's figures under the same names."""
+    exporters = re.compile(r"\b((?:node|container|machine|law_collector)_\w+)(\{[^}]*\})?")
+    found = [match for query in _machine_queries() for match in exporters.findall(query)]
+    assert len(found) > 20
+    for name, filters in found:
+        assert 'hostname="law-collector"' in filters, name
+
+
+def test_the_uptime_checks_are_not_requests() -> None:
+    for query in _machine_queries():
+        for filters in re.findall(r"lawc_http_\w+\{([^}]*)\}", query):
+            assert 'surface!="check"' in filters or re.search(r'surface="(?!check)', filters)
+
+
+def test_the_pages_lead_to_each_other() -> None:
+    every, machine = _load(DASHBOARDS / EVERY), _load(DASHBOARDS / MACHINE)
+    assert [link["url"] for link in machine["links"]] == [f"/d/{every['uid']}"]
+    assert [link["url"] for link in every["links"]] == [f"/d/{machine['uid']}"]
 
 
 # --- W69: the repair agent, from the tables --------------------------------------------- #

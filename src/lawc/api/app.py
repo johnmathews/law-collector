@@ -67,6 +67,7 @@ from lawc.api.landing import HOW_IT_WORKS_PAGES, HOW_IT_WORKS_PATH, PAGES, choos
 from lawc.api.metering import RateLimitHeaders
 from lawc.api.readiness import DatabaseProbe, Readiness, conninfo_of
 from lawc.api.routes.account import NoStore, create_web_api
+from lawc.api.traffic import Traffic
 from lawc.collectors.registry import Registry
 from lawc.config import Settings, get_settings
 from lawc.db.session import create_engine, create_session_factory
@@ -449,8 +450,9 @@ def create_app(
     install_error_handlers(app)
     app.add_middleware(RateLimitHeaders)
     app.add_middleware(BodyLimit)
-    # Outermost, so the body limit's 413 on /app/api is not cached either.
+    # Outside the body limit, so its 413 on /app/api is not cached either.
     app.add_middleware(NoStore, prefix=WEB_API_PREFIX)
+    app.add_middleware(Traffic)  # outside them all, so it counts what they answer too
     app.mount("/static", _StaticFiles(directory=STATIC_DIR), name="static")
     app.mount("/guides", _GuideFiles(guides_dir or GUIDES_DIR), name="guides")
     # /app/api first: Starlette tries routes in order, so the API wins over the web app.

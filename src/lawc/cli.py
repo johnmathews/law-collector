@@ -94,6 +94,7 @@ import asyncio
 import getpass
 import json
 import logging
+import os
 import signal
 import sys
 from collections.abc import Coroutine, Sequence
@@ -1444,6 +1445,9 @@ async def _dispatch(args: argparse.Namespace) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     """The `lawc` entry point."""
     args = _parser().parse_args(argv)
+    # Postgres shows it as the name of every connection of this process, whoever opens it
+    # (`lawc.runs.machine_metrics` counts them by program). A name in the URL wins.
+    os.environ.setdefault("PGAPPNAME", f"lawc {args.command}")
     if args.command == "api":
         settings = get_settings()
         configure_logging(settings.log_level)
