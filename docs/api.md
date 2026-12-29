@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-27 ([`/readyz`](../tests/api/test_api_readyz.py)); 2026-12-21 ([the API tests](../tests/api/) against Postgres 17; §8's policies re-read against `app.py`; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 ([the API tests](../tests/api/) against Postgres 17; §10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies re-read against `app.py`; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >

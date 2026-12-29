@@ -6,7 +6,8 @@
 >
 > How law-collector decides whether a run is healthy enough to publish, what it does
 > about a run that is not, which Prometheus metrics it exposes, and the Grafana
-> dashboard and alert rules that page the owner. Read it before tuning a threshold,
+> dashboards (of the sources, and of [the machine and the worker](#74-the-machine-the-database-and-the-job-queue))
+> and alert rules that page the owner. Read it before tuning a threshold,
 > onboarding a source (its `health` settings), adding an alert, or changing the healer
 > (W11, W12), which consumes the triage decisions and emits the metrics listed in
 > section 7.3. The verdict seam itself is in [the pipeline](pipeline.md#2-verdicts).
@@ -597,7 +598,8 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
   once a day, so nothing is shown per hour, except how far a run is.
 - `dashboards/law-collector-source.json`: the page of one source, behind its name. What it is, its
   document types with their counts, its last 10 runs, its portals and its bars per day.
-- `dashboards/law-collector-machine.json`: whether the machine has room and keeps up, over 24 hours.
+- `dashboards/law-collector-machine.json`: whether the machine has room and keeps up, over 24 hours
+  (the graph of the storage used always shows 30 days).
   - *Is there room?* Each place with data, its size, its maximum and when it is full at the pace of the
     last 3 days: the document store on the NAS, the database's disk and the machine's own.
   - *Is the machine busy?* CPU and memory by container, each container's memory against its own limit,
@@ -651,8 +653,8 @@ still copies `exported_host` into `portal`, for a worker from before that name.
 `{{ with $values.A }}…{{ else }}[no data]{{ end }}`: when Prometheus cannot be reached,
 `$values` is empty, and an unguarded `$values.A.Value` makes Grafana send the raw
 template text to the phone. `tests/health/test_health_grafana.py` checks this, that
-every rule the plan asks for exists, and that every metric a query or panel reads is
-listed in section 7.
+every rule the plan asks for exists, and that every `lawc_` metric a query or panel
+reads is listed in section 7.
 
 **The data source.** The rules name Prometheus by uid (`cethp6u3gnwg0b`, the home
 server's, from its reference export). If Grafana's uid differs, change it in every

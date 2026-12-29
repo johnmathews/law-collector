@@ -8,7 +8,7 @@ and rotate keys: [docs/operations.md](../docs/operations.md).
 | `compose.prod.yml` | the home server's Compose file: Postgres, Garage, `garage-init`, `migrate`, `worker`, `api`; the repair agent's images only under the `healer` profile. The home server mounts a disk of its own over the `pgdata` volume ([operations §10.6](../docs/operations.md#106-the-vms-two-disks)); nothing in this file shows it |
 | `garage/garage.toml` | Garage's single-node configuration, shared by the local stack and the home server; its secrets come from the environment. `data_fsync` syncs each block before a PUT succeeds: on the home server the blocks are on a NAS share ([operations §10](../docs/operations.md#10-garages-blocks-on-the-nas-and-the-vms-disk)) |
 | `garage/init.py` | the one-shot `garage-init`: node layout, S3 key, bucket; idempotent |
-| `grafana/` | the dashboard and alert rules, in Grafana's file-provisioning format ([health §8](../docs/health.md#8-grafana-dashboard-and-alert-rules)) |
+| `grafana/` | the dashboards and alert rules, in Grafana's file-provisioning format ([health §8](../docs/health.md#8-grafana-dashboard-and-alert-rules)) |
 
 The local stack is [`docker-compose.yml`](../docker-compose.yml) at the repository root.
 
