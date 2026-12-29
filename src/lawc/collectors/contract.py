@@ -91,11 +91,24 @@ async def check_offline_collectors_cannot_fetch(source: RegisteredSource) -> Non
     raise ContractError("an offline collector fetched")
 
 
+def check_types_are_named(source: RegisteredSource) -> None:
+    """Every work type that a fixture parses to has an English name in `[about.types]`."""
+    collector = source.create()
+    types = set()
+    for fixture in fixtures_of(source):
+        expected = fixture.expected()
+        if not (isinstance(expected, dict) and "parse_error" in expected):
+            types.add(collector.parse(fixture.raw_snapshot()).work.type)
+    unnamed = sorted(types - set(source.config.about.types))
+    _require(not unnamed, f"[about.types] in source.toml has no name for {unnamed}")
+
+
 CHECKS: tuple[Callable[[RegisteredSource], None], ...] = (
     check_routes,
     check_discovery_is_streamed,
     check_fixtures,
     check_golden_replay,
+    check_types_are_named,
 )
 ASYNC_CHECKS: tuple[Callable[[RegisteredSource], Awaitable[None]], ...] = (
     check_offline_collectors_cannot_fetch,

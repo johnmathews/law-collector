@@ -10,6 +10,7 @@ import pytest
 from prometheus_client import generate_latest
 from prometheus_client.registry import CollectorRegistry
 from sqlalchemy import event, func, insert, select, text, update
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -19,12 +20,40 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from lawc.collectors.registry import RegisteredSource
-from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
+from lawc.db.models import (
+    Expression,
+    RawSnapshot,
+    Run,
+    RunKind,
+    RunStatus,
+    RunVerdict,
+    Source,
+    Tombstone,
+    TombstoneReason,
+    Work,
+)
 from lawc.db.models.fetch import FetchHost, FetchSlot
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.runs.locking import SourceLock, source_lock
 from lawc.runs.reparse import REPARSE_OF
-from lawc.runs.source_metrics import DAYS, RECOUNT, SourceFigures, show_sources
+from lawc.runs.source_metrics import (
+    COUNTED,
+    COUNTED_AT,
+    DAYS,
+    FACTS,
+    KIND_CODES,
+    PUBLISHED_BEFORE,
+    RECENT_RUNS,
+    RECOUNT,
+    RESULT_CODES,
+    UNKNOWN,
+    SourceFigures,
+    count_documents,
+    day_code,
+    run_code,
+    show_facts,
+    show_sources,
+)
 
 EU = "publications.europa.eu"
 NOW = datetime(2026, 12, 29, 11, 0, tzinfo=UTC)
@@ -513,3 +542,301 @@ def test_a_reading_that_ends_late_does_not_replace_a_newer_one(figures: SourceFi
 async def _count(sessions: Sessions) -> int:
     async with sessions() as session:
         return await session.scalar(select(func.count()).select_from(Run)) or 0
+
+
+# --- W67: what each source is, its documents and its last runs -------------------------- #
+
+RESULT = "lawc_source_day_result"
+RECENT = "lawc_source_recent"
+DAILY = "lawc_source_last_daily_timestamp_seconds"
+DOCUMENTS = "lawc_source_documents"
+TEXTS = "lawc_source_texts"
+TODAY = "2026-12-29"
+
+
+def _about(source: RegisteredSource, **about: Any) -> RegisteredSource:
+    config = source.config
+    changed = config.about.model_copy(update=about)
+    return replace(source, config=config.model_copy(update={"about": changed}))
+
+
+def test_the_facts_of_a_source_come_from_its_settings(toy: RegisteredSource) -> None:
+    facts = SourceFigures(CollectorRegistry(), FACTS, None)
+    show_facts([_about(_source(toy), languages=("Dutch", "English"))], facts)
+    [family] = [family for family in facts.collect() if family.name == "lawc_source_info"]
+    [sample] = family.samples
+    assert (sample.value, sample.labels) == (
+        1,
+        {
+            "source": "daily",
+            "name": "Toy laws",
+            "country": "Nowhere",
+            "holds": "Toy acts",
+            "about": "A tiny source for the framework's own tests.",
+            "publisher": "The tests",
+            "languages": "Dutch, English",
+            "website": "https://www.toy.example.test",
+            "site": "toy.example.test",
+        },
+    )
+    assert seen(facts, "lawc_source_portal") == {("daily", "toy.example.test"): 1}
+
+
+HELD, REJECTED = RunVerdict.HELD, RunVerdict.QUARANTINED
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "code"),
+    [
+        ([], 0),
+        ([RunVerdict.PUBLISHABLE], 1),
+        ([HELD], 2),
+        ([REJECTED], 3),
+        ([RunVerdict.BLOCKED], 4),
+        ([None], 5),
+        ([REJECTED, RunVerdict.PUBLISHABLE], 1),
+        ([RunVerdict.PUBLISHABLE, REJECTED], 13),
+        ([RunVerdict.PUBLISHABLE, HELD], 12),
+        ([RunVerdict.PUBLISHABLE, None], 15),
+        ([HELD, REJECTED], 3),
+    ],
+)
+async def test_the_last_run_of_a_day_decides_and_an_earlier_published_one_still_shows(
+    verdicts: list[RunVerdict | None],
+    code: int,
+    sessions: Sessions,
+    figures: SourceFigures,
+    toy: RegisteredSource,
+) -> None:
+    ended = [NOW - timedelta(minutes=60 - number) for number in range(len(verdicts))]
+    # The one that ended last has the lowest id: the end decides, not the start.
+    for verdict, finished in reversed(list(zip(verdicts, ended, strict=True))):
+        status = RunStatus.SUCCEEDED if verdict else RunStatus.CANCELLED
+        await _run(sessions, verdict=verdict, status=status, finished_at=finished)
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    shown = seen(figures, RESULT, source="daily")
+    assert shown.pop((TODAY,)) == code
+    assert len(shown) == 6
+    assert set(shown.values()) == {0}
+
+
+async def test_a_run_going_on_does_not_change_the_result_of_the_day(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    await _run(sessions)
+    await _run(sessions, verdict=None, finished_at=NOW - timedelta(minutes=1))  # publishing
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    assert seen(figures, RESULT, source="daily")[(TODAY,)] == 1
+
+
+async def test_only_a_published_daily_run_counts_as_the_last_daily_one(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    """A run by hand yesterday evening must not hide that this morning's run did not come."""
+    daily = NOW - timedelta(days=2)
+    await _run(sessions, finished_at=daily)
+    await _run(sessions, kind=RunKind.MANUAL)
+    await _run(sessions, kind=RunKind.BACKFILL)
+    await _run(sessions, verdict=REJECTED)
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    assert seen(figures, DAILY) == {("daily",): daily.timestamp()}
+
+
+async def test_the_last_ten_runs_the_newest_first(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    for ago in range(12, 1, -1):
+        begun = NOW - timedelta(days=ago)
+        await _run(sessions, started_at=begun, finished_at=begun + timedelta(minutes=5))
+    begun = NOW - timedelta(hours=2)
+    last = await _run(
+        sessions, kind=RunKind.MANUAL, verdict=REJECTED, started_at=begun, failed_count=3
+    )
+    await _run(sessions, "another")
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    shown = seen(figures, RECENT, source="daily")
+    assert {nth for nth, _ in shown} == {f"{nth:02}" for nth in range(1, RECENT_RUNS + 1)}
+    assert {figure: value for (nth, figure), value in shown.items() if nth == "01"} == {
+        "run": last * 100 + 23,
+        "started": begun.timestamp(),
+        "seconds": 3600,
+        "documents": 10,
+        "changed": 0,  # nothing of a rejected run is published
+        "failed": 3,
+    }
+    assert shown["02", "seconds"] == 300
+    assert shown["02", "changed"] == 4
+    assert shown["02", "run"] % 100 == 11
+
+
+async def test_a_run_going_on_is_the_newest_with_its_time_so_far(
+    engine: AsyncEngine, sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    run_id = await _run(
+        sessions, kind=RunKind.BACKFILL, status=RunStatus.RUNNING, verdict=None,
+        finished_at=None, parsed_count=0,
+    )  # fmt: skip
+    await _stage(sessions, run_id, 3)
+    async with await _at_work(engine, sessions):
+        await show_sources(sessions, [_source(toy)], [], figures, NOW)
+        shown = seen(figures, RECENT, source="daily", nth="01")
+    assert shown[("run",)] == run_id * 100 + 36
+    assert (shown[("seconds",)], shown[("documents",)]) == (7200, 3)
+    # Its process is killed: the row still says `running`, and nobody knows when it ended.
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    shown = seen(figures, RECENT, source="daily", nth="01")
+    assert shown[("run",)] == run_id * 100 + 35
+    assert ("seconds",) not in shown
+
+
+async def test_a_correction_is_a_kind_of_its_own(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    run_id = await _run(sessions, kind=RunKind.BACKFILL, stats={"corrects": 1})
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    assert seen(figures, RECENT, source="daily", nth="01")[("run",)] == run_id * 100 + 41
+
+
+def test_every_code_comes_apart_again_as_the_panels_do_it() -> None:
+    kinds, results = {**KIND_CODES, "new": UNKNOWN}, {**RESULT_CODES, "new": UNKNOWN}
+    for codes in (kinds, results):
+        assert len(set(codes.values())) == len(codes)
+        assert set(codes.values()) <= set(range(1, 10))
+    for run_id in (1, 99, 12_345_678):
+        for kind, kind_code in kinds.items():
+            for result, result_code in results.items():
+                code = run_code(run_id, kind, result)
+                assert float(code) == code  # Prometheus keeps a float
+                assert (code // 100, code // 10 % 10, code % 10) == (run_id, kind_code, result_code)
+    for result, result_code in results.items():
+        assert day_code([result]) == result_code
+        published = 0 if result == "published" else PUBLISHED_BEFORE
+        assert day_code(["published", result]) == published + result_code
+        assert day_code(["rejected", result]) == result_code
+    assert day_code([]) == 0
+    assert set(KIND_CODES) == {*(kind.value for kind in RunKind), "correction"}
+
+
+async def _work(
+    sessions: Sessions,
+    number: int,
+    kind: str,
+    *languages: str,
+    source: str = "daily",
+    withdrawn: bool = False,
+    gone: tuple[str, ...] = (),
+) -> None:
+    """A work with one text per language; `gone` names the texts that are withdrawn."""
+    async with sessions.begin() as session:
+        row = await session.scalar(select(Source).where(Source.key == source))
+        if row is None:
+            row = Source(key=source, name=source, jurisdiction="nl")
+            session.add(row)
+        sha = f"{number:064x}"
+        session.add(RawSnapshot(sha256=sha, blob_key=sha, size_bytes=1))
+        await session.flush()
+        work = Work(source_id=row.id, native_id=f"w{number}", type=kind, jurisdiction="nl")
+        session.add(work)
+        await session.flush()
+        if withdrawn:
+            session.add(Tombstone(work_id=work.id, reason=TombstoneReason.SOURCE_WITHDRAWN))
+        for language in languages:
+            expression = Expression(
+                work_id=work.id,
+                language=language,
+                native_id="1",
+                valid_from=NOW.date(),
+                source_declared=True,
+                authoritative=True,
+                source_url="https://toy.example.test/1",
+                retrieved_at=NOW,
+                raw_sha256=sha,
+                source_format="toy",
+            )
+            session.add(expression)
+            await session.flush()
+            if language in gone:
+                session.add(
+                    Tombstone(expression_id=expression.id, reason=TombstoneReason.SOURCE_WITHDRAWN)
+                )
+
+
+@pytest.fixture
+def counts() -> SourceFigures:
+    return SourceFigures(CollectorRegistry(), COUNTED, COUNTED_AT)
+
+
+async def test_the_documents_and_texts_by_type_without_what_is_withdrawn(
+    sessions: Sessions, counts: SourceFigures, toy: RegisteredSource
+) -> None:
+    source = _about(_source(toy), types={"wet": "Act", "verdrag": "Treaty"})
+    await _work(sessions, 1, "wet", "nl", "en")
+    await _work(sessions, 2, "wet", "nl", "en", gone=("en",))
+    await _work(sessions, 3, "wet", "nl", withdrawn=True)
+    await _work(sessions, 4, f"soort-{MARKER}", "nl")
+    await _work(sessions, 5, "a-second-new-one", "nl", "en")
+    await _work(sessions, 6, "wet", "nl", source="not-registered")
+    await count_documents(sessions, [source], counts, NOW)
+    # `verdrag` has none, and so no series.
+    assert seen(counts, DOCUMENTS) == {("daily", "wet", "Act"): 2, ("daily", "other", "other"): 2}
+    assert seen(counts, TEXTS) == {("daily", "wet", "Act"): 3, ("daily", "other", "other"): 3}
+    assert seen(counts, COUNTED_AT) == {(): NOW.timestamp()}
+    registry = CollectorRegistry()
+    registry.register(counts)
+    assert MARKER not in generate_latest(registry).decode()
+
+
+async def test_a_count_that_fails_leaves_the_last_one_with_its_age(
+    empty_database_url: str, sessions: Sessions, counts: SourceFigures, toy: RegisteredSource
+) -> None:
+    source = _about(_source(toy), types={"wet": "Act"})
+    await _work(sessions, 1, "wet", "nl")
+    await count_documents(sessions, [source], counts, NOW)
+    broken = create_async_engine(empty_database_url, poolclass=NullPool)
+    with pytest.raises(ProgrammingError):
+        await count_documents(
+            async_sessionmaker(broken), [source], counts, NOW + timedelta(hours=1)
+        )
+    await broken.dispose()
+    assert seen(counts, DOCUMENTS) == {("daily", "wet", "Act"): 1}
+    assert seen(counts, COUNTED_AT) == {(): NOW.timestamp()}
+
+
+async def test_the_counts_time_limit_ends_with_its_transaction(
+    fresh_database_url: str, counts: SourceFigures, toy: RegisteredSource
+) -> None:
+    """A run that gets the same connection from the pool must not inherit it."""
+    engine = create_async_engine(fresh_database_url, pool_size=1, max_overflow=0)
+    during: list[str] = []
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def look(connection: Any, cursor: Any, statement: str, *_: Any) -> None:
+        if "tombstone" in statement:
+            cursor.execute("SHOW statement_timeout")
+            during.append(cursor.fetchone()[0])
+
+    try:
+        async with engine.connect() as connection:
+            before = await connection.scalar(text("SHOW statement_timeout"))
+            pid = await connection.scalar(text("SELECT pg_backend_pid()"))
+        await count_documents(async_sessionmaker(engine), [toy], counts, NOW)
+        async with engine.connect() as connection:
+            assert await connection.scalar(text("SELECT pg_backend_pid()")) == pid
+            assert await connection.scalar(text("SHOW statement_timeout")) == before
+    finally:
+        await engine.dispose()
+    assert during == ["50s"]
+
+
+async def test_a_source_has_a_small_and_fixed_number_of_new_series(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    """71 and 2 per type, whatever happened (docs/health.md §7.2)."""
+    for _ in range(15):
+        await _run(sessions)
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    facts = SourceFigures(CollectorRegistry(), FACTS, None)
+    show_facts([_source(toy)], facts)
+    new = [seen(figures, name) for name in (RESULT, RECENT, DAILY)]
+    new += [seen(facts, name) for name in FACTS]
+    assert sum(map(len, new)) == 7 + 60 + 1 + 1 + 1

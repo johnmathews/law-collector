@@ -18,6 +18,23 @@ description = "OJ L and C acts, sector-3 legislation and consolidated texts from
 # docs/sources/eu-cellar.md §5.
 schema_versions = ["formex-01", "formex-02", "formex-03", "formex-04", "formex-05", "formex-06", "xhtml"]
 
+# What the owner's dashboards say about the source (docs/collectors.md §2.1). The API never
+# returns this table: it keeps `name` above.
+[about]
+name = "EU legislation and the Official Journal"
+country = "European Union"
+holds = "Regulations, directives, decisions, Official Journal"
+description = "EU regulations, directives and decisions, their consolidated texts, and the Official Journal (L and C series)."
+publisher = "Publications Office of the EU (CELLAR)"
+languages = ["Dutch", "English", "German", "French"]
+website = "https://eur-lex.europa.eu"
+
+# Every class of classify.py (a test checks it), in English.
+[about.types]
+resource_legal = "EU act: regulation, directive or decision"
+official-journal-act = "Official Journal act or notice"
+act_consolidated = "Consolidated text"
+
 [endpoints]
 # The ingestion notification feed (Atom, 1,000 work notifications a page).
 feed = "https://publications.europa.eu/webapi/notification/ingestion"
