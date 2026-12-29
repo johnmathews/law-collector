@@ -321,7 +321,7 @@
           },
           "annotations": {
             "summary": "the repair agent has spent {{ with $values.A }}${{ printf \"%.2f\" .Value }}{{ else }}[no data]{{ end }} this month, half of its cap or more: look whether its sessions are worth it (lawc agent list, or the row \"Repair agent\" in Grafana)",
-            "description": "lawc_healer_month_usd is this UTC month's money of the repair agent, the sum that the cap is checked against (law-collector docs/health.md section 7.3). Sent once a month: the query has a value from half of the cap on, and looks ten minutes back, so a deploy does not send it again. The agent goes on; LAWC_HEALER_ENABLED=false stops it. It resolves when the month ends. No data is OK."
+            "description": "lawc_healer_month_usd is this UTC month's money of the repair agent; the cap is checked against it and what a working session holds (law-collector docs/health.md section 7.3). Sent once a month: the query has a value from half of the cap on, and looks ten minutes back, so a deploy does not send it again. The agent goes on; LAWC_HEALER_ENABLED=false stops it. It resolves when the month ends. No data is OK."
           },
           "notification_settings": {
             "receiver": "Pushover"

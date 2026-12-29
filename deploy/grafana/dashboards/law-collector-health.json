@@ -3047,7 +3047,7 @@
       "id": 102,
       "type": "stat",
       "title": "Spent this month",
-      "description": "What the finished sessions of this month (UTC) cost, by the sandbox's own count. A session whose real cost is not known counts at its whole cap. It is the amount that the cap is checked against.",
+      "description": "What the finished sessions of this month (UTC) cost, by the sandbox's own count. A session whose real cost is not known counts at its whole cap. The cap is checked against this and what a working session holds.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3635,7 +3635,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sort_by_label(max by (month) (lawc_healer_spent_usd), \"month\")",
+          "expr": "max by (month) (lawc_healer_spent_usd)",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -3653,6 +3653,16 @@
             "renameByName": {
               "Value": "spent"
             }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "month"
+              }
+            ]
           }
         }
       ],

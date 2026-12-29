@@ -296,10 +296,11 @@ class AgentBudget:
             return (await month_money(session, month or month_start(self._clock()))).total
 
     async def refresh(self) -> bool:
-        """Settle stale sessions, then set the gauge from this month's settled spend.
+        """Settle stale sessions, then set the gauge from this month's money.
 
         Returns whether the budget is exhausted: whether the settled spend plus one session
-        cap exceeds the monthly cap. The worker calls it at start and every 30 seconds
+        cap exceeds the monthly cap, or a session was refused because of what a running one
+        holds. The worker calls it at start and every 30 seconds
         (`lawc.healer.metrics`), so the gauge is right after a restart, a lost session is
         settled without a next one, and the gauge goes back to 0 in a new month.
         """
@@ -308,7 +309,25 @@ class AgentBudget:
             await session.execute(select(func.pg_advisory_xact_lock(_LOCK_KEY)))
             await self._settle_stale(session, now)
             money = await month_money(session, month_start(now))
-        exhausted = money.spent_usd + self.session_cap_usd > self.monthly_cap_usd
+            blocked = money.total + self.session_cap_usd > self.monthly_cap_usd
+            if blocked and money.held_usd:
+                # What a running session holds may come back, so it counts only once a
+                # session was refused for it.
+                running = select(func.min(AgentSession.started_at)).where(
+                    AgentSession.status == AgentSessionStatus.RUNNING,
+                    AgentSession.month == month_start(now),
+                )
+                refused = await session.scalar(
+                    select(func.count())
+                    .select_from(AgentSession)
+                    .where(
+                        AgentSession.status == AgentSessionStatus.REFUSED,
+                        AgentSession.month == month_start(now),
+                        AgentSession.started_at >= running.scalar_subquery(),
+                    )
+                )
+                blocked = bool(refused)
+        exhausted = blocked or money.spent_usd + self.session_cap_usd > self.monthly_cap_usd
         self._metrics.budget_exhausted.set(1 if exhausted else 0)
         return exhausted
 

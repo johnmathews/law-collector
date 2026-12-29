@@ -59,6 +59,7 @@ from lawc.healer.sandbox import (
     run_budgeted_session,
 )
 from lawc.healer.tools import ToolHandler
+from lawc.logging import JsonFormatter
 from lawc.runs.source_metrics import SourceFigures
 
 HERE = Path(__file__).resolve().parent
@@ -393,6 +394,33 @@ async def test_a_settlement_that_never_arrives_is_an_error_and_the_row_stays_res
     assert MARK not in caplog.text
 
 
+async def test_steps_that_the_database_refuses_end_nothing_and_quote_nothing(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A violated rule: Postgres itself quotes the row, "Failing row contains (...)"."""
+
+    def broken(factory: Sessions, key: str) -> StepLog:
+        steps = StepLog(factory, key, every=0.01)
+        steps._accepted = -1  # so the first step gets number 0, which the table refuses
+        return steps
+
+    monkeypatch.setattr(sandbox, "StepLog", broken)
+
+    async def a_while() -> None:
+        await asyncio.sleep(0.2)
+
+    with caplog.at_level(logging.DEBUG):
+        result = await run(sessions, Stub([says(MARK), says(MARK)], then=a_while))
+    assert result.status is SessionStatus.FINISHED
+    row = await row_of(sessions)
+    assert (row.ended, row.spent_usd) == (SessionEnd.FINISHED, Decimal("1.25"))
+    assert (row.steps, row.steps_missing) == (0, 2)
+    written = "\n".join(JsonFormatter().format(record) for record in caplog.records)
+    assert "not saved yet: IntegrityError (CheckViolation)" in written
+    assert "Failing row" not in written
+    assert MARK not in written
+
+
 async def test_a_worker_that_stops_without_a_database_stops_at_once(
     sessions: Sessions, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -488,6 +516,8 @@ async def test_old_texts_go_and_the_row_stays_and_an_open_incident_keeps_its_cop
     assert await steps_of(sessions, "old") == []
     assert (row.steps, row.spent_usd, row.input_tokens) == (1, Decimal("1.25"), 1000)
     assert row.outcome is IncidentState.UNHEALED
+    assert (row.ended_detail, row.outcome_detail) == (None, None)  # they can quote the agent
+    assert (await row_of(sessions, "new")).outcome_detail == "why"
     assert (await row_of(sessions, "new")).proposal == copy["proposal"]
     assert len(await steps_of(sessions, "new")) == 1
     async with sessions() as session:

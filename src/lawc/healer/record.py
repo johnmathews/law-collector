@@ -4,11 +4,11 @@
   the steps until then.
 - `SessionOutcomes` writes what came of an attempt beside its session, so a second attempt
   overwrites nothing.
-- `delete_old_texts` removes the steps, the patch and the replay after
+- `delete_old_texts` removes the steps, the patch, the replay and the reasons after
   `LAWC_HEALER_TEXT_DAYS` days. The row of the session stays.
 
 A step can quote a document, so no text of one goes into a log line here, also not through
-an error: a database error quotes the values it was given. Only the type is logged.
+an error: a database error quotes the values it was given. Only its class is logged.
 """
 
 import asyncio
@@ -16,6 +16,7 @@ import contextlib
 import json
 import logging
 import math
+import traceback
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -45,13 +46,27 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def kind_of(error: BaseException) -> str:
+    """The class of an error, and of the driver's error behind it. For the log: around a
+    session a message can quote the agent, its patched code, a document or the database."""
+    cause = getattr(error, "orig", None)
+    return type(error).__name__ + (f" ({type(cause).__name__})" if cause is not None else "")
+
+
 def without_values(error: BaseException) -> str:
-    """An error in words that are safe to log or store. A database error quotes the values
-    of its statement, which can be the text of a session, so only its type is told."""
+    """An error in words for the incident. A database error quotes the values it was given,
+    which can be the text of a session, so only its class is told."""
     if isinstance(error, SQLAlchemyError):
-        cause = getattr(error, "orig", None)
-        return type(error).__name__ + (f" ({type(cause).__name__})" if cause is not None else "")
+        return kind_of(error)
     return f"{type(error).__name__}: {error}"
+
+
+def for_the_log(error: BaseException) -> dict[str, str]:
+    """The class of an error and where it was raised, as fields of a log line."""
+    return {
+        "error": kind_of(error),
+        "at": "".join(traceback.format_tb(error.__traceback__)),
+    }
 
 
 def storable(value: Any) -> Any:
@@ -147,8 +162,8 @@ class StepLog:
             if not self._failing:
                 log.warning(
                     "steps of a repair session not saved yet: %s",
-                    without_values(error),
-                    extra={"session_key": self.session_key},
+                    kind_of(error),
+                    extra={"session_key": self.session_key, "steps": len(self._waiting)},
                 )
             self._failing = True
             return False
@@ -246,8 +261,9 @@ async def delete_old_texts(
     now: datetime | None = None,
 ) -> DeletedTexts:
     """Delete the texts of sessions that ended more than `older_than` ago: their steps,
-    patch and replay, and the copy of the patch and replay on an incident that was closed
-    as long ago. An incident that is still open keeps its copy, whatever its age."""
+    patch and replay, the reasons in words, and the copy of the patch and replay on an
+    incident that was closed as long ago. An incident that is still open keeps its copy,
+    whatever its age."""
     now = now or _utcnow()
     cutoff = now - older_than
     async with sessions() as session, session.begin():
@@ -255,7 +271,13 @@ async def delete_old_texts(
             await session.scalars(
                 update(AgentSession)
                 .where(AgentSession.finished_at < cutoff, AgentSession.texts_deleted_at.is_(None))
-                .values(proposal=None, replay=None, texts_deleted_at=now)
+                .values(
+                    proposal=None,
+                    replay=None,
+                    ended_detail=None,
+                    outcome_detail=None,
+                    texts_deleted_at=now,
+                )
                 .returning(AgentSession.id)
             )
         )

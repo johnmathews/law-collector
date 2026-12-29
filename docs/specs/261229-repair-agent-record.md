@@ -55,7 +55,7 @@ not be saved is counted in the row and logged, without the text.
 ## 3. How long it stays
 
 - **The row of a session stays for good,** with its outcome, times, tokens and cost.
-- **The texts go after 90 days:** the steps, the patch and the replay, also the copy on a closed
+- **The texts go after 90 days:** the steps, the patch, the replay and the reasons in words, also the copy on a closed
   incident. The setting is `LAWC_HEALER_TEXT_DAYS`.
 
 The owner chose 90 days (29 December 2026): long enough to compare a quarter of repairs. The documents
@@ -64,8 +64,9 @@ further measures.
 
 ## 4. Where the texts can go
 
-- **Only into Postgres and onto the terminal of `lawc agent show`.** No log line, metric or Grafana
-  panel holds a text from a session. Tests check this with a marked text.
+- **Only into Postgres and onto the terminal of `lawc agent show`.** No metric or Grafana panel holds a
+  text from a session, and no log line, with one exception: a database error on the incident's own row
+  can quote it. That takes a fault of ours. Tests check this with a marked text.
 - **The pull request does not change.** It gets what it gets today and nothing from the steps.
 
 ## 5. How the owner reads it

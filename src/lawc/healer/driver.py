@@ -42,7 +42,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import lawc.collectors
@@ -66,7 +65,13 @@ from lawc.healer.incidents import (
     IncidentTracker,
     StaleIncidentError,
 )
-from lawc.healer.record import OutcomeWriter, SessionOutcomes, without_values
+from lawc.healer.record import (
+    OutcomeWriter,
+    SessionOutcomes,
+    for_the_log,
+    kind_of,
+    without_values,
+)
 from lawc.healer.sandbox import (
     AgentDisabledError,
     DockerCLI,
@@ -836,7 +841,7 @@ class HealDriver:
         except Exception as error:
             log.warning(
                 "the outcome of a repair session is not saved: %s",
-                without_values(error),
+                kind_of(error),
                 extra={"incident": after.key, "session_key": key},
             )
 
@@ -899,10 +904,12 @@ class HealDriver:
             why = without_values(error)[:300]
             log.error(
                 "heal attempt failed: %s",
-                why,
-                # A database error quotes its values, which can be the agent's texts.
-                exc_info=not isinstance(error, SQLAlchemyError),
-                extra={"source": incident.source_key, "incident": incident.key},
+                kind_of(error),  # why is on the incident, not in the log
+                extra={
+                    "source": incident.source_key,
+                    "incident": incident.key,
+                    **for_the_log(error),
+                },
             )
             return await unhealed(incident, detail=f"the heal attempt failed: {why}")
         finally:

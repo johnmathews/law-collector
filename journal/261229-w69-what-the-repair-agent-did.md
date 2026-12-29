@@ -22,9 +22,15 @@ The design is `docs/specs/261229-repair-agent-record.md`.
   the measured cost was gone. It is now tried again for five minutes.
 - **A database error quotes the values of its statement.** "heal attempt failed" logged the whole
   error, so a step's text could have reached the log. Only the type is logged now.
+- **A second reader found more of the same.** Each move of an incident logged its `detail`, which can
+  quote the agent. The first marked-text test missed it, because it did not go through the driver.
+  One way is left: Postgres quotes the row when it refuses a change of an incident. Hiding that
+  changes the errors of every process, so it is a follow-up and not part of W69.
+- **"Spent per month" used `sort_by_label`,** which Prometheus only runs with an experimental flag. The
+  local picture had the flag on. The panel sorts in Grafana now.
 
 ## How it was checked
 
-Breaking the code in 16 places turned a test red each time. The first round did not: the test that a
+Breaking the code in 22 places turned a test red each time. The first round did not: the test that a
 stopping worker stops at once could not fail, because the expected cancellation hid the timeout. It
 counts the tries now.

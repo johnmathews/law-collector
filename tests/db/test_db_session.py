@@ -1,7 +1,10 @@
 """Tests for lawc.db.session: the async engine and session factory from the settings."""
 
+import traceback
+
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from lawc.config import Settings
 from lawc.db.session import async_database_url, create_engine, create_session_factory
@@ -40,6 +43,21 @@ async def test_engine_takes_explicit_settings() -> None:
         assert engine.url.drivername == "postgresql+psycopg"
         assert engine.url.host == "elsewhere"
         assert engine.url.database == "other"
+    finally:
+        await engine.dispose()
+
+
+async def test_an_error_does_not_quote_the_values_of_its_statement() -> None:
+    """They can be a document's text, and a failed job's error goes into the log whole.
+    What the database itself says can still quote a row (docs/operations.md §7)."""
+    engine = create_engine()
+    values = {"v": "MARKED"}  # not in the line that raises: a traceback shows the source
+    try:
+        with pytest.raises(DBAPIError) as raised:
+            async with engine.connect() as connection:
+                await connection.execute(text("SELECT :v FROM no_such_table"), values)
+        assert "MARKED" not in "".join(traceback.format_exception(raised.value))
+        assert "parameters hidden" in str(raised.value)
     finally:
         await engine.dispose()
 

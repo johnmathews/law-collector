@@ -213,8 +213,8 @@ host writes the start message, then answers each call:
 
 The runner also sends `event` lines (the transcript) and one `result` line at the end. The
 host treats every line as hostile: a line over 8 MiB, one that is not a JSON object, an
-unknown message type, a call without a valid id or input, more than 500 calls or more than
-2,000 events end the session; an unknown tool, or a tool that fails, gets an error reply.
+unknown message type, a call without a valid id or input or more than 500 calls end the
+session. Past 2,000 events the rest are only counted (section 7.1). An unknown tool, or a tool that fails, gets an error reply.
 
 | Tool | Runs | What it does |
 | --- | --- | --- |
@@ -359,7 +359,8 @@ keeps the record in the `agent_session` table ([data model](data-model.md#7-tabl
   looks every 30 seconds, and so does every reservation.
 - **The alert.** The gauge `lawc_healer_agent_budget_exhausted` (no labels) is 1 while
   this month's spend plus one session cap would exceed the monthly cap, so no further
-  session can start, and 0 otherwise. It is set by every reservation, refusal and
+  session can start, and 0 otherwise. What a running session holds counts once a session was
+  refused for it. It is set by every reservation, refusal and
   settlement, and by `AgentBudget.refresh`, which the worker calls at its start and every 30
   seconds. The
   Grafana rule "law-collector: agent budget exhausted" pages the owner
@@ -372,8 +373,9 @@ Everything a session did can be read afterwards ([the design](specs/261229-repai
 
 | What | Where | How long |
 | --- | --- | --- |
-| source, incident, attempt, start, end, how it ended, outcome with its reason, pull request, calls, tokens, cost | the session's row in `agent_session` | for good |
+| source, incident, attempt, start, end, how it ended, outcome, pull request, calls, tokens, cost | the session's row in `agent_session` | for good |
 | each step: what the agent said, each tool call and its answer | `agent_step` | 90 days |
+| the reason of the end and of the outcome, in words | the session's row | 90 days |
 | the patch and the replay of each fixture | the session's row, and the incident's | 90 days; an incident that is not closed keeps its copy |
 
 - **The steps are saved within two seconds** while the session runs, so a killed worker leaves
@@ -386,8 +388,10 @@ Everything a session did can be read afterwards ([the design](specs/261229-repai
   beside its session.
 - **After `LAWC_HEALER_TEXT_DAYS` days** the worker's hourly housekeeping deletes the texts, and the
   row says when.
-- **The texts go nowhere else.** No log line, metric or panel holds one, also not through a database
-  error, which quotes its values: only its type is logged. The pull request holds what section 10
+- **The texts go nowhere else,** with one exception. No metric or panel holds one. An error around a
+  session can quote the agent or a document, so the log gets its class and where it was raised; the
+  message is on the incident. **The exception:** when the database refuses a change of the incident
+  itself, which takes a fault of ours, Postgres quotes the row in its error, and that is logged. The pull request holds what section 10
   says, and nothing from the steps.
 - **Tokens and calls** come from the proxy's log. When it cannot be read they are unknown, and the
   cost is the whole cap.

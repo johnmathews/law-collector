@@ -89,6 +89,7 @@ from lawc.healer.sandbox import (
     StepSink,
 )
 from lawc.healer.tools import EvidenceReport, HostTools, PatchProposal, ToolHandler
+from lawc.logging import JsonFormatter
 from lawc.runs.locking import RUN_LOCK_CLASS
 
 TESTS = Path(__file__).resolve().parents[1]
@@ -257,6 +258,7 @@ class StubAgent:
 
     edit: Edit | None = None
     raises: BaseException | None = None
+    says: str = "the agent could not find what changed and stopped"
     report: dict[str, Any] = field(default_factory=lambda: dict(REPORT))
     requests: list[SessionRequest] = field(default_factory=list)
     seen: list[dict[str, Any]] = field(default_factory=list)
@@ -271,7 +273,7 @@ class StubAgent:
                 request.session_key,
                 SessionStatus.FINISHED,
                 Decimal("0.80"),
-                "the agent could not find what changed and stopped",
+                self.says,
             )
         repo = request.bundle_dir / "repo"
         reply = await tools.handle(
@@ -614,8 +616,39 @@ async def test_a_database_error_in_a_session_quotes_none_of_its_values(
     with caplog.at_level(logging.DEBUG):
         result = await world.driver.heal(await world.incident())
     assert result.detail == "the heal attempt failed: OperationalError (OSError)"
-    assert "heal attempt failed: OperationalError (OSError)" in caplog.text
+    assert "heal attempt failed: OperationalError" in caplog.text
     assert "MARKED" not in caplog.text
+
+
+def _written(caplog: pytest.LogCaptureFixture) -> str:
+    """The log as it goes to stdout, with every extra field and traceback."""
+    return "\n".join(JsonFormatter().format(record) for record in caplog.records)
+
+
+@pytest.mark.parametrize("what", ["no patch", "a crash", "a replay error", "a wrong patch"])
+async def test_what_a_session_says_reaches_the_incident_and_never_the_log(
+    world: World, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    text = "MARKED"  # not in the line that raises: a traceback shows the source
+    if what == "no patch":
+        world.agent.says = text
+    elif what == "a crash":
+        world.agent.raises = RuntimeError(text)
+    else:
+        world.agent.edit = comment_in_collector
+
+        async def parse(source_key: str, repo: Path) -> ParseRun:
+            if what == "a replay error":
+                raise RuntimeError(text)
+            return ParseRun(fixtures=(), error=f"ValueError: {text}")
+
+        monkeypatch.setattr(world.replayer, "parse", parse)
+    with caplog.at_level(logging.DEBUG):
+        result = await world.driver.heal(await world.incident())
+    assert result.state is S.UNHEALED
+    assert result.detail is not None and "MARKED" in result.detail
+    assert "incident unhealed" in _written(caplog)
+    assert "MARKED" not in _written(caplog)
 
 
 async def test_without_a_github_app_the_fix_waits_on_the_incident(world: World) -> None:

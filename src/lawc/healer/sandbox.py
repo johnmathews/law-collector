@@ -36,7 +36,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from lawc.config import Settings
 from lawc.db.models.healer import SessionEnd
 from lawc.healer.budget import AgentBudget, ModelUse, Reservation
-from lawc.healer.record import StepLog, storable, without_values
+from lawc.healer.record import StepLog, for_the_log, kind_of, storable
 from lawc.healer.tools import ToolHandler, ToolReply
 
 log = logging.getLogger(__name__)
@@ -362,8 +362,8 @@ class _Channel:
     async def _answer(self, call_id: str, tool: str, payload: Mapping[str, Any]) -> None:
         try:
             reply = await self._tools.handle(tool, payload)
-        except Exception:
-            log.exception("a host tool failed", extra={"tool": tool})
+        except Exception as error:
+            log.error("a host tool failed", extra={"tool": tool, **for_the_log(error)})
             reply = ToolReply(ok=False, text=f"the host failed to run {tool}")
         await self.send({"type": "reply", "id": call_id, "ok": reply.ok, "text": reply.text})
 
@@ -752,7 +752,7 @@ async def _settle(
         except (SQLAlchemyError, OSError) as error:  # TimeoutError is an OSError
             log.warning(
                 "repair agent session not settled yet: %s",
-                without_values(error),
+                kind_of(error),
                 extra={"session_key": reservation.session_key},
             )
             if stopped:

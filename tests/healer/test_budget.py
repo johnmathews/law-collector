@@ -282,6 +282,26 @@ async def test_spend_past_the_point_of_one_more_session_raises_the_gauge(
         await budget.reserve(source_key="toy_source", model="claude-opus-5-5")
 
 
+async def test_a_session_refused_for_held_money_keeps_the_gauge_up_until_the_money_is_free(
+    make_budget: Callable[..., AgentBudget], metrics: HealerMetrics, clock: Clock
+) -> None:
+    budget = make_budget(monthly="10", session="4")
+    first = await budget.reserve(source_key="nl_bwb", model="m")
+    await budget.settle(first, spent_usd=Decimal(3), failed=False)
+    running = await budget.reserve(source_key="nl_bwb", model="m")
+    # 3 spent and 4 held: another would not fit, but none was refused, and 4 may come back.
+    assert not await budget.refresh()
+    assert gauge(metrics) == 0
+    clock.now += timedelta(minutes=1)
+    with pytest.raises(BudgetExhaustedError):
+        await budget.reserve(source_key="nl_op", model="m")
+    assert await budget.refresh()  # as the worker does every 30 seconds
+    assert gauge(metrics) == 1
+    await budget.settle(running, spent_usd=Decimal(1), failed=False)
+    assert not await budget.refresh()
+    assert gauge(metrics) == 0
+
+
 async def test_a_new_month_starts_from_nothing(
     make_budget: Callable[..., AgentBudget], metrics: HealerMetrics, clock: Clock
 ) -> None:
