@@ -15,8 +15,10 @@ import pytest
 from prometheus_client import CollectorRegistry, Gauge
 
 from lawc.health import HealthMetrics
+from lawc.health.causes import CAUSES
 from lawc.runs import rates_metrics
 from lawc.runs.rates_metrics import LONG_PAUSE_SECONDS
+from lawc.runs.source_metrics import METRICS, RESULTS, STATES
 
 ROOT = Path(__file__).resolve().parents[2]
 GRAFANA = ROOT / "deploy" / "grafana"
@@ -274,21 +276,28 @@ def _portal_panels() -> list[dict[str, Any]]:
 def _portal_gauges() -> dict[str, set[str]]:
     """The metrics about the portals and their labels, as the worker exposes them."""
     gauges = [value for value in vars(rates_metrics).values() if isinstance(value, Gauge)]
-    return {gauge._name: set(gauge._labelnames) for gauge in gauges}
+    pace = {gauge._name: set(gauge._labelnames) for gauge in gauges}
+    return pace | {name: set(labels) for name, (_, labels) in METRICS.items()}
 
 
-def test_the_portals_row_has_a_table_a_graph_per_portal_and_the_problems_per_day() -> None:
-    table, graph, problems = _portal_panels()
-    assert (table["type"], graph["type"], problems["type"]) == ("table", "timeseries", "barchart")
+def test_the_portals_row_has_a_table_the_days_and_a_graph_per_portal() -> None:
+    table, requests, problems, graph = _portal_panels()
+    kinds = [panel["type"] for panel in (table, requests, problems, graph)]
+    assert kinds == ["table", "barchart", "barchart", "timeseries"]
     assert graph["repeat"] == "portal"
     read = [
         {name for target in panel["targets"] for name in METRIC.findall(target["expr"])}
-        for panel in (table, graph, problems)
+        for panel in (table, requests, problems, graph)
     ]
     pace = {"lawc_fetch_host_rate", "lawc_fetch_host_reached", "lawc_fetch_host_ceiling"}
-    assert read[0] == pace | {"lawc_fetch_host_state", "lawc_fetch_host_problems"}
-    assert read[1] == pace
+    assert read[0] == pace | {
+        "lawc_fetch_host_state",
+        "lawc_fetch_host_problems",
+        "lawc_fetch_host_asked_timestamp_seconds",
+    }
+    assert read[1] == {"lawc_fetch_host_requests"}
     assert read[2] == {"lawc_fetch_host_problems"}
+    assert read[3] == pace
 
 
 def test_the_portals_row_reads_metrics_and_labels_that_the_worker_exposes() -> None:
@@ -337,7 +346,7 @@ def test_the_table_does_not_show_a_low_rate_as_none() -> None:
     [column] = [
         override["properties"]
         for override in _portal_panels()[0]["fieldConfig"]["overrides"]
-        if override["matcher"]["options"] == "reached"
+        if override["matcher"]["options"] == "reached, 24 hours"
     ]
     [[mapping]] = [p["value"] for p in column if p["id"] == "mappings"]
     assert mapping["type"] == "range"
@@ -377,3 +386,92 @@ def test_the_panels_of_a_dashboard_have_their_own_id_and_place() -> None:
             }
             assert not cells & taken, panel["title"]
             taken |= cells
+
+
+# --- W66: every source, from the tables ------------------------------------------------ #
+
+
+def _panels() -> list[dict[str, Any]]:
+    panels: list[dict[str, Any]] = _load(DASHBOARDS / "law-collector-health.json")["panels"]
+    return panels
+
+
+def _panel(title: str) -> dict[str, Any]:
+    [panel] = [panel for panel in _panels() if panel["title"] == title]
+    return panel
+
+
+def _shown(panel: dict[str, Any], column: str) -> dict[str, str]:
+    """The text the column shows for each value."""
+    [properties] = [
+        override["properties"]
+        for override in panel["fieldConfig"]["overrides"]
+        if override["matcher"]["options"] == column
+    ]
+    [mappings] = [p["value"] for p in properties if p["id"] == "mappings"]
+    return {value: said["text"] for m in mappings for value, said in m["options"].items()}
+
+
+def test_no_alert_reads_the_figures_of_every_source() -> None:
+    """They also exist for a source without a schedule, which would alert for nothing."""
+    read = {name for rule in _rules() for q in _queries(rule) for name in METRIC.findall(q)}
+    assert not read & set(METRICS)
+
+
+def test_every_figure_of_the_sources_is_documented_and_read_by_a_panel() -> None:
+    assert set(METRICS) <= _documented()
+    assert set(METRICS) <= {n for query in _dashboard_queries() for n in METRIC.findall(query)}
+
+
+def test_every_panel_groups_and_filters_by_labels_that_its_metric_has() -> None:
+    for query in _dashboard_queries():
+        for name in set(METRIC.findall(query)) & set(METRICS):
+            kept = {
+                label.strip()
+                for labels in re.findall(r"\bby\s*\(([^)]*)\)", query)
+                for label in labels.split(",")
+            }
+            filtered = {
+                label
+                for labels in re.findall(r"\{([^}]*)\}", query)
+                for label in re.findall(r"(\w+)=", labels)
+            }
+            assert kept | filtered <= set(METRICS[name][1]), query
+
+
+def test_the_table_of_sources_has_words_for_every_state_and_cause() -> None:
+    table = _panel("Sources now")
+    assert set(_shown(table, "state")) == {*STATES.values(), "none"}
+    assert set(_shown(table, "why, and what to do")) == set(CAUSES)
+
+
+def test_the_graph_of_runs_names_every_result() -> None:
+    [renamed] = [
+        t["options"]["renameByName"]
+        for t in _panel("Runs per day, by result")["transformations"]
+        if t["id"] == "organize"
+    ]
+    assert set(renamed) == {"day\\result", *RESULTS}
+
+
+def test_no_panel_counts_over_a_counter() -> None:
+    """A run a day gives a counter that starts at 1 in every new worker: `increase` sees 0."""
+    for query in _dashboard_queries():
+        assert "_total" not in query
+
+
+def test_every_line_is_three_thick() -> None:
+    graphs = [panel for panel in _panels() if panel["type"] == "timeseries"]
+    assert graphs
+    for graph in graphs:
+        assert graph["fieldConfig"]["defaults"]["custom"]["lineWidth"] == 3, graph["title"]
+
+
+def test_the_time_since_the_last_good_run_leaves_a_daily_run_room() -> None:
+    """A run ends some minutes later than the day before, which is not late."""
+    steps = _panel("Time since last good run")["fieldConfig"]["defaults"]["thresholds"]["steps"]
+    assert [(s["color"], s["value"]) for s in steps] == [
+        ("green", None),
+        ("orange", 26 * 3600),
+        ("red", 36 * 3600),
+    ]

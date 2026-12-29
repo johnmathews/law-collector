@@ -53,7 +53,7 @@ from procrastinate import signals
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc import __version__
-from lawc.collectors.registry import Registry
+from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.config import Settings
 from lawc.fetch import HostPolicy
 from lawc.healer.incidents import IncidentTracker
@@ -73,6 +73,7 @@ from lawc.runs.jobs import (
 from lawc.runs.rates import policies_by_host
 from lawc.runs.rates_metrics import PORTALS_READ, show_closed, show_pace
 from lawc.runs.service import RunEnvironment
+from lawc.runs.source_metrics import SOURCES, show_sources
 from lawc.webhooks.jobs import DISPATCH_QUEUE, WEBHOOK_QUEUE
 from lawc.webhooks.runtime import WebhookRuntime
 
@@ -221,14 +222,24 @@ async def show_health(
     failing = set() if failing is None else failing
     sources = list(sources)
     for what, restore in (("last good runs", restore_last_good), ("verdicts", restore_verdicts)):
-        error = await _read(what, restore(sessions, sources), hanging[what])
-        if error is None:
-            if what in failing:
-                log.info("the %s are read again", what)
-            failing.discard(what)
-        elif what not in failing:
-            log.warning("the %s not read: %s: %s", what, type(error).__name__, error)
-            failing.add(what)
+        await _read_or_log(what, restore(sessions, sources), hanging[what], failing)
+
+
+async def _read_or_log(
+    what: str,
+    reading: Coroutine[object, object, object],
+    hanging: set[asyncio.Task[object]],
+    failing: set[str],
+) -> None:
+    """Wait for `reading` (`_read`), and log when an outage starts and when it ends."""
+    error = await _read(what, reading, hanging)
+    if error is None:
+        if what in failing:
+            log.info("the %s are read again", what)
+        failing.discard(what)
+    elif what not in failing:
+        log.warning("the %s not read: %s: %s", what, type(error).__name__, error)
+        failing.add(what)
 
 
 @contextlib.asynccontextmanager
@@ -296,6 +307,29 @@ async def portals_shown(
     hanging: defaultdict[str, set[asyncio.Task[object]]] = defaultdict(set)
     await show_portals(sessions, policies, hanging)
     async with _repeated(lambda: show_portals(sessions, policies, hanging), every, "lawc portals"):
+        yield
+
+
+@contextlib.asynccontextmanager
+async def sources_shown(
+    sessions: async_sessionmaker[AsyncSession],
+    sources: Iterable[RegisteredSource],
+    hosts: Iterable[str],
+    every: float = PORTALS_SECONDS,
+) -> AsyncIterator[None]:
+    """Keep the figures of every source right while the worker runs (`source_metrics`). When a
+    reading fails they all keep their values, and the time of the last reading says how old
+    they are."""
+    sources, hosts = list(sources), list(hosts)
+    hanging: set[asyncio.Task[object]] = set()
+    failing: set[str] = set()
+
+    async def show() -> None:
+        reading = show_sources(sessions, sources, hosts)
+        await _read_or_log("sources' figures", reading, hanging, failing)
+
+    await show()
+    async with _repeated(show, every, "lawc sources"):
         yield
 
 
@@ -403,6 +437,7 @@ async def run_worker(
     )
     for what in ("closed", "pace"):  # nothing read yet, also while it waits for Postgres
         PORTALS_READ.labels(what).set(0)
+    SOURCES.show([], read_at=0)
     server = start_metrics_server(settings.metrics_port)
     try:
         log.info(
@@ -429,6 +464,7 @@ async def run_worker(
         async with (
             health_shown(environment.session_factory, enabled),
             portals_shown(environment.session_factory, policies),
+            sources_shown(environment.session_factory, registry, policies),
             app.open_async(),
         ):
             await recover_stalled_jobs_at_start(app, settings)

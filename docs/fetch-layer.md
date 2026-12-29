@@ -320,7 +320,7 @@ has four operations: `put`, `head`, `get` and `key_for`.
 | `lawc_fetch_unverified_total` | `source` | documents a run kept as `unverified` ([§4.1](#41-declared-hashes-and-integrity)); set by the run (`lawc.runs.service`), which knows the source |
 | `lawc_fetch_host_closed` | `portal` | 1 while the host is closed, else 0 |
 | `lawc_fetch_host_rate` | `portal` | the rate set, in requests a minute. At half speed the host is asked at half of it, and the state says so |
-| `lawc_fetch_host_reached` | `portal` | requests a minute over the last hour's five-minute slots that had any; 0 without |
+| `lawc_fetch_host_reached` | `portal` | requests a minute over the last 24 hours' five-minute slots that had any; 0 without |
 | `lawc_fetch_host_ceiling` | `portal` | the highest rate the owner can set |
 | `lawc_fetch_host_state` | `portal`, `state` | 1 for one of `normal`, `trial`, `half speed until …`, `paused until …` and `closed` |
 | `lawc_fetch_host_problems` | `portal`, `kind`, `day` | the problems in the record (`fetch_issue`) of each of the last seven days in Amsterdam, today included, each counted once: `server_error`, `no_answer`, `told_to_wait` (a 429), `refused` or `other`; 0 for a day without |
@@ -329,7 +329,8 @@ has four operations: `put`, `head`, `get` and `key_for`.
 | `lawc_fetch_portals_read_timestamp_seconds` | `what` | when the worker last read the portals from the tables: `closed`, and `pace` for the others. 0 from the worker's start until its first reading. While a reading fails, they keep their old values |
 
 The last eight come from the tables of the shared pace. The worker reads them every 30 seconds
-(`lawc.runs.rates_metrics`), so they also show what a backfill container did.
+(`lawc.runs.rates_metrics`), so they also show what a backfill container did. It reads the requests
+per day and when each portal was last asked from them too ([health §7.2](health.md#72-metrics-from-other-parts)).
 
 Hosts come only from configured policies, so the number of label values stays small.
 

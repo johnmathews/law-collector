@@ -1,7 +1,7 @@
 {
   "uid": "lawc-health",
   "title": "law-collector health",
-  "description": "Is each source fresh, what did its runs find, what went wrong, and how fast is each portal asked. law-collector docs/health.md section 8.",
+  "description": "Is each source healthy, what was collected, what went wrong, and how fast is each portal asked. law-collector docs/health.md section 8.",
   "tags": [
     "law-collector"
   ],
@@ -33,10 +33,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(lawc_health_run_verdict, source)",
+          "query": "label_values(lawc_source_state, source)",
           "refId": "source"
         },
-        "definition": "label_values(lawc_health_run_verdict, source)",
+        "definition": "label_values(lawc_source_state, source)",
         "includeAll": true,
         "multi": true,
         "allValue": ".*",
@@ -76,7 +76,7 @@
     {
       "id": 1,
       "type": "row",
-      "title": "Is every source fresh and healthy?",
+      "title": "Is every source healthy?",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -87,10 +87,10 @@
       "panels": []
     },
     {
-      "id": 2,
-      "type": "stat",
-      "title": "Hours since the last good run",
-      "description": "Hours since each source's latest publishable run finished. The stale alert fires above 36 h.",
+      "id": 3,
+      "type": "table",
+      "title": "Sources now",
+      "description": "Each source's latest judged run, from the database. Waiting for you: nothing of that run is published until you release it; it stays here when a later run is published, unless that run read the same days again. The full reason of a run stays in the database; it can quote a document, so Grafana never gets it.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -98,7 +98,279 @@
       "gridPos": {
         "x": 0,
         "y": 1,
-        "w": 12,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (source, runs, state, check) (lawc_source_state{source=~\"$source\"})",
+          "legendFormat": "",
+          "refId": "state",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (source) (lawc_source_state_run_id{source=~\"$source\"})",
+          "legendFormat": "",
+          "refId": "run",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (source) (lawc_source_last_published_timestamp_seconds{source=~\"$source\"}) * 1000",
+          "legendFormat": "",
+          "refId": "last",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value #state": true
+            },
+            "indexByName": {
+              "source": 0,
+              "runs": 1,
+              "state": 2,
+              "Value #last": 3,
+              "check": 4,
+              "Value #run": 5,
+              "todo": 6
+            },
+            "renameByName": {
+              "Value #last": "last published",
+              "Value #run": "run",
+              "check": "why, and what to do",
+              "runs": "collected"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "source"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "collected"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 190
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "published": {
+                        "text": "✓ published",
+                        "index": 0,
+                        "color": "green"
+                      },
+                      "held": {
+                        "text": "● waiting for you",
+                        "index": 1,
+                        "color": "orange"
+                      },
+                      "rejected": {
+                        "text": "✕ rejected",
+                        "index": 2,
+                        "color": "red"
+                      },
+                      "refused": {
+                        "text": "✕ refused by the portal",
+                        "index": 3,
+                        "color": "red"
+                      },
+                      "none": {
+                        "text": "no run yet",
+                        "index": 4,
+                        "color": "text"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last published"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              },
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "why, and what to do"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "none": {
+                        "text": "Nothing to do",
+                        "index": 0
+                      },
+                      "unverified": {
+                        "text": "Files differ from what the portal declares. Look at a few, then run lawc release with the run's number",
+                        "index": 1
+                      },
+                      "too_many_changes": {
+                        "text": "More of the collection changed than usual. Look at the changes, then run lawc release with the run's number",
+                        "index": 2
+                      },
+                      "correction": {
+                        "text": "A correction of published documents. Look at it, then run lawc release with the run's number",
+                        "index": 3
+                      },
+                      "fetch_failures": {
+                        "text": "Too many downloads failed. A daily run is tried again by itself; one started by hand is not",
+                        "index": 4
+                      },
+                      "parse_failures": {
+                        "text": "Documents could not be read. A daily run gets another route and then the repair agent by itself; an alert says if that fails",
+                        "index": 5
+                      },
+                      "null_rate": {
+                        "text": "Fields that must be filled are empty. A daily run gets another route and then the repair agent by itself; an alert says if that fails",
+                        "index": 6
+                      },
+                      "volume": {
+                        "text": "Fewer documents than expected. A daily run gets another route and then the repair agent by itself; an alert says if that fails",
+                        "index": 7
+                      },
+                      "schema_drift": {
+                        "text": "The portal uses a new file format. A daily run gets another route and then the repair agent by itself; an alert says if that fails",
+                        "index": 8
+                      },
+                      "completion": {
+                        "text": "The run did not finish. The next daily run collects the same documents; one started by hand must be started again",
+                        "index": 9
+                      },
+                      "blocked": {
+                        "text": "The portal refused us. See the portals below; only you can open it again",
+                        "index": 10
+                      },
+                      "other": {
+                        "text": "Another reason. The run's record in the database says which",
+                        "index": 11
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "source",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Time since last good run",
+      "description": "Of the sources with a daily run. Orange after 26 hours: a daily run was missed, held or rejected; the table above says which. Red after 36 hours: an alert goes to your phone.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 8,
         "h": 5
       },
       "targets": [
@@ -107,7 +379,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "(time() - max by (source) (lawc_health_last_good_run_timestamp_seconds{source=~\"$source\"})) / 3600",
+          "expr": "time() - max by (source) (lawc_health_last_good_run_timestamp_seconds{source=~\"$source\"})",
           "legendFormat": "{{source}}",
           "refId": "A",
           "instant": true,
@@ -116,8 +388,8 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "h",
-          "decimals": 0,
+          "unit": "s",
+          "decimals": 1,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -127,11 +399,11 @@
               },
               {
                 "color": "orange",
-                "value": 24
+                "value": 93600
               },
               {
                 "color": "red",
-                "value": 36
+                "value": 129600
               }
             ]
           }
@@ -145,17 +417,17 @@
       }
     },
     {
-      "id": 3,
-      "type": "stat",
-      "title": "Latest verdict",
-      "description": "The verdict of each source's latest judged run (lawc_health_run_verdict).",
+      "id": 21,
+      "type": "table",
+      "title": "Being collected now",
+      "description": "Runs that are collecting or being published, backfills included. Documents: what the run has staged. While 0 come in for an hour, it is being published or it has stopped. The number of documents a run will have is not known beforehand, so there is no percentage. Empty: nothing is being collected.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 12,
-        "y": 1,
+        "x": 8,
+        "y": 7,
         "w": 12,
         "h": 5
       },
@@ -165,27 +437,217 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (source, verdict) (lawc_health_run_verdict{source=~\"$source\"}) == 1",
-          "legendFormat": "{{source}}: {{verdict}}",
+          "expr": "max by (source, kind) (lawc_run_documents{source=~\"$source\"})",
+          "legendFormat": "",
+          "refId": "docs",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (source, kind) (increase(lawc_run_documents{source=~\"$source\"}[1h]))",
+          "legendFormat": "",
+          "refId": "hour",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (source, kind) (lawc_run_started_timestamp_seconds{source=~\"$source\"}) * 1000",
+          "legendFormat": "",
+          "refId": "start",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "source": 0,
+              "kind": 1,
+              "Value #docs": 2,
+              "Value #hour": 3,
+              "Value #start": 4
+            },
+            "renameByName": {
+              "Value #docs": "documents so far",
+              "Value #hour": "in the last hour",
+              "Value #start": "started"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "source"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "kind"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "documents so far"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "locale"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "in the last hour"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "locale"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "started"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              },
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "source",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
+      "id": 24,
+      "type": "stat",
+      "title": "Age of these figures",
+      "description": "The worker reads the figures of sources and portals from the database every 30 seconds. When this grows, it cannot, and the figures above are old.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 7,
+        "w": 4,
+        "h": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "time() - min(lawc_fetch_portals_read_timestamp_seconds or lawc_source_read_timestamp_seconds)",
+          "legendFormat": "age",
           "refId": "A",
           "instant": true,
           "range": false
         }
       ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "noValue": "no worker answers",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 180
+              },
+              {
+                "color": "red",
+                "value": 900
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
       "options": {
-        "colorMode": "none",
+        "colorMode": "value",
         "graphMode": "none",
-        "textMode": "name"
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
       }
     },
     {
       "id": 4,
       "type": "row",
-      "title": "What did the runs find?",
+      "title": "What was collected?",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 6,
+        "y": 12,
         "w": 24,
         "h": 1
       },
@@ -193,17 +655,17 @@
     },
     {
       "id": 5,
-      "type": "timeseries",
-      "title": "Documents per run, against the baseline",
-      "description": "The latest run's volume, and the median of earlier runs on the same weekday it was compared with (absent while source.toml's band applies).",
+      "type": "barchart",
+      "title": "Documents per day, daily runs",
+      "description": "Documents read by scheduled and manual runs, on the day the run ended (Amsterdam), over 14 days.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
-        "y": 7,
-        "w": 12,
+        "y": 13,
+        "w": 8,
         "h": 8
       },
       "targets": [
@@ -212,38 +674,168 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "lawc_health_run_documents{source=~\"$source\"}",
-          "legendFormat": "{{source}}",
+          "expr": "sum by (day, source) (lawc_source_day{source=~\"$source\", figure=\"documents\", kind=~\"scheduled|manual\"})",
+          "legendFormat": "",
           "refId": "A",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "day",
+                "desc": false
+              }
+            ]
+          }
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "lawc_health_volume_baseline{source=~\"$source\"}",
-          "legendFormat": "{{source}} baseline",
-          "refId": "B",
-          "instant": false,
-          "range": true
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "source",
+            "rowField": "day",
+            "valueField": "Value",
+            "emptyValue": "zero"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "day\\source": 0,
+              "nl_bwb": 1,
+              "nl_op": 2,
+              "eu_cellar": 3
+            },
+            "renameByName": {
+              "day\\source": "day",
+              "nl_bwb": "nl_bwb",
+              "nl_op": "nl_op",
+              "eu_cellar": "eu_cellar"
+            }
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "fields": {},
+            "conversions": [
+              {
+                "targetField": "day",
+                "destinationType": "time",
+                "dateFormat": "YYYY-MM-DD"
+              }
+            ]
+          }
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "fillOpacity": 100,
+            "lineWidth": 0,
+            "axisSoftMax": 5
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "day"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:ddd D"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "nl_bwb"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "nl_op"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "eu_cellar"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "day",
+        "orientation": "vertical",
+        "stacking": "normal",
+        "barWidth": 0.5,
+        "showValue": "never",
+        "xTickLabelSpacing": 60,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
     },
     {
       "id": 6,
-      "type": "timeseries",
-      "title": "Changes per run",
-      "description": "Changed documents plus withdrawals in the latest run, and change events published per day. No value for a run that was rejected before it was applied.",
+      "type": "barchart",
+      "title": "Changed documents per day",
+      "description": "Published documents that a scheduled or manual run changed or withdrew. Corrections of our own reading are not changes in the law, so they are in the next graph.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 12,
-        "y": 7,
-        "w": 12,
+        "x": 8,
+        "y": 13,
+        "w": 8,
         "h": 8
       },
       "targets": [
@@ -252,24 +844,324 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "lawc_health_run_changes{source=~\"$source\"}",
-          "legendFormat": "{{source}}",
+          "expr": "sum by (day, source) (lawc_source_day{source=~\"$source\", figure=\"changed\", kind=~\"scheduled|manual\"})",
+          "legendFormat": "",
           "refId": "A",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "day",
+                "desc": false
+              }
+            ]
+          }
         },
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "source",
+            "rowField": "day",
+            "valueField": "Value",
+            "emptyValue": "zero"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "day\\source": 0,
+              "nl_bwb": 1,
+              "nl_op": 2,
+              "eu_cellar": 3
+            },
+            "renameByName": {
+              "day\\source": "day",
+              "nl_bwb": "nl_bwb",
+              "nl_op": "nl_op",
+              "eu_cellar": "eu_cellar"
+            }
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "fields": {},
+            "conversions": [
+              {
+                "targetField": "day",
+                "destinationType": "time",
+                "dateFormat": "YYYY-MM-DD"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "fillOpacity": 100,
+            "lineWidth": 0,
+            "axisSoftMax": 5
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "day"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:ddd D"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "nl_bwb"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "nl_op"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "eu_cellar"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "day",
+        "orientation": "vertical",
+        "stacking": "normal",
+        "barWidth": 0.5,
+        "showValue": "never",
+        "xTickLabelSpacing": 60,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "barchart",
+      "title": "Backfills and corrections, documents per day",
+      "description": "Documents of backfills and corrections, on the day the run ended. One that is still going on is in \"Being collected now\".",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 13,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (source) (increase(lawc_pipeline_change_events_total{source=~\"$source\"}[1d]))",
-          "legendFormat": "{{source}} events per day",
-          "refId": "B",
-          "instant": false,
-          "range": true
+          "expr": "sum by (day, source) (lawc_source_day{source=~\"$source\", figure=\"documents\", kind=~\"backfill|correction\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
         }
-      ]
+      ],
+      "transformations": [
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "day",
+                "desc": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "source",
+            "rowField": "day",
+            "valueField": "Value",
+            "emptyValue": "zero"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "day\\source": 0,
+              "nl_bwb": 1,
+              "nl_op": 2,
+              "eu_cellar": 3
+            },
+            "renameByName": {
+              "day\\source": "day",
+              "nl_bwb": "nl_bwb",
+              "nl_op": "nl_op",
+              "eu_cellar": "eu_cellar"
+            }
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "fields": {},
+            "conversions": [
+              {
+                "targetField": "day",
+                "destinationType": "time",
+                "dateFormat": "YYYY-MM-DD"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "fillOpacity": 100,
+            "lineWidth": 0,
+            "axisSoftMax": 5
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "day"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:ddd D"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "nl_bwb"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "nl_op"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "eu_cellar"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "day",
+        "orientation": "vertical",
+        "stacking": "normal",
+        "barWidth": 0.5,
+        "showValue": "never",
+        "xTickLabelSpacing": 60,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
     },
     {
       "id": 7,
@@ -278,24 +1170,24 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 21,
         "w": 24,
         "h": 1
       },
       "panels": []
     },
     {
-      "id": 8,
-      "type": "timeseries",
-      "title": "Quarantines by check, per day",
-      "description": "Quarantined runs, once per check that caused it (lawc_health_quarantines_total).",
+      "id": 12,
+      "type": "barchart",
+      "title": "Runs per day, by result",
+      "description": "Every run that ended, over 14 days. Refused: by the portal. Stopped: by a person or a deploy, or its process died.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 22,
         "w": 12,
         "h": 8
       },
@@ -305,26 +1197,201 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (source, check) (increase(lawc_health_quarantines_total{source=~\"$source\"}[1d]))",
-          "legendFormat": "{{source}} {{check}}",
+          "expr": "sum by (day, result) (lawc_source_day_runs{source=~\"$source\"})",
+          "legendFormat": "",
           "refId": "A",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false,
+          "format": "table"
         }
-      ]
+      ],
+      "transformations": [
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "day",
+                "desc": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "result",
+            "rowField": "day",
+            "valueField": "Value",
+            "emptyValue": "zero"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "day\\result": 0,
+              "published": 1,
+              "held": 2,
+              "rejected": 3,
+              "refused": 4,
+              "stopped": 5
+            },
+            "renameByName": {
+              "day\\result": "day",
+              "published": "published",
+              "held": "waiting for you",
+              "rejected": "rejected",
+              "refused": "refused",
+              "stopped": "stopped"
+            }
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "fields": {},
+            "conversions": [
+              {
+                "targetField": "day",
+                "destinationType": "time",
+                "dateFormat": "YYYY-MM-DD"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "fillOpacity": 100,
+            "lineWidth": 0,
+            "axisSoftMax": 5
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "day"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:ddd D"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "published"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "waiting for you"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rejected"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "refused"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "stopped"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "day",
+        "orientation": "vertical",
+        "stacking": "normal",
+        "barWidth": 0.5,
+        "showValue": "never",
+        "xTickLabelSpacing": 60,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
     },
     {
-      "id": 9,
-      "type": "timeseries",
-      "title": "Triage actions, per day",
-      "description": "What the evaluator asked the healer to do (lawc_health_triage_actions_total).",
+      "id": 16,
+      "type": "barchart",
+      "title": "Documents with a problem, per day",
+      "description": "Failed: could not be downloaded or read. Unverified: kept, but the size and hash that the portal declares both differ from the file it serves.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "x": 12,
-        "y": 16,
+        "y": 22,
         "w": 12,
         "h": 8
       },
@@ -334,140 +1401,137 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (source, action) (increase(lawc_health_triage_actions_total{source=~\"$source\"}[1d]))",
-          "legendFormat": "{{source}} {{action}}",
+          "expr": "sum by (day, figure) (lawc_source_day{source=~\"$source\", figure=~\"failed|unverified\"})",
+          "legendFormat": "",
           "refId": "A",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false,
+          "format": "table"
         }
-      ]
-    },
-    {
-      "id": 10,
-      "type": "timeseries",
-      "title": "Fetch outcomes, per hour",
-      "description": "Every fetch by outcome, across all hosts (lawc_fetch_results_total).",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 24,
-        "w": 8,
-        "h": 8
-      },
-      "targets": [
+      ],
+      "transformations": [
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum by (outcome) (increase(lawc_fetch_results_total[1h]))",
-          "legendFormat": "{{outcome}}",
-          "refId": "A",
-          "instant": false,
-          "range": true
-        }
-      ]
-    },
-    {
-      "id": 11,
-      "type": "timeseries",
-      "title": "Schema drift, per day",
-      "description": "Documents declaring a schema version that source.toml does not list (lawc_run_schema_drift_total).",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 24,
-        "w": 8,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum by (source, schema_version) (increase(lawc_run_schema_drift_total{source=~\"$source\"}[1d]))",
-          "legendFormat": "{{source}} {{schema_version}}",
-          "refId": "A",
-          "instant": false,
-          "range": true
-        }
-      ]
-    },
-    {
-      "id": 12,
-      "type": "timeseries",
-      "title": "Runs by status and verdict, per day",
-      "description": "Finished runs by status (lawc_runs_total) and judged runs by verdict, releases included (lawc_pipeline_verdicts_total).",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 24,
-        "w": 8,
-        "h": 8
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum by (source, status) (increase(lawc_runs_total{source=~\"$source\"}[1d]))",
-          "legendFormat": "{{source}} {{status}}",
-          "refId": "A",
-          "instant": false,
-          "range": true
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "day",
+                "desc": false
+              }
+            ]
+          }
         },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum by (source, verdict) (increase(lawc_pipeline_verdicts_total{source=~\"$source\"}[1d]))",
-          "legendFormat": "{{source}} {{verdict}}",
-          "refId": "B",
-          "instant": false,
-          "range": true
-        }
-      ]
-    },
-    {
-      "id": 16,
-      "type": "timeseries",
-      "title": "Unverified documents (stale declared size and hash), per day",
-      "description": "Documents kept as unverified: the source's declared size and hash both differ from the file it serves (a stale record; nl_bwb's 2017 re-renders). Not failures; a run whose share is over LAWC_HEALTH_UNVERIFIED_RATE_MAX (backfills: ..._BACKFILL) is held. docs/health.md section 2.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 32,
-        "w": 24,
-        "h": 8
-      },
-      "targets": [
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "figure",
+            "rowField": "day",
+            "valueField": "Value",
+            "emptyValue": "zero"
+          }
+        },
         {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum by (source) (increase(lawc_fetch_unverified_total{source=~\"$source\"}[1d]))",
-          "legendFormat": "{{source}}",
-          "refId": "A",
-          "instant": false,
-          "range": true
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "day\\figure": 0,
+              "failed": 1,
+              "unverified": 2
+            },
+            "renameByName": {
+              "day\\figure": "day",
+              "failed": "failed",
+              "unverified": "unverified"
+            }
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "fields": {},
+            "conversions": [
+              {
+                "targetField": "day",
+                "destinationType": "time",
+                "dateFormat": "YYYY-MM-DD"
+              }
+            ]
+          }
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "fillOpacity": 100,
+            "lineWidth": 0,
+            "axisSoftMax": 5
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "day"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:ddd D"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "unverified"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "day",
+        "orientation": "vertical",
+        "stacking": "normal",
+        "barWidth": 0.5,
+        "showValue": "never",
+        "xTickLabelSpacing": 60,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
     },
     {
       "id": 17,
@@ -476,7 +1540,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 30,
         "w": 24,
         "h": 1
       },
@@ -486,14 +1550,14 @@
       "id": 18,
       "type": "table",
       "title": "Portals now (requests a minute)",
-      "description": "The rate set (at half speed a portal is asked at half of it), the rate reached over the last hour while requests went out (0: none did), and the ceiling a rate can be set to. Problems: every bad answer of seven days with today, each counted once. `lawc rates show <portal>` has the details.",
+      "description": "The rate set (at half speed a portal is asked at half of it), the rate reached over the last 24 hours while requests went out, and the ceiling a rate can be set to. Problems: every bad answer of seven days with today, each counted once. `lawc rates show <portal>` has the details.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 31,
         "w": 24,
         "h": 7
       },
@@ -539,6 +1603,18 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
+          "expr": "max by (portal) (lawc_fetch_host_asked_timestamp_seconds{portal=~\"$portal\"}) * 1000",
+          "legendFormat": "",
+          "refId": "asked",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
           "expr": "max by (portal) (lawc_fetch_host_ceiling{portal=~\"$portal\"})",
           "legendFormat": "",
           "refId": "ceiling",
@@ -574,16 +1650,18 @@
             "indexByName": {
               "portal": 0,
               "state": 1,
-              "Value #rate": 2,
-              "Value #reached": 3,
-              "Value #ceiling": 4,
-              "Value #problems": 5
+              "Value #asked": 2,
+              "Value #rate": 3,
+              "Value #reached": 4,
+              "Value #ceiling": 5,
+              "Value #problems": 6
             },
             "renameByName": {
               "Value #rate": "rate set",
-              "Value #reached": "reached",
+              "Value #reached": "reached, 24 hours",
               "Value #ceiling": "ceiling",
-              "Value #problems": "problems, 7 days"
+              "Value #problems": "problems, 7 days",
+              "Value #asked": "last asked"
             }
           }
         }
@@ -686,7 +1764,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "reached"
+              "options": "reached, 24 hours"
             },
             "properties": [
               {
@@ -706,6 +1784,22 @@
                 ]
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last asked"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              },
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
           }
         ]
       },
@@ -721,20 +1815,17 @@
       }
     },
     {
-      "id": 19,
-      "type": "timeseries",
-      "title": "$portal (requests a minute)",
-      "description": "The rate set, and the rate reached over the last hour while requests went out. The scale ends at the portal's ceiling.",
+      "id": 23,
+      "type": "barchart",
+      "title": "Requests per day",
+      "description": "Every request to the portals chosen above, from every process, over 14 days in Amsterdam. Counted since 28 December 2026.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "repeat": "portal",
-      "repeatDirection": "h",
-      "maxPerRow": 2,
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 38,
         "w": 12,
         "h": 8
       },
@@ -744,45 +1835,64 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (portal) (lawc_fetch_host_rate{portal=~\"$portal\"})",
-          "legendFormat": "rate set",
+          "expr": "sum by (day, portal) (lawc_fetch_host_requests{portal=~\"$portal\"})",
+          "legendFormat": "",
           "refId": "A",
-          "instant": false,
-          "range": true
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "max by (portal) (lawc_fetch_host_reached{portal=~\"$portal\"})",
-          "legendFormat": "rate reached",
-          "refId": "B",
-          "instant": false,
-          "range": true
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "max by (portal) (lawc_fetch_host_ceiling{portal=~\"$portal\"})",
-          "legendFormat": "ceiling",
-          "refId": "C",
-          "instant": false,
-          "range": true
+          "instant": true,
+          "range": false,
+          "format": "table"
         }
       ],
       "transformations": [
         {
-          "id": "configFromData",
+          "id": "sortBy",
           "options": {
-            "configRefId": "C",
-            "mappings": [
+            "sort": [
               {
-                "fieldName": "ceiling",
-                "handlerKey": "max",
-                "reducerId": "lastNotNull"
+                "field": "day",
+                "desc": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "portal",
+            "rowField": "day",
+            "valueField": "Value",
+            "emptyValue": "zero"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "day\\portal": 0,
+              "publications.europa.eu": 1,
+              "repository.officiele-overheidspublicaties.nl": 2,
+              "repository.overheid.nl": 3,
+              "zoekservice.overheid.nl": 4
+            },
+            "renameByName": {
+              "day\\portal": "day",
+              "publications.europa.eu": "publications.europa.eu",
+              "repository.officiele-overheidspublicaties.nl": "repository.officiele-overheidspublicaties.nl",
+              "repository.overheid.nl": "repository.overheid.nl",
+              "zoekservice.overheid.nl": "zoekservice.overheid.nl"
+            }
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "fields": {},
+            "conversions": [
+              {
+                "targetField": "day",
+                "destinationType": "time",
+                "dateFormat": "YYYY-MM-DD"
               }
             ]
           }
@@ -790,65 +1900,96 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "min": 0,
           "decimals": 0,
+          "min": 0,
           "custom": {
-            "lineWidth": 2,
-            "showPoints": "never"
+            "fillOpacity": 100,
+            "lineWidth": 0,
+            "axisSoftMax": 5
           }
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "rate set"
+              "options": "day"
             },
             "properties": [
               {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "text"
-                }
-              },
-              {
-                "id": "custom.lineStyle",
-                "value": {
-                  "fill": "dash",
-                  "dash": [
-                    8,
-                    6
-                  ]
-                }
-              },
-              {
-                "id": "custom.lineInterpolation",
-                "value": "stepAfter"
+                "id": "unit",
+                "value": "time:ddd D"
               }
             ]
           },
           {
             "matcher": {
               "id": "byName",
-              "options": "rate reached"
+              "options": "publications.europa.eu"
             },
             "properties": [
               {
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "blue"
+                  "fixedColor": "#00a888"
                 }
-              },
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "repository.officiele-overheidspublicaties.nl"
+            },
+            "properties": [
               {
-                "id": "custom.fillOpacity",
-                "value": 12
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "repository.overheid.nl"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d28e05"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "zoekservice.overheid.nl"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#9887ef"
+                }
               }
             ]
           }
         ]
       },
       "options": {
+        "xField": "day",
+        "orientation": "vertical",
+        "stacking": "normal",
+        "barWidth": 0.5,
+        "showValue": "never",
+        "xTickLabelSpacing": 60,
         "legend": {
           "displayMode": "list",
           "placement": "bottom",
@@ -870,9 +2011,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 0,
-        "y": 56,
-        "w": 24,
+        "x": 12,
+        "y": 38,
+        "w": 12,
         "h": 8
       },
       "targets": [
@@ -994,7 +2135,7 @@
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "green"
+                  "fixedColor": "blue"
                 }
               }
             ]
@@ -1064,13 +2205,153 @@
       }
     },
     {
+      "id": 19,
+      "type": "timeseries",
+      "title": "$portal (requests a minute)",
+      "description": "The rate set, and the rate reached over the last 24 hours while requests went out. The scale ends at the portal's ceiling.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "repeat": "portal",
+      "repeatDirection": "h",
+      "maxPerRow": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 46,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (portal) (lawc_fetch_host_rate{portal=~\"$portal\"})",
+          "legendFormat": "rate set",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (portal) (lawc_fetch_host_reached{portal=~\"$portal\"})",
+          "legendFormat": "rate reached",
+          "refId": "B",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (portal) (lawc_fetch_host_ceiling{portal=~\"$portal\"})",
+          "legendFormat": "ceiling",
+          "refId": "C",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "configFromData",
+          "options": {
+            "configRefId": "C",
+            "mappings": [
+              {
+                "fieldName": "ceiling",
+                "handlerKey": "max",
+                "reducerId": "lastNotNull"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "lineWidth": 3,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rate set"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineInterpolation",
+                "value": "stepAfter"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rate reached"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 12
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
       "id": 13,
       "type": "row",
-      "title": "Healer (W11, W12)",
+      "title": "Repair agent",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 64,
+        "y": 62,
         "w": 24,
         "h": 1
       },
@@ -1080,16 +2361,16 @@
       "id": 14,
       "type": "stat",
       "title": "Incidents by state",
-      "description": "Incidents now in each state (lawc_healer_incidents, emitted by W12). Empty until the healer runs.",
+      "description": "Incidents now in each state (lawc_healer_incidents).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
-        "y": 65,
+        "y": 63,
         "w": 16,
-        "h": 5
+        "h": 4
       },
       "targets": [
         {
@@ -1113,17 +2394,17 @@
     {
       "id": 15,
       "type": "stat",
-      "title": "Agent budget exhausted",
-      "description": "1 once this month's repair agent spend reaches the cap (lawc_healer_agent_budget_exhausted, emitted by W11).",
+      "title": "Agent budget",
+      "description": "Whether this month's spend of the repair agent has reached its cap.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "x": 16,
-        "y": 65,
+        "y": 63,
         "w": 8,
-        "h": 5
+        "h": 4
       },
       "targets": [
         {
@@ -1152,7 +2433,22 @@
                 "value": 1
               }
             ]
-          }
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "within the cap",
+                  "index": 0
+                },
+                "1": {
+                  "text": "used up",
+                  "index": 1
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },

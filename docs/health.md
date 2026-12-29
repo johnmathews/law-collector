@@ -351,7 +351,7 @@ sources:
 **While the worker runs** it reads both gauges from the database again every 30 seconds
 (`lawc.runs.worker.health_shown`, W65), because `lawc release` and `lawc run` from the
 CLI are other processes. So a release ends "run held for review" within a minute or two,
-and the hours since the last good run count from the released run. A reading that fails or
+and the time since the last good run counts from the released run. A reading that fails or
 hangs for 10 seconds leaves the gauges as they are. The log says so once
 (`the verdicts not read`), and once more when it works again.
 Neither a reading nor a dead run that is judged late puts back an older run than the one
@@ -362,12 +362,50 @@ the command line, a held run disappears from the gauge and its alert resolves. T
 waits for `lawc release`.
 
 The volume, baseline, changes and last-run gauges are not restored. They hold what the
-evaluator measured and when, which is not stored, so their dashboard panels are empty
-until the next judged run. If the database cannot be read at start, the worker logs
+evaluator measured and when, which is not stored, so they are absent until the next judged
+run. If the database cannot be read at start, the worker logs
 `last-good gauge not restored` or `verdict gauge not restored` and starts anyway. The
 home server's scrape-target alert covers a worker that is down altogether.
 
-### 7.2 Metrics from other parts, on the dashboard
+### 7.2 Metrics from other parts
+
+**Every source, from the tables** (W66, `lawc.runs.source_metrics`). `lawc release`, `lawc run` and
+a backfill container are processes that nothing scrapes. A counter of one run a day starts at 1 in
+every new worker, so `increase()` sees nothing. So the worker reads what the runs stored, every 30
+seconds, for every registered source, scheduled or not:
+
+| Metric | Labels | Value |
+| --- | --- | --- |
+| `lawc_source_state` | `source`, `runs`, `state`, `check` | 1. `runs`: `daily at 06:30`, `on a schedule` or `by hand`. `state` of the latest judged run: `published`, `held`, `rejected`, `refused`, or `none` yet. `check`: the check that decided |
+| `lawc_source_state_run_id` | `source` | the id of that run |
+| `lawc_source_last_published_timestamp_seconds` | `source` | when the latest published run finished, of any kind |
+| `lawc_source_day` | `source`, `kind`, `figure`, `day` | documents of the runs that ended that day: `documents` (read), `changed` (changed or withdrawn, by published runs only), `failed`, `unverified` |
+| `lawc_source_day_runs` | `source`, `result`, `day` | runs that ended that day: a state above, or `stopped` (cancelled, or its process died) |
+| `lawc_run_documents` | `source`, `kind` | what a run that is collecting or being published has staged so far |
+| `lawc_run_started_timestamp_seconds` | `source`, `kind` | when that run started |
+| `lawc_fetch_host_requests` | `portal`, `day` | requests to the portal, from every process |
+| `lawc_fetch_host_asked_timestamp_seconds` | `portal` | when a request last went out; absent if none ever did |
+| `lawc_source_read_timestamp_seconds` | | when the worker last read all of these; 0 until its first reading |
+
+- **No alert reads them** (a test checks): a source without a schedule would alert for nothing.
+- **No label holds text from the database.** A verdict's reason can quote a document, and some name
+  private people. `check` is a word from a fixed list (`lawc.health.causes`); the reason stays in
+  `run.verdict_reason`.
+- **A held run that still waits comes first,** also when a later run was judged. It waits until it
+  is released, or until a later published run read at least the same days on the same route (for a
+  correction: until a later correction is published). When the tables cannot tell, it waits: a held
+  backfill without a window stays until its release.
+- **A day** is Amsterdam's, today and the 13 before, with a 0 for a day without.
+- **`kind`** is `scheduled`, `manual`, `backfill` or `correction`. A correction changes our reading,
+  not the law, so it is counted apart. It is marked when it finishes; until then it is a `backfill`.
+- **A run that finished and has no verdict** is being published. After a day it counts as `stopped`.
+- **Each reading replaces the one before in one step.** One that fails or takes 10 seconds changes
+  nothing, and the log says so once (`the sources' figures not read`).
+- **A running run** is counted from the last id seen, and in full every ten minutes, because rows can
+  commit out of order.
+- **Requests count from 28 December 2026.** A container with an older image counts none.
+
+**From other parts:**
 
 | Metric | From | Labels |
 | --- | --- | --- |
@@ -411,19 +449,22 @@ exists the rules see no data and stay quiet (`noDataState: OK`).
 `deploy/grafana/` holds files in Grafana's file-provisioning format; the owner loads
 them into the home server's Grafana ([operations §8](operations.md#8-owner-steps)):
 
-- `dashboards/law-collector-health.json`: one row per question. Is each source fresh
-  (hours since its last good run), what was each source's latest verdict, documents per
-  run against the baseline, changes per run, quarantines by check, fetch outcomes,
-  schema drift, runs by status and verdict, and unverified documents per day (a rise
-  is a source rewriting files without updating their declared hashes), then how fast each
-  portal is asked, and the healer's incidents and budget. It reads Prometheus through a
-  `datasource` variable; a `source` variable filters it to some sources, and `portal` to
-  some portals. The row about the portals has:
-  - a table: each portal's state, the rate set, the rate reached, the ceiling and the
-    problems of seven days
-  - a graph per portal: the rate set (dashed; at half speed the state says so) and the rate reached, on a scale that ends at
-    the portal's ceiling. A new portal gets its graph by itself
-  - the problems per day and kind, always over the last seven days
+- `dashboards/law-collector-health.json`: one row per question. It reads Prometheus through a
+  `datasource` variable; a `source` variable filters it to some sources, and `portal` to some portals.
+  - *Is every source healthy?* A table of every source: its state, when it last published, why, and
+    what to do. The time since the last good run of the daily sources is orange after 26 hours and red
+    after 36. Then the runs that are going on, and the age of the figures, which are old when it grows.
+  - *What was collected?* Bars per day: documents, changed documents, and backfills with corrections.
+  - *What went wrong?* Bars per day: runs by result, and documents that failed or are unverified.
+  - *How fast is each portal asked?* A table: each portal's state, when it was last asked, the rate
+    set, the rate reached over 24 hours, the ceiling and the problems of seven days. Then the requests
+    and the problems per day, and a graph per portal of the rate set (dashed; at half speed the state
+    says so) and the rate reached, on a scale that ends at its ceiling. A new portal gets its graph by
+    itself.
+  - *Repair agent*: the incidents and the budget.
+
+  The bars show 14 days, and the portals' problems seven, whatever the time range. Collecting happens
+  once a day, so nothing is shown per hour, except how far a run is.
 - `alerts/health.json`: the alert rules, one group (`law-collector health`) in folder
   `law-collector`, evaluated every minute, each sending to the `Pushover` contact point.
 - `alerts/healer.json`: the healer's rules, one group (`law-collector healer`) in the
