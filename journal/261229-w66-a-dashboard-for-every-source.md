@@ -24,6 +24,11 @@ empty while a backfill of the EU source ran all day, and "reached" was 0 for eve
 - Corrections of our own reading are counted apart from changes in the law.
 - Orange starts at 26 hours. A daily run that ends some minutes later than the day before is not late.
 - John approved a picture with example figures before the build.
+- A held run leaves the table only when a later run read everything it covers, without a failure. A
+  re-parse copies the route and window of its run and reads a part, so it does not count. Showing a
+  held run too long is better than hiding one (review, round 1).
+- A killed run's row says `running` until the source's next run. For eu_cellar that can take weeks,
+  so a run counts as going on only while the source's run lock is held.
 
 **Left out.** The panels on quarantines per check, triage actions and schema drift: the table says
 which check decided. The counters behind them stay.

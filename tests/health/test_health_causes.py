@@ -1,6 +1,8 @@
 """`cause`: one fixed word for why a run was not published, never a piece of the text (W66)."""
 
+import inspect
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -8,6 +10,7 @@ import pytest
 from lawc.db.models import RunStatus, RunVerdict
 from lawc.health import Baseline, Check, assess
 from lawc.health.causes import CAUSES, cause
+from lawc.pipeline import publish, service
 from lawc.pipeline.verdicts import CORRECTS, RunReview
 
 MakeReview = Callable[..., RunReview]
@@ -57,6 +60,23 @@ def test_a_held_correction_has_a_word_of_its_own(corrects: bool, make_review: Ma
     word = cause(RunVerdict.HELD, reason, corrects=corrects)
     assert word == ("correction" if corrects else "too_many_changes")
     assert CORRECTS == "corrects"
+
+
+async def test_a_run_that_failed_in_our_own_code_has_a_word_too() -> None:
+    """These texts come from the pipeline, which rejects a run it cannot judge or publish."""
+
+    async def ask() -> None:
+        msg = "volume 3 is below 9"
+        raise RuntimeError(msg)
+
+    verdict, _ = await publish._fail_closed(ask, 1)
+    assert verdict is not None
+    assert cause(verdict.verdict, verdict.reason, corrects=False) == "provider_error"
+    failure = await publish._apply_all(SimpleNamespace(session=None), 1)  # type: ignore[arg-type]
+    assert cause(RunVerdict.QUARANTINED, failure, corrects=False) == "apply"
+    assert 'f"its publish died {attempts + 1} times (' in inspect.getsource(service)
+    died = "its publish died 3 times (the process was killed, out of memory perhaps"
+    assert cause(RunVerdict.QUARANTINED, died, corrects=False) == "publish_died"
 
 
 def test_a_published_run_has_no_cause() -> None:

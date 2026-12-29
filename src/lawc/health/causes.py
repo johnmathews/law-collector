@@ -2,9 +2,9 @@
 
 `run.verdict_reason` can quote a document or what a person typed, and neither may reach
 Prometheus. So this returns a word of `CAUSES` and never a piece of the text. Each pattern is
-anchored at the start of a sentence that `lawc.health.checks` or `lawc.pipeline.verdicts`
-writes, so words further on, such as a parser's error, cannot decide. A text that is worded
-anew becomes "other", and a test then fails.
+anchored at the start of a sentence that `lawc.health.checks` or `lawc.pipeline` writes, so
+words further on, such as a parser's error, cannot decide. A text that is worded anew becomes
+"other", and a test then fails.
 """
 
 import re
@@ -12,6 +12,8 @@ import re
 from lawc.db.models import RunVerdict
 from lawc.health.checks import Check
 
+APPLY, PROVIDER_ERROR, PUBLISH_DIED = "apply", "provider_error", "publish_died"
+"""Our own code failed. `lawc_health_quarantines_total` counts the last one as `apply` too."""
 _REJECTED = (
     (Check.COMPLETION, r"the run \w+ before discovery finished"),
     (Check.SCHEMA_DRIFT, r"documents declare schema versions that "),
@@ -19,6 +21,9 @@ _REJECTED = (
     (Check.NULL_RATE, r"\S+ is blank in \d+ of \d+ values "),
     (Check.FETCH_FAILURES, r"\d+ of \d+ documents could not be fetched "),
     (Check.VOLUME, r"volume \d+ is below "),
+    (APPLY, r"could not compute the change set: "),
+    (PROVIDER_ERROR, r"the verdict provider failed \("),
+    (PUBLISH_DIED, r"its publish died \d+ times "),
 )
 _UNVERIFIED = r"\d+ of \d+ fetched documents \(.+?\) are unverified: "
 _CHANGED = r"\d+ of \d+ published works changed or withdrawn "
@@ -29,6 +34,9 @@ CAUSES = (
     *(check.value for check in Check if check is not Check.HOLD),
     CORRECTION,
     TOO_MANY_CHANGES,
+    APPLY,
+    PROVIDER_ERROR,
+    PUBLISH_DIED,
     OTHER,
 )
 
@@ -48,4 +56,4 @@ def cause(verdict: RunVerdict, reason: str | None, *, corrects: bool) -> str:
             return CORRECTION if corrects else TOO_MANY_CHANGES
         return OTHER
     text = text.removeprefix("health checks failed: ")
-    return next((check.value for check, start in _REJECTED if re.match(start, text)), OTHER)
+    return next((str(word) for word, start in _REJECTED if re.match(start, text)), OTHER)

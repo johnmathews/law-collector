@@ -1,6 +1,7 @@
 """What Prometheus sees of every source, read from the tables (W66)."""
 
 from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -21,6 +22,8 @@ from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.db.models.fetch import FetchHost, FetchSlot
 from lawc.db.models.staging import StagedItem, StagedItemKind
+from lawc.runs.locking import SourceLock, source_lock
+from lawc.runs.reparse import REPARSE_OF
 from lawc.runs.source_metrics import DAYS, RECOUNT, SourceFigures, show_sources
 
 EU = "publications.europa.eu"
@@ -103,6 +106,16 @@ async def _stage(sessions: Sessions, run_id: int, count: int) -> None:
                 for number in range(count)
             ],
         )
+
+
+async def _at_work(
+    engine: AsyncEngine, sessions: Sessions, source: str = "daily"
+) -> AbstractAsyncContextManager[SourceLock]:
+    """The source's run lock, which a live run holds until its publish ends."""
+    async with sessions() as session:
+        source_id = await session.scalar(select(Source.id).where(Source.key == source))
+    assert source_id is not None
+    return source_lock(engine, source_id, source)
 
 
 def seen(figures: SourceFigures, name: str, **labels: str) -> dict[tuple[str, ...], float]:
@@ -196,8 +209,31 @@ def _stats(since: str | None = EARLY, window: list[str] | None = None, **more: A
             {"kind": RunKind.BACKFILL, "stats": _stats(None, ["2026-01-03", "2026-01-09"])},
             True,
         ),
+        # What a later run failed to read can be what the held one waits with.
+        ({"stats": _stats()}, {"stats": _stats(), "failed_count": 1}, True),
+        # `lawc reparse` copies the run's route and window, and reads only what had failed.
+        (
+            {"kind": RunKind.BACKFILL, "stats": _stats(None, ["2026-01-02", "2026-01-05"])},
+            {
+                "kind": RunKind.BACKFILL,
+                "stats": _stats(None, ["2026-01-02", "2026-01-05"], **{REPARSE_OF: 1}),
+            },
+            True,
+        ),
+        # Works that were named have no window to compare.
+        (
+            {"kind": RunKind.BACKFILL, "stats": _stats(None, works=["a"])},
+            {"kind": RunKind.BACKFILL, "stats": _stats(None, works=["a"])},
+            True,
+        ),
         ({"stats": _stats(corrects={})}, {"stats": _stats()}, True),
         ({"stats": _stats(corrects={})}, {"stats": _stats(corrects={})}, False),
+        # `lawc release` refuses a correction older than a published one, failures or not.
+        (
+            {"stats": _stats(corrects={})},
+            {"stats": _stats(corrects={}), "failed_count": 1},
+            False,
+        ),
     ],
 )
 async def test_a_held_run_that_still_waits_is_shown_behind_a_later_run(
@@ -210,7 +246,7 @@ async def test_a_held_run_that_still_waits_is_shown_behind_a_later_run(
 ) -> None:
     held_id = await _run(sessions, verdict=RunVerdict.HELD, **held)
     await _run(sessions, "other", stats=_stats())  # of another source: it overtakes nothing
-    later_id = await _run(sessions, **later)
+    later_id = await _run(sessions, **{"failed_count": 0} | later)
     await show_sources(sessions, [_source(toy)], [], figures, NOW)
     [state] = {state for _, _, state, _ in seen(figures, STATE)}
     assert (state == "held") is waits
@@ -310,8 +346,22 @@ async def test_at_midnight_in_amsterdam_the_oldest_day_goes_and_a_new_one_comes(
             assert (min(days), max(days), len(days)) == (first, last, DAYS), name
 
 
+async def test_a_run_whose_process_was_killed_is_not_being_collected(
+    engine: AsyncEngine, sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    """Its row says `running` until the source's next run, which can be weeks away."""
+    await _run(sessions, status=RunStatus.RUNNING, verdict=None, finished_at=None)
+    await _run(sessions, "other")
+    async with await _at_work(engine, sessions, "other"):
+        await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    assert seen(figures, SO_FAR) == {}
+    async with await _at_work(engine, sessions):
+        await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    assert seen(figures, SO_FAR) == {("daily", "scheduled"): 0}
+
+
 async def test_a_running_run_counts_what_it_staged(
-    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+    engine: AsyncEngine, sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
 ) -> None:
     run_id = await _run(
         sessions,
@@ -324,7 +374,8 @@ async def test_a_running_run_counts_what_it_staged(
     for staged, total in ((3, 3), (2, 5), (0, 5)):
         if staged:
             await _stage(sessions, run_id, staged)
-        await show_sources(sessions, [_source(toy)], [], figures, NOW)
+        async with await _at_work(engine, sessions):
+            await show_sources(sessions, [_source(toy)], [], figures, NOW)
         assert seen(figures, SO_FAR) == {("daily", "backfill"): total}
     started = (NOW - timedelta(hours=2)).timestamp()
     name = "lawc_run_started_timestamp_seconds"
@@ -351,24 +402,27 @@ async def test_a_row_that_commits_late_is_counted_within_ten_minutes(
             await other.execute(insert(StagedItem), [row])
             await other.commit()
         lowest.clear()
-        await show_sources(sessions, [_source(toy)], [], figures, NOW)
+        async with await _at_work(engine, sessions):
+            await show_sources(sessions, [_source(toy)], [], figures, NOW)
         await late.commit()
     assert seen(figures, SO_FAR) == {("daily", "scheduled"): 1}
-    await show_sources(sessions, [_source(toy)], [], figures, NOW + timedelta(minutes=1))
-    assert seen(figures, SO_FAR) == {("daily", "scheduled"): 1}
-    await show_sources(sessions, [_source(toy)], [], figures, NOW + RECOUNT)
+    async with await _at_work(engine, sessions):
+        await show_sources(sessions, [_source(toy)], [], figures, NOW + timedelta(minutes=1))
+        assert seen(figures, SO_FAR) == {("daily", "scheduled"): 1}
+        await show_sources(sessions, [_source(toy)], [], figures, NOW + RECOUNT)
     assert seen(figures, SO_FAR) == {("daily", "scheduled"): 2}
     assert [bound > 0 for bound in lowest] == [False, True, False]
 
 
 async def test_a_run_that_is_being_published_is_going_on_until_it_is_judged(
-    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+    engine: AsyncEngine, sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
 ) -> None:
     run_id = await _run(
         sessions, verdict=None, status=RunStatus.RUNNING, finished_at=None, parsed_count=0
     )
     await _stage(sessions, run_id, 6)
-    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    async with await _at_work(engine, sessions):
+        await show_sources(sessions, [_source(toy)], [], figures, NOW)
     assert seen(figures, SO_FAR) == {("daily", "scheduled"): 6}
     async with sessions.begin() as session:  # it ended; a figure below 6 would read as a new run
         ended = {"status": RunStatus.SUCCEEDED, "finished_at": NOW, "parsed_count": 5}
@@ -386,12 +440,13 @@ async def test_a_run_that_is_being_published_is_going_on_until_it_is_judged(
 
 
 async def test_two_runs_of_one_kind_going_on_give_one_series(
-    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+    engine: AsyncEngine, sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
 ) -> None:
     """Prometheus refuses a whole scrape in which a series comes twice."""
     await _run(sessions, verdict=None, parsed_count=5)
     await _run(sessions, verdict=None, status=RunStatus.RUNNING, finished_at=None)
-    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    async with await _at_work(engine, sessions):
+        await show_sources(sessions, [_source(toy)], [], figures, NOW)
     [family] = [family for family in figures.collect() if family.name == SO_FAR]
     assert [sample.value for sample in family.samples] == [0]
 

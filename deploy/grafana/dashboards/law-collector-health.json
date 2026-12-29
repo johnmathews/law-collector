@@ -90,7 +90,7 @@
       "id": 3,
       "type": "table",
       "title": "Sources now",
-      "description": "Each source's latest judged run, from the database. Waiting for you: nothing of that run is published until you release it; it stays here when a later run is published, unless that run read the same days again. A correction stays until you release it or a later correction is published. The full reason of a run stays in the database; it can quote a document, so Grafana never gets it.",
+      "description": "Each source's latest judged run, from the database. Waiting for you: nothing of that run is published until you release it; it stays here when a later run is published, unless that run read all of the same days again. While it stays, a later run that was rejected or refused does not show here; the alerts tell you about that one. A correction stays until you release it or a later correction is published. The full reason of a run stays in the database; it can quote a document, so Grafana never gets it.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -338,6 +338,18 @@
                       "other": {
                         "text": "Another reason. The run's record in the database says which",
                         "index": 11
+                      },
+                      "apply": {
+                        "text": "Its changes could not be worked out. Nothing was published; its record in the database says why",
+                        "index": 12
+                      },
+                      "provider_error": {
+                        "text": "The health checks broke off. Nothing was published; its record in the database says why",
+                        "index": 13
+                      },
+                      "publish_died": {
+                        "text": "Publishing it broke off again and again. Nothing was published; look at the worker's memory and log",
+                        "index": 14
                       }
                     }
                   }
@@ -420,7 +432,7 @@
       "id": 21,
       "type": "table",
       "title": "Being collected now",
-      "description": "Runs that are collecting or being published, backfills included. Documents: what the run has staged. While 0 come in for an hour, it is making its list, waiting for a portal or being published, or it has stopped. The number of documents a run will have is not known beforehand, so there is no percentage. Empty: nothing is being collected.",
+      "description": "Runs that are collecting or being published, backfills included. Documents: what the run has staged. While 0 come in for an hour, it is making its list, waiting for a portal or being published. A run whose process was killed leaves this table. The number of documents a run will have is not known beforehand, so there is no percentage. Empty: nothing is being collected.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -827,7 +839,7 @@
       "id": 6,
       "type": "barchart",
       "title": "Changed documents per day",
-      "description": "Published documents that a scheduled or manual run changed or withdrew. Corrections of our own reading are not changes in the law, so they are in the next graph.",
+      "description": "Published documents that a scheduled or manual run changed or withdrew. Corrections of our own reading are not changes in the law, so they are in the next graph. The day is the one the run ended on, also when you released it later: more than 14 days later, its changes never show.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -997,7 +1009,7 @@
       "id": 22,
       "type": "barchart",
       "title": "Backfills and corrections, documents per day",
-      "description": "Documents of backfills and corrections, on the day the run ended. One that is still going on is in \"Being collected now\".",
+      "description": "Documents of backfills and corrections, on the day the run ended. One that is still going on is in \"Being collected now\". Documents that are read a second time count twice: when a stopped backfill is continued, or a rejected one is read again from its stored files.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

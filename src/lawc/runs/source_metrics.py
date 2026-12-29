@@ -27,7 +27,9 @@ from lawc.db.models.staging import StagedItem
 from lawc.health import last_good_runs
 from lawc.health.causes import NONE, cause
 from lawc.pipeline.verdicts import CORRECTS
+from lawc.runs.jobs import run_lock_held
 from lawc.runs.rates import AMSTERDAM
+from lawc.runs.reparse import REPARSE_OF
 
 DAYS = 14
 RECOUNT = timedelta(minutes=10)
@@ -177,19 +179,23 @@ class _Judged:
     verdict: RunVerdict
     reason: str | None
     corrects: bool
+    reparses: bool
+    failed: int
     route: str | None
     since: str | None
     window: list[str] | None
 
     def overtakes(self, held: "_Judged") -> bool:
-        """This run published what `held` waits with: it is a later one that read at least the
-        same days on the same route, or for a correction, a later correction (which
-        `release_run` refuses to go behind). When the tables cannot tell, it did not."""
+        """This run published what `held` waits with: it is a later one that read all of at
+        least the same days on the same route, or for a correction, a later correction (which
+        `release_run` refuses to go behind). When the tables cannot tell, it did not.
+
+        A re-parse has the route and window of its run and reads only what had failed there."""
         if self.id < held.id or self.verdict is not RunVerdict.PUBLISHABLE:
             return False
         if self.corrects or held.corrects:
             return self.corrects and held.corrects
-        if self.route != held.route:
+        if self.reparses or self.failed or self.route != held.route:
             return False
         if self.window and held.window:
             return self.window[0] <= held.window[0] and self.window[-1] >= held.window[-1]
@@ -224,6 +230,8 @@ async def _judged(session: AsyncSession, keys: Collection[str]) -> dict[str, _Ju
             Run.verdict,
             Run.verdict_reason,
             Run.stats.has_key(CORRECTS),
+            Run.stats.has_key(REPARSE_OF),
+            Run.failed_count,
             Run.stats["route"].astext,
             Run.stats["since"].astext,
             Run.stats["window"],
@@ -324,6 +332,8 @@ async def _going_on(
     session: AsyncSession, keys: Collection[str], figures: SourceFigures, now: datetime
 ) -> list[Sample]:
     """The runs that collect or are being published: of one source and kind, the newest.
+    The row of a run whose process was killed says `running` until the source's next run, so
+    one counts only while the source's run lock is held.
     A correction is marked when it finishes, so until then it is a backfill here."""
     found = await session.execute(
         select(Source.key, Run.id, Run.kind, Run.started_at)
@@ -331,7 +341,7 @@ async def _going_on(
         .where(
             Source.key.in_(keys),
             or_(
-                Run.status == RunStatus.RUNNING,
+                and_(Run.status == RunStatus.RUNNING, run_lock_held(Run.source_id)),
                 and_(
                     Run.status == RunStatus.SUCCEEDED,
                     Run.verdict.is_(None),

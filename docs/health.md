@@ -392,14 +392,22 @@ seconds, for every registered source, scheduled or not:
   private people. `check` is a word from a fixed list (`lawc.health.causes`); the reason stays in
   `run.verdict_reason`.
 - **A held run that still waits comes first,** also when a later run was judged. It waits until it
-  is released, or until a later published run read at least the same days on the same route (for a
-  correction: until a later correction is published). When the tables cannot tell, it waits: a held
-  backfill without a window stays until its release.
+  is released, or until a later published run read at least the same days on the same route, without
+  a failure (for a correction: until a later correction is published). When the tables cannot tell,
+  it waits: a held backfill without a window stays until its release, and a re-parse
+  (`lawc reparse --run`) never ends the wait. Meanwhile a later rejected or refused run does not
+  show here; the alerts say so.
 - **A day** is Amsterdam's, today and the 13 before, with a 0 for a day without.
 - **`kind`** is `scheduled`, `manual`, `backfill` or `correction`. A correction changes our reading,
   not the law, so it is counted apart. It is marked when it finishes; until then it is a `backfill`.
 - **A run that succeeded and has no verdict** is being published. After a day it counts as `stopped`.
   One that failed or was cancelled without a verdict counts as `stopped` at once.
+- **A run whose process was killed** still says `running` in its row. It counts as going on only while
+  the source's run lock is held, and as `stopped` once the source's next run closes it.
+- **A run released later** counts its changes on the day it ended. Released after 14 days, they never
+  show.
+- **Documents read twice count twice**: `--reuse-run` continues a stopped backfill, and
+  `lawc reparse --all` reads a rejected one again.
 - **Each reading replaces the one before in one step.** One that fails or takes 10 seconds changes
   nothing, and the log says so once (`the sources' figures not read`).
 - **A running run** is counted from the last id seen, and in full every ten minutes, because rows can
