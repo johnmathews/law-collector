@@ -14,7 +14,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from alembic import command
@@ -48,6 +48,7 @@ from lawc.health.metrics import LAST_GOOD, restore_verdicts
 from lawc.runs import worker as worker_module
 from lawc.runs.jobs import STALLED_TASK, conninfo_from_url, create_app
 from lawc.runs.rates_metrics import PORTALS_READ
+from lawc.runs.source_metrics import COUNT_TIMEOUT_MS, DOCUMENT_COUNTS
 from lawc.runs.worker import QueueSchemaMissingError, queue_workers, wait_for_queue_schema
 
 
@@ -977,6 +978,11 @@ async def test_the_worker_reads_every_registered_source_at_its_start(
     async def schema_ready(conninfo: str) -> None:
         read = REGISTRY.get_sample_value("lawc_source_read_timestamp_seconds")
         assert read == 0, "nothing is read yet"
+        # What each source is needs no database, which can be away for long here.
+        for source in (key, f"{key}_off"):
+            portal = {"source": source, "portal": "toy.example.test"}
+            assert REGISTRY.get_sample_value("lawc_source_portal", portal) == 1
+        assert REGISTRY.get_sample_value("lawc_source_counted_timestamp_seconds") == 0
 
     monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: _NoWorkers())
     monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
@@ -992,6 +998,14 @@ async def test_the_worker_reads_every_registered_source_at_its_start(
     }
     assert shown == {key, f"{key}_off"}
     assert REGISTRY.get_sample_value("lawc_source_read_timestamp_seconds")
+    about = {
+        sample.labels["source"]
+        for family in REGISTRY.collect()
+        for sample in family.samples
+        if sample.name == "lawc_source_info"
+    }
+    assert about == {key, f"{key}_off"}
+    assert REGISTRY.get_sample_value("lawc_source_counted_timestamp_seconds") is not None
 
 
 async def test_a_reading_of_the_sources_that_fails_is_logged_once(
@@ -1007,3 +1021,84 @@ async def test_a_reading_of_the_sources_that_fails_is_logged_once(
     finally:
         await engine.dispose()
     assert caplog.text.count("the sources' figures not read") == 1
+
+
+# --- W67: what each source is, and the hourly count of its documents -------------------- #
+
+COUNTED_AT = "lawc_source_counted_timestamp_seconds"
+
+
+async def test_the_documents_are_counted_at_the_start_and_again(
+    fresh_database_url: str, toy: RegisteredSource
+) -> None:
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    DOCUMENT_COUNTS.show([], read_at=0)
+    seen: set[float | None] = set()
+    try:
+        async with worker_module.documents_counted(async_sessionmaker(engine), [toy], every=0.01):
+            async with asyncio.timeout(10):
+                while len(seen) < 3:
+                    seen.add(REGISTRY.get_sample_value(COUNTED_AT))
+                    await asyncio.sleep(0.01)
+    finally:
+        await engine.dispose()
+
+
+async def test_a_count_that_hangs_holds_up_neither_the_start_nor_the_stop(
+    monkeypatch: pytest.MonkeyPatch, toy: RegisteredSource
+) -> None:
+    counting = asyncio.Event()
+
+    async def hang(*_: object) -> None:
+        counting.set()
+        while True:  # a session that closes on a silent database does not end at once
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(3)
+                return
+
+    monkeypatch.setattr(worker_module, "count_documents", hang)
+    async with asyncio.timeout(1):
+        async with worker_module.documents_counted(cast(Any, None), [toy]):
+            await counting.wait()
+
+
+async def test_a_count_that_fails_is_tried_again_sooner_and_logged_once(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, toy: RegisteredSource
+) -> None:
+    tries = 0
+    done = asyncio.Event()
+
+    async def count(*_: object) -> None:
+        nonlocal tries
+        tries += 1
+        if tries < 4:
+            raise ConnectionError("the database is away")
+        done.set()
+
+    monkeypatch.setattr(worker_module, "count_documents", count)
+    with caplog.at_level(logging.INFO, logger="lawc.worker"):
+        async with worker_module.documents_counted(cast(Any, None), [toy], every=60, again=0.01):
+            await asyncio.wait_for(done.wait(), timeout=5)
+            await asyncio.sleep(0.1)
+    assert tries == 4  # and after a good count it waits its hour
+    assert caplog.text.count("the documents by type not read") == 1
+    assert caplog.text.count("the documents by type are read again") == 1
+
+
+async def test_a_count_that_takes_too_long_is_given_up(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, toy: RegisteredSource
+) -> None:
+    async def slow(*_: object) -> None:
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(worker_module, "count_documents", slow)
+    monkeypatch.setattr(worker_module, "COUNT_SECONDS", 0.05)
+    with caplog.at_level(logging.WARNING, logger="lawc.worker"):
+        async with worker_module.documents_counted(cast(Any, None), [toy], again=60):
+            async with asyncio.timeout(5):
+                while "the documents by type not read" not in caplog.text:
+                    await asyncio.sleep(0.01)
+
+
+def test_the_database_gives_up_a_count_before_the_worker_does() -> None:
+    assert COUNT_TIMEOUT_MS < worker_module.COUNT_SECONDS * 1000

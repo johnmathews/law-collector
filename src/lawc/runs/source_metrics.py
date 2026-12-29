@@ -1,27 +1,41 @@
-"""What Prometheus sees of every source, read from the tables by the worker (W66).
+"""What Prometheus sees of every source, read from the tables by the worker (W66, W67).
 
 `lawc release`, `lawc run` and a backfill container are processes that nothing scrapes, and a
 counter of a run a day does not survive a deploy. So the worker reads what the runs stored, for
 every registered source, scheduled or not (docs/health.md §7.2). No alert reads these metrics.
 
+There are three readings, each with its own metrics: what `source.toml` says of a source
+(`FACTS`), the runs and requests, every 30 seconds (`READ`), and the documents, which take
+seconds to count, every hour (`COUNTED`).
+
 Each reading replaces the one before in one step, so a scrape sees one whole reading, and a day
 that has left the window is gone. No label holds a text from the database: a reason can quote a
-document (`lawc.health.causes`).
+document (`lawc.health.causes`), and a work type without a name in `source.toml` is "other".
 """
 
-from collections import Counter
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
 from prometheus_client import REGISTRY, CollectorRegistry
 from prometheus_client.core import GaugeMetricFamily
 from prometheus_client.registry import Collector
-from sqlalchemy import Date, Row, and_, cast, func, or_, select, union_all
+from sqlalchemy import Date, Row, and_, cast, exists, func, literal, or_, select, true, union_all
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.collectors.registry import RegisteredSource
-from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
+from lawc.collectors.source_config import OTHER_TYPE
+from lawc.db.models import (
+    Expression,
+    Run,
+    RunKind,
+    RunStatus,
+    RunVerdict,
+    Source,
+    Tombstone,
+    Work,
+)
 from lawc.db.models.fetch import FetchHost, FetchSlot
 from lawc.db.models.staging import StagedItem
 from lawc.health import last_good_runs
@@ -30,6 +44,7 @@ from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.rates import AMSTERDAM
 from lawc.runs.reparse import REPARSE_OF
+from lawc.runs.service import ABANDONED
 
 DAYS = 14
 RECOUNT = timedelta(minutes=10)
@@ -47,8 +62,31 @@ STATES = {
 STOPPED = "stopped"
 RESULTS = (*STATES.values(), STOPPED)
 
+# The codes that a panel turns into signs and words (docs/health.md §7.2 has the table; a test
+# compares them with both dashboards).
+RESULT_DAYS = 7
+RECENT_RUNS = 10
+GOING_ON = "going on"
+RESULT_CODES = {
+    "published": 1,
+    "held": 2,
+    "rejected": 3,
+    "refused": 4,
+    STOPPED: 5,
+    GOING_ON: 6,
+}
+KIND_CODES = {"scheduled": 1, "manual": 2, "backfill": 3, CORRECTION: 4}
+UNKNOWN = 9
+"""The code of a kind or result that has none, so that it never reads as another one."""
+PUBLISHED_BEFORE = 10
+"""Added to the code of a day whose last run was not published, when an earlier one was."""
+
+COUNT_TIMEOUT_MS = 50_000
+"""The database gives up a count after this. The worker waits a little longer."""
+
 READ_AT = "lawc_source_read_timestamp_seconds"
-METRICS: Mapping[str, tuple[str, tuple[str, ...]]] = {
+Metrics = Mapping[str, tuple[str, tuple[str, ...]]]
+READ: Metrics = {
     READ_AT: (
         "When the worker last read the sources from the tables. 0 until its first reading.",
         (),
@@ -63,6 +101,20 @@ METRICS: Mapping[str, tuple[str, tuple[str, ...]]] = {
     "lawc_source_last_published_timestamp_seconds": (
         "When the source's latest published run finished, of any kind.",
         ("source",),
+    ),
+    "lawc_source_last_daily_timestamp_seconds": (
+        "When the source's latest published daily run finished. A run by hand does not count.",
+        ("source",),
+    ),
+    "lawc_source_day_result": (
+        "What became of the last run that ended on each of the last 7 days in Amsterdam, as a "
+        "code. 0 is no run; plus 10 when an earlier run of that day was published.",
+        ("source", "day"),
+    ),
+    "lawc_source_recent": (
+        "The source's newest 10 runs, 01 the newest: run (id * 100 + kind * 10 + result), "
+        "started, seconds, documents, changed, failed.",
+        ("source", "nth", "figure"),
     ),
     "lawc_source_day": (
         "Documents of the runs that ended on each of the last 14 days in Amsterdam: read "
@@ -87,6 +139,39 @@ METRICS: Mapping[str, tuple[str, tuple[str, ...]]] = {
         ("portal",),
     ),
 }
+FACTS: Metrics = {
+    "lawc_source_info": (
+        "1 for each source: what its source.toml says it is.",
+        (
+            "source",
+            "name",
+            "country",
+            "holds",
+            "about",
+            "publisher",
+            "languages",
+            "website",
+            "site",
+        ),
+    ),
+    "lawc_source_portal": (
+        "1 for each portal that a source is collected from.",
+        ("source", "portal"),
+    ),
+}
+COUNTED_AT = "lawc_source_counted_timestamp_seconds"
+COUNTED: Metrics = {
+    COUNTED_AT: ("When the documents were last counted. 0 until the first count.", ()),
+    "lawc_source_documents": (
+        "Documents (works) that are not withdrawn, by type. Counted every hour.",
+        ("source", "type", "type_name"),
+    ),
+    "lawc_source_texts": (
+        "Texts of those documents that are not withdrawn: each version in each language.",
+        ("source", "type", "type_name"),
+    ),
+}
+METRICS: Metrics = {**READ, **FACTS, **COUNTED}
 Sample = tuple[str, tuple[str, ...], float]
 
 
@@ -102,7 +187,14 @@ class _Counted:
 class SourceFigures(Collector):
     """The latest reading, as Prometheus scrapes it."""
 
-    def __init__(self, registry: CollectorRegistry | None = REGISTRY) -> None:
+    def __init__(
+        self,
+        registry: CollectorRegistry | None = REGISTRY,
+        metrics: Metrics = READ,
+        read_at: str | None = READ_AT,
+    ) -> None:
+        self._metrics = metrics
+        self._read_at_name = read_at
         self._families: list[GaugeMetricFamily] = []
         self._read_at = 0.0
         self.counted: dict[int, _Counted] = {}
@@ -120,15 +212,82 @@ class SourceFigures(Collector):
         self._read_at = read_at
         families = {
             name: GaugeMetricFamily(name, text, labels=labels)
-            for name, (text, labels) in METRICS.items()
+            for name, (text, labels) in self._metrics.items()
         }
-        families[READ_AT].add_metric((), read_at)
+        if self._read_at_name is not None:
+            families[self._read_at_name].add_metric((), read_at)
         for name, labels, value in samples:
             families[name].add_metric(labels, value)
         self._families = list(families.values())
 
 
 SOURCES = SourceFigures()
+SOURCE_FACTS = SourceFigures(metrics=FACTS, read_at=None)
+DOCUMENT_COUNTS = SourceFigures(metrics=COUNTED, read_at=COUNTED_AT)
+
+
+def show_facts(sources: Iterable[RegisteredSource], figures: SourceFigures = SOURCE_FACTS) -> None:
+    """Show what each source's settings say of it. No database is needed for it."""
+    samples: list[Sample] = []
+    for source in sources:
+        about = source.config.about
+        labels = (
+            source.key,
+            about.name,
+            about.country,
+            about.holds,
+            about.description,
+            about.publisher,
+            ", ".join(about.languages),
+            about.website,
+            about.site,
+        )
+        samples.append(("lawc_source_info", labels, 1))
+        samples += [("lawc_source_portal", (source.key, host), 1) for host in source.config.hosts]
+    figures.show(samples, read_at=0)
+
+
+async def count_documents(
+    sessions: async_sessionmaker[AsyncSession],
+    sources: Iterable[RegisteredSource],
+    figures: SourceFigures = DOCUMENT_COUNTS,
+    now: datetime | None = None,
+) -> None:
+    """Count the documents and texts of `sources` by type, in one statement: one moment."""
+    now = now or datetime.now(UTC)
+    types = {source.key: source.config.about.types for source in sources}
+    withdrawn = exists().where(Tombstone.work_id == Work.id)
+    documents = (
+        select(
+            literal("lawc_source_documents").label("metric"), Source.key, Work.type, func.count()
+        )
+        .join(Source, Source.id == Work.source_id)
+        .where(Source.key.in_(types), ~withdrawn)
+        .group_by(Source.key, Work.type)
+    )
+    texts = (
+        select(literal("lawc_source_texts").label("metric"), Source.key, Work.type, func.count())
+        .join(Source, Source.id == Work.source_id)
+        .join(Expression, Expression.work_id == Work.id)
+        .where(
+            Source.key.in_(types),
+            ~withdrawn,
+            ~exists().where(Tombstone.expression_id == Expression.id),
+        )
+        .group_by(Source.key, Work.type)
+    )
+    async with sessions() as session:
+        # For this transaction only (`true`): the connection goes back to a pool of runs.
+        limit = str(COUNT_TIMEOUT_MS)
+        await session.execute(select(func.set_config("statement_timeout", limit, True)))
+        found = (await session.execute(union_all(documents, texts))).all()
+    counts: Counter[tuple[str, tuple[str, str, str]]] = Counter()
+    for metric, key, work_type, count in found:
+        named = types[key].get(work_type)
+        # The type itself is text from the database, so an unknown one is not a label.
+        kind = (work_type, named) if named is not None else (OTHER_TYPE, OTHER_TYPE)
+        counts[metric, (key, *kind)] += count
+    figures.show([(metric, labels, n) for (metric, labels), n in counts.items()], now.timestamp())
 
 
 async def show_sources(
@@ -148,6 +307,7 @@ async def show_sources(
             *await _states(session, by_key),
             *await _days(session, by_key, days, now),
             *await _going_on(session, by_key, figures, now),
+            *await _recent(session, by_key, figures, now),
             *await _requests(session, list(hosts), days),
         ]
     figures.show(samples, now.timestamp())
@@ -262,6 +422,21 @@ async def _states(session: AsyncSession, sources: Mapping[str, RegisteredSource]
     for key, finished in (await last_good_runs(session, sources)).items():
         name = "lawc_source_last_published_timestamp_seconds"
         samples.append((name, (key,), finished.timestamp()))
+    daily = await session.execute(
+        select(Source.key, func.max(Run.finished_at))
+        .join(Run, Run.source_id == Source.id)
+        .where(
+            Source.key.in_(sources),
+            Run.kind == RunKind.SCHEDULED,
+            Run.verdict == RunVerdict.PUBLISHABLE,
+        )
+        .group_by(Source.key)
+    )
+    samples += [
+        ("lawc_source_last_daily_timestamp_seconds", (key,), finished.timestamp())
+        for key, finished in daily
+        if finished is not None
+    ]
     return samples
 
 
@@ -274,6 +449,21 @@ def _result(run: Row[tuple[object, ...]], now: datetime) -> str | None:
     return STOPPED
 
 
+def day_code(results: Sequence[str]) -> int:
+    """One number for a day's runs, in the order they ended: what became of the last one, and
+    whether an earlier one was published when that one was not."""
+    if not results:
+        return 0
+    *earlier, last = results
+    hidden = last != "published" and "published" in earlier
+    return RESULT_CODES.get(last, UNKNOWN) + (PUBLISHED_BEFORE if hidden else 0)
+
+
+def run_code(run_id: int, kind: str, result: str) -> int:
+    """A run's id, kind and result in one number; a panel takes it apart again."""
+    return run_id * 100 + KIND_CODES.get(kind, UNKNOWN) * 10 + RESULT_CODES.get(result, UNKNOWN)
+
+
 async def _days(
     session: AsyncSession, keys: Collection[str], days: list[date], now: datetime
 ) -> list[Sample]:
@@ -282,6 +472,7 @@ async def _days(
     documents: Counter[tuple[str, str, str, date]] = Counter()
     runs: Counter[tuple[str, str, date]] = Counter()
     kinds: set[tuple[str, str]] = set()
+    ended: defaultdict[tuple[str, date], list[str]] = defaultdict(list)
     for run in await session.execute(
         select(
             Source.key,
@@ -297,6 +488,7 @@ async def _days(
         )
         .join(Source, Source.id == Run.source_id)
         .where(Source.key.in_(keys), Run.finished_at >= _start(days))
+        .order_by(Run.finished_at, Run.id)
     ):
         result, day = _result(run, now), run.finished_at.astimezone(AMSTERDAM).date()
         if result is None or day not in days:
@@ -304,6 +496,7 @@ async def _days(
         kind = CORRECTION if run.corrects else run.kind.value
         kinds.add((run.key, kind))
         runs[run.key, result, day] += 1
+        ended[run.key, day].append(result)
         changed = run.changed_count if run.verdict is RunVerdict.PUBLISHABLE else 0
         values = (run.parsed_count, changed, run.failed_count, int(run.unverified or 0))
         for figure, value in zip(FIGURES, values, strict=True):
@@ -324,6 +517,11 @@ async def _days(
             for key in sorted({key for key, _ in kinds})
             for result in RESULTS
             for day in days
+        ),
+        *(
+            ("lawc_source_day_result", (key, day.isoformat()), day_code(ended[key, day]))
+            for key in keys
+            for day in days[:RESULT_DAYS]
         ),
     ]
 
@@ -361,6 +559,71 @@ async def _going_on(
         samples.append(("lawc_run_documents", labels, counted[run.id].documents))
         samples.append(("lawc_run_started_timestamp_seconds", labels, run.started_at.timestamp()))
     figures.counted = counted
+    return samples
+
+
+async def _recent(
+    session: AsyncSession, keys: Collection[str], figures: SourceFigures, now: datetime
+) -> list[Sample]:
+    """The newest runs of each source. The label is a place in the list and not a run id, so a
+    new run makes no new series.
+
+    A run writes its counts and its end when it stops. One whose process was killed wrote
+    neither (its stats have no route): the source's next run or a person closed its row later.
+    So how long it took and what it read are not known, and have no series."""
+    newest = (
+        select(
+            Run.id,
+            Run.kind,
+            Run.status,
+            Run.verdict,
+            Run.started_at,
+            Run.finished_at,
+            Run.parsed_count,
+            Run.changed_count,
+            Run.failed_count,
+            Run.stats.has_key(CORRECTS).label("corrects"),
+            or_(
+                Run.error == ABANDONED,
+                and_(Run.status == RunStatus.CANCELLED, ~Run.stats.has_key("route")),
+            ).label("closed_later"),
+        )
+        .where(Run.source_id == Source.id)
+        .order_by(Run.started_at.desc(), Run.id.desc())
+        .limit(RECENT_RUNS)
+        .lateral("newest")
+    )
+    found = await session.execute(
+        select(Source.key, run_lock_held(Source.id).label("at_work"), newest)
+        .join(newest, true())
+        .where(Source.key.in_(keys))
+        .order_by(Source.key, newest.c.started_at.desc(), newest.c.id.desc())
+    )
+    samples: list[Sample] = []
+    places: Counter[str] = Counter()
+    for run in found:
+        if run.status is RunStatus.RUNNING:
+            result = GOING_ON if run.at_work else STOPPED
+        else:
+            result = _result(run, now) or GOING_ON
+        values = {
+            "run": run_code(run.id, CORRECTION if run.corrects else run.kind.value, result),
+            "started": run.started_at.timestamp(),
+            "changed": run.changed_count if run.verdict is RunVerdict.PUBLISHABLE else 0,
+        }
+        if run.finished_at is not None and not run.closed_later:
+            values["seconds"] = (run.finished_at - run.started_at).total_seconds()
+            values |= {"documents": run.parsed_count, "failed": run.failed_count}
+        elif result == GOING_ON:
+            values["seconds"] = (now - run.started_at).total_seconds()
+            if (staged := figures.counted.get(run.id)) is not None:
+                values["documents"] = staged.documents
+        places[run.key] += 1
+        nth = f"{places[run.key]:02}"
+        samples += [
+            ("lawc_source_recent", (run.key, nth, figure), value)
+            for figure, value in values.items()
+        ]
     return samples
 
 

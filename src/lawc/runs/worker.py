@@ -33,7 +33,8 @@ recovered within 5-10 minutes (300 s with no heartbeat, then the next 5-minute t
 The staged-item retention runs every hour (`lawc.runs.jobs`). Every 30 seconds it reads
 which portals are closed (`lawc_fetch_host_closed`, W61), whichever process closed them,
 and the last-good and verdict gauges again (`health_shown`, W65), whichever process
-released a run.
+released a run. Once an hour, apart from all of that, it counts the documents of every
+source (`documents_counted`, W67).
 
 `make up` starts the worker before anyone runs `make migrate` on a fresh volume. The
 worker then serves /metrics and waits for migration 0002 (procrastinate's tables),
@@ -73,7 +74,13 @@ from lawc.runs.jobs import (
 from lawc.runs.rates import policies_by_host
 from lawc.runs.rates_metrics import PORTALS_READ, show_closed, show_pace
 from lawc.runs.service import RunEnvironment
-from lawc.runs.source_metrics import SOURCES, show_sources
+from lawc.runs.source_metrics import (
+    DOCUMENT_COUNTS,
+    SOURCES,
+    count_documents,
+    show_facts,
+    show_sources,
+)
 from lawc.webhooks.jobs import DISPATCH_QUEUE, WEBHOOK_QUEUE
 from lawc.webhooks.runtime import WebhookRuntime
 
@@ -84,6 +91,10 @@ PORTALS_SECONDS = 30.0
 PORTALS_READ_SECONDS = 10.0
 PORTALS_STUCK = 3
 """How many readings of a kind may hang at once. Each can hold a connection."""
+COUNT_EVERY_SECONDS = 3600.0
+COUNT_AGAIN_SECONDS = 300.0
+COUNT_SECONDS = 60.0
+"""A count of every document takes seconds, so it has its own hour and its own time limit."""
 
 
 class QueueSchemaMissingError(RuntimeError):
@@ -189,7 +200,10 @@ async def restore_verdict_gauges(
 
 
 async def _read(
-    what: str, reading: Coroutine[object, object, object], hanging: set[asyncio.Task[object]]
+    what: str,
+    reading: Coroutine[object, object, object],
+    hanging: set[asyncio.Task[object]],
+    seconds: float | None = None,
 ) -> BaseException | None:
     """Wait for `reading`, but not for long; return what went wrong, if anything.
 
@@ -203,7 +217,7 @@ async def _read(
     hanging.add(task)
     task.add_done_callback(hanging.discard)
     try:
-        ended, _ = await asyncio.wait({task}, timeout=PORTALS_READ_SECONDS)
+        ended, _ = await asyncio.wait({task}, timeout=seconds or PORTALS_READ_SECONDS)
     finally:
         task.cancel()
     return task.exception() if ended else TimeoutError("no answer from the database")
@@ -230,9 +244,11 @@ async def _read_or_log(
     reading: Coroutine[object, object, object],
     hanging: set[asyncio.Task[object]],
     failing: set[str],
-) -> None:
-    """Wait for `reading` (`_read`), and log when an outage starts and when it ends."""
-    error = await _read(what, reading, hanging)
+    seconds: float | None = None,
+) -> bool:
+    """Wait for `reading` (`_read`), and log when an outage starts and when it ends. Return
+    whether it was read."""
+    error = await _read(what, reading, hanging, seconds)
     if error is None:
         if what in failing:
             log.info("the %s are read again", what)
@@ -240,6 +256,7 @@ async def _read_or_log(
     elif what not in failing:
         log.warning("the %s not read: %s: %s", what, type(error).__name__, error)
         failing.add(what)
+    return error is None
 
 
 @contextlib.asynccontextmanager
@@ -331,6 +348,37 @@ async def sources_shown(
     await show()
     async with _repeated(show, every, "lawc sources"):
         yield
+
+
+@contextlib.asynccontextmanager
+async def documents_counted(
+    sessions: async_sessionmaker[AsyncSession],
+    sources: Iterable[RegisteredSource],
+    every: float = COUNT_EVERY_SECONDS,
+    again: float = COUNT_AGAIN_SECONDS,
+) -> AsyncIterator[None]:
+    """Count the documents of every source while the worker runs: at once, then `every`
+    seconds, or `again` after a count that failed. Nothing waits for it: not the worker's
+    start or stop, and not the readings above. A count that fails leaves the last one, with
+    its time."""
+    sources = list(sources)
+    hanging: set[asyncio.Task[object]] = set()
+    failing: set[str] = set()
+
+    async def watch() -> None:
+        while True:
+            counting = count_documents(sessions, sources)
+            counted = await _read_or_log(
+                "documents by type", counting, hanging, failing, COUNT_SECONDS
+            )
+            await asyncio.sleep(every if counted else again)
+
+    watching = asyncio.create_task(watch(), name="lawc documents")
+    try:
+        yield
+    finally:
+        watching.cancel()
+        await asyncio.gather(watching, return_exceptions=True)
 
 
 async def recover_stalled_jobs_at_start(app: RunApp, settings: Settings) -> None:
@@ -438,6 +486,8 @@ async def run_worker(
     for what in ("closed", "pace"):  # nothing read yet, also while it waits for Postgres
         PORTALS_READ.labels(what).set(0)
     SOURCES.show([], read_at=0)
+    DOCUMENT_COUNTS.show([], read_at=0)
+    show_facts(registry)  # from the settings, so also while the database is away
     server = start_metrics_server(settings.metrics_port)
     try:
         log.info(
@@ -465,6 +515,7 @@ async def run_worker(
             health_shown(environment.session_factory, enabled),
             portals_shown(environment.session_factory, policies),
             sources_shown(environment.session_factory, registry, policies),
+            documents_counted(environment.session_factory, registry),
             app.open_async(),
         ):
             await recover_stalled_jobs_at_start(app, settings)

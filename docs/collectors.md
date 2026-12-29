@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (W61c: [the cancelled runs](../tests/runs/test_cli_cancel.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py); W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py); W55: [the count](../tests/collectors/eu_cellar/test_cellar_count.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W61c: [the cancelled runs](../tests/runs/test_cli_cancel.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py); W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py); W55: [the count](../tests/collectors/eu_cellar/test_cellar_count.py); W46: [the window](../tests/runs/test_run_service.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -61,6 +61,9 @@ enabled = false                    # the worker schedules enabled sources only
 schema_versions = ["bwb-1.0"]      # every file format version parse understands (F15)
 refused_schema_versions = []       # versions named only to be refused: parse failures, not drift
 
+[about]                            # what the owner's dashboards say about it (section 2.1)
+# ... name, country, holds, description, publisher, languages, website, [about.types]
+
 [endpoints]                        # named URLs; collectors use config.endpoint("sru")
 sru = "https://zoekservice.overheid.nl/sru/Search"
 
@@ -98,6 +101,31 @@ but refuses on purpose, such as nl_op's editing-tool export
 them, so such a file counts as a parse failure, not as schema drift. A name in both
 lists is an error at load. `required_fields` takes paths from `REQUIRED_FIELD_PATHS` in
 `lawc.collectors.base`: `work.*`, `expression.*`, `provisions` and `provisions.*`.
+
+### 2.1 What the source is
+
+The key and `name` say little to a reader who does not know the portal, and there will be
+hundreds. So `[about]` says in plain English what the source is, for the owner's dashboards
+([health §8](health.md#8-grafana-dashboard-and-alert-rules)). It is required, and the API does
+not return it.
+
+```toml
+[about]
+name = "Dutch laws and regulations"            # at most 45 characters: one line in a table
+country = "Netherlands"                        # the same for every source of a jurisdiction
+holds = "Acts, decrees, ministerial regulations, treaties"   # at most 60
+description = "Every Dutch act, decree, ministerial regulation and treaty, as it reads after each amendment. The main source for Dutch law."
+publisher = "KOOP: Basiswettenbestand (BWB)"   # with the portal's own name
+languages = ["Dutch"]
+website = "https://wetten.overheid.nl"         # for people; no collector asks it
+
+[about.types]                                  # each `work.type` that parse gives, in English
+wet = "Act of parliament"
+```
+
+Every type of a fixture must have a name (the contract suite checks). nl_op and eu_cellar have a
+fixed list of types, and a test compares it. nl_bwb takes the type from the file, so a new one can
+appear; the dashboards count a type without a name as "other".
 
 ## 3. The collector contract
 
@@ -211,9 +239,10 @@ on every source package, the template, and a toy source that lives in
    it covers every refused one;
 5. every fixture replays cleanly (section 4);
 6. built without a fetch layer (replay, the repair sandbox), `self.http.get` raises
-   `NetworkDisabledError`.
+   `NetworkDisabledError`;
+7. every type that a fixture parses to has a name in `[about.types]`.
 
-`lawc new-source <key>` copies `_template` into a new package that passes all six;
+`lawc new-source <key>` copies `_template` into a new package that passes all seven;
 replace its endpoints, parser and fixtures with the source's own, keeping the suite
 green.
 

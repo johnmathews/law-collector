@@ -1,10 +1,14 @@
 """`source.toml`: pydantic-validated, unknown keys refused, hosts mapped onto HostPolicy."""
 
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from lawc.collectors.eu_cellar.classify import CLASSES
+from lawc.collectors.nl_op.collections import IN_SCOPE
+from lawc.collectors.registry import Registry
 from lawc.collectors.source_config import (
     SourceConfig,
     SourceConfigError,
@@ -17,6 +21,18 @@ key = "nl_demo"
 name = "Demo source"
 jurisdiction = "NL"
 schema_versions = ["demo-1"]
+
+[about]
+name = "Demo laws"
+country = "Netherlands"
+holds = "Demo acts"
+description = "Laws for a demo."
+publisher = "Demo"
+languages = ["Dutch"]
+website = "https://www.demo.example.test/laws"
+
+[about.types]
+wet = "Act of parliament"
 
 [endpoints]
 changes = "https://api.example.test/changes"
@@ -161,6 +177,16 @@ def test_the_model_validates_dicts_too() -> None:
         "jurisdiction": "EU",
         "enabled": False,
         "schema_versions": ["x"],
+        "about": {
+            "name": "EU demo laws",
+            "country": "European Union",
+            "holds": "Demo acts",
+            "description": "Laws for a demo.",
+            "publisher": "Demo",
+            "languages": ["Dutch"],
+            "website": "https://example.test",
+            "types": {"act": "Act"},
+        },
         "endpoints": {},
         "hosts": {"a.example.test": {"accept": "*/*"}},
         "schedule": {"cron": "0 4 * * *"},
@@ -202,3 +228,68 @@ def test_a_version_both_declared_and_refused_is_refused_at_load(tmp_path: Path) 
         load_source_config(write(tmp_path, text))
     assert "demo-2" in str(error.value)
     assert "demo-x" not in str(error.value)
+
+
+# --- W67: what the dashboards say about a source --------------------------------------- #
+
+
+def test_the_about_table_loads_and_gives_the_websites_host(tmp_path: Path) -> None:
+    about = load_source_config(write(tmp_path, VALID)).about
+    assert about.name == "Demo laws"
+    assert about.languages == ("Dutch",)
+    assert about.site == "demo.example.test"
+    assert about.types == {"wet": "Act of parliament"}
+
+
+@pytest.mark.parametrize(
+    ("line", "instead", "named"),
+    [
+        ('country = "Netherlands"\n', "", "about.country"),
+        ('name = "Demo laws"', 'name = ""', "about.name"),
+        ('name = "Demo laws"', f'name = "{"x" * 46}"', "about.name"),
+        ('holds = "Demo acts"', f'holds = "{"x" * 61}"', "about.holds"),
+        ('languages = ["Dutch"]', "languages = []", "about.languages"),
+        ('website = "https://www.', 'website = "www.', "about.website"),
+        ('wet = "Act of parliament"', 'wet = ""', "about.types"),
+        ('wet = "Act of parliament"', "", "about.types"),
+        ('wet = "Act of parliament"', 'other = "Anything"', "about.types"),
+        ('publisher = "Demo"', 'publisher = "Demo"\npublished = "x"', "about.published"),
+    ],
+)
+def test_a_wrong_about_table_is_refused_with_the_field_named(
+    line: str, instead: str, named: str, tmp_path: Path
+) -> None:
+    assert VALID.count(line) == 1
+    with pytest.raises(SourceConfigError, match=re.escape(named)):
+        load_source_config(write(tmp_path, VALID.replace(line, instead)))
+
+
+def test_a_source_without_an_about_table_does_not_load(tmp_path: Path) -> None:
+    start, end = VALID.index("[about]"), VALID.index("[endpoints]")
+    with pytest.raises(SourceConfigError, match="about"):
+        load_source_config(write(tmp_path, VALID[:start] + VALID[end:]))
+
+
+def test_the_sources_have_the_owners_names() -> None:
+    assert {source.key: source.config.about.name for source in Registry.discover()} == {
+        "eu_cellar": "EU legislation and the Official Journal",
+        "nl_bwb": "Dutch laws and regulations",
+        "nl_op": "Dutch gazettes and parliamentary papers",
+    }
+
+
+def test_each_source_has_its_own_name_and_a_jurisdiction_has_one_country() -> None:
+    sources = list(Registry.discover())
+    assert len({source.config.about.name for source in sources}) == len(sources)
+    pairs = {(source.config.jurisdiction, source.config.about.country) for source in sources}
+    assert len(pairs) == len({where for where, _ in pairs}) == len({name for _, name in pairs})
+
+
+def test_every_type_that_nl_op_and_eu_cellar_can_give_has_a_name() -> None:
+    registry = Registry.discover()
+    given = {
+        "nl_op": {collection.work_type for collection in IN_SCOPE.values()},
+        "eu_cellar": set(CLASSES),
+    }
+    for key, types in given.items():
+        assert set(registry.get(key).config.about.types) == types, key

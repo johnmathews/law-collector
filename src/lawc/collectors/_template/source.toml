@@ -11,6 +11,21 @@ description = "TODO: one line on what this source publishes."
 # records it as schema drift for the health checks.
 schema_versions = ["template-1"]
 
+# What the owner's dashboards say about the source (docs/collectors.md §2.1). The API never
+# returns this table: it keeps `name` above.
+[about]
+name = "TODO: a full name in English"
+country = "TODO"
+holds = "TODO: the main kinds of document"
+description = "TODO: one or two sentences: what it holds, and how important it is."
+publisher = "TODO: who publishes it, with the portal's own name"
+languages = ["TODO"]
+website = "https://example.invalid"
+
+# Every work type that `parse` can give, in English. Any other type is counted as "other".
+[about.types]
+act = "TODO: act"
+
 # Named API endpoints. Every endpoint's host needs a [hosts] policy below.
 [endpoints]
 changes = "https://api.example.invalid/changes"

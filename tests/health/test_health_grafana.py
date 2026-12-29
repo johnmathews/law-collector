@@ -18,7 +18,16 @@ from lawc.health import HealthMetrics
 from lawc.health.causes import CAUSES
 from lawc.runs import rates_metrics
 from lawc.runs.rates_metrics import LONG_PAUSE_SECONDS
-from lawc.runs.source_metrics import METRICS, RESULTS, STATES
+from lawc.runs.source_metrics import (
+    KIND_CODES,
+    METRICS,
+    PUBLISHED_BEFORE,
+    RECENT_RUNS,
+    RESULT_CODES,
+    RESULTS,
+    STATES,
+    UNKNOWN,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 GRAFANA = ROOT / "deploy" / "grafana"
@@ -391,13 +400,16 @@ def test_the_panels_of_a_dashboard_have_their_own_id_and_place() -> None:
 # --- W66: every source, from the tables ------------------------------------------------ #
 
 
-def _panels() -> list[dict[str, Any]]:
-    panels: list[dict[str, Any]] = _load(DASHBOARDS / "law-collector-health.json")["panels"]
+EVERY, ONE = "law-collector-health.json", "law-collector-source.json"
+
+
+def _panels(file: str = EVERY) -> list[dict[str, Any]]:
+    panels: list[dict[str, Any]] = _load(DASHBOARDS / file)["panels"]
     return panels
 
 
-def _panel(title: str) -> dict[str, Any]:
-    [panel] = [panel for panel in _panels() if panel["title"] == title]
+def _panel(title: str, file: str = EVERY) -> dict[str, Any]:
+    [panel] = [panel for panel in _panels(file) if panel["title"] == title]
     return panel
 
 
@@ -423,27 +435,34 @@ def test_every_figure_of_the_sources_is_documented_and_read_by_a_panel() -> None
     assert set(METRICS) <= {n for query in _dashboard_queries() for n in METRIC.findall(query)}
 
 
+def _labels(text: str) -> set[str]:
+    return {label.strip() for label in text.split(",")}
+
+
 def test_every_panel_groups_and_filters_by_labels_that_its_metric_has() -> None:
+    direct = re.compile(r"\bby \(([^)]*)\) \((?:increase\()?(lawc_\w+)(?:\{([^}]*)\})?[)\[]")
+    checked = set()
     for query in _dashboard_queries():
-        for name in set(METRIC.findall(query)) & set(METRICS):
-            kept = {
-                label.strip()
-                for labels in re.findall(r"\bby\s*\(([^)]*)\)", query)
-                for label in labels.split(",")
-            }
-            filtered = {
-                label
-                for labels in re.findall(r"\{([^}]*)\}", query)
-                for label in re.findall(r"(\w+)=", labels)
-            }
-            assert kept | filtered <= set(METRICS[name][1]), query
+        names = set(METRIC.findall(query))
+        if not names <= set(METRICS):
+            continue
+        for kept, name, filters in direct.findall(query):
+            used = _labels(kept) | set(re.findall(r"(\w+)[=!]", filters))
+            assert used <= set(METRICS[name][1]), query
+            checked.add(name)
+        # A joined query groups the whole by labels of either side.
+        known = {label for name in names for label in METRICS[name][1]}
+        for kept in re.findall(r"\b(?:by|on|group_left)\s*\(([^)]*)\)", query):
+            assert _labels(kept) <= known | {""}, query
+    assert len(checked) > 12
 
 
-def test_the_table_of_sources_has_words_for_every_state_and_cause() -> None:
-    table = _panel("Sources now")
-    assert set(_shown(table, "state")) == {*STATES.values(), "none"}
+def test_the_table_of_what_needs_a_look_has_words_for_every_state_and_cause() -> None:
+    table = _panel("What needs a look")
+    extra = {"late", "fine", "no figures"}
+    assert set(_shown(table, "state")) == {*STATES.values(), "none"} | extra
     advice = _shown(table, "why, and what to do")
-    assert set(advice) == set(CAUSES)
+    assert set(advice) == set(CAUSES) | extra
     # Grafana cuts a longer one off, and what to do comes last.
     assert max(map(len, advice.values())) <= 103
 
@@ -470,11 +489,165 @@ def test_every_line_is_three_thick() -> None:
         assert graph["fieldConfig"]["defaults"]["custom"]["lineWidth"] == 3, graph["title"]
 
 
-def test_the_time_since_the_last_good_run_leaves_a_daily_run_room() -> None:
-    """A run ends some minutes later than the day before, which is not late."""
-    steps = _panel("Time since last good run")["fieldConfig"]["defaults"]["thresholds"]["steps"]
-    assert [(s["color"], s["value"]) for s in steps] == [
-        ("green", None),
-        ("orange", 26 * 3600),
-        ("red", 36 * 3600),
-    ]
+# --- W67: what each source is, on a page with every source and a page of its own -------- #
+
+
+def test_a_late_daily_source_is_something_to_look_at() -> None:
+    """By its daily runs: one by hand last night must not hide that this morning's is missing."""
+    [target] = _panel("What needs a look")["targets"]
+    late = re.search(
+        r"\{([^}]*)\}\) unless on \(source\) \(time\(\) - (.+?) < 26 \* 3600\)", target["expr"]
+    )
+    assert late
+    assert late[1] == 'source=~"$source", runs=~"daily.*", state=~"published|none"'
+    assert late[2] == "max by (source) (lawc_source_last_daily_timestamp_seconds)"
+    help_text = _panel("What needs a look")["description"]
+    assert "26 hours" in help_text
+    assert "36 hours" in help_text  # where the alert "source stale" fires
+    [stale] = [rule for rule in _rules() if rule["title"] == "law-collector: source stale"]
+    [threshold] = [d["model"] for d in stale["data"] if d["model"].get("type") == "threshold"]
+    assert threshold["conditions"][0]["evaluator"]["params"] == [36]
+
+
+def test_what_needs_a_look_is_never_empty() -> None:
+    """Empty would read as good while the worker is down."""
+    [target] = _panel("What needs a look")["targets"]
+    fresh = "max(lawc_source_read_timestamp_seconds) > time() - 300"
+    assert f"({fresh} unless on () " in target["expr"]
+    assert f"absent({fresh})" in target["expr"]
+    assert target["expr"].count('"no figures"') == 2
+
+
+def _codes(panel: dict[str, Any], column: str) -> dict[int, str]:
+    return {int(code): text for code, text in _shown(panel, column).items()}
+
+
+def test_the_codes_of_a_run_have_the_same_meaning_in_the_code_and_on_the_page() -> None:
+    runs = _panel("Its last 10 runs", ONE)
+    [state] = _panel("State", ONE)["fieldConfig"]["defaults"]["mappings"]
+    words = {name: said["text"] for name, said in state["options"].items()}
+    results = {name: words[name] for name in STATES.values()} | {
+        "stopped": "\N{EN DASH} stopped",
+        "going on": "… going on",
+    }
+    assert set(results) == set(RESULT_CODES)
+    assert _codes(runs, "result") == {
+        **{RESULT_CODES[name]: text for name, text in results.items()},
+        UNKNOWN: "? unknown",
+    }
+    kinds = {"scheduled": "daily", "manual": "by hand", "backfill": "backfill"}
+    kinds["correction"] = "correction"
+    assert _codes(runs, "kind") == {
+        **{code: kinds[name] for name, code in KIND_CODES.items()},
+        UNKNOWN: "unknown",
+    }
+    assert f"last {RECENT_RUNS} runs" in runs["title"]
+
+
+def test_the_codes_of_a_day_have_the_same_signs_as_the_words() -> None:
+    signs = _codes(_panel("Every source"), r"^\d\d$")
+    words = _codes(_panel("Its last 10 runs", ONE), "result")
+    del words[RESULT_CODES["going on"]]  # a run that goes on has no day yet
+    expected = {0: "·"} | {code: text.split()[0] for code, text in words.items()}
+    for code, sign in list(expected.items()):
+        if code not in (0, RESULT_CODES["published"]):
+            expected[PUBLISHED_BEFORE + code] = f"✓ {sign}"
+    assert signs == expected
+
+
+def test_a_page_takes_the_packed_number_of_a_run_apart() -> None:
+    """`run_code` packs it, and its test takes it apart in the same way."""
+    [target] = _panel("Its last 10 runs", ONE)["targets"]
+    packed = 'max by (nth) (lawc_source_recent{source="$source", figure="run"})'
+    for figure, unpacked in {
+        "run": f"floor({packed} / 100)",
+        "kind": f"floor({packed} / 10) % 10",
+        "result": f"{packed} % 10",
+    }.items():
+        assert f'label_replace({unpacked}, "figure", "{figure}", "", "")' in target["expr"]
+
+
+NAMED = re.compile(r'(?:in|[Tt]able|[Pp]anel|[Tt]ile|[Gg]raph) "([A-Z][^"]+)"')
+
+
+def test_a_panel_that_a_message_names_exists() -> None:
+    titles = {panel["title"] for file in (EVERY, ONE) for panel in _panels(file)}
+    named = {name for _, _, text in _annotations() for name in NAMED.findall(text)}
+    assert named == {"What needs a look"}
+    assert named <= titles
+
+
+@pytest.mark.parametrize("file", [EVERY, ONE])
+def test_a_panel_that_a_help_text_names_is_on_that_page(file: str) -> None:
+    titles = {panel["title"] for panel in _panels(file)}
+    for panel in _panels(file):
+        text = panel.get("description", "").replace(
+            '"Being collected now" on the page with every source', ""
+        )
+        assert set(NAMED.findall(text)) <= titles, panel["title"]
+
+
+def test_a_source_without_documents_is_not_one_that_was_not_counted() -> None:
+    """0 against "not yet", in the index and on the page of the source alike."""
+    not_counted = "(max(lawc_source_counted_timestamp_seconds) == bool 0)"
+    [index] = [t for t in _panel("Every source")["targets"] if t["refId"] == "d"]
+    assert not_counted in index["expr"]
+    for title in ("Documents", "Texts"):
+        tile = _panel(title, ONE)
+        assert not_counted in tile["targets"][0]["expr"]
+        [mapping] = tile["fieldConfig"]["defaults"]["mappings"]
+        assert mapping["options"]["-1"]["text"] == "not yet"
+    age = _panel("Age of these figures")
+    assert any(
+        "max(lawc_source_counted_timestamp_seconds) == 0" in t["expr"] for t in age["targets"]
+    )
+
+
+def _variable(file: str) -> dict[str, Any]:
+    [found] = [v for v in _load(DASHBOARDS / file)["templating"]["list"] if v["name"] == "source"]
+    return dict(found)
+
+
+@pytest.mark.parametrize("file", [EVERY, ONE])
+def test_a_source_is_picked_by_its_full_name(file: str) -> None:
+    variable = _variable(file)
+    assert variable["query"]["query"] == "query_result(max by (source, name) (lawc_source_info))"
+    # The form of a line that Grafana makes of an answer: the labels in alphabetical order.
+    line = '{name="Dutch laws and regulations", source="nl_bwb"} 1 1798556400000'
+    pattern = variable["regex"].strip("/").replace("(?<", "(?P<")
+    found = re.search(pattern, line)
+    assert found
+    assert found.groupdict() == {"text": "Dutch laws and regulations", "value": "nl_bwb"}
+
+
+def test_a_name_opens_the_page_of_its_source_and_the_page_leads_back() -> None:
+    page = _load(DASHBOARDS / ONE)
+    for title in ("What needs a look", "Every source"):
+        [links] = [
+            prop["value"]
+            for override in _panel(title)["fieldConfig"]["overrides"]
+            if override["matcher"]["options"] == "source"
+            for prop in override["properties"]
+            if prop["id"] == "links"
+        ]
+        assert links[0]["url"] == f"/d/{page['uid']}?var-source=${{__data.fields.key}}"
+    assert [link["url"] for link in page["links"]] == [f"/d/{_load(DASHBOARDS / EVERY)['uid']}"]
+
+
+def test_the_page_with_every_source_never_shows_a_key_or_a_colour_per_source() -> None:
+    """There will be hundreds: bars are per country, and tables use the full name."""
+    keys = {"nl_bwb", "nl_op", "eu_cellar"}
+    text = (DASHBOARDS / EVERY).read_text(encoding="utf-8")
+    assert not [key for key in keys if key in text]
+    bars = [p for p in _panels() if p["type"] == "barchart" and "lawc_source_day{" in str(p)]
+    by_country = [p for p in bars if "sum by (day, country)" in p["targets"][0]["expr"]]
+    assert len(by_country) == 3
+
+
+def test_thousands_are_short_everywhere_but_in_the_last_hour() -> None:
+    for file in (EVERY, ONE):
+        for panel in _panels(file):
+            if panel["type"] == "barchart":
+                assert panel["fieldConfig"]["defaults"]["unit"] == "si: ", panel["title"]
+    text = (DASHBOARDS / EVERY).read_text(encoding="utf-8")
+    assert text.count('"locale"') == 1  # "in the last hour": 1,164 says more than 1.2 k

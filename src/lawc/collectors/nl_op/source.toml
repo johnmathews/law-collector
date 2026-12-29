@@ -62,6 +62,27 @@ refused_schema_versions = [
   "op-refused/tangelo-document",
 ]
 
+# What the owner's dashboards say about the source (docs/collectors.md §2.1). The API never
+# returns this table: it keeps `name` above.
+[about]
+name = "Dutch gazettes and parliamentary papers"
+country = "Netherlands"
+holds = "Staatsblad, Staatscourant, treaties, Tweede Kamer"
+description = "What the Dutch state publishes each day: new laws (Staatsblad), Staatscourant, treaties, and papers of the Tweede Kamer."
+publisher = "KOOP: officiële publicaties (OP)"
+languages = ["Dutch"]
+website = "https://www.officielebekendmakingen.nl"
+
+# Every work type of collections.py (a test checks it), in English.
+[about.types]
+staatsblad = "Staatsblad: new acts and decrees"
+staatscourant = "Staatscourant: decisions and notices"
+tractatenblad = "Tractatenblad: treaties"
+kamerstuk = "Parliamentary paper"
+handelingen = "Record of a parliamentary debate"
+aanhangsel = "Parliamentary questions with their answers"
+kamervragen = "Parliamentary questions"
+
 [endpoints]
 # Event files (<repository>/_events/<day>.xml) and each publication's xml and metadata.
 repository = "https://repository.officiele-overheidspublicaties.nl/officielepublicaties"

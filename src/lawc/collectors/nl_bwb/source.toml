@@ -15,6 +15,40 @@ description = "Dutch consolidated legislation: acts, decrees, regulations and tr
 # the run: the format-drift alarm.
 schema_versions = ["toestand_2015-2", "toestand_2016-1"]
 
+# What the owner's dashboards say about the source (docs/collectors.md §2.1). The API never
+# returns this table: it keeps `name` above.
+[about]
+name = "Dutch laws and regulations"
+country = "Netherlands"
+holds = "Acts, decrees, ministerial regulations, treaties"
+description = "Every Dutch act, decree, ministerial regulation and treaty, as it reads after each amendment. The main source for Dutch law."
+publisher = "KOOP: Basiswettenbestand (BWB)"
+languages = ["Dutch"]
+website = "https://wetten.overheid.nl"
+
+# The `soort` of a regulation, in English. The set is open: these are the types of the
+# collection on 2026-12-29, and a new one is counted as "other".
+[about.types]
+wet = "Act of parliament"
+wet-BES = "Act of parliament, Caribbean Netherlands"
+rijkswet = "Act of the Kingdom"
+AMvB = "Order in council"
+AMvB-BES = "Order in council, Caribbean Netherlands"
+rijksAMvB = "Order in council of the Kingdom"
+KB = "Royal decree"
+rijksKB = "Royal decree of the Kingdom"
+ministeriele-regeling = "Ministerial regulation"
+ministeriele-regeling-BES = "Ministerial regulation, Caribbean Netherlands"
+ministeriele-regeling-archiefselectielijst = "Archive selection list"
+zbo = "Regulation of an independent public body"
+pbo = "Regulation of an industry body"
+beleidsregel = "Policy rule"
+beleidsregel-BES = "Policy rule, Caribbean Netherlands"
+circulaire = "Circular"
+circulaire-BES = "Circular, Caribbean Netherlands"
+reglement = "Rules of procedure"
+verdrag = "Treaty"
+
 [endpoints]
 # Event files (<repository>/_events/<day>.xml), manifests and toestand files.
 repository = "https://repository.officiele-overheidspublicaties.nl/bwb"
