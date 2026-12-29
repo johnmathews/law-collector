@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py); W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py); W55: [the count](../tests/collectors/eu_cellar/test_cellar_count.py); on 2026-12-27 W54: [refused documents](../tests/runs/test_refused_documents.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (W61c: [the cancelled runs](../tests/runs/test_cli_cancel.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py); W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py); W55: [the count](../tests/collectors/eu_cellar/test_cellar_count.py); on 2026-12-27 W54: [refused documents](../tests/runs/test_refused_documents.py); W46: [the window](../tests/runs/test_run_service.py), [the fallback](../tests/runs/test_run_jobs.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -910,5 +910,5 @@ run, a replay mismatch, a discovery or count that broke off, a release that coul
 not publish, or a `runs cancel` while the source's run lock is held; `2` a usage error,
 such as an unknown source or run id, a route that cannot count, a `lawc run` through a
 backfill-only route, a run that `release` cannot release, `runs cancel` cannot cancel
-or `reparse` cannot re-parse, or that `--reuse-run` cannot reuse (the message says why and what to do); `3` the source is busy. In the image the entry point is
+or `reparse` cannot re-parse, or that `--reuse-run` cannot reuse (the message says why and what to do); `3` the source is busy; `143` SIGTERM stopped `run`, `backfill` or `compare`. A run that a person cancelled while it ran ends with `1`. In the image the entry point is
 `python -m lawc`, so `docker compose run --rm worker run nl_bwb` works too.
