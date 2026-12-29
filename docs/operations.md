@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -115,8 +115,8 @@ docker compose -f compose.prod.yml run --rm worker \
 ```
 
 The source's lock keeps the worker's scheduled runs of that source out meanwhile (they
-end `busy`). A run outside the worker is not triaged and raises no alert: no incident,
-and no Pushover notification, because Prometheus does not scrape the one-off container
+end `busy`). A run outside the worker is not triaged, so no incident follows from it. A held or
+rejected one sends a Pushover notification only for an enabled source, which `eu_cellar` is not
 ([health §9](health.md#9-known-limits)). So watch its log and its run's verdict.
 
 **A run that goes quiet** may be waiting because the source asked it to. A run waits up

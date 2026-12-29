@@ -31,7 +31,9 @@ runs every five minutes. Right after a deploy the old worker's last heartbeat is
 old, so the pass at start rarely finds anything: a job a killed worker left `doing` is
 recovered within 5-10 minutes (300 s with no heartbeat, then the next 5-minute tick).
 The staged-item retention runs every hour (`lawc.runs.jobs`). Every 30 seconds it reads
-which portals are closed (`lawc_fetch_host_closed`, W61), whichever process closed them.
+which portals are closed (`lawc_fetch_host_closed`, W61), whichever process closed them,
+and the last-good and verdict gauges again (`health_shown`, W65), whichever process
+released a run.
 
 `make up` starts the worker before anyone runs `make migrate` on a fresh volume. The
 worker then serves /metrics and waits for migration 0002 (procrastinate's tables),
@@ -43,7 +45,7 @@ import contextlib
 import logging
 import time
 from collections import defaultdict
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable
 from typing import Any
 
 import psycopg
@@ -185,34 +187,101 @@ async def restore_verdict_gauges(
     )
 
 
+async def _read(
+    what: str, reading: Coroutine[object, object, object], hanging: set[asyncio.Task[object]]
+) -> BaseException | None:
+    """Wait for `reading`, but not for long; return what went wrong, if anything.
+
+    A reading that takes too long is cancelled and left behind, not waited for: when the
+    database falls silent while a session closes, a cancel does not end it for a while.
+    `hanging` remembers those from one pass to the next."""
+    if len(hanging) >= PORTALS_STUCK:
+        reading.close()
+        return TimeoutError(f"{len(hanging)} readings hang")
+    task: asyncio.Task[object] = asyncio.create_task(reading, name=f"lawc read {what}")
+    hanging.add(task)
+    task.add_done_callback(hanging.discard)
+    try:
+        ended, _ = await asyncio.wait({task}, timeout=PORTALS_READ_SECONDS)
+    finally:
+        task.cancel()
+    return task.exception() if ended else TimeoutError("no answer from the database")
+
+
+async def show_health(
+    sessions: async_sessionmaker[AsyncSession],
+    sources: Iterable[str],
+    hanging: defaultdict[str, set[asyncio.Task[object]]] | None = None,
+    failing: set[str] | None = None,
+) -> None:
+    """Set the last-good and verdict gauges of `sources` from the database again. When that
+    fails they keep their values. `failing` remembers what failed in the pass before, so an
+    outage is logged when it starts and when it ends, not every 30 seconds."""
+    hanging = defaultdict(set) if hanging is None else hanging
+    failing = set() if failing is None else failing
+    sources = list(sources)
+    for what, restore in (("last good runs", restore_last_good), ("verdicts", restore_verdicts)):
+        error = await _read(what, restore(sessions, sources), hanging[what])
+        if error is None:
+            if what in failing:
+                log.info("the %s are read again", what)
+            failing.discard(what)
+        elif what not in failing:
+            log.warning("the %s not read: %s: %s", what, type(error).__name__, error)
+            failing.add(what)
+
+
+@contextlib.asynccontextmanager
+async def health_shown(
+    sessions: async_sessionmaker[AsyncSession],
+    sources: Iterable[str],
+    every: float = PORTALS_SECONDS,
+) -> AsyncIterator[None]:
+    """Keep the last-good and verdict gauges right while the worker runs. `lawc release` and
+    `lawc run` are processes of their own, so only the database tells the worker (W65)."""
+    sources = list(sources)
+    hanging: defaultdict[str, set[asyncio.Task[object]]] = defaultdict(set)
+    failing: set[str] = set()
+
+    async def show() -> None:
+        await show_health(sessions, sources, hanging, failing)
+
+    async with _repeated(show, every, "lawc health"):
+        yield
+
+
+@contextlib.asynccontextmanager
+async def _repeated(
+    show: Callable[[], Awaitable[None]], every: float, name: str
+) -> AsyncIterator[None]:
+    """Call `show` every `every` seconds, first after one such wait."""
+
+    async def watch() -> None:
+        while True:
+            await asyncio.sleep(every)
+            await show()
+
+    watching = asyncio.create_task(watch(), name=name)
+    try:
+        yield
+    finally:
+        watching.cancel()
+        await asyncio.gather(watching, return_exceptions=True)
+
+
 async def show_portals(
     sessions: async_sessionmaker[AsyncSession],
     policies: dict[str, HostPolicy],
     hanging: defaultdict[str, set[asyncio.Task[object]]] | None = None,
 ) -> None:
-    """Set the metrics of each portal; a failure is logged, and they keep their values.
-
-    A reading that takes too long is cancelled and left behind, not waited for: when the
-    database falls silent while a session closes, a cancel does not end it for a while.
-    `hanging` remembers those from one pass to the next."""
+    """Set the metrics of each portal; a failure is logged, and they keep their values."""
     hanging = defaultdict(set) if hanging is None else hanging
     # The closed portals first, and by themselves.
     for what, show in (("closed", show_closed), ("pace", show_pace)):
-        if len(hanging[what]) >= PORTALS_STUCK:
-            log.warning("the portals' metrics not read: %d readings hang", len(hanging[what]))
-            continue
-        reading: asyncio.Task[object] = asyncio.create_task(show(sessions, policies))
-        hanging[what].add(reading)
-        reading.add_done_callback(hanging[what].discard)
-        try:
-            ended, _ = await asyncio.wait({reading}, timeout=PORTALS_READ_SECONDS)
-        finally:
-            reading.cancel()
-        # The worker still collects after an error; the next pass tries again.
-        error = reading.exception() if ended else TimeoutError("no answer from the database")
+        error = await _read(what, show(sessions, policies), hanging[what])
         if error is None:
             PORTALS_READ.labels(what).set_to_current_time()
-        else:
+        else:  # the worker still collects; the next pass tries again
             log.warning("the portals' metrics not read: %s: %s", type(error).__name__, error)
 
 
@@ -224,21 +293,10 @@ async def portals_shown(
 ) -> AsyncIterator[None]:
     """Keep the metrics of each portal right while the worker runs. A backfill container is
     not scraped, so the worker reads from the tables what every process wrote."""
-
     hanging: defaultdict[str, set[asyncio.Task[object]]] = defaultdict(set)
-
-    async def watch() -> None:
-        while True:
-            await asyncio.sleep(every)
-            await show_portals(sessions, policies, hanging)
-
     await show_portals(sessions, policies, hanging)
-    watching = asyncio.create_task(watch(), name="lawc portals")
-    try:
+    async with _repeated(lambda: show_portals(sessions, policies, hanging), every, "lawc portals"):
         yield
-    finally:
-        watching.cancel()
-        await asyncio.gather(watching, return_exceptions=True)
 
 
 async def recover_stalled_jobs_at_start(app: RunApp, settings: Settings) -> None:
@@ -368,7 +426,11 @@ async def run_worker(
         await restore_last_good_gauges(environment.session_factory, enabled)
         await restore_verdict_gauges(environment.session_factory, enabled)
         policies = policies_by_host(registry)
-        async with portals_shown(environment.session_factory, policies), app.open_async():
+        async with (
+            health_shown(environment.session_factory, enabled),
+            portals_shown(environment.session_factory, policies),
+            app.open_async(),
+        ):
             await recover_stalled_jobs_at_start(app, settings)
             await _run_queue_workers(
                 app, settings, wait=wait, install_signal_handlers=install_signal_handlers

@@ -6,6 +6,7 @@ It serves /metrics (so the healthcheck passes) and waits for procrastinate's tab
 
 import asyncio
 import contextlib
+import inspect
 import logging
 import shutil
 import time
@@ -43,7 +44,7 @@ from lawc.healer.incidents import (
     InMemoryIncidentStore,
     SqlIncidentStore,
 )
-from lawc.health.metrics import LAST_GOOD
+from lawc.health.metrics import LAST_GOOD, restore_verdicts
 from lawc.runs import worker as worker_module
 from lawc.runs.jobs import STALLED_TASK, conninfo_from_url, create_app
 from lawc.runs.rates_metrics import PORTALS_READ
@@ -380,6 +381,183 @@ async def test_the_worker_restores_the_verdict_gauge_of_its_enabled_sources(
     # A disabled source is not scheduled: its old verdict would alert with nothing to fix.
     labels = {"source": f"{key}_off", "verdict": RunVerdict.QUARANTINED.value}
     assert REGISTRY.get_sample_value(VERDICT, labels) is None
+
+
+# --- W65: a release in another process ------------------------------------------------ #
+
+
+async def test_the_worker_sees_a_run_that_another_process_released(
+    fresh_database_url: str,
+) -> None:
+    """`lawc release` runs in its own process, so only the database tells the worker."""
+    key = f"released_{uuid.uuid4().hex[:8]}"  # this process's gauge is shared
+    finished = datetime(2026, 12, 29, 5, 30, 42, tzinfo=UTC)
+    await _published_run(fresh_database_url, key, finished, RunVerdict.HELD)
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    sessions = async_sessionmaker(engine)
+
+    def shown(verdict: RunVerdict) -> float | None:
+        return REGISTRY.get_sample_value(VERDICT, {"source": key, "verdict": verdict.value})
+
+    try:
+        await worker_module.restore_verdict_gauges(sessions, [key])
+        assert shown(RunVerdict.HELD) == 1
+        assert REGISTRY.get_sample_value(LAST_GOOD, {"source": key}) is None
+        async with worker_module.health_shown(sessions, [key], every=0.02):
+            async with sessions.begin() as session:
+                await session.execute(update(Run).values(verdict=RunVerdict.PUBLISHABLE))
+            async with asyncio.timeout(10):
+                while shown(RunVerdict.PUBLISHABLE) != 1:
+                    await asyncio.sleep(0.01)
+                while REGISTRY.get_sample_value(LAST_GOOD, {"source": key}) is None:
+                    await asyncio.sleep(0.01)
+        assert shown(RunVerdict.HELD) == 0
+        assert REGISTRY.get_sample_value(LAST_GOOD, {"source": key}) == finished.timestamp()
+    finally:
+        await engine.dispose()
+
+
+async def test_the_worker_keeps_rereading_the_verdicts_while_it_runs(
+    fresh_database_url: str, monkeypatch: pytest.MonkeyPatch, toy: RegisteredSource, tmp_path: Path
+) -> None:
+    key = f"reread_{uuid.uuid4().hex[:8]}"
+    enabled = _toy_copy(toy.path, tmp_path / key, key, enabled=True)
+    off = _toy_copy(toy.path, tmp_path / f"{key}_off", f"{key}_off", enabled=False)
+    usual = inspect.signature(worker_module.health_shown).parameters["every"].default
+    asked: list[tuple[list[str], float]] = []
+    rereading = False
+    while_at_work: list[bool] = []
+
+    @contextlib.asynccontextmanager
+    async def watched(
+        sessions: object, sources: list[str], every: float = usual
+    ) -> AsyncIterator[None]:
+        nonlocal rereading
+        asked.append((list(sources), every))
+        rereading = True
+        yield
+        rereading = False
+
+    class AtWork(_NoWorkers):
+        async def run_worker_async(self, **options: Any) -> None:
+            while_at_work.append(rereading)
+
+    async def schema_ready(conninfo: str) -> None:
+        return None
+
+    monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: AtWork())
+    monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
+    monkeypatch.setattr(worker_module, "health_shown", watched)
+    settings = Settings(
+        _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
+    )
+    await worker_module.run_worker(settings, Registry([enabled, off]), wait=False)
+    [(sources, every)] = asked
+    assert sources == [key]
+    assert every <= 30, "a release is seen within a minute"
+    assert while_at_work and all(while_at_work)
+
+
+async def test_each_outage_is_logged_when_it_starts_and_when_it_ends(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    passes = [False, False, True, True, False, False, True]
+    answers = iter([ok for ok in passes for _ in ("last good runs", "verdicts")])
+
+    async def reading(*_: object) -> None:
+        if not next(answers):
+            raise ConnectionError("away")
+
+    monkeypatch.setattr(worker_module, "restore_verdicts", reading)
+    monkeypatch.setattr(worker_module, "restore_last_good", reading)
+    failing: set[str] = set()
+    with caplog.at_level(logging.INFO, logger="lawc.worker"):
+        for _ in passes:
+            await worker_module.show_health(async_sessionmaker(), [], None, failing)
+    said = [record.getMessage() for record in caplog.records if "verdicts" in record.getMessage()]
+    starts, ends = "the verdicts not read: ConnectionError: away", "the verdicts are read again"
+    assert said == [starts, ends, starts, ends]
+
+
+@pytest.mark.parametrize("hangs", [False, True])
+async def test_verdicts_that_cannot_be_reread_keep_their_values(
+    caplog: pytest.LogCaptureFixture,
+    fresh_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    hangs: bool,
+) -> None:
+    key = f"kept_{uuid.uuid4().hex[:8]}"
+    await _published_run(
+        fresh_database_url, key, datetime(2026, 12, 29, 5, 30, tzinfo=UTC), RunVerdict.HELD
+    )
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    sessions = async_sessionmaker(engine)
+
+    async def broken(*_: object) -> None:
+        if hangs:
+            await asyncio.sleep(3600)
+        raise ValueError("a mistake")
+
+    try:
+        await worker_module.restore_verdict_gauges(sessions, [key])
+        monkeypatch.setattr(worker_module, "restore_verdicts", broken)
+        monkeypatch.setattr(worker_module, "PORTALS_READ_SECONDS", 0.05)
+        async with asyncio.timeout(20):
+            await worker_module.show_health(sessions, [key])
+    finally:
+        await engine.dispose()
+    labels = {"source": key, "verdict": RunVerdict.HELD.value}
+    assert REGISTRY.get_sample_value(VERDICT, labels) == 1
+    assert ("TimeoutError" if hangs else "a mistake") in caplog.text
+
+
+async def test_a_silent_database_neither_floods_the_log_nor_holds_up_the_worker(
+    caplog: pytest.LogCaptureFixture, fresh_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Readings that no cancel can end: they do not pile up, one line says that they fail, the
+    worker stops at once, and a reading that works again is shown."""
+    key = f"silent_{uuid.uuid4().hex[:8]}"
+    await _published_run(
+        fresh_database_url, key, datetime(2026, 12, 29, 5, 30, tzinfo=UTC), RunVerdict.HELD
+    )
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    sessions = async_sessionmaker(engine)
+    restore, silent, started = restore_verdicts, asyncio.Event(), 0
+    silent.set()
+
+    async def deaf(*args: Any) -> object:
+        nonlocal started
+        started += 1
+        while silent.is_set():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(0.02)
+        return await restore(*args)
+
+    monkeypatch.setattr(worker_module, "restore_verdicts", deaf)
+    monkeypatch.setattr(worker_module, "PORTALS_READ_SECONDS", 0.05)
+    labels = {"source": key, "verdict": RunVerdict.HELD.value}
+    warning, again = "the verdicts not read", "the verdicts are read again"
+    try:
+        with caplog.at_level(logging.INFO, logger="lawc.worker"):
+            async with asyncio.timeout(20):
+                async with worker_module.health_shown(sessions, [key], every=0.01):
+                    await asyncio.sleep(0.6)
+                    stopping = time.monotonic()
+                assert time.monotonic() - stopping < 0.5
+                assert started == worker_module.PORTALS_STUCK
+                assert caplog.text.count(warning) == 1
+
+                async with worker_module.health_shown(sessions, [key], every=0.01):
+                    await asyncio.sleep(0.2)
+                    monkeypatch.setattr(worker_module, "PORTALS_READ_SECONDS", 10.0)
+                    silent.clear()
+                    while again not in caplog.text:
+                        await asyncio.sleep(0.01)
+        assert REGISTRY.get_sample_value(VERDICT, labels) == 1
+        assert caplog.text.count(warning) == 2, "one line for each worker's outage"
+    finally:
+        silent.clear()
+        await engine.dispose()
 
 
 HOST_CLOSED = "lawc_fetch_host_closed"

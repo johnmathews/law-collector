@@ -8,8 +8,9 @@ and tests make their own on a fresh `CollectorRegistry`.
 
 Every value is set from a verdict the pipeline has already stored (`record_outcome`,
 `record_release`, called after the publish transaction commits), so the verdict gauge
-and the last-good gauge never disagree with the database. A restarted worker sets both
-from the database (`restore_last_good`, `restore_verdicts`).
+and the last-good gauge never show what the database does not hold. The worker also sets
+both from the database, at start and every 30 seconds (`restore_last_good`,
+`restore_verdicts`): `lawc release` runs in a process of its own (W65).
 """
 
 from collections.abc import Iterable, Mapping
@@ -113,7 +114,8 @@ class HealthMetrics:
     ) -> None:
         """Set the gauges from a verdict `publish_run` has stored, and count it.
 
-        - The verdict gauge shows `outcome.verdict`; `last_run` moves to `judged_at`.
+        - The verdict gauge shows `outcome.verdict`, unless it shows a newer run already (a
+          dead run can be judged after its retry); `last_run` moves to `judged_at`.
         - The last-good gauge moves forward only: to the latest good run the database
           knew (`judgement.last_good_at`), and to `finished_at` if this run was published.
         - The volume, baseline and changes gauges show what the evaluator measured
@@ -125,7 +127,7 @@ class HealthMetrics:
           when the evaluator's own verdict was stored.
         """
         source = outcome.source_key
-        self._show(source, outcome.run_id, outcome.verdict)
+        self._show_unless_older(source, outcome.run_id, outcome.verdict)
         self.last_run.labels(source).set(judged_at.timestamp())
         if judgement is not None:
             self._advance_last_good(source, judgement.last_good_at)
@@ -160,14 +162,19 @@ class HealthMetrics:
             self._show(source, outcome.run_id, outcome.verdict)
 
     def set_last_good(self, last_good: Mapping[str, datetime]) -> None:
-        """Set the last-good gauge of each source, as the database has it (at start)."""
+        """Move the last-good gauge of each source forward to what the database has."""
         for source, finished_at in last_good.items():
-            self.last_good.labels(source).set(finished_at.timestamp())
+            self._advance_last_good(source, finished_at)
 
     def set_verdicts(self, verdicts: Mapping[str, tuple[int, RunVerdict]]) -> None:
-        """Show each source's latest stored verdict, `{source: (run id, verdict)}` (at
-        start). The run is remembered, so releasing it later shows `publishable`."""
+        """Show each source's latest stored verdict, `{source: (run id, verdict)}`. The run
+        is remembered, so releasing it later shows `publishable`. A reading that is older
+        than the run shown changes nothing: that run was judged while it was under way."""
         for source, (run_id, verdict) in verdicts.items():
+            self._show_unless_older(source, run_id, verdict)
+
+    def _show_unless_older(self, source: str, run_id: int, verdict: RunVerdict) -> None:
+        if run_id >= self._shown.get(source, run_id):
             self._show(source, run_id, verdict)
 
     def _show(self, source: str, run_id: int, verdict: RunVerdict) -> None:
