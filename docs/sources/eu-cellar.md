@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 (§4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5, §6: [formulas](../../tests/collectors/eu_cellar/test_cellar_formulas.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-29 (§4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5, §6: [formulas](../../tests/collectors/eu_cellar/test_cellar_formulas.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >

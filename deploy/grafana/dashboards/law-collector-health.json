@@ -7,7 +7,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "refresh": "5m",
   "time": {
@@ -33,10 +33,10 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(lawc_source_state, source)",
+          "query": "query_result(max by (source, name) (lawc_source_info))",
           "refId": "source"
         },
-        "definition": "label_values(lawc_source_state, source)",
+        "definition": "query_result(max by (source, name) (lawc_source_info))",
         "includeAll": true,
         "multi": true,
         "allValue": ".*",
@@ -45,7 +45,9 @@
           "value": "$__all"
         },
         "refresh": 2,
-        "hide": 0
+        "hide": 0,
+        "regex": "/name=\"(?<text>[^\"]+)\".*source=\"(?<value>[^\"]+)\"/",
+        "sort": 1
       },
       {
         "name": "portal",
@@ -87,10 +89,10 @@
       "panels": []
     },
     {
-      "id": 3,
+      "id": 101,
       "type": "table",
-      "title": "Sources now",
-      "description": "Each source's latest judged run, from the database. Waiting for you: nothing of that run is published until you release it; it stays here when a later run is published, unless that run read all of the same days again. While it stays, a later run that was rejected or refused does not show here; the alerts tell you about that one. A correction stays until you release it or a later correction is published. The full reason of a run stays in the database; it can quote a document, so Grafana never gets it.",
+      "title": "What needs a look",
+      "description": "The sources that were not published, with the reason and what you can do. This table is never empty: it says so when all is well, and when nothing is known because the worker does not answer or its figures are older than five minutes.\n\nWaiting for you: nothing of that run is published until you release it. It stays here when a later run is published, unless that run read all of the same days again; a later run that was rejected or refused does not show here then, but the alerts tell you. A correction stays until you release it or a later correction is published.\n\nLate: no daily run was published for 26 hours, because a daily run may end a little later than the day before. The alert \"source stale\" waits for 36 hours, so that a run that is tried again has time. A run by hand does not end \"late\". A source that was just switched on is late until its first daily run.\n\nThe full reason of a run stays in the database; it can quote a document, so Grafana never gets it.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -99,7 +101,7 @@
         "x": 0,
         "y": 1,
         "w": 24,
-        "h": 6
+        "h": 5
       },
       "targets": [
         {
@@ -107,33 +109,9 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (source, runs, state, check) (lawc_source_state{source=~\"$source\"})",
+          "expr": "(max by (source, state, check) (lawc_source_state{source=~\"$source\", state!~\"published|none\"}) or label_replace(label_replace(max by (source) (lawc_source_state{source=~\"$source\", runs=~\"daily.*\", state=~\"published|none\"}) unless on (source) (time() - max by (source) (lawc_source_last_daily_timestamp_seconds) < 26 * 3600), \"state\", \"late\", \"\", \"\"), \"check\", \"late\", \"\", \"\")) * on (source) group_left () (max by (source) (lawc_source_state_run_id) or max by (source) (lawc_source_state) * 0) * on (source) group_left (name) max by (source, name) (lawc_source_info) or label_replace(label_replace((max(lawc_source_read_timestamp_seconds) > time() - 300 unless on () (max by (source, state, check) (lawc_source_state{source=~\"$source\", state!~\"published|none\"}) or label_replace(label_replace(max by (source) (lawc_source_state{source=~\"$source\", runs=~\"daily.*\", state=~\"published|none\"}) unless on (source) (time() - max by (source) (lawc_source_last_daily_timestamp_seconds) < 26 * 3600), \"state\", \"late\", \"\", \"\"), \"check\", \"late\", \"\", \"\"))) * 0, \"state\", \"fine\", \"\", \"\"), \"check\", \"fine\", \"\", \"\") or label_replace(label_replace(absent(max(lawc_source_read_timestamp_seconds) > time() - 300) * 0, \"state\", \"no figures\", \"\", \"\"), \"check\", \"no figures\", \"\", \"\")",
           "legendFormat": "",
-          "refId": "state",
-          "instant": true,
-          "range": false,
-          "format": "table"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "max by (source) (lawc_source_state_run_id{source=~\"$source\"})",
-          "legendFormat": "",
-          "refId": "run",
-          "instant": true,
-          "range": false,
-          "format": "table"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "max by (source) (lawc_source_last_published_timestamp_seconds{source=~\"$source\"}) * 1000",
-          "legendFormat": "",
-          "refId": "last",
+          "refId": "A",
           "instant": true,
           "range": false,
           "format": "table"
@@ -141,30 +119,22 @@
       ],
       "transformations": [
         {
-          "id": "merge",
-          "options": {}
-        },
-        {
           "id": "organize",
           "options": {
             "excludeByName": {
-              "Time": true,
-              "Value #state": true
+              "Time": true
             },
             "indexByName": {
-              "source": 0,
-              "runs": 1,
-              "state": 2,
-              "Value #last": 3,
-              "check": 4,
-              "Value #run": 5,
-              "todo": 6
+              "name": 0,
+              "state": 1,
+              "check": 2,
+              "Value": 3
             },
             "renameByName": {
-              "Value #last": "last published",
-              "Value #run": "run",
+              "name": "source",
+              "source": "key",
               "check": "why, and what to do",
-              "runs": "collected"
+              "Value": "run"
             }
           }
         }
@@ -182,19 +152,28 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 130
+                "value": 310
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Everything about this source",
+                    "url": "/d/lawc-source?var-source=${__data.fields.key}"
+                  }
+                ]
               }
             ]
           },
           {
             "matcher": {
               "id": "byName",
-              "options": "collected"
+              "options": "key"
             },
             "properties": [
               {
-                "id": "custom.width",
-                "value": 160
+                "id": "custom.hidden",
+                "value": true
               }
             ]
           },
@@ -236,7 +215,7 @@
                         "color": "red"
                       },
                       "refused": {
-                        "text": "✕ refused by the portal",
+                        "text": "⊘ refused by the portal",
                         "index": 3,
                         "color": "red"
                       },
@@ -244,38 +223,25 @@
                         "text": "no run yet",
                         "index": 4,
                         "color": "text"
+                      },
+                      "late": {
+                        "text": "◷ late",
+                        "index": 5,
+                        "color": "orange"
+                      },
+                      "fine": {
+                        "text": "✓ all is well",
+                        "index": 6,
+                        "color": "green"
+                      },
+                      "no figures": {
+                        "text": "✕ no figures",
+                        "index": 7,
+                        "color": "red"
                       }
                     }
                   }
                 ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "last published"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 160
-              },
-              {
-                "id": "unit",
-                "value": "dateTimeFromNow"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "run"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 80
               }
             ]
           },
@@ -350,6 +316,517 @@
                       "publish_died": {
                         "text": "Publishing it broke off again and again. Nothing was published; look at the worker's memory and log",
                         "index": 14
+                      },
+                      "late": {
+                        "text": "No daily run was published for 26 hours. Look at its last runs; click its name",
+                        "index": 15
+                      },
+                      "fine": {
+                        "text": "No source shown is rejected, refused, waiting for you or late",
+                        "index": 16
+                      },
+                      "no figures": {
+                        "text": "The worker does not answer or cannot read the database, so nothing here is known. Look at its log",
+                        "index": 17
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "run"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "index": 0,
+                        "text": "–"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 100,
+      "type": "table",
+      "title": "Every source",
+      "description": "One line for each source. Click a name for its page: what it is, its document types, its portals and its last runs.\n\nDocuments: what is not withdrawn, counted once an hour; \"not yet\" until the first count after a restart. Last published: any kind of run.\n\nThe numbered columns are the last 7 days, by day of the month (Amsterdam). The last run that ended on a day decides: ✓ published, ● waiting for you, ✕ rejected, ⊘ refused by the portal, – stopped, · no run, ? unknown. With a ✓ before it, an earlier run of that day was published.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 24,
+        "h": 12
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (source, name, country, holds, site, website) (lawc_source_info{source=~\"$source\"})",
+          "legendFormat": "",
+          "refId": "i",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (source) (lawc_source_documents{source=~\"$source\"}) or max by (source) (lawc_source_info{source=~\"$source\"}) * 0 - on () group_left () (max(lawc_source_counted_timestamp_seconds) == bool 0)",
+          "legendFormat": "",
+          "refId": "d",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (source, runs, state) (lawc_source_state{source=~\"$source\"})",
+          "legendFormat": "",
+          "refId": "s",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (source) (lawc_source_last_published_timestamp_seconds{source=~\"$source\"}) * 1000",
+          "legendFormat": "",
+          "refId": "l",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (source, day) (lawc_source_day_result{source=~\"$source\"})",
+          "legendFormat": "",
+          "refId": "r",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "sortBy",
+          "filter": {
+            "id": "byRefId",
+            "options": "r"
+          },
+          "options": {
+            "sort": [
+              {
+                "field": "day",
+                "desc": false
+              }
+            ]
+          }
+        },
+        {
+          "id": "groupingToMatrix",
+          "filter": {
+            "id": "byRefId",
+            "options": "r"
+          },
+          "options": {
+            "rowField": "source",
+            "columnField": "day",
+            "valueField": "Value #r",
+            "emptyValue": "zero"
+          }
+        },
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": "^source.day$",
+            "renamePattern": "source"
+          }
+        },
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "source",
+            "mode": "outer"
+          }
+        },
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": "^\\d{4}-\\d{2}-(\\d{2})$",
+            "renamePattern": "$1"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Time 1": true,
+              "Time 2": true,
+              "Time 3": true,
+              "Time 4": true,
+              "Time 5": true,
+              "Time 6": true,
+              "Value #i": true,
+              "Value #s": true
+            },
+            "indexByName": {
+              "name": 0,
+              "country": 1,
+              "holds": 2,
+              "site": 3,
+              "Value #d": 4,
+              "runs": 5,
+              "Value #l": 6,
+              "state": 7
+            },
+            "renameByName": {
+              "name": "source",
+              "source": "key",
+              "holds": "what it holds",
+              "site": "website",
+              "website": "address",
+              "Value #d": "documents",
+              "runs": "collected",
+              "Value #l": "last published"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "source"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 310
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Everything about this source",
+                    "url": "/d/lawc-source?var-source=${__data.fields.key}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "key"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "address"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "country"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "what it holds"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 300
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "website"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 195
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open the website",
+                    "url": "${__data.fields.address}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "documents"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 95
+              },
+              {
+                "id": "unit",
+                "value": "si: "
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "-1": {
+                        "index": 0,
+                        "text": "not yet"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "collected"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last published"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              },
+              {
+                "id": "noValue",
+                "value": "never"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "published": {
+                        "text": "✓ published",
+                        "index": 0,
+                        "color": "green"
+                      },
+                      "held": {
+                        "text": "● waiting for you",
+                        "index": 1,
+                        "color": "orange"
+                      },
+                      "rejected": {
+                        "text": "✕ rejected",
+                        "index": 2,
+                        "color": "red"
+                      },
+                      "refused": {
+                        "text": "⊘ refused by the portal",
+                        "index": 3,
+                        "color": "red"
+                      },
+                      "none": {
+                        "text": "no run yet",
+                        "index": 4,
+                        "color": "text"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^\\d\\d$"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 50
+              },
+              {
+                "id": "custom.align",
+                "value": "center"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "index": 0,
+                        "text": "·",
+                        "color": "transparent"
+                      },
+                      "1": {
+                        "index": 1,
+                        "text": "✓",
+                        "color": "green"
+                      },
+                      "2": {
+                        "index": 2,
+                        "text": "●",
+                        "color": "orange"
+                      },
+                      "3": {
+                        "index": 3,
+                        "text": "✕",
+                        "color": "red"
+                      },
+                      "4": {
+                        "index": 4,
+                        "text": "⊘",
+                        "color": "red"
+                      },
+                      "5": {
+                        "index": 5,
+                        "text": "–",
+                        "color": "#8e8e8e"
+                      },
+                      "9": {
+                        "index": 6,
+                        "text": "?",
+                        "color": "purple"
+                      },
+                      "12": {
+                        "index": 7,
+                        "text": "✓ ●",
+                        "color": "orange"
+                      },
+                      "13": {
+                        "index": 8,
+                        "text": "✓ ✕",
+                        "color": "red"
+                      },
+                      "14": {
+                        "index": 9,
+                        "text": "✓ ⊘",
+                        "color": "red"
+                      },
+                      "15": {
+                        "index": 10,
+                        "text": "✓ –",
+                        "color": "#8e8e8e"
+                      },
+                      "19": {
+                        "index": 11,
+                        "text": "✓ ?",
+                        "color": "purple"
                       }
                     }
                   }
@@ -371,64 +848,6 @@
       }
     },
     {
-      "id": 2,
-      "type": "stat",
-      "title": "Time since last good run",
-      "description": "Of the sources with a daily run. Orange after 26 hours: a daily run was missed, held or rejected; the table above says which. Red after 36 hours: an alert goes to your phone.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 7,
-        "w": 8,
-        "h": 5
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "time() - max by (source) (lawc_health_last_good_run_timestamp_seconds{source=~\"$source\"})",
-          "legendFormat": "{{source}}",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "decimals": 1,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 93600
-              },
-              {
-                "color": "red",
-                "value": 129600
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value_and_name"
-      }
-    },
-    {
       "id": 21,
       "type": "table",
       "title": "Being collected now",
@@ -438,9 +857,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 8,
-        "y": 7,
-        "w": 12,
+        "x": 0,
+        "y": 18,
+        "w": 20,
         "h": 5
       },
       "targets": [
@@ -449,7 +868,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (source, kind) (lawc_run_documents{source=~\"$source\"})",
+          "expr": "max by (name, kind) (max by (source, kind) (lawc_run_documents{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
           "legendFormat": "",
           "refId": "docs",
           "instant": true,
@@ -461,7 +880,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (source, kind) (increase(lawc_run_documents{source=~\"$source\"}[1h]))",
+          "expr": "max by (name, kind) (max by (source, kind) (increase(lawc_run_documents{source=~\"$source\"}[1h])) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
           "legendFormat": "",
           "refId": "hour",
           "instant": true,
@@ -473,7 +892,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (source, kind) (lawc_run_started_timestamp_seconds{source=~\"$source\"}) * 1000",
+          "expr": "max by (name, kind) (max by (source, kind) (lawc_run_started_timestamp_seconds{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info)) * 1000",
           "legendFormat": "",
           "refId": "start",
           "instant": true,
@@ -493,7 +912,7 @@
               "Time": true
             },
             "indexByName": {
-              "source": 0,
+              "name": 0,
               "kind": 1,
               "Value #docs": 2,
               "Value #hour": 3,
@@ -502,14 +921,15 @@
             "renameByName": {
               "Value #docs": "documents so far",
               "Value #hour": "in the last hour",
-              "Value #start": "started"
+              "Value #start": "started",
+              "name": "source"
             }
           }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 0
+          "unit": "si: "
         },
         "overrides": [
           {
@@ -520,7 +940,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 130
+                "value": 310
               }
             ]
           },
@@ -544,7 +964,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "locale"
+                "value": "si: "
               }
             ]
           },
@@ -557,6 +977,10 @@
               {
                 "id": "unit",
                 "value": "locale"
+              },
+              {
+                "id": "decimals",
+                "value": 0
               }
             ]
           },
@@ -593,14 +1017,14 @@
       "id": 24,
       "type": "stat",
       "title": "Age of these figures",
-      "description": "The worker reads the figures of sources and portals from the database every 30 seconds. When this grows, it cannot, and the figures above are old.",
+      "description": "The worker reads the figures of sources and portals from the database every 30 seconds, and counts the documents once an hour. When an age grows beyond that, it cannot, and those figures are old.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "x": 20,
-        "y": 7,
+        "y": 18,
         "w": 4,
         "h": 5
       },
@@ -610,9 +1034,20 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - min(lawc_fetch_portals_read_timestamp_seconds or lawc_source_read_timestamp_seconds)",
-          "legendFormat": "age",
+          "expr": "time() - min(lawc_fetch_portals_read_timestamp_seconds or lawc_source_read_timestamp_seconds) or absent(lawc_source_read_timestamp_seconds) * -1",
+          "legendFormat": "runs and portals",
           "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "time() - (max(lawc_source_counted_timestamp_seconds) > 0)",
+          "legendFormat": "documents",
+          "refId": "B",
           "instant": true,
           "range": false
         }
@@ -621,7 +1056,6 @@
         "defaults": {
           "unit": "s",
           "decimals": 0,
-          "noValue": "no worker answers",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -638,9 +1072,50 @@
                 "value": 900
               }
             ]
-          }
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "index": 0,
+                  "text": "no worker answers",
+                  "color": "red"
+                }
+              }
+            }
+          ]
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "documents"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 7200
+                    },
+                    {
+                      "color": "red",
+                      "value": 21600
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "colorMode": "value",
@@ -649,7 +1124,8 @@
           "calcs": [
             "lastNotNull"
           ]
-        }
+        },
+        "textMode": "value_and_name"
       }
     },
     {
@@ -659,7 +1135,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 12,
+        "y": 23,
         "w": 24,
         "h": 1
       },
@@ -669,14 +1145,14 @@
       "id": 5,
       "type": "barchart",
       "title": "Documents per day, without backfills",
-      "description": "Documents read by scheduled and manual runs, on the day the run ended (Amsterdam), over 14 days.",
+      "description": "Documents read by scheduled and manual runs, on the day the run ended (Amsterdam), over 14 days. One colour per country; the page of a source has its own bars.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "x": 0,
-        "y": 13,
+        "y": 24,
         "w": 8,
         "h": 8
       },
@@ -686,7 +1162,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (day, source) (lawc_source_day{source=~\"$source\", figure=\"documents\", kind=~\"scheduled|manual\"})",
+          "expr": "sum by (day, country) (sum by (day, source) (lawc_source_day{source=~\"$source\", figure=\"documents\", kind=~\"scheduled|manual\"}) * on (source) group_left (country) max by (source, country) (lawc_source_info))",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -709,7 +1185,7 @@
         {
           "id": "groupingToMatrix",
           "options": {
-            "columnField": "source",
+            "columnField": "country",
             "rowField": "day",
             "valueField": "Value",
             "emptyValue": "zero"
@@ -720,16 +1196,12 @@
           "options": {
             "excludeByName": {},
             "indexByName": {
-              "day\\source": 0,
-              "nl_bwb": 1,
-              "nl_op": 2,
-              "eu_cellar": 3
+              "day\\country": 0,
+              "Netherlands": 1,
+              "European Union": 2
             },
             "renameByName": {
-              "day\\source": "day",
-              "nl_bwb": "nl_bwb",
-              "nl_op": "nl_op",
-              "eu_cellar": "eu_cellar"
+              "day\\country": "day"
             }
           }
         },
@@ -749,13 +1221,13 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 0,
           "min": 0,
           "custom": {
             "fillOpacity": 100,
             "lineWidth": 0,
             "axisSoftMax": 5
-          }
+          },
+          "unit": "si: "
         },
         "overrides": [
           {
@@ -773,7 +1245,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "nl_bwb"
+              "options": "Netherlands"
             },
             "properties": [
               {
@@ -788,22 +1260,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "nl_op"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#e76624"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "eu_cellar"
+              "options": "European Union"
             },
             "properties": [
               {
@@ -839,14 +1296,14 @@
       "id": 6,
       "type": "barchart",
       "title": "Changed documents per day",
-      "description": "Published documents that a scheduled or manual run changed or withdrew. Corrections of our own reading are not changes in the law, so they are in the next graph. The day is the one the run ended on, also when you released it later: more than 14 days later, its changes never show.",
+      "description": "Published documents that a scheduled or manual run changed or withdrew. Corrections of our own reading are not changes in the law, so they are in the next graph. The day is the one the run ended on, also when you released it later: more than 14 days later, its changes never show. One colour per country; the page of a source has its own bars.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "x": 8,
-        "y": 13,
+        "y": 24,
         "w": 8,
         "h": 8
       },
@@ -856,7 +1313,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (day, source) (lawc_source_day{source=~\"$source\", figure=\"changed\", kind=~\"scheduled|manual\"})",
+          "expr": "sum by (day, country) (sum by (day, source) (lawc_source_day{source=~\"$source\", figure=\"changed\", kind=~\"scheduled|manual\"}) * on (source) group_left (country) max by (source, country) (lawc_source_info))",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -879,7 +1336,7 @@
         {
           "id": "groupingToMatrix",
           "options": {
-            "columnField": "source",
+            "columnField": "country",
             "rowField": "day",
             "valueField": "Value",
             "emptyValue": "zero"
@@ -890,16 +1347,12 @@
           "options": {
             "excludeByName": {},
             "indexByName": {
-              "day\\source": 0,
-              "nl_bwb": 1,
-              "nl_op": 2,
-              "eu_cellar": 3
+              "day\\country": 0,
+              "Netherlands": 1,
+              "European Union": 2
             },
             "renameByName": {
-              "day\\source": "day",
-              "nl_bwb": "nl_bwb",
-              "nl_op": "nl_op",
-              "eu_cellar": "eu_cellar"
+              "day\\country": "day"
             }
           }
         },
@@ -919,13 +1372,13 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 0,
           "min": 0,
           "custom": {
             "fillOpacity": 100,
             "lineWidth": 0,
             "axisSoftMax": 5
-          }
+          },
+          "unit": "si: "
         },
         "overrides": [
           {
@@ -943,7 +1396,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "nl_bwb"
+              "options": "Netherlands"
             },
             "properties": [
               {
@@ -958,22 +1411,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "nl_op"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#e76624"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "eu_cellar"
+              "options": "European Union"
             },
             "properties": [
               {
@@ -1009,14 +1447,14 @@
       "id": 22,
       "type": "barchart",
       "title": "Backfills and corrections, documents per day",
-      "description": "Documents of backfills and corrections, on the day the run ended. One that is still going on is in \"Being collected now\". Documents that are read a second time count twice: when a stopped backfill is continued, or a rejected one is read again from its stored files.",
+      "description": "Documents of backfills and corrections, on the day the run ended. One that is still going on is in \"Being collected now\". Documents that are read a second time count twice: when a stopped backfill is continued, or a rejected one is read again from its stored files. One colour per country; the page of a source has its own bars.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "x": 16,
-        "y": 13,
+        "y": 24,
         "w": 8,
         "h": 8
       },
@@ -1026,7 +1464,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (day, source) (lawc_source_day{source=~\"$source\", figure=\"documents\", kind=~\"backfill|correction\"})",
+          "expr": "sum by (day, country) (sum by (day, source) (lawc_source_day{source=~\"$source\", figure=\"documents\", kind=~\"backfill|correction\"}) * on (source) group_left (country) max by (source, country) (lawc_source_info))",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -1049,7 +1487,7 @@
         {
           "id": "groupingToMatrix",
           "options": {
-            "columnField": "source",
+            "columnField": "country",
             "rowField": "day",
             "valueField": "Value",
             "emptyValue": "zero"
@@ -1060,16 +1498,12 @@
           "options": {
             "excludeByName": {},
             "indexByName": {
-              "day\\source": 0,
-              "nl_bwb": 1,
-              "nl_op": 2,
-              "eu_cellar": 3
+              "day\\country": 0,
+              "Netherlands": 1,
+              "European Union": 2
             },
             "renameByName": {
-              "day\\source": "day",
-              "nl_bwb": "nl_bwb",
-              "nl_op": "nl_op",
-              "eu_cellar": "eu_cellar"
+              "day\\country": "day"
             }
           }
         },
@@ -1089,13 +1523,13 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 0,
           "min": 0,
           "custom": {
             "fillOpacity": 100,
             "lineWidth": 0,
             "axisSoftMax": 5
-          }
+          },
+          "unit": "si: "
         },
         "overrides": [
           {
@@ -1113,7 +1547,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "nl_bwb"
+              "options": "Netherlands"
             },
             "properties": [
               {
@@ -1128,22 +1562,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "nl_op"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#e76624"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "eu_cellar"
+              "options": "European Union"
             },
             "properties": [
               {
@@ -1182,7 +1601,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 32,
         "w": 24,
         "h": 1
       },
@@ -1199,7 +1618,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 33,
         "w": 12,
         "h": 8
       },
@@ -1276,13 +1695,13 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 0,
           "min": 0,
           "custom": {
             "fillOpacity": 100,
             "lineWidth": 0,
             "axisSoftMax": 5
-          }
+          },
+          "unit": "si: "
         },
         "overrides": [
           {
@@ -1403,7 +1822,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 22,
+        "y": 33,
         "w": 12,
         "h": 8
       },
@@ -1474,13 +1893,13 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 0,
           "min": 0,
           "custom": {
             "fillOpacity": 100,
             "lineWidth": 0,
             "axisSoftMax": 5
-          }
+          },
+          "unit": "si: "
         },
         "overrides": [
           {
@@ -1552,7 +1971,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 41,
         "w": 24,
         "h": 1
       },
@@ -1569,7 +1988,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 31,
+        "y": 42,
         "w": 24,
         "h": 7
       },
@@ -1837,7 +2256,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 49,
         "w": 12,
         "h": 8
       },
@@ -1912,13 +2331,13 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 0,
           "min": 0,
           "custom": {
             "fillOpacity": 100,
             "lineWidth": 0,
             "axisSoftMax": 5
-          }
+          },
+          "unit": "si: "
         },
         "overrides": [
           {
@@ -2024,7 +2443,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 38,
+        "y": 49,
         "w": 12,
         "h": 8
       },
@@ -2101,13 +2520,13 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "decimals": 0,
           "min": 0,
           "custom": {
             "fillOpacity": 100,
             "lineWidth": 0,
             "axisSoftMax": 5
-          }
+          },
+          "unit": "si: "
         },
         "overrides": [
           {
@@ -2230,7 +2649,7 @@
       "maxPerRow": 2,
       "gridPos": {
         "x": 0,
-        "y": 46,
+        "y": 57,
         "w": 12,
         "h": 8
       },
@@ -2363,7 +2782,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 62,
+        "y": 73,
         "w": 24,
         "h": 1
       },
@@ -2380,7 +2799,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 63,
+        "y": 74,
         "w": 16,
         "h": 4
       },
@@ -2414,7 +2833,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 63,
+        "y": 74,
         "w": 8,
         "h": 4
       },

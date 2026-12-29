@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's rereading ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [early rejection](../tests/health/test_health_screening.py); §6: [the jobs](../tests/runs/test_run_jobs.py); §7: [the worker](../tests/runs/test_worker.py), [the figures](../tests/runs/test_source_metrics.py); §8: [the dashboards](../tests/health/test_health_grafana.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -369,7 +369,7 @@ home server's scrape-target alert covers a worker that is down altogether.
 
 ### 7.2 Metrics from other parts
 
-**Every source, from the tables** (W66, `lawc.runs.source_metrics`). `lawc release`, `lawc run` and
+**Every source, from the tables** (W66, W67, `lawc.runs.source_metrics`). `lawc release`, `lawc run` and
 a backfill container are processes that nothing scrapes. A counter of one run a day starts at 1 in
 every new worker, so `increase()` sees nothing. So the worker reads what the runs stored, every 30
 seconds, for every registered source, scheduled or not:
@@ -379,6 +379,9 @@ seconds, for every registered source, scheduled or not:
 | `lawc_source_state` | `source`, `runs`, `state`, `check` | 1. `runs`: `daily at 06:30`, `on a schedule` or `by hand`. `state` of the latest judged run: `published`, `held`, `rejected`, `refused`, or `none` yet. `check`: the check that decided |
 | `lawc_source_state_run_id` | `source` | the id of that run |
 | `lawc_source_last_published_timestamp_seconds` | `source` | when the latest published run finished, of any kind |
+| `lawc_source_last_daily_timestamp_seconds` | `source` | when the latest published *daily* run finished; a run by hand does not count |
+| `lawc_source_day_result` | `source`, `day` | what became of the last run that ended on each of the last 7 days, as a code (below) |
+| `lawc_source_recent` | `source`, `nth`, `figure` | the newest 10 runs, `01` the newest: `run` (a code, below), `started`, `seconds`, `documents`, `changed`, `failed` |
 | `lawc_source_day` | `source`, `kind`, `figure`, `day` | documents of the runs that ended that day: `documents` (read), `changed` (changed or withdrawn, by published runs only), `failed`, `unverified` |
 | `lawc_source_day_runs` | `source`, `result`, `day` | runs that ended that day: a state above, or `stopped` (cancelled, or its process died) |
 | `lawc_run_documents` | `source`, `kind` | what a run that is collecting or being published has staged so far |
@@ -387,10 +390,53 @@ seconds, for every registered source, scheduled or not:
 | `lawc_fetch_host_asked_timestamp_seconds` | `portal` | when a request last went out; absent if none ever did |
 | `lawc_source_read_timestamp_seconds` | | when the worker last read all of these; 0 until its first reading |
 
+**What each source is**, from the `[about]` table of its `source.toml`, shown when the worker starts:
+
+| Metric | Labels | Value |
+| --- | --- | --- |
+| `lawc_source_info` | `source`, `name`, `country`, `holds`, `about`, `publisher`, `languages`, `website`, `site` | 1 |
+| `lawc_source_portal` | `source`, `portal` | 1 for each host it is collected from |
+
+**Its documents**, counted once an hour, because a count takes seconds:
+
+| Metric | Labels | Value |
+| --- | --- | --- |
+| `lawc_source_documents` | `source`, `type`, `type_name` | works that are not withdrawn |
+| `lawc_source_texts` | the same | texts of those works that are not withdrawn: each version in each language |
+| `lawc_source_counted_timestamp_seconds` | | when they were last counted; 0 until the first count |
+
+**The codes.** A panel turns them into signs and words; a test compares both.
+
+| Digit | As a result | As a kind |
+| --- | --- | --- |
+| 1 | ✓ published | daily |
+| 2 | ● held | by hand |
+| 3 | ✕ rejected | backfill |
+| 4 | ⊘ refused | correction |
+| 5 | – stopped | |
+| 6 | … going on | |
+| 9 | ? unknown to this list | unknown |
+
+- `lawc_source_day_result` is the result of the last run that ended that day, or 0 (·) without one.
+  Plus 10 (✓ first) when that run was not published but an earlier one of that day was.
+- `run` in `lawc_source_recent` is the run's id * 100 + kind * 10 + result: 5211 is run 52, daily,
+  published. One series in place of three.
+
+**How it behaves:**
+
+- **A source adds 71 series and 2 per document type** with W67, whatever happens: 109 for nl_bwb, the
+  most. A place in a list is a label (`nth`), never a run's id.
+- **The hourly count has a loop of its own.** The worker's start and stop, its runs and the readings
+  of every 30 seconds never wait for it. The database ends it after 50 seconds, for that transaction
+  only, and the worker gives it up after 60. The last counts then stay, with their time, and it tries
+  again in five minutes.
+- **A type without a name** in `[about.types]` counts as `other`, so a new one is noticed. A type
+  without documents has no series.
+
 - **No alert reads them** (a test checks): a source without a schedule would alert for nothing.
 - **No label holds text from the database.** A verdict's reason can quote a document, and some name
   private people. `check` is a word from a fixed list (`lawc.health.causes`); the reason stays in
-  `run.verdict_reason`.
+  `run.verdict_reason`. Names and types come from `source.toml`.
 - **A held run that still waits comes first,** also when a later run was judged. It waits until it
   is released, or until a later published run read at least the same days on the same route, without
   a failure (for a correction: until a later correction is published). When the tables cannot tell,
@@ -460,10 +506,14 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
 
 - `dashboards/law-collector-health.json`: one row per question. It reads Prometheus through a
   `datasource` variable; a `source` variable filters it to some sources, and `portal` to some portals.
-  - *Is every source healthy?* A table of every source: its state, when it last published, why, and
-    what to do. The time since the last good run of the daily sources is orange after 26 hours and red
-    after 36. Then the runs that are going on, and the age of the figures, which are old when it grows.
-  - *What was collected?* Bars per day: documents, changed documents, and backfills with corrections.
+  - *Is every source healthy?* First what needs a look: each source that was not published, why, and
+    what to do. A source is late when no daily run was published for 26 hours; one that was just
+    switched on is late until its first daily run. The table says so when all is well, and when the
+    worker does not answer, so it is never empty. Then every source: its full name, country, what it
+    holds, website, documents, when it is collected, when it last published, its state and its last 7
+    days. Then the runs that are going on, and the age of the figures, which are old when it grows.
+  - *What was collected?* Bars per day, one colour per country: documents, changed documents, and
+    backfills with corrections.
   - *What went wrong?* Bars per day: runs by result, and documents that failed or are unverified.
   - *How fast is each portal asked?* A table: each portal's state, when it was last asked, the rate
     set, the rate reached over 24 hours, the ceiling and the problems of seven days. Then the requests
@@ -474,6 +524,8 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
 
   The bars show 14 days, and the portals' problems seven, whatever the time range. Collecting happens
   once a day, so nothing is shown per hour, except how far a run is.
+- `dashboards/law-collector-source.json`: the page of one source, behind its name. What it is, its
+  document types with their counts, its last 10 runs, its portals and its bars per day.
 - `alerts/health.json`: the alert rules, one group (`law-collector health`) in folder
   `law-collector`, evaluated every minute, each sending to the `Pushover` contact point.
 - `alerts/healer.json`: the healer's rules, one group (`law-collector healer`) in the
