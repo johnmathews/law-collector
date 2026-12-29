@@ -39,9 +39,10 @@ MAX_ONE_STEP_BYTES = 64 * 1024
 SAVE_EVERY_SECONDS = 2.0
 SAVE_SECONDS = 15.0
 """How long one save may take."""
-STOP_SAVE_SECONDS = 2.0
+STOP_SAVE_SECONDS = 0.6
 STOP_SECONDS = 6.0
-"""How long the last steps, and the cost, may take when the worker stops. Docker kills it 60
+"""How long each of the last three saves of the steps, and the cost, may take when the worker
+stops. Docker kills it 60
 seconds after a stop, and the jobs get 30 of them (`LAWC_WORKER_SHUTDOWN_GRACE_SECONDS`)."""
 # How long the cost and the outcome of a session are tried again when the database is away.
 KEEP_TRYING_SECONDS = 300.0
@@ -51,6 +52,24 @@ ONE_TRY_SECONDS = 30.0
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+_started: set[asyncio.Task[Any]] = set()
+
+
+def _start[T](save: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
+    """Run `save` as a task that can be left alone: a save on a silent connection does not end
+    at a cancel. How it ends is then of no interest, so asyncio must not log its error."""
+
+    def ended(task: asyncio.Task[T]) -> None:
+        _started.discard(task)
+        if not task.cancelled():
+            task.exception()
+
+    task = asyncio.create_task(save, name="lawc agent record")
+    _started.add(task)  # asyncio itself does not keep it
+    task.add_done_callback(ended)
+    return task
 
 
 async def saved_in_the_end(
@@ -66,8 +85,7 @@ async def saved_in_the_end(
     loop = asyncio.get_running_loop()
     deadline = loop.time() + KEEP_TRYING_SECONDS
     while True:
-        # Its own task, and not waited for at the end: a silent connection ignores a cancel.
-        trying = asyncio.create_task(save(), name="lawc agent record")
+        trying = _start(save())
         try:
             await asyncio.wait({trying}, timeout=STOP_SECONDS if stopping else ONE_TRY_SECONDS)
             if not trying.done():
@@ -127,7 +145,7 @@ class StepLog:
     _full: bool = field(default=False, init=False)
     _waiting: list[dict[str, Any]] = field(default_factory=list, init=False)
     _failing: bool = field(default=False, init=False)
-    _saving: asyncio.Task[None] | None = field(default=None, init=False)
+    _saving: asyncio.Task[tuple[int, int]] | None = field(default=None, init=False)
     _counted: int = field(default=0, init=False)  # `missing`, as the row has it
 
     def add(self, event: Any) -> None:
@@ -171,30 +189,32 @@ class StepLog:
     async def finish(self) -> None:
         """Save what still waits, now that the session is over. What the database does not
         take is counted as missing."""
-        while await self._try_save():
-            if not self._waiting and self.missing == self._counted:
-                return
+        for _ in range(2):  # the first can be one that hangs
+            while await self._try_save():
+                if not self._waiting and self.missing == self._counted:
+                    return
         self.missing += len(self._waiting)
         self._waiting.clear()
         log.warning(
             "steps of a repair session are lost: the database did not take them",
             extra={"session_key": self.session_key, "steps": self.missing},
         )
-        if self._saving is not None and not self._saving.done():
-            self._saving.cancel()  # a silent connection: no other try, and no wait for its end
-            return
         await self._try_save()  # the count alone
 
     async def _try_save(self) -> bool:
-        # A save on a silent connection does not end at a cancel. So it goes on by itself, no
-        # second one starts beside it, and nothing waits for it longer than `last_save`.
-        if self._saving is None or self._saving.done():
-            self._saving = asyncio.create_task(self._save(), name="lawc agent save")
+        """One save, or the end of the one that runs. One that takes longer than `last_save`
+        is cancelled and left alone, and the next starts anew, on another connection."""
+        if self._saving is None:
+            self._saving = _start(self._save())
+        saving = self._saving
         try:
-            await asyncio.wait({self._saving}, timeout=self.last_save)
-            if not self._saving.done():
+            await asyncio.wait({saving}, timeout=self.last_save)
+            self._saving = None
+            if not saving.done():
+                saving.cancel()
                 raise TimeoutError("the database does not answer")
-            self._saving.result()
+            # Here and not in `_save`: one that was left alone can still end later.
+            steps, self._counted = saving.result()
         except Exception as error:  # the session goes on; the steps wait for the next try
             if not self._failing:
                 log.warning(
@@ -204,14 +224,17 @@ class StepLog:
                 )
             self._failing = True
             return False
+        self.saved += steps
+        del self._waiting[:steps]
         self._failing = False
         return True
 
-    async def _save(self) -> None:
-        """Save what waits, in one transaction. A step leaves the queue once it is in."""
+    async def _save(self) -> tuple[int, int]:
+        """Save what waits, in one transaction: how many steps, and the count of missing ones."""
         batch, missing = list(self._waiting), self.missing
+        steps = self.saved + len(batch)
         if not batch and missing == self._counted:
-            return
+            return 0, missing
         async with self.sessions() as session, session.begin():
             row = await session.scalar(
                 select(AgentSession.id).where(AgentSession.session_key == self.session_key)
@@ -233,11 +256,9 @@ class StepLog:
             await session.execute(
                 update(AgentSession)
                 .where(AgentSession.id == row)
-                .values(steps=self.saved + len(batch), steps_missing=missing)
+                .values(steps=steps, steps_missing=missing)
             )
-        self.saved += len(batch)
-        self._counted = missing
-        del self._waiting[: len(batch)]
+        return len(batch), missing
 
 
 class OutcomeWriter(Protocol):

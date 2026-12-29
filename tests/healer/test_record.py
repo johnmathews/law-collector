@@ -8,6 +8,7 @@ sandbox is a stub that reports steps and an end.
 import argparse
 import asyncio
 import contextlib
+import gc
 import importlib.util
 import json
 import logging
@@ -24,6 +25,7 @@ from typing import Any, cast
 import pytest
 from prometheus_client import CollectorRegistry
 from sqlalchemy import func, select, update
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -456,7 +458,7 @@ class Silent:
 
 
 async def test_a_worker_that_stops_on_a_silent_connection_stops_in_time(
-    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(record, "STOP_SAVE_SECONDS", 0.2)
     monkeypatch.setattr(record, "STOP_SECONDS", 0.6)
@@ -477,17 +479,107 @@ async def test_a_worker_that_stops_on_a_silent_connection_stops_in_time(
     try:
         with pytest.raises(asyncio.CancelledError):
             await run(sessions, stub, budget=budget_of(factory))
-        assert time.monotonic() - began < 1.5  # 0.2 of work, 0.6 for the cost, 0.2 for steps
-        assert database.asked <= 3, "the reservation, one save and the settlement"
+        # 0.2 of work, 0.6 for the cost and three times 0.2 for the steps.
+        assert time.monotonic() - began < 2.2
+        assert database.asked <= 5, "the reservation, the settlement, a save and two new ones"
     finally:
         database.silent = False
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0.1)  # what hung fails now, the saves and the settlement
+    gc.collect()
+    assert "never retrieved" not in caplog.text
     assert (await row_of(sessions)).status is AgentSessionStatus.RUNNING  # its cap is held
+
+
+class Relay:
+    """Stands before Postgres. `silence` leaves the connections that are open now without an
+    answer, for good, as a lost network path does; a new connection works."""
+
+    def __init__(self, url: URL) -> None:
+        self.url, self.open, self.tasks = url, list[asyncio.Event](), set[asyncio.Task[None]]()
+
+    async def __aenter__(self) -> URL:
+        self.server = await asyncio.start_server(self.relay, "127.0.0.1", 0)
+        return self.url.set(host="127.0.0.1", port=self.server.sockets[0].getsockname()[1])
+
+    async def __aexit__(self, *_: object) -> None:
+        self.server.close()
+        for task in self.tasks:
+            task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+
+    def silence(self) -> None:
+        for connection in self.open:
+            connection.clear()
+
+    async def relay(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        answers = asyncio.Event()
+        answers.set()
+        self.open.append(answers)
+        far, to_far = await asyncio.open_connection(self.url.host, self.url.port)
+
+        async def pump(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
+            try:
+                while data := await source.read(65536):
+                    await answers.wait()
+                    sink.write(data)
+                    await sink.drain()
+            finally:
+                sink.close()
+
+        for pair in ((reader, to_far), (far, writer)):
+            self.tasks.add(asyncio.create_task(pump(*pair)))
+
+
+@pytest.mark.parametrize("then", ["it goes on", "it ends", "the worker stops"])
+async def test_one_silent_connection_loses_no_step(
+    fresh_database_url: str,
+    sessions: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+    then: str,
+) -> None:
+    monkeypatch.setattr(record, "AGAIN_SECONDS", 0.01)
+    monkeypatch.setattr(record, "ONE_TRY_SECONDS", 1.0)
+
+    def often(factory: Sessions, key: str) -> StepLog:
+        return StepLog(factory, key, every=0.05, last_save=1.0)
+
+    monkeypatch.setattr(sandbox, "StepLog", often)
+    relay = Relay(make_url(fresh_database_url))
+
+    async def silent() -> None:
+        while not await steps_of(sessions):
+            await asyncio.sleep(0.02)
+        relay.silence()
+
+    class Longer(Stub):
+        async def run(self, request: Any, tools: Any, *, on_step: Any = None) -> SessionResult:
+            result = await super().run(request, tools, on_step=on_step)
+            for n in range(30):
+                on_step(says(str(n)))
+            await asyncio.sleep(2.5 if then == "it goes on" else 0.2)  # a save hangs by now
+            if then == "the worker stops":
+                raise asyncio.CancelledError
+            return result
+
+    async with relay as url:
+        engine = create_async_engine(url)  # with its pool, as the worker has it
+        try:
+            stops = pytest.raises(asyncio.CancelledError)
+            with stops if then == "the worker stops" else contextlib.nullcontext():
+                budget = budget_of(async_sessionmaker(engine, expire_on_commit=False))
+                await run(sessions, Longer([says("first")], then=silent), budget=budget)
+            row = await row_of(sessions)
+            assert (row.steps, row.steps_missing) == (31, 0)
+            assert len(await steps_of(sessions)) == 31
+        finally:
+            await relay.__aexit__()  # what hangs fails now
+            await asyncio.sleep(0.2)
+            await engine.dispose()
 
 
 def test_the_time_a_stop_takes_fits_before_docker_kills_the_worker() -> None:
     grace = settings().worker_shutdown_grace_seconds
-    assert grace + record.STOP_SECONDS + 2 * record.STOP_SAVE_SECONDS <= 45  # of the 60
+    assert grace + record.STOP_SECONDS + 3 * record.STOP_SAVE_SECONDS <= 40  # of the 60
 
 
 async def test_a_step_nested_too_deeply_ends_nothing(sessions: Sessions) -> None:
