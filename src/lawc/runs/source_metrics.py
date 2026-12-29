@@ -346,7 +346,7 @@ async def _going_on(
     counted: dict[int, _Counted] = {}
     for labels, run in newest.items():
         # Staged rows also while it is published: any other figure could be lower, and a gauge
-        # that drops reads as a new run in the graph of the last hour.
+        # that drops reads as a new run in the column of the last hour.
         counted[run.id] = await _count(session, run.id, figures.counted.get(run.id), now)
         samples.append(("lawc_run_documents", labels, counted[run.id].documents))
         samples.append(("lawc_run_started_timestamp_seconds", labels, run.started_at.timestamp()))

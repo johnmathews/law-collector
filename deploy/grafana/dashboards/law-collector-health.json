@@ -90,7 +90,7 @@
       "id": 3,
       "type": "table",
       "title": "Sources now",
-      "description": "Each source's latest judged run, from the database. Waiting for you: nothing of that run is published until you release it; it stays here when a later run is published, unless that run read the same days again. The full reason of a run stays in the database; it can quote a document, so Grafana never gets it.",
+      "description": "Each source's latest judged run, from the database. Waiting for you: nothing of that run is published until you release it; it stays here when a later run is published, unless that run read the same days again. A correction stays until you release it or a later correction is published. The full reason of a run stays in the database; it can quote a document, so Grafana never gets it.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -300,7 +300,7 @@
                         "index": 1
                       },
                       "too_many_changes": {
-                        "text": "More of the collection changed than usual. Look at the changes, then run lawc release with the run's number",
+                        "text": "More changed than usual. Look at the changes, then run lawc release with the run's number",
                         "index": 2
                       },
                       "correction": {
@@ -308,27 +308,27 @@
                         "index": 3
                       },
                       "fetch_failures": {
-                        "text": "Too many downloads failed. A daily run is tried again by itself; one started by hand is not",
+                        "text": "Too many downloads failed. A daily run is usually tried again by itself; start one by hand again",
                         "index": 4
                       },
                       "parse_failures": {
-                        "text": "Documents could not be read. A daily run gets another route and then the repair agent by itself; an alert says if that fails",
+                        "text": "Documents could not be read. Another route may be tried; if this stays, the collector needs a fix",
                         "index": 5
                       },
                       "null_rate": {
-                        "text": "Fields that must be filled are empty. A daily run gets another route and then the repair agent by itself; an alert says if that fails",
+                        "text": "Required fields are empty. Another route may be tried; if this stays, the collector needs a fix",
                         "index": 6
                       },
                       "volume": {
-                        "text": "Fewer documents than expected. A daily run gets another route and then the repair agent by itself; an alert says if that fails",
+                        "text": "Fewer documents than expected. Another route may be tried; if this stays, the collector needs a fix",
                         "index": 7
                       },
                       "schema_drift": {
-                        "text": "The portal uses a new file format. A daily run gets another route and then the repair agent by itself; an alert says if that fails",
+                        "text": "The portal uses a new file format. Another route may be tried; if this stays, the collector needs a fix",
                         "index": 8
                       },
                       "completion": {
-                        "text": "The run did not finish. The next daily run collects the same documents; one started by hand must be started again",
+                        "text": "The run did not finish. A daily run is usually tried again by itself; start one by hand again",
                         "index": 9
                       },
                       "blocked": {
@@ -420,7 +420,7 @@
       "id": 21,
       "type": "table",
       "title": "Being collected now",
-      "description": "Runs that are collecting or being published, backfills included. Documents: what the run has staged. While 0 come in for an hour, it is being published or it has stopped. The number of documents a run will have is not known beforehand, so there is no percentage. Empty: nothing is being collected.",
+      "description": "Runs that are collecting or being published, backfills included. Documents: what the run has staged. While 0 come in for an hour, it is making its list, waiting for a portal or being published, or it has stopped. The number of documents a run will have is not known beforehand, so there is no percentage. Empty: nothing is being collected.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -656,7 +656,7 @@
     {
       "id": 5,
       "type": "barchart",
-      "title": "Documents per day, daily runs",
+      "title": "Documents per day, without backfills",
       "description": "Documents read by scheduled and manual runs, on the day the run ended (Amsterdam), over 14 days.",
       "datasource": {
         "type": "prometheus",

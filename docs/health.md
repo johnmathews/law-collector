@@ -398,7 +398,8 @@ seconds, for every registered source, scheduled or not:
 - **A day** is Amsterdam's, today and the 13 before, with a 0 for a day without.
 - **`kind`** is `scheduled`, `manual`, `backfill` or `correction`. A correction changes our reading,
   not the law, so it is counted apart. It is marked when it finishes; until then it is a `backfill`.
-- **A run that finished and has no verdict** is being published. After a day it counts as `stopped`.
+- **A run that succeeded and has no verdict** is being published. After a day it counts as `stopped`.
+  One that failed or was cancelled without a verdict counts as `stopped` at once.
 - **Each reading replaces the one before in one step.** One that fails or takes 10 seconds changes
   nothing, and the log says so once (`the sources' figures not read`).
 - **A running run** is counted from the last id seen, and in full every ten minutes, because rows can

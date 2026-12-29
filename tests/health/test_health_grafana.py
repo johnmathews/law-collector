@@ -442,7 +442,10 @@ def test_every_panel_groups_and_filters_by_labels_that_its_metric_has() -> None:
 def test_the_table_of_sources_has_words_for_every_state_and_cause() -> None:
     table = _panel("Sources now")
     assert set(_shown(table, "state")) == {*STATES.values(), "none"}
-    assert set(_shown(table, "why, and what to do")) == set(CAUSES)
+    advice = _shown(table, "why, and what to do")
+    assert set(advice) == set(CAUSES)
+    # Grafana cuts a longer one off, and what to do comes last.
+    assert max(map(len, advice.values())) <= 103
 
 
 def test_the_graph_of_runs_names_every_result() -> None:
