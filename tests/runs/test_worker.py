@@ -21,7 +21,7 @@ from alembic import command
 from alembic.config import Config
 from procrastinate.jobs import Status
 from prometheus_client import REGISTRY, CollectorRegistry
-from sqlalchemy import delete, func, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -34,7 +34,9 @@ from lawc.collectors.registry import RegisteredSource, Registry, load_source_pac
 from lawc.config import Settings
 from lawc.db.models import Run, RunStatus, RunVerdict, Source
 from lawc.db.models.fetch import FetchHost
+from lawc.db.models.healer import AgentSession, SessionEnd
 from lawc.fetch import HostPolicy
+from lawc.healer.budget import HEALER_METRICS, month_start
 from lawc.healer.incidents import (
     INCIDENT_METRICS,
     IncidentMetrics,
@@ -232,6 +234,55 @@ async def test_the_worker_sweeps_a_session_lost_in_the_last_deploy_at_start(
         else:
             assert INCIDENT_METRICS.investigating_since(source_key) > 0
     finally:
+        await engine.dispose()
+
+
+async def test_the_worker_knows_at_its_start_that_the_months_money_is_spent(
+    fresh_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every deploy starts a new worker. If it said "not spent" until the next session, it
+    would end a firing alert; and a session its predecessor lost would stay `running`."""
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    now = datetime.now(UTC)
+    row: dict[str, Any] = {
+        "source_key": "nl_bwb",
+        "model": "m",
+        "month": month_start(now),
+        "monthly_cap_usd": 50,
+        "session_cap_usd": 5,
+        "reserved_usd": 5,
+    }
+    lost = now - timedelta(hours=2)
+    try:
+        async with sessions() as session, session.begin():
+            settled = {"status": "finished", "started_at": now, "finished_at": now}
+            session.add(AgentSession(session_key="dear", spent_usd=48, **settled, **row))
+            session.add(AgentSession(session_key="lost", started_at=lost, **row))
+
+        async def schema_ready(conninfo: str) -> None:
+            return None
+
+        monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: _NoWorkers())
+        monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
+        HEALER_METRICS.budget_exhausted.set(0)
+        settings = Settings(
+            _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
+        )
+        await worker_module.run_worker(settings, Registry([]), wait=False)
+
+        assert REGISTRY.get_sample_value("lawc_healer_agent_budget_exhausted") == 1
+        async with sessions() as session:
+            found = await session.scalar(
+                select(AgentSession).where(AgentSession.session_key == "lost")
+            )
+        assert found is not None
+        assert found.status.value == "failed"
+        assert found.spent_usd == 5
+        assert found.spent_is_cap
+        assert found.ended is SessionEnd.STOPPED
+    finally:
+        HEALER_METRICS.budget_exhausted.set(0)
         await engine.dispose()
 
 

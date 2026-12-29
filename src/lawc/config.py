@@ -171,6 +171,9 @@ class Settings(BaseSettings):
     healer_egress_network: str = Field(default="bridge", min_length=1)
     healer_session_timeout_seconds: int = Field(default=1800, ge=60)
     healer_max_turns: int = Field(default=60, ge=1)
+    # How long the texts of a session stay: its steps, patch and replay (W69, the owner's
+    # choice on 2026-12-29). Its outcome, times, tokens and cost stay for good.
+    healer_text_days: int = Field(default=90, ge=1)
 
     # Incidents and pull requests (W12): docs/repair-agent.md §9 and §10. Bundles are
     # written under `healer_bundle_dir`, a path the worker and the Docker host both see.

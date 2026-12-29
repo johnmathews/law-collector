@@ -28,6 +28,7 @@ from lawc.collectors.base import Route
 from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
 from lawc.config import Settings
 from lawc.db.models import ChangeEvent, FetchState, Run, RunKind, RunStatus, RunVerdict, Source
+from lawc.db.models.healer import AgentSession, AgentSessionStatus
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.fetch import ManualClock
 from lawc.healer.bundle import BundleBuilder
@@ -1466,7 +1467,25 @@ async def test_retention_is_an_hourly_job_on_the_triage_queue_using_the_setting(
     now, done, ok = datetime.now(UTC), RunStatus.SUCCEEDED, RunVerdict.PUBLISHABLE
     await _run_with_items(run_env, toy, status=done, verdict=ok, days_ago=8, now=now)
     latest = await _run_with_items(run_env, toy, status=done, verdict=ok, days_ago=0, now=now)
-    settings = Settings(_env_file=None, worker_staged_item_retention_days=7)
+    settings = Settings(_env_file=None, worker_staged_item_retention_days=7, healer_text_days=5)
+    async with run_env.session_factory.begin() as session:
+        for days in (6, 4):  # the texts of the repair agent go in the same job (W69)
+            then = now - timedelta(days=days)
+            money = dict.fromkeys(("monthly_cap_usd", "session_cap_usd", "reserved_usd"), 5)
+            session.add(
+                AgentSession(
+                    session_key=f"{days} days ago",
+                    source_key="toy_source",
+                    model="m",
+                    month=then.date().replace(day=1),
+                    status=AgentSessionStatus.FINISHED,
+                    spent_usd=1,
+                    started_at=then,
+                    finished_at=then,
+                    proposal={"diff": "d"},
+                    **money,
+                )
+            )
     app = create_app(
         conninfo=conninfo_from_url(fresh_database_url),
         registry=Registry([enabled_toy]),
@@ -1491,6 +1510,11 @@ async def test_retention_is_an_hourly_job_on_the_triage_queue_using_the_setting(
         ]
         assert job.status == "succeeded"
     assert set(await _staged_runs(run_env)) == {latest}
+    async with run_env.session_factory() as session:
+        kept = await session.scalars(
+            select(AgentSession.session_key).where(AgentSession.texts_deleted_at.is_(None))
+        )
+        assert list(kept) == ["4 days ago"]
 
 
 def test_staged_items_are_kept_three_days_by_default() -> None:

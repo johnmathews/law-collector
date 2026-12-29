@@ -30,7 +30,8 @@
   is given a `Maintenance`: `lawc.recover_stalled_jobs` every five minutes retries once,
   then fails, a job whose worker died with it `doing` (`recover_stalled_jobs`), so a run
   job's lock is released; `lawc.prune_staged_items` every hour deletes a bounded number
-  of the staged items of finished runs past the retention (`prune_staged_items`). Not on
+  of the staged items of finished runs past the retention (`prune_staged_items`), and the
+  texts of the repair agent's old sessions (`lawc.healer.record.delete_old_texts`). Not on
   `runs`: its one slot can hold a run for an hour, and recovery must not wait behind the
   run it is there to recover.
 - After the stalled jobs, the same five-minute job finds the runs whose publish died
@@ -85,6 +86,7 @@ from lawc.healer.incidents import (
     SqlIncidentStore,
     StaleIncidentError,
 )
+from lawc.healer.record import delete_old_texts
 from lawc.health import HealthEvaluator
 from lawc.health.checks import Check
 from lawc.health.triage import Action, TriageDecision
@@ -828,6 +830,10 @@ def _register_maintenance(app: RunApp, maintenance: Maintenance | None) -> None:
         days = runtime.settings.worker_staged_item_retention_days
         pruned = await prune_staged_items(
             runtime.sessions, older_than=staging_retention(runtime.settings)
+        )
+        # The texts of the repair agent's sessions, in the same hourly job (W69).
+        await delete_old_texts(
+            runtime.sessions, older_than=timedelta(days=runtime.settings.healer_text_days)
         )
         return {"deleted": pruned.deleted, "remaining": pruned.remaining, "older_than_days": days}
 

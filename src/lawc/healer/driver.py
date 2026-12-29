@@ -42,6 +42,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import lawc.collectors
@@ -65,6 +66,7 @@ from lawc.healer.incidents import (
     IncidentTracker,
     StaleIncidentError,
 )
+from lawc.healer.record import OutcomeWriter, SessionOutcomes, without_values
 from lawc.healer.sandbox import (
     AgentDisabledError,
     DockerCLI,
@@ -745,6 +747,7 @@ class HealDriver:
         sources: Callable[[str], RegisteredSource],
         tools: ToolsFactory,
         github: PullRequestOpener | None = None,
+        outcomes: OutcomeWriter | None = None,
     ) -> None:
         self.settings = settings
         self.tracker = tracker
@@ -754,6 +757,7 @@ class HealDriver:
         self.sources = sources
         self.github = github
         self.tools = tools
+        self.outcomes = outcomes
 
     @classmethod
     def from_settings(
@@ -788,6 +792,7 @@ class HealDriver:
             sources=sources,
             tools=host_tools(sessions),
             github=GitHubApp.from_settings(settings),
+            outcomes=SessionOutcomes(sessions),
         )
 
     async def heal(self, incident: IncidentRecord, *, logs: Iterable[str] = ()) -> IncidentRecord:
@@ -808,10 +813,32 @@ class HealDriver:
             log.info("heal refused: the incident's attempts are spent", extra=extra)
             return incident
         result = await self._attempt(incident, logs)
+        await self._write_outcome(incident, result)
         if result.state is IncidentState.UNHEALED and result.attempts >= limit:
             # Once, when the last allowed session ends unhealed; the alert stays on.
             log.warning("heal attempts spent: incident stays unhealed", extra=extra)
         return result
+
+    async def _write_outcome(self, before: IncidentRecord, after: IncidentRecord) -> None:
+        """Write what came of the attempt beside its session. The incident has the result
+        already, so a failure here is logged and changes nothing."""
+        key = after.session_key
+        if self.outcomes is None or key is None or key == before.session_key:
+            return
+        try:
+            await self.outcomes(
+                after,
+                session_key=key,
+                # The incident keeps an earlier attempt's patch when this one has none.
+                proposal=after.proposal if after.proposal is not before.proposal else None,
+                replay=after.replay if after.replay is not before.replay else None,
+            )
+        except Exception as error:
+            log.warning(
+                "the outcome of a repair session is not saved: %s",
+                without_values(error),
+                extra={"incident": after.key, "session_key": key},
+            )
 
     async def _attempt(self, incident: IncidentRecord, logs: Iterable[str]) -> IncidentRecord:
         unhealed = functools.partial(self.tracker.transition, to=IncidentState.UNHEALED)
@@ -843,6 +870,8 @@ class HealDriver:
                     prompt=session_prompt(incident),
                     hosts=tools.hosts,
                     session_key=session_key,
+                    incident_key=incident.key,
+                    attempt=attempt,
                 )
                 result = await self.run_session(request, tools)
                 proposal = tools.proposal
@@ -867,14 +896,15 @@ class HealDriver:
         except StaleIncidentError:
             raise  # another process moved it (a sweep of a lost session): it wins
         except Exception as error:
-            log.exception(
-                "heal attempt failed",
+            why = without_values(error)[:300]
+            log.error(
+                "heal attempt failed: %s",
+                why,
+                # A database error quotes its values, which can be the agent's texts.
+                exc_info=not isinstance(error, SQLAlchemyError),
                 extra={"source": incident.source_key, "incident": incident.key},
             )
-            return await unhealed(
-                incident,
-                detail=f"the heal attempt failed: {type(error).__name__}: {str(error)[:300]}",
-            )
+            return await unhealed(incident, detail=f"the heal attempt failed: {why}")
         finally:
             if bundle is not None:
                 self.bundles.remove(bundle)

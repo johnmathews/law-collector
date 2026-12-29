@@ -42,6 +42,7 @@ from prometheus_client import CollectorRegistry
 
 from lawc.collectors.registry import load_source_package
 from lawc.fetch import FetchMetrics
+from lawc.healer.budget import ModelUse
 from lawc.healer.sandbox import (
     LABEL,
     DockerCLI,
@@ -1590,6 +1591,41 @@ async def test_the_spend_is_the_proxy_s_last_committed_amount(tmp_path: Path) ->
     assert await skewed.proxy_spend(names) is None
     unreadable = fake_sandbox(FakeDocker(HAPPY, failing=("logs",)), tmp_path)
     assert await unreadable.proxy_spend(names) is None
+
+
+async def test_the_calls_and_tokens_come_from_the_log_of_the_proxy(tmp_path: Path) -> None:
+    def forwarded(path: str, usage: Any) -> bytes:
+        line = {"event": "forwarded", "path": path, "usage": usage, "committed_usd": "0.4"}
+        return json.dumps(line).encode()
+
+    use = {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 300}
+    logs = b"\n".join(
+        [
+            b'{"event": "admitted", "path": "/v1/messages", "committed_usd": "0.4"}',
+            forwarded("/v1/messages", {**use, "cache_creation_input_tokens": 20}),
+            forwarded("/v1/messages?beta=true", {**use, "service_tier": "standard"}),
+            forwarded("/v1/messages", {"input_tokens": "many", "output_tokens": -4}),
+            forwarded("/v1/messages", None),
+            forwarded("/v1/messages/count_tokens", {"input_tokens": 999}),
+        ]
+    )
+    sandbox = fake_sandbox(FakeDocker(HAPPY, proxy_logs=logs), tmp_path)
+    spent, found = await sandbox.proxy_account(sandbox.names("k"))
+    assert spent == Decimal("0.4")
+    assert found == ModelUse(4, 20, 10, 600, 20)
+    result = await sandbox.run(fake_request(tmp_path), FakeTools())
+    assert result.use == found
+    nothing = fake_sandbox(FakeDocker(HAPPY, failing=("logs",)), tmp_path)
+    assert await nothing.proxy_account(sandbox.names("k")) == (None, None)
+
+
+async def test_each_step_is_handed_over_as_it_comes_in(tmp_path: Path) -> None:
+    steps: list[Any] = []
+    sandbox = fake_sandbox(FakeDocker(HAPPY), tmp_path)
+    result = await sandbox.run(fake_request(tmp_path), FakeTools(), on_step=steps.append)
+    assert steps == list(result.transcript)
+    assert steps[0]["kind"] == "text"
+    assert len(steps[0]["text"]) < 5000  # cut before it is handed over
 
 
 @pytest.mark.parametrize(

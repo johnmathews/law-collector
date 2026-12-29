@@ -38,6 +38,7 @@ import httpx2
 import pytest
 from prometheus_client import CollectorRegistry
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -85,6 +86,7 @@ from lawc.healer.sandbox import (
     SessionRequest,
     SessionResult,
     SessionStatus,
+    StepSink,
 )
 from lawc.healer.tools import EvidenceReport, HostTools, PatchProposal, ToolHandler
 from lawc.runs.locking import RUN_LOCK_CLASS
@@ -555,6 +557,65 @@ async def test_a_crashed_session_is_unhealed_with_its_reason(world: World) -> No
     result = await world.driver.heal(await world.incident())
     assert result.state is S.UNHEALED
     assert result.detail == "the heal attempt failed: RuntimeError: docker is not running"
+
+
+@dataclass
+class Outcomes:
+    """An `OutcomeWriter` that remembers, or fails."""
+
+    raises: Exception | None = None
+    written: list[tuple[str, IncidentState, Any, Any]] = field(default_factory=list)
+
+    async def __call__(
+        self, incident: IncidentRecord, *, session_key: str, proposal: Any, replay: Any
+    ) -> None:
+        if self.raises is not None:
+            raise self.raises
+        self.written.append((session_key, incident.state, proposal, replay))
+
+
+async def test_each_attempt_writes_its_own_outcome_beside_its_own_session(world: World) -> None:
+    outcomes = world.driver.outcomes = Outcomes()
+    world.agent.edit = broken_parse
+    first = await world.driver.heal(await world.incident())
+    world.agent.edit = None  # the second attempt finds nothing
+    second = await world.driver.heal(first)
+
+    one, two = outcomes.written
+    assert (one[0], one[1]) == (first.session_key, S.UNHEALED)
+    assert one[2]["diff"] and one[3]["total"] > 0
+    # The incident still has the first attempt's patch; the second session's row does not.
+    assert second.proposal is not None
+    assert two == (second.session_key, S.UNHEALED, None, None)
+    requests = [(r.session_key, r.incident_key, r.attempt) for r in world.agent.requests]
+    assert requests == [(one[0], first.key, 1), (two[0], first.key, 2)]
+
+
+async def test_an_outcome_that_cannot_be_saved_changes_nothing_and_quotes_nothing(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.driver.outcomes = Outcomes(
+        OperationalError("UPDATE agent_session", {"proposal": "MARKED"}, OSError("MARKED"))
+    )
+    world.agent.edit = comment_in_collector
+    with caplog.at_level(logging.DEBUG):
+        result = await world.driver.heal(await world.incident())
+    assert result.state is S.FIX_PROPOSED
+    assert "outcome of a repair session is not saved: OperationalError (OSError)" in caplog.text
+    assert "MARKED" not in caplog.text
+
+
+async def test_a_database_error_in_a_session_quotes_none_of_its_values(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.agent.raises = OperationalError(
+        "INSERT INTO agent_step", {"content": "MARKED"}, OSError("MARKED")
+    )
+    with caplog.at_level(logging.DEBUG):
+        result = await world.driver.heal(await world.incident())
+    assert result.detail == "the heal attempt failed: OperationalError (OSError)"
+    assert "heal attempt failed: OperationalError (OSError)" in caplog.text
+    assert "MARKED" not in caplog.text
 
 
 async def test_without_a_github_app_the_fix_waits_on_the_incident(world: World) -> None:
@@ -1084,7 +1145,9 @@ class StubSandbox(Sandbox):
         )
         self.agent = agent
 
-    async def run(self, request: SessionRequest, tools: ToolHandler) -> SessionResult:
+    async def run(
+        self, request: SessionRequest, tools: ToolHandler, *, on_step: StepSink | None = None
+    ) -> SessionResult:
         return await self.agent(request, tools)
 
 

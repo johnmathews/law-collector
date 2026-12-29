@@ -14,15 +14,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Self
+from typing import Any, Self
 from uuid import uuid4
 
 from prometheus_client import REGISTRY, CollectorRegistry, Gauge
-from sqlalchemy import case, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute
 
 from lawc.config import Settings
-from lawc.db.models.healer import AgentSession, AgentSessionStatus
+from lawc.db.models.healer import AgentSession, AgentSessionStatus, Incident, SessionEnd
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +88,49 @@ class Reservation:
     reserved_usd: Decimal
 
 
+@dataclass(frozen=True)
+class ModelUse:
+    """What the proxy counted in one session: calls to the model, and their tokens."""
+
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+
+
+@dataclass(frozen=True)
+class MonthMoney:
+    """A month's money: what settled sessions cost, and what running ones hold.
+
+    The cap is checked against `total`, and Grafana shows the same two amounts."""
+
+    spent_usd: Decimal
+    held_usd: Decimal
+
+    @property
+    def total(self) -> Decimal:
+        return self.spent_usd + self.held_usd
+
+
+async def month_money(session: AsyncSession, month: date) -> MonthMoney:
+    """The one sum of a month's money. A lost session counts at its whole cap: held while
+    its row says `running`, spent once it is settled."""
+
+    def of(amount: InstrumentedAttribute[Any], *statuses: AgentSessionStatus) -> Any:
+        return func.coalesce(func.sum(amount).filter(AgentSession.status.in_(statuses)), 0)
+
+    row = (
+        await session.execute(
+            select(
+                of(AgentSession.spent_usd, *_SETTLED),
+                of(AgentSession.reserved_usd, AgentSessionStatus.RUNNING),
+            ).where(AgentSession.month == month)
+        )
+    ).one()
+    return MonthMoney(spent_usd=Decimal(row[0]), held_usd=Decimal(row[1]))
+
+
 class AgentBudget:
     """Reserve, refuse and settle agent sessions against the monthly cap.
 
@@ -110,7 +154,7 @@ class AgentBudget:
         if session_cap_usd > monthly_cap_usd:
             msg = "the session cap must not exceed the monthly cap"
             raise ValueError(msg)
-        self._sessions = sessions
+        self.sessions = sessions
         self.monthly_cap_usd = monthly_cap_usd
         self.session_cap_usd = session_cap_usd
         self.stale_after = stale_after
@@ -124,6 +168,7 @@ class AgentBudget:
         sessions: async_sessionmaker[AsyncSession],
         *,
         metrics: HealerMetrics | None = None,
+        clock: Callable[[], datetime] = _utcnow,
     ) -> Self:
         """The budget for `settings`; a session is stale after twice its timeout."""
         return cls(
@@ -132,12 +177,20 @@ class AgentBudget:
             session_cap_usd=settings.healer_session_cap_usd,
             stale_after=timedelta(seconds=2 * settings.healer_session_timeout_seconds),
             metrics=metrics,
+            clock=clock,
         )
 
     async def reserve(
-        self, *, source_key: str, model: str, session_key: str | None = None
+        self,
+        *,
+        source_key: str,
+        model: str,
+        session_key: str | None = None,
+        incident_key: str | None = None,
+        attempt: int | None = None,
     ) -> Reservation:
-        """Reserve the session cap for a new session, or refuse it.
+        """Reserve the session cap for a new session, or refuse it. The row says from the
+        start which incident and attempt it is for, so a lost session does too.
 
         Raises BudgetExhaustedError, after recording the refusal and setting the gauge to
         1, when this month's spend plus the session cap would exceed the monthly cap.
@@ -145,18 +198,25 @@ class AgentBudget:
         now = self._clock()
         month = month_start(now)
         key = session_key or uuid4().hex
-        async with self._sessions() as session, session.begin():
+        async with self.sessions() as session, session.begin():
             await session.execute(select(func.pg_advisory_xact_lock(_LOCK_KEY)))
             await self._settle_stale(session, now)
-            spend = await self._month_spend(session, month)
+            spend = (await month_money(session, month)).total
             refused = spend + self.session_cap_usd > self.monthly_cap_usd
             error = BudgetExhaustedError(
                 month_spend_usd=spend,
                 monthly_cap_usd=self.monthly_cap_usd,
                 session_cap_usd=self.session_cap_usd,
             )
+            incident_id = None
+            if incident_key is not None:
+                incident_id = await session.scalar(
+                    select(Incident.id).where(Incident.key == incident_key)
+                )
             session.add(
                 AgentSession(
+                    incident_id=incident_id,
+                    attempt=attempt,
                     session_key=key,
                     source_key=source_key,
                     model=model,
@@ -181,17 +241,44 @@ class AgentBudget:
             session_key=key, source_key=source_key, month=month, reserved_usd=self.session_cap_usd
         )
 
-    async def settle(self, reservation: Reservation, *, spent_usd: Decimal, failed: bool) -> bool:
-        """Replace a reservation with the metered spend. False if it was already settled."""
+    async def settle(
+        self,
+        reservation: Reservation,
+        *,
+        spent_usd: Decimal,
+        failed: bool,
+        spent_is_cap: bool = False,
+        ended: SessionEnd | None = None,
+        detail: str | None = None,
+        use: ModelUse | None = None,
+    ) -> bool:
+        """Replace a reservation with the metered spend, and say how the session ended.
+        False if it was already settled."""
         status = AgentSessionStatus.FAILED if failed else AgentSessionStatus.FINISHED
-        async with self._sessions() as session, session.begin():
+        values: dict[str, Any] = {
+            "status": status,
+            "spent_usd": spent_usd,
+            "spent_is_cap": spent_is_cap,
+            "finished_at": self._clock(),
+            "ended": ended or (SessionEnd.FAILED if failed else SessionEnd.FINISHED),
+            "ended_detail": detail,
+        }
+        if use is not None:
+            values |= {
+                "model_calls": use.calls,
+                "input_tokens": use.input_tokens,
+                "output_tokens": use.output_tokens,
+                "cache_read_tokens": use.cache_read_tokens,
+                "cache_write_tokens": use.cache_write_tokens,
+            }
+        async with self.sessions() as session, session.begin():
             result = await session.execute(
                 update(AgentSession)
                 .where(
                     AgentSession.session_key == reservation.session_key,
                     AgentSession.status == AgentSessionStatus.RUNNING,
                 )
-                .values(status=status, spent_usd=spent_usd, finished_at=self._clock())
+                .values(**values)
                 .returning(AgentSession.id)
             )
             settled = result.first() is not None
@@ -205,22 +292,23 @@ class AgentBudget:
 
     async def month_spend(self, month: date | None = None) -> Decimal:
         """A month's spend: settled sessions as metered, running ones at their reservation."""
-        async with self._sessions() as session:
-            return await self._month_spend(session, month or month_start(self._clock()))
+        async with self.sessions() as session:
+            return (await month_money(session, month or month_start(self._clock()))).total
 
     async def refresh(self) -> bool:
         """Settle stale sessions, then set the gauge from this month's settled spend.
 
         Returns whether the budget is exhausted: whether the settled spend plus one session
-        cap exceeds the monthly cap. The worker calls it at start, so the gauge is right
-        after a restart and goes back to 0 in a new month.
+        cap exceeds the monthly cap. The worker calls it at start and every 30 seconds
+        (`lawc.healer.metrics`), so the gauge is right after a restart, a lost session is
+        settled without a next one, and the gauge goes back to 0 in a new month.
         """
         now = self._clock()
-        async with self._sessions() as session, session.begin():
+        async with self.sessions() as session, session.begin():
             await session.execute(select(func.pg_advisory_xact_lock(_LOCK_KEY)))
             await self._settle_stale(session, now)
-            settled = await self._settled_spend(session, month_start(now))
-        exhausted = settled + self.session_cap_usd > self.monthly_cap_usd
+            money = await month_money(session, month_start(now))
+        exhausted = money.spent_usd + self.session_cap_usd > self.monthly_cap_usd
         self._metrics.budget_exhausted.set(1 if exhausted else 0)
         return exhausted
 
@@ -234,28 +322,9 @@ class AgentBudget:
             .values(
                 status=AgentSessionStatus.FAILED,
                 spent_usd=AgentSession.reserved_usd,
+                spent_is_cap=True,
                 finished_at=now,
+                ended=SessionEnd.STOPPED,
+                ended_detail="the worker stopped in the middle; the real cost is not known",
             )
         )
-
-    @staticmethod
-    async def _settled_spend(session: AsyncSession, month: date) -> Decimal:
-        total = await session.scalar(
-            select(func.coalesce(func.sum(AgentSession.spent_usd), 0)).where(
-                AgentSession.month == month, AgentSession.status.in_(_SETTLED)
-            )
-        )
-        return Decimal(total or 0)
-
-    @staticmethod
-    async def _month_spend(session: AsyncSession, month: date) -> Decimal:
-        amount = case(
-            (AgentSession.status == AgentSessionStatus.RUNNING, AgentSession.reserved_usd),
-            else_=AgentSession.spent_usd,
-        )
-        total = await session.scalar(
-            select(func.coalesce(func.sum(amount), 0)).where(
-                AgentSession.month == month, AgentSession.status != AgentSessionStatus.REFUSED
-            )
-        )
-        return Decimal(total or 0)

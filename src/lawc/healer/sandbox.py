@@ -23,7 +23,7 @@ import logging
 import os
 import re
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
@@ -31,8 +31,12 @@ from pathlib import Path
 from typing import Any, Self
 from uuid import uuid4
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from lawc.config import Settings
-from lawc.healer.budget import AgentBudget
+from lawc.db.models.healer import SessionEnd
+from lawc.healer.budget import AgentBudget, ModelUse, Reservation
+from lawc.healer.record import StepLog, storable, without_values
 from lawc.healer.tools import ToolHandler, ToolReply
 
 log = logging.getLogger(__name__)
@@ -47,6 +51,10 @@ MAX_LINE = 8 * 1024 * 1024
 MAX_CALLS = 500
 MAX_EVENTS = 2000
 EVENT_TEXT = 2000
+# How long the settlement of a session is tried again when the database does not take it.
+SETTLE_FOR_SECONDS = 300.0
+SETTLE_AGAIN_SECONDS = 10.0
+SETTLE_SECONDS = 30.0
 # A Docker host user for root workers: the sandbox never runs anything as root.
 FALLBACK_USER = "10001:10001"
 _SESSION_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -196,6 +204,9 @@ class SessionRequest:
     prompt: str
     hosts: tuple[str, ...] = ()
     session_key: str = field(default_factory=lambda: uuid4().hex)
+    # What it is for, as the record of the session says it (docs/repair-agent.md §7.1).
+    incident_key: str | None = None
+    attempt: int | None = None
 
     def __post_init__(self) -> None:
         if not _SESSION_KEY.match(self.session_key):
@@ -229,6 +240,12 @@ class SessionResult:
     exit_code: int | None = None
     result: Mapping[str, Any] = field(default_factory=dict)
     transcript: tuple[Mapping[str, Any], ...] = ()
+    # The calls and tokens the proxy counted; None when its log could not be read.
+    use: ModelUse | None = None
+
+
+StepSink = Callable[[Any], None]
+"""Takes each step of a session as it comes in. It must not wait and must not fail."""
 
 
 def _clip(value: Any) -> Any:
@@ -247,13 +264,19 @@ def _clip(value: Any) -> Any:
 class _Channel:
     """The host end of the runner's stdio channel for one session."""
 
-    def __init__(self, process: asyncio.subprocess.Process, tools: ToolHandler) -> None:
+    def __init__(
+        self,
+        process: asyncio.subprocess.Process,
+        tools: ToolHandler,
+        on_step: StepSink | None = None,
+    ) -> None:
         if process.stdin is None or process.stdout is None:
             msg = "the runner must be started with its standard input and output piped"
             raise SandboxError(msg)
         self._stdin = process.stdin
         self._stdout = process.stdout
         self._tools = tools
+        self._on_step = on_step
         self._write_lock = asyncio.Lock()
         self._calls: set[asyncio.Task[None]] = set()
         self.calls = 0
@@ -307,8 +330,11 @@ class _Channel:
         if kind == "call":
             return self._call(message)
         if kind == "event":
+            step = _clip(message.get("event"))
             if len(self.transcript) < MAX_EVENTS:
-                self.transcript.append(_clip(message.get("event")))
+                self.transcript.append(step)
+            if self._on_step is not None:
+                self._on_step(step)
             return True
         if kind == "result":
             self.result = _clip(message)
@@ -480,30 +506,35 @@ class Sandbox:
                 raise SandboxError(msg)
             await asyncio.sleep(0.1)
 
-    async def proxy_spend(self, names: SessionNames) -> Decimal | None:
-        """What the session may have cost, from the proxy's log; None if it cannot be read.
+    async def proxy_account(self, names: SessionNames) -> tuple[Decimal | None, ModelUse | None]:
+        """What the session may have cost, and its calls and tokens, from the proxy's log.
 
-        It is the `committed_usd` of the log's last line: the metered spend plus the worst
-        case of every request still in flight when the proxy stopped. The proxy logs each
-        request as admitted before it forwards it, so this never under-counts. Read it after
-        `halt`, so no request can start after it. None (unreadable, or a proxy that never
-        logged a line) makes the caller charge the whole reservation.
+        The cost is the `committed_usd` of the log's last line: the metered spend plus the
+        worst case of every request still in flight when the proxy stopped. The proxy logs
+        each request as admitted before it forwards it, so this never under-counts. Read it
+        after `halt`, so no request can start after it. None (unreadable, or a proxy that
+        never logged a line) makes the caller charge the whole reservation.
         """
         try:
             logs = await self.docker.run(["logs", names.proxy], check=False)
         except SandboxError:
-            return None
+            return None, None
         if logs.returncode != 0:
-            return None
+            return None, None
+        events = _json_lines(logs.stdout)
         committed: Decimal | None = None
-        for event in _json_lines(logs.stdout):
+        for event in events:
             try:
                 value = Decimal(str(event["committed_usd"]))
             except (KeyError, InvalidOperation, ValueError):
                 continue
             if value.is_finite() and value >= 0:
                 committed = value
-        return committed
+        return committed, _model_use(events) if committed is not None else None
+
+    async def proxy_spend(self, names: SessionNames) -> Decimal | None:
+        """The cost alone (`proxy_account`)."""
+        return (await self.proxy_account(names))[0]
 
     async def halt(self, names: SessionNames) -> None:
         """Kill the session's containers, keeping the proxy's log. Never raises."""
@@ -529,7 +560,9 @@ class Sandbox:
             "max_budget_usd": float(self.config.session_cap_usd),
         }
 
-    async def run(self, request: SessionRequest, tools: ToolHandler) -> SessionResult:
+    async def run(
+        self, request: SessionRequest, tools: ToolHandler, *, on_step: StepSink | None = None
+    ) -> SessionResult:
         """Run one session to its end and clean up after it, whatever happens."""
         names = self.names(request.session_key)
         log.info(
@@ -538,15 +571,16 @@ class Sandbox:
         )
         try:
             await self.start_proxy(names)
-            result = await self._run_runner(names, request, tools)
+            result = await self._run_runner(names, request, tools, on_step)
         except SandboxError as error:
             result = SessionResult(names.key, SessionStatus.FAILED, None, str(error))
         finally:
             spent: Decimal | None = None
+            use: ModelUse | None = None
             try:
                 # Kill first: then no request can start after the log is read.
                 await self.halt(names)
-                spent = await self.proxy_spend(names)
+                spent, use = await self.proxy_account(names)
             finally:
                 # Always: the proxy holds the key, and the volume its socket.
                 await self.stop(names)
@@ -558,6 +592,7 @@ class Sandbox:
             exit_code=result.exit_code,
             result=result.result,
             transcript=result.transcript,
+            use=use,
         )
         log.info(
             "repair agent session ended",
@@ -571,10 +606,14 @@ class Sandbox:
         return result
 
     async def _run_runner(
-        self, names: SessionNames, request: SessionRequest, tools: ToolHandler
+        self,
+        names: SessionNames,
+        request: SessionRequest,
+        tools: ToolHandler,
+        on_step: StepSink | None = None,
     ) -> SessionResult:
         process = await self.docker.start(self.runner_args(names, request.bundle_dir))
-        channel = _Channel(process, tools)
+        channel = _Channel(process, tools, on_step)
         stderr_tail: deque[str] = deque(maxlen=50)
         drain = asyncio.create_task(_drain(process, stderr_tail))
         status = SessionStatus.FAILED
@@ -647,6 +686,82 @@ def _json_lines(data: bytes) -> list[dict[str, Any]]:
     return events
 
 
+def _model_use(events: Sequence[Mapping[str, Any]]) -> ModelUse:
+    """The calls to the model that the proxy forwarded, and their tokens. Counting the
+    tokens of a prompt is a request too, but not a call: it is free and answers nothing."""
+    calls = 0
+    tokens = dict.fromkeys(
+        (
+            "input_tokens",
+            "output_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        ),
+        0,
+    )
+    for event in events:
+        path = str(event.get("path", "")).partition("?")[0]
+        if event.get("event") != "forwarded" or path != "/v1/messages":
+            continue
+        calls += 1
+        usage = event.get("usage")
+        for name in tokens:
+            value = usage.get(name) if isinstance(usage, Mapping) else None
+            if isinstance(value, int) and value > 0:
+                tokens[name] += value
+    return ModelUse(
+        calls=calls,
+        input_tokens=tokens["input_tokens"],
+        output_tokens=tokens["output_tokens"],
+        cache_read_tokens=tokens["cache_read_input_tokens"],
+        cache_write_tokens=tokens["cache_creation_input_tokens"],
+    )
+
+
+_ENDS = {
+    SessionStatus.FINISHED: SessionEnd.FINISHED,
+    SessionStatus.FAILED: SessionEnd.FAILED,
+    SessionStatus.TIMEOUT: SessionEnd.TIMEOUT,
+}
+
+
+async def _settle(
+    budget: AgentBudget, reservation: Reservation, result: SessionResult | None, *, stopped: bool
+) -> None:
+    """Settle the session, and keep trying for a while when the database is away. After that
+    the row stays `running`, and is settled at its whole cap once it is stale. A worker that
+    stops tries once: it has no time left, and its stop must not turn into another error."""
+    known = result is not None and result.spent_usd is not None
+    spent = result.spent_usd if result is not None else None
+    ended = SessionEnd.STOPPED if stopped else SessionEnd.FAILED
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + SETTLE_FOR_SECONDS
+    while True:
+        try:
+            async with asyncio.timeout(SETTLE_SECONDS):
+                await budget.settle(
+                    reservation,
+                    spent_usd=reservation.reserved_usd if spent is None else spent,
+                    failed=result is None or result.status is not SessionStatus.FINISHED,
+                    spent_is_cap=not known,
+                    ended=_ENDS[result.status] if result is not None else ended,
+                    detail=storable(result.detail) if result is not None else None,
+                    use=result.use if result is not None else None,
+                )
+            return
+        except (SQLAlchemyError, OSError) as error:  # TimeoutError is an OSError
+            log.warning(
+                "repair agent session not settled yet: %s",
+                without_values(error),
+                extra={"session_key": reservation.session_key},
+            )
+            if stopped:
+                return
+            if loop.time() + SETTLE_AGAIN_SECONDS > deadline:
+                raise
+            await asyncio.sleep(SETTLE_AGAIN_SECONDS)
+
+
 async def run_budgeted_session(
     request: SessionRequest,
     tools: ToolHandler,
@@ -660,7 +775,7 @@ async def run_budgeted_session(
     Raises AgentDisabledError when the agent is switched off and BudgetExhaustedError
     when the session would pass the monthly cap; in both cases no container starts. The
     reservation is settled with the proxy's metered spend, or with the whole cap when the
-    spend is unknown.
+    spend is unknown. The steps are saved while it runs (`lawc.healer.record`).
     """
     if not settings.healer_enabled:
         msg = "the repair agent is switched off (LAWC_HEALER_ENABLED=false)"
@@ -669,17 +784,22 @@ async def run_budgeted_session(
         source_key=request.source_key,
         model=sandbox.config.model,
         session_key=request.session_key,
+        incident_key=request.incident_key,
+        attempt=request.attempt,
     )
+    steps = StepLog(budget.sessions, reservation.session_key)
     result: SessionResult | None = None
+    stopped = False
     try:
-        result = await sandbox.run(request, tools)
+        async with steps.saving():
+            result = await sandbox.run(request, tools, on_step=steps.add)
+    except asyncio.CancelledError:
+        stopped = True  # the worker stops
+        raise
     finally:
-        spent = reservation.reserved_usd
-        if result is not None and result.spent_usd is not None:
-            spent = result.spent_usd
-        await budget.settle(
-            reservation,
-            spent_usd=spent,
-            failed=result is None or result.status is not SessionStatus.FINISHED,
-        )
+        # The money first: it must arrive also when the steps do not.
+        try:
+            await _settle(budget, reservation, result, stopped=stopped)
+        finally:
+            await steps.finish()
     return result
