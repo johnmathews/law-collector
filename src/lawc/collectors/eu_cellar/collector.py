@@ -230,7 +230,11 @@ class EuCellarCollector(BaseCollector):
             skipped: Counter[tuple[str, str]] = Counter()
             refs = await self._references(dict.fromkeys(batch), SPARQL, skipped, {})
             self._count(skipped, SPARQL)
-            yield LookBackBatch(len(batch), len(works) - start - len(batch), refs)
+            aliases = {
+                str(ref.expression_native_id): ("cellar", str(ref.hints["cellar_id"]))
+                for ref in refs
+            }
+            yield LookBackBatch(len(batch), len(works) - start - len(batch), refs, aliases)
 
     async def backfill(
         self, start: date, end: date, *, route: str | None = None

@@ -78,7 +78,9 @@ async def test_every_work_changed_since_then_is_read_the_oldest_change_first(
         (GERMAN, "de"),
         *((NOTICE, language) for language in ("nl", "en", "de", "fr")),
     }
-    assert all(ref.expression_native_id for ref in batch.refs)
+    assert batch.aliases == {
+        ref.expression_native_id: ("cellar", ref.hints["cellar_id"]) for ref in batch.refs
+    }
     assert set(api.paths()) == {"/webapi/rdf/sparql"}  # not the feed
 
 
@@ -207,6 +209,45 @@ async def test_a_work_described_incompletely_for_days_is_collected_when_it_is_co
     assert (stats["collected"], stats["failures"]) == (1, {"fetch": 3}), stats  # no other file here
     assert later.run.discovered == 0
     assert rows == [f"{REAL}.en"]
+
+
+async def test_a_refusal_of_an_incomplete_description_does_not_block_the_complete_one(
+    kit: "type[Kit]", eu_cellar: RegisteredSource, make_env: MakeEnv
+) -> None:
+    """The same work. Without its Formex in the answer, the English text was read from an
+    XHTML file that holds nothing. (Edited: the recorded answer without its `fmx4` rows.)"""
+    complete = the_case(kit, "sparql-metadata-2026-12-28-0835-complete.json")
+    rows = [
+        row
+        for row in complete
+        if row["k"]["value"] != "format" or row["v"]["value"].startswith("ENG|")
+    ]
+    without = [row for row in rows if row["v"]["value"] != "ENG|fmx4"]
+    window = datetime(2026, 12, 21, tzinfo=UTC)
+    days = eu_cellar.config.schedule.look_back_days
+    start = datetime.combine(datetime.now(UTC).date() - timedelta(days=days), time(), tzinfo=UTC)
+    page = changed(kit, {REAL: "2026-12-22"})
+    files = {
+        (REAL, "ENG", "xhtml"): b"<html/>",
+        (REAL, "ENG", "fmx4"): (kit.fixtures / "gdpr_consolidated_en.raw.zip").read_bytes(),
+    }
+
+    async def day(rows: list[dict[str, Any]], since: datetime) -> tuple[int, dict[str, Any]]:
+        sweeps = {(at.isoformat(), kit.first): page for at in (window, start)}
+        api = kit.Api(rows=rows, sweeps=sweeps, files=files)
+        env = make_env(api)
+        outcome = await run_pipeline(env, eu_cellar, since=since, verdicts=HealthEvaluator())
+        async with env.session_factory() as session:
+            stats = (await session.get_one(Run, outcome.run.run_id)).stats["look_back"]
+        return sum("/resource/cellar/" in path for path in api.paths()), stats
+
+    later = datetime(2026, 12, 27, tzinfo=UTC)
+    downloads, _ = await day(without, window)  # the normal part refuses it
+    assert downloads == 2  # the address, and the file behind it
+    downloads, stats = await day(without, later)
+    assert (downloads, stats["refused_before"]) == (0, 1)
+    downloads, stats = await day(rows, later)
+    assert (stats["collected"], stats["refused_before"]) == (1, 0)
 
 
 async def test_the_daily_run_looks_back_fourteen_days(eu_cellar: RegisteredSource) -> None:

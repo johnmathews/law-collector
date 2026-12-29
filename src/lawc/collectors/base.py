@@ -25,7 +25,7 @@ import re
 from abc import ABC, abstractmethod
 from collections import Counter, defaultdict
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Protocol, Self, runtime_checkable
@@ -687,6 +687,9 @@ class LookBackBatch:
     """How many are still to be read after it."""
     refs: Sequence[DocRef]
     """Their documents. Each names its `expression_native_id`."""
+    aliases: Mapping[str, tuple[str, str]] = field(default_factory=dict)
+    """Per `expression_native_id`, an alias (scheme and value) that `parse` gives the work
+    and that stays when the source puts the document under another work."""
 
 
 @runtime_checkable

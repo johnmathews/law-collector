@@ -405,13 +405,17 @@ async def test_missing_refused_and_without_text_are_told_apart(
 async def test_what_a_run_found_too_large_or_refused_in_its_look_back_is_refused(
     portal: Portal, published: Published, compare: Compare
 ) -> None:
-    """W71: the too large files have a list of their own, and the look-back its failures."""
+    """W71: a run lists every document it could not collect, and so does its look-back."""
     large, unread, failed = (uuid(number) for number in range(1, 4))
     works = {work: consolidation("02024R1679-20260101", "nl") for work in (large, unread, failed)}
     portal.works(works, listed=list(works))
     download = {"expression_native_id": f"{failed}.nl", "stage": "fetch", "reason": "HTTP 500"}
-    late = {"failed_snapshots": [[f"{unread}.nl", "b" * 64]], "failed_documents": [download]}
-    run = await published.run({"too_large": [f"{large}.nl"], "look_back": late})
+    late = {
+        "failed_expressions": [[f"{unread}.nl", "parse", "d1"], [f"{failed}.nl", "fetch", "d2"]],
+        "failed_documents": [download],
+    }
+    normal = [[f"{large}.nl", "too_large", "d3"]]
+    run = await published.run({"failed_expressions": normal, "look_back": late})
     report = await compare()
     notes = {row[0]: row[3] for row in (*report.lines("refused"), *report.lines("missing"))}
     assert report.documents("refused") == {f"{large}.nl", f"{unread}.nl"}

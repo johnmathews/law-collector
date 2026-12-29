@@ -25,6 +25,7 @@ from lawc.pipeline import release_run, takedown
 from lawc.pipeline.service import PipelineOutcome, run_pipeline
 from lawc.pipeline.verdicts import RunReview, Verdict
 from lawc.runs import look_back
+from lawc.runs.failures import made_from
 from lawc.runs.service import RunEnvironment
 
 if TYPE_CHECKING:
@@ -46,6 +47,12 @@ class Older:
     broken: Exception | None = None
     paused: str | None = None
     """The document whose download is answered with 503 and `headers`."""
+    seconds: float = 0
+    """How long each download takes on the test's clock."""
+    hints: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """How the source describes a document now."""
+    renamed: dict[str, str] = field(default_factory=dict)
+    """Documents that the source now puts under another work."""
 
 
 @pytest.fixture
@@ -72,7 +79,17 @@ def source(toy: RegisteredSource, older: Older) -> RegisteredSource:
                     raise older.broken
                 left -= len(batch)
                 self.skipped.update(older.skipped)
-                yield LookBackBatch(works=len(batch), left=left, refs=[ref(name) for name in batch])
+                refs = [
+                    ref(name).model_copy(
+                        update={
+                            "native_id": older.renamed.get(name, name),
+                            "hints": older.hints.get(name, {}),
+                        }
+                    )
+                    for name in batch
+                ]
+                aliases = {f"{name}@2026-01-01": ("toy", name) for name in batch}
+                yield LookBackBatch(works=len(batch), left=left, refs=refs, aliases=aliases)
 
     schedule = toy.config.schedule.model_copy(update={"look_back_days": DAYS})
     config = toy.config.model_copy(update={"schedule": schedule})
@@ -94,7 +111,11 @@ Collect = Callable[..., Awaitable[PipelineOutcome]]
 
 @pytest.fixture
 def env(run_env: RunEnvironment, toy_api: "ToyApi", older: Older) -> RunEnvironment:
+    clock = ManualClock()
+
     async def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.startswith("/docs/"):
+            clock.now += older.seconds
         if request.url.path.startswith("/older/"):
             toy_api.requests.append(request)
             status = older.statuses.get(int(request.url.path.rpartition("/")[2]), 200)
@@ -104,7 +125,7 @@ def env(run_env: RunEnvironment, toy_api: "ToyApi", older: Older) -> RunEnvironm
             return httpx2.Response(503, headers=older.headers)
         return await toy_api.handle(request)
 
-    return replace(run_env, clock=ManualClock(), transport=httpx2.MockTransport(handle))
+    return replace(run_env, clock=clock, transport=httpx2.MockTransport(handle))
 
 
 @pytest.fixture
@@ -182,9 +203,14 @@ async def test_a_document_without_a_row_is_collected_after_the_normal_ones(
         "failed": 0,
         "failures": {},
         "refused_before": 0,
+        "other_work": 0,
+        "other_work_documents": [],
+        "documents_waiting": 0,
         "works_waiting": 0,
+        "fetch_outcomes": {"ok": 2},
         "failed_documents": [],
         "failed_snapshots": [],
+        "failed_expressions": [],
     }
 
 
@@ -322,7 +348,8 @@ async def test_a_too_large_document_is_not_downloaded_again_however_many_failed(
     }
     small = replace(source, config=source.config.model_copy(update={"hosts": hosts}))
     first = await run_pipeline(env, small, verdicts=HealthEvaluator())
-    assert (await row(env, first)).stats["too_large"] == ["BIG@2026-01-01"]
+    [[name, stage, _]] = (await looked(env, first))["failed_expressions"]
+    assert (name, stage) == ("BIG@2026-01-01", "too_large")
     second = await looked(env, await run_pipeline(env, small, verdicts=HealthEvaluator()))
     assert downloads(toy_api) == ["BIG"]
     assert (second["found"], second["refused_before"]) == (1, 1)
@@ -340,12 +367,13 @@ async def test_a_refusal_counts_whatever_run_met_it_and_however_it_ended(
 ) -> None:
     offer(toy_api, "BAD")
     first = await collect()
+    failed = [["BAD@2026-01-01", "parse", made_from(ref("BAD"))]]
     async with env.session_factory.begin() as session:
         run = await session.get_one(Run, first.run.run_id)
         run.kind = kind
         run.status = RunStatus.FAILED if ending == "failed" else RunStatus.SUCCEEDED
         run.verdict = RunVerdict.HELD if ending == "held" else run.verdict
-        run.stats = {**run.stats, "failed_snapshots": [["BAD@2026-01-01", "b" * 64]]}
+        run.stats = {**run.stats, "failed_expressions": failed}
     older.batches = [["BAD"]]
     assert (await looked(env, await collect()))["refused_before"] == 1
     assert downloads(toy_api) == []
@@ -391,13 +419,151 @@ async def test_what_is_over_the_limit_waits_for_the_next_run(
 ) -> None:
     monkeypatch.setattr(look_back, "MAX_DOCUMENTS", 3)
     offer(toy_api, "A", "B", "C", "D", "E")
-    older.batches = [["A", "B"], ["C", "D"], ["E"]]
+    older.batches, older.skipped = [["A", "B"], ["C", "D"], ["E"]], {"no_celex": 1}
     first = await looked(env, await collect())
-    assert (first["collected"], first["works"], first["works_waiting"]) == (2, 2, 3)
-    assert await published(env) == ["A", "B"]
+    assert await published(env) == ["A", "B", "C"]
+    assert (first["collected"], first["works"]) == (3, 4)
+    assert (first["documents_waiting"], first["works_waiting"]) == (1, 1)
+    assert first["skipped"] == {"no_celex": 2}  # of the two batches that were read
     second = await looked(env, await collect())
-    assert (second["collected"], second["works_waiting"]) == (3, 0)
+    assert (second["collected"], second["documents_waiting"], second["works_waiting"]) == (2, 0, 0)
     assert await published(env) == ["A", "B", "C", "D", "E"]
+
+
+async def test_an_outage_of_the_downloads_ends_the_look_back_after_a_few(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    toy_api.add("NEW")
+    older.batches = [[f"D{n:02}" for n in range(20)], [f"E{n:02}" for n in range(20)]]
+    toy_api.statuses = {name: 404 for batch in older.batches for name in batch}
+    outcome = await collect()
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
+    assert await published(env) == ["NEW"]
+    assert downloads(toy_api) == ["NEW", *older.batches[0][:10]]
+    stats = await looked(env, outcome)
+    assert "10 downloads in a row failed" in stats["error"]
+    assert (stats["failed"], stats["documents_waiting"], stats["works_waiting"]) == (10, 10, 20)
+
+
+async def test_failures_between_good_downloads_do_not_end_it(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    names = [f"D{n:02}" for n in range(30)]
+    offer(toy_api, *names[9::10])  # nine of ten fail
+    older.batches = [names]
+    stats = await looked(env, await collect())
+    assert (stats["collected"], stats["failed"]) == (3, 27)
+    assert "error" not in stats
+
+
+async def test_it_ends_when_its_time_is_up(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    toy_api.add("NEW")
+    offer(toy_api, "A", "B", "C", "D")
+    older.batches, older.seconds = [["A", "B", "C"], ["D"]], look_back.MAX_TIME.total_seconds() / 2
+    outcome = await collect()
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
+    assert await published(env) == ["A", "B", "NEW"]
+    stats = await looked(env, outcome)
+    assert "90 minutes" in stats["error"]
+    assert (stats["documents_waiting"], stats["works_waiting"]) == (1, 1)
+
+
+async def test_documents_whose_download_failed_before_come_last_and_take_turns(
+    env: RunEnvironment,
+    toy_api: "ToyApi",
+    older: Older,
+    collect: Collect,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Else a few that always fail would use up the limit each day. However many failed: a
+    run names only its first failures with their reason."""
+    monkeypatch.setattr("lawc.runs.service.MAX_FAILED_DOCUMENTS", 0)
+    monkeypatch.setattr(look_back, "MAX_DOCUMENTS", 2)
+    older.batches = [["A", "B", "C"]]
+    await collect()
+    assert downloads(toy_api) == ["A", "B"]
+    offer(toy_api, "NEW")
+    older.batches = [["A", "B", "C", "NEW"]]
+    await collect()
+    assert downloads(toy_api)[2:] == ["C", "NEW"]
+    await collect()
+    assert downloads(toy_api)[4:] == ["A", "B"]
+    await collect()
+    assert downloads(toy_api)[6:] == ["C", "A"]
+
+
+# --- a document whose description changed ------------------------------------------------------- #
+
+
+async def test_a_refused_document_is_tried_again_when_it_is_described_otherwise(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    """The refusal may come from the incomplete description itself: without its Formex the
+    EU's text is read from an empty XHTML file."""
+    toy_api.documents["A"] = b"not JSON"
+    older.batches, older.hints = [["A"]], {"A": {"format": "xhtml"}}
+    await collect()
+    older.hints = {"A": {"format": "fmx4"}}
+    await collect()
+    assert downloads(toy_api) == ["A", "A"]
+    older.hints = {"A": {"format": "xhtml"}}  # refused before, two runs ago
+    third = await looked(env, await collect())
+    assert downloads(toy_api) == ["A", "A"]
+    assert third["refused_before"] == 1
+    older.hints = {"A": {"format": "fmx4", "dates": ["2026-01-01"]}}
+    offer(toy_api, "A")
+    await collect()
+    assert await published(env) == ["A"]
+
+
+async def test_a_refusal_of_before_w71_is_tried_once_more(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    """Its row does not say how the document was described."""
+    first = await collect()
+    async with env.session_factory.begin() as session:
+        run = await session.get_one(Run, first.run.run_id)
+        run.stats = {**run.stats, "failed_snapshots": [["BAD@2026-01-01", "b" * 64]]}
+        del run.stats["failed_expressions"]
+    toy_api.documents["BAD"] = b"not JSON"
+    older.batches = [["BAD"]]
+    await collect()
+    await collect()
+    assert downloads(toy_api) == ["BAD"]
+
+
+# --- a document that the source moved to another work ------------------------------------ #
+
+
+async def test_a_published_document_is_not_collected_under_a_second_work(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    toy_api.documents["A"] = toy_api.document("A", aliases={"toy": "A"})
+    older.batches = [["A"]]
+    await collect()
+    before = await events(env)
+    older.renamed = {"A": "ANOTHER"}
+    outcome = await collect()
+    assert downloads(toy_api) == ["A"]
+    assert ((await looked(env, outcome))["found"], await events(env)) == (0, before)
+
+
+async def test_a_missing_document_of_a_work_that_moved_is_named_and_not_collected(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    """Collecting it would open a second work beside the published one."""
+    toy_api.documents["A"] = toy_api.document("A", aliases={"toy": "A"})
+    older.batches = [["A"]]
+    await collect()
+    async with env.session_factory.begin() as session:
+        await session.execute(update(Expression).values(native_id="A@another"))
+    older.renamed = {"A": "ANOTHER"}
+    stats = await looked(env, await collect())
+    assert downloads(toy_api) == ["A"]
+    assert (stats["found"], stats["other_work"]) == (1, 1)
+    assert stats["other_work_documents"] == ["A@2026-01-01"]
 
 
 # --- the verdict --------------------------------------------------------------------------- #
@@ -434,24 +600,64 @@ async def test_failures_of_the_look_back_do_not_keep_back_the_day(
     assert run.stats["look_back"]["failures"] == {"fetch": 3, "parse": 1}
 
 
-async def test_a_blank_text_in_the_look_back_keeps_the_run_back(
-    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+@pytest.mark.parametrize(
+    ("fault", "stage"), [({"text": ""}, "blank_field"), ({"schema": "toy-2"}, "schema_drift")]
+)
+async def test_a_document_that_would_keep_the_run_back_is_left_out_and_named(
+    fault: dict[str, Any],
+    stage: str,
+    env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    older: Older,
 ) -> None:
-    toy_api.documents["EMPTY"] = toy_api.document("EMPTY", text="")
-    older.batches = [["EMPTY"]]
+    """It would be found again each day, and keep back 14 days of normal documents."""
+    config = source.config.model_copy(update={"schema_versions": ["toy-1"]})
+    one_version = replace(source, config=config)
+
+    async def collect() -> PipelineOutcome:
+        return await run_pipeline(env, one_version, verdicts=HealthEvaluator())
+
+    toy_api.add("NEW")
+    offer(toy_api, "GOOD")
+    toy_api.documents["ODD"] = toy_api.document("ODD", **fault)
+    older.batches = [["ODD", "GOOD"]]
     outcome = await collect()
-    assert outcome.publish.verdict is RunVerdict.QUARANTINED
-    assert "provisions.text is blank" in outcome.publish.reason
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
+    assert outcome.run.schema_drift == {}
+    assert await published(env) == ["GOOD", "NEW"]
+    stats = await looked(env, outcome)
+    assert (stats["collected"], stats["failures"]) == (1, {stage: 1})
+    assert stats["failed_documents"][0]["expression_native_id"] == "ODD@2026-01-01"
+    again = await looked(env, await collect())
+    assert again["refused_before"] == 1
+    assert downloads(toy_api).count("ODD") == 1
 
 
-async def test_an_unknown_schema_version_in_the_look_back_counts_as_drift(
+async def test_good_documents_of_the_look_back_do_not_hide_blank_ones_of_the_day(
     env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
 ) -> None:
-    toy_api.documents["A"] = toy_api.document("A", schema="toy-3")
-    older.batches = [["A"]]
+    toy_api.add("EMPTY", toy_api.document("EMPTY", text=""))
+    names = [f"D{n}" for n in range(9)]
+    offer(toy_api, *names)
+    older.batches = [names]
     outcome = await collect()
-    assert outcome.run.schema_drift == {"toy-3": 1}
     assert outcome.publish.verdict is RunVerdict.QUARANTINED
+    assert "provisions.text is blank in 1 of 1" in outcome.publish.reason
+
+
+async def test_the_requests_of_the_look_back_are_counted_apart(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    """The triage reads the run's own outcomes: an outage here is no sign of a new format."""
+    toy_api.add("NEW")
+    toy_api.statuses = {"A": 404, "B": 404}
+    older.batches = [["A", "B"]]
+    stats = (await row(env, await collect())).stats
+    assert stats["fetch_outcomes"] == {"ok": 2}  # the day's list and its document
+    assert stats["fetch_outcomes_by_host"] == {HOST: {"ok": 2}}
+    assert sum(stats["look_back"]["fetch_outcomes"].values()) == 3
+    assert stats["look_back"]["fetch_outcomes"]["ok"] == 1
 
 
 # --- a look-back that fails ------------------------------------------------------------------ #
@@ -518,6 +724,24 @@ async def test_a_block_in_the_look_back_publishes_nothing(
     assert outcome.publish.verdict is RunVerdict.BLOCKED
     assert await published(env) == []
     assert toy_api.requests[-1].url.path == ("/older/0" if where == "list" else "/docs/A.json")
+    stats = (await row(env, outcome)).stats
+    assert stats["fetch_outcomes"]["blocked"] == 1
+    assert stats["closed_host"] == HOST
+    assert stats["look_back"]["found"] == (0 if where == "list" else 1)
+    assert "403" in stats["look_back"]["error"]
+
+
+async def test_an_id_that_the_database_cannot_store_does_not_end_the_run(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    toy_api.add("NEW")
+    offer(toy_api, "GOOD")
+    older.batches = [["B\0D", "GOOD"]]
+    outcome = await collect()
+    assert outcome.run.status == "succeeded"
+    assert await published(env) == ["GOOD", "NEW"]
+    stats = await looked(env, outcome)
+    assert (stats["collected"], stats["failed"]) == (1, 1)
 
 
 async def test_it_does_not_start_after_a_normal_part_that_broke_off(
