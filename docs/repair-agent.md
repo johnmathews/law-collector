@@ -1,6 +1,6 @@
 # The repair agent: its sandbox, incidents and pull requests
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (§2, §3, §6: [the gate](../tests/healer/test_gate.py); §7: [the record](../tests/healer/test_record.py), [the budget](../tests/healer/test_budget.py)), 2026-12-28 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the tools](../tests/healer/test_tools.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§2 to §4, §6: [the gate](../tests/healer/test_gate.py); §7: [the record](../tests/healer/test_record.py), [the budget](../tests/healer/test_budget.py)), 2026-12-28 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the tools](../tests/healer/test_tools.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
 
 > Purpose
 >
@@ -47,10 +47,11 @@ approves.
 5. **Tools.** While the agent works, the runner sends tool calls on its standard output
    and the worker answers each one (section 5). The gate does not read them.
 6. **End.** The runner sends its result and exits, or is killed at the timeout. The gate
-   kills both containers, reads what the session may have cost from the proxy's log
+   kills the runner, stops the proxy, reads the total that the proxy writes as its last line
    (section 4), removes the containers and the volume, and tells the worker the amount, which
-   settles the reservation. The removal runs whatever happens before it, so the proxy that holds the
-   key never outlives its session.
+   settles the reservation. The removal runs whatever happens before it. When the gate itself is
+   gone and does not come back, each container ends by itself 5 minutes after the session's
+   limit, the proxy with the key too.
 
 `Sandbox.run` does steps 3 to 6; the caller gets a `SessionResult` with the status
 (`finished`, `failed` or `timeout`), the metered spend (none if the proxy's log could not
@@ -196,14 +197,16 @@ Opus prices, plus $0.004 to $0.008 per kilobyte of conversation, by its cache ma
 metered spend so far, and `committed_usd`: that spend plus the worst case of every
 request in flight. The proxy writes `admitted`, with the request's worst case, before a
 byte of the request goes upstream, and writes a line at once after every change to
-either amount, so the log's last line is its final state. The key is never logged.
+either amount. When it is stopped it takes no more requests and writes `stopped`, with both
+amounts and the session's calls and tokens, as its last line. The key is never logged.
 
-**What a session is charged.** At the end the host kills the proxy, so no request can
-start after it reads the log, and takes the last line's `committed_usd`. After a clean
-end that is the metered spend. A session stopped with a request in flight, at the
-timeout, after an error or because the proxy died, is charged that request's worst case,
-so the spend is never under-counted. If the log cannot be read, or holds no such line,
-the reservation's whole cap is charged.
+**What a session is charged.** At the end the gate kills the runner and then stops the
+proxy with SIGTERM, and takes `committed_usd` from the `stopped` line. After a clean end
+that is the metered spend. A session stopped with a request in flight is charged that
+request's worst case, so the spend is never under-counted. **The whole cap is charged when
+`stopped` is not the log's last line, or when a container of the session may still run.**
+Docker drops log lines without an error when the disk is full, so an earlier line proves
+nothing: it can say $0.01 after $4.80 was spent.
 
 ## 5. The agent's tools
 
@@ -401,8 +404,8 @@ Everything a session did can be read afterwards ([the design](specs/261229-repai
 - **The log** has no steps, but it says why something failed, with the whole error, and that can
   quote the agent or a document. The documents are public, so nothing hides it. No metric holds a
   text. The pull request holds what section 10 says, and nothing from the steps.
-- **Tokens and calls** come from the proxy's log. When it cannot be read they are unknown, and the
-  cost is the whole cap.
+- **Tokens and calls** come from the last line of the proxy's log. Without that line they are unknown,
+  and the cost is the whole cap (section 4).
 
 To read it, on the server ([operations §7](operations.md#7-the-repair-agent)):
 
@@ -457,7 +460,10 @@ proxy reads it.
 `main`, as `latest` and `sha-<short sha>`: `ghcr.io/johnmathews/law-collector-agent-runner`
 (built from the repository root, so the replay has law-collector's locked dependencies)
 and `ghcr.io/johnmathews/law-collector-egress-proxy`. The runner's own dependencies are
-locked in `agent/runner/uv.lock`; the proxy has none.
+locked in `agent/runner/uv.lock`; the proxy has none. **The proxy must match the gate:** one from
+before 2026-12-30 writes no `stopped` line, so every session would count as the whole cap. The proxy
+says at its start that it writes one, and without that the gate starts no runner, at no cost: the
+incident then says "the egress proxy … is older than the agent gate … pull the agent's images".
 
 **Deploying.** The agent gate and the worker's way to it are in a Compose file of their own. How to switch
 the agent on and off is in [operations §7](operations.md#7-the-repair-agent).
@@ -770,6 +776,8 @@ The container tests skip when Docker is unavailable, and fail instead under
 | What the gate starts is this list of arguments and no other | `test_gate.py::test_the_containers_are_exactly_these` |
 | The month's cap holds when the worker's database says that nothing was spent | `test_gate.py::test_the_gate_holds_the_month_whatever_the_worker_says` |
 | No container is left when the worker or the gate is killed, or time is up | `test_gate.py::test_no_container_is_left_when_the_worker_or_the_gate_is_killed`, `::test_the_containers_end_by_themselves_when_no_gate_comes_back`, `::test_a_session_past_its_time_is_ended_counted_and_removed` |
+| A cost that is not certain counts as the whole hold: no last line, or a container that may still run | `test_gate.py::test_without_the_last_line_of_the_proxy_the_whole_hold_counts`, `::test_a_container_that_may_still_run_costs_the_whole_hold`, `test_sandbox.py::test_the_proxy_s_last_line_is_its_total_when_it_is_stopped` |
+| The runner ends before the money is counted, also when the gate is stopped meanwhile | `test_gate.py::test_the_runner_ends_then_the_proxy_and_only_then_the_money_is_counted`, `::test_a_gate_that_stops_while_it_counts_finishes_the_count` |
 | The proxy and its volume are removed even when the spend cannot be read | `test_sandbox.py::test_the_proxy_and_its_volume_are_removed_even_if_the_spend_cannot_be_read` |
 
 The end-to-end test runs a real Agent SDK session in the runner, through the proxy, with a
@@ -782,7 +790,7 @@ positive control that finds the key in the proxy.
 
 The same file checks, without Docker, the proxy's request-head parsing, header and field
 allowlists, body checks, metering and worst case, the runner's file guard and diff, the
-container arguments, the order of the end of a session (kill, read, remove), and the
+container arguments, the order of the end of a session (kill, stop, read, remove), and the
 host's end of the channel against a runner that misbehaves in each way section 5 lists.
 
 **W12's acceptance criteria** run with a stub agent (it reads the real bundle and calls

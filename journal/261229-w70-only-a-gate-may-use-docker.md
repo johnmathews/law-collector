@@ -28,11 +28,26 @@ socket is as good as root on the server, so the worker should not have it.
 - **An incident could lose its pull request.** When the database failed at the moment that the pull request was
   open, the incident said "unhealed" without its number. It is tried again now, and the number stays.
 
+## What the review found (30 December)
+
+- **The gate could count less than was spent.** With a full disk Docker drops log lines and reports no error, so
+  the last line can say $0.01 after $4.80. The proxy now writes a last line of its own when it is stopped.
+  Without it, or while a container may still run, the whole $5 counts, in the gate and in the worker.
+- **An old proxy image would then cost $5 a session** in both counts. So the gate asks for a proxy that knows the
+  last line, and otherwise starts nothing, at no cost.
+- **Empty files cost memory.** 3,800 of them, each in deep folders, ended the gate. Each file and folder counts as
+  4 KiB now.
+- **A client that never reads kept its connection.** It is cut off after 2 seconds.
+- **A stop during a start could leave a container.** The gate now waits until Docker has made it.
+- **"Off" by hand does not last** on the home server: its role writes the files again at the next run. The
+  operations guide says so now.
+
 ## How it was checked
 
 On a Linux Docker of its own, with the production files, the real image and no request to a model: 17 attempts
 from inside the worker's container, the worker killed, the gate killed, a deploy during a session, switched off,
 the gate gone, and a deploy that forgets the second file. Nothing was left after a second, and the worker stayed
-healthy each time.
+healthy each time. After the review also: a server with a full disk (the whole $5 counted, twice), and an old
+proxy image (refused, $0).
 
 Not measured yet: a real session, 30 minutes long, on the server's own processor.

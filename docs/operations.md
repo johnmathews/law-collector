@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (§7: [the two files](../tests/deploy/test_compose_agent_gate.py)); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [the two files](../tests/deploy/test_compose_agent_gate.py)); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 ([the deploy tests](../tests/deploy/test_garage_config.py), the deployed stack, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -579,7 +579,16 @@ docker compose -f compose.prod.yml -f compose.agent-gate.yml up -d --wait api wo
 A deploy with the first file only switches the agent off: the worker goes on without it, and the dashboard
 says "switched off".
 
+**On the home server, on and off are changes to its `law_collector_vm` role.** The role writes both env files
+and the Compose files, and its deploy script runs at every new image. So a change by hand on the VM lasts
+until the role or the next deploy runs.
+
 ### 7.1 Switching it on
+
+**Once, in the role** ([what it needs](../deploy/README.md#the-home-servers-directory)): copy
+`compose.agent-gate.yml` to the VM and add it to the files that the deploy script checks, use both files in every
+command of that script, name `agent-gate` in its last `up`, and pull the agent's images there. Steps 1 to 3 and
+5 are the role's work too. By hand, for example on a test server:
 
 1. **The gate's folder,** `/srv/law-collector/agent-gate`: owner 10002, mode 0700. It holds the files of a
    running session and the gate's count of the money.
@@ -589,18 +598,23 @@ says "switched off".
    ([repair agent §10.3](repair-agent.md#103-setting-up-the-github-app-the-owner-once)). In `lawc.env`:
    `LAWC_HEALER_GITHUB_APP_PRIVATE_KEY_FILE=/run/github-app/<file>` and the App's two ids.
 4. **The images:** `docker compose -f compose.prod.yml --profile healer pull`. The gate never pulls one. Do
-   this again to get newer ones, and keep them when cleaning up images (§10.8).
+   this at every deploy, because the gate refuses a proxy that is older than itself, and keep the images when
+   cleaning up (§10.8).
 5. **`.env`:** `LAWC_DOCKER_GID` (`stat -c %g /var/run/docker.sock`) and `LAWC_HEALER_ENABLED=true`
    ([all variables](../deploy/README.md)). Then `up` with both files.
 
 **To check it:** `docker compose ... ps` shows `agent-gate` healthy, and the dashboard says "ready". "no gate"
-means that the worker cannot reach it: `docker compose ... logs agent-gate` has the reason.
+means that the worker cannot reach it: `docker compose ... logs agent-gate` has the reason. When an incident says
+"older than the agent gate", the app's image arrived before the proxy's: run the pull of step 4 again.
 
 ### 7.2 Switching it off
 
-Take `LAWC_HEALER_ENABLED` out of `.env` and run the same `up`. The worker asks for nothing, and the gate
-refuses everything. In a hurry: `docker compose -f compose.prod.yml -f compose.agent-gate.yml stop agent-gate`
-ends a running session, and removes its containers.
+**For good:** take `LAWC_HEALER_ENABLED` out of the role's `.env` and run the role. It runs the same `up`. The
+worker then asks for nothing, and the gate refuses everything.
+
+**In a hurry,** on the VM: `docker compose -f compose.prod.yml -f compose.agent-gate.yml stop agent-gate`. It ends
+a running session and removes its containers. **The next deploy starts the gate again,** so make the change
+in the role as well.
 
 ### 7.3 What it did and what it cost
 

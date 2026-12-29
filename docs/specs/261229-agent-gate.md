@@ -1,6 +1,6 @@
 # The agent gate: how the repair agent gets its containers
 
-**Status:** active; the agent is switched off. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 ([the gate's tests](../../tests/healer/test_gate.py), [the two files](../../tests/deploy/test_compose_agent_gate.py)). **Covers:** `src/lawc/healer/gate.py`, `src/lawc/healer/containers.py`, `src/lawc/healer/ledger.py`, `src/lawc/healer/wire.py`, `deploy/compose.agent-gate.yml`. **Supersedes:** none.
+**Status:** active; the agent is switched off. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([the gate's tests](../../tests/healer/test_gate.py), [the two files](../../tests/deploy/test_compose_agent_gate.py)). **Covers:** `src/lawc/healer/gate.py`, `src/lawc/healer/containers.py`, `src/lawc/healer/ledger.py`, `src/lawc/healer/wire.py`, `deploy/compose.agent-gate.yml`. **Supersedes:** none.
 
 > Purpose
 >
@@ -31,9 +31,11 @@ Closing the connection ends the session. The messages are in `lawc.healer.wire`.
   (`lawc.healer.containers`). A request with any other field is refused.
 - **The money.** The cap of a session, the model and the path of the key's file are the gate's
   settings. The gate cannot read that file: only the proxy's user can.
-- **The files.** At most 64 MiB and 20,000 of them, unpacked in a folder of the gate's own. Links and
-  paths that lead out of it are refused.
-- **One at a time.** A second request is refused, and at most 16 connections may be open.
+- **The files.** At most 65 MiB and 20,000 of them, unpacked in a folder of the gate's own. Each file and
+  each folder counts as at least 4 KiB, because an empty one takes memory too. Links and paths that lead
+  out of the folder are refused.
+- **One at a time.** A second request is refused, and at most 16 connections may be open. One that does not
+  read its answer is cut off after 2 seconds.
 
 ## 3. Two counts of the month's money
 
@@ -45,6 +47,10 @@ Closing the connection ends the session. The messages are in `lawc.healer.wire`.
 - **The owner sees the worker's count,** in Grafana and in `lawc agent list`.
 - **Both must agree to a session,** so the higher count decides. Each sets the session's whole cap
   aside before it starts, and replaces it with what the proxy measured.
+- **A cost that is not certain counts as the whole $5,** in both counts. The gate takes the cost only from the
+  line that the proxy writes last, when it is stopped. Without that line, or while a container of the session
+  may still run, the cost is not certain. A full disk does that: Docker then drops log lines and reports no
+  error.
 - **When the gate's is higher,** it refuses, and the incident says so: "no session: the agent gate
   refused: the gate's own count says $47 for this month". Grafana still shows the lower amount. That
   happens after a session whose end the gate could not count (it then counts the whole $5), or when
@@ -58,6 +64,9 @@ A monthly limit on the key itself, in the Anthropic Console, is the lock behind 
 
 ## 4. How a session ends
 
+The gate kills the runner, stops the proxy, reads the proxy's last line, writes the cost down, and removes
+the containers, their volume and the files. A container that is still being started is waited for first.
+
 | What happens | What removes the containers |
 | --- | --- |
 | the runner ends, 30 minutes pass, or the worker is gone | the gate, at once |
@@ -67,6 +76,9 @@ A monthly limit on the key itself, in the Anthropic Console, is the lock behind 
 
 The gate also looks every minute for anything left. While a container cannot be removed, or a cost
 cannot be written down, it starts no session.
+
+**The two images must match.** A proxy from before 2026-12-30 writes no last line. The gate sees that at the
+start, starts no runner, and says that the agent's images must be pulled. That costs nothing.
 
 ## 5. When the gate is not there
 

@@ -27,6 +27,9 @@ OUTPUT = b"O"  # bytes of the container's standard output
 MAX_PAYLOAD = 256 * 1024
 MAX_FILES_BYTES = 65 * 1024 * 1024  # a bundle holds 64 MiB at most, and its index on top
 MAX_FILES = 20_000
+# What a file or a folder counts as at least. An empty one also takes room on the disk and in
+# the kernel's memory, which counts as the gate's.
+SMALLEST = 4096
 MAX_PATH = 400
 MAX_DEPTH = 24
 _HEAD = struct.Struct("!cI")
@@ -138,9 +141,11 @@ async def receive_files(
 
     Every file is created anew, so a repeated name is an error, and so is a file where a
     folder is. Folders are 0755 and files 0644: the containers read them as another user.
+    Each file and folder counts as `SMALLEST` bytes at least.
     """
     root.mkdir(mode=0o755)
     total = 0
+    folders = {PurePosixPath(".")}
     for _ in range(max_files + 1):
         kind, payload = await _expect(reader, FILE, FILES_END)
         if kind == FILES_END:
@@ -150,7 +155,9 @@ async def receive_files(
         if set(header) != {"path", "size"} or type(size) is not int or size < 0:
             msg = "a file without a valid path and size"
             raise WireError(msg)
-        total += size
+        new = set(path.parents) - folders
+        folders |= new
+        total += max(size, SMALLEST) + len(new) * SMALLEST
         if total > max_bytes:
             msg = f"the files are larger than {max_bytes} bytes"
             raise WireError(msg)

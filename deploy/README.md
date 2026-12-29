@@ -57,12 +57,15 @@ Only for `compose.agent-gate.yml`:
 | `LAWC_HEALER_GITHUB_KEY_DIR` | `/srv/law-collector/github-app` | the folder on the VM with the GitHub App's key, which the worker sees at `/run/github-app` |
 | `LAWC_HEALER_MONTHLY_CAP_USD`, `LAWC_HEALER_SESSION_CAP_USD`, `LAWC_HEALER_SESSION_TIMEOUT_SECONDS` | `50`, `5`, `1800` | the limits. Set them here and not in `lawc.env`: the gate does not read that file, and both need the same |
 
-**When the home server starts to use the second file,** its role must do two more things:
+**When the home server starts to use the second file,** its role must do four more things:
 
 - **Check it.** Add `deploy/compose.agent-gate.yml` to the files that the deploy script compares with the
   image's commit. Otherwise the server's copy can fall behind without anybody seeing it.
 - **Use both files in every command** of the deploy script (pull, migrate, up, ps), and name `agent-gate` in the
   last `up`. Otherwise a deploy switches the agent off, or the gate stays on the old image.
+- **Pull the agent's two images as well,** with `--profile healer pull`: the gate never pulls, and refuses a
+  proxy that is older than itself.
+- **Write the agent's variables into `.env`,** because the role writes that file again each time it runs.
 
 **`lawc.env`** holds the other `LAWC_*` settings for the API and the worker. One is
 required: `LAWC_WEB_CLIENT_IP_HEADER=CF-Connecting-IP`, the header that carries the

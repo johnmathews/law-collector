@@ -26,7 +26,6 @@ import shutil
 import signal
 import socket as socketlib
 import sys
-from collections.abc import Coroutine
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -45,6 +44,7 @@ from lawc.healer.containers import (
     SessionNames,
     end,
     pipes,
+    surely,
     tail,
 )
 from lawc.healer.ledger import Ledger, LedgerError, MonthSpentError
@@ -57,6 +57,7 @@ ASK_SECONDS = 10.0  # for the request itself
 FILES_SECONDS = 120.0
 REPLAY_SECONDS = 600.0
 SWEEP_SECONDS = 60.0
+CLOSE_SECONDS = 2.0  # for what a connection has not read yet
 
 
 class RefusedError(RuntimeError):
@@ -107,22 +108,6 @@ class Outcome:
     stderr: str = ""
     timed_out: bool = False
     error: str | None = None
-
-
-async def _surely[T](work: Coroutine[Any, Any, T]) -> T:
-    """Run `work` to its end, also when this task is cancelled meanwhile; then pass that on."""
-    task = asyncio.create_task(work)
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.wait({task})
-        except asyncio.CancelledError:
-            cancelled = True
-    if cancelled:
-        if not task.cancelled() and (error := task.exception()) is not None:
-            log.error("cleaning up after a repair session failed: %s", error)
-        raise asyncio.CancelledError
-    return task.result()
 
 
 class Gate:
@@ -182,8 +167,10 @@ class Gate:
         except Exception:
             log.exception("a request to the agent gate failed")
         finally:
-            self._connections.discard(task)
-            writer.close()
+            try:
+                await _hang_up(writer)
+            finally:
+                self._connections.discard(task)
 
     async def _answer(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -272,7 +259,7 @@ class Gate:
         except SandboxError as error:
             outcome = Outcome(error=str(error)[:2000])
         finally:
-            closed = await _surely(self._close(names, held=held, ran=ran))
+            closed = await surely(self._close(names, held=held, ran=ran))
         log.info(
             "the agent gate removed the containers",
             extra={**extra, "exit_code": outcome.exit_code, "timed_out": outcome.timed_out},
@@ -314,6 +301,11 @@ class Gate:
         over, or the worker says stop or is gone."""
         process = await self.containers.docker.start(args)
         errors = asyncio.create_task(tail(process.stderr))
+        try:
+            await self.containers.made(args, process)
+        except BaseException:
+            await end(process, process.stdout)
+            raise
         running = asyncio.create_task(_output(process, writer))
         asked = asyncio.create_task(_input(process, reader))
         timed_out, error = False, None
@@ -343,9 +335,9 @@ class Gate:
         nothing, and would turn an open hold into $0."""
         spent, use = None, None
         try:
-            await self.containers.halt(names)  # first: no request can start after the count
+            ended = await self.containers.halt(names)  # first: nothing may be spent after it
             if held:
-                spent, use = await self._settle(names, ran=ran)
+                spent, use = await self._settle(names, ran=ran, ended=ended)
         finally:
             # Always: the proxy holds the key, and the volume its socket.
             await self.containers.remove(names)
@@ -361,16 +353,27 @@ class Gate:
         return {"spent_usd": spent, "use": use, "month_usd": month}
 
     async def _settle(
-        self, names: SessionNames, *, ran: bool = True
+        self, names: SessionNames, *, ended: bool, ran: bool = True
     ) -> tuple[str | None, dict[str, int] | None]:
         """Count a session's money, when it held any. The count comes before the log goes.
-        Without a runner nothing can have been spent: only the runner reaches the proxy."""
+
+        Without a runner nothing can have been spent: only the runner reaches the proxy. When
+        a container may still run (not `ended`), or the proxy did not say what it cost, the
+        whole hold counts, here and in the worker."""
         spent: Decimal | None = None
         use = None
         try:
             if names.key not in self.ledger.held():
                 return None, None
-            spent, use = await self.containers.account(names) if ran else (Decimal(0), None)
+            if not ran:
+                spent = Decimal(0)
+            elif ended:
+                spent, use = await self.containers.account(names)
+            if spent is None:
+                log.error(
+                    "the cost of a repair session is not known: all that it held counts",
+                    extra={"session_key": names.key, "containers_ended": ended},
+                )
             self.ledger.settle(names.key, spent)
         except LedgerError as error:
             # What it held stays on the disk and counts. No session starts until a sweep has
@@ -386,9 +389,9 @@ class Gate:
         for key in await self.containers.leftovers():
             log.warning("the agent gate removes what was left", extra={"session_key": key})
             names = self.containers.names(key)
-            await self.containers.halt(names)
+            ended = await self.containers.halt(names)
             try:
-                await self._settle(names)
+                await self._settle(names, ended=ended)
             finally:
                 await self.containers.remove(names)
         try:
@@ -437,6 +440,19 @@ def _listen_at(path: Path) -> socketlib.socket:
     finally:
         os.umask(before)
     return sock
+
+
+async def _hang_up(writer: asyncio.StreamWriter) -> None:
+    """Close a connection. What the other side does not read in time is thrown away: it would
+    stay in memory for as long as that side is open."""
+    writer.close()
+    try:
+        async with asyncio.timeout(CLOSE_SECONDS):
+            await writer.wait_closed()
+    except (TimeoutError, OSError):
+        pass
+    finally:
+        writer.transport.abort()
 
 
 async def _output(process: asyncio.subprocess.Process, writer: asyncio.StreamWriter) -> None:

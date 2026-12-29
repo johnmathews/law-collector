@@ -7,6 +7,7 @@ of `test_sandbox.py`, whose fixtures they share.
 
 import asyncio
 import contextlib
+import gc
 import importlib.util
 import json
 import os
@@ -64,7 +65,9 @@ images = _sandbox.images
 key_file = _sandbox.key_file
 resources = _sandbox.resources
 
-LOGS = b'{"event": "listening", "committed_usd": "0"}\n{"event": "x", "committed_usd": "1.25"}\n'
+LISTENING = b'{"event": "listening", "last_line": "stopped", "committed_usd": "0"}\n'
+STOPPED = b'"event": "stopped"'
+LOGS = LISTENING + b'{"event": "stopped", "committed_usd": "1.25"}\n'
 SLEEPS = "import time; time.sleep(60)"
 
 
@@ -78,6 +81,7 @@ class Recorder(DockerCLI):
         self.there: dict[str, str] = {}  # a container or volume to its session
         self.stuck = False
         self.down = False
+        self.stopped = False  # the proxy writes its last line only when it is asked to stop
 
     async def run(
         self, args: Sequence[str], *, timeout: float = 60, check: bool = True
@@ -85,9 +89,13 @@ class Recorder(DockerCLI):
         if self.down:
             raise SandboxError("docker ps failed (1): permission denied")
         args = list(args)
+        if args[0] == "ps" and "--all" not in args:
+            return DockerResult(0, self.running(), b"")
         if args[0] == "ps" or args[:2] == ["volume", "ls"]:
             return DockerResult(0, "\n".join(self.there.values()).encode(), b"")
         self.calls.append(args)
+        if args[0] == "stop":
+            self.stopped = True
         if args[0] == "run" or args[:2] == ["volume", "create"]:
             self._made(args)
         if args[0] == "rm" and not self.stuck:
@@ -95,9 +103,20 @@ class Recorder(DockerCLI):
                 self.there.pop(name, None)
         if args[:2] == ["volume", "rm"] and not self.stuck:
             self.there.pop(args[-1], None)
-        return DockerResult(0, self.logs if args[0] == "logs" else b"true", b"")
+        return DockerResult(0, self._log(args) if args[0] == "logs" else b"true", b"")
+
+    def running(self) -> bytes:
+        """The containers that `docker ps` shows after a session's end."""
+        return b""
+
+    def _log(self, args: list[str]) -> bytes:
+        lines = self.logs.splitlines(keepends=True)
+        if not self.stopped:
+            lines = [line for line in lines if STOPPED not in line]
+        return b"".join(lines[-1:] if "--tail" in args else lines)
 
     def _made(self, args: list[str]) -> None:
+        self.stopped = False
         session = args[args.index("--label") + 1].partition("=")[2]
         name = args[args.index("--name") + 1] if "--name" in args else args[-1]
         self.there[name] = session
@@ -106,10 +125,6 @@ class Recorder(DockerCLI):
         self.calls.append(list(args))
         self._made(list(args))
         return await super().start(["-c", self.runner])
-
-    async def lines(self, args: Sequence[str], *, timeout: float = 60) -> AsyncIterator[bytes]:
-        for line in (await self.run(args)).stdout.splitlines():
-            yield line
 
     @property
     def started(self) -> list[list[str]]:
@@ -319,6 +334,49 @@ async def test_too_many_files_are_refused(tmp_path: Path) -> None:
         await wire.receive_files(reader, tmp_path / "new", max_files=3)
 
 
+@pytest.mark.parametrize("deep", [True, False])
+async def test_small_files_and_folders_count_as_what_they_take(tmp_path: Path, deep: bool) -> None:
+    """Empty files in many folders took all of the gate's memory within seconds."""
+    reader = asyncio.StreamReader()
+    for n in range(500):
+        path = "/".join([str(n), *(["d"] * 22 if deep else []), "f"])
+        header = json.dumps({"path": path, "size": 0}).encode()
+        reader.feed_data(b"F" + len(header).to_bytes(4, "big") + header)
+    reader.feed_data(b"Z" + bytes(4))
+    # 500 files in 500 folders, or in 23 each.
+    with pytest.raises(wire.WireError, match="larger than"):
+        await wire.receive_files(reader, tmp_path / "in", max_bytes=999 * 4096)
+    made = sum(len(folders) + len(files) for _, folders, files in os.walk(tmp_path / "in"))
+    assert made <= 999
+
+
+async def test_a_connection_that_does_not_read_is_cut_off(
+    make_gate: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What was not sent stays in the gate's memory for as long as the connection is open."""
+    monkeypatch.setattr("lawc.healer.gate.ASK_SECONDS", 0.05)
+    monkeypatch.setattr("lawc.healer.gate.CLOSE_SECONDS", 0.05, raising=False)
+    docker = Recorder("import sys; sys.stdout.write('x' * 3_000_000)")
+    here = make_gate(docker, replay_seconds=0.3)
+    async with here.running() as socket:
+        reader, writer = await asyncio.open_unix_connection(socket)
+        reader._transport.pause_reading()  # type: ignore[attr-defined]
+        await wire.send_json(writer, wire.REQUEST, REPLAY)
+        await wire.send(writer, wire.FILES_END)
+        await until(lambda: docker.started)
+        await until(lambda: not here.gate._connections)
+        await asyncio.sleep(0.05)
+        waiting = [
+            thing
+            for thing in gc.get_objects()
+            if type(thing).__name__ == "_SelectorSocketTransport"
+            and thing.get_extra_info("sockname") == str(socket)
+            and thing.get_write_buffer_size() > 0
+        ]
+        assert waiting == []
+        writer.close()
+
+
 async def test_the_worker_sends_no_links(make_gate: Make, tmp_path: Path) -> None:
     request = session(tmp_path)
     (request.bundle_dir / "disk").symlink_to("/")
@@ -510,6 +568,139 @@ async def test_the_money_is_set_aside_on_the_disk_before_the_first_container(
     assert here.ledger.month_usd() == Decimal("1.25")
 
 
+def spent(usd: str, event: str = "stopped") -> bytes:
+    return json.dumps({"event": event, "committed_usd": usd}).encode() + b"\n"
+
+
+@pytest.mark.parametrize("when", ["at the end", "in a sweep"])
+@pytest.mark.parametrize(
+    "log",
+    [
+        spent("0.01", "forwarded"),  # the disk was full, and the lines after this one are lost
+        spent("0.01") + spent("0.02", "admitted"),
+        spent("0.01") + b'{"event": "stop',
+        spent("NaN"),
+        spent("-1"),
+        b'{"event": "stopped"}\n',
+        b"",
+    ],
+)
+async def test_without_the_last_line_of_the_proxy_the_whole_hold_counts(
+    make_gate: Make, tmp_path: Path, log: bytes, when: str
+) -> None:
+    """Docker drops lines when the disk is full, and `docker logs` does not say so."""
+    docker = Recorder("print('{}')", logs=LISTENING + log)
+    here = make_gate(docker, sweep_seconds=3600)
+    if when == "in a sweep":
+        names = here.containers.names(KEY)
+        docker.there = {names.proxy: KEY, names.volume: KEY}
+        here.ledger.hold(KEY)
+    async with here.running():
+        if when == "at the end":
+            result = await worker(here).run(session(tmp_path), _sandbox.FakeTools())
+            assert (result.spent_usd, result.use) == (None, None)  # the worker counts $5 too
+        assert (here.ledger.month_usd(), here.ledger.held()) == (5, set())
+    assert docker.there == {}
+
+
+@pytest.mark.parametrize("when", ["at the end", "in a sweep"])
+@pytest.mark.parametrize("how", ["kill hangs", "stop hangs", "it still runs", "ps hangs"])
+async def test_a_container_that_may_still_run_costs_the_whole_hold(
+    make_gate: Make, tmp_path: Path, how: str, when: str
+) -> None:
+    class Hangs(Recorder):
+        async def run(self, args: Sequence[str], **options: Any) -> DockerResult:
+            if f"{args[0]} hangs" == how and "--all" not in args:
+                raise SandboxError(f"docker {args[0]} timed out after 15 s")
+            return await super().run(args, **options)
+
+        def running(self) -> bytes:
+            return b"4fe1\n" if how in {"kill hangs", "it still runs"} else b""
+
+    docker = Hangs("print('{}')")
+    here = make_gate(docker, sweep_seconds=3600)
+    if when == "in a sweep":
+        names = here.containers.names(KEY)
+        docker.there = {names.proxy: KEY, names.runner: KEY, names.volume: KEY}
+        here.ledger.hold(KEY)
+    async with here.running():
+        if when == "at the end":
+            result = await worker(here).run(session(tmp_path), _sandbox.FakeTools())
+            assert result.spent_usd is None
+        assert (here.ledger.month_usd(), here.ledger.held()) == (5, set())
+    if how == "kill hangs":  # and the proxy is asked to stop all the same
+        assert "stop" in [call[0] for call in docker.calls]
+
+
+async def test_the_runner_ends_then_the_proxy_and_only_then_the_money_is_counted(
+    make_gate: Make, tmp_path: Path
+) -> None:
+    docker = Recorder("print('{}')")
+    here = make_gate(docker)
+    async with here.running():
+        await worker(here).run(session(tmp_path), _sandbox.FakeTools())
+    names = here.containers.names(KEY)
+    ends = [call for call in docker.calls if call[0] in {"kill", "stop", "logs", "rm"}][-4:]
+    assert [(call[0], call[-1]) for call in ends] == [
+        ("kill", names.runner),
+        ("stop", names.proxy),
+        ("logs", names.proxy),
+        ("rm", names.replay),
+    ]
+    assert here.ledger.month_usd() == Decimal("1.25")
+
+
+async def test_a_gate_that_stops_while_it_counts_finishes_the_count(
+    make_gate: Make, tmp_path: Path
+) -> None:
+    ending, go_on = asyncio.Event(), asyncio.Event()
+
+    class Slow(Recorder):
+        async def run(self, args: Sequence[str], **options: Any) -> DockerResult:
+            if args[0] in {"kill", "stop"}:
+                ending.set()
+                await go_on.wait()
+            return await super().run(args, **options)
+
+    docker = Slow("print('{}')")
+    here = make_gate(docker)
+    async with here.running():
+        running = asyncio.create_task(worker(here).run(session(tmp_path), _sandbox.FakeTools()))
+        await ending.wait()
+        asyncio.get_running_loop().call_later(0.3, go_on.set)  # the gate is told to stop first
+    assert (here.ledger.month_usd(), here.ledger.held()) == (Decimal("1.25"), set())
+    assert docker.there == {}
+    await running
+
+
+async def test_a_proxy_that_cannot_say_what_it_cost_starts_no_session(
+    make_gate: Make, tmp_path: Path
+) -> None:
+    """An image older than the gate: every session would count as $5."""
+    docker = Recorder(logs=b'{"event": "listening", "committed_usd": "0"}\n')
+    here = make_gate(docker)
+    async with here.running():
+        result = await worker(here).run(session(tmp_path), _sandbox.FakeTools())
+    assert "older than the agent gate" in result.detail and "proxy:test" in result.detail
+    assert result.spent_usd == 0 == here.ledger.month_usd()
+    assert len(docker.started) == 1  # the proxy only
+
+
+async def test_a_refusal_after_the_start_is_not_free(tmp_path: Path, make_gate: Make) -> None:
+    """The worker counts $0 only when nothing started."""
+    here = make_gate(Recorder())
+
+    async def odd(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        for event in ("accepted", "started", "refused"):
+            await wire.send_json(writer, wire.EVENT, {"event": event, "why": "no"})
+        await reader.read()
+        writer.close()
+
+    async with await asyncio.start_unix_server(odd, here.socket):
+        result = await worker(here).run(session(tmp_path), _sandbox.FakeTools())
+    assert result.status is SessionStatus.FAILED and result.spent_usd is None
+
+
 async def test_a_count_that_cannot_be_read_starts_no_session(
     make_gate: Make, tmp_path: Path
 ) -> None:
@@ -620,6 +811,45 @@ async def test_a_gate_that_stops_ends_the_session_first(make_gate: Make, tmp_pat
     result = await running
     assert result.status is SessionStatus.FAILED and "went away" in result.detail
     assert result.spent_usd is None  # the worker does not know, and charges the whole cap
+
+
+@pytest.mark.parametrize("which", ["proxy", "runner"])
+async def test_a_gate_that_stops_while_a_container_starts_leaves_none(
+    make_gate: Make, tmp_path: Path, which: str
+) -> None:
+    """Docker goes on making a container when the command that asked for it is killed. One that
+    is not there yet cannot be removed, so the gate waits until it is."""
+    starting = asyncio.Event()
+
+    class Slow(Recorder):
+        made_at = 0.0
+
+        async def run(self, args: Sequence[str], **options: Any) -> DockerResult:
+            loop = asyncio.get_running_loop()
+            if which == "proxy" and args[0] == "run":
+                starting.set()
+                loop.call_later(0.4, self._made, list(args))
+                await asyncio.sleep(0.5)
+                return DockerResult(0, b"", b"")
+            if args[0] == "inspect" and args[-1] not in self.there:
+                return DockerResult(1, b"", b"No such object")
+            return await super().run(args, **options)
+
+        async def start(self, args: Sequence[str]) -> asyncio.subprocess.Process:
+            process = await DockerCLI.start(self, ["-c", self.runner])
+            asyncio.get_running_loop().call_later(0.4, self._made, list(args))
+            starting.set()
+            return process
+
+    docker = Slow()
+    here = make_gate(docker)
+    async with here.running():
+        running = asyncio.create_task(worker(here).run(session(tmp_path), _sandbox.FakeTools()))
+        await starting.wait()
+    await asyncio.sleep(0.6)
+    assert docker.there == {}
+    with contextlib.suppress(GateRefusedError):
+        await running
 
 
 async def test_what_an_earlier_gate_left_is_counted_and_removed_first(make_gate: Make) -> None:

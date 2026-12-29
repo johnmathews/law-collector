@@ -29,7 +29,7 @@ import subprocess
 import tempfile
 import time
 import uuid
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -69,6 +69,8 @@ MODEL = "claude-opus-5-5"
 # A key made up for this run, never a real one: the proxy holds it, the runner must not.
 FAKE_KEY = f"sk-ant-fake-{secrets.token_hex(24)}"
 PYTHON = "/opt/runner/bin/python"
+# How the proxy names the calls and their tokens in its last line, in the order of `ModelUse`.
+USE = ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 
 
 def _load_gated() -> ModuleType:
@@ -702,8 +704,8 @@ def test_proxy_refuses_every_other_host(
     # The proxy logged each refusal and metered both answers.
     logged = json_lines(docker_ok("logs", names.proxy))
     assert sum(1 for e in logged if e.get("event") == "refused") == len(REFUSED)
-    asyncio.run(sandbox.halt(names))
-    spent, _ = asyncio.run(sandbox.account(names))
+    assert asyncio.run(sandbox.halt(names))
+    spent, use = asyncio.run(sandbox.account(names))
     # Each stub answer: 1000 input, 200 cache-write, 3000 cache-read, 50 output tokens.
     one = (
         Decimal(1000) * 4
@@ -712,6 +714,7 @@ def test_proxy_refuses_every_other_host(
         + Decimal(50) * 20
     ) / 10**6
     assert spent == 3 * one
+    assert use == dict(zip(USE, (3, 3000, 150, 9000, 600), strict=True))
 
 
 # --- 3. the key never enters the runner: a whole session, end to end ---------------- #
@@ -1114,6 +1117,89 @@ def test_the_meter_reads_a_plain_json_answer_and_notices_a_missing_usage() -> No
     assert not broken.final  # the proxy then charges the request's worst case
 
 
+# The proxy as a program, with a port of this machine in the place of api.anthropic.com.
+PROXY_PROGRAM = f"""
+import sys
+sys.path.insert(0, {str(ROOT / "agent" / "egress-proxy")!r})
+import proxy
+proxy.UPSTREAM_HOST, proxy.UPSTREAM_PORT = "127.0.0.1", int(sys.argv[1])
+sys.exit(proxy.main(sys.argv[2:]))
+"""
+
+
+@pytest.mark.parametrize("in_flight", [0, 2])
+async def test_the_proxy_s_last_line_is_its_total_when_it_is_stopped(
+    tmp_path: Path, in_flight: int
+) -> None:
+    """The gate counts the money only by this line: a log that ends otherwise lost something."""
+
+    async def never_answers(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read()
+        writer.close()
+
+    folder = Path(tempfile.mkdtemp(prefix="lawcproxy", dir="/tmp"))
+    socket, key = folder / "p.sock", folder / "key"
+    key.write_text("sk-ant-fake")
+    server = await asyncio.start_server(never_answers, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    process = await asyncio.create_subprocess_exec(
+        _python(), "-c", PROXY_PROGRAM, str(port), "--socket", str(socket),
+        "--key-file", str(key), "--model", MODEL, "--session-cap-usd", "5",
+        stdout=asyncio.subprocess.PIPE,
+    )  # fmt: skip
+    assert process.stdout is not None
+    writers = []
+    try:
+        async with asyncio.timeout(20):
+            listening = json.loads(await process.stdout.readline())
+            assert (listening["event"], listening["last_line"]) == ("listening", "stopped")
+            worst = Decimal(0)
+            for _ in range(in_flight):
+                _, writer = await asyncio.open_unix_connection(socket)
+                writer.write(http("/v1/messages", messages()).encode("latin-1"))
+                writers.append(writer)
+                admitted = json.loads(await process.stdout.readline())
+                assert admitted["event"] == "admitted"
+                worst += Decimal(admitted["worst_usd"])
+            process.terminate()
+            rest = json_lines(await process.stdout.read())
+            assert await process.wait() == 0
+    finally:
+        if process.returncode is None:
+            process.kill()
+        for writer in writers:
+            writer.close()
+        server.close()
+        shutil.rmtree(folder)
+    assert [line["event"] for line in rest] == ["stopped"]
+    assert Decimal(rest[0]["committed_usd"]) == worst
+    assert (worst > 0) == (in_flight > 0)
+    assert rest[0]["use"] == dict.fromkeys(USE, 0)
+
+
+async def test_the_proxy_adds_up_the_calls_and_their_tokens() -> None:
+    made = proxy.Proxy(key="k", model=MODEL, cap_usd=Decimal(5), ssl_context=None)
+    use = {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 300}
+    answers = [
+        ("/v1/messages", {**use, "cache_creation_input_tokens": 20}),
+        ("/v1/messages?beta=true", {**use, "cache_creation": {"x": 1}}),
+        ("/v1/messages", {}),  # an answer without its usage is a call too
+        ("/v1/messages/count_tokens", {"input_tokens": 999}),  # free, and answers nothing
+    ]
+    for target, usage in answers:
+
+        async def forward(*_: Any, usage: Any = usage) -> Any:
+            return Decimal("0.1"), 200, usage, True
+
+        made.forward = forward
+        body = json.dumps(messages()).encode()
+        reader = asyncio.StreamReader()
+        reader.feed_data(body)
+        headers = [("host", "localhost"), ("content-length", str(len(body)))]
+        await made.route(proxy.Request(method="POST", target=target, headers=headers), reader, None)
+    assert made.use == dict(zip(USE, (3, 20, 10, 600, 20), strict=True))
+
+
 async def test_the_request_reader_refuses_malformed_heads() -> None:
     async def read(raw: bytes) -> Any:
         reader = asyncio.StreamReader(limit=proxy.MAX_HEADER_BYTES)
@@ -1357,10 +1443,11 @@ def test_the_runner_refuses_symbolic_links_in_a_patch(tmp_path: Path) -> None:
 # --- in-process: the host's end of the channel, with a fake Docker ------------------- #
 
 
+LISTENING = b'{"event": "listening", "last_line": "stopped", "committed_usd": "0"}\n'
 PROXY_LOGS = (
-    b'{"event": "listening", "spent_usd": "0", "committed_usd": "0"}\n'
-    b'{"event": "admitted", "spent_usd": "0", "committed_usd": "0.65"}\n'
+    LISTENING + b'{"event": "admitted", "spent_usd": "0", "committed_usd": "0.65"}\n'
     b'{"event": "forwarded", "spent_usd": "0.25", "committed_usd": "0.25"}\n'
+    b'{"event": "stopped", "spent_usd": "0.25", "committed_usd": "0.25"}\n'
 )
 
 
@@ -1396,7 +1483,8 @@ class FakeDocker(DockerCLI):
         if args[0] == "logs":
             if self.runner_started and self.final_logs_error is not None:
                 raise self.final_logs_error
-            return DockerResult(0, self.proxy_logs, b"")
+            lines = self.proxy_logs.splitlines(keepends=True)
+            return DockerResult(0, b"".join(lines[-1:] if "--tail" in args else lines), b"")
         if args[0] == "inspect":
             return DockerResult(0, self.proxy_running + b"\n", b"")
         return DockerResult(0, b"", b"")
@@ -1405,11 +1493,6 @@ class FakeDocker(DockerCLI):
         self.calls.append(list(args))
         self.runner_started = True
         return await super().start(["-c", self.runner])
-
-    async def lines(self, args: Sequence[str], *, timeout: float = 60) -> AsyncIterator[bytes]:
-        logs = await self.run(args)
-        for line in logs.stdout.splitlines(keepends=True):
-            yield line
 
 
 def last(commands: list[str], command: str) -> int:
@@ -1494,9 +1577,10 @@ async def test_a_session_runs_over_the_channel_and_cleans_up(tmp_path: Path) -> 
     commands = [call[0] for call in docker.calls]
     assert commands[:2] == ["volume", "run"]
     names = sandbox.containers.names(request.session_key)
-    # The proxy is killed before its log is read, so nothing can start after the count.
-    assert ["kill", names.runner, names.proxy] in docker.calls
-    assert last(commands, "kill") < last(commands, "logs") < last(commands, "rm")
+    # The proxy has ended before its log is read, so nothing can start after the count.
+    assert ["kill", names.runner] in docker.calls
+    order = [last(commands, command) for command in ("kill", "stop", "logs", "rm")]
+    assert order == sorted(order)
     assert ["rm", "--force", names.runner, names.proxy, names.replay] in docker.calls
     assert docker.calls[-1][:3] == ["volume", "rm", "--force"]
 
@@ -1574,64 +1658,32 @@ async def test_a_proxy_that_never_listens_fails_the_session(tmp_path: Path) -> N
     assert result.status is SessionStatus.FAILED and "docker volume failed" in result.detail
 
 
-async def test_the_spend_is_the_proxy_s_last_committed_amount(tmp_path: Path) -> None:
-    """Spent plus the worst case of every request still in flight when the proxy stopped."""
-    logs = b"\n".join(
-        [
-            b'{"event": "listening", "spent_usd": "0", "committed_usd": "0"}',
-            b"not json",
-            b'{"event": "admitted", "id": 1, "spent_usd": "0", "committed_usd": "0.4"}',
-            b'{"event": "forwarded", "id": 1, "spent_usd": "0.01", "committed_usd": "0.01"}',
-            b'{"event": "admitted", "id": 2, "spent_usd": "0.01", "committed_usd": "0.41"}',
-            b'{"event": "refused", "spent_usd": "0.01", "committed_usd": "NaN"}',
-            b'{"event": "refused", "spent_usd": "0.01", "committed_usd": "-3"}',
-            b'["a list"]',
-        ]
-    )
-
-    async def spend(docker: FakeDocker) -> Decimal | None:
+async def test_the_spend_and_the_tokens_come_from_the_last_line_of_the_proxy(
+    tmp_path: Path,
+) -> None:
+    async def account(docker: FakeDocker) -> Any:
         containers = fake_sandbox(docker, tmp_path).containers
-        spent, _ = await containers.account(containers.names("k"))
-        assert spent is None or isinstance(spent, Decimal)
-        return spent
+        return await containers.account(containers.names("k"))
 
-    # Request 2 never finished: it counts at its worst case.
-    assert await spend(FakeDocker(HAPPY, proxy_logs=logs)) == Decimal("0.41")
-    assert await spend(FakeDocker(HAPPY, proxy_logs=b"Traceback: boom\n")) is None
-    # A proxy image older than this host logs no committed amount: the spend is unknown,
-    # so the caller charges the whole reservation rather than the metered spend alone.
-    older = b'{"event": "forwarded", "spent_usd": "0.5"}\n{"event": "x", "committed_usd": "lots"}\n'
-    assert await spend(FakeDocker(HAPPY, proxy_logs=older)) is None
-    assert await spend(FakeDocker(HAPPY, failing=("logs",))) is None
+    def logs(**last_line: Any) -> bytes:
+        line = {"event": "stopped", "spent_usd": "0.01", "committed_usd": "0.41", **last_line}
+        return PROXY_LOGS + json.dumps(line).encode() + b"\n"
 
-
-async def test_the_calls_and_tokens_come_from_the_log_of_the_proxy(tmp_path: Path) -> None:
-    def forwarded(path: str, usage: Any) -> bytes:
-        line = {"event": "forwarded", "path": path, "usage": usage, "committed_usd": "0.4"}
-        return json.dumps(line).encode()
-
-    use = {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 300}
-    logs = b"\n".join(
-        [
-            b'{"event": "listening", "committed_usd": "0"}',
-            b'{"event": "admitted", "path": "/v1/messages", "committed_usd": "0.4"}',
-            forwarded("/v1/messages", {**use, "cache_creation_input_tokens": 20}),
-            forwarded("/v1/messages?beta=true", {**use, "service_tier": "standard"}),
-            forwarded("/v1/messages", {"input_tokens": "many", "output_tokens": -4}),
-            forwarded("/v1/messages", None),
-            forwarded("/v1/messages/count_tokens", {"input_tokens": 999}),
-        ]
-    )
-    sandbox = fake_sandbox(FakeDocker(HAPPY, proxy_logs=logs), tmp_path)
-    containers = sandbox.containers
-    spent, use_ = await containers.account(containers.names("k"))
-    assert spent == Decimal("0.4")
-    found = ModelUse(**use_)
-    assert found == ModelUse(4, 20, 10, 600, 20)
-    result = await sandbox.run(fake_request(tmp_path), FakeTools())
-    assert result.use == found
-    nothing = fake_sandbox(FakeDocker(HAPPY, failing=("logs",)), tmp_path).containers
-    assert await nothing.account(nothing.names("k")) == (None, None)
+    use = dict(zip(USE, (4, 20, 10, 600, 20), strict=True))
+    # Spent, plus the worst case of every request still in flight.
+    good = FakeDocker(HAPPY, proxy_logs=logs(use=use))
+    assert await account(good) == (Decimal("0.41"), use)
+    result = await fake_sandbox(good, tmp_path).run(fake_request(tmp_path), FakeTools())
+    assert (result.spent_usd, result.use) == (Decimal("0.41"), ModelUse(4, 20, 10, 600, 20))
+    # Tokens that make no sense are not known. The money is.
+    odd: Any
+    for odd in (None, [], {}, {**use, "calls": -1}, {**use, "calls": "4"}, {**use, "calls": True}):
+        assert await account(FakeDocker(HAPPY, proxy_logs=logs(use=odd))) == (Decimal("0.41"), None)
+    more = FakeDocker(HAPPY, proxy_logs=logs(use={**use, "x": 1}))
+    assert await account(more) == (Decimal("0.41"), use)
+    for text in (b"Traceback: boom\n", b"", logs(event="refused"), logs(committed_usd="lots")):
+        assert await account(FakeDocker(HAPPY, proxy_logs=text)) == (None, None)
+    assert await account(FakeDocker(HAPPY, failing=("logs",))) == (None, None)
 
 
 async def test_each_step_is_handed_over_as_it_comes_in(tmp_path: Path) -> None:

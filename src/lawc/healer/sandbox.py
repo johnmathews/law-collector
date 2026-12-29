@@ -218,6 +218,9 @@ class GateCall:
             msg = "it closed the connection"
             raise wire.WireError(msg)
         event = self._event(message)
+        if event.get("event") == "refused":
+            msg = f"the agent gate refused: {str(event.get('why'))[:1000]}"
+            raise GateRefusedError(msg)
         if event.get("event") == "ended":
             self.ended = event
         elif event.get("event") != expected:
@@ -227,11 +230,7 @@ class GateCall:
     @staticmethod
     def _event(message: tuple[bytes, bytes]) -> dict[str, Any]:
         kind, payload = message
-        event = wire.as_object(payload) if kind == wire.EVENT else {}
-        if event.get("event") == "refused":
-            msg = f"the agent gate refused: {str(event.get('why'))[:1000]}"
-            raise GateRefusedError(msg)
-        return event
+        return wire.as_object(payload) if kind == wire.EVENT else {}
 
     async def send(self, data: bytes) -> None:
         await wire.send(self._writer, wire.INPUT, data)

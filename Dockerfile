@@ -80,7 +80,7 @@ RUN groupadd --system --gid 10001 lawc \
     && install -d -o lawc-gate -g lawc -m 0750 /run/agent-gate
 
 # The `docker` program, for the agent gate. Without Docker's socket it can do nothing, and
-# only the gate gets that (deploy/compose.prod.yml).
+# only the gate gets that (deploy/compose.agent-gate.yml).
 COPY --from=docker:29.0.1-cli /usr/local/bin/docker /usr/local/bin/docker
 
 COPY --from=build /app/.venv /app/.venv
