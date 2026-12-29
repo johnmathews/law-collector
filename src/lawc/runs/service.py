@@ -97,8 +97,10 @@ from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, MemoryPace, Pace, Pati
 from lawc.fetch.result import Integrity
 from lawc.fetch.shared import SharedPace
 from lawc.runs.cancel import RunCancelledError
+from lawc.runs.failures import PARSE_STAGES, too_large
 from lawc.runs.fetch_state import DbFetchState
 from lawc.runs.locking import SourceBusyError, SourceLock, source_lock
+from lawc.runs.look_back import LookedBack, look_back
 
 log = logging.getLogger("lawc.runs")
 
@@ -119,7 +121,6 @@ MAX_FAILED_SNAPSHOTS = 10_000
 """Parse failures whose `(expression_native_id, raw_sha256)` a run keeps for a re-parse."""
 PROGRESS_EVERY = 1000
 """Discovered documents between two progress lines of a run."""
-PARSE_STAGES = frozenset({"parse", "invalid_document"})
 ABANDONED = "abandoned: the process running it ended before it finished"
 
 
@@ -324,6 +325,7 @@ class _Tally:
     failures: Counter[str] = field(default_factory=Counter)
     failed_documents: list[dict[str, Any]] = field(default_factory=list)
     failed_snapshots: list[list[str | None]] = field(default_factory=list)
+    too_large: list[str] = field(default_factory=list)
     blanks: dict[str, list[int]] = field(default_factory=dict)
     progress_logged: int = 0
     still_ours: Callable[[], Awaitable[None]] | None = None
@@ -359,6 +361,13 @@ class _Tally:
             and len(self.failed_snapshots) < MAX_FAILED_SNAPSHOTS
         ):
             self.failed_snapshots.append([ref.expression_native_id, raw_sha256])
+        if (
+            stage == "fetch"
+            and too_large(reason)
+            and ref.expression_native_id is not None
+            and len(self.too_large) < MAX_FAILED_SNAPSHOTS
+        ):
+            self.too_large.append(ref.expression_native_id)
 
     def note_version(self, version: str | None) -> None:
         if version is not None:
@@ -376,6 +385,20 @@ class _Tally:
         config = self.source.config
         known = set(config.schema_versions) | set(config.refused_schema_versions)
         return {v: n for v, n in sorted(self.schema_versions.items()) if v not in known}
+
+    def looking_back(self) -> "_Tally":
+        """A tally for the look-back: it knows what this one saw, and counts apart."""
+        return _Tally(self.source, self.run_id, self.sink, self.seen, still_ours=self.still_ours)
+
+    def add_look_back(self, back: "_Tally") -> None:
+        """Count the look-back's files where the health rules judge what a file holds (blank
+        fields, schema versions). Its volume and its failures stay apart."""
+        self.schema_versions.update(back.schema_versions)
+        for path, (blank, total) in back.blanks.items():
+            counts = self.blanks.setdefault(path, [0, 0])
+            counts[0] += blank
+            counts[1] += total
+        self.too_large += back.too_large
 
     def log_progress(self, extra_counts: Callable[[], dict[str, int]] | None) -> None:
         """One INFO line each `PROGRESS_EVERY` discovered documents: a run of days shows
@@ -712,6 +735,7 @@ def _stats(
         "failures": dict(tally.failures),
         "failed_documents": tally.failed_documents,
         "failed_snapshots": tally.failed_snapshots,
+        "too_large": tally.too_large,
         "required_fields": {
             path: {"blank": blank, "total": total} for path, (blank, total) in tally.blanks.items()
         },
@@ -783,6 +807,51 @@ def _why_stopped(error: Exception) -> dict[str, str]:
             return {"stopped": "pause", "stopped_host": error.host}
         case _:
             return {}
+
+
+async def _look_back(
+    env: RunEnvironment, source_id: int, collector: BaseCollector, tally: _Tally
+) -> dict[str, Any]:
+    """Look back after the normal documents (`lawc.runs.look_back`), for `run.stats`."""
+    back, before = tally.looking_back(), Counter(collector.skipped)
+    try:
+        looked: LookedBack = await look_back(
+            collector,
+            env.session_factory,
+            source_id,
+            partial(back.handle, collector),
+            tried={document for _, _, document, _, _ in tally.seen},
+        )
+    finally:
+        tally.add_look_back(back)
+    stats: dict[str, Any] = {
+        "since": looked.since.isoformat(),
+        "works": looked.works,
+        "skipped": dict(Counter(collector.skipped) - before),
+        "found": looked.found,
+        "collected": back.parsed,
+        "failed": back.failed,
+        "failures": dict(back.failures),
+        "refused_before": looked.refused_before,
+        "works_waiting": looked.works_waiting,
+        "failed_documents": back.failed_documents,
+        "failed_snapshots": back.failed_snapshots,
+    }
+    if looked.error is not None:
+        stats["error"] = looked.error[:500]
+    log.info(
+        "looked back to %s: %d works read, %d documents without a row, %d collected, %d failed, "
+        "%d refused before, %d works wait for the next run",
+        looked.since,
+        looked.works,
+        looked.found,
+        back.parsed,
+        back.failed,
+        looked.refused_before,
+        looked.works_waiting,
+        extra={"source": collector.config.key, "run_id": tally.run_id},
+    )
+    return stats
 
 
 async def _references(
@@ -861,6 +930,7 @@ async def run_source(
         still_ours = partial(_still_ours, env, lock, run_id)
         tally = _Tally(source=source, run_id=run_id, sink=sink, still_ours=still_ours)
         http: SourceHttp | None = None
+        looked: dict[str, Any] = {}
         status, error = RunStatus.SUCCEEDED, None
         stopped: dict[str, str] = {}
         ending: BaseException | None = None
@@ -885,6 +955,10 @@ async def run_source(
                 async for ref in _references(collector, kind, since, window, route, works):
                     await tally.handle(collector, ref)
                     tally.log_progress(env.progress)
+                if collector.skipped is not None:
+                    looked["skipped"] = dict(collector.skipped)
+                if kind is not RunKind.BACKFILL and source.config.schedule.look_back_days:
+                    looked["look_back"] = await _look_back(env, source_id, collector, tally)
             await still_ours()  # before the row says that it can be published
         except (asyncio.CancelledError, KeyboardInterrupt, RunCancelledError) as stop:
             status, error, ending = RunStatus.CANCELLED, "cancelled", stop
@@ -895,7 +969,7 @@ async def run_source(
             if http is not None and isinstance(caught, FetchStoppedError):
                 _count_not_sent(http, caught)
 
-        stats = _stats(env, tally, http, route_name, since, window, works) | stopped
+        stats = _stats(env, tally, http, route_name, since, window, works) | looked | stopped
         try:
             await _finish_run(env, run_id, status, tally, stats, error)
         except RunCancelledError as by_hand:
@@ -948,6 +1022,7 @@ async def run_source(
 
 
 __all__ = [
+    "PARSE_STAGES",
     "CollectingSink",
     "DocumentRefusedError",
     "DocumentSink",

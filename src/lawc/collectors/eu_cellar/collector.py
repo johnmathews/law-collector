@@ -51,10 +51,12 @@ from lawc.collectors.base import (
     Fetched,
     FetchFailedError,
     ListedWork,
+    LookBackBatch,
     NormalizedDocument,
     ParseError,
     RawSnapshot,
     Route,
+    SourceHttp,
 )
 from lawc.collectors.eu_cellar.classify import (
     DELETE_NOTIFICATION,
@@ -90,6 +92,7 @@ from lawc.collectors.eu_cellar.sparql import (
 from lawc.collectors.eu_cellar.sparql import cellar_id as cellar_id_of
 from lawc.collectors.eu_cellar.xhtml import is_xhtml_zip
 from lawc.collectors.metrics import SKIPPED
+from lawc.collectors.source_config import SourceConfig
 
 log = logging.getLogger("lawc.collectors.eu_cellar")
 
@@ -146,6 +149,13 @@ class EuCellarCollector(BaseCollector):
     seconds_per_document = SECONDS_PER_DOCUMENT
     stored_snapshot_media_type = "application/zip"  # with the next three: PairsStoredSnapshots
 
+    def __init__(self, config: SourceConfig, http: SourceHttp) -> None:
+        super().__init__(config, http)
+        self._skipped: Counter[str] = Counter()
+        self.skipped = self._skipped
+        self._read: set[str] = set()
+        """The works that `discover` read, or knows as deleted: `look_back` leaves them out."""
+
     def countable_routes(self) -> Sequence[str]:
         return tuple(SCOPED_ROUTES)
 
@@ -198,10 +208,29 @@ class EuCellarCollector(BaseCollector):
         async for cellar_id, modified in self._sweep(since, None):
             if cellar_id not in deleted:
                 candidates.setdefault(cellar_id, modified)
+        self._read = deleted | candidates.keys()
         refs = await self._references(candidates, chosen, skipped, labels)
         self._count(skipped, chosen)
         for ref in refs:
             yield ref
+
+    async def look_back(self, since: datetime) -> AsyncIterator[LookBackBatch]:
+        """The works of the three classes changed since `since`, by the sweep's query, a
+        metadata batch at a time (docs/sources/eu-cellar.md §3.1). The feed is not read: it
+        names the same works by the day of a notice, and a work that is complete again may
+        get none."""
+        changed = [
+            (modified or since, work)
+            async for work, modified in self._sweep(since, None)
+            if work not in self._read
+        ]
+        works = [work for _, work in sorted(changed)]
+        for start in range(0, len(works), METADATA_BATCH):
+            batch = works[start : start + METADATA_BATCH]
+            skipped: Counter[tuple[str, str]] = Counter()
+            refs = await self._references(dict.fromkeys(batch), SPARQL, skipped, {})
+            self._count(skipped, SPARQL)
+            yield LookBackBatch(len(batch), len(works) - start - len(batch), refs)
 
     async def backfill(
         self, start: date, end: date, *, route: str | None = None
@@ -372,6 +401,7 @@ class EuCellarCollector(BaseCollector):
     def _count(self, skipped: Counter[tuple[str, str]], route: str) -> None:
         for (reason, label), count in sorted(skipped.items()):
             SKIPPED.labels(source=self.config.key, reason=reason, collection=label).inc(count)
+            self._skipped[reason] += count
         if skipped:
             log.info(
                 "skipped %d works: %s",

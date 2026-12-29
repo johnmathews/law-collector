@@ -677,6 +677,30 @@ class CollectsNamedWorks(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class LookBackBatch:
+    """Some works that a look-back read again (`LooksBack`)."""
+
+    works: int
+    """How many works were read for this batch."""
+    left: int
+    """How many are still to be read after it."""
+    refs: Sequence[DocRef]
+    """Their documents. Each names its `expression_native_id`."""
+
+
+@runtime_checkable
+class LooksBack(Protocol):
+    """Optional: a collector that can read again the works that changed some time ago, for a
+    source that may describe a work incompletely at first (`schedule.look_back_days`,
+    `lawc.runs.look_back`)."""
+
+    def look_back(self, since: datetime) -> AsyncIterator[LookBackBatch]:
+        """The documents of the works changed since `since`, the oldest change first, without
+        the works that this collector's `discover` read already. It withdraws nothing."""
+        ...
+
+
 @runtime_checkable
 class DescribesFromStorage(Protocol):
     """Optional: a collector that can make the reference of a document it collected before
@@ -721,6 +745,9 @@ class BaseCollector(ABC):
     def __init__(self, config: "SourceConfig", http: SourceHttp) -> None:
         self.config = config
         self.http = http
+        self.skipped: Counter[str] | None = None
+        """Works that discovery saw and left out, per reason, for the run's row. None: this
+        collector does not say, which is not the same as none skipped."""
 
     @abstractmethod
     def routes(self) -> Sequence[Route]:

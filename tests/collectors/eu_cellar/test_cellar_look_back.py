@@ -1,0 +1,213 @@
+"""W71: the EU's daily run looks back 14 days.
+
+The recorded answers are of one work, the consolidated text 02017A1207(01)-20260609, as the
+EU's search described it on 28 December 2026 at 08:35 CET (complete) and at 12:45 CET
+(without titles and text formats). Its modification date is the same in both, so no search
+by that date leads back to it. The answers are trimmed to this work's rows.
+"""
+
+import json
+from collections.abc import AsyncIterator, Callable
+from datetime import UTC, datetime, time, timedelta
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+from lawc.blobstore import InMemoryBlobStore
+from lawc.collectors.base import LookBackBatch
+from lawc.collectors.registry import RegisteredSource
+from lawc.db.models import Expression, Run, RunVerdict
+from lawc.db.session import create_session_factory
+from lawc.fetch import ManualClock
+from lawc.health import HealthEvaluator
+from lawc.pipeline.service import run_pipeline
+from lawc.runs.service import RunEnvironment
+
+if TYPE_CHECKING:
+    from tests.collectors.eu_cellar.conftest import CellarApi, Kit, MakeCollector
+
+SINCE = datetime(2026, 12, 15, tzinfo=UTC)
+SWEEP = "2026-12-15T00:00:00+00:00"
+REAL = "341db9b6-c720-11f1-a77b-01aa75ed71a1"
+NOTICE = "006550d7-f504-11f1-a9c0-01aa75ed71a1"  # an OJ C notice, four languages
+GERMAN = "7091b475-f503-11f1-a9c0-01aa75ed71a1"  # a corrigendum, German only
+NO_CELEX = "01d045f0-f49f-11f1-a9c0-01aa75ed71a1"  # a consolidation without a CELEX
+
+
+def uuid(number: int) -> str:
+    return f"00000000-0000-4000-8000-{number:012x}"
+
+
+def changed(kit: "type[Kit]", works: dict[str, str]) -> bytes:
+    """A page of the search by modification date: each work with its date."""
+    return kit.sparql_answer(
+        [
+            {
+                "work": {"type": "uri", "value": f"{kit.cellar}{work}"},
+                "modified": {"type": "literal", "value": f"{day}T10:00:00.000+01:00"},
+            }
+            for work, day in works.items()
+        ]
+    )
+
+
+async def look(collector: Any, since: datetime = SINCE) -> list[LookBackBatch]:
+    return [batch async for batch in collector.look_back(since)]
+
+
+# --- the collector ------------------------------------------------------------------------ #
+
+
+async def test_every_work_changed_since_then_is_read_the_oldest_change_first(
+    kit: "type[Kit]", online: "MakeCollector"
+) -> None:
+    api = kit.recorded_day_api()
+    api.sweeps = {
+        (SWEEP, kit.first): changed(
+            kit, {NOTICE: "2026-12-20", NO_CELEX: "2026-12-16", GERMAN: "2026-12-18"}
+        )
+    }
+    async with online(api) as collector:
+        [batch] = await look(collector)
+        assert dict(collector.skipped) == {"no_celex": 1}
+    assert (batch.works, batch.left) == (3, 0)
+    assert {(ref.hints["cellar_id"], ref.language) for ref in batch.refs} == {
+        (GERMAN, "de"),
+        *((NOTICE, language) for language in ("nl", "en", "de", "fr")),
+    }
+    assert all(ref.expression_native_id for ref in batch.refs)
+    assert set(api.paths()) == {"/webapi/rdf/sparql"}  # not the feed
+
+
+async def test_the_oldest_changes_come_in_the_first_batch(
+    kit: "type[Kit]", online: "MakeCollector"
+) -> None:
+    works = [uuid(number) for number in range(90)]
+    days = {work: f"2026-12-{28 - number // 10:02}" for number, work in enumerate(works)}
+    api = kit.Api(sweeps={(SWEEP, kit.first): changed(kit, days)})
+    async with online(api) as collector:
+        batches = await look(collector)
+    assert [(batch.works, batch.left) for batch in batches] == [(40, 50), (40, 10), (10, 0)]
+    asked = [set(kit.cellar_ids(query)) for query in api.queries("?work ?k ?v WHERE")]
+    assert asked == [set(works[50:]), set(works[10:50]), set(works[:10])]
+
+
+async def test_what_the_run_read_already_is_not_asked_again(
+    kit: "type[Kit]", online: "MakeCollector", pin_now: Callable[[datetime], None]
+) -> None:
+    """Neither a work that discovery collected, nor one that it skipped a moment ago."""
+    api = kit.recorded_day_api()
+    async with online(api) as collector:
+        found = [ref async for ref in collector.discover(datetime(2026, 12, 11, tzinfo=UTC))]
+        asked = {i for query in api.queries("?work ?k ?v WHERE") for i in kit.cellar_ids(query)}
+        assert found
+        assert NO_CELEX in asked
+        api.sweeps[SWEEP, kit.first] = changed(kit, dict.fromkeys(asked, "2026-12-16"))
+        api.requests.clear()
+        assert await look(collector) == []
+    assert api.queries("?work ?k ?v WHERE") == []
+
+
+async def test_a_work_that_the_feed_calls_deleted_is_not_read(
+    kit: "type[Kit]", online: "MakeCollector", pin_now: Callable[[datetime], None]
+) -> None:
+    api = kit.recorded_day_api()
+    deleted = (NOTICE, "2026-12-16T10:00:00.000+01:00", "delete", ["official-journal-act"])
+    api.feed = {1: kit.feed_page([deleted], page=1, more=False)}
+    api.sweeps = {(SWEEP, kit.first): changed(kit, {NOTICE: "2026-12-16"})}
+    async with online(api) as collector:
+        assert [ref async for ref in collector.discover(SINCE)] == []
+        assert await look(collector) == []
+
+
+async def test_discovery_says_how_many_works_it_skipped_and_why(
+    day_api: "CellarApi", online: "MakeCollector", pin_now: Callable[[datetime], None]
+) -> None:
+    async with online(day_api) as collector:
+        _ = [ref async for ref in collector.discover(datetime(2026, 12, 11, tzinfo=UTC))]
+        assert collector.skipped["no_celex"] == 2  # one from the page, one from the sweep
+        assert collector.skipped["out_of_scope_class"] > 1
+
+
+# --- the real case, in whole runs ------------------------------------------------------------ #
+
+
+MakeEnv = Callable[["CellarApi"], RunEnvironment]
+
+
+@pytest.fixture
+async def make_env(fresh_database_url: str) -> AsyncIterator[MakeEnv]:
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    store = InMemoryBlobStore()
+
+    def make(api: "CellarApi") -> RunEnvironment:
+        return RunEnvironment(
+            engine=engine,
+            session_factory=create_session_factory(engine),
+            blobstore=store,
+            transport=api.transport(),
+            clock=ManualClock(),
+        )
+
+    try:
+        yield make
+    finally:
+        await engine.dispose()
+
+
+def the_case(kit: "type[Kit]", name: str) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = json.loads(kit.recorded(name))["results"]["bindings"]
+    return rows
+
+
+async def test_a_work_described_incompletely_for_days_is_collected_when_it_is_complete(
+    kit: "type[Kit]",
+    eu_cellar: RegisteredSource,
+    make_env: MakeEnv,
+) -> None:
+    incomplete = the_case(kit, "sparql-metadata-2026-12-28-1245-incomplete.json")
+    complete = the_case(kit, "sparql-metadata-2026-12-28-0835-complete.json")
+    dates = [
+        row["v"]["value"] for row in (*incomplete, *complete) if row["k"]["value"] == "modified"
+    ]
+    assert dates == ["2026-12-22T19:55:25.833+01:00"] * 2
+
+    # The day of the change: the search by date names the work, and it has no text formats.
+    window = datetime(2026, 12, 21, tzinfo=UTC)
+    page = changed(kit, {REAL: "2026-12-22"})
+    api = kit.Api(rows=incomplete, sweeps={(window.isoformat(), kit.first): page})
+    env = make_env(api)
+    first = await run_pipeline(env, eu_cellar, since=window, verdicts=HealthEvaluator())
+    assert first.publish.verdict is RunVerdict.PUBLISHABLE
+    async with env.session_factory() as session:
+        stats = (await session.get_one(Run, first.run.run_id)).stats
+        assert stats["skipped"] == {"no_text_language": 1}
+        assert (await session.scalars(select(Expression.id))).all() == []
+
+    # Days later: complete, with the same date, so only the look-back's search names it.
+    body = (kit.fixtures / "gdpr_consolidated_en.raw.zip").read_bytes()
+    days = eu_cellar.config.schedule.look_back_days
+    start = datetime.combine(datetime.now(UTC).date() - timedelta(days=days), time(), tzinfo=UTC)
+    api = kit.Api(
+        rows=complete,
+        sweeps={(start.isoformat(), kit.first): page},
+        files={(REAL, "ENG", "fmx4"): body},  # another act's text: this test is about the work
+    )
+    env = make_env(api)
+    later = await run_pipeline(
+        env, eu_cellar, since=datetime(2026, 12, 27, tzinfo=UTC), verdicts=HealthEvaluator()
+    )
+    async with env.session_factory() as session:
+        stats = (await session.get_one(Run, later.run.run_id)).stats["look_back"]
+        rows = (await session.scalars(select(Expression.native_id))).all()
+    assert (stats["works"], stats["found"]) == (1, 4), stats
+    assert (stats["collected"], stats["failures"]) == (1, {"fetch": 3}), stats  # no other file here
+    assert later.run.discovered == 0
+    assert rows == [f"{REAL}.en"]
+
+
+async def test_the_daily_run_looks_back_fourteen_days(eu_cellar: RegisteredSource) -> None:
+    assert eu_cellar.config.schedule.look_back_days == 14

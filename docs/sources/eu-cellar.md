@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-29 (§4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py); §5, §6: [formulas](../../tests/collectors/eu_cellar/test_cellar_formulas.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (§3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py); §4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -205,11 +205,13 @@ expression is created without text. A work with none of the four languages is sk
 | `reason` | When |
 | --- | --- |
 | `out_of_scope_class` | the feed's classes or the SPARQL types put the work out of scope |
-| `no_celex` | a work of a collected class without a CELEX: CELLAR keeps some consolidations under a consolidation number alone, and the collector waits until one is assigned (the overlap and the sweep reread it) |
+| `no_celex` | a work of a collected class without a CELEX: CELLAR keeps some consolidations under a consolidation number alone, or its answer lacks the number for a time. The look-back reads it again (section 3.1) |
 | `no_base_act` | a consolidation whose metadata names no base act CELEX, or more than one: it cannot be put in a consolidation series (section 5) |
 | `no_text_language` | an in-scope work has no Formex or XHTML in nl, en, de or fr |
-| `no_metadata` | SPARQL returned nothing for a work in the feed (not indexed yet; the next run's overlap rereads it) |
+| `no_metadata` | SPARQL returned nothing for a work in the feed (not indexed yet; the overlap and the look-back read it again) |
 | `delete_notification` | the work's latest notification is a `delete` |
+
+A run's row holds the same counts per reason (`stats.skipped`).
 
 `collection` is a fixed bucket, so the label set stays small: the three classes, then
 `procurement`, `case-law`, `preparatory`, `publication`, `signature` and `other`.
@@ -232,6 +234,31 @@ A document reference carries:
 - `hints`: the CELLAR UUID (`cellar_id`), the work's class, the language's CELLAR code
   (`ENG`), the format asked for and the formats listed, and the SPARQL metadata as
   `{key: [values]}`, so `parse` needs no other request.
+
+### 3.1 The look-back: works that were incomplete (W71)
+
+**CELLAR's answers lose parts of a work for a time.** The text formats, the titles or the CELEX
+number are missing, and later they are back **with the same modification date**. The consolidated text
+02017A1207(01)-20260609 was complete on 2026-12-28 at 08:35 CET and had no formats at 12:45 CET, both
+times with a modification date of 22 December. Of the 44 consolidated texts changed since that day, 10
+were incomplete when run 51 read them and complete a day later. The longest gap seen is about 5 days.
+
+A run skips such a work, and 48 hours after its date neither the feed nor the sweep names it again. So
+each daily run, after its normal documents:
+
+1. lists the works of the three classes changed in the last 14 days (`look_back_days`), with the
+   sweep's query;
+2. reads the metadata of those it did not read a moment ago, 40 at a time, the oldest change first;
+3. collects each document that is not stored yet: of a skipped work, a language that came later, or a
+   download that failed.
+
+What it leaves out, its limit of 1,000 documents and what happens when it fails are the same for every
+source: [collectors §6.5](../collectors.md#65-the-look-back). It cannot find a work that CELLAR leaves
+out for longer than 14 days. `lawc compare` can (section 4.4), except in the OJ C series, which is in
+neither of its lists.
+
+**The cost** is one metadata request per 40 works changed in the 14 days, expected to be about 50
+requests a day. No daily run has measured it yet.
 
 ## 4. Routes and backfill
 
