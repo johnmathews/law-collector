@@ -1,6 +1,6 @@
 # Data model
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-30 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
 
 > Purpose
 >
