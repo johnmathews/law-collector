@@ -1121,6 +1121,33 @@ async def test_the_documents_are_counted_at_the_start_and_again(
         await engine.dispose()
 
 
+async def test_a_worker_that_stops_during_a_count_leaves_no_connection_open(
+    fresh_database_url: str, monkeypatch: pytest.MonkeyPatch, toy: RegisteredSource
+) -> None:
+    """It starts counting at once, so one that stops soon always cuts a count off."""
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    counting = asyncio.Event()
+
+    async def slow(sessions: async_sessionmaker[AsyncSession], *_: object) -> None:
+        async with sessions() as session:
+            await session.execute(text("SELECT 1"))
+            counting.set()
+            await session.execute(text("SELECT pg_sleep(30)"))
+
+    monkeypatch.setattr(worker_module, "count_documents", slow)
+    ours = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+    try:
+        async with asyncio.timeout(10):
+            async with worker_module.documents_counted(async_sessionmaker(engine), [toy]):
+                await counting.wait()
+        left = [t for t in asyncio.all_tasks() if t.get_name().startswith("lawc read")]
+        assert left == []
+        async with engine.connect() as connection:
+            assert await connection.scalar(text(ours)) == 1  # this one
+    finally:
+        await engine.dispose()
+
+
 async def test_a_count_that_hangs_holds_up_neither_the_start_nor_the_stop(
     monkeypatch: pytest.MonkeyPatch, toy: RegisteredSource
 ) -> None:
@@ -1134,6 +1161,7 @@ async def test_a_count_that_hangs_holds_up_neither_the_start_nor_the_stop(
                 return
 
     monkeypatch.setattr(worker_module, "count_documents", hang)
+    monkeypatch.setattr(worker_module, "READ_END_SECONDS", 0.1)
     async with asyncio.timeout(1):
         async with worker_module.documents_counted(cast(Any, None), [toy]):
             await counting.wait()

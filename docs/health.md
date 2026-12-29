@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [early rejection](../tests/health/test_health_screening.py); §6: [the jobs](../tests/runs/test_run_jobs.py); §7: [the worker](../tests/runs/test_worker.py), [the figures](../tests/runs/test_source_metrics.py); §7.3: [the repair agent](../tests/healer/test_record.py); §7.4: [the machine](../tests/runs/test_machine_metrics.py); §8: [the dashboards](../tests/health/test_health_grafana.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [worker](../tests/runs/test_worker.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [rejection](../tests/health/test_health_screening.py); §6: [jobs](../tests/runs/test_run_jobs.py); §7.2: [figures](../tests/runs/test_source_metrics.py); §7.3: [the repair agent](../tests/healer/test_record.py); §7.4: [machine](../tests/runs/test_machine_metrics.py); §8: [the dashboards](../tests/health/test_health_grafana.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -427,8 +427,8 @@ seconds, for every registered source, scheduled or not:
 
 - **A source adds 69 series, 1 per portal and 2 per document type** with W67, whatever happens: 109
   for nl_bwb, the most. A place in a list is a label (`nth`), never a run's id.
-- **The hourly count has a loop of its own.** The worker's start and stop, its runs and the readings
-  of every 30 seconds never wait for it. The database ends it after 50 seconds, for that transaction
+- **The hourly count has a loop of its own.** The worker's start, its runs and the readings of every 30
+  seconds never wait for it; a stop cuts it off and gives it one second to close its connection. The database ends it after 50 seconds, for that transaction
   only, and the worker gives it up after 60. The last counts then stay, with their time, and it tries
   again in five minutes.
 - **A type without a name** in `[about.types]` counts as `other`, so a new one is noticed. A type
