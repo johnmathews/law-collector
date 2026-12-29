@@ -354,7 +354,12 @@ CLI are other processes. So a release ends "run held for review" within a minute
 and the hours since the last good run count from the released run. A reading that fails or
 hangs for 10 seconds leaves the gauges as they are. The log says so once
 (`the verdicts not read`), and once more when it works again.
-A reading never puts back an older run than the one shown.
+Neither a reading nor a dead run that is judged late puts back an older run than the one
+shown.
+
+**Only the latest judged run is shown.** When a later run of the source is published, also from
+the command line, a held run disappears from the gauge and its alert resolves. The held run still
+waits for `lawc release`.
 
 The volume, baseline, changes and last-run gauges are not restored. They hold what the
 evaluator measured and when, which is not stored, so their dashboard panels are empty
@@ -484,12 +489,12 @@ at 36 hours: never commit a shorter threshold.
   it: there is no minimum count.
 - **Triage acts only on runs the worker runs** (section 6): an inline `lawc run` is
   judged and published, but no retry, fallback or incident follows from it.
-- **A run outside the worker raises no alert either,** except "portal closed" (section 8), such as a one-off backfill
-  container ([operations §2](operations.md#2-deploying-and-upgrading)), `lawc run` or `lawc reparse`. Its process sets
-  its own gauges, but Prometheus does not scrape it, and it exits when the run ends. So a
-  quarantined or failed one-off backfill sends no Pushover notification: watch its log
-  and its run row. Its verdict reaches the alerts only if it is the source's latest
-  judged run when the worker next starts (section 7.1), and only for an enabled source.
+- **A run outside the worker** (`lawc run`, `lawc reparse`, a one-off backfill container,
+  [operations §2](operations.md#2-deploying-and-upgrading)) reaches the alerts through the
+  database, within about 30 seconds (section 7.1): only its verdict, only while it is the source's
+  latest judged run, and only for an enabled source. A run of a source that is not enabled, such as
+  a backfill of `eu_cellar`, sends no message except "portal closed" (section 8): watch its log and
+  its run row.
 
 ## 10. Verification
 

@@ -114,7 +114,8 @@ class HealthMetrics:
     ) -> None:
         """Set the gauges from a verdict `publish_run` has stored, and count it.
 
-        - The verdict gauge shows `outcome.verdict`; `last_run` moves to `judged_at`.
+        - The verdict gauge shows `outcome.verdict`, unless it shows a newer run already (a
+          dead run can be judged after its retry); `last_run` moves to `judged_at`.
         - The last-good gauge moves forward only: to the latest good run the database
           knew (`judgement.last_good_at`), and to `finished_at` if this run was published.
         - The volume, baseline and changes gauges show what the evaluator measured
@@ -126,7 +127,7 @@ class HealthMetrics:
           when the evaluator's own verdict was stored.
         """
         source = outcome.source_key
-        self._show(source, outcome.run_id, outcome.verdict)
+        self._show_unless_older(source, outcome.run_id, outcome.verdict)
         self.last_run.labels(source).set(judged_at.timestamp())
         if judgement is not None:
             self._advance_last_good(source, judgement.last_good_at)
@@ -170,8 +171,11 @@ class HealthMetrics:
         is remembered, so releasing it later shows `publishable`. A reading that is older
         than the run shown changes nothing: that run was judged while it was under way."""
         for source, (run_id, verdict) in verdicts.items():
-            if run_id >= self._shown.get(source, run_id):
-                self._show(source, run_id, verdict)
+            self._show_unless_older(source, run_id, verdict)
+
+    def _show_unless_older(self, source: str, run_id: int, verdict: RunVerdict) -> None:
+        if run_id >= self._shown.get(source, run_id):
+            self._show(source, run_id, verdict)
 
     def _show(self, source: str, run_id: int, verdict: RunVerdict) -> None:
         for name in RunVerdict:

@@ -123,6 +123,32 @@ def test_an_older_reading_does_not_replace_a_newer_run() -> None:
     assert shown(registry) == only(RunVerdict.PUBLISHABLE)
 
 
+def test_a_dead_older_run_that_is_judged_late_does_not_replace_a_newer_one() -> None:
+    """Else its alert fires, and resolves at the next reading, for nothing."""
+    registry = CollectorRegistry()
+    metrics = HealthMetrics(registry)
+    metrics.set_verdicts({"toy": (8, RunVerdict.PUBLISHABLE)})
+    late = PublishOutcome(
+        run_id=7,
+        source_key="toy",
+        verdict=RunVerdict.QUARANTINED,
+        reason="its publish died 3 times",
+        published=False,
+        changes=ChangeSummary(),
+        events=0,
+    )
+    metrics.record_outcome(late, judged_at=MONDAY, finished_at=MONDAY, failed_closed="apply")
+
+    def shown(verdict: RunVerdict) -> float | None:
+        labels = {"source": "toy", "verdict": verdict.value}
+        return registry.get_sample_value("lawc_health_run_verdict", labels)
+
+    assert shown(RunVerdict.PUBLISHABLE) == 1
+    assert shown(RunVerdict.QUARANTINED) == 0
+    counted = {"source": "toy", "check": "apply"}
+    assert registry.get_sample_value("lawc_health_quarantines_total", counted) == 1
+
+
 def test_an_older_reading_does_not_move_the_last_good_run_back() -> None:
     registry = CollectorRegistry()
     metrics = HealthMetrics(registry)

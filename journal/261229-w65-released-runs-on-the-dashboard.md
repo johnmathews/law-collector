@@ -19,4 +19,8 @@ that stores a verdict would need one too.
 - A reading that began before a run was judged can arrive after it. So a reading never replaces
   a newer run, and the last good run only moves forward.
 - An outage is logged when it starts and when it ends, not at every reading.
+- A dead run whose publish is tried again can be judged after a newer run. It no longer takes
+  the gauge back either.
+- This changes what sends a message: a held or rejected `lawc run` or backfill of an enabled
+  source now raises the alert, which it did only after a restart of the worker before.
 - Only enabled sources are read. A source without a schedule would raise "source stale".

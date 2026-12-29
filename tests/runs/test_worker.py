@@ -6,6 +6,7 @@ It serves /metrics (so the healthcheck passes) and waits for procrastinate's tab
 
 import asyncio
 import contextlib
+import inspect
 import logging
 import shutil
 import time
@@ -422,24 +423,60 @@ async def test_the_worker_keeps_rereading_the_verdicts_while_it_runs(
     key = f"reread_{uuid.uuid4().hex[:8]}"
     enabled = _toy_copy(toy.path, tmp_path / key, key, enabled=True)
     off = _toy_copy(toy.path, tmp_path / f"{key}_off", f"{key}_off", enabled=False)
-    asked: list[list[str]] = []
+    usual = inspect.signature(worker_module.health_shown).parameters["every"].default
+    asked: list[tuple[list[str], float]] = []
+    rereading = False
+    while_at_work: list[bool] = []
 
     @contextlib.asynccontextmanager
-    async def watched(sessions: object, sources: list[str]) -> AsyncIterator[None]:
-        asked.append(list(sources))
+    async def watched(
+        sessions: object, sources: list[str], every: float = usual
+    ) -> AsyncIterator[None]:
+        nonlocal rereading
+        asked.append((list(sources), every))
+        rereading = True
         yield
+        rereading = False
+
+    class AtWork(_NoWorkers):
+        async def run_worker_async(self, **options: Any) -> None:
+            while_at_work.append(rereading)
 
     async def schema_ready(conninfo: str) -> None:
         return None
 
-    monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: _NoWorkers())
+    monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: AtWork())
     monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
     monkeypatch.setattr(worker_module, "health_shown", watched)
     settings = Settings(
         _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
     )
     await worker_module.run_worker(settings, Registry([enabled, off]), wait=False)
-    assert asked == [[key]]
+    [(sources, every)] = asked
+    assert sources == [key]
+    assert every <= 30, "a release is seen within a minute"
+    assert while_at_work and all(while_at_work)
+
+
+async def test_each_outage_is_logged_when_it_starts_and_when_it_ends(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    passes = [False, False, True, True, False, False, True]
+    answers = iter([ok for ok in passes for _ in ("last good runs", "verdicts")])
+
+    async def reading(*_: object) -> None:
+        if not next(answers):
+            raise ConnectionError("away")
+
+    monkeypatch.setattr(worker_module, "restore_verdicts", reading)
+    monkeypatch.setattr(worker_module, "restore_last_good", reading)
+    failing: set[str] = set()
+    with caplog.at_level(logging.INFO, logger="lawc.worker"):
+        for _ in passes:
+            await worker_module.show_health(async_sessionmaker(), [], None, failing)
+    said = [record.getMessage() for record in caplog.records if "verdicts" in record.getMessage()]
+    starts, ends = "the verdicts not read: ConnectionError: away", "the verdicts are read again"
+    assert said == [starts, ends, starts, ends]
 
 
 @pytest.mark.parametrize("hangs", [False, True])
