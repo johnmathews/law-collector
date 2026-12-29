@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-28. **Last verified:** 2026-12-28 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 with [early rejection](../tests/health/test_health_screening.py) and [the stored-verdict gauges](../tests/health/test_health_stored_verdict.py); §2's fetch-failure row against `FETCH_STAGES` ([re-parse tests](../tests/runs/test_reparse.py)); §6 and §7 against [the run and triage jobs](../tests/runs/test_run_jobs.py) and [the worker](../tests/runs/test_worker.py); §7.1's restore and rereading ([tests](../tests/health/test_health_restore_verdicts.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -316,13 +316,12 @@ whichever path stored it:
   database. It never takes the time of a run that was not published.
 - **The latest good run the database knew** is read in the evaluator's baseline query
   (the source's other publishable runs), so a run published in another process
-  (`lawc release`, or `lawc run`, from the CLI) shows up here at the source's next
-  judgement.
+  (`lawc release`, or `lawc run`, from the CLI) shows up here too.
 - **A release** changes the verdict gauge only when the run it publishes is the one the
   gauge shows (the held run was the latest). After a newer run, the gauge keeps that
   run's verdict, so a newer quarantine keeps alerting. `lawc release` from the CLI runs
-  in its own process, so its metrics end with it; the worker sees the release at the
-  next judgement, as above.
+  in its own process, so its metrics end with it; the worker rereads the database and
+  shows the release within about 30 seconds (below).
 - **Which metrics.** A `HealthEvaluator` records into its own `metrics` (tests give
   each a private registry); any other provider and `lawc release` record into the
   process-wide `HEALTH_METRICS`. The evaluator keeps what it measured for a run until
@@ -347,9 +346,15 @@ sources:
   can be judged before the dead, older run is republished, and the newer run's verdict
   is shown. Without this restore, a restart drops a firing quarantine, held or blocked
   alert's series. The rules treat no data as normal, so Grafana would resolve the alert,
-  a false all-clear, until the source is judged again. A `lawc release` from the CLI
-  reaches the worker's gauge at the source's next judgement or the worker's next start,
-  which restores `publishable`.
+  a false all-clear, until the source is judged again.
+
+**While the worker runs** it reads both gauges from the database again every 30 seconds
+(`lawc.runs.worker.health_shown`, W65), because `lawc release` and `lawc run` from the
+CLI are other processes. So a release ends "run held for review" within a minute or two,
+and the hours since the last good run count from the released run. A reading that fails or
+hangs for 10 seconds leaves the gauges as they are. The log says so once
+(`the verdicts not read`), and once more when it works again.
+A reading never puts back an older run than the one shown.
 
 The volume, baseline, changes and last-run gauges are not restored. They hold what the
 evaluator measured and when, which is not stored, so their dashboard panels are empty

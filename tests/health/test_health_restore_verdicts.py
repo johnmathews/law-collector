@@ -109,3 +109,24 @@ async def test_releasing_a_restored_held_run_shows_publishable(
         finished_at=MONDAY + timedelta(minutes=10),
     )
     assert shown(registry) == only(RunVerdict.PUBLISHABLE)
+
+
+def test_an_older_reading_does_not_replace_a_newer_run() -> None:
+    """The worker rereads the database while it judges runs: a reading that began before a
+    run was stored arrives after it."""
+    registry = CollectorRegistry()
+    metrics = HealthMetrics(registry)
+    metrics.set_verdicts({"toy_source": (8, RunVerdict.HELD)})
+    metrics.set_verdicts({"toy_source": (7, RunVerdict.PUBLISHABLE)})
+    assert shown(registry) == only(RunVerdict.HELD)
+    metrics.set_verdicts({"toy_source": (8, RunVerdict.PUBLISHABLE)})  # released since
+    assert shown(registry) == only(RunVerdict.PUBLISHABLE)
+
+
+def test_an_older_reading_does_not_move_the_last_good_run_back() -> None:
+    registry = CollectorRegistry()
+    metrics = HealthMetrics(registry)
+    metrics.set_last_good({"toy_source": MONDAY})
+    metrics.set_last_good({"toy_source": MONDAY - DAY})
+    last_good = "lawc_health_last_good_run_timestamp_seconds"
+    assert registry.get_sample_value(last_good, {"source": "toy_source"}) == MONDAY.timestamp()
