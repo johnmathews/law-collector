@@ -1,6 +1,6 @@
 # Data model
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-30 ([tests against Postgres 17](#10-verification), with `LAWC_REQUIRE_STACK=1`). **Covers:** `src/lawc/db/**`, `migrations/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -294,7 +294,7 @@ pgvector is installed by migration `0001` and unused until M1.1.
 
 ## 10. Verification
 
-Verified on 2026-12-28 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
+Verified on 2026-12-30 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
 `LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api tests/healer tests/webhooks tests/runs tests/accounts`, which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
