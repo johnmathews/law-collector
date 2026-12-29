@@ -52,7 +52,7 @@
       "id": 2,
       "type": "table",
       "title": "Storage",
-      "description": "Every place where law-collector keeps data, with its maximum. Grows a day: the trend of the last 3 days. Full in: at that pace; a backfill makes it look worse than it is. Alerts watch all three.",
+      "description": "Every place where law-collector keeps data, with its maximum. Used: all that is not free, as the alerts count it. On the last two that includes the 5% that Linux keeps for itself, so df shows less. Grows a day: the trend of the last 3 days. Full in: at that pace; a backfill makes it look worse than it is. Alerts watch all three.",
       "gridPos": {
         "x": 0,
         "y": 1,
