@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§8: [the dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [early rejection](../tests/health/test_health_screening.py); §6: [the jobs](../tests/runs/test_run_jobs.py); §7: [the worker](../tests/runs/test_worker.py), [the figures](../tests/runs/test_source_metrics.py); §7.3: [the repair agent](../tests/healer/test_record.py); §7.4: [the machine](../tests/runs/test_machine_metrics.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§8: [the dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [screening](../tests/health/test_health_screening.py); §6: [the jobs](../tests/runs/test_run_jobs.py); §7: [the worker](../tests/runs/test_worker.py), [the figures](../tests/runs/test_source_metrics.py); §7.3: [the agent](../tests/healer/test_record.py); §7.4: [the machine](../tests/runs/test_machine_metrics.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
