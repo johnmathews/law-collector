@@ -583,10 +583,14 @@ finding, with tabs between state, CELLAR id, language, CELEX and note:
 - **It writes no document, run or staged row and no raw file.** It holds the source's run lock, so it
   refuses to start during a run (exit `3`), and a run cannot start during it.
 - **The cost:** one request per 1,000 listed works, one per 40 works, and two per 40 works that are
-  gone or not listed. That is about 400 requests for the consolidated texts and 1,050 for the acts in
-  force: 10 and 27 minutes at one request every 1.5 seconds, plus the time CELLAR needs to answer.
+  gone or not listed. Measured on 2026-12-29: **29 minutes** for the consolidated texts (about 400
+  requests) and **75 minutes** for the acts in force (about 1,150). That is about 4 seconds a request:
+  CELLAR's answers take longer than the pace.
+- **`gone` can be the EU's own gap.** That day the list of acts in force lacked eight acts, the Data Act
+  (32023R2854) among them, that it had held three days before. They were `unexplained`.
 - **What it cannot see:** a run that is held or quarantined counts as not published. A run names its
-  first 50 failures and all parse failures, so a later failed download is `missing` without a note.
+  first 50 failures, all parse failures and, since W71, all files over the download limit. Another failed
+  download can be `missing` without a note.
 
 ### 4.5 Correcting published documents (W59)
 
