@@ -20,12 +20,10 @@ The design is `docs/specs/261229-repair-agent-record.md`.
   it first; the worker now reads the figures at its start and every 30 seconds.
 - **A cost could get lost.** When the database was away at the end of a session, `settle` raised and
   the measured cost was gone. It is now tried again for five minutes.
-- **A database error quotes the values of its statement.** "heal attempt failed" logged the whole
-  error, so a step's text could have reached the log. Only the type is logged now.
-- **A second reader found more of the same.** Each move of an incident logged its `detail`, which can
-  quote the agent. The first marked-text test missed it, because it did not go through the driver.
-  One way is left: Postgres quotes the row when it refuses a change of an incident. Hiding that
-  changes the errors of every process, so it is a follow-up and not part of W69.
+- **Text of documents in the log was hidden, and is not any more.** The first versions logged only the
+  class of an error, because its message can quote a document. The owner decided that the documents are
+  public and may be in the logs, so errors are logged whole again: hiding them only makes a fault
+  harder to find.
 - **"Spent per month" used `sort_by_label`,** which Prometheus only runs with an experimental flag. The
   local picture had the flag on. The panel sorts in Grafana now.
 
@@ -41,6 +39,6 @@ The design is `docs/specs/261229-repair-agent-record.md`.
 
 ## How it was checked
 
-Breaking the code in 31 places turned a test red each time. The first round did not: the test that a
+Breaking the code in 27 places turned a test red each time. The first round did not: the test that a
 stopping worker stops at once could not fail, because the expected cancellation hid the timeout. It
 counts the tries now.

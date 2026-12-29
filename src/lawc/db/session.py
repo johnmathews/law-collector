@@ -35,8 +35,6 @@ def create_engine(settings: Settings | None = None, **kwargs: Any) -> AsyncEngin
     """
     settings = settings or get_settings()
     kwargs.setdefault("pool_pre_ping", True)
-    # An error does not quote the values of its statement: they can be a document's text.
-    kwargs.setdefault("hide_parameters", True)
     return _create_async_engine(async_database_url(settings.database_url), **kwargs)
 
 

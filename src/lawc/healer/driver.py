@@ -68,10 +68,7 @@ from lawc.healer.incidents import (
 from lawc.healer.record import (
     OutcomeWriter,
     SessionOutcomes,
-    for_the_log,
-    kind_of,
     saved_in_the_end,
-    without_values,
 )
 from lawc.healer.sandbox import (
     AgentDisabledError,
@@ -857,7 +854,7 @@ class HealDriver:
         except Exception as error:
             log.warning(
                 "the outcome of a repair session is not saved: %s",
-                kind_of(error),
+                error,
                 extra={"incident": record.key, "session_key": key},
             )
 
@@ -933,18 +930,14 @@ class HealDriver:
         except StaleIncidentError:
             raise  # another process moved it (a sweep of a lost session): it wins
         except Exception as error:
-            why = without_values(error)[:300]
-            log.error(
-                "heal attempt failed: %s",
-                kind_of(error),  # why is on the incident, not in the log
-                extra={
-                    "source": incident.source_key,
-                    "incident": incident.key,
-                    **for_the_log(error),
-                },
+            log.exception(
+                "heal attempt failed",
+                extra={"source": incident.source_key, "incident": incident.key},
             )
             return await self._move(
-                incident, IncidentState.UNHEALED, detail=f"the heal attempt failed: {why}"
+                incident,
+                IncidentState.UNHEALED,
+                detail=f"the heal attempt failed: {type(error).__name__}: {str(error)[:300]}",
             )
         finally:
             if bundle is not None:

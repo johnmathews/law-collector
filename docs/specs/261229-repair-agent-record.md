@@ -64,9 +64,11 @@ further measures.
 
 ## 4. Where the texts can go
 
-- **Only into Postgres and onto the terminal of `lawc agent show`.** No metric or Grafana panel holds a
-  text from a session, and no log line, with one exception: a database error on the incident's own row
-  can quote it. That takes a fault of ours. Tests check this with a marked text.
+- **Into Postgres, onto the terminal of `lawc agent show`, and into the log.** The steps themselves are
+  not logged, but an error or the reason of an outcome is logged whole and can quote them. The
+  documents are public, so nothing hides that (the owner, 29 December 2026).
+- **No metric or Grafana panel holds a text:** as a label it would make a new series each time.
+- **No key** is in a step, the record or a log line. Only the proxy reads the API key (ADR-0015).
 - **The pull request does not change.** It gets what it gets today and nothing from the steps.
 
 ## 5. How the owner reads it

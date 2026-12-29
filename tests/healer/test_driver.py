@@ -637,64 +637,34 @@ async def test_a_session_whose_incident_was_moved_meanwhile_still_gets_its_outco
     assert current is not None and current.detail == "session lost"  # that one wins
 
 
-async def test_an_outcome_that_cannot_be_saved_changes_nothing_and_quotes_nothing(
+async def test_an_outcome_that_cannot_be_saved_changes_nothing(
     world: World, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(record, "AGAIN_SECONDS", 0.01)
     monkeypatch.setattr(record, "KEEP_TRYING_SECONDS", 0.05)
-    world.driver.outcomes = Outcomes(
-        OperationalError("UPDATE agent_session", {"proposal": "MARKED"}, OSError("MARKED"))
-    )
+    gone = OperationalError("UPDATE agent_session", {}, OSError("the server is gone"))
+    world.driver.outcomes = Outcomes(gone)
     world.agent.edit = comment_in_collector
     with caplog.at_level(logging.DEBUG):
         result = await world.driver.heal(await world.incident())
     assert result.state is S.FIX_PROPOSED
-    assert "outcome of a repair session is not saved: OperationalError (OSError)" in caplog.text
-    assert "MARKED" not in caplog.text
+    assert (
+        "outcome of a repair session is not saved: (builtins.OSError) the server is gone"
+        in caplog.text
+    )
 
 
-async def test_a_database_error_in_a_session_quotes_none_of_its_values(
+async def test_the_log_says_why_a_heal_attempt_failed(
     world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
-    world.agent.raises = OperationalError(
-        "INSERT INTO agent_step", {"content": "MARKED"}, OSError("MARKED")
-    )
-    with caplog.at_level(logging.DEBUG):
+    world.agent.raises = RuntimeError("the reason")
+    with caplog.at_level(logging.INFO):
         result = await world.driver.heal(await world.incident())
-    assert result.detail == "the heal attempt failed: OperationalError (OSError)"
-    assert "heal attempt failed: OperationalError" in caplog.text
-    assert "MARKED" not in caplog.text
-
-
-def _written(caplog: pytest.LogCaptureFixture) -> str:
-    """The log as it goes to stdout, with every extra field and traceback."""
-    return "\n".join(JsonFormatter().format(line) for line in caplog.records)
-
-
-@pytest.mark.parametrize("what", ["no patch", "a crash", "a replay error", "a wrong patch"])
-async def test_what_a_session_says_reaches_the_incident_and_never_the_log(
-    world: World, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, what: str
-) -> None:
-    text = "MARKED"  # not in the line that raises: a traceback shows the source
-    if what == "no patch":
-        world.agent.says = text
-    elif what == "a crash":
-        world.agent.raises = RuntimeError(text)
-    else:
-        world.agent.edit = comment_in_collector
-
-        async def parse(source_key: str, repo: Path) -> ParseRun:
-            if what == "a replay error":
-                raise RuntimeError(text)
-            return ParseRun(fixtures=(), error=f"ValueError: {text}")
-
-        monkeypatch.setattr(world.replayer, "parse", parse)
-    with caplog.at_level(logging.DEBUG):
-        result = await world.driver.heal(await world.incident())
-    assert result.state is S.UNHEALED
-    assert result.detail is not None and "MARKED" in result.detail
-    assert "incident unhealed" in _written(caplog)
-    assert "MARKED" not in _written(caplog)
+    assert result.detail == "the heal attempt failed: RuntimeError: the reason"
+    [failed] = [line for line in caplog.records if line.message == "heal attempt failed"]
+    assert "RuntimeError: the reason" in JsonFormatter().format(failed)  # with its traceback
+    [moved] = [line for line in caplog.records if line.message == "incident unhealed"]
+    assert vars(moved)["detail"] == result.detail
 
 
 async def test_without_a_github_app_the_fix_waits_on_the_incident(world: World) -> None:

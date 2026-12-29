@@ -390,11 +390,9 @@ Everything a session did can be read afterwards ([the design](specs/261229-repai
   is still being checked, or that this was cut off.
 - **After `LAWC_HEALER_TEXT_DAYS` days** the worker's hourly housekeeping deletes the texts, and the
   row says when.
-- **The texts go nowhere else,** with one exception. No metric or panel holds one. An error around a
-  session can quote the agent or a document, so the log gets its class and where it was raised; the
-  message is on the incident. **The exception:** when the database refuses a change of the incident
-  itself, which takes a fault of ours, Postgres quotes the row in its error, and that is logged. The pull request holds what section 10
-  says, and nothing from the steps.
+- **The log** has no steps, but it says why something failed, with the whole error, and that can
+  quote the agent or a document. The documents are public, so nothing hides it. No metric holds a
+  text. The pull request holds what section 10 says, and nothing from the steps.
 - **Tokens and calls** come from the proxy's log. When it cannot be read they are unknown, and the
   cost is the whole cap.
 

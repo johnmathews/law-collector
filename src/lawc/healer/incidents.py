@@ -575,7 +575,7 @@ class IncidentTracker:
                 "incident": saved.key,
                 "from_state": incident.state.value,
                 "state": to.value,
-                # Not `detail`: it can quote the agent, or a document. It is in the table.
+                "detail": detail,
             },
         )
         await self.refresh_metrics()

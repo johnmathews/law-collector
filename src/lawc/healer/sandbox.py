@@ -34,7 +34,7 @@ from uuid import uuid4
 from lawc.config import Settings
 from lawc.db.models.healer import SessionEnd
 from lawc.healer.budget import AgentBudget, ModelUse, Reservation
-from lawc.healer.record import StepLog, for_the_log, saved_in_the_end, storable
+from lawc.healer.record import StepLog, saved_in_the_end, storable
 from lawc.healer.tools import ToolHandler, ToolReply
 
 log = logging.getLogger(__name__)
@@ -360,8 +360,8 @@ class _Channel:
     async def _answer(self, call_id: str, tool: str, payload: Mapping[str, Any]) -> None:
         try:
             reply = await self._tools.handle(tool, payload)
-        except Exception as error:
-            log.error("a host tool failed", extra={"tool": tool, **for_the_log(error)})
+        except Exception:
+            log.exception("a host tool failed", extra={"tool": tool})
             reply = ToolReply(ok=False, text=f"the host failed to run {tool}")
         await self.send({"type": "reply", "id": call_id, "ok": reply.ok, "text": reply.text})
 

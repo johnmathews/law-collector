@@ -16,7 +16,6 @@ import contextlib
 import json
 import logging
 import math
-import traceback
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -54,36 +53,6 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def kind_of(error: BaseException) -> str:
-    """The class of an error, and of the driver's error behind it. For the log: around a
-    session a message can quote the agent, its patched code, a document or the database."""
-    cause = getattr(error, "orig", None)
-    return type(error).__name__ + (f" ({type(cause).__name__})" if cause is not None else "")
-
-
-def without_values(error: BaseException) -> str:
-    """An error in words for the incident. A database error quotes the values it was given,
-    which can be the text of a session, so only its class is told."""
-    if isinstance(error, SQLAlchemyError):
-        return kind_of(error)
-    return f"{type(error).__name__}: {error}"
-
-
-def for_the_log(error: BaseException) -> dict[str, str]:
-    """The class of an error and where it was raised, as fields of a log line."""
-    return {
-        "error": kind_of(error),
-        "at": "".join(traceback.format_tb(error.__traceback__)),
-    }
-
-
-def _seen(task: asyncio.Task[None]) -> None:
-    """Take the error of a task that nobody waits for any more, so asyncio does not log it:
-    it can quote a text."""
-    if not task.cancelled():
-        task.exception()
-
-
 async def saved_in_the_end(
     save: Callable[[], Coroutine[Any, Any, None]],
     *,
@@ -99,17 +68,16 @@ async def saved_in_the_end(
     while True:
         # Its own task, and not waited for at the end: a silent connection ignores a cancel.
         trying = asyncio.create_task(save(), name="lawc agent record")
-        trying.add_done_callback(_seen)
         try:
             await asyncio.wait({trying}, timeout=STOP_SECONDS if stopping else ONE_TRY_SECONDS)
             if not trying.done():
-                raise TimeoutError
+                raise TimeoutError("the database does not answer")
             return trying.result()
         except (SQLAlchemyError, OSError) as error:  # TimeoutError is an OSError
             log.warning(
                 "the %s of a repair session is not saved yet: %s",
                 what,
-                kind_of(error),
+                error,
                 extra={"session_key": session_key},
             )
             if stopping:
@@ -222,17 +190,16 @@ class StepLog:
         # second one starts beside it, and nothing waits for it longer than `last_save`.
         if self._saving is None or self._saving.done():
             self._saving = asyncio.create_task(self._save(), name="lawc agent save")
-            self._saving.add_done_callback(_seen)
         try:
             await asyncio.wait({self._saving}, timeout=self.last_save)
             if not self._saving.done():
-                raise TimeoutError
+                raise TimeoutError("the database does not answer")
             self._saving.result()
         except Exception as error:  # the session goes on; the steps wait for the next try
             if not self._failing:
                 log.warning(
                     "steps of a repair session not saved yet: %s",
-                    kind_of(error),
+                    error,
                     extra={"session_key": self.session_key, "steps": len(self._waiting)},
                 )
             self._failing = True

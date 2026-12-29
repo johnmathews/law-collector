@@ -458,7 +458,7 @@ class HostTools:
         """GET `url` from one of the source's hosts, wrapped as untrusted data."""
         refusal = self._refuse_url(url)
         if refusal is not None:
-            log.info("agent fetch refused", extra={"source": self.source_key})
+            log.info("agent fetch refused", extra={"source": self.source_key, "reason": refusal})
             return ToolReply(ok=False, text=f"fetch_page refused: {refusal}")
         if self.fetches >= self._max_fetches:
             return ToolReply(

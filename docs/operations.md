@@ -596,9 +596,6 @@ then `... lawc agent show 13` for one session with every step
 ([repair agent §7.1](repair-agent.md#71-the-record-of-a-session)). The steps, patches and replays go
 after 90 days, in the hourly job that also prunes the staged items.
 
-**A database error in the log** says "SQL parameters hidden" where it used to show the values of its
-statement, in every process. What Postgres itself says still follows.
-
 ## 8. Owner steps
 
 Only the owner can do these; nothing in this repository does them.

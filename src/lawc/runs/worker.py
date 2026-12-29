@@ -59,7 +59,6 @@ from lawc.config import Settings
 from lawc.fetch import HostPolicy
 from lawc.healer.incidents import IncidentTracker
 from lawc.healer.metrics import AGENT, show_agent
-from lawc.healer.record import kind_of
 from lawc.health.metrics import restore_last_good, restore_verdicts
 from lawc.metrics import start_metrics_server
 from lawc.runs.jobs import (
@@ -155,7 +154,7 @@ async def sweep_lost_sessions(tracker: IncidentTracker) -> None:
     try:
         lost = await tracker.sweep_stale()
     except Exception as error:  # the worker still collects; the triage job sweeps again
-        log.warning("lost sessions not swept: %s", kind_of(error))
+        log.warning("lost sessions not swept: %s", error)
         return
     for incident in lost:
         log.warning(
