@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [early rejection](../tests/health/test_health_screening.py); §6: [the jobs](../tests/runs/test_run_jobs.py); §7: [the worker](../tests/runs/test_worker.py), [the figures](../tests/runs/test_source_metrics.py); §7.3: [the repair agent](../tests/healer/test_record.py); §8: [the dashboards](../tests/health/test_health_grafana.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [early rejection](../tests/health/test_health_screening.py); §6: [the jobs](../tests/runs/test_run_jobs.py); §7: [the worker](../tests/runs/test_worker.py), [the figures](../tests/runs/test_source_metrics.py); §7.3: [the repair agent](../tests/healer/test_record.py); §7.4: [the machine](../tests/runs/test_machine_metrics.py); §8: [the dashboards](../tests/health/test_health_grafana.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -517,6 +517,54 @@ the rule "law-collector: repair session lost" (`alerts/healer.json`) fires when
 cannot happen: a hung worker, or one that cannot reach Postgres. While no incident
 exists the rules see no data and stay quiet (`noDataState: OK`).
 
+### 7.4 The machine, the database and the job queue
+
+The dashboard "law-collector: machine and worker" (section 8) reads these. The machine's own
+figures (CPU, memory, disks, network, containers, the document store's share) come from the home
+server's exporters, with `hostname="law-collector"`.
+
+**From the worker** (`lawc.runs.machine_metrics`), read from Postgres at its start and every 30
+seconds. All are gauges, but for the two in `_total`, which Postgres counts:
+
+| Metric | Labels | Value |
+| --- | --- | --- |
+| `lawc_db_connections` | `program` | connections to the database now: `api`, `worker`, `backfills and other runs`, `other` |
+| `lawc_db_connections_max` | | the most that Postgres accepts |
+| `lawc_db_size_bytes` | | the size of the database |
+| `lawc_db_part_bytes` | `part` | the 8 biggest parts and `everything else`; a part is a table with its long texts, or all indexes of a table (`expression: indexes`) |
+| `lawc_db_transactions_total` | `result` | transactions since Postgres last reset its statistics: `committed`, `rolled back` |
+| `lawc_db_blocks_total` | `source` | blocks read since then: from Postgres's `memory`, or from the `disk` (or the system's cache) |
+| `lawc_db_longest_query_seconds` | | how long the oldest query that runs now has run |
+| `lawc_db_waiting_for_lock` | | connections that wait for a lock now |
+| `lawc_jobs` | `queue`, `state` | jobs now: `running`, `due` (waits for a free place), `later` (planned) |
+| `lawc_jobs_at_once` | `queue` | how many jobs of the queue can run together |
+| `lawc_jobs_longest_wait_seconds` | `queue` | how long the oldest due job has waited; 0 when none waits |
+| `lawc_jobs_day` | `queue`, `result` | jobs that ended in the last 24 hours: `finished`, `failed` |
+| `lawc_jobs_day_seconds` | `queue`, `figure` | how long the last try of those took: `half` of them at most this, and the `longest`; absent when none ended |
+| `lawc_fetch_host_per_minute` | `portal` | requests a minute to the portal, by every process, in the last whole five minutes |
+| `lawc_machine_read_timestamp_seconds` | | when the worker last read all of these; 0 until its first reading |
+
+**From the API** (`lawc.api.traffic`):
+
+| Metric | Type | Labels | Value |
+| --- | --- | --- | --- |
+| `lawc_http_requests_total` | counter | `surface`, `answer` | requests answered, by class of answer (`2xx` to `5xx`) |
+| `lawc_http_request_duration_seconds` | histogram | `surface` | the time to the end of the answer (`lawc_http_request_duration_seconds_bucket` in a query) |
+
+- **A program is known by its connection's name.** The `lawc` command sets `PGAPPNAME` to `lawc
+  <command>`, which every connection of the process takes. A connection without such a name is `other`:
+  a migration, `psql`, or a run on an older image.
+- **`surface`** is `API` (`/v1`), `web app` (`/app`), `website`, or `check`: the health checks, which an
+  uptime probe asks every 30 seconds. A request that Traefik answered itself, as during a deploy, is
+  not counted.
+- **Queues** have the names of the page: `collecting` (`runs`), `webhooks`, `finding new webhooks`
+  (`webhook-dispatch`), `triage and upkeep` (`healer-triage`), `repair` (`healer`).
+- **No exporter for Postgres:** the worker reads what the page needs, so there is no container or
+  password to look after. While the worker is down these figures are missing, and the page says so.
+- **A reading that fails** changes nothing, and the log says so once. The database gives up each query
+  after 8 seconds.
+- **No label holds a query, a path, a key or an account.**
+
 ## 8. Grafana: dashboard and alert rules
 
 `deploy/grafana/` holds files in Grafana's file-provisioning format; the owner loads
@@ -549,6 +597,17 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
   once a day, so nothing is shown per hour, except how far a run is.
 - `dashboards/law-collector-source.json`: the page of one source, behind its name. What it is, its
   document types with their counts, its last 10 runs, its portals and its bars per day.
+- `dashboards/law-collector-machine.json`: whether the machine has room and keeps up, over 24 hours.
+  - *Is there room?* Each place with data, its size, its maximum and when it is full at the pace of the
+    last 3 days: the document store on the NAS, the database's disk and the machine's own.
+  - *Is the machine busy?* CPU and memory by container, each container's memory against its own limit,
+    the database's disk and the network. CPU leaves out the wait for a disk.
+  - *How many requests?* Requests to us a minute, how fast we answer, and our requests to the portals.
+  - *Is the database coping?* Connections by program with the maximum, what fills it, transactions.
+  - *Is the worker keeping up?* Whether it answers, the jobs that wait, and the jobs of 24 hours.
+
+  The network comes from cAdvisor (`id="/"`): node_exporter runs in a container there and sees only its
+  own traffic.
 - `alerts/health.json`: the alert rules, one group (`law-collector health`) in folder
   `law-collector`, evaluated every minute, each sending to the `Pushover` contact point.
 - `alerts/healer.json`: the healer's rules, one group (`law-collector healer`) in the
@@ -640,6 +699,7 @@ Verified on 2026-12-14 against Postgres 17 in the local stack with
   (`test_health_triage.py`), metrics (`test_health_metrics.py`), the thresholds against
   the settings (`test_health_thresholds.py`), and the Grafana files
   (`test_health_grafana.py`)
+- `tests/runs/test_machine_metrics.py` and `tests/api/test_api_traffic.py`: the figures of section 7.4
 - `default_verdict_provider()` returns the health evaluator, and `held` results exactly
   when W6's hold rule says so for a run without unverified documents
   (`tests/pipeline/test_verdicts.py`)

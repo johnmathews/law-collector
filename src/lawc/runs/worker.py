@@ -33,7 +33,8 @@ recovered within 5-10 minutes (300 s with no heartbeat, then the next 5-minute t
 The staged-item retention runs every hour (`lawc.runs.jobs`). Every 30 seconds it reads
 which portals are closed (`lawc_fetch_host_closed`, W61), whichever process closed them,
 and the last-good and verdict gauges again (`health_shown`, W65), whichever process
-released a run. Once an hour, apart from all of that, it counts the documents of every
+released a run. As often it reads the figures of Postgres and the job queue (`machine_shown`).
+Once an hour, apart from all of that, it counts the documents of every
 source (`documents_counted`, W67).
 
 `make up` starts the worker before anyone runs `make migrate` on a fresh volume. The
@@ -72,6 +73,7 @@ from lawc.runs.jobs import (
     create_app,
     recover_stalled_jobs,
 )
+from lawc.runs.machine_metrics import MACHINE, show_machine
 from lawc.runs.rates import policies_by_host
 from lawc.runs.rates_metrics import PORTALS_READ, show_closed, show_pace
 from lawc.runs.service import RunEnvironment
@@ -374,6 +376,34 @@ async def agent_shown(
 
 
 @contextlib.asynccontextmanager
+async def machine_shown(
+    sessions: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    hosts: Iterable[str],
+    every: float = PORTALS_SECONDS,
+) -> AsyncIterator[None]:
+    """Keep the figures of Postgres and the job queue right while the worker runs
+    (`lawc.runs.machine_metrics`). When a reading fails they keep their values, and the time
+    of the last reading says how old they are."""
+    hosts = list(hosts)
+    at_once = {
+        queue: options["concurrency"]
+        for options in queue_workers(settings)
+        for queue in options["queues"]
+    }
+    hanging: set[asyncio.Task[object]] = set()
+    failing: set[str] = set()
+
+    async def show() -> None:
+        reading = show_machine(sessions, hosts, at_once)
+        await _read_or_log("figures of the database and its jobs", reading, hanging, failing)
+
+    await show()
+    async with _repeated(show, every, "lawc machine"):
+        yield
+
+
+@contextlib.asynccontextmanager
 async def documents_counted(
     sessions: async_sessionmaker[AsyncSession],
     sources: Iterable[RegisteredSource],
@@ -511,6 +541,7 @@ async def run_worker(
     SOURCES.show([], read_at=0)
     DOCUMENT_COUNTS.show([], read_at=0)
     AGENT.show([], read_at=0)
+    MACHINE.show([], read_at=0)
     show_facts(registry)  # from the settings, so also while the database is away
     server = start_metrics_server(settings.metrics_port)
     try:
@@ -540,6 +571,7 @@ async def run_worker(
             portals_shown(environment.session_factory, policies),
             sources_shown(environment.session_factory, registry, policies),
             agent_shown(environment.session_factory, settings),
+            machine_shown(environment.session_factory, settings, policies),
             documents_counted(environment.session_factory, registry),
             app.open_async(),
         ):

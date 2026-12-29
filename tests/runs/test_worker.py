@@ -21,7 +21,7 @@ from alembic import command
 from alembic.config import Config
 from procrastinate.jobs import Status
 from prometheus_client import REGISTRY, CollectorRegistry
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -1014,6 +1014,32 @@ async def test_the_worker_shows_every_source_and_keeps_reading(
         await engine.dispose()
     assert held == 1
     assert REGISTRY.get_sample_value(LAST_GOOD, {"source": key}) is None
+
+
+async def test_the_worker_shows_the_database_and_the_queue_and_keeps_reading(
+    fresh_database_url: str,
+) -> None:
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    due = {"queue": "webhooks", "state": "due"}
+    try:
+        async with worker_module.machine_shown(
+            async_sessionmaker(engine), Settings(webhook_concurrency=3), [], every=0.01
+        ):
+            before = REGISTRY.get_sample_value("lawc_jobs", due)
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text(
+                        "INSERT INTO procrastinate_jobs (queue_name, task_name) "
+                        "VALUES ('webhooks', 'test')"
+                    )
+                )
+            async with asyncio.timeout(10):
+                while REGISTRY.get_sample_value("lawc_jobs", due) != 1:
+                    await asyncio.sleep(0.01)
+    finally:
+        await engine.dispose()
+    assert before == 0
+    assert REGISTRY.get_sample_value("lawc_jobs_at_once", {"queue": "webhooks"}) == 3
 
 
 async def test_the_worker_reads_every_registered_source_at_its_start(
