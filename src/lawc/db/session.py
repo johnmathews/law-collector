@@ -15,12 +15,22 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.ext.asyncio import create_async_engine as _create_async_engine
 
 from lawc.config import Settings, get_settings
-from lawc.db.models.accounts import Account, AccountSession, LoginAttempt
-from lawc.db.models.api import ApiKey
 
 ASYNC_DRIVER = "postgresql+psycopg"
-_ACCOUNT_TABLES = (Account, AccountSession, LoginAttempt, ApiKey)
-_ACCOUNT_TABLE = re.compile(rf"\b({'|'.join(model.__tablename__ for model in _ACCOUNT_TABLES)})\b")
+SUBSCRIBER_TABLES = frozenset(
+    {
+        "account",
+        "account_session",
+        "login_attempt",
+        "api_key",
+        "api_usage",
+        "watch",
+        "webhook_delivery",
+        "webhook_attempt",
+    }
+)
+"""The tables about a subscriber: `account`, all that link to it, and the sign-in attempts."""
+_SUBSCRIBER_TABLE = re.compile(rf"\b({'|'.join(sorted(SUBSCRIBER_TABLES))})\b")
 
 
 def async_database_url(url: str) -> str:
@@ -43,17 +53,17 @@ def create_engine(settings: Settings | None = None, **kwargs: Any) -> AsyncEngin
     settings = settings or get_settings()
     kwargs.setdefault("pool_pre_ping", True)
     engine = _create_async_engine(async_database_url(settings.database_url), **kwargs)
-    event.listen(engine.sync_engine, "handle_error", _leave_out_account_values)
+    event.listen(engine.sync_engine, "handle_error", _leave_out_subscriber_values)
     return engine
 
 
-def _leave_out_account_values(context: ExceptionContext) -> None:
-    """An error of a statement on an account table says what failed, without its values.
+def _leave_out_subscriber_values(context: ExceptionContext) -> None:
+    """An error of a statement on a subscriber's table says what failed, without its values.
 
     SQLAlchemy adds the parameters to the message, and Postgres the row or the key in its
     DETAIL. Both go; the statement, the constraint and the SQLSTATE stay.
     """
-    if context.statement is None or not _ACCOUNT_TABLE.search(context.statement):
+    if context.statement is None or not _SUBSCRIBER_TABLE.search(context.statement):
         return
     original, raised = context.original_exception, context.sqlalchemy_exception
     full = str(original)
