@@ -435,14 +435,34 @@ async def test_an_outage_of_the_downloads_ends_the_look_back_after_a_few(
 ) -> None:
     toy_api.add("NEW")
     older.batches = [[f"D{n:02}" for n in range(20)], [f"E{n:02}" for n in range(20)]]
-    toy_api.statuses = {name: 404 for batch in older.batches for name in batch}
+    toy_api.statuses = {name: 500 for batch in older.batches for name in batch}
     outcome = await collect()
     assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
     assert await published(env) == ["NEW"]
-    assert downloads(toy_api) == ["NEW", *older.batches[0][:10]]
+    assert list(dict.fromkeys(downloads(toy_api))) == ["NEW", *older.batches[0][:10]]
     stats = await looked(env, outcome)
     assert "10 downloads in a row failed" in stats["error"]
     assert (stats["failed"], stats["documents_waiting"], stats["works_waiting"]) == (10, 10, 20)
+
+
+@pytest.mark.parametrize("status", [404, 406, 410])
+async def test_files_that_do_not_exist_are_no_outage(
+    status: int, env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    """The portal works: it says that it has no such file. Nor do such answers hide an outage."""
+    gone = [f"D{n:02}" for n in range(12)]
+    toy_api.statuses = dict.fromkeys(gone, status)
+    offer(toy_api, "GOOD")
+    older.batches = [[*gone, "GOOD"]]
+    stats = await looked(env, await collect())
+    assert (stats["collected"], stats["failed"]) == (1, 12)
+    assert "error" not in stats
+    down = [f"E{n:02}" for n in range(12)]
+    toy_api.statuses = {name: 404 if name == "E05" else 500 for name in down}
+    older.batches = [down]
+    stats = await looked(env, await collect())
+    assert "10 downloads in a row failed" in stats["error"]
+    assert stats["failed"] == 11
 
 
 async def test_failures_between_good_downloads_do_not_end_it(
@@ -450,6 +470,7 @@ async def test_failures_between_good_downloads_do_not_end_it(
 ) -> None:
     names = [f"D{n:02}" for n in range(30)]
     offer(toy_api, *names[9::10])  # nine of ten fail
+    toy_api.statuses = {name: 500 for n, name in enumerate(names) if n % 10 != 9}
     older.batches = [names]
     stats = await looked(env, await collect())
     assert (stats["collected"], stats["failed"]) == (3, 27)
@@ -632,6 +653,25 @@ async def test_a_document_that_would_keep_the_run_back_is_left_out_and_named(
     again = await looked(env, await collect())
     assert again["refused_before"] == 1
     assert downloads(toy_api).count("ODD") == 1
+
+
+async def test_a_format_that_only_the_look_back_meets_is_seen(
+    env: RunEnvironment,
+    toy_api: "ToyApi",
+    older: Older,
+    collect: Collect,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Also one that the reader cannot read: the version says why, "parse" does not."""
+    toy_api.documents["ODD"] = toy_api.document("ODD", schema="toy-3")
+    older.batches = [["ODD"]]
+    outcome = await collect()
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
+    stats = await looked(env, outcome)
+    assert (stats["failures"], stats["schema_drift"]) == ({"schema_drift": 1}, {"toy-3": 1})
+    [warning] = [r for r in caplog.records if "undeclared schema versions" in r.message]
+    assert warning.levelname == "WARNING"
+    assert "toy-3" in warning.message
 
 
 async def test_good_documents_of_the_look_back_do_not_hide_blank_ones_of_the_day(

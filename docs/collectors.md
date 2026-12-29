@@ -772,7 +772,9 @@ document that **has no row** (`lawc.runs.look_back`). It withdraws nothing.
 - A document of a work that is published **under another id**. The source moved it, and collecting it
   would open a second work beside the published one. It is counted and named (`other_work`).
 - A document that would keep the whole run back: a required field blank over the health limit
-  (`blank_field`), or an unknown schema version (`schema_drift`). It counts as a refusal.
+  (`blank_field`), or a schema version that `source.toml` does not name (`schema_drift`, before the file
+  is read). It counts as a refusal. For such a version the run logs a warning and names it in
+  `look_back.schema_drift`.
 
 **The order:** the oldest changes first. A document whose download failed in an earlier run comes after
 all others, the one tried longest ago first.
@@ -782,7 +784,8 @@ all others, the one tried longest ago first.
 - **1,000 documents**, about an hour at the EU's pace;
 - **90 minutes**, checked before each download;
 - **10 failed downloads in a row**, an outage: each can take many seconds of retries, and the day's
-  documents wait for the look-back.
+  documents wait for the look-back. An answer that the file does not exist (404, 406 or 410) neither
+  counts nor starts the count again.
 
 **The verdict** is about the normal documents. The look-back's volume, failures, request outcomes, blank
 fields and schema versions stay apart, so it can neither hide a quiet feed nor keep back a good day. Only
@@ -808,6 +811,7 @@ are released, the second changes nothing: a document with the same text is not p
 | `documents_waiting`, `works_waiting` | for the next run: documents found and not tried, and works not read |
 | `fetch_outcomes` | its requests by outcome. A refusal (`blocked`) counts for the run too |
 | `failed_documents`, `failed_snapshots`, `failed_expressions` | as for the run itself |
+| `schema_drift` | only when it left out files for it: the undeclared versions, counted |
 | `error` | only when it ended early: why. Also there when it ended the run |
 
 ## 7. Scheduling, locking and the job queue

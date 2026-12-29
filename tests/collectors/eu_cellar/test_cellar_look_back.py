@@ -8,6 +8,7 @@ by that date leads back to it. The answers are trimmed to this work's rows.
 
 import json
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -250,11 +251,19 @@ async def test_a_refusal_of_an_incomplete_description_does_not_block_the_complet
     assert (stats["collected"], stats["refused_before"]) == (1, 0)
 
 
+@pytest.mark.parametrize("fault", ["parse", "fetch"])
 async def test_a_refusal_of_the_second_choice_does_not_block_the_first(
-    kit: "type[Kit]", eu_cellar: RegisteredSource, make_env: MakeEnv
+    fault: str, kit: "type[Kit]", eu_cellar: RegisteredSource, make_env: MakeEnv
 ) -> None:
-    """CELLAR lists the Formex and does not serve it, so the XHTML is read and refused. The
-    description is the same when the Formex comes."""
+    """CELLAR lists the Formex and does not serve it, so the XHTML is read, and refused or
+    over the limit. The description is the same when the Formex comes."""
+    formex = (kit.fixtures / "gdpr_consolidated_en.raw.zip").read_bytes()
+    limit = len(formex) + 1000
+    hosts = {
+        host: policy.model_copy(update={"max_body_bytes": limit})
+        for host, policy in eu_cellar.config.hosts.items()
+    }
+    source = replace(eu_cellar, config=eu_cellar.config.model_copy(update={"hosts": hosts}))
     rows = [
         row
         for row in the_case(kit, "sparql-metadata-2026-12-28-0835-complete.json")
@@ -263,17 +272,17 @@ async def test_a_refusal_of_the_second_choice_does_not_block_the_first(
     days = eu_cellar.config.schedule.look_back_days
     start = datetime.combine(datetime.now(UTC).date() - timedelta(days=days), time(), tzinfo=UTC)
     sweeps = {(start.isoformat(), kit.first): changed(kit, {REAL: "2026-12-22"})}
-    files = {(REAL, "ENG", "xhtml"): b"<html/>"}
-    late = {(REAL, "ENG", "fmx4"): (kit.fixtures / "gdpr_consolidated_en.raw.zip").read_bytes()}
+    files = {(REAL, "ENG", "xhtml"): b"<html/>" if fault == "parse" else b" " * (limit + 1)}
+    late = {(REAL, "ENG", "fmx4"): formex}
     results = []
     for served in (files, files | late):
         env = make_env(kit.Api(rows=rows, sweeps=sweeps, files=served))
         since = datetime(2026, 12, 27, tzinfo=UTC)
-        outcome = await run_pipeline(env, eu_cellar, since=since, verdicts=HealthEvaluator())
+        outcome = await run_pipeline(env, source, since=since, verdicts=HealthEvaluator())
         async with env.session_factory() as session:
             stats = (await session.get_one(Run, outcome.run.run_id)).stats["look_back"]
         results.append((stats["failures"], stats["collected"], stats["refused_before"]))
-    assert results == [({"parse": 1}, 0, 0), ({}, 1, 0)]
+    assert results == [({fault: 1}, 0, 0), ({}, 1, 0)]
 
 
 async def test_the_daily_run_looks_back_fourteen_days(eu_cellar: RegisteredSource) -> None:

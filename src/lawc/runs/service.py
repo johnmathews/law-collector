@@ -133,6 +133,8 @@ UNVERIFIED = PromCounter(
 MAX_FAILED_DOCUMENTS = 50
 MAX_FAILED_SNAPSHOTS = 10_000
 """Parse failures whose `(expression_native_id, raw_sha256)` a run keeps for a re-parse."""
+NO_SUCH_FILE = frozenset({404, 406, 410})
+"""Answers of a portal that works and does not have the file (406: not in this format)."""
 PROGRESS_EVERY = 1000
 """Discovered documents between two progress lines of a run."""
 ABANDONED = "abandoned: the process running it ended before it finished"
@@ -325,6 +327,8 @@ class _Tally:
     failed_documents: list[dict[str, Any]] = field(default_factory=list)
     failed_snapshots: list[list[str | None]] = field(default_factory=list)
     failed_expressions: list[list[str]] = field(default_factory=list)
+    no_such_file: int = 0
+    """The failed downloads that a working portal answered with `NO_SUCH_FILE`."""
     blanks: dict[str, list[int]] = field(default_factory=dict)
     progress_logged: int = 0
     still_ours: Callable[[], Awaitable[None]] | None = None
@@ -401,20 +405,20 @@ class _Tally:
             blank_max=get_settings().health_null_rate_max,
         )
 
-    def _keeps_the_run_back(
-        self, document: NormalizedDocument, version: str | None
-    ) -> tuple[str, str] | None:
-        """The stage and the reason to leave out a look-back's document, if there is one."""
-        if self.blank_max is None:
-            return None
+    def _is_new_to_the_look_back(self, version: str | None) -> bool:
+        """Whether a look-back leaves out a file for its undeclared schema version."""
         config = self.source.config
         known = {*config.schema_versions, *config.refused_schema_versions}
-        if version is not None and version not in known:
-            return UNKNOWN_SCHEMA, f"the schema version {version} is not declared"
-        for path in config.health.required_fields:
+        return self.blank_max is not None and version is not None and version not in known
+
+    def _too_blank(self, document: NormalizedDocument) -> str | None:
+        """Why a look-back leaves out a document for its blank fields, if it does."""
+        if self.blank_max is None:
+            return None
+        for path in self.source.config.health.required_fields:
             blank, total = blank_counts(document, path)
             if total and blank / total > self.blank_max:
-                return BLANK_FIELD, f"{path} is blank in {blank} of {total} values"
+                return f"{path} is blank in {blank} of {total} values"
         return None
 
     def log_progress(self, extra_counts: Callable[[], dict[str, int]] | None) -> None:
@@ -474,8 +478,9 @@ class _Tally:
         except FetchStoppedError:
             raise  # no request may go out, so every later document would fail the same way
         except FetchFailedError as error:
-            self.fail("fetch", ref, str(error))
+            self.fail("fetch", error.ref or ref, str(error))
             result = error.result
+            self.no_such_file += result.status in NO_SUCH_FILE
             if result.outcome is FetchOutcome.BLOCKED:  # the host is closed: stop at once
                 host = urlsplit(result.final_url).hostname or ""
                 raise HostClosedError(host, str(error)) from error
@@ -495,6 +500,10 @@ class _Tally:
         except Exception:  # the sniff is best effort; parse decides
             log.warning("declared_schema_version failed", exc_info=True)
             declared = None
+        if self._is_new_to_the_look_back(declared):  # before the reader, which may refuse it
+            self.note_version(declared)
+            self.fail(UNKNOWN_SCHEMA, raw.ref, f"undeclared version {declared}", raw.sha256)
+            return
         try:
             document = collector.parse(raw)
         except ValidationError as error:
@@ -507,8 +516,11 @@ class _Tally:
             return
         version = declared or document.expression.schema_version
         self.note_version(version)
-        if left_out := self._keeps_the_run_back(document, version):
-            self.fail(left_out[0], raw.ref, left_out[1], raw.sha256)
+        if self._is_new_to_the_look_back(version):
+            self.fail(UNKNOWN_SCHEMA, raw.ref, f"undeclared version {version}", raw.sha256)
+            return
+        if why := self._too_blank(document):
+            self.fail(BLANK_FIELD, raw.ref, why, raw.sha256)
             return
         if self.sink is not None:
             await self._check_that_it_is_ours()
@@ -843,9 +855,11 @@ async def _look_back(
     since = first_day(collector)
     looked = LookedBack(since.date())
 
-    async def handle(ref: DocRef) -> bool:
-        failed = back.failures["fetch"]
+    async def handle(ref: DocRef) -> bool | None:
+        failed, missing = back.failures["fetch"], back.no_such_file
         await back.handle(collector, ref)
+        if back.no_such_file > missing:
+            return None
         return back.failures["fetch"] == failed
 
     try:
@@ -884,6 +898,13 @@ async def _look_back(
         }
         if looked.error is not None:
             stats["look_back"]["error"] = looked.error[:500]
+        if drift := back.drift():
+            stats["look_back"]["schema_drift"] = drift
+            log.warning(
+                "the look-back left out documents with undeclared schema versions %s",
+                drift,
+                extra={"source": collector.config.key, "run_id": tally.run_id},
+            )
         log.info(
             "looked back to %s: %d works read, %d documents without a row, %d collected, "
             "%d failed, %d refused before, %d under another work, %d documents and %d works "

@@ -57,10 +57,12 @@ class ParseError(CollectorError):
 
 
 class FetchFailedError(CollectorError):
-    """A fetch ended in an outcome other than `ok` or `not_modified`. `result` says why."""
+    """A fetch ended in an outcome other than `ok` or `not_modified`. `result` says why.
+    `ref` is the reference of the file asked for, when that is not the discovered one."""
 
-    def __init__(self, result: FetchResult) -> None:
+    def __init__(self, result: FetchResult, ref: "DocRef | None" = None) -> None:
         self.result = result
+        self.ref = ref
         super().__init__(
             f"fetch {result.outcome.value} for {result.url}: {result.reason or result.status}"
         )

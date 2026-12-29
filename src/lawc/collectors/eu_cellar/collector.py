@@ -743,11 +743,14 @@ class EuCellarCollector(BaseCollector):
         headers = {"Accept": accept or MEDIA_TYPES[fmt], "Accept-Language": code.lower()}
         # Never conditional: the URL is the same for every language (docs §5).
         fetched = await self.http.get(ref.url, headers=headers, conditional=False)
-        body = fetched.require_body()
-        result = fetched.result
         updated = ref.model_copy(
             update={"accept": MEDIA_TYPES[fmt], "hints": {**ref.hints, "format": fmt}}
         )
+        result = fetched.result
+        try:
+            body = fetched.require_body()
+        except FetchFailedError as error:
+            raise FetchFailedError(error.result, updated) from None
         return RawSnapshot.from_bytes(
             updated,
             body,

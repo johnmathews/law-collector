@@ -21,7 +21,8 @@ again (`LooksBack.look_back`) and collects each document that **has no row**:
 
 **It ends early** after `MAX_DOCUMENTS`, after `MAX_TIME`, or when `MAX_FAILURES_IN_A_ROW`
 downloads fail one after the other: each can take many seconds of retries, and the day's
-documents wait for it. The rest waits for the next run.
+documents wait for it. A file that does not exist is no such failure. The rest waits for the
+next run.
 
 **It never costs the run its normal documents**: whatever goes wrong here ends the look-back
 and is recorded, and the run goes on to its verdict. Three things still end the run: a
@@ -76,8 +77,9 @@ class LookedBack:
     error: str | None = None
 
 
-Handle = Callable[[DocRef], Awaitable[bool]]
-"""Collect one document. False when its download failed."""
+Handle = Callable[[DocRef], Awaitable[bool | None]]
+"""Collect one document. True when its file came, False when the download failed, None when
+the portal says that there is no such file: that is no outage, and no proof against one."""
 
 
 def first_day(collector: BaseCollector) -> datetime:
@@ -151,7 +153,9 @@ class _Trying:
                 return
             self._left -= 1
             self.looked.documents_waiting -= 1
-            self._failures = 0 if await self._handle(ref) else self._failures + 1
+            came = await self._handle(ref)
+            if came is not None:
+                self._failures = 0 if came else self._failures + 1
 
 
 async def _look(
