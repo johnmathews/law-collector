@@ -250,5 +250,31 @@ async def test_a_refusal_of_an_incomplete_description_does_not_block_the_complet
     assert (stats["collected"], stats["refused_before"]) == (1, 0)
 
 
+async def test_a_refusal_of_the_second_choice_does_not_block_the_first(
+    kit: "type[Kit]", eu_cellar: RegisteredSource, make_env: MakeEnv
+) -> None:
+    """CELLAR lists the Formex and does not serve it, so the XHTML is read and refused. The
+    description is the same when the Formex comes."""
+    rows = [
+        row
+        for row in the_case(kit, "sparql-metadata-2026-12-28-0835-complete.json")
+        if row["k"]["value"] != "format" or row["v"]["value"].startswith("ENG|")
+    ]
+    days = eu_cellar.config.schedule.look_back_days
+    start = datetime.combine(datetime.now(UTC).date() - timedelta(days=days), time(), tzinfo=UTC)
+    sweeps = {(start.isoformat(), kit.first): changed(kit, {REAL: "2026-12-22"})}
+    files = {(REAL, "ENG", "xhtml"): b"<html/>"}
+    late = {(REAL, "ENG", "fmx4"): (kit.fixtures / "gdpr_consolidated_en.raw.zip").read_bytes()}
+    results = []
+    for served in (files, files | late):
+        env = make_env(kit.Api(rows=rows, sweeps=sweeps, files=served))
+        since = datetime(2026, 12, 27, tzinfo=UTC)
+        outcome = await run_pipeline(env, eu_cellar, since=since, verdicts=HealthEvaluator())
+        async with env.session_factory() as session:
+            stats = (await session.get_one(Run, outcome.run.run_id)).stats["look_back"]
+        results.append((stats["failures"], stats["collected"], stats["refused_before"]))
+    assert results == [({"parse": 1}, 0, 0), ({}, 1, 0)]
+
+
 async def test_the_daily_run_looks_back_fourteen_days(eu_cellar: RegisteredSource) -> None:
     assert eu_cellar.config.schedule.look_back_days == 14

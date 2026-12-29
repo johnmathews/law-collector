@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (§3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py); §4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py); §4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -252,8 +252,8 @@ each daily run, after its normal documents:
 3. collects each document that is not stored yet: of a skipped work, a language that came later, or a
    download that failed.
 
-What it leaves out, its limit of 1,000 documents and what happens when it fails are the same for every
-source: [collectors §6.5](../collectors.md#65-the-look-back). It cannot find a work that CELLAR leaves
+What it leaves out, its limits (1,000 documents, 90 minutes, 10 failed downloads in a row) and what
+happens when it fails are the same for every source: [collectors §6.5](../collectors.md#65-the-look-back). It cannot find a work that CELLAR leaves
 out for longer than 14 days. `lawc compare` can (section 4.4), except in the OJ C series, which is in
 neither of its lists.
 
