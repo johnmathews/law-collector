@@ -41,7 +41,7 @@ PERSISTENT_OUTCOMES = ("not_found", "gone")
 class Baseline:
     """What earlier runs say is normal for this source on this weekday.
 
-    `volumes` are the volumes of the comparable earlier runs (section 4 of the doc);
+    `volumes` are those of the comparable earlier runs, one a day (section 4 of the doc);
     `weekday` is the run's weekday in the source's timezone (0 is Monday); `days` the
     window looked back over. `last_good_at` is when the source's latest publishable run
     (other than this one) finished, and `run_finished_at` when this run finished.

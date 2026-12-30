@@ -117,8 +117,10 @@ what was compared, and notes a busy day.
 - started in the 28 days before this run (`health_baseline_days`);
 - succeeded and were judged `publishable` (released held runs included), so a broken
   day never becomes the norm;
-- were not backfills (a backfill's volume depends on its window), and
-- started on the **same weekday** as this run, in the source's schedule timezone.
+- were not backfills (a backfill's volume depends on its window),
+- started on the **same weekday** as this run, in the source's schedule timezone, and
+- were the last such run of their day, in that timezone. Three runs by hand on one day say nothing
+  about three weeks.
 
 The weekday matters because publications follow the working week: a Sunday gazette
 run finds far fewer items than a Tuesday one, and comparing it with a mixed median
