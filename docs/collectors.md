@@ -194,7 +194,9 @@ type, aliases by scheme), the expression (fields named as the `expression` colum
 `source_url`, `retrieved_at`, `raw_sha256`, `source_format`, `schema_version`), and
 the provisions in document order (path, number, heading, text; paths unique). Its
 validators reject intervals that end before they start and timestamps without a
-timezone. `parse` raises `ParseError` for a file it cannot read.
+timezone. `unstated` names what the source's answer left out, for a source whose answers
+are incomplete for a time ([pipeline §3](pipeline.md#3-publishing-a-staged-document)).
+`parse` raises `ParseError` for a file it cannot read.
 
 ## 4. Golden fixtures and replay
 

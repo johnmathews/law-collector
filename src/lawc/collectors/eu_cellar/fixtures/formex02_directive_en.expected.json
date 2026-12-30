@@ -333,6 +333,8 @@
     "work.metadata.dates_entry_into_force",
     "expression.title",
     "expression.authentic_url",
+    "expression.published_on",
+    "expression.valid_from",
     "expression.valid_to",
     "expression.gazette_ref"
   ]

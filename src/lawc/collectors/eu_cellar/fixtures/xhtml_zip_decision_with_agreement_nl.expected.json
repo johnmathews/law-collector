@@ -122,6 +122,12 @@
   "unstated": [
     "work.metadata.titles",
     "work.metadata.languages",
+    "expression.text",
+    "expression.metadata.format",
+    "expression.metadata.schema_file",
+    "expression.metadata.consolidation_period",
+    "expression.published_on",
+    "expression.valid_from",
     "expression.gazette_ref"
   ]
 }

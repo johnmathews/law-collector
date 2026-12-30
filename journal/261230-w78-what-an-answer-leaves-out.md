@@ -18,7 +18,10 @@ The lists were incomplete as well. The look-back's list lacked 204 works that th
 
 - **The reader says what an answer left out, and publishing keeps the published value.** Publishing cannot decide it alone: without a publication date the reader falls back on the document's date, which looks like a real value.
 - **Only eu_cellar does this.** At the Dutch sources an end date that goes away is meant.
-- **A shorter list of amending acts is taken and counted**, because it can be right.
+- **A shorter list is taken and counted**, because it can be right. A missing key is not an empty list.
+- **The first publication date that the EU gave stays.** In the stored answers for 34,295 works, 778 older acts have more than one issue date, and every OJ act has exactly one publication date.
+- **An XHTML file never replaces a text read from Formex.** Formats are what the EU leaves out most, and each swap would have told subscribers of a change that was none, twice.
+- **A test leaves out one thing at a time from every recorded answer.** The first version of the rule missed five cases, which the review found. The test finds all five, and the next field that somebody adds.
 - **An act without a date is skipped with a reason of its own**, not failed. Many at once still end the run.
 - **A local stack puts no source on a schedule.** Two stacks behind one address each keep a pace of their own.
 - **The code goes in before the switch.** A run by hand on the new code comes between them.
@@ -26,6 +29,7 @@ The lists were incomplete as well. The look-back's list lacked 204 works that th
 ## 3. What stays open
 
 - A law whose first answer was in part has only that part until it is read again.
-- The class of a work (`type`) still follows the newest answer.
+- The class of a work (`type`) still follows the newest answer. A change is counted.
+- An end date that moves to a later day is taken: 278 works have more than one, and a missing first one looks the same as an extension. The next whole answer repairs it.
 - The look-back could ask one list per day. That was better on this day (198 works against 107 for 22 to 24 December), and not complete.
 - From the middle of January the volume rule could quarantine an ordinary quiet day, and a too large or foreign-language act still can: 4 of 25 documents is 16%.

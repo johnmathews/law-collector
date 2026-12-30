@@ -107,12 +107,23 @@ def read_date(value: str | None) -> date | None:
         return None
 
 
+def _first_date(metadata: Mapping[str, Sequence[str]], *keys: str) -> date | None:
+    dates = (read_date(next(iter(metadata.get(key, ())), None)) for key in keys)
+    return next((found for found in dates if found is not None), None)
+
+
+def publication_date(cls: str, metadata: Mapping[str, Sequence[str]]) -> date | None:
+    """The day an act was published. An act of the Official Journal by act has one
+    `date_publication`; an older one has the `issue_date` of each issue it was in."""
+    if cls == OJ_ACT:
+        return _first_date(metadata, "date_publication")
+    return _first_date(metadata, "issue_date", "date_publication")
+
+
 def act_date(cls: str, metadata: Mapping[str, Sequence[str]]) -> date | None:
     """The date an act's text starts from: its publication, else the date of the document."""
-    published = ("date_publication", "issue_date")
-    keys = published if cls == OJ_ACT else published[::-1]
-    dates = (read_date(next(iter(metadata.get(key, ())), None)) for key in (*keys, "date_document"))
-    return next((found for found in dates if found is not None), None)
+    published = publication_date(cls, metadata)
+    return published or _first_date(metadata, "issue_date", "date_document")
 
 
 def _class(types: frozenset[str], metadata: Mapping[str, Sequence[str]]) -> str | None:

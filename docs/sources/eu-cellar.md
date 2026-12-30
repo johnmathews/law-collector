@@ -258,12 +258,25 @@ titles from 5 published laws (24 titles became 8 for 32023D0740). So the reader 
 the answer left out, `unstated`, and publishing keeps the published value
 ([pipeline §3](../pipeline.md#3-publishing-a-staged-document)):
 
-- the dates, the title, the CELEX, the ELI, the OJ reference and the base act stay, and titles are
-  joined per language;
-- without a publication date the reader takes the document's date as the start, which is a second
-  choice: the published start stays;
+- the dates, the title, the CELEX, the ELI, the OJ reference, the amending acts and the base act stay
+  when their key is missing, and titles are joined per language;
+- without a publication date the reader takes the document's date as the start. That is a second
+  choice, so a published start stays, unless it was a second choice as well;
+- **an older act can have more than one issue date** (778 of 15,597 on 2026-12-30), and one date does
+  not say that it is the first. So the earliest one ever given stays, also when the EU corrects it to a
+  later day. An OJ act has one `date_publication`, which is taken as it is;
+- **an XHTML file never replaces a text read from Formex.** The reader asks for XHTML only when it got
+  no Formex. The published text stays with its file, and there is no event;
 - an open end is written out by CELLAR as 9999-12-31, so an answer without an end date says nothing;
-- a shorter list of amending acts is taken, because it can be right. It is counted (`shortened`).
+- a value that a list lost, a later end date and another class are taken, because they can be right.
+  They are counted (`lost`);
+- a title that the reader took from the file stays for as long as CELLAR gives none.
+
+**A law whose first answer was in part** has only that part, and is not read again by itself: only a new
+change at the EU, or `backfill --works`, completes it.
+
+`tests/pipeline/test_apply_eu_gaps.py` leaves out one key or one value at a time from every recorded
+answer, and checks that nothing published gets poorer.
 
 A run skips such a work, and 48 hours after its date neither the feed nor the sweep names it again. So
 each daily run, after its normal documents:

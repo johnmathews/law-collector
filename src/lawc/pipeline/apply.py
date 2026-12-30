@@ -30,7 +30,14 @@ from sqlalchemy import delete, func, insert, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import lawc.collectors
-from lawc.collectors.base import KEEPABLE, Alias, NormalizedDocument, NormalizedExpression
+from lawc.collectors.base import (
+    INTEGRITY_KEY,
+    KEEPABLE,
+    TEXT,
+    Alias,
+    NormalizedDocument,
+    NormalizedExpression,
+)
 from lawc.collectors.source_config import load_source_config
 from lawc.db.models import (
     ChangeKind,
@@ -163,6 +170,11 @@ def _expression_fields(expression: NormalizedExpression, raw_sha256: str) -> dic
     }
 
 
+_OF_THE_FILE = ("raw_sha256", "source_format", "schema_version", "source_url")
+"""The columns that say which file an expression's text was read from."""
+_START = frozenset({"expression.valid_from", "expression.source_declared"})
+
+
 def _known(ours: Any, theirs: Any) -> Any:
     """The value of a field that the source left out, or gave in part: ours. Titles and other
     maps are joined, the new value first; so are lists."""
@@ -191,6 +203,22 @@ def _keep(
             fields[key] = value
             kept.append(name)
     return kept
+
+
+def _lost(published: Mapping[str, Any], fields: Mapping[str, Any], owner: str) -> list[str]:
+    """The names of the metadata fields that lose a published value to the new one."""
+    lost = []
+    for key, old in published.items():
+        new = fields.get(key)
+        if key == INTEGRITY_KEY:  # about a download, not about the law
+            continue
+        if isinstance(old, list) and isinstance(new, list):
+            gone = any(value not in new for value in old)
+        else:
+            gone = new is None and old not in (None, "", [], {})
+        if gone:
+            lost.append(owner + key)
+    return lost
 
 
 class Applier:
@@ -642,11 +670,12 @@ class Applier:
             self.changes.stale += 1  # an older copy than the one published
             return False
         old = await self._linked(existing.id)
+        fields = _expression_fields(normalized, entry.raw_sha256)
+        if self._keep_unstated(existing, fields, entry.document.unstated):
+            items = [linked.item for linked in old]
         ops = align([linked.item for linked in old], items)
         text_changed = any(op.op is not ChangeOp.UNCHANGED for op in ops)
         reordered = [linked.item.path for linked in old] != [item.path for item in items]
-        fields = _expression_fields(normalized, entry.raw_sha256)
-        self._keep_unstated(existing, fields, entry.document.unstated)
         metadata_changed = any(getattr(existing, name) != value for name, value in fields.items())
         if not (text_changed or reordered or metadata_changed):
             self.changes.unchanged += 1
@@ -680,32 +709,55 @@ class Applier:
 
     def _keep_unstated(
         self, existing: Expression, fields: dict[str, Any], unstated: tuple[str, ...]
-    ) -> None:
+    ) -> bool:
         """What the source left out is not known to have changed: `fields` gets the published
-        value. Counted, since it also keeps what the source has really taken away."""
+        value. Counted, since it also keeps what the source has really taken away. Returns
+        whether the published text stays too."""
+        names = set(unstated)
+        text_stays = (
+            f"expression.{TEXT}" in names and existing.source_format != fields["source_format"]
+        )
+        names.discard(f"expression.{TEXT}")
+        ours, theirs = existing.published_on, fields["published_on"]
+        if ours is not None and theirs is not None and theirs < ours:
+            names -= {"expression.published_on", *_START}  # the first issue was missing before
+        elif ours is None and not existing.source_declared:
+            names -= _START  # ours was a second choice as well
         published = {name: getattr(existing, name) for name in KEEPABLE}
-        kept = _keep(fields, published, unstated, "expression.")
+        kept = _keep(fields, published, sorted(names), "expression.")
         for start, end in (("valid_from", "valid_to"), ("efficacy_from", "efficacy_to")):
             first = fields[start] or fields["valid_from"]
-            if f"expression.{end}" in kept and fields[end] <= first:  # not the end of this one
-                fields[end] = None
-                kept.remove(f"expression.{end}")
+            if kept and fields[end] is not None and fields[end] <= first:
+                fields[end] = None  # not the end of this text; either side can be ours
+                kept = [name for name in kept if name != f"expression.{end}"]
         metadata, before = fields["source_metadata"], existing.source_metadata
-        kept += _keep(metadata, before, unstated, "expression.metadata.")
+        kept += _keep(metadata, before, sorted(names), "expression.metadata.")
+        if text_stays:
+            kept.append(f"expression.{TEXT}")
+            for name in _OF_THE_FILE:
+                fields[name] = getattr(existing, name)
+            metadata[INTEGRITY_KEY] = before.get(INTEGRITY_KEY)
+            if metadata[INTEGRITY_KEY] is None:
+                del metadata[INTEGRITY_KEY]
         self._count_kept(existing.work_id, kept)
-        for key, value in metadata.items():
-            old = before.get(key)
-            if isinstance(value, list) and isinstance(old, list) and len(value) < len(old):
-                self.changes.shortened[f"expression.metadata.{key}"] += 1
+        self.changes.lost.update(_lost(before, metadata, "expression.metadata."))
+        if existing.valid_to is not None and (
+            fields["valid_to"] is None or fields["valid_to"] > existing.valid_to
+        ):
+            self.changes.lost["expression.valid_to"] += 1
+        return text_stays
 
     def _update_work(self, work: Work, document: NormalizedDocument) -> None:
         """A work's own fields follow the latest document, in place and without an event."""
         work.jurisdiction = document.work.jurisdiction
-        work.type = document.work.type
+        if work.type != document.work.type:
+            self.changes.lost["work.type"] += 1
+            work.type = document.work.type
         if document.work.metadata:
             metadata = dict(document.work.metadata)
             kept = _keep(metadata, work.source_metadata, document.unstated, "work.metadata.")
             self._count_kept(work.id, kept)
+            self.changes.lost.update(_lost(work.source_metadata, metadata, "work.metadata."))
             work.source_metadata = metadata
 
     def _count_kept(self, work_id: int, names: list[str]) -> None:

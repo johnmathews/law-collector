@@ -346,6 +346,8 @@ class NormalizedProvision(BaseModel):
     text: str
 
 
+TEXT = "text"
+"""In `NormalizedDocument.unstated`: the file is a second choice, for want of a better format."""
 KEEPABLE = frozenset(
     {
         "title",
@@ -359,7 +361,7 @@ KEEPABLE = frozenset(
         "authentic_url",
     }
 )
-"""The fields of an expression that `NormalizedDocument.unstated` may name."""
+"""The fields of an expression that `NormalizedDocument.unstated` may name, beside `TEXT`."""
 
 
 class NormalizedDocument(BaseModel):
@@ -371,6 +373,11 @@ class NormalizedDocument(BaseModel):
     there a value that is gone was taken away. A name is `expression.<field>`,
     `expression.metadata.<key>` or `work.metadata.<key>`. It also names a field that holds a
     second choice, such as a start date taken from the document's date.
+
+    Three names have a rule of their own in publishing. `expression.published_on` with a
+    value is the first of a list that may be short, so the earlier date stays.
+    `expression.valid_from` (with `source_declared`) follows it. `expression.text` keeps a
+    published text that was read from a file of another format.
     """
 
     model_config = _FROZEN
@@ -387,7 +394,7 @@ class NormalizedDocument(BaseModel):
             owner, _, rest = name.partition(".")
             key = rest.removeprefix("metadata.")
             in_metadata = owner in ("expression", "work") and key != rest and key != ""
-            if not in_metadata and not (owner == "expression" and rest in KEEPABLE):
+            if not in_metadata and not (owner == "expression" and rest in KEEPABLE | {TEXT}):
                 msg = f"unstated names {name!r}, which is no field that can be kept"
                 raise ValueError(msg)
         return names

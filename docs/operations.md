@@ -350,7 +350,8 @@ the portals' answers. The older image then uses the start rates, and asks a port
 Before rolling back past W34 (2026-12-18), release or cancel every held run and let any
 running publish finish: an older image cannot read the document references W34 stages
 (they carry the manifest's `size`), so it fails on those staged items with
-`StagedItemError`.
+`StagedItemError`. The same holds for the EU's held runs before rolling back past W78 (2026-12-30):
+its staged documents name what the EU left out (`unstated`), which an older image refuses.
 
 ### 2.1 A portal's request rate
 

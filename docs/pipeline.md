@@ -261,8 +261,11 @@ jurisdiction, metadata) alone: they follow the current text, not an old version'
   eu_cellar) names the fields that an answer left out (`NormalizedDocument.unstated`). The published
   value of such a field is kept, maps and lists are joined with the new values first, and a document
   that differs in nothing else is `unchanged`. So there is no event for it. `stats.publish.kept` counts
-  the documents per field, `kept_works` the works, and `shortened` the lists in an expression's metadata
-  that got shorter and were taken. The price: a value that the source really takes away stays until a
+  the documents per field, and `kept_works` the works. `lost` counts, for every source, the published
+  values that were taken away: from a list, a whole field, an end date for a later one, the law's type.
+  Three fields have a rule of their own. The earlier `published_on` stays, and `valid_from` follows it.
+  A text (`expression.text`) stays, with all that says which file it came from, when the new one was
+  read from another format. An end that does not fit the final start is not stored. The price: a value that the source really takes away stays until a
   person removes it. The other sources name nothing, so there a missing value is removed.
 - **Matching.** By `(work, language, native_id)`. An expression without a native id
   is matched by `(work, language, valid_from)`, so collectors should set version ids.

@@ -1754,6 +1754,8 @@
   ],
   "unstated": [
     "work.metadata.titles",
-    "work.metadata.languages"
+    "work.metadata.languages",
+    "expression.published_on",
+    "expression.valid_from"
   ]
 }

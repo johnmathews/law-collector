@@ -34,7 +34,9 @@ from lawc.collectors.eu_cellar.classify import (
     ACT_CONSOLIDATED,
     CLASSES,
     LANGUAGES,
+    OJ_ACT,
     act_date,
+    publication_date,
     read_date,
     types_of,
     work_native_id,
@@ -50,6 +52,8 @@ LEGAL_VALUE = (
     "none: a consolidated text is a documentation tool with no legal effect; the authentic "
     "acts are those published in the Official Journal"
 )
+_OF_THE_FILE = ("format", "schema_file", "consolidation_period")
+"""What an expression's metadata says about the file that its text was read from."""
 _XHTML_STARTS = (b"<?xml", b"<!DOCTYPE html", b"<html")
 
 Metadata = Mapping[str, Sequence[str]]
@@ -238,8 +242,9 @@ def _unstated(
     cls: str, metadata: Metadata, code: str, work: NormalizedWork, expression: NormalizedExpression
 ) -> tuple[str, ...]:
     """The fields that CELLAR's answer left out: for a time it lacks parts of a work
-    (docs/sources/eu-cellar.md §3.1). A list of titles can be short without a sign of it, so
-    titles are always named: publishing joins them."""
+    (docs/sources/eu-cellar.md §3.1). A list can be short without a sign of it. So titles are
+    always named, and publishing joins them; and so is the date of an act that can have been in
+    more than one issue of the Official Journal, of which the first counts."""
     consolidated = cls == ACT_CONSOLIDATED
     own, own_name = (
         (expression.metadata, "expression.metadata")
@@ -254,19 +259,24 @@ def _unstated(
         names.append("work.metadata.sector")
     if code not in _titles(metadata):
         names.append("expression.title")
+    if expression.source_format == XHTML:  # taken only for want of the Formex file
+        names.append("expression.text")
+        names += [f"expression.metadata.{key}" for key in _OF_THE_FILE]
     if not _first(metadata, "based_on_eli" if consolidated else "eli"):
         names.append("expression.authentic_url")
     if consolidated:
         if not (_first(metadata, "based_on") and _first(metadata, "based_on_eli")):
             names.append("work.metadata.base_act")
-        if not expression.source_declared:  # neither the answer nor the file gives a start
+        if not _first(metadata, "consolidates_celex"):
+            names.append("expression.metadata.amending_acts")
+        if read_date(_first(metadata, "date_consolidated")) is None:
             names += ["expression.valid_from", "expression.source_declared"]
         return tuple(names)
-    if expression.published_on is None:  # then the start is the document's own date
+    if cls != OJ_ACT or expression.published_on is None:
         names += ["expression.published_on", "expression.valid_from"]
     if read_date(_first(metadata, "date_end_of_validity")) is None:  # 9999-12-31: no end
         names.append("expression.valid_to")
-    if expression.gazette_ref is None:
+    if not _first(metadata, "oj_reference") and (cls == OJ_ACT or expression.gazette_ref is None):
         names.append("expression.gazette_ref")
     if "oj_collection" not in work.metadata:
         names.append("work.metadata.oj_collection")
@@ -325,10 +335,7 @@ def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> Norma
     valid_to = None
     if cls != ACT_CONSOLIDATED and end is not None and end != OPEN_END and end >= valid_from:
         valid_to = end + timedelta(days=1)
-    published_on = None
-    if cls != ACT_CONSOLIDATED:
-        published = _first(metadata, "date_publication") or _first(metadata, "issue_date")
-        published_on = read_date(published)
+    published_on = None if cls == ACT_CONSOLIDATED else publication_date(cls, metadata)
     work = NormalizedWork(
         jurisdiction=JURISDICTION,
         native_id=native_id,

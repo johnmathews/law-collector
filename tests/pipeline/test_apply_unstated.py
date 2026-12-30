@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import select
 
 from lawc.collectors.base import NormalizedDocument, RawSnapshot
-from lawc.db.models import Expression
+from lawc.db.models import Expression, ProvisionVersion, RunVerdict
 from lawc.db.models.staging import StagedItem
 from lawc.pipeline import PublishOutcome
 
@@ -167,13 +167,113 @@ async def test_a_kept_end_that_no_longer_fits_the_start_is_not_kept(
     assert outcome.changes.as_json()["kept"] == {}
 
 
+async def test_a_new_end_that_does_not_fit_the_kept_start_is_not_stored(
+    harness: "PipelineHarness",
+) -> None:
+    """The start is ours and the end is theirs. The database refuses such a pair, and one
+    document would stop the whole run."""
+    await harness.publish_items(item(harness, FULL, WORK, later=False))
+    fields = PART | {"valid_to": date(2026, 12, 8)}  # after their start, before ours
+    unstated = tuple(name for name in UNSTATED if name != "expression.valid_to")
+    outcome = await harness.publish_items(item(harness, fields, PART_WORK, unstated))
+    assert outcome.verdict is RunVerdict.PUBLISHABLE
+    assert (await stored(harness))[0] == FULL | {"valid_to": None}
+
+
+@pytest.mark.parametrize(
+    ("ours", "theirs", "stays"),
+    [
+        (date(2006, 6, 7), date(2004, 12, 2), date(2004, 12, 2)),
+        (date(2004, 12, 2), date(2006, 6, 7), date(2004, 12, 2)),
+    ],
+)
+async def test_the_first_publication_that_the_source_gave_counts(
+    harness: "PipelineHarness", ours: date, theirs: date, stays: date
+) -> None:
+    dates = ("expression.published_on", "expression.valid_from")
+    old, new = ({"published_on": day, "valid_from": day} for day in (ours, theirs))
+    await harness.publish_items(item(harness, FULL | old, WORK, dates, later=False))
+    await harness.publish_items(item(harness, FULL | new, WORK, dates))
+    fields = (await stored(harness))[0]
+    assert (fields["published_on"], fields["valid_from"]) == (stays, stays)
+
+
+async def test_without_a_publication_date_a_corrected_document_date_moves_the_start(
+    harness: "PipelineHarness",
+) -> None:
+    first = PART | {"source_declared": False}
+    await harness.publish_items(item(harness, first, PART_WORK, UNSTATED, later=False))
+    moved = first | {"valid_from": date(2026, 12, 2)}
+    outcome = await harness.publish_items(item(harness, moved, PART_WORK, UNSTATED))
+    assert (await stored(harness))[0]["valid_from"] == date(2026, 12, 2)
+    assert outcome.changes.as_json()["kept"] == {}
+
+
+SECOND = ("expression.text", "expression.metadata.format")
+
+
+def file(source_format: str) -> dict[str, Any]:
+    metadata = FULL["metadata"] | {"format": source_format}
+    return FULL | {"source_format": source_format, "metadata": metadata}
+
+
+async def test_a_text_from_a_second_choice_of_file_does_not_replace_ours(
+    harness: "PipelineHarness",
+) -> None:
+    first = item(harness, file("formex"), WORK, later=False)
+    await harness.publish_items(first)
+    before = await harness.events()
+    outcome = await harness.publish_items(
+        item(harness, file("xhtml"), WORK, SECOND, text="De tekst (uit XHTML).")
+    )
+    async with harness.env.session_factory() as session:
+        row = (await session.scalars(select(Expression))).one()
+        [text] = await session.scalars(select(ProvisionVersion.text))
+    # The text and all that says where it came from stay together.
+    assert (row.source_format, row.source_metadata["format"], text) == (
+        "formex",
+        "formex",
+        "De tekst.",
+    )
+    assert row.raw_sha256 == first[0].sha256
+    assert await harness.events() == before
+    assert (outcome.changes.unchanged, outcome.changes.changed) == (1, 0)
+    assert outcome.changes.as_json()["kept"] == dict.fromkeys(sorted(SECOND), 1)
+
+
+@pytest.mark.parametrize(("old", "new"), [("xhtml", "xhtml"), ("xhtml", "formex")])
+async def test_a_second_choice_of_file_is_itself_replaced(
+    harness: "PipelineHarness", old: str, new: str
+) -> None:
+    await harness.publish_items(item(harness, file(old), WORK, SECOND, later=False))
+    unstated = SECOND if new == "xhtml" else ()
+    outcome = await harness.publish_items(
+        item(harness, file(new), WORK, unstated, text="De nieuwe tekst.")
+    )
+    assert (outcome.changes.corrections, outcome.changes.as_json()["kept"]) == (1, {})
+
+
+async def test_what_the_law_itself_loses_is_counted(harness: "PipelineHarness") -> None:
+    work = WORK | {"cdm_types": ["act", "regulation"], "class": "act"}
+    await harness.publish_items(item(harness, FULL, work, later=False))
+    raw, document = item(harness, FULL, {"cdm_types": ["act"], "titles": TITLES, "class": "act"})
+    law = document.work.model_copy(update={"type": "other"})
+    outcome = await harness.publish_items((raw, document.model_copy(update={"work": law})))
+    assert outcome.changes.as_json()["lost"] == {
+        "work.metadata.cdm_types": 1,
+        "work.metadata.celex": 1,
+        "work.metadata.languages": 1,
+        "work.type": 1,
+    }
+
+
 async def test_a_shorter_list_is_stored_and_counted(harness: "PipelineHarness") -> None:
     """The amending acts: fewer of them can be right, so they are not kept."""
     await harness.publish_items(item(harness, FULL, WORK, later=False))
     fields = FULL | {"metadata": FULL["metadata"] | {"amending_acts": ["32026D1"]}}
     outcome = await harness.publish_items(item(harness, fields, WORK))
     assert (await stored(harness))[0] == fields
-    assert outcome.changes.as_json()["shortened"] == {"expression.metadata.amending_acts": 1}
+    assert outcome.changes.as_json()["lost"] == {"expression.metadata.amending_acts": 1}
 
 
 async def test_a_row_staged_before_this_rule_says_nothing_was_left_out(

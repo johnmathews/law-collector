@@ -123,6 +123,10 @@
     "work.metadata.titles",
     "work.metadata.languages",
     "work.metadata.dates_entry_into_force",
+    "expression.text",
+    "expression.metadata.format",
+    "expression.metadata.schema_file",
+    "expression.metadata.consolidation_period",
     "expression.valid_to"
   ]
 }
