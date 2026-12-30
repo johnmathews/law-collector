@@ -125,15 +125,22 @@ async def test_the_documents_of_a_short_run_are_due_too(
     assert await start(run_env, toy) == first.started_at - OVERLAP
 
 
+@pytest.mark.parametrize(("known", "why"), [(3, "empty"), (20, "missing")])
 @pytest.mark.parametrize("days", [1, 40])
 async def test_an_empty_run_never_moves_the_start(
-    run_env: RunEnvironment, toy: RegisteredSource, collect: Collect, days: int
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    collect: Collect,
+    days: int,
+    known: int,
+    why: str,
 ) -> None:
-    """After a week of silence too: moving on would hide what was missed."""
-    first = await collect(names(3), days=days)
+    """After a week of silence too: moving on would hide what was missed. An empty weekend is
+    ordinary; a run that finds nothing where 20 documents were due is not."""
+    first = await collect(names(known), days=days)
     empty = await collect([])
     assert empty.verdict is RunVerdict.PUBLISHABLE
-    assert empty.stats["short"]["why"] == "empty"
+    assert empty.stats["short"]["why"] == why
     assert await start(run_env, toy) == first.started_at - OVERLAP
 
 

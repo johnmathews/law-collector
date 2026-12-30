@@ -55,10 +55,12 @@ class KnownAgain:
 def marks(run: RunFacts, known: KnownAgain, thresholds: HealthThresholds) -> dict[str, Any]:
     """What the run's row must say about a run that got too little, empty for any other.
 
-    `SHORT` keeps the start where it is. A run that found nothing always does: an empty window
-    costs nothing to read again, and moving on after a week of silence would hide what was
-    missed. A run that read documents moves it after `start_days_max` days, or its window
-    grows for ever, and names what never came back (`START_MOVED`)."""
+    `SHORT` keeps the start where it is; its `why` is `missing` when too few of the documents
+    due came back, and `empty` for a run that found nothing where little was due. A run that
+    found nothing never moves it: an empty window costs nothing to read again, and moving on
+    after a week of silence would hide what was missed. A run that read documents moves it
+    after `start_days_max` days, or its window grows for ever, and names what never came back
+    (`START_MOVED`)."""
     if run.kind is RunKind.BACKFILL:
         return {}
     few, empty = known.too_few(thresholds), run.discovered_count == 0
@@ -74,7 +76,7 @@ def marks(run: RunFacts, known: KnownAgain, thresholds: HealthThresholds) -> dic
         }
     return {
         SHORT: {
-            "why": "empty" if empty else "missing",
+            "why": "missing" if few else "empty",
             "due": known.due,
             "back": known.back,
             "missing": known.named() if few else [],

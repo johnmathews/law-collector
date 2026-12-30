@@ -8,9 +8,10 @@ out: retry a run, try a fallback route, open an incident.
 from dataclasses import dataclass
 from enum import StrEnum
 
-from lawc.db.models import RunVerdict
+from lawc.db.models import RunKind, RunVerdict
 from lawc.health.checks import Assessment, Check
 from lawc.pipeline.verdicts import RunScreening
+from lawc.runs.service import SHORT
 
 
 class Action(StrEnum):
@@ -35,7 +36,9 @@ class TriageDecision:
     `checks` are the deciding checks; `route` is the route the run collected through
     (`run.stats["route"]`), the one a fallback should move away from. `failing_host` is
     the host a transient run failed on most (`Signals.failing_host`): when a retry fails
-    too, the triage job falls back to a route that does not need it.
+    too, the triage job falls back to a route that does not need it. `short`: the run got
+    too little (`lawc.health.known_again`), so although it published it closes no incident;
+    with `retry` among its actions the same route is read once more (`lawc.runs.jobs`).
     """
 
     run_id: int
@@ -47,6 +50,16 @@ class TriageDecision:
     route: str | None
     transient: bool
     failing_host: str | None = None
+    short: bool = False
+
+
+def _collect_again(assessment: Assessment, review: RunScreening) -> bool:
+    """A daily run that missed known documents is made once more, but never after the source
+    refused a request or asked for a slower pace."""
+    why = assessment.verdict.marks.get(SHORT, {}).get("why")
+    outcomes = assessment.signals.outcomes
+    refused = outcomes.get("blocked", 0) + outcomes.get("throttled", 0)
+    return why == "missing" and review.run.kind is RunKind.SCHEDULED and not refused
 
 
 def triage(assessment: Assessment, review: RunScreening) -> TriageDecision:
@@ -57,7 +70,7 @@ def triage(assessment: Assessment, review: RunScreening) -> TriageDecision:
     transient = passing and verdict is RunVerdict.QUARANTINED
     actions: tuple[Action, ...]
     if verdict is RunVerdict.PUBLISHABLE:
-        actions = ()
+        actions = (Action.RETRY,) if _collect_again(assessment, review) else ()
     elif verdict is RunVerdict.HELD:
         actions = (Action.AWAIT_RELEASE,)
     elif verdict is RunVerdict.BLOCKED:
@@ -75,4 +88,5 @@ def triage(assessment: Assessment, review: RunScreening) -> TriageDecision:
         route=route if isinstance(route, str) else None,
         transient=transient,
         failing_host=assessment.signals.failing_host if transient else None,
+        short=bool(assessment.verdict.marks),
     )

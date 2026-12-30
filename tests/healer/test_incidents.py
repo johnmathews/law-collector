@@ -268,6 +268,31 @@ async def test_a_publishable_run_heals_the_active_incident(
     assert again.state is S.OPEN
 
 
+@pytest.mark.parametrize("state", [S.OPEN, S.FIX_PROPOSED, S.PARTLY_HEALED, S.UNHEALED])
+async def test_a_run_that_got_too_little_closes_no_incident(
+    store_and_runs: tuple[IncidentStore, list[int]],
+    metrics: IncidentMetrics,
+    clock: Clock,
+    state: IncidentState,
+) -> None:
+    """It published what it found, and says nothing about the documents that it did not get:
+    not of a repair either, whose own run it may be."""
+    store, runs = store_and_runs
+    tracker = make_tracker(store, metrics, clock)
+    incident = await tracker.on_triage(decision(runs[0]))
+    assert incident is not None
+    if state is not S.OPEN:
+        incident = await tracker.transition(incident, S.INVESTIGATING, detail="session 1")
+        incident = await tracker.transition(incident, state, detail="PR 7", attempts=1)
+
+    ok = decision(runs[1], verdict=RunVerdict.PUBLISHABLE, actions=())
+    assert await tracker.on_triage(replace(ok, short=True)) is None  # so no session is queued
+    assert await store.active_for("toy_source") == incident
+
+    closed = await tracker.on_triage(replace(ok, run_id=runs[2]))  # a whole run does
+    assert closed is not None and closed.state is S.HEALED
+
+
 async def test_a_publishable_run_during_a_session_leaves_the_incident_to_the_driver(
     store_and_runs: tuple[IncidentStore, list[int]], metrics: IncidentMetrics, clock: Clock
 ) -> None:

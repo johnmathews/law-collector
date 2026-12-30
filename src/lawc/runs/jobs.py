@@ -70,7 +70,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from lawc.blobstore import BlobStore
 from lawc.collectors.base import Route
@@ -95,7 +95,7 @@ from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_cutoff, staging_retention
 from lawc.runs.cancel import RunCancelledError
 from lawc.runs.locking import RUN_LOCK_CLASS, SourceBusyError
-from lawc.runs.service import RunEnvironment, discovery_start
+from lawc.runs.service import SHORT, RunEnvironment, discovery_start
 from lawc.webhooks.jobs import RuntimeFactory
 from lawc.webhooks.jobs import register as register_webhooks
 
@@ -126,6 +126,9 @@ VERDICT_CHECKS = 20
 ESCALATE_AT = 2
 """Quarantined runs in the window at which a retry becomes a fallback: the first run's
 retry, on the same route, has failed too."""
+SHORT_RETRY_SECONDS = 3 * 60 * 60
+"""How long after a daily run that got too little the same run is made once more. On
+2026-12-30 the EU's list was short for hours."""
 HEALABLE = (IncidentState.OPEN, IncidentState.UNHEALED)
 
 # The worker's housekeeping (W18). Both run on the triage queue: short jobs, and a worker
@@ -254,6 +257,7 @@ def decision_to_json(decision: TriageDecision) -> dict[str, Any]:
         "route": decision.route,
         "transient": decision.transient,
         "failing_host": decision.failing_host,
+        "short": decision.short,
     }
 
 
@@ -269,6 +273,7 @@ def decision_from_json(data: Mapping[str, Any]) -> TriageDecision:
         route=data["route"],
         transient=bool(data["transient"]),
         failing_host=data.get("failing_host"),  # absent from a job queued before W46
+        short=bool(data.get("short")),  # absent from a job queued before W77
     )
 
 
@@ -345,7 +350,8 @@ class RecentFailures(NamedTuple):
 async def recent_failures(
     sessions: async_sessionmaker[AsyncSession], source_key: str, *, since: datetime
 ) -> RecentFailures:
-    """The source's failed runs started after `since` and after its last publishable.
+    """The source's failed runs started after `since` and after its last publishable, a run
+    that got too little (`SHORT`) aside: it does not show that the source works again.
 
     `blocked` is true when one was judged `blocked` or had a request refused."""
     refused = Run.stats["fetch_outcomes"]["blocked"].as_integer() > 0
@@ -353,7 +359,11 @@ async def recent_failures(
         last_good = await session.scalar(
             select(func.max(Run.started_at))
             .join(Source, Source.id == Run.source_id)
-            .where(Source.key == source_key, Run.verdict == RunVerdict.PUBLISHABLE)
+            .where(
+                Source.key == source_key,
+                Run.verdict == RunVerdict.PUBLISHABLE,
+                Run.stats[SHORT].is_(None),
+            )
         )
         cutoff = since if last_good is None else max(since, last_good)
         quarantined, blocked = (
@@ -1040,6 +1050,72 @@ async def _fallback_route(
     )
 
 
+async def _short_before(
+    sessions: async_sessionmaker[AsyncSession], run_id: int, timezone: str
+) -> bool:
+    """Whether an earlier daily run of the run's source got too little on the same day."""
+    this, other = aliased(Run), aliased(Run)
+    day = func.date(func.timezone(timezone, this.started_at))
+    async with sessions() as session:
+        return bool(
+            await session.scalar(
+                select(func.count())
+                .select_from(this)
+                .join(other, other.source_id == this.source_id)
+                .where(
+                    this.id == run_id,
+                    other.kind == RunKind.SCHEDULED,
+                    other.stats[SHORT].is_not(None),
+                    other.started_at < this.started_at,
+                    func.date(func.timezone(timezone, other.started_at)) == day,
+                )
+            )
+        )
+
+
+async def _once_more(
+    app: RunApp, runtime: HealerRuntime, decision: TriageDecision
+) -> dict[str, Any] | None:
+    """Queue a daily run that got too little again: on its own route, once a day, after
+    `SHORT_RETRY_SECONDS`. Another route reads less, and minutes later the list is the same.
+    Not after a block in the window, whichever run met it."""
+    if Action.RETRY not in decision.actions:
+        return None
+    settings, route = runtime.settings, decision.route
+    result: dict[str, Any] = {"action": Action.RETRY.value, "route": route}
+    extra = {"source": decision.source_key, "run_id": decision.run_id, "route": route}
+    try:
+        timezone = app.registry.get(decision.source_key).config.schedule.timezone
+    except UnknownSourceError:
+        return {**result, "status": "unknown_source"}
+    since = runtime.clock() - timedelta(seconds=settings.healer_retry_window_seconds)
+    if (await recent_failures(runtime.sessions, decision.source_key, since=since)).blocked:
+        log.info("a run that got too little is not made again: a run was refused", extra=extra)
+        return {**result, "status": "blocked"}
+    if settings.healer_retry_limit == 0 or await _short_before(
+        runtime.sessions, decision.run_id, timezone
+    ):
+        log.info("a run that got too little waits for the next daily run", extra=extra)
+        return {**result, "status": "spent"}
+    try:
+        job_id = await defer_run(
+            app,
+            decision.source_key,
+            kind=RunKind.SCHEDULED,
+            route=route,
+            delay=SHORT_RETRY_SECONDS,
+        )
+    except AlreadyEnqueued:
+        log.info("a run of the source is already waiting", extra=extra)
+        return {**result, "status": "already_waiting"}
+    log.info(
+        "a run that got too little is made again in %s s",
+        SHORT_RETRY_SECONDS,
+        extra={**extra, "job_id": job_id},
+    )
+    return {**result, "status": "queued", "delay": SHORT_RETRY_SECONDS, "job_id": job_id}
+
+
 async def _automatic_run(
     app: RunApp, runtime: HealerRuntime, decision: TriageDecision, kind: RunKind
 ) -> dict[str, Any] | None:
@@ -1048,8 +1124,11 @@ async def _automatic_run(
     A retry becomes a fallback once a retry has failed too (`ESCALATE_AT` quarantined
     runs in the window), if the decision names a failing host and a route avoids it. Not
     after a block in the window: the source then stays on its route, so a fallback never
-    looks like a way around a refusal.
+    looks like a way around a refusal. A published run that got too little is made again by
+    `_once_more` instead.
     """
+    if decision.verdict is RunVerdict.PUBLISHABLE:
+        return await _once_more(app, runtime, decision)
     settings = runtime.settings
     window = timedelta(seconds=settings.healer_retry_window_seconds)
     failures, blocked = await recent_failures(

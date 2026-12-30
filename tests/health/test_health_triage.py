@@ -1,11 +1,14 @@
 """Triage: what should happen after a verdict. A pure function of the assessment."""
 
+from dataclasses import replace
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from lawc.db.models import RunStatus, RunVerdict
+from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.health import Action, Baseline, TriageDecision, assess, triage
+from lawc.health.known_again import KnownAgain
 from lawc.pipeline.verdicts import RunReview
 
 if TYPE_CHECKING:
@@ -53,6 +56,53 @@ def test_drift_quarantines_tries_the_fallback_and_opens_an_incident(
     assert _actions(make_review(stats=make_stats(schema_drift={"toy-3": 1}))) == DRIFT
     crashed = make_review(status=RunStatus.FAILED, error="KeyError: 'items'")
     assert _actions(crashed) == DRIFT
+
+
+SHORT_BASELINE = Baseline(
+    volumes=(100, 98, 102, 100),
+    weekday=0,
+    known=KnownAgain(30, tuple(f"W{number}" for number in range(10)), timedelta(days=1)),
+)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "outcomes", "actions"),
+    [
+        ({}, {"ok": 101}, (Action.RETRY,)),
+        ({}, {"ok": 101, "error": 2, "not_found": 1}, (Action.RETRY,)),
+        ({}, {"ok": 101, "throttled": 1}, ()),  # it was asked to slow down: not again today
+        ({"kind": RunKind.MANUAL}, {"ok": 101}, ()),  # a person looks at it
+        ({"volume": 0}, {"ok": 1}, (Action.RETRY,)),  # nothing, where 30 were due
+        ({"changed": 900}, {"ok": 101}, (Action.AWAIT_RELEASE,)),
+    ],
+    ids=["daily", "errors", "throttled", "by-hand", "empty", "held"],
+)
+def test_a_daily_run_that_misses_known_documents_is_made_again(
+    make_review: "MakeReview",
+    make_stats: "MakeStats",
+    arguments: dict[str, Any],
+    outcomes: dict[str, int],
+    actions: tuple[Action, ...],
+) -> None:
+    review = make_review(**arguments, stats=make_stats(outcomes=outcomes))
+    decision = triage(assess(review, SHORT_BASELINE), review)
+    assert decision.short
+    assert decision.actions == actions
+
+
+def test_a_run_that_moves_the_start_after_a_week_is_still_short(make_review: "MakeReview") -> None:
+    """No retry: the next run moves on. But it proves nothing about an open incident."""
+    known = replace(SHORT_BASELINE.known, start_stood=timedelta(days=7))
+    review = make_review()
+    decision = triage(assess(review, replace(SHORT_BASELINE, known=known)), review)
+    assert (decision.short, decision.actions) == (True, ())
+    assert not triage(assess(review, BASELINE), review).short
+
+
+def test_an_empty_day_on_which_little_was_due_is_ordinary(make_review: "MakeReview") -> None:
+    review = make_review(volume=0)
+    decision = triage(assess(review, BASELINE), review)
+    assert (decision.short, decision.actions) == (True, ())
 
 
 def test_transient_errors_are_retried(make_review: "MakeReview", make_stats: "MakeStats") -> None:
