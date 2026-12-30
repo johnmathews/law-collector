@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [worker](../tests/runs/test_worker.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [rejection](../tests/health/test_health_screening.py); §6: [jobs](../tests/runs/test_run_jobs.py); §7.2: [figures](../tests/runs/test_source_metrics.py); §7.3: [the repair agent](../tests/healer/test_record.py); §7.4: [machine](../tests/runs/test_machine_metrics.py); §8: [the dashboards](../tests/health/test_health_grafana.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [worker](../tests/runs/test_worker.py); §8: [dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [rejection](../tests/health/test_health_screening.py); §6: [jobs](../tests/runs/test_run_jobs.py); §7.2: [figures](../tests/runs/test_source_metrics.py); §7.3: [the repair agent](../tests/healer/test_record.py); §7.4: [machine](../tests/runs/test_machine_metrics.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -601,7 +601,9 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
 - `dashboards/law-collector-machine.json`: whether the machine has room and keeps up, over 24 hours
   (the graph of the storage used always shows 30 days).
   - *Is there room?* Each place with data, its size, its maximum and when it is full at the pace of the
-    last 3 days: the document store on the NAS, the database's disk and the machine's own.
+    last 3 days: the document store on the NAS, the database's disk and the machine's own. *Used* is all
+    that is not free, as the alerts count it. On the two disks that includes the 5% that ext4 keeps for
+    root (6.4 GB on the database's), so `df` shows less.
   - *Is the machine busy?* CPU and memory by container, each container's memory against its own limit,
     the database's disk and the network. CPU leaves out the wait for a disk.
   - *How many requests?* Requests to us a minute, how fast we answer, and our requests to the portals.
