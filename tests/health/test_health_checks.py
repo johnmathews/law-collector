@@ -104,6 +104,48 @@ def test_the_parse_failure_limit_is_inclusive(
     assert assess(review, BASELINE).verdict.verdict is verdict
 
 
+@pytest.mark.parametrize(
+    ("documents", "failed", "works", "verdict"),
+    [
+        (20, 4, 1, RunVerdict.PUBLISHABLE),  # one act in four languages on a quiet day
+        (20, 4, 2, RunVerdict.PUBLISHABLE),
+        (20, 4, 3, RunVerdict.QUARANTINED),  # three laws: the format may have changed
+        (8, 4, 1, RunVerdict.PUBLISHABLE),  # exactly half
+        (6, 4, 1, RunVerdict.QUARANTINED),  # more than half: nothing says that the rest is right
+        (4, 4, 1, RunVerdict.QUARANTINED),
+        (100, 5, 5, RunVerdict.PUBLISHABLE),  # five laws, and not over the 5%
+        (20, 4, None, RunVerdict.QUARANTINED),  # a run stored before the works were counted
+    ],
+)
+def test_a_few_unreadable_laws_do_not_stop_a_quiet_day(
+    make_review: "MakeReview",
+    make_stats: "MakeStats",
+    documents: int,
+    failed: int,
+    works: int | None,
+    verdict: RunVerdict,
+) -> None:
+    parsed = documents - failed
+    stats = make_stats(documents=parsed, failures={"parse": failed})
+    if works is not None:
+        stats["unreadable_works"] = works
+    review = make_review(
+        volume=documents, fetched=documents, parsed=parsed, failed=failed, stats=stats
+    )
+    assert assess(review, Baseline()).verdict.verdict is verdict
+
+
+def test_a_backfill_stops_at_the_limit_however_few_laws_are_unreadable(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    """A person starts it and looks at the result; it has no quiet days."""
+    stats = make_stats(documents=16, failures={"parse": 4}) | {"unreadable_works": 1}
+    review = make_review(
+        volume=20, fetched=20, parsed=16, failed=4, stats=stats, kind=RunKind.BACKFILL
+    )
+    assert assess(review, Baseline()).verdict.verdict is RunVerdict.QUARANTINED
+
+
 @pytest.mark.parametrize(("blank", "verdict"), [(20, "publishable"), (21, "quarantined")])
 def test_the_null_rate_limit_is_inclusive(
     make_review: "MakeReview", make_stats: "MakeStats", blank: int, verdict: str

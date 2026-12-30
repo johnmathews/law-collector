@@ -327,6 +327,8 @@ class _Tally:
     unverified: int = 0
     schema_versions: Counter[str] = field(default_factory=Counter)
     failures: Counter[str] = field(default_factory=Counter)
+    unreadable_works: set[str] = field(default_factory=set)
+    """The works with a document that was fetched and could not be read."""
     failed_documents: list[dict[str, Any]] = field(default_factory=list)
     failed_snapshots: list[list[str | None]] = field(default_factory=list)
     failed_expressions: list[list[str]] = field(default_factory=list)
@@ -352,6 +354,8 @@ class _Tally:
         """Count and name a failed document. After a download `ref` is the file's own, which
         says the format that was read."""
         self.failures[stage] += 1
+        if stage in PARSE_STAGES:
+            self.unreadable_works.add(ref.native_id)
         reason = storable(reason)
         log.info(
             "document failed at %s: %s",
@@ -803,6 +807,7 @@ def _stats(
         "duplicates": tally.duplicates,
         "unverified": tally.unverified,
         "failures": dict(tally.failures),
+        "unreadable_works": len(tally.unreadable_works),
         "failed_documents": tally.failed_documents,
         "failed_snapshots": tally.failed_snapshots,
         "failed_expressions": tally.failed_expressions,
@@ -1056,6 +1061,7 @@ async def run_source(
         still_ours = partial(_still_ours, env, lock, run_id)
         tally = _Tally(source=source, run_id=run_id, sink=sink, still_ours=still_ours)
         http: SourceHttp | None = None
+        collector: BaseCollector | None = None
         looked: dict[str, Any] = {}
         status, error = RunStatus.SUCCEEDED, None
         stopped: dict[str, str] = {}
@@ -1095,6 +1101,8 @@ async def run_source(
             if http is not None and isinstance(caught, FetchStoppedError):
                 _count_not_sent(http, caught)
 
+        if collector is not None and collector.skipped is not None:  # it ended in discovery
+            looked.setdefault("skipped", dict(collector.skipped))
         stats = _stats(env, tally, http, route_name, since, window, works) | looked | stopped
         try:
             await _finish_run(env, run_id, status, tally, stats, error)

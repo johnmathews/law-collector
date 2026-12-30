@@ -177,7 +177,9 @@ def _health(
                 f"source.toml does not list: {versions}",
             )
         )
-    if signals.parse_failure_rate > thresholds.parse_failure_rate_max:
+    if signals.parse_failure_rate > thresholds.parse_failure_rate_max and (
+        review.run.kind is RunKind.BACKFILL or not signals.few_unreadable
+    ):
         found.append(
             Finding(
                 Check.PARSE_FAILURES,
