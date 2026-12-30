@@ -224,6 +224,31 @@ async def test_a_drift_decision_opens_one_incident_and_later_failures_join_it(
     assert await store.counts() == {("toy_source", S.OPEN): 1}
 
 
+@pytest.mark.parametrize("outcome", [S.FIX_PROPOSED, S.PARTLY_HEALED, S.UNHEALED])
+async def test_a_join_changes_neither_the_state_nor_the_sessions_spent(
+    store_and_runs: tuple[IncidentStore, list[int]],
+    metrics: IncidentMetrics,
+    clock: Clock,
+    outcome: IncidentState,
+) -> None:
+    """Also for another fault: it buys no session, and the first reason stays (W77)."""
+    store, runs = store_and_runs
+    tracker = make_tracker(store, metrics, clock)
+    opened = await tracker.on_triage(decision(runs[0]))
+    assert opened is not None
+    before = await tracker.transition(
+        opened, S.INVESTIGATING, detail="a session starts", attempts=1
+    )
+    before = await tracker.transition(before, outcome, detail="it ended")
+
+    other = replace(decision(runs[1]), reason="another fault", checks=(Check.PARSE_FAILURES,))
+    after = await tracker.on_triage(other)
+    assert after is not None
+    assert (after.state, after.attempts) == (outcome, 1)
+    assert (after.reason, after.checks) == (before.reason, before.checks)
+    assert after.last_run_id == runs[1]
+
+
 async def test_transient_and_held_decisions_open_nothing(
     store_and_runs: tuple[IncidentStore, list[int]], metrics: IncidentMetrics, clock: Clock
 ) -> None:

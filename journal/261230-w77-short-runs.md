@@ -22,6 +22,9 @@ stop a whole quiet day.
   was collected and does not say that the fault is solved.
 - **Unreadable documents stop a daily run from three laws on**, or from over half of the documents. A
   backfill keeps the plain 5%, because a person starts it and looks at the result.
+- **A repair session is told of two faults:** the one that opened the incident, and the latest one that
+  joined it, whose files it gets. Before, it was told the first reason with the number of the latest run.
+  The reasons themselves left the task: they can quote a portal's text, so the agent reads them as data.
 
 **What it cannot see.** With fewer than 20 documents due it says nothing, and new documents that a list
 lacks are never due. Two or three runs read each document, which covers most of that.

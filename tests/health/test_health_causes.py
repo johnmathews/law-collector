@@ -9,7 +9,7 @@ import pytest
 
 from lawc.db.models import RunStatus, RunVerdict
 from lawc.health import Baseline, Check, assess
-from lawc.health.causes import CAUSES, cause
+from lawc.health.causes import CAUSES, cause, failed_checks
 from lawc.pipeline import publish, service
 from lawc.pipeline.verdicts import CORRECTS, RunReview
 
@@ -77,6 +77,19 @@ async def test_a_run_that_failed_in_our_own_code_has_a_word_too() -> None:
     assert 'f"its publish died {attempts + 1} times (' in inspect.getsource(service)
     died = "its publish died 3 times (the process was killed, out of memory perhaps"
     assert cause(RunVerdict.QUARANTINED, died, corrects=False) == "publish_died"
+
+
+def test_every_failed_check_of_a_reason_is_named(
+    make_review: MakeReview, make_stats: MakeStats
+) -> None:
+    """`cause` gives the first; a repair session is told all of them."""
+    stats = make_stats(blank={"expression.title": 90}, schema_drift={"v9": 1})
+    assessment = assess(make_review(stats=stats), MANY)
+    assert failed_checks(assessment.verdict.reason) == tuple(
+        c.check.value for c in assessment.causes
+    )
+    assert len(assessment.causes) == 2
+    assert failed_checks(None) == failed_checks("worded anew") == ()
 
 
 def test_a_published_run_has_no_cause() -> None:

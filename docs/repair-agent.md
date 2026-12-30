@@ -475,7 +475,12 @@ An **incident** is one broken source being healed (`lawc.healer.incidents`, the
 `incident` table, migration `0007`). It opens when W10's triage asks for one
 (`open_incident`: drift that quarantined a run; [health checks §6](health.md)), and a
 source has at most one incident that is not `healed`: a later failure of the same source
-joins it (its `last_run_id` moves on). `IncidentTracker.on_triage` takes each
+joins it (its `last_run_id` moves on). The two can be different faults, also when they failed the same
+check. So the session's task names both (`driver.session_prompt`): the first run with its
+checks, and the latest joined one, which replaces the one before. It says that the files under
+`evidence/` belong to the latest. A verdict's reason can quote a document, so the task holds neither
+reason: it says where the agent finds each in the bundle, as untrusted data. A join changes neither the state nor the number of sessions spent.
+`IncidentTracker.on_triage` takes each
 `HealthEvaluator` decision whose verdict was stored, from the worker's triage job
 (section 9.1).
 
@@ -812,6 +817,7 @@ real `GitHubApp`; nothing calls Anthropic or GitHub:
 | A stub agent with a patch opens exactly one pull request, on `heal/<source>/<incident>`, with the evidence report in its body | `test_driver.py::test_a_stub_agent_with_a_patch_opens_exactly_one_pr_with_the_evidence` |
 | A stub agent that gives up leaves the incident `unhealed` and sets the alert metric | `test_driver.py::test_a_stub_agent_that_gives_up_leaves_the_incident_unhealed_and_alerting` |
 | A patch that passes some fixtures only gives `partly_healed` | `test_driver.py::test_a_partial_fix_is_partly_healed` |
+| The session is told of the first fault and of the latest one, whose files it gets | `test_driver.py::test_the_session_is_told_of_the_run_whose_files_it_gets` |
 | The same from a failing run: triage job, heal job, one pull request | `tests/runs/test_run_jobs.py::test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr` |
 
 W12's gate (attempt 2) added a test per way a patch could fake its replay, and for the
