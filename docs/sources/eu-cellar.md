@@ -552,7 +552,8 @@ from the file (`stored_snapshot_ref`: a ZIP is `fmx4`, anything else `xhtml`), a
 would.
 
 **Run 7's window is done.** Run 43 (2026-12-27) read its failures again and published 341
-documents, 298 of them paired by key. Section 4.6 names the 8 that are still missing.
+documents, 298 of them paired by key. The other 16, whose metadata had no date at first, came in with
+runs 59 and 61.
 
 ### 4.3 Collecting named works (W51)
 
@@ -660,6 +661,8 @@ files.
 
 - **Runs 58 and 59** (2026-12-30): the 88 works that failed in run 40 or that `lawc compare` listed as
   missing. They published 324 documents, 271 of them missing before.
+- **Run 61**: 2026/2673 and 2026/2563, the last 8 documents of run 7's window. CELLAR had no date for
+  the start of their validity until then.
 - **@@RUNS OF THE WINDOWS@@**: the works changed from 2026-12-15 to 2026-12-29, through the `sparql`
   route: @@DOCUMENTS@@ documents.
 - **Run @@N@@** (`lawc run eu_cellar --since 2026-12-29T00:00:00+00:00`): the same route as the daily
@@ -667,8 +670,8 @@ files.
 
 No request was blocked in any of them.
 
-**What is missing, and why.** 433 documents on 2026-12-30: 425 of the lists of what is in force, and
-the 8 of run 7's window.
+**What is missing, and why.** 425 documents on 2026-12-30, all in the lists of what is in force
+(section 4.4):
 
 | Documents | Which | Reason |
 | --- | --- | --- |
@@ -678,7 +681,6 @@ the 8 of run 7's window.
 | 15 | 32003D0508 (02003D0508-20050519 and 02003D0508-20091130, 4 each); 01999A0318(01)-20130726 `de` and `nl`; 02014L0034-20140329 `nl`; 01995R1683-20170817 `nl`; 02014R0361-20140430 `de`; 02014R1352-20160930 `fr`; 02015R2403-20180628 `fr` | CELLAR answers HTTP 500, on 2026-12-28 or 29 and again on 2026-12-30 |
 | 15 | 32015D1181, 32015D1182, 32015D1410, 32015D1411 (`nl`, `de`, `fr`), 32021O0827 (`nl`, `en`, `fr`) | CELLAR gives a file in another language |
 | 2 | 32016M8264 `en`; 02004R0794-20160317 `fr` | the ZIP gives no order for its XHTML files; the ZIP holds no Formex document |
-| 8 | works `55113a7e-ef84-11f1-a9c0-01aa75ed71a1`, `c03763cb-e483-11f1-b745-01aa75ed71a1` | the metadata gave no date for the start of their validity |
 
 **An old version then stands as the newest one.** For 32005R0396 the newest published text is the
 version of 2008-04-10, in all four languages; for 32015R2403 in French it is that of 2017-07-26. In the

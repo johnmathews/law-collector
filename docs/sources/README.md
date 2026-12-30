@@ -138,7 +138,7 @@ The 28-day baseline takes over once the source has history.
      is never collected. nl_op's catch-up run 32 (`event-files`) was that anchor
      ([nl_op §4.1](nl-op.md#41-the-backfill-and-the-switch-on)), and eu_cellar's was
      run @@N@@ (`feed`).
-   - Name what is still missing, with the reason. For eu_cellar, §4.6 lists 433 documents. The
+   - Name what is still missing, with the reason. For eu_cellar, §4.6 lists 425 documents. The
      source itself cannot deliver 15 of them, in 8 consolidated texts: CELLAR answers HTTP 500.
 2. Check the source's coverage page in the API guides: `docs-site/build.py`
    generates it from the `[licence]` table of `source.toml`, and the build fails if the

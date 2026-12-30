@@ -10,7 +10,7 @@ John decided on 2026-12-29: the EU goes on daily without asking again, once the 
 
 ## 2. What was checked
 
-- **Every catch-up run is published and checked:** runs 58, 59, @@RUNS OF THE WINDOWS@@ and @@N@@. None was held, and none met a 403, a 429 or a bot check. In run 59 CELLAR answered HTTP 500 often enough that the pace went from 40 to 20 requests a minute for an hour, as it should.
+- **Every catch-up run is published and checked:** runs 58 to 61, @@RUNS OF THE WINDOWS@@ and @@N@@. None was held, and none met a 403, a 429 or a bot check. In run 59 CELLAR answered HTTP 500 often enough that the pace went from 40 to 20 requests a minute for an hour, as it should.
 - **The start of the first scheduled run** is @@SINCE@@: run @@N@@'s start less 48 hours, read from the live database after that run. Before it, the last publishable run that was no backfill was run 4 of 2026-12-17.
 - **The recount.** Every Formex file of the backfill was read again with today's reader and compared, provision by provision, with the hashes in the database: 158,024 of 158,036 are equal. The other 12, of 3 acts, keep an older text, because today's reader refuses their files. The rest of the 211,920 published EU documents were read by today's reader in runs 51, 55, 58 and 59. The 34,563 documents of run 55 were also compared text by text. 335 differ from what was staged, all through the storage's own clean-up (Unicode form, invisible characters).
 
@@ -26,7 +26,7 @@ John decided on 2026-12-29: the EU goes on daily without asking again, once the 
 
 ## 4. What stays open
 
-- **433 documents are missing.** 393 are too large: the reader needs to work in pieces for them. 65 versions of the regulation on pesticide limits (32005R0396) are the largest group. 15 cannot be delivered by CELLAR.
+- **425 documents are missing.** 393 are too large: the reader needs to work in pieces for them. 65 versions of the regulation on pesticide limits (32005R0396) are the largest group. 15 cannot be delivered by CELLAR.
 - **A document that a daily run refuses is not tried again** after a fix of the reader. It takes `lawc backfill --works`.
 - **A text that moves to another base act** can be published twice by the normal part of a run. It is probably rare.
 - **The first seven daily runs** are watched against a count from the source (`docs/sources/README.md` §5).
