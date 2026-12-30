@@ -3,7 +3,8 @@
 The query runs on the publish transaction's session, inside its savepoint: it only
 reads. The comparable runs are the same source's runs that started in the `days` before
 this run, succeeded, were judged `publishable`, were not backfills, and started on the
-same weekday as this run in the source's schedule timezone.
+same weekday as this run in the source's schedule timezone. Of the runs of one day only the
+last one counts: three runs on one day say nothing about three weeks.
 """
 
 from datetime import datetime, timedelta
@@ -18,10 +19,6 @@ from lawc.health.signals import Baseline
 from lawc.pipeline.verdicts import RunFacts
 
 
-def _weekday(moment: datetime, zone: ZoneInfo) -> int:
-    return moment.astimezone(zone).weekday()
-
-
 async def load_baseline(
     session: AsyncSession, run: RunFacts, config: SourceConfig, *, days: int
 ) -> Baseline:
@@ -31,7 +28,7 @@ async def load_baseline(
         await session.execute(select(Run.started_at, Run.finished_at).where(Run.id == run.id))
     ).one()
     started_at: datetime = this.started_at
-    weekday = _weekday(started_at, zone)
+    weekday = started_at.astimezone(zone).weekday()
 
     earlier = await session.execute(
         select(Run.started_at, Run.discovered_count)
@@ -46,7 +43,8 @@ async def load_baseline(
         )
         .order_by(Run.started_at)
     )
-    volumes = tuple(count for begun, count in earlier if _weekday(begun, zone) == weekday)
+    by_day = {begun.astimezone(zone).date(): count for begun, count in earlier}
+    volumes = tuple(count for day, count in by_day.items() if day.weekday() == weekday)
     last_good_at = await session.scalar(
         select(func.max(Run.finished_at)).where(
             Run.source_id == run.source_id,
