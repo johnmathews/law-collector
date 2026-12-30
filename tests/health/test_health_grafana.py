@@ -513,7 +513,7 @@ def test_the_graph_of_runs_names_every_result() -> None:
 
 def test_no_panel_counts_over_a_counter() -> None:
     """A run a day gives a counter that starts at 1 in every new worker: `increase` sees 0.
-    The page of the machine shows what happens every minute, so it can."""
+    The page of the machine can: its counters are there from the start, at 0."""
     for file in (EVERY, ONE):
         for panel in _panels(file):
             assert "_total" not in str(panel.get("targets")), panel["title"]
@@ -710,7 +710,7 @@ def test_every_figure_of_the_machine_is_documented_and_read_by_a_panel() -> None
 def test_the_machine_page_uses_only_labels_and_words_that_its_figures_have() -> None:
     words = {
         "state": {"running", "due", "later"},
-        "result": {"committed", "rolled back", "finished", "failed"},
+        "result": {"committed", "rolled back", "finished", "failed", "cut short"},
         "figure": {"half", "longest"},
         "source": {"memory", "disk"},
     }
@@ -725,11 +725,41 @@ def test_the_machine_page_uses_only_labels_and_words_that_its_figures_have() -> 
 
 def test_the_machine_page_shows_this_machine_only() -> None:
     """The home server's Prometheus has every machine's figures under the same names."""
-    exporters = re.compile(r"\b((?:node|container|machine|law_collector)_\w+)(\{[^}]*\})?")
+    exporters = re.compile(
+        r"""(?<!["|])\b((?:node|container|machine|law_collector)_\w+)(\{[^}]*\})?"""
+    )
     found = [match for query in _machine_queries() for match in exporters.findall(query)]
     assert len(found) > 20
     for name, filters in found:
         assert 'hostname="law-collector"' in filters, name
+
+
+def test_each_container_belongs_to_one_part() -> None:
+    """A run by hand has a name of its own, or the one that `docker compose run` makes up."""
+    parts = {
+        "law-collector-prod-worker-1": "worker",
+        "law-collector-prod-postgres-1": "postgres",
+        "law-collector-prod-worker-run-54873fb7ed89": "backfills and other runs",
+        "law-collector-prod-migrate-1": "backfills and other runs",
+        "law-collector-prod-garage-init-1": "backfills and other runs",
+        "lawc-backfill-eu_cellar-cif": "backfills and other runs",
+        "node_exporter": "monitoring",
+    }
+    queries = [query for query in _machine_queries() if '"monitoring"' in query]
+    assert len(queries) == 2  # CPU and memory
+    for query in queries:
+        rules = re.findall(r'"part", "([^"]+)", "name", "([^"]+)"', query)
+        for name, expected in parts.items():
+            part = ""
+            for replacement, pattern in rules:  # as Prometheus does: the whole name, in turn
+                if match := re.fullmatch(pattern, name):
+                    part = match.expand(replacement.replace("$", "\\"))
+            assert part == expected, name
+
+
+def test_no_request_and_no_api_look_different() -> None:
+    """0 while the API is down would read as: nobody asked."""
+    assert not [q for q in _machine_queries() if "lawc_http_" in q and "vector" in q]
 
 
 def test_the_uptime_checks_are_not_requests() -> None:

@@ -81,7 +81,8 @@ READ: Metrics = {
         ("queue",),
     ),
     "lawc_jobs_day": (
-        "Jobs that ended in the last 24 hours: finished or failed.",
+        "Jobs that ended in the last 24 hours: finished, failed, or cut short by a worker that "
+        "stopped.",
         ("queue", "result"),
     ),
     "lawc_jobs_day_seconds": (
@@ -221,14 +222,18 @@ async def _jobs_now(session: AsyncSession) -> list[Sample]:
 
 
 # The events have no index on their time and are never deleted. Their ids follow it, so this
-# walks the ids back to the first event of before the day, and reads only those after it.
+# walks the ids back to the last event of before the day. A `scheduled` event has the time that
+# the job is planned for, not its own.
+_BEFORE_THE_DAY = text("""
+    SELECT id FROM procrastinate_events
+    WHERE at < now() - interval '1 day' AND type <> 'scheduled' ORDER BY id DESC LIMIT 1
+""")
+# `:before` is a value, not a subquery: Postgres then knows that few events come after it, and
+# does not read every job there ever was.
 _DAY = text("""
     WITH ended AS (
         SELECT job_id, type, at FROM procrastinate_events
-        WHERE id > coalesce((
-            SELECT id FROM procrastinate_events
-            WHERE at < now() - interval '1 day' ORDER BY id DESC LIMIT 1
-        ), 0) AND type IN ('succeeded', 'failed')
+        WHERE id > :before AND type IN ('succeeded', 'failed', 'aborted')
     ), took AS (
         SELECT job_id, type, extract(epoch FROM at - (
             SELECT max(started.at) FROM procrastinate_events AS started
@@ -239,6 +244,7 @@ _DAY = text("""
     )
     SELECT queue_name, count(*) FILTER (WHERE type = 'succeeded'),
         count(*) FILTER (WHERE type = 'failed'),
+        count(*) FILTER (WHERE type = 'aborted'),
         percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds), max(seconds)
     FROM took JOIN procrastinate_jobs AS job ON job.id = took.job_id
     GROUP BY queue_name
@@ -246,13 +252,15 @@ _DAY = text("""
 
 
 async def _jobs_of_a_day(session: AsyncSession) -> list[Sample]:
-    ended = {(queue, result): 0 for queue in QUEUES.values() for result in ("finished", "failed")}
+    results = ("finished", "failed", "cut short")
+    ended = {(queue, result): 0 for queue in QUEUES.values() for result in results}
     samples: list[Sample] = []
-    for queue, finished, failed, half, longest in await session.execute(_DAY):
+    before = await session.scalar(_BEFORE_THE_DAY) or 0
+    for queue, *counts, half, longest in await session.execute(_DAY, {"before": before}):
         name = QUEUES.get(queue)
         if name is None:  # a queue of an older version
             continue
-        ended[name, "finished"], ended[name, "failed"] = finished, failed
+        ended.update({(name, result): count for result, count in zip(results, counts, strict=True)})
         for figure, seconds in (("half", half), ("longest", longest)):
             if seconds is not None:
                 samples.append(("lawc_jobs_day_seconds", (name, figure), float(seconds)))

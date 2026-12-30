@@ -601,7 +601,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (part) (label_replace(label_replace(label_replace(rate(container_cpu_usage_seconds_total{hostname=\"law-collector\",name!=\"\"}[5m]), \"part\", \"monitoring\", \"name\", \".+\"), \"part\", \"backfills and other runs\", \"name\", \"lawc-.+\"), \"part\", \"$1\", \"name\", \"law-collector-prod-(postgres|garage|api|worker)-.+\")) / on () group_left () sum(machine_cpu_cores{hostname=\"law-collector\"})",
+          "expr": "sum by (part) (label_replace(label_replace(label_replace(rate(container_cpu_usage_seconds_total{hostname=\"law-collector\",name!=\"\"}[5m]), \"part\", \"backfills and other runs\", \"name\", \".+\"), \"part\", \"monitoring\", \"name\", \"alloy|cadvisor|node_exporter|wud\"), \"part\", \"$1\", \"name\", \"law-collector-prod-(postgres|garage|api|worker)-1\")) / on () group_left () sum(machine_cpu_cores{hostname=\"law-collector\"})",
           "legendFormat": "{{part}}",
           "refId": "A",
           "instant": false,
@@ -749,7 +749,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (part) (label_replace(label_replace(label_replace(container_memory_working_set_bytes{hostname=\"law-collector\",name!=\"\"}, \"part\", \"monitoring\", \"name\", \".+\"), \"part\", \"backfills and other runs\", \"name\", \"lawc-.+\"), \"part\", \"$1\", \"name\", \"law-collector-prod-(postgres|garage|api|worker)-.+\"))",
+          "expr": "sum by (part) (label_replace(label_replace(label_replace(container_memory_working_set_bytes{hostname=\"law-collector\",name!=\"\"}, \"part\", \"backfills and other runs\", \"name\", \".+\"), \"part\", \"monitoring\", \"name\", \"alloy|cadvisor|node_exporter|wud\"), \"part\", \"$1\", \"name\", \"law-collector-prod-(postgres|garage|api|worker)-1\"))",
           "legendFormat": "{{part}}",
           "refId": "A",
           "instant": false,
@@ -1199,7 +1199,7 @@
       "id": 12,
       "type": "timeseries",
       "title": "Requests to us a minute",
-      "description": "Every request but the health checks, averaged over 5 minutes. Refused: the caller's mistake, such as a wrong key or address. Failed: ours. A request that never reached the API, as during a deploy, is not here.",
+      "description": "Every request but the health checks, averaged over 5 minutes. Refused: the caller's mistake, such as a wrong key or address. Failed: ours. A request that never reached the API, as during a deploy, is not here. A gap: the API did not run.",
       "gridPos": {
         "x": 0,
         "y": 28,
@@ -1212,7 +1212,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(lawc_http_requests_total{surface=\"API\", answer=~\"[23]xx\"}[5m])) * 60 or vector(0)",
+          "expr": "sum(rate(lawc_http_requests_total{surface=\"API\", answer=~\"[23]xx\"}[5m])) * 60",
           "legendFormat": "API",
           "refId": "A",
           "instant": false,
@@ -1223,7 +1223,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(lawc_http_requests_total{surface=\"web app\", answer=~\"[23]xx\"}[5m])) * 60 or vector(0)",
+          "expr": "sum(rate(lawc_http_requests_total{surface=\"web app\", answer=~\"[23]xx\"}[5m])) * 60",
           "legendFormat": "web app",
           "refId": "B",
           "instant": false,
@@ -1234,7 +1234,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(lawc_http_requests_total{surface=\"website\", answer=~\"[23]xx\"}[5m])) * 60 or vector(0)",
+          "expr": "sum(rate(lawc_http_requests_total{surface=\"website\", answer=~\"[23]xx\"}[5m])) * 60",
           "legendFormat": "website",
           "refId": "C",
           "instant": false,
@@ -1245,7 +1245,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(lawc_http_requests_total{surface!=\"check\", answer=\"4xx\"}[5m])) * 60 or vector(0)",
+          "expr": "sum(rate(lawc_http_requests_total{surface!=\"check\", answer=\"4xx\"}[5m])) * 60",
           "legendFormat": "refused (4xx)",
           "refId": "D",
           "instant": false,
@@ -1256,7 +1256,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(lawc_http_requests_total{surface!=\"check\", answer=\"5xx\"}[5m])) * 60 or vector(0)",
+          "expr": "sum(rate(lawc_http_requests_total{surface!=\"check\", answer=\"5xx\"}[5m])) * 60",
           "legendFormat": "failed (5xx)",
           "refId": "E",
           "instant": false,
@@ -1376,7 +1376,7 @@
       "id": 13,
       "type": "timeseries",
       "title": "How fast we answer",
-      "description": "The time to the end of an answer, without the health checks: half of the answers took at most the blue time, 95% at most the orange. A gap: nobody asked anything.",
+      "description": "The time to the end of an answer, without the health checks: half of the answers took at most the blue time, 95% at most the orange. The time that a slow caller needs to send or receive counts too. A gap: nobody asked anything.",
       "gridPos": {
         "x": 8,
         "y": 28,
@@ -2153,7 +2153,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - max(lawc_machine_read_timestamp_seconds)",
+          "expr": "time() - max(lawc_machine_read_timestamp_seconds > 0)",
           "legendFormat": "age of its figures",
           "refId": "C",
           "instant": true,
@@ -2172,7 +2172,8 @@
                 "value": null
               }
             ]
-          }
+          },
+          "noValue": "none yet"
         },
         "overrides": [
           {
@@ -2557,7 +2558,7 @@
       "id": 24,
       "type": "table",
       "title": "Jobs in 24 hours, by queue",
-      "description": "At once: how many jobs of the queue can run together. The times are of a job's last try. Backfills and other runs by hand are not jobs, unless they were queued with --defer.",
+      "description": "At once: how many jobs of the queue can run together. Cut short: the worker stopped, as for a deploy; a run that was cut short starts again as a new job. The times are of a job's last try. Backfills and other runs by hand are not jobs, unless they were queued with --defer.",
       "gridPos": {
         "x": 12,
         "y": 54,
@@ -2597,6 +2598,18 @@
           "expr": "max by (queue) (lawc_jobs_day{result=\"failed\"})",
           "legendFormat": "",
           "refId": "failed",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (queue) (lawc_jobs_day{result=\"cut short\"})",
+          "legendFormat": "",
+          "refId": "cut",
           "instant": true,
           "range": false,
           "format": "table"
@@ -2688,13 +2701,15 @@
               "Value #once": 1,
               "Value #done": 2,
               "Value #failed": 3,
-              "Value #half": 4,
-              "Value #longest": 5
+              "Value #cut": 4,
+              "Value #half": 5,
+              "Value #longest": 6
             },
             "renameByName": {
               "Value #once": "at once",
               "Value #done": "finished",
               "Value #failed": "failed",
+              "Value #cut": "cut short",
               "Value #half": "half within",
               "Value #longest": "longest"
             }
