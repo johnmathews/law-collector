@@ -117,8 +117,8 @@ docker compose -f compose.prod.yml run --rm worker \
 
 The source's lock keeps the worker's scheduled runs of that source out meanwhile (they
 end `busy`). A run outside the worker is not triaged, so no incident follows from it. A held or
-rejected one sends a Pushover notification only for an enabled source, which `eu_cellar` is not
-([health §9](health.md#9-known-limits)). So watch its log and its run's verdict.
+rejected one sends a Pushover notification only while it is the latest judged run of an enabled
+source ([health §9](health.md#9-known-limits)). So watch its log and its run's verdict.
 
 **A run that goes quiet** may be waiting because the source asked it to. A run waits up
 to an hour at a time and three hours in all ([fetch layer §3.3](fetch-layer.md#33-pauses)),
@@ -326,12 +326,11 @@ docker compose -f compose.prod.yml run --rm --name lawc-reparse \
 - **Re-parse before a source's daily schedule is enabled.** The withdrawal rule blocks
   every re-parse of a source's earlier runs, with or without `--all`, for good, once any
   later run of that source has `unknown_withdrawals` above 0 (or did not finish). Daily
-  runs see withdrawals, so enabling a schedule soon closes the door. Today nl_bwb has
-  three such runs, so its earlier windows can only be collected again; eu_cellar and
-  nl_op have none, so the planned re-parses (eu_cellar run 7 without `--all`, the nl_op
-  windows with `--all`) cost nothing **if they run before eu_cellar's and nl_op's daily
-  schedules are enabled**. The way out afterwards is a follow-up: an owner override that
-  names the later run ids the owner has checked.
+  runs see withdrawals, so enabling a schedule soon closes the door. nl_bwb's earlier windows
+  can only be collected again for that reason. nl_op's were re-read before its switch-on (runs
+  26 to 29), and so was eu_cellar's run 7 (run 43); eu_cellar never withdraws, so its door stays
+  open. The way out for the others is a follow-up: an owner override that names the later run
+  ids the owner has checked.
 - Measured on the local stack: 3,000 documents in about 73 s, with a peak of about
   120 MB of memory; the memory does not grow with the window (rows are read 500 at a
   time), the time does, roughly linearly.
@@ -558,8 +557,7 @@ schedules it, and a run in progress finishes. To stop all collection at once, wi
 release: `docker compose -f compose.prod.yml stop worker`. That stops webhook deliveries
 too; the API keeps serving. A source that blocks us is never worked around (`CLAUDE.md`).
 Switching a source on: [sources §5](sources/README.md#5-launch). **First run every
-planned `lawc reparse` of that source's earlier windows** (for eu_cellar, run 7's
-failures; for nl_op, each quarantined window with `--all`): once its daily runs see a
+planned `lawc reparse` of that source's earlier windows**: once its daily runs see a
 withdrawal of a work never published, the re-parse refuses them for good (§2,
 "Re-parse before a source's daily schedule is enabled").
 

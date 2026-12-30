@@ -1,0 +1,31 @@
+# W74: the EU collects daily
+
+> Purpose: record what had to be true before eu_cellar's schedule was switched on, how that was checked, and what stays open.
+
+## 1. What was decided
+
+John decided on 2026-12-29: the EU goes on daily without asking again, once the catch-up is published and checked, and only if the EU has not blocked us. Anything odd is asked first.
+
+`docs/sources/eu-cellar.md` §4.6 has the runs, the figures and the documents that are missing.
+
+## 2. What was checked
+
+- **Every catch-up run is published and checked:** runs 58, 59, @@RUNS OF THE WINDOWS@@ and @@N@@. None was held, and none met a 403, a 429 or a bot check. In run 59 CELLAR answered HTTP 500 often enough that the pace went from 40 to 20 requests a minute for an hour, as it should.
+- **The start of the first scheduled run** is @@SINCE@@: run @@N@@'s start less 48 hours, read from the live database after that run. Before it, the last publishable run that was no backfill was run 4 of 2026-12-17.
+- **The recount.** Every Formex file of the backfill was read again with today's reader and compared, provision by provision, with the hashes in the database: @@RECOUNT@@. The 34,563 documents of run 55 were also compared text by text. 335 differ from what was staged, all through the storage's own clean-up (Unicode form, invisible characters).
+
+## 3. The points that waited for the switch-on
+
+| Point | State |
+| --- | --- |
+| Re-read run 7's failures first, because daily runs can block a re-read (W41) | done: run 43 read them again, and 341 were published. eu_cellar never withdraws, so its daily runs cannot block a re-read |
+| Works whose CELEX number or text formats are missing in CELLAR's answer for a time | done: the look-back (W71) |
+| Consolidated texts without exactly one base CELEX number | @@BASE@@ |
+| The time of a mass re-ingestion in §7 (W19) | done: §7 says 32 hours since W55 |
+
+## 4. What stays open
+
+- **433 documents are missing.** 393 are too large: the reader needs to work in pieces for them. 65 versions of the regulation on pesticide limits (32005R0396) are the largest group. 15 cannot be delivered by CELLAR.
+- **A document that a daily run refuses is not tried again** after a fix of the reader. It takes `lawc backfill --works`.
+- **A text that moves to another base act** can be published twice by the normal part of a run. It is probably rare.
+- **The first seven daily runs** are watched against a count from the source (`docs/sources/README.md` §5).
