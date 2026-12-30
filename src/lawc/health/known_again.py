@@ -84,22 +84,30 @@ def marks(run: RunFacts, known: KnownAgain, thresholds: HealthThresholds) -> dic
     }
 
 
-def described(marks: Mapping[str, Any]) -> str:
-    """The marks in words, for the verdict's reason."""
+def shortfall(marks: Mapping[str, Any]) -> str | None:
+    """What a run did not get, in words, from the marks in its row; None for a whole run."""
     if short := marks.get(SHORT):
-        why = "it found nothing"
-        if short["missing"]:
-            why = (
-                f"{short['due'] - short['back']} of {short['due']} documents that earlier runs "
-                "listed did not come back"
-            )
-        return f"; {why}, so the next run reads the same days again"
+        if not short["missing"]:
+            return "it found nothing"
+        return (
+            f"{short['due'] - short['back']} of {short['due']} documents that earlier runs "
+            "listed did not come back"
+        )
     if moved := marks.get(START_MOVED):
         return (
-            f"; {moved['count']} documents that earlier runs listed did not come back in "
-            f"{moved['days']} days, and the next run moves on"
+            f"{moved['count']} documents that earlier runs listed did not come back in "
+            f"{moved['days']} days"
         )
-    return ""
+    return None
+
+
+def described(marks: Mapping[str, Any]) -> str:
+    """The end of the verdict's reason: what the run did not get, and what follows."""
+    why = shortfall(marks)
+    if why is None:
+        return ""
+    follows = "so the next run reads the same days again" if SHORT in marks else "and it moves on"
+    return f"; {why}, {follows}"
 
 
 def _ids(listed: object, *names: str) -> set[str]:

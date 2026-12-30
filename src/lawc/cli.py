@@ -150,6 +150,7 @@ from lawc.fetch.shared import is_answer
 from lawc.healer.agent_cli import add_parser as add_agent_parser
 from lawc.healer.agent_cli import run_agent
 from lawc.healer.incidents import IncidentRecord, IncidentTracker, SqlIncidentStore
+from lawc.health.known_again import shortfall
 from lawc.health.triage import TriageDecision
 from lawc.logging import configure_logging
 from lawc.pipeline import (
@@ -886,7 +887,9 @@ async def _heal_after_release(
     one. `on_triage` keeps the worker's rules: an incident a live session is
     investigating is returned as it is, and a stale one goes to `unhealed` before it
     heals. An incident a newer run opened or last joined is left open, with
-    `left_open` saying why: releasing an older run says nothing about that failure. The
+    `left_open` saying why: releasing an older run says nothing about that failure. So is
+    any incident when the released run got too little (`lawc.health.known_again`): what it
+    found is published, and that does not show that the fault is solved. The
     heal is here, not in `release_run`, so a new caller of `release_run` must heal too.
     """
     tracker = _incident_tracker(settings, sessions)
@@ -907,6 +910,18 @@ async def _heal_after_release(
             "key": active.key,
             "state": active.state.value,
             "left_open": f"newer failing run {active.last_run_id}",
+        }
+    async with sessions() as session:
+        lacks = shortfall((await session.get_one(Run, run_id)).stats)
+    if lacks is not None:
+        log.info(
+            "released run got too little: incident left open",
+            extra={"source": source_key, "incident": active.key, "run_id": run_id},
+        )
+        return {
+            "key": active.key,
+            "state": active.state.value,
+            "left_open": f"the released run got too little: {lacks}",
         }
     decision = TriageDecision(
         run_id=run_id,
