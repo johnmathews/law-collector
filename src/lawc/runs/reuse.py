@@ -53,6 +53,7 @@ from lawc.collectors.base import (
     BaseCollector,
     CollectorError,
     DocRef,
+    KnownVersion,
     NormalizedDocument,
     RawSnapshot,
     Route,
@@ -325,6 +326,9 @@ class ReusingCollector(BaseCollector):
         await self.plan.load()
         async for ref in self.inner.backfill(start, end, route=route):
             yield ref
+
+    def version_of(self, ref: DocRef) -> KnownVersion | None:
+        return self.inner.version_of(ref)
 
     async def fetch(self, ref: DocRef) -> RawSnapshot:
         stored = await self.plan.stored(ref)

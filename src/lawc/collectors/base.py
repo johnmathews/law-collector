@@ -653,7 +653,8 @@ class CountsWorks(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class KnownVersion:
-    """Which version of its law a document is, as the source describes it (`KnowsVersions`)."""
+    """Which version of its law a document is, as the source describes it
+    (`BaseCollector.version_of`)."""
 
     valid_from: date
     name: str | None = None
@@ -672,6 +673,8 @@ class ListedWork:
     """The `expression_native_id` of the document in each language."""
     left_out: str | None = None
     """Why the work gives no document, when it gives none."""
+    described: bool = True
+    """False when the source listed the work and then said nothing at all about it."""
     law: str = ""
     """The id of the law its documents belong to (`DocRef.native_id`), or empty."""
     version: KnownVersion | None = None
@@ -767,21 +770,6 @@ class LooksBack(Protocol):
 
 
 @runtime_checkable
-class KnowsVersions(Protocol):
-    """Optional: a collector whose references say when a version starts. A document that
-    cannot be collected can then be named as missing (`lawc.db.missing`)."""
-
-    def version_of(self, ref: DocRef) -> KnownVersion | None:
-        """The version a reference is, from the reference alone; None without a date."""
-        ...
-
-    def offers(self, document: str) -> bool | None:
-        """Whether the source still offers a document (an `expression_native_id`), as far as
-        this run read. None when the run did not read its work, or read too little to say."""
-        ...
-
-
-@runtime_checkable
 class DescribesFromStorage(Protocol):
     """Optional: a collector that can make the reference of a document it collected before
     again, from the answers of the source that are still stored (`lawc reparse
@@ -843,6 +831,12 @@ class BaseCollector(ABC):
         """Yield every document of the source dated in `[start, end]` (inclusive)."""
         msg = f"{self.config.key} has no backfill route"
         raise BackfillNotSupportedError(msg)
+
+    def version_of(self, ref: DocRef) -> KnownVersion | None:
+        """The version a reference is, from the reference alone; None when it does not say. A
+        document that cannot be collected is then named as missing (`lawc.db.missing`). A
+        collector that wraps another one has to pass this on."""
+        return None
 
     async def fetch(self, ref: DocRef) -> RawSnapshot:
         """Download one document. The default is one GET of `ref.url`."""

@@ -636,14 +636,17 @@ prints the same and writes nothing:
 lawc compare eu_cellar --route sparql-consolidated-in-force --record --dry-run
 ```
 
-- **It writes** a row for each `missing` or `refused` document that CELLAR dates, with its reason.
-- **It removes** a row whose document CELLAR no longer offers. It asks for every work that has a row,
-  also those not in the list, 40 a request. A version that only left the list keeps its row: it
-  exists, and it is still missing.
-- **An incomplete result writes nothing.**
-- **Runs keep the rows right in between**, with one gap: a work that CELLAR describes without any text,
-  or reports as deleted, changes nothing, because both can pass (section 3.1; W71, F4). Only this
-  command removes the row then. When to run it: [operations §2.2](../operations.md#22-the-versions-we-do-not-have).
+- **It writes** a row for each `missing` or `refused` document that CELLAR dates, with its reason. Not
+  for one that we withdrew.
+- **It names what CELLAR seems to have dropped** (`dropped`): a document with a row that CELLAR does
+  not offer any more. It asks for every work that has a row, also those not in the list, 40 a
+  request. A version that only left the list still exists, and is still missing.
+- **It removes those rows only with `--remove-dropped`.** CELLAR describes some works without their
+  texts for a few hours (section 3.1), and a row removed too early does not come back.
+- **It writes nothing when the result is incomplete**, which includes a listed work that comes back
+  without a description, or when the run lock was lost on the way.
+
+When to run it: [operations §2.2](../operations.md#22-the-versions-we-do-not-have).
 
 ### 4.5 Correcting published documents (W59)
 
@@ -1269,7 +1272,7 @@ Verified on 2026-12-14:
   lists and published documents: each state and reason of section 4.4, a failed page, a bot check,
   counts that do not agree, and no write. The query behind the reasons (`standing_query`) was run
   offline on a small graph with rdflib; CELLAR itself has not answered it yet. `--record` (W75): what
-  it writes, removes and leaves alone, and that an incomplete comparison writes nothing.
+  it writes, names and leaves alone, and that an incomplete comparison writes nothing.
 - **ZIP bounds (W36, 2026-12-19).** `test_cellar_parse.py`: an image over the expansion
   ratio no longer refuses its act; an XML member over it still does (seen red with the
   check switched off); an image still counted against the size bounds (until W47);

@@ -889,6 +889,8 @@ async def list_versions(
         language = language_of(lang)
         expressions = await repository.expressions_of(work.id, language)
         effects = await effects_out(session, [work.id])
+        # The source may list one version under two ids, and we have it under the other one.
+        ours = {(expression.language, expression.valid_from) for expression in expressions}
         return VersionList(
             work=out,
             data=[Version.of(expression, config) for expression in expressions],
@@ -896,7 +898,8 @@ async def list_versions(
             missing_versions=[
                 version
                 for version in missing
-                if lang is None or version.language == language_of(lang)
+                if language in (None, version.language)
+                and (version.language, version.valid_from) not in ours
             ],
         )
 

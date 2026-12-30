@@ -14,16 +14,19 @@ import pytest
 from sqlalchemy import select
 
 from lawc.collectors.registry import RegisteredSource
-from lawc.db.models import RunVerdict
+from lawc.db.models import Run, RunKind, RunStatus, RunVerdict
 from lawc.db.models.missing import MissingReason, MissingVersion
 from lawc.pipeline import publish_run, release_run, run_pipeline
 from lawc.pipeline.staging import StagingSink
+from lawc.runs.reparse import reparse_run
+from lawc.runs.reuse import rerun_reusing
 from lawc.runs.service import RunEnvironment, run_source
 
 if TYPE_CHECKING:
     from tests.pipeline.conftest import FixedVerdict, PipelineHarness
     from tests.runs.conftest import ToyApi
 
+DAY = (date(2026, 1, 1), date(2026, 1, 1))
 UNREADABLE = b'{"schema": "toy-1"}'  # a known format, and no text in it
 
 
@@ -163,12 +166,14 @@ async def test_a_version_of_a_law_we_do_not_have_is_kept_too(
     assert [row.work_native_id for row in await _rows(run_env)] == ["WET"]
 
 
-async def test_ids_too_long_for_an_index_are_left_out_and_the_run_is_published(
+async def test_an_id_too_long_or_empty_is_left_out_and_the_run_is_published(
     run_env: RunEnvironment, judge: Judge, toy_api: "ToyApi"
 ) -> None:
     toy_api.add("OTHER")
     _add(toy_api, "V2", "2021-01-01", UNREADABLE)
     toy_api.items[-1]["version"] = "é" * 1001  # 2,002 bytes
+    _add(toy_api, "V4", "2021-01-01", UNREADABLE)
+    toy_api.items[-1]["version"] = ""
     _add(toy_api, "V3", "2021-01-01", UNREADABLE)
     toy_api.items[-1]["name"] = "a\0b"
     await judge(RunVerdict.PUBLISHABLE)
@@ -187,18 +192,97 @@ async def test_the_whole_pipeline_writes_them(
     assert [row.native_id for row in await _rows(run_env)] == ["V2"]
 
 
-async def test_a_run_removes_the_row_of_a_document_no_longer_offered(
+async def test_a_row_stays_until_the_document_is_stored(
     run_env: RunEnvironment, judge: Judge, toy_api: "ToyApi"
 ) -> None:
-    """The source still describes the law, without this document: nobody can miss it any more.
-    A run that did not read the law, or is not published, removes nothing."""
+    """A source may leave a document out for a while (W71). A notice that stays too long does
+    less harm than an old text that says nothing."""
     _add(toy_api, "V1", "2020-01-01", _good("V1", "2020-01-01"))
     _add(toy_api, "V2", "2021-01-01", UNREADABLE)
-    _add(toy_api, "V3", "2022-01-01", UNREADABLE)
     await judge(RunVerdict.PUBLISHABLE)
+    toy_api.items.pop()
+    await judge(RunVerdict.PUBLISHABLE)
+    assert [row.native_id for row in await _rows(run_env)] == ["V2"]
 
-    toy_api.items = [{"id": "V2", "action": "dropped"}]
-    await judge(RunVerdict.QUARANTINED)
-    assert [row.native_id for row in await _rows(run_env)] == ["V2", "V3"]
+
+async def test_an_older_run_released_later_changes_no_row_of_a_newer_one(
+    run_env: RunEnvironment, judge: Judge, toy_api: "ToyApi"
+) -> None:
+    _add(toy_api, "V1", "2020-01-01", _good("V1", "2020-01-01"))
+    _add(toy_api, "V2", "2021-01-01")
+    _add(toy_api, "V3", "2022-01-01")
+    held = await judge(RunVerdict.HELD)
+    toy_api.documents["V2"] = UNREADABLE
+    toy_api.documents["V3"] = _good("V3", "2022-01-01")
+    newer = await judge(RunVerdict.PUBLISHABLE)
+
+    await release_run(run_env.session_factory, held)
+
+    [row] = await _rows(run_env)  # V3 is stored, so the older failure says nothing
+    assert (row.native_id, row.reason, row.run_id) == ("V2", MissingReason.NOT_READABLE, newer)
+
+
+async def test_a_document_stored_under_another_law_is_not_missing(
+    run_env: RunEnvironment, judge: Judge, toy_api: "ToyApi"
+) -> None:
+    _add(toy_api, "V1", "2020-01-01", _good("V1", "2020-01-01"))
+    _add(toy_api, "V2", "2021-01-01", UNREADABLE)
     await judge(RunVerdict.PUBLISHABLE)
-    assert [row.native_id for row in await _rows(run_env)] == ["V3"]
+    toy_api.items[-1]["work"] = "WET-B"
+    toy_api.documents["V2"] = _good("V2", "2021-01-01").replace(b'"WET"', b'"WET-B"')
+    await judge(RunVerdict.PUBLISHABLE)
+    assert await _rows(run_env) == []
+
+
+async def test_a_backfill_that_reuses_files_names_them_too(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    fixed_verdict: "type[FixedVerdict]",
+) -> None:
+    _add(toy_api, "V1", "2020-01-01", _good("V1", "2020-01-01"))
+    _add(toy_api, "V2", "2021-01-01", UNREADABLE)
+    sessions = run_env.session_factory
+    dead = await run_source(
+        run_env, toy, kind=RunKind.BACKFILL, window=DAY, route="all", sink=StagingSink(sessions)
+    )
+    async with sessions.begin() as session:  # as a run that died leaves its row
+        run = await session.get_one(Run, dead.run_id)
+        run.status, run.finished_at, run.stats = RunStatus.RUNNING, None, {}
+    ok = fixed_verdict(RunVerdict.PUBLISHABLE)
+    await rerun_reusing(run_env, toy, dead.run_id, window=DAY, route="all", verdicts=ok)
+    assert [row.native_id for row in await _rows(run_env)] == ["V2"]
+
+
+async def test_a_reparse_names_them_too_with_those_its_run_could_not_download(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    fixed_verdict: "type[FixedVerdict]",
+) -> None:
+    _add(toy_api, "V1", "2020-01-01", _good("V1", "2020-01-01"))
+    _add(toy_api, "V2", "2021-01-01", UNREADABLE)
+    _add(toy_api, "V3", "2022-01-01")
+    quarantined = fixed_verdict(RunVerdict.QUARANTINED)
+    first = await run_pipeline(
+        run_env, toy, kind=RunKind.BACKFILL, window=DAY, route="all", verdicts=quarantined
+    )
+    assert await _rows(run_env) == []
+    ok = fixed_verdict(RunVerdict.PUBLISHABLE)
+    await reparse_run(run_env, toy, first.run.run_id, all_documents=True, verdicts=ok)
+    rows = [(row.native_id, row.reason) for row in await _rows(run_env)]
+    assert rows == [("V2", MissingReason.NOT_READABLE), ("V3", MissingReason.NOT_DELIVERED)]
+
+
+async def test_what_a_look_back_could_not_collect_is_named_too(
+    run_env: RunEnvironment, judge: Judge, toy_api: "ToyApi"
+) -> None:
+    """The record of a look-back is apart in the run's row (`stats.look_back`)."""
+    toy_api.add("OTHER")
+    run_id = await judge(RunVerdict.HELD)
+    late = ["V2", "WET", "nl", "2021-01-01", None, "not_readable"]
+    async with run_env.session_factory.begin() as session:
+        run = await session.get_one(Run, run_id)
+        run.stats = {**run.stats, "look_back": {"failed_versions": [late]}}
+    await release_run(run_env.session_factory, run_id)
+    assert [row.native_id for row in await _rows(run_env)] == ["V2"]

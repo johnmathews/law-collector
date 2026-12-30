@@ -1,5 +1,5 @@
 """`missing_versions`: the API says when it knows of a newer version than the one it shows
-(W75, docs/api.md §7.9). Rows of `missing_version` against real published documents."""
+(W75, docs/api.md §7.2). Rows of `missing_version` against real published documents."""
 
 from collections.abc import Awaitable, Callable
 from datetime import date
@@ -80,6 +80,17 @@ async def test_a_law_names_the_newer_versions_we_do_not_have(
             "reason": "not_readable",
         },
     ]
+
+
+async def test_a_version_we_have_under_another_id_is_not_missing(
+    client: TestClient, headers: dict[str, str], law: int, miss: Miss
+) -> None:
+    """The source may list one version under two ids. It starts on the same day, so no answer
+    names it: not as newer than the version shown, and not among the versions."""
+    await miss("WET", "2024-01-01")
+    for path in (f"/v1/works/{law}", f"/v1/works/{law}/versions"):
+        answer = client.get(path, headers=headers).json()
+        assert answer["missing_versions"] and "2024-01-01" not in _starts(answer), path
 
 
 @pytest.mark.parametrize(

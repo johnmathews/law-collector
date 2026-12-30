@@ -3,7 +3,8 @@
 Without it an old text looks like the newest one. A published run writes a row for each
 document it could not collect whose start date the source gives, and storing the document
 removes it (`lawc.db.missing`). `lawc compare --record` writes the rows of what is
-missing from a source's list, and removes those of documents the source no longer offers.
+missing from a source's list, and only with `--remove-dropped` removes those of documents the
+source has dropped.
 
 A row names the law by the source's id, not by a `work` row: a law of which we have no
 version yet may get an older one later. docs/data-model.md; migration `0012`.
@@ -23,7 +24,7 @@ class MissingReason(StrEnum):
 
     NOT_READABLE = "not_readable"  # the file came and was not taken: too large, or unreadable
     NOT_DELIVERED = "not_delivered"  # the source did not give the file it lists
-    NOT_COLLECTED = "not_collected"  # listed by the source, and no run tried it yet
+    NOT_COLLECTED = "not_collected"  # listed by the source, and no run is known to have tried it
 
 
 class MissingVersion(Base):
@@ -40,7 +41,7 @@ class MissingVersion(Base):
     valid_from: Mapped[date]
     name: Mapped[str | None]  # what people call the version: a CELEX number
     reason: Mapped[MissingReason] = mapped_column(text_enum(MissingReason, "reason"))
-    # The run that last tried it; NULL from `lawc compare --record`.
+    # The run that last tried it; NULL when none is known to have.
     run_id: Mapped[int | None] = mapped_column(ForeignKey("run.id"))
     observed_at: Mapped[datetime] = mapped_column(server_default=func.now())
 

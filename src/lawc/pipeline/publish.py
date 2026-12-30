@@ -46,7 +46,7 @@ from sqlalchemy.dialects.postgresql import REGCLASS
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.collectors.source_config import SourceConfig
-from lawc.db.missing import failed_versions, forget_missing, no_longer_offered, record_missing
+from lawc.db.missing import failed_versions, record_missing
 from lawc.db.models import (
     ChangeEvent,
     Expression,
@@ -328,8 +328,7 @@ async def _record(
     )
     if verdict.verdict is not RunVerdict.PUBLISHABLE:
         return 0, finished_at
-    await forget_missing(session, run.source_id, no_longer_offered(run.stats))
-    await record_missing(session, run.source_id, failed_versions(run.stats), run_id=run.id)
+    await record_missing(session, run.source_id, failed_versions(run.stats, run.id))
     if not events:
         return 0, finished_at
     await session.flush()  # the verdict first: the trigger checks it at each insert

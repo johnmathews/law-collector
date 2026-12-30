@@ -59,7 +59,10 @@ def upgrade() -> None:
         "missing_version",
         ["source_id", "work_native_id"],
     )
+    # Storing a document removes its row, whatever law it is stored under.
+    op.create_index(op.f("ix_expression_native_id"), "expression", ["native_id"])
 
 
 def downgrade() -> None:
+    op.drop_index(op.f("ix_expression_native_id"), table_name="expression")
     op.drop_table("missing_version")

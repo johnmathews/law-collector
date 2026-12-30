@@ -36,6 +36,7 @@ class Failure:
     """The file came and was not taken: the reader refused it, or it is over the download
     limit. Asking again gives the same answer until the code or the document changes."""
     note: str
+    run_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,10 +117,10 @@ async def last_failures(session: AsyncSession, source_id: int) -> dict[str, Fail
     failures: dict[str, Failure] = {}
     for run_id, snapshots, normal, late, named, late_named in await session.execute(query):
         for document, _ in snapshots or ():
-            failures[document] = Failure(True, f"run {run_id}, parse")
+            failures[document] = Failure(True, f"run {run_id}, parse", run_id)
         for document, stage, _ in (*(normal or ()), *(late or ())):
             what = "fetch: over the download limit" if stage == TOO_LARGE else stage
-            failures[document] = Failure(stage in REFUSALS, f"run {run_id}, {what}")
+            failures[document] = Failure(stage in REFUSALS, f"run {run_id}, {what}", run_id)
         for entry in (*(named or ()), *(late_named or ())):
             failures[entry["expression_native_id"]] = _failure(run_id, entry)
     return failures
@@ -130,4 +131,5 @@ def _failure(run_id: int, entry: Mapping[str, Any]) -> Failure:
     return Failure(
         refused=stage in REFUSALS or too_large(reason),
         note=f"run {run_id}, {stage}: {reason}",
+        run_id=run_id,
     )

@@ -296,7 +296,7 @@ class MissingVersion(BaseModel):
     reason: MissingReason = Field(
         description="Why it is missing: `not_readable` (the file is too large, or could not be "
         "read), `not_delivered` (the source lists it and did not give the file) or "
-        "`not_collected` (no run has tried it yet)."
+        "`not_collected` (law-collector has no record of trying it)."
     )
 
 

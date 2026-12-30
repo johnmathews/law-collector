@@ -106,6 +106,7 @@ from lawc.collectors.base import (
     CollectorError,
     DocRef,
     DocRefKind,
+    KnownVersion,
     NoFetchState,
     NormalizedDocument,
     RawSnapshot,
@@ -234,6 +235,10 @@ class PastRun:
     """`--all`: the `failed_documents` entries of those failures (run N's first 50)."""
     staged_rows: int = 0
     """`--all`: run N's staged document rows when it was loaded (its `parsed_count`)."""
+    versions: tuple[list[Any], ...] = ()
+    """The `failed_versions` entries of the failures this re-parse takes over: with `--all`
+    every one, else those of the parse failures. A carried or lost reference has no
+    description to date it from."""
 
 
 def _complete(stats: dict[str, Any], parse_failures: int) -> bool:
@@ -651,6 +656,7 @@ async def load_past_run(
         (window[0], window[1]),
         emits_withdrawals=source.collector_class.emits_withdrawals,
     )
+    recorded = _recorded(stats)
     return PastRun(
         id=run.id,
         source_id=run.source_id,
@@ -659,7 +665,7 @@ async def load_past_run(
         route=_backfill_route(source, run_id, stats.get("route")),
         window=(date.fromisoformat(window[0]), date.fromisoformat(window[1])),
         parse_failures=parse_failures,
-        recorded=_recorded(stats),
+        recorded=recorded,
         complete=complete,
         other_failures=_other_failures(stats),
         named=_named(stats),
@@ -667,6 +673,11 @@ async def load_past_run(
         carried=_carried(stats) if all_documents else {},
         carried_named=_carried_named(stats) if all_documents else (),
         staged_rows=run.parsed_count if all_documents else 0,
+        versions=tuple(
+            entry
+            for entry in stats.get("failed_versions") or ()
+            if all_documents or entry[0] in recorded
+        ),
     )
 
 
@@ -1458,6 +1469,8 @@ class ReparsePlan:
                     "urls": self.transport.companion_newer_urls,
                 },
             }
+        if self.past.versions:
+            reparse["failed_versions"] = list(self.past.versions)
         return {REPARSE_OF: self.past.id, "reparse": reparse}
 
     def _w38_stats(self) -> dict[str, Any]:
@@ -1566,6 +1579,9 @@ class StoredDocuments(BaseCollector):
         if self.plan.past.all_documents:
             for ref in self.plan.carried():
                 yield ref
+
+    def version_of(self, ref: DocRef) -> KnownVersion | None:
+        return self.inner.version_of(ref)
 
     async def fetch(self, ref: DocRef) -> RawSnapshot:
         if self.plan.is_carried(ref):

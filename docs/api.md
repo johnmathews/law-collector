@@ -419,14 +419,14 @@ their response models in `lawc.api.schemas`.
   law-collector knows of and does not have, so that an old text is never taken for the newest.
   Each has its `language`, `valid_from`, `name` (a CELEX number, to find the text at the source)
   and `reason`: `not_readable` (the file is too large or could not be read), `not_delivered` (the
-  source lists it and gave no file) or `not_collected` (no run has tried it yet).
+  source lists it and gave no file) or `not_collected` (law-collector has no record of trying it).
 
   | Answer | Names |
   | --- | --- |
   | a work, a provision | every one in the language shown, newer than the version shown, that started by `as_of` |
   | a list item, a search hit | the newest of those, by `in_force_on`, `as_of` or today |
   | a diff | those of either side, each by its own date |
-  | a work's versions | every one of the work, in `lang` when given, future ones included |
+  | a work's versions | every one of the work, in `lang` when given, future ones included; not one that starts on the same day as a version we have (the source may list a version under two ids) |
 
   **An empty list means that law-collector knows of none, not that there is none.** A law without
   any version here is not in the API at all. The rows are in `missing_version`
