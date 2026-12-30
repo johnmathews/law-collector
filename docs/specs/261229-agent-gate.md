@@ -71,14 +71,15 @@ the containers, their volume and the files. A container that is still being star
 | --- | --- |
 | the runner ends, 30 minutes pass, or the worker is gone | the gate, at once |
 | the gate is stopped, as in a deploy | the gate, before it exits |
-| the gate is killed | the gate that Docker starts again, before it listens |
+| the gate is killed | the gate that Docker starts again, before it listens; about a minute later for a container that Docker was still making |
 | the gate is killed and does not come back | the containers themselves: each ends 5 minutes after the session's limit |
 
 The gate also looks every minute for anything left. While a container cannot be removed, or a cost
 cannot be written down, it starts no session.
 
 **The two images must match.** A proxy from before 2026-12-30 writes no last line. The gate sees that at the
-start, starts no runner, and says that the agent's images must be pulled. That costs nothing.
+start and refuses, and also refuses when one of the two images is not there. It then says that the agent's
+images must be pulled. That costs nothing, and the incident keeps its attempts.
 
 ## 5. When the gate is not there
 

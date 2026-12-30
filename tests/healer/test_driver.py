@@ -23,7 +23,8 @@ import json
 import logging
 import re
 import shutil
-from collections.abc import AsyncIterator, Callable
+import sys
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -49,7 +50,7 @@ from lawc.fetch import FetchMetrics
 from lawc.healer import record
 from lawc.healer.budget import AgentBudget, BudgetExhaustedError, HealerMetrics
 from lawc.healer.bundle import BundleBuilder
-from lawc.healer.containers import SandboxConfigError
+from lawc.healer.containers import DockerCLI, DockerResult, SandboxConfigError, SandboxError
 from lawc.healer.driver import (
     FixtureResult,
     GateReplayer,
@@ -1268,6 +1269,72 @@ async def sessions(fresh_database_url: str) -> AsyncIterator[async_sessionmaker[
         yield async_sessionmaker(engine, expire_on_commit=False)
     finally:
         await engine.dispose()
+
+
+class Images(DockerCLI):
+    """Docker without the image `missing`, or with a proxy image that is `old`. Its runner ends
+    at once, without a patch."""
+
+    def __init__(self, missing: str = "", *, old: bool = False) -> None:
+        super().__init__(sys.executable)
+        self.missing, self.old = missing, old
+        self.calls: list[list[str]] = []  # the runners
+
+    async def run(
+        self, args: Sequence[str], *, timeout: float = 60, check: bool = True
+    ) -> DockerResult:
+        if self.missing and self.missing in args:
+            text = f"No such image: {self.missing}"
+            if check:
+                raise SandboxError(f"docker {args[0]} failed (1): {text}")
+            return DockerResult(1, b"", text.encode())
+        if args[0] == "logs" and "--tail" in args:
+            return DockerResult(0, b'{"event": "stopped", "committed_usd": "0.25"}\n', b"")
+        if args[0] == "logs":
+            line = {"event": "listening"} | ({} if self.old else {"last_line": "stopped"})
+            return DockerResult(0, json.dumps(line).encode(), b"")
+        return DockerResult(0, b"", b"")  # nothing is left of another session
+
+    async def start(self, args: Sequence[str]) -> asyncio.subprocess.Process:
+        self.calls.append(list(args))
+        if self.missing and self.missing in args:  # as Docker does: `docker run` itself fails
+            return await super().start(["-c", "raise SystemExit(125)"])
+        done = 'print(\'{"type": "result", "status": "finished"}\')'
+        return await super().start(["-c", done])
+
+
+@pytest.mark.parametrize(
+    ("docker", "why"),
+    [
+        (Images(old=True), "older than the agent gate"),
+        (Images("proxy:test"), "proxy:test"),
+        (Images("runner:test"), "runner:test"),
+    ],
+    ids=["an old proxy", "no proxy image", "no runner image"],
+)
+async def test_images_that_are_not_there_yet_use_up_no_attempt(
+    world: World, docker: Images, why: str
+) -> None:
+    """The app's image can arrive before the agent's (docs/operations.md §7.1)."""
+    here = gated.GatedReplayer(docker).here  # for its gate only
+    sandbox = Sandbox(SandboxConfig(here.socket, "claude-opus-5-5", Decimal(5), 5, 30))
+    world.driver.run_session = sandbox.run
+    incident = await world.incident()
+    try:
+        async with here.running():
+            for _ in range(3):  # past the cap of 2, if these counted
+                incident = await world.driver.heal(incident)
+                assert (incident.state, incident.attempts) == (S.UNHEALED, 0)
+                assert "no session: " in (incident.detail or "") and why in (incident.detail or "")
+            assert docker.calls == [] and here.ledger.month_usd() == 0
+            docker.missing, docker.old = "", False  # pulled: now a session runs, and it counts
+            incident = await world.driver.heal(incident)
+            assert here.ledger.month_usd() == Decimal("0.25")
+    finally:
+        here.remove()
+    assert (incident.state, incident.attempts) == (S.UNHEALED, 1)
+    assert "the agent proposed no patch" in (incident.detail or "")
+    assert len(docker.calls) == 1
 
 
 async def test_sessions_are_reserved_charged_and_refused_by_w11s_budget(

@@ -680,9 +680,9 @@ async def test_a_proxy_that_cannot_say_what_it_cost_starts_no_session(
     docker = Recorder(logs=b'{"event": "listening", "committed_usd": "0"}\n')
     here = make_gate(docker)
     async with here.running():
-        result = await worker(here).run(session(tmp_path), _sandbox.FakeTools())
-    assert "older than the agent gate" in result.detail and "proxy:test" in result.detail
-    assert result.spent_usd == 0 == here.ledger.month_usd()
+        with pytest.raises(GateRefusedError, match=r"proxy:test.* older than the agent gate"):
+            await worker(here).run(session(tmp_path), _sandbox.FakeTools())
+    assert here.ledger.month_usd() == 0 and here.ledger.held() == set() and docker.there == {}
     assert len(docker.started) == 1  # the proxy only
 
 
@@ -699,6 +699,23 @@ async def test_a_refusal_after_the_start_is_not_free(tmp_path: Path, make_gate: 
     async with await asyncio.start_unix_server(odd, here.socket):
         result = await worker(here).run(session(tmp_path), _sandbox.FakeTools())
     assert result.status is SessionStatus.FAILED and result.spent_usd is None
+
+
+async def test_a_runner_that_docker_cannot_start_is_a_session_and_is_counted(
+    make_gate: Make, tmp_path: Path
+) -> None:
+    """The worker was told that it started, so this is no refusal: the proxy says what it cost."""
+
+    class NoRunner(Recorder):
+        async def start(self, args: Sequence[str]) -> asyncio.subprocess.Process:
+            raise SandboxError("docker run could not start: too many open files")
+
+    here = make_gate(NoRunner())
+    async with here.running():
+        result = await worker(here).run(session(tmp_path), _sandbox.FakeTools())
+    assert result.status is SessionStatus.FAILED and "too many open files" in result.detail
+    assert result.spent_usd is not None and result.spent_usd > 0
+    assert result.spent_usd == here.ledger.month_usd()
 
 
 async def test_a_count_that_cannot_be_read_starts_no_session(
@@ -880,6 +897,21 @@ async def test_a_container_that_stays_stops_new_sessions_until_it_is_gone(
         docker.stuck = False
         await until(lambda: here.gate._trouble is None)
         assert docker.there == {}
+
+
+async def test_a_container_that_comes_after_the_first_look_is_removed_too(
+    make_gate: Make,
+) -> None:
+    """Docker may still be making one when the gate is killed, and finish it later."""
+    docker = Recorder()
+    here = make_gate(docker, sweep_seconds=0.2)
+    here.ledger.hold(KEY)
+    async with here.running():
+        assert here.ledger.month_usd() == 5 and docker.there == {}
+        await docker.run(here.containers.proxy_args(here.containers.names(KEY)))
+        assert docker.there != {}
+        await until(lambda: docker.there == {})
+        assert here.ledger.month_usd() == 5  # counted once
 
 
 # --- the process -------------------------------------------------------------------------- #

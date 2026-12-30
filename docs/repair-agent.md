@@ -462,8 +462,9 @@ proxy reads it.
 and `ghcr.io/johnmathews/law-collector-egress-proxy`. The runner's own dependencies are
 locked in `agent/runner/uv.lock`; the proxy has none. **The proxy must match the gate:** one from
 before 2026-12-30 writes no `stopped` line, so every session would count as the whole cap. The proxy
-says at its start that it writes one, and without that the gate starts no runner, at no cost: the
-incident then says "the egress proxy … is older than the agent gate … pull the agent's images".
+says at its start that it writes one. Without that, or when one of the two images is not on the server,
+the gate refuses before it starts the runner: that costs nothing, the incident keeps its attempt, and it
+says "pull the agent's images".
 
 **Deploying.** The agent gate and the worker's way to it are in a Compose file of their own. How to switch
 the agent on and off is in [operations §7](operations.md#7-the-repair-agent).
@@ -659,7 +660,8 @@ per failing run, limited only by the monthly budget (section 7). With the cap, a
 incident has at most `LAWC_HEALER_MAX_ATTEMPTS_PER_INCIDENT` sessions:
 
 - an attempt counts once a session may have run: a refusal (budget, kill switch or
-  agent gate) gives it back, a lost session keeps it;
+  agent gate) gives it back, a lost session keeps it. The gate refuses whenever something fails
+  before it starts the runner, such as a missing image or a proxy that does not start;
 - when the last allowed session ends `unhealed`, the driver logs one warning, "heal
   attempts spent", with the source and the incident key;
 - later failures still join the incident, which stays `unhealed`, so the "incident
@@ -777,6 +779,7 @@ The container tests skip when Docker is unavailable, and fail instead under
 | The month's cap holds when the worker's database says that nothing was spent | `test_gate.py::test_the_gate_holds_the_month_whatever_the_worker_says` |
 | No container is left when the worker or the gate is killed, or time is up | `test_gate.py::test_no_container_is_left_when_the_worker_or_the_gate_is_killed`, `::test_the_containers_end_by_themselves_when_no_gate_comes_back`, `::test_a_session_past_its_time_is_ended_counted_and_removed` |
 | A cost that is not certain counts as the whole hold: no last line, or a container that may still run | `test_gate.py::test_without_the_last_line_of_the_proxy_the_whole_hold_counts`, `::test_a_container_that_may_still_run_costs_the_whole_hold`, `test_sandbox.py::test_the_proxy_s_last_line_is_its_total_when_it_is_stopped` |
+| An image that is missing or too old uses up no attempt of the incident, and costs nothing | `test_driver.py::test_images_that_are_not_there_yet_use_up_no_attempt`, `test_sandbox.py::test_a_missing_image_is_a_refusal_that_names_it` |
 | The runner ends before the money is counted, also when the gate is stopped meanwhile | `test_gate.py::test_the_runner_ends_then_the_proxy_and_only_then_the_money_is_counted`, `::test_a_gate_that_stops_while_it_counts_finishes_the_count` |
 | The proxy and its volume are removed even when the spend cannot be read | `test_sandbox.py::test_the_proxy_and_its_volume_are_removed_even_if_the_spend_cannot_be_read` |
 

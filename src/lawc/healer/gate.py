@@ -243,6 +243,7 @@ class Gate:
             await self._receive(reader, folder)
             log.info("the agent gate starts containers", extra=extra)
             if ask.what == "repair":
+                await self.containers.check_images()  # before "started"
                 self._hold(ask.key)
                 held = True
                 await self.containers.start_proxy(names)
@@ -257,6 +258,8 @@ class Gate:
             ran = True
             outcome = await self._run(args, reader, writer, seconds)
         except SandboxError as error:
+            if not ran:  # nothing was spent, and the incident keeps its attempt
+                raise RefusedError(str(error)) from None
             outcome = Outcome(error=str(error)[:2000])
         finally:
             closed = await surely(self._close(names, held=held, ran=ran))

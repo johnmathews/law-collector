@@ -54,7 +54,7 @@ from lawc.healer.containers import (
     SandboxError,
     SessionNames,
 )
-from lawc.healer.sandbox import SandboxConfig, SessionRequest, SessionStatus
+from lawc.healer.sandbox import GateRefusedError, SandboxConfig, SessionRequest, SessionStatus
 from lawc.healer.tools import HostTools, ToolReply
 
 REQUIRE_STACK = os.environ.get("LAWC_REQUIRE_STACK") == "1"
@@ -1575,7 +1575,7 @@ async def test_a_session_runs_over_the_channel_and_cleans_up(tmp_path: Path) -> 
     [event] = result.transcript
     assert event["text"].endswith(" [cut]") and len(event["text"]) < 2100
     commands = [call[0] for call in docker.calls]
-    assert commands[:2] == ["volume", "run"]
+    assert commands[:4] == ["image", "image", "volume", "run"]
     names = sandbox.containers.names(request.session_key)
     # The proxy has ended before its log is read, so nothing can start after the count.
     assert ["kill", names.runner] in docker.calls
@@ -1642,20 +1642,34 @@ async def test_the_host_ends_a_session_whose_runner_misbehaves(
     assert detail in result.detail
 
 
-async def test_a_proxy_that_never_listens_fails_the_session(tmp_path: Path) -> None:
+async def test_a_proxy_that_never_listens_is_a_refusal(tmp_path: Path) -> None:
+    """No runner has started, so nothing can have been spent."""
     exited = FakeDocker(HAPPY, proxy_logs=b"Traceback: boom\n", proxy_running=b"false")
-    result = await fake_sandbox(exited, tmp_path).run(fake_request(tmp_path), FakeTools())
-    assert result.status is SessionStatus.FAILED
-    assert "exited before it was ready" in result.detail
-    assert result.spent_usd == 0  # no runner has started, so nothing can have been spent
+    with pytest.raises(GateRefusedError, match="exited before it was ready"):
+        await fake_sandbox(exited, tmp_path).run(fake_request(tmp_path), FakeTools())
+    assert not exited.runner_started
     silent = FakeDocker(HAPPY, proxy_logs=b"")
     with pytest.raises(SandboxError, match="not ready"):
         await fake_sandbox(silent, tmp_path).containers.start_proxy(
             SessionNames("k", "p", "r", "v", "y"), ready_timeout=0.3
         )
     broken = FakeDocker(HAPPY, failing=("volume",))
-    result = await fake_sandbox(broken, tmp_path).run(fake_request(tmp_path), FakeTools())
-    assert result.status is SessionStatus.FAILED and "docker volume failed" in result.detail
+    with pytest.raises(GateRefusedError, match="docker volume failed"):
+        await fake_sandbox(broken, tmp_path).run(fake_request(tmp_path), FakeTools())
+
+
+@pytest.mark.parametrize("which", [0, 1], ids=["runner", "proxy"])
+async def test_a_missing_image_is_a_refusal_that_names_it(
+    images: tuple[str, str], resources: Resources, tmp_path: Path, which: int
+) -> None:
+    """With the real Docker: it would start the proxy, and only then miss the runner's image."""
+    key = tmp_path / "key"
+    key.write_text("k")
+    pair = list(images)
+    pair[which] = "lawc-test-no-such-image:none"
+    sandbox = sandbox_for((pair[0], pair[1]), resources, key, network="none")
+    with pytest.raises(GateRefusedError, match=r"lawc-test-no-such-image:none.*pull"):
+        await sandbox.run(fake_request(tmp_path), FakeTools())
 
 
 async def test_the_spend_and_the_tokens_come_from_the_last_line_of_the_proxy(

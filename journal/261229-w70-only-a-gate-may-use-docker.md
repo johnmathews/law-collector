@@ -34,7 +34,9 @@ socket is as good as root on the server, so the worker should not have it.
   the last line can say $0.01 after $4.80. The proxy now writes a last line of its own when it is stopped.
   Without it, or while a container may still run, the whole $5 counts, in the gate and in the worker.
 - **An old proxy image would then cost $5 a session** in both counts. So the gate asks for a proxy that knows the
-  last line, and otherwise starts nothing, at no cost.
+  last line, and otherwise starts nothing, at no cost. At first that used up one of the incident's two attempts,
+  as did a missing image: two deploys later nobody would have repaired it. Whatever fails before the runner starts
+  is a refusal now, and the attempt is given back.
 - **Empty files cost memory.** 3,800 of them, each in deep folders, ended the gate. Each file and folder counts as
   4 KiB now.
 - **A client that never reads kept its connection.** It is cut off after 2 seconds.

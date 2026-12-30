@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [the two files](../tests/deploy/test_compose_agent_gate.py)); 2026-12-29 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -605,7 +605,8 @@ command of that script, name `agent-gate` in its last `up`, and pull the agent's
 
 **To check it:** `docker compose ... ps` shows `agent-gate` healthy, and the dashboard says "ready". "no gate"
 means that the worker cannot reach it: `docker compose ... logs agent-gate` has the reason. When an incident says
-"older than the agent gate", the app's image arrived before the proxy's: run the pull of step 4 again.
+"pull the agent's images", the app's image arrived before theirs: run the pull of step 4 again. The incident
+keeps its attempts meanwhile.
 
 ### 7.2 Switching it off
 

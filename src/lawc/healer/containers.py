@@ -423,6 +423,16 @@ class Containers:
             nonce,
         ]
 
+    async def check_images(self) -> None:
+        """SandboxError unless both images of a session are there. `docker run` would say so
+        too, but for the runner only after the worker was told that the session started."""
+        for image in (self.config.proxy_image, self.config.runner_image):
+            try:
+                await self.docker.run(["image", "inspect", "--format", "{{.Id}}", image])
+            except SandboxError as error:
+                msg = f"the image {image} cannot be used; pull the agent's images ({error})"
+                raise SandboxError(msg) from None
+
     async def start_proxy(self, names: SessionNames, *, ready_timeout: float = 30) -> None:
         """Create the session's volume, start its proxy and wait until it listens.
 
