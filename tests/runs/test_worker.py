@@ -1142,8 +1142,10 @@ async def test_a_worker_that_stops_during_a_count_leaves_no_connection_open(
                 await counting.wait()
         left = [t for t in asyncio.all_tasks() if t.get_name().startswith("lawc read")]
         assert left == []
-        async with engine.connect() as connection:
-            assert await connection.scalar(text(ours)) == 1  # this one
+        async with asyncio.timeout(10), engine.connect() as connection:
+            while await connection.scalar(text(ours)) != 1:  # this one
+                await connection.rollback()  # Postgres lists the connections once a transaction
+                await asyncio.sleep(0.02)
     finally:
         await engine.dispose()
 

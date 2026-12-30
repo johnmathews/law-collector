@@ -234,6 +234,7 @@ async def test_a_pause_that_grows_while_the_command_waits_is_not_ended(
                 here = "AND datname = current_database()"
                 if await other.scalar(text(waiting + here)):
                     break
+                await other.rollback()  # Postgres lists the connections once a transaction
                 await asyncio.sleep(0.02)
             else:
                 pytest.fail("the command never waited for the row")
