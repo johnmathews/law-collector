@@ -637,7 +637,8 @@ lawc compare eu_cellar --route sparql-consolidated-in-force --record --dry-run
 ```
 
 - **It writes** a row for each `missing` or `refused` document that CELLAR dates, with its reason. Not
-  for one that we withdrew.
+  for one that we withdrew, and not for a consolidated text whose consolidation date CELLAR leaves out: the
+  document's own date can be another day. Those are counted (`without a date, not written`).
 - **It names what CELLAR seems to have dropped** (`dropped`): a document with a row that CELLAR does
   not offer any more. It asks for every work that has a row, also those not in the list, 40 a
   request. A version that only left the list still exists, and is still missing.
@@ -646,7 +647,11 @@ lawc compare eu_cellar --route sparql-consolidated-in-force --record --dry-run
   (section 3.1), and a row removed too early does not come back. When CELLAR says nothing at all about
   the work, the row stays: that can be a fault of the moment.
 - **It writes nothing when the result is incomplete**, which includes a listed work that comes back
-  without a description, or when the run lock was lost on the way.
+  without a description, or when the run lock was lost on the way. **One exception:** when only the
+  counts disagree with a list that was read to its end, it adds rows and removes none, and says so.
+  CELLAR's counts move by the minute: 15,260 before a list of 15,243 and 15,247 after it (2026-12-30).
+  Each row is a document that CELLAR listed and described, so a short list only leaves rows out. The
+  exit code stays `1`.
 
 When to run it: [operations §2.2](../operations.md#22-the-versions-we-do-not-have).
 
@@ -1274,7 +1279,8 @@ Verified on 2026-12-14:
   lists and published documents: each state and reason of section 4.4, a failed page, a bot check,
   counts that do not agree, and no write. The query behind the reasons (`standing_query`) was run
   offline on a small graph with rdflib; CELLAR itself has not answered it yet. `--record` (W75): what
-  it writes, names and leaves alone, and that an incomplete comparison writes nothing.
+  it writes, names and leaves alone, that an incomplete comparison writes nothing, and that counts
+  which disagree add rows and remove none.
 - **ZIP bounds (W36, 2026-12-19).** `test_cellar_parse.py`: an image over the expansion
   ratio no longer refuses its act; an XML member over it still does (seen red with the
   check switched off); an image still counted against the size bounds (until W47);

@@ -863,7 +863,7 @@ async def _compare(args: argparse.Namespace, settings: Settings) -> int:
         await environment.aclose()
     for line in comparison_report(result, (offline.named_works_route, offline.named_works_max)):
         print(line)
-    return EXIT_FAILED if result.problems else EXIT_OK
+    return EXIT_FAILED if result.incomplete() else EXIT_OK
 
 
 def _incident_tracker(

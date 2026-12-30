@@ -231,9 +231,13 @@ def known_version(ref: DocRef) -> KnownVersion | None:
 
 
 def version_from(cls: str, metadata: Metadata) -> KnownVersion | None:
+    """None without a sure date. A consolidated text whose consolidation date is left out gets
+    none: the date of the document, which the reader falls back on, can be another day."""
     try:
-        valid_from, _ = _valid_from(cls, metadata, {})
+        valid_from, declared = _valid_from(cls, metadata, {})
     except ParseError:
+        return None
+    if cls == ACT_CONSOLIDATED and not declared:
         return None
     return KnownVersion(valid_from, _first(metadata, "celex"))
 

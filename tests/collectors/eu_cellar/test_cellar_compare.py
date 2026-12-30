@@ -1103,13 +1103,80 @@ async def test_an_incomplete_comparison_writes_nothing(
     assert await noted(env) == []
 
 
+async def test_counts_that_disagree_add_rows_and_remove_none(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    """The EU counted 15,260 works, listed 15,243 and counted 15,247 within 19 minutes. Each row
+    is a document that it listed and described, so a short list can only leave some out."""
+    works = {uuid(1): consolidation("02005R0396-20260819", "nl", date_consolidated=["2026-08-19"])}
+    portal.works(works, listed=list(works))
+    portal.counts(3, 2)
+    dropped, new = f"{uuid(1)}.de", f"{uuid(1)}.nl"
+    await note(env, published, dropped)
+    named = ("--remove-dropped", dropped)
+
+    report = await compare(options=(*DRY, *named))
+    assert "the source's counts disagree: rows would be added, none removed" in report.out
+    assert "missing versions it would write: 1" in report.out
+    assert "missing versions it would remove: 0" in report.out
+    assert [row.native_id for row in await noted(env)] == [dropped]
+
+    portal.counts(3, 2)
+    report = await compare(options=(*RECORD, *named))
+    assert (report.code, "INCOMPLETE" in report.out) == (1, True)
+    assert "the source's counts disagree: rows are added, none removed" in report.out
+    assert "missing versions written: 1" in report.out
+    assert "missing versions removed: 0" in report.out
+    assert f"not removed\t{dropped}\tthe source's counts disagree" in report.out
+    assert [row.native_id for row in await noted(env)] == [dropped, new]
+
+
+@pytest.mark.parametrize("fault", ["request", "description", "lock"])
+async def test_another_fault_beside_counts_that_disagree_writes_nothing(
+    env: RunEnvironment,
+    portal: Portal,
+    published: Published,
+    compare: Compare,
+    kit: "type[Kit]",
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    works = {
+        uuid(n): consolidation(f"02005R0396-2026081{n}", "nl", date_consolidated=[f"2026-08-1{n}"])
+        for n in (1, 2)
+    }
+    portal.works(works, listed=list(works))
+    portal.counts(4, 3)
+    if fault == "request":
+        portal.fail = lambda query: 500 if is_metadata(query) else None
+    elif fault == "description":
+        portal.answer = lambda query: kit.sparql_answer([]) if is_metadata(query) else None
+    else:
+
+        async def lost(lock: SourceLock) -> bool:
+            return True
+
+        monkeypatch.setattr(SourceLock, "keep", lost)
+    report = await compare(options=RECORD)
+    assert report.code == 1
+    assert "the counts do not agree" in report.out
+    assert "nothing was written, because the comparison is incomplete" in report.out
+    assert "rows are added" not in report.out
+    assert await noted(env) == []
+
+
 async def test_a_document_without_a_date_is_counted_and_not_written(
     env: RunEnvironment, portal: Portal, published: Published, compare: Compare
 ) -> None:
-    works = {uuid(1): consolidation("02005R0396-20260819", "nl")}
+    """The document's own date is not the start of the version: a missing row is better than a
+    wrong date."""
+    works = {
+        uuid(1): consolidation("02005R0396-20260819", "nl"),
+        uuid(2): consolidation("02005R0396-20260820", "nl", date_document=["2005-02-23"]),
+    }
     portal.works(works, listed=list(works))
     report = await compare(options=RECORD)
-    assert "without a date, not written: 1" in report.out
+    assert "without a date, not written: 2" in report.out
     assert await noted(env) == []
 
 

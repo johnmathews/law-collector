@@ -33,7 +33,10 @@ that a newer version exists: a row for each missing or refused document that the
 It also asks for the works of the rows that are not in the list, and names each document that
 the source seems to have dropped. A version that only left the list is still missing. It removes
 such a row only when the operator names the document (`remove`) and the source describes its
-work: a source may leave something out for a while. An incomplete comparison writes nothing.
+work: a source may leave something out for a while. An incomplete comparison writes nothing,
+with one exception: when only the counts disagree with a list that was read to its end, it adds
+rows and removes none. Each is a document that the source listed and described, so a list that
+is too short leaves rows out and makes no wrong one.
 `Recording.DRY_RUN` only tells.
 """
 
@@ -81,6 +84,9 @@ _LOG_EVERY = 50  # batches
 
 class NothingCollectedError(RuntimeError):
     """The database has no row for the source, so nothing of it is published."""
+
+
+DISAGREE = "the source's counts disagree"
 
 
 class Recording(StrEnum):
@@ -135,7 +141,9 @@ class Comparison:
     list_is_whole: bool = False
     items: list[Item] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
-    """Why the result is incomplete, empty when it is complete."""
+    """Why the result is incomplete, but for `disagreement`. Any of them means: write nothing."""
+    disagreement: str = ""
+    """How the source's counts disagree with its whole list: then add rows and remove none."""
     recording: Recording = Recording.NONE
     to_write: list[Missing] = field(default_factory=list)
     dropped: list[Dropped] = field(default_factory=list)
@@ -147,7 +155,13 @@ class Comparison:
     undated: int = 0
     """Missing documents that the source gives no date for: they get no row."""
 
+    def incomplete(self) -> list[str]:
+        """Why the result is incomplete, empty when it is complete."""
+        return [self.disagreement, *self.problems] if self.disagreement else self.problems
+
     def removable(self) -> list[Dropped]:
+        if self.disagreement:
+            return []
         return [item for item in self.dropped if item.document in self.remove and item.described]
 
     def of(self, state: State) -> list[Item]:
@@ -360,7 +374,7 @@ class _Comparing:
         after = await self._count("the count after the list")
         self.result.counted = (before, after)
         if not min(before, after) <= len(self.works) <= max(before, after):
-            self.result.problems.append(
+            self.result.disagreement = (
                 f"the counts do not agree: the list gave {len(self.works)} works, and the "
                 f"source counted {before} before and {after} after it"
             )
@@ -480,6 +494,8 @@ def _recorded(result: Comparison) -> Iterator[str]:
         yield "missing versions: nothing was written, because the comparison is incomplete"
         return
     dry = result.recording is Recording.DRY_RUN
+    if result.disagreement:
+        yield f"{DISAGREE}: rows {'would be' if dry else 'are'} added, none removed"
     yield f"missing versions {'it would write' if dry else 'written'}: {len(result.to_write)}"
     removed = result.removable()
     kept = [item for item in result.dropped if item not in removed]
@@ -503,6 +519,8 @@ def _recorded(result: Comparison) -> Iterator[str]:
 
 def _not_removed(result: Comparison) -> list[tuple[str, str]]:
     """The documents that the operator named and that keep their row, if they have one."""
+    if result.disagreement:
+        return [(document, DISAGREE) for document in sorted(result.remove)]
     silent = {item.document for item in result.dropped if not item.described}
     left = result.remove - {item.document for item in result.removable()}
     return [
@@ -521,8 +539,9 @@ def report(result: Comparison, named_works: tuple[str, int]) -> Iterator[str]:
     (state, work, language, name, note), then the commands that collect what is missing.
     `named_works` is the route and the longest list `lawc backfill --works` takes."""
     head = f"{result.source}, route {result.route}, {result.compared_at:%Y-%m-%d %H:%M} UTC"
-    yield head if not result.problems else f"{head}: INCOMPLETE"
-    for problem in result.problems:
+    incomplete = result.incomplete()
+    yield head if not incomplete else f"{head}: INCOMPLETE"
+    for problem in incomplete:
         yield f"incomplete because {one_line(problem)}"
     before, after = ("?" if count is None else count for count in result.counted)
     yield f"listed works: {result.listed} (counted {before} before and {after} after the list)"
