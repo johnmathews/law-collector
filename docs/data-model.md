@@ -202,7 +202,7 @@ database.
   ([API §7.2](api.md#72-conventions-of-the-law-endpoints)). A row names the law by the source's id,
   because a law without any version here has no `work` row.
   - **Comes:** when a run is published, for each document it could not collect whose start date the
-    source gives (`stats.failed_versions`). A held, quarantined or failed run writes none. For what
+    source gives (`stats.failed_versions`; a consolidated EU text needs its consolidation date). A held, quarantined or failed run writes none. For what
     was missing before W75, and what no run tried: `lawc compare --record`
     ([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)).
   - **Goes:** when the document is stored, under whatever law. A run removes a row in no other

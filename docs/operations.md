@@ -458,7 +458,10 @@ docker compose -f compose.prod.yml run --rm --name lawc-record worker \
   compare eu_cellar --route sparql-consolidated-in-force --record --dry-run
 ```
 
-Read the lines `write` and `dropped`, then run it again without `--dry-run`.
+Read the lines `write` and `dropped`, then run it again without `--dry-run`. Exit code `1` with `the
+source's counts disagree` is normal: rows are added, none removed
+([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)). With `nothing was
+written`, run it again another day.
 
 **A `dropped` version** is one the EU does not offer any more. It stays in the list, as the EU also leaves
 texts out for a few hours. When a second comparison, at least a week later, still names it, run the

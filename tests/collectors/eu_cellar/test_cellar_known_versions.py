@@ -44,7 +44,10 @@ def test_an_act_starts_as_the_reader_would_date_it() -> None:
     assert _version_of(ref) == KnownVersion(date(2020, 1, 2), "32020R0001")
 
 
-@pytest.mark.parametrize("metadata", [{}, {"date_consolidated": ["soon"]}])
+@pytest.mark.parametrize(
+    "metadata",
+    [{}, {"date_consolidated": ["soon"]}, {"date_document": ["2005-02-23"]}],
+)
 def test_without_a_date_it_says_nothing(metadata: dict[str, Any]) -> None:
     assert _version_of(_ref("act_consolidated", metadata)) is None
 
