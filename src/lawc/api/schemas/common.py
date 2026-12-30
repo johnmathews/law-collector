@@ -18,7 +18,6 @@ from lawc.api.errors import INVALID_REQUEST, ProblemError
 from lawc.api.provenance import Provenance
 from lawc.collectors.source_config import SourceConfig
 from lawc.db import models as db
-from lawc.db.models import missing as db_missing
 from lawc.db.models.missing import MissingReason
 
 # --- invalid parameters ------------------------------------------------------------ #
@@ -299,15 +298,6 @@ class MissingVersion(BaseModel):
         "read), `not_delivered` (the source lists it and did not give the file) or "
         "`not_collected` (no run has tried it yet)."
     )
-
-    @classmethod
-    def of(cls, missing: db_missing.MissingVersion) -> Self:
-        return cls(
-            language=missing.language,
-            valid_from=missing.valid_from,
-            name=missing.name,
-            reason=missing.reason,
-        )
 
 
 MISSING_VERSIONS = (

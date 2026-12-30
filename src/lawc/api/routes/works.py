@@ -33,6 +33,8 @@ from zoneinfo import ZoneInfo
 
 from fastapi import Depends, Path, Query
 from sqlalchemy import (
+    ARRAY,
+    BigInteger,
     ColumnElement,
     Date,
     SQLColumnExpression,
@@ -43,7 +45,6 @@ from sqlalchemy import (
     func,
     or_,
     select,
-    tuple_,
 )
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import OperationalError
@@ -348,12 +349,18 @@ async def source_keys(session: AsyncSession, source_ids: Iterable[int]) -> dict[
     return {row.id: row.key for row in rows}
 
 
-async def works_out(session: AsyncSession, works: Sequence[db.Work]) -> dict[int, Work]:
-    """The `Work` object of each work, by id: with its identifiers and languages."""
+async def works_out(
+    session: AsyncSession, works: Sequence[db.Work]
+) -> tuple[dict[int, Work], dict[int, list[MissingVersion]]]:
+    """Of each work, by id: its `Work` object, with its identifiers and languages, and the
+    versions of it that we know of and do not have, by language, then start (`lawc.db.missing`).
+
+    Each is one query for every work, since this runs for every page of a list and of search.
+    """
     ids = [work.id for work in works]
     if not ids:
-        return {}
-    keys = await source_keys(session, (work.source_id for work in works))
+        return {}, {}
+    keys, missing = await _sources_and_missing(session, ids)
     identifiers: dict[int, list[Identifier]] = {work_id: [] for work_id in ids}
     for alias in await session.execute(
         select(db.IdentifierAlias.work_id, db.IdentifierAlias.scheme, db.IdentifierAlias.value)
@@ -372,10 +379,10 @@ async def works_out(session: AsyncSession, works: Sequence[db.Work]) -> dict[int
         .order_by(db.Expression.language)
     ):
         languages[row.work_id].append(row.language)
-    return {
+    out = {
         work.id: Work(
             id=work.id,
-            source=keys[work.source_id],
+            source=keys[work.id],
             jurisdiction=work.jurisdiction,
             type=work.type,
             native_id=work.native_id,
@@ -385,6 +392,39 @@ async def works_out(session: AsyncSession, works: Sequence[db.Work]) -> dict[int
         )
         for work in works
     }
+    return out, missing
+
+
+async def work_out(session: AsyncSession, work: db.Work) -> tuple[Work, list[MissingVersion]]:
+    """`works_out` for one work."""
+    out, missing = await works_out(session, [work])
+    return out[work.id], missing[work.id]
+
+
+async def _sources_and_missing(
+    session: AsyncSession, work_ids: Sequence[int]
+) -> tuple[dict[int, str], dict[int, list[MissingVersion]]]:
+    """Each work's source and missing versions, together: a trip to the database less. The ids
+    are one array parameter, as a page may hold 1,000."""
+    keys: dict[int, str] = {}
+    missing: dict[int, list[MissingVersion]] = {work_id: [] for work_id in work_ids}
+    row = db_missing.MissingVersion
+    rows = await session.execute(
+        select(db.Work.id, db.Source.key, row.language, row.valid_from, row.name, row.reason)
+        .join(db.Source, db.Source.id == db.Work.source_id)
+        .outerjoin(
+            row, and_(row.source_id == db.Work.source_id, row.work_native_id == db.Work.native_id)
+        )
+        .where(db.Work.id == func.any(cast(work_ids, ARRAY(BigInteger))))
+        .order_by(row.language, row.valid_from, row.id)
+    )
+    for work_id, key, language, valid_from, name, reason in rows:
+        keys[work_id] = key
+        if language is not None:
+            missing[work_id].append(
+                MissingVersion(language=language, valid_from=valid_from, name=name, reason=reason)
+            )
+    return keys, missing
 
 
 async def effects_out(
@@ -457,26 +497,6 @@ async def listing_versions(
     return {row.work_id: row for row in await session.scalars(query)}
 
 
-async def missing_out(
-    session: AsyncSession, works: Iterable[db.Work]
-) -> dict[int, list[MissingVersion]]:
-    """Each work's versions that we know of and do not have, in one query for every work, by
-    language, then start (`lawc.db.missing`)."""
-    ids = {(work.source_id, work.native_id): work.id for work in works}
-    missing: dict[int, list[MissingVersion]] = {work_id: [] for work_id in ids.values()}
-    if not ids:
-        return missing
-    row = db_missing.MissingVersion
-    rows = await session.scalars(
-        select(row)
-        .where(tuple_(row.source_id, row.work_native_id).in_(ids))
-        .order_by(row.language, row.valid_from, row.id)
-    )
-    for found in rows:
-        missing[ids[found.source_id, found.work_native_id]].append(MissingVersion.of(found))
-    return missing
-
-
 def newer_than(
     missing: Iterable[MissingVersion], shown: db.Expression, on: date
 ) -> list[MissingVersion]:
@@ -498,9 +518,8 @@ async def items_out(
     """List items: each work with the version given for it, its unapplied effects and the
     newest version we miss on `on` (default: today in the work's jurisdiction)."""
     works = list({work.id: work for work, _ in entries}.values())
-    out = await works_out(session, works)
+    out, missing = await works_out(session, works)
     effects = await effects_out(session, (work.id for work in works))
-    missing = await missing_out(session, works)
     now = context.clock()
     items = []
     for work, expression in entries:
@@ -835,10 +854,9 @@ async def get_work(
         work = await served_work(repository, work_id)
         on = as_of or today_in(work.jurisdiction, context.clock())
         expression = await version_on(session, work.id, on, language_of(lang))
-        out = (await works_out(session, [work]))[work.id]
+        out, missing = await work_out(session, work)
         provisions = await repository.provisions_of(expression.id)
         effects = await effects_out(session, [work.id])
-        missing = (await missing_out(session, [work]))[work.id]
         return WorkDocument(
             work=out,
             as_of=on,
@@ -866,12 +884,11 @@ async def list_versions(
     async with read_session(context) as session:
         repository = Repository(session)
         work = await served_work(repository, work_id)
-        out = (await works_out(session, [work]))[work.id]
+        out, missing = await work_out(session, work)
         config = config_of(context, out.source)
         language = language_of(lang)
         expressions = await repository.expressions_of(work.id, language)
         effects = await effects_out(session, [work.id])
-        missing = (await missing_out(session, [work]))[work.id]
         return VersionList(
             work=out,
             data=[Version.of(expression, config) for expression in expressions],
@@ -931,9 +948,8 @@ async def get_provision(
                 f"/v1/works/{work.id}?as_of={on.isoformat()} lists its provisions and their "
                 "paths.",
             )
-        out = (await works_out(session, [work]))[work.id]
+        out, missing = await work_out(session, work)
         effects = await effects_out(session, [work.id])
-        missing = (await missing_out(session, [work]))[work.id]
         return ProvisionDocument(
             work=out,
             as_of=on,
@@ -1176,9 +1192,8 @@ async def diff_work(
         later = await version_on(session, work.id, end, earlier.language)
         old = await repository.provisions_of(earlier.id)
         new = old if later.id == earlier.id else await repository.provisions_of(later.id)
-        out = (await works_out(session, [work]))[work.id]
+        out, missing = await work_out(session, work)
         effects = await effects_out(session, [work.id])
-        missing = (await missing_out(session, [work]))[work.id]
     # Outside the transaction, in a worker thread: the event loop serves other requests
     # while a large law is compared.
     result = await asyncio.to_thread(diff_changes, old, new)

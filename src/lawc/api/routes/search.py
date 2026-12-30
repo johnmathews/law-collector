@@ -46,7 +46,6 @@ from lawc.api.routes.works import (
     holds_on,
     jurisdiction_filter,
     language_of,
-    missing_out,
     newer_than,
     read_session,
     source_filter,
@@ -331,9 +330,8 @@ async def search(
                 )
             )
         }
-        out = await works_out(session, list(works.values()))
+        out, missing = await works_out(session, list(works.values()))
         effects = await effects_out(session, (row.work_id for row in rows))
-        missing = await missing_out(session, works.values())
         snippets = await headlines(session, q, [row.provision_version_id for row in rows])
     hits = []
     for row in rows:
