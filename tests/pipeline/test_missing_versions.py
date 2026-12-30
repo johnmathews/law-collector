@@ -185,3 +185,20 @@ async def test_the_whole_pipeline_writes_them(
     result = await run_pipeline(run_env, toy)
     assert result.publish is not None and result.publish.published, result.publish
     assert [row.native_id for row in await _rows(run_env)] == ["V2"]
+
+
+async def test_a_run_removes_the_row_of_a_document_no_longer_offered(
+    run_env: RunEnvironment, judge: Judge, toy_api: "ToyApi"
+) -> None:
+    """The source still describes the law, without this document: nobody can miss it any more.
+    A run that did not read the law, or is not published, removes nothing."""
+    _add(toy_api, "V1", "2020-01-01", _good("V1", "2020-01-01"))
+    _add(toy_api, "V2", "2021-01-01", UNREADABLE)
+    _add(toy_api, "V3", "2022-01-01", UNREADABLE)
+    await judge(RunVerdict.PUBLISHABLE)
+
+    toy_api.items = [{"id": "V2", "action": "dropped"}]
+    await judge(RunVerdict.QUARANTINED)
+    assert [row.native_id for row in await _rows(run_env)] == ["V2", "V3"]
+    await judge(RunVerdict.PUBLISHABLE)
+    assert [row.native_id for row in await _rows(run_env)] == ["V3"]

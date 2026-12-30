@@ -1,10 +1,11 @@
 """Which versions we know of and do not have (`missing_version`, W75).
 
 A run names each document it could not collect in `stats["failed_versions"]`, when the
-collector can date it from the source's description (`KnowsVersions`). Publishing the run
-writes them here (`record_missing`), in the publish transaction: a run that is held,
-quarantined or failed writes nothing. A document that is in the database, withdrawn or
-not, is never missing, so storing one removes its row.
+collector can date it from the source's description (`KnowsVersions`), and in
+`stats["no_longer_offered"]` the documents with a row that the source has dropped. Publishing
+the run adds and removes the rows (`record_missing`, `forget_missing`), in the publish
+transaction: a run that is held, quarantined or failed changes nothing. A document that is in
+the database, withdrawn or not, is never missing, so storing one removes its row.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -61,6 +62,11 @@ def failed_versions(stats: Mapping[str, Any]) -> list[Missing]:
     late = stats.get("look_back") or {}
     named = (*(stats.get("failed_versions") or ()), *(late.get("failed_versions") or ()))
     return [Missing.from_json(value) for value in named]
+
+
+def no_longer_offered(stats: Mapping[str, Any]) -> list[str]:
+    """The documents with a row that the source does not offer any more, as a run found."""
+    return list(stats.get("no_longer_offered") or ())
 
 
 async def record_missing(

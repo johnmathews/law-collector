@@ -82,7 +82,7 @@ from lawc.collectors.base import (
 )
 from lawc.collectors.registry import RegisteredSource
 from lawc.config import Settings, get_settings
-from lawc.db.missing import MAX_ID_BYTES, Missing
+from lawc.db.missing import MAX_ID_BYTES, Missing, missing_documents
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.db.models.missing import MissingReason
 from lawc.db.session import create_engine, create_session_factory
@@ -1086,6 +1086,12 @@ async def run_source(
                     looked["skipped"] = dict(collector.skipped)
                 if kind is not RunKind.BACKFILL and source.config.schedule.look_back_days:
                     await _look_back(env, source_id, collector, tally, looked)
+                if isinstance(collector, KnowsVersions):
+                    async with env.session_factory() as session:
+                        noted = await missing_documents(session, source_id)
+                    looked["no_longer_offered"] = [
+                        document for document in noted if collector.offers(document) is False
+                    ]
             await still_ours()  # before the row says that it can be published
         except (asyncio.CancelledError, KeyboardInterrupt, RunCancelledError) as stop:
             status, error, ending = RunStatus.CANCELLED, "cancelled", stop

@@ -167,6 +167,10 @@ class EuCellarCollector(BaseCollector):
         self.skipped = self._skipped
         self._read: set[str] = set()
         """The works that `discover` read, or knows as deleted: `look_back` leaves them out."""
+        self._offered: dict[str, frozenset[str]] = {}
+        """The languages in which each work read by this run has a text. A work described
+        without any text is not in it (CELLAR describes some works so for a few hours, W71),
+        nor is a deleted one (a delete may be part of a reingestion, F4)."""
 
     def countable_routes(self) -> Sequence[str]:
         return tuple(SCOPED_ROUTES)
@@ -540,6 +544,8 @@ class EuCellarCollector(BaseCollector):
                     skip(cellar_id, NO_METADATA, labels.get(cellar_id, "other"))
                     continue
                 decision = classify(cellar_id, found)
+                if decision.languages:
+                    self._offered[cellar_id] = frozenset(decision.languages)
                 if decision.cls is None:
                     skip(cellar_id, str(decision.skip_reason), decision.bucket)
                     if decision.skip_reason == NO_START_DATE:
@@ -850,6 +856,10 @@ class EuCellarCollector(BaseCollector):
 
     def version_of(self, ref: DocRef) -> KnownVersion | None:
         return known_version(ref)
+
+    def offers(self, document: str) -> bool | None:
+        languages = self._offered.get(self.work_of(document))
+        return None if languages is None else document.rpartition(".")[2] in languages
 
     def parse(self, raw: RawSnapshot) -> NormalizedDocument:
         return parse_document(raw, schema_versions=self.config.schema_versions)

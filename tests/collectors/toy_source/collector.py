@@ -15,12 +15,18 @@ from lawc.collectors.base import (
     ParseError,
     RawSnapshot,
     Route,
+    SourceHttp,
 )
+from lawc.collectors.source_config import SourceConfig
 
 HOST = "toy.example.test"
 
 
 class ToyCollector(BaseCollector):
+    def __init__(self, config: SourceConfig, http: SourceHttp) -> None:
+        super().__init__(config, http)
+        self._dropped: set[str] = set()
+
     def routes(self) -> Sequence[Route]:
         return (
             Route(name="changes", description="the daily change feed", hosts=(HOST,)),
@@ -53,7 +59,9 @@ class ToyCollector(BaseCollector):
         fetched = await self.http.get(url)
         feed = json.loads(fetched.require_body())
         for item in feed["items"]:
-            if item["action"] == "withdrawn":
+            if item["action"] == "dropped":
+                self._dropped.add(item["id"])
+            elif item["action"] == "withdrawn":
                 yield DocRef(
                     native_id=item["id"],
                     kind=DocRefKind.WITHDRAWN,
@@ -70,6 +78,9 @@ class ToyCollector(BaseCollector):
                     sha256=item.get("sha256"),
                     route=route,
                 )
+
+    def offers(self, document: str) -> bool | None:
+        return False if document in self._dropped else None
 
     def version_of(self, ref: DocRef) -> KnownVersion | None:
         starts, name = ref.hints.get("starts"), ref.hints.get("name")

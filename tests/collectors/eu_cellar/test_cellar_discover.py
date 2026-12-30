@@ -268,6 +268,7 @@ async def test_a_delete_notification_never_becomes_a_withdrawal(
     with deltas([("delete_notification", "resource_legal")]) as counted:
         async with online(api) as collector:
             refs = [ref async for ref in collector.discover(SINCE)]
+            assert collector.offers(f"{notice}.nl") is None
     assert refs == []
     assert not [ref for ref in refs if ref.kind is DocRefKind.WITHDRAWN]
     assert counted == {("delete_notification", "resource_legal"): 1}

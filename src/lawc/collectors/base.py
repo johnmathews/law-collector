@@ -775,6 +775,11 @@ class KnowsVersions(Protocol):
         """The version a reference is, from the reference alone; None without a date."""
         ...
 
+    def offers(self, document: str) -> bool | None:
+        """Whether the source still offers a document (an `expression_native_id`), as far as
+        this run read. None when the run did not read its work, or read too little to say."""
+        ...
+
 
 @runtime_checkable
 class DescribesFromStorage(Protocol):
