@@ -40,6 +40,7 @@ from lawc.runs.locking import SourceLock, source_lock
 from lawc.runs.reparse import REPARSE_OF
 from lawc.runs.service import RunEnvironment, _close_abandoned
 from lawc.runs.source_metrics import (
+    ALERTED,
     COUNTED,
     COUNTED_AT,
     DAYS,
@@ -900,3 +901,117 @@ async def test_a_source_has_a_small_and_fixed_number_of_new_series(
     new += [seen(facts, name) for name in FACTS]
     assert len(toy.config.hosts) == 1
     assert sum(map(len, new)) == 69 + 1
+
+
+# --- W77: what the lists of a source lacked -------------------------------------------- #
+
+START = "lawc_source_start_timestamp_seconds"
+LACKING = "lawc_source_lacking"
+EMPTY_DAYS = "lawc_source_empty_weekdays"
+NEVER = "lawc_source_never_came_back"
+NEW_FAILURES = "lawc_source_new_failures"
+EMPTY = {"short": {"why": "empty", "due": 3, "back": 0, "missing": []}}
+TOO_FEW = {"short": {"why": "missing", "due": 30, "back": 20, "missing": ["W1"]}}
+
+
+async def _days_ago(sessions: Sessions, days: float, **values: Any) -> datetime:
+    """A published daily run that started so long before NOW, which is a Tuesday."""
+    begun = NOW - timedelta(days=days)
+    finished = begun + timedelta(minutes=10)
+    values = {"started_at": begun, "finished_at": finished, "stats": {}} | values
+    await _run(sessions, "daily", **values)
+    return begun
+
+
+async def test_the_start_is_that_of_the_last_run_that_moved_it(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    whole = await _days_ago(sessions, 16, stats={"route": "changes"})
+    await _days_ago(sessions, 5, stats=TOO_FEW)
+    await _days_ago(sessions, 4, stats=EMPTY)
+    await _days_ago(sessions, 3, verdict=RunVerdict.HELD)
+    await _days_ago(sessions, 2, verdict=RunVerdict.QUARANTINED)
+    await _days_ago(sessions, 1, stats={"route": "all"})  # not the primary route
+    await _days_ago(sessions, 0.5, kind=RunKind.BACKFILL)
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    assert seen(figures, START) == {("daily",): whole.timestamp()}
+
+
+async def test_a_short_list_shows_until_a_run_is_whole_again(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    source = _source(toy)
+    await _days_ago(sessions, 5)
+    await show_sources(sessions, [source], [], figures, NOW)
+    assert seen(figures, LACKING) == {("daily",): 0}
+    await _days_ago(sessions, 4, stats=TOO_FEW)
+    await _days_ago(sessions, 3, stats=EMPTY)  # an empty Saturday does not make up for it
+    await show_sources(sessions, [source], [], figures, NOW)
+    assert seen(figures, LACKING) == {("daily",): 10}
+    await _days_ago(sessions, 2)
+    await show_sources(sessions, [source], [], figures, NOW)
+    assert seen(figures, LACKING) == {("daily",): 0}
+
+
+async def test_empty_weekdays_in_a_row_are_counted_and_weekends_are_not(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    source = _source(toy)
+    await _days_ago(sessions, 6)  # Wednesday
+    for days in (5, 4, 3, 2, 1, 0.9):  # Thursday to Monday, and a second run on Monday
+        await _days_ago(sessions, days, stats=EMPTY)
+    await show_sources(sessions, [source], [], figures, NOW)
+    assert seen(figures, EMPTY_DAYS) == {("daily",): 3}
+    await _days_ago(sessions, 0.5, stats=TOO_FEW)  # it found something, so the row is broken
+    await show_sources(sessions, [source], [], figures, NOW)
+    assert seen(figures, EMPTY_DAYS) == {("daily",): 0}
+
+
+async def test_documents_that_never_came_back_show_until_the_next_whole_run(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    source = _source(toy)
+    moved = {"start_moved": {"days": 7, "count": 12, "missing": ["W1"]}}
+    await _days_ago(sessions, 2, stats=moved)
+    await show_sources(sessions, [source], [], figures, NOW)
+    assert seen(figures, NEVER) == {("daily", "7"): 12}
+    await _days_ago(sessions, 1)
+    await show_sources(sessions, [source], [], figures, NOW)
+    assert seen(figures, NEVER) == {}
+
+
+async def test_only_documents_that_did_not_fail_the_day_before_are_new_failures(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    def failed(*ids: str, back: tuple[str, ...] = (), unnamed: tuple[str, ...] = ()) -> Any:
+        return {
+            "failed_expressions": [[name, "fetch", "x"] for name in ids],
+            "failed_documents": [
+                {"native_id": name, "expression_native_id": None} for name in unnamed
+            ],
+            "look_back": {"failed_expressions": [[name, "parse", "x"] for name in back]},
+        }
+
+    source = _source(toy)
+    await _days_ago(sessions, 4, stats=failed("A"))
+    await show_sources(sessions, [source], [], figures, NOW)
+    assert seen(figures, NEW_FAILURES) == {("daily",): 1}
+    await _days_ago(sessions, 3, stats=failed("A", "B", back=("C",), unnamed=("D",)))
+    await _days_ago(sessions, 2.5, kind=RunKind.BACKFILL, stats=failed("E"))
+    await _days_ago(sessions, 2.4, status=RunStatus.FAILED, verdict=RunVerdict.QUARANTINED)
+    await show_sources(sessions, [source], [], figures, NOW)
+    assert seen(figures, NEW_FAILURES) == {("daily",): 3}
+    await _days_ago(sessions, 2, stats=failed("B", "C", unnamed=("D",)))
+    await show_sources(sessions, [source], [], figures, NOW)
+    assert seen(figures, NEW_FAILURES) == {("daily",): 0}
+
+
+async def test_a_source_without_a_schedule_has_no_figures_that_an_alert_reads(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    await _days_ago(sessions, 40, stats=TOO_FEW)
+    await _days_ago(sessions, 41)
+    await show_sources(sessions, [_source(toy, enabled=False)], [], figures, NOW)
+    assert all(seen(figures, name) == {} for name in ALERTED)
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    assert seen(figures, START) != {}

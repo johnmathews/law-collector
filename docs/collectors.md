@@ -318,7 +318,9 @@ run's items are discovered again.
 Another route can miss what only the primary lists: `nl_op`'s `event-files` misses a
 change to the metadata alone. So a fallback run, or a hand run with another `--route`,
 publishes what it finds, and the next primary run still reads from the last primary run.
-After a long outage that window is long, and most of it comes back unchanged. A backfill
+After a long outage that window is long, and most of it comes back unchanged. A run that got
+too little does not move it either, for at most seven days, and a run that found nothing never does
+([health §4](health.md#4-did-the-run-get-everything)). A backfill
 never moves the start, and a run without a recorded route counts as primary. Until a
 primary run has succeeded, the source's first run on any route is the anchor. Renaming
 the primary route, or putting another first, has the same effect: until a run on the new
@@ -335,11 +337,14 @@ primary succeeds, the window starts at the source's first run ever.
 | `withdrawn`, `duplicates` | withdrawals seen; repeated `DocRef`s skipped |
 | `unverified` | documents fetched and kept as `unverified` (a stale declared size and hash); not failures. Health holds a run with too many ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
 | `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
+| `unreadable_works` | how many works had a document that was fetched and could not be read ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
+| `listed` | not for a backfill: the ids of what the run listed, each by its `expression_native_id`, else its `native_id`. `again`: those that changed in the last `overlap_hours`, which the next run must list too; `other`: the rest; up to 5,000 of each, and `cut` when there were more |
+| `short`, `start_moved` | only for a run that got too little: what it lacked, or what the source moved on without ([health §4](health.md#4-did-the-run-get-everything)) |
 | `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256`. A character Postgres cannot store is written as `\ufffd` |
 | `failed_snapshots` | every `parse` and `invalid_document` failure, up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
 | `failed_expressions` | every failure of a document with an `expression_native_id`, up to 10,000: `[expression_native_id, stage, digest]`. The stage is `too_large` for a file over the download limit. The digest is of what was read: the format and the source's description (section 6.5) |
 | `failed_versions` | the same failures, up to 10,000, when the collector can say which version it is (`version_of`): `[expression_native_id, native_id, language, valid_from, name, reason]`. Publishing writes them to `missing_version` ([data model §6](data-model.md#6-change-withdrawal-and-quarantine)) |
-| `skipped` | works that discovery left out, per reason. Only for a collector that counts them (`BaseCollector.skipped`; eu_cellar), so a missing key does not mean none |
+| `skipped` | works that discovery left out, per reason. Also for a run that failed in discovery, whose count can be the reason. Only for a collector that counts them (`BaseCollector.skipped`; eu_cellar), so a missing key does not mean none |
 | `look_back` | only when the source looks back: what it did (section 6.5) |
 | `reparse_of`, `reparse` | only for a re-parse: the run it re-parsed, and its pairing and `--all` counts (section 6.1) |
 | `reuse` | only for a rerun with `--reuse-run`: the run whose files it took, and how many (section 6.3) |
@@ -864,7 +869,8 @@ reruns the run's day through `discover`; a route that discovers and also backfil
 (eu_cellar's `sparql`) stays a fallback. A route whose `history_days` does not reach the
 run's window is skipped, and after a repeated transient failure so is a route that
 contacts the failing host ([health §6](health.md#6-triage)). Retries and
-fallbacks are bounded per source and window; heal jobs go to the `healer` queue, only
+fallbacks are bounded per source and window, and a daily run that got too little is made once more
+after three hours; heal jobs go to the `healer` queue, only
 with `LAWC_HEALER_ENABLED=true`
 ([repair agent §9.1](repair-agent.md#91-how-the-worker-wires-it)). Before it acts, each
 triage and heal job moves any incident whose repair session was lost (`investigating`

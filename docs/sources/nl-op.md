@@ -1,6 +1,6 @@
 # NL national gazettes and parliamentary papers (officiële publicaties)
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-29 ([the fallback](../../tests/runs/test_run_jobs.py), [discovery](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [W43's shapes](../../tests/collectors/nl_op/test_op_w43_shapes.py), [withdrawals](../../tests/collectors/nl_op/test_op_withdrawal_confirmed.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-29 ([the fallback](../../tests/runs/test_run_jobs.py), [discovery](../../tests/collectors/nl_op/test_op_discover.py), [the Staatscourant formats](../../tests/collectors/nl_op/test_op_staatscourant_formats.py), [run 20's formats](../../tests/collectors/nl_op/test_op_run20_formats.py), [W43's shapes](../../tests/collectors/nl_op/test_op_w43_shapes.py), [withdrawals](../../tests/collectors/nl_op/test_op_withdrawal_confirmed.py)). **Covers:** `src/lawc/collectors/nl_op/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -717,8 +717,8 @@ count per publication):
 | `required_fields` | `work.type`, `expression.title`, `provisions`, `provisions.text` | every publication has a collection, a title and text; `provisions.text` makes a parser that blanks the text quarantine (more than 20% blank) |
 | `change_threshold` | 0.05 | see below |
 
-**The volume band.** It applies until the source has three publishable runs on the same
-weekday. Volume is the run's discovered references (documents plus withdrawals). A daily
+**The volume band.** `volume_min` always applies; a volume above `volume_max` is noted until the
+source has three publishable runs on the same weekday. Volume is the run's discovered references (documents plus withdrawals). A daily
 run reads four days of event files: from the day of `since`, 48 hours before the last
 run started, through today. That makes about 800 references on a Monday and up to about
 1,700 midweek; the live discovery below, from Friday to Monday afternoon, found 1,183.

@@ -59,7 +59,7 @@ from urllib.parse import urlsplit
 import httpx2
 from prometheus_client import Counter as PromCounter
 from pydantic import ValidationError
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DataError, DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -734,6 +734,12 @@ async def _close_abandoned(env: RunEnvironment, source_id: int) -> None:
         log.warning("closed abandoned runs", extra={"source_id": source_id, "run_ids": closed})
 
 
+def on_primary_route(source: RegisteredSource) -> ColumnElement[bool]:
+    """Whether a run went through the source's primary route, as one without a route did."""
+    route = Run.stats["route"].astext
+    return or_(route.is_(None), route == source.create().routes()[0].name)
+
+
 async def discovery_start(
     sessions: async_sessionmaker[AsyncSession], source: RegisteredSource, *, published: bool
 ) -> datetime:
@@ -749,13 +755,9 @@ async def discovery_start(
     run, the start is `initial_lookback_days` ago. Reads only.
     """
     schedule = source.config.schedule
-    primary = source.create().routes()[0].name
-    route = Run.stats["route"].astext
     query = (
         select(
-            func.max(Run.started_at).filter(
-                or_(route.is_(None), route == primary), Run.stats[SHORT].is_(None)
-            ),
+            func.max(Run.started_at).filter(on_primary_route(source), Run.stats[SHORT].is_(None)),
             func.min(Run.started_at),
         )
         .join(Source, Source.id == Run.source_id)

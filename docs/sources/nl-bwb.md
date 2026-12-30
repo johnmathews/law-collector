@@ -1,6 +1,6 @@
 # NL consolidated legislation (BWB)
 
-**Status:** active. **Last updated:** 2026-12-27. **Last verified:** 2026-12-29 ([the fallback](../../tests/runs/test_run_jobs.py), [the source-config pins](../../tests/collectors/nl_bwb/test_bwb_source_config.py), [the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py), [the stale-manifest tests](../../tests/collectors/nl_bwb/test_stale_manifest.py), [the schema-version tests](../../tests/collectors/nl_bwb/test_toestand.py); on 2026-12-27 the backfill counts, read from the production database). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-29 ([the fallback](../../tests/runs/test_run_jobs.py), [the source-config pins](../../tests/collectors/nl_bwb/test_bwb_source_config.py), [the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py), [the stale-manifest tests](../../tests/collectors/nl_bwb/test_stale_manifest.py), [the schema-version tests](../../tests/collectors/nl_bwb/test_toestand.py); on 2026-12-27 the backfill counts, read from the production database). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -334,8 +334,8 @@ recorded manifests, through a mock transport (`tests/collectors/nl_bwb/recorded/
 | `required_fields` | `work.type`, `expression.title`, `provisions`, `provisions.text` | every toestand has a type, a title and at least one provision with text; `provisions.text` makes a parser that blanks the text quarantine (more than 20% blank) |
 | `change_threshold` | 0.10 | see below |
 
-**The volume band.** The health checks use this band until the source has three
-publishable runs on the same weekday; then the same-weekday baseline replaces it.
+**The volume band.** `volume_min` always applies; a volume above `volume_max` is noted until the
+source has three publishable runs on the same weekday.
 Volume is the run's discovered references (toestanden plus withdrawals). Measured:
 
 - a working day: 65 toestanden of 15 regulations on Friday 2026-12-11 (event file and
@@ -349,8 +349,8 @@ Volume is the run's discovered references (toestanden plus withdrawals). Measure
   with its 48-hour overlap reads up to three days, so 5,000 leaves room for the yearly
   peak; a volume above it is only noted, never quarantined.
 
-The cost of `volume_min = 0` is that a discovery that silently finds nothing is not
-caught by volume in the source's first weeks; the same-weekday baseline catches it after.
+A discovery that silently finds nothing, or lacks many documents, is noticed by the documents that
+must come back ([health §4](../health.md#4-did-the-run-get-everything)), not by its volume.
 
 **The change threshold.** W6 holds a run when the regulations it changes are more than
 the threshold's share of the regulations published before it. With the BWB loaded (about

@@ -500,7 +500,12 @@ open ──> investigating ──> fix_proposed ──> healed
 `TRANSITIONS` in the code is the full table: `fix_proposed`, `partly_healed` and `unhealed`
 can also go back to `investigating` (a retry), and any state but `investigating` and
 `healed` can heal. A run that publishes while a live session is `investigating` leaves
-the incident to the session's outcome; the next publishable run closes it. Every
+the incident to the session's outcome; the next publishable run closes it. A run that got too
+little ([health §4](health.md#4-did-the-run-get-everything)) publishes and closes nothing, and
+neither does one that found nothing: it says nothing about the documents that failed, also when it is
+the first run after a repair. The incident's row does not change, so no session and no message
+follows, over an empty weekend for example. Releasing such a run by hand does not close the incident
+either; `lawc release` says why. Every
 move is a compare-and-set on the stored state, so two workers cannot both move one
 incident.
 
@@ -606,7 +611,7 @@ use) and passes it to `create_app(healer=...)`.
    - so a publish that rolled back or failed closed never heals, opens or joins an
      incident, and never queues a run or a heal.
 3. **It moves the incident** (`IncidentTracker.on_triage`): a `publishable` run heals
-   the active incident; drift (`open_incident`) opens or joins one.
+   the active incident, unless it got too little (section 9); drift (`open_incident`) opens or joins one.
 4. **It queues at most one automatic run.** `retry` re-runs the source on the run's
    route, or, from the second failure on, on a route that avoids the failing host if
    there is one and no run in the window was blocked ([health §6](health.md#6-triage)); `try_fallback_route` runs it on the
@@ -619,6 +624,8 @@ use) and passes it to `create_app(healer=...)`.
    - past `LAWC_HEALER_RETRY_LIMIT` (3) no run is queued ("automatic runs spent");
    - otherwise the run is due in `LAWC_HEALER_RETRY_DELAY_SECONDS` (300), doubled per
      counted failure, never later than the window;
+   - a published daily run that got too little has a bound of its own: once a day, after three hours
+     ([health §6](health.md#6-triage));
    - a run already waiting (`AlreadyEnqueued` on `lawc.run:<key>`) is logged and kept.
 5. **It queues a heal job** for an `open` or `unhealed` incident, only with the healer
    enabled, and only while the incident has had fewer than
@@ -667,7 +674,7 @@ incident has at most `LAWC_HEALER_MAX_ATTEMPTS_PER_INCIDENT` sessions:
 - later failures still join the incident, which stays `unhealed`, so the "incident
   unhealed" alert stays on until the owner fixes the source; the triage job logs each
   heal it does not queue at info;
-- a source that publishes again heals the incident, and its next failure opens a new
+- a source that publishes a whole run again heals the incident, and its next failure opens a new
   one with its own attempts.
 
 **Limits.** Only runs the worker runs are triaged: an inline `lawc run` has no hook.

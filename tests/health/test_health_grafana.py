@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from prometheus_client import CollectorRegistry, Gauge
 
+from lawc.collectors.registry import Registry
 from lawc.config import Settings
 from lawc.healer.metrics import OUTCOME_CODES, READ
 from lawc.healer.metrics import STATES as AGENT_STATES
@@ -23,6 +24,7 @@ from lawc.runs import rates_metrics
 from lawc.runs.machine_metrics import READ as READ_OF_THE_MACHINE
 from lawc.runs.rates_metrics import LONG_PAUSE_SECONDS
 from lawc.runs.source_metrics import (
+    ALERTED,
     KIND_CODES,
     METRICS,
     PUBLISHED_BEFORE,
@@ -50,6 +52,11 @@ REQUIRED_RULES = {
     "law-collector: trial of a rate finished",
     "law-collector: portals not read",
     "law-collector: run quarantined",
+    "law-collector: known documents missing",
+    "law-collector: nothing found for three weekdays",
+    "law-collector: start stands still",
+    "law-collector: moved on without documents",
+    "law-collector: published without documents",
     "law-collector: incident unhealed",
     "law-collector: agent budget exhausted",
     "law-collector: repair agent at half of its month's money",
@@ -459,10 +466,42 @@ def _shown(panel: dict[str, Any], column: str) -> dict[str, str]:
     return {value: said["text"] for m in mappings for value, said in m["options"].items()}
 
 
-def test_no_alert_reads_the_figures_of_every_source() -> None:
-    """They also exist for a source without a schedule, which would alert for nothing."""
+def test_an_alert_reads_only_figures_of_sources_with_a_schedule() -> None:
+    """The others exist for every source: one without a schedule would alert for nothing."""
     read = {name for rule in _rules() for q in _queries(rule) for name in METRIC.findall(q)}
-    assert not read & set(METRICS)
+    assert read & set(METRICS) == set(ALERTED)
+
+
+@pytest.mark.parametrize(
+    ("title", "metric", "limit"),
+    [
+        ("known documents missing", "lawc_source_lacking", 0),
+        ("nothing found for three weekdays", "lawc_source_empty_weekdays", 2),
+        ("start stands still", "lawc_source_start_timestamp_seconds", 14),
+        ("moved on without documents", "lawc_source_never_came_back", 0),
+        ("published without documents", "lawc_source_new_failures", 0),
+    ],
+)
+def test_the_alerts_about_a_sources_lists(title: str, metric: str, limit: int) -> None:
+    (rule,) = [r for r in _rules() if r["title"] == f"law-collector: {title}"]
+    [query] = _queries(rule)
+    # Ten minutes back, so that a deploy or a missed reading does not send a message twice.
+    assert f"max_over_time({metric}[10m])" in query
+    [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
+    assert threshold["conditions"][0]["evaluator"] == {"params": [limit], "type": "gt"}
+    assert rule["noDataState"] == "OK"
+    assert "{{ $labels.source }}" in rule["annotations"]["summary"]
+
+
+def test_the_start_alert_comes_well_before_a_dutch_source_loses_days() -> None:
+    """Its event files reach 31 days back, and a run reads two days before the start."""
+    (rule,) = [r for r in _rules() if r["title"] == "law-collector: start stands still"]
+    [query] = _queries(rule)
+    assert query.endswith("/ 86400")  # in days
+    for key in ("nl_bwb", "nl_op"):
+        source = Registry.discover().get(key)
+        overlap = source.config.schedule.overlap_hours / 24
+        assert 14 + overlap < 31 - 7, key
 
 
 def test_every_figure_of_the_sources_is_documented_and_read_by_a_panel() -> None:

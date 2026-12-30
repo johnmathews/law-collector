@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [worker](../tests/runs/test_worker.py); §7.4: [machine](../tests/runs/test_machine_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [rejection](../tests/health/test_health_screening.py); §6: [jobs](../tests/runs/test_run_jobs.py); §7.2: [figures](../tests/runs/test_source_metrics.py); §7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§3 to §6: [short runs](../tests/health/test_health_short_runs.py), [jobs](../tests/runs/test_run_jobs.py); §7: [figures](../tests/runs/test_source_metrics.py), [machine](../tests/runs/test_machine_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -19,13 +19,13 @@ After every run the pipeline asks a **verdict provider** whether the run may pub
 (`lawc.health.HealthEvaluator`). It measures the run (how many documents it found, how
 many required fields came back blank, how many documents failed to parse or fetch,
 whether the source refused us, whether files declare an unknown schema version),
-compares the volume with the source's own recent history, and gives one of four
+checks that the documents it had to list again came back (section 4), and gives one of four
 verdicts: `publishable`, `quarantined`, `blocked`, or `held` (W6's hold rule, which the
 evaluator keeps, or too many documents whose declared hash is stale: `unverified`). It then **triages** the run: a list of actions such as "retry",
 "back off and alert" or "open an incident", which the worker's triage job carries out (W12). Once the
 pipeline has stored a verdict, a few Prometheus metrics show it, and Grafana alert rules
 on those metrics send a Pushover notification when a source is stale, blocked,
-quarantined or held.
+quarantined or held, or when its lists lack documents.
 
 ## 2. Signals
 
@@ -38,6 +38,8 @@ applying the run; nothing is fetched again.
 | Volume | `run.discovered_count` | documents and withdrawals the source listed (duplicates excluded) |
 | Volume baseline | earlier runs (section 4) | median and MAD of the volume of comparable earlier runs |
 | Null rate per required field | `run.stats["required_fields"]` | `blank / total` for each `health.required_fields` path |
+| Known documents | `run.stats["listed"]` of this run and earlier ones | how many documents were due in this run, and which did not come back (section 4) |
+| Unreadable works | `run.stats["unreadable_works"]` | how many works had a document that failed to parse; absent for a run from before W77 |
 | Parse and schema failures | `run.stats["failures"]` | (`parse` + `invalid_document`) / `run.fetched_count` |
 | Fetch failures | `run.stats["failures"]` | (`fetch` + `hash_mismatch` + `host_not_allowed` + `snapshot_missing` + `snapshot_ambiguous` + `not_rediscovered`) / documents the run tried to fetch. The last three come only from a re-parse, whose documents are read from storage; `not_rediscovered` is a parse failure the re-parsed run recorded that its replayed discovery left out ([collectors §6.1](collectors.md#61-re-parsing-a-runs-failures-lawc-reparse)) |
 | Unverified rate | `run.stats["unverified"]` | documents kept as `unverified` / `run.fetched_count`: their source declared a size and hash that both differ from the file it serves, a stale record ([fetch layer §4.1](fetch-layer.md#41-declared-hashes-and-integrity)). They were fetched, so they are not fetch failures |
@@ -64,13 +66,19 @@ through `first_verdict`, in this order; the first rule that objects decides the 
 | 1 | `blocked` | any fetch outcome was `blocked` | `blocked` |
 | 2 | W6's `completion_rule` | the run did not succeed (`failed`, `cancelled`) | `quarantined` |
 | 3 | `schema_drift` | a file declares a schema version `source.toml` does not list | `quarantined` |
-|   | `parse_failures` | the parse failure rate is above `health_parse_failure_rate_max` | `quarantined` |
+|   | `parse_failures` | the parse failure rate is above `health_parse_failure_rate_max`, and in a daily or manual run the failures are of three works or more, or of over half of the documents | `quarantined` |
 |   | `null_rate` | a required field's blank rate is above `health_null_rate_max` | `quarantined` |
 |   | `fetch_failures` | the fetch failure rate is above `health_fetch_failure_rate_max` | `quarantined` |
-|   | `volume` | the volume is anomalously low (section 4) | `quarantined` |
+|   | `volume` | the volume is below the floor of `source.toml`, `health.volume_min` (section 4) | `quarantined` |
 | 4 | `unverified` | the unverified rate is above `health_unverified_rate_max` (daily and manual runs) or `health_unverified_rate_max_backfill` (backfills) | `held` |
 | 5 | W6's `hold_rule` | the changed share is above `health.change_threshold`, or the run corrects published documents ([collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions)) | `held` |
 | - | none of the above | | `publishable` |
+
+**One law does not stop a quiet day.** An act has a document per language, so on a day of 20
+documents one unreadable act is 20%. That says little about the rest, so its documents are left out
+and the others are published. Three unreadable laws can mean a new format, and so can failures in over
+half of the documents. A backfill keeps the plain limit: a person starts it and looks at the result. An
+alert names each run that published without documents (section 8).
 
 The checks in row 3 form one rule: all of them run, and the reason lists every one
 that failed, so the healer sees the whole picture.
@@ -110,58 +118,57 @@ The verdict's reason names each failed check with its numbers, for example
 nothing is published and the raw data stays staged`. A publishable run's reason says
 what was compared, and notes a busy day.
 
-## 4. The volume baseline
+## 4. Did the run get everything?
 
-**Which runs count.** The baseline is the same source's earlier runs that:
+A list that lacks half of its documents looks like a quiet day: the number of documents cannot
+tell them apart. Until W77 a run under 60% of the weekday's median was quarantined. That stopped
+ordinary quiet days, such as the days around Christmas, and let a list that lacked a third pass.
 
-- started in the 28 days before this run (`health_baseline_days`);
-- succeeded and were judged `publishable` (released held runs included), so a broken
-  day never becomes the norm;
-- were not backfills (a backfill's volume depends on its window),
-- started on the **same weekday** as this run, in the source's schedule timezone, and
-- were the last such run of their day, in that timezone. Three runs by hand on one day say nothing
-  about three weeks.
+**Known again.** A run reads the `overlap_hours` (48) that the run before read too. A document that
+changed in those hours, and that the earlier run listed, must be listed again. So each run's row
+keeps the ids that it listed (`stats.listed`, [collectors §6](collectors.md#6-runs)), and the next
+run on the same route is compared with them (`lawc.health.known_again`):
 
-The weekday matters because publications follow the working week: a Sunday gazette
-run finds far fewer items than a Tuesday one, and comparing it with a mixed median
-would quarantine every weekend. 28 days gives up to four runs per weekday.
+- **Due** are the documents of the last run that moved the start, and of the short runs after it,
+  that changed in the hours that both runs read.
+- A document **came back** when the run listed it, also when its download failed or it is withdrawn.
+- **The run is short** when at least 20 documents are due and under 80% of them came back, or when it
+  found nothing at all. With fewer than 20 due nothing can be said, and a run that found something
+  counts as whole.
+- A backfill, a run by hand with a later start, and a run on another route than the one before are
+  not compared.
 
-**Too few runs.** With fewer than `health_baseline_min_runs` (3) such runs, as for a
-new source in its first three weeks, the evaluator uses the band in `source.toml`
-instead: a volume below `health.volume_min` quarantines. A volume above
-`health.volume_max` is only noted.
+**A short run is published.** What it found is right. It carries a mark, `stats.short`: `why`
+(`missing`, or `empty` for a run that found nothing where little was due), `due`, `back`, and up to
+1,000 ids that are `missing`. The mark has four effects:
 
-**Median and MAD, in plain words.** The median is the middle value of the earlier
-volumes; one strange day cannot move it. The MAD (median absolute deviation) is the
-median distance of those volumes from their median: how much the volume normally
-wobbles. The evaluator turns the gap between today's volume and the median into a
-robust score, `(volume − median) / scale`, where `scale` is `1.4826 × MAD` (which makes
-the score comparable with a standard deviation), but never less than 10% of the median
-or 1 document. The floor matters when the history is constant: then the MAD is 0, and
-without a floor a dip of one document would score minus infinity.
+| Where | Effect |
+| --- | --- |
+| the start ([collectors §6](collectors.md#6-runs)) | stays where it is, so the next run reads the same days again |
+| triage (section 6) | a daily run with `missing` is made once more after three hours |
+| incidents ([repair agent §9](repair-agent.md#9-incidents)) | stay as they are, also when the run is released by hand |
+| the baseline below | leaves the run out |
 
-**When the volume quarantines.** Only on the low side, and only when both hold:
+**An end after seven days.** A start that stands still makes every run longer, and the event files of
+nl_bwb and nl_op reach 31 days back: past 29 days older withdrawals are lost. So when the start has
+stood still for `health_start_days_max` (7) days, a run that read documents moves it, although it
+is short. Its row says so in `stats.start_moved`: the `days`, the `count` of documents that never came
+back, and their ids. **A run that found nothing never moves the start**, however long it lasts:
+reading an empty window again costs nothing, and moving on would hide what was missed. A start can
+also stand still because runs are held or quarantined. The alert "start stands still" (section 8)
+comes after 14 days in every case.
 
-- the volume is below `health_volume_min_ratio` (60%) of the median, and
-- the robust score is at or below `−health_volume_z` (−3.5).
+**The floor.** `health.volume_min` in `source.toml` quarantines a run below it, whatever the days
+before had. It is 0 for all three sources, because a real weekend can be empty.
 
-| History (same weekday) | Today | Score | Verdict |
-| --- | --- | --- | --- |
-| 100, 98, 102, 100 | 50 (halved) | about −5 | `quarantined` |
-| 100, 98, 102, 100 | 95 (a small dip) | about −0.5 | publishable |
-| 100, 98, 102, 100 | 400 (a busy day) | about +30 | publishable, noted |
-| 40, 100, 160, 100 | 50 | about −1.1 | publishable: normal wobble |
-
-**A high volume never quarantines.** A busy day (a large consolidation, the year's
-first Official Journal) is real; the reason notes it and the documents gauge shows it.
-If a busy day also changes too much of the collection, W6's hold rule holds it.
-
-**A lasting drop does not quarantine forever.** A quarantined run does not move
-discovery forward (the pipeline rediscovers from the last *published* run), so after a
-real, lasting drop each run covers a longer window and its volume climbs back towards
-the baseline's level. At the latest, 28 days after the last good run no comparable run
-is left in the window and the `source.toml` band applies. The owner is alerted on each
-quarantined run meanwhile.
+**The volume in the reason.** A publishable run's reason still says how its volume compares, and calls
+a day busy. The baseline for it is the source's earlier runs that started in the 28 days before
+(`health_baseline_days`) on the same weekday in the schedule's timezone, were judged
+`publishable`, were neither backfills nor short, and were the last of their day. The run's robust score is
+`(volume − median) / scale`; `scale` is `1.4826 × MAD`, at least 10% of the median and at least 1
+document. From `health_volume_z` (3.5) on, the day is busy. With fewer than
+`health_baseline_min_runs` (3) such runs, a volume above `health.volume_max` is. A busy day never
+quarantines; if it changes too much of the collection, W6's hold rule holds it.
 
 ## 5. Thresholds
 
@@ -171,9 +178,11 @@ process when `default_verdict_provider()` builds the evaluator.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `LAWC_HEALTH_BASELINE_DAYS` | 28 | how far back the baseline looks |
-| `LAWC_HEALTH_BASELINE_MIN_RUNS` | 3 | runs on the same weekday needed before the baseline replaces the band |
-| `LAWC_HEALTH_VOLUME_MIN_RATIO` | 0.6 | a volume below this share of the median may quarantine |
-| `LAWC_HEALTH_VOLUME_Z` | 3.5 | and only if its robust score is at or below minus this |
+| `LAWC_HEALTH_BASELINE_MIN_RUNS` | 3 | runs on the same weekday needed before a reason compares with them |
+| `LAWC_HEALTH_VOLUME_Z` | 3.5 | from this robust score on, a reason calls the day busy |
+| `LAWC_HEALTH_KNOWN_AGAIN_DUE_MIN` | 20 | so many known documents must be due before a run can be short |
+| `LAWC_HEALTH_KNOWN_AGAIN_RATIO_MIN` | 0.8 | and at least this share of them must come back |
+| `LAWC_HEALTH_START_DAYS_MAX` | 7 | after so many days a short run that read documents moves the start |
 | `LAWC_HEALTH_NULL_RATE_MAX` | 0.2 | the highest blank rate a required field may have |
 | `LAWC_HEALTH_PARSE_FAILURE_RATE_MAX` | 0.05 | the highest share of fetched documents that may fail to parse |
 | `LAWC_HEALTH_FETCH_FAILURE_RATE_MAX` | 0.2 | the highest share of documents that may fail to fetch |
@@ -199,10 +208,11 @@ the evaluator's verdict is stored (section 7.1).
 | Verdict | Cause | Actions |
 | --- | --- | --- |
 | `publishable` | | none |
+| `publishable` | a daily run that is short because known documents are missing (section 4), without a refused or throttled request | `retry`: once, after three hours |
 | `held` | too much changed at once, too many unverified documents, or a correction of published documents | `await_release`: the owner reviews it and runs `lawc release` |
 | `blocked` | WAF, bot challenge, 403 | `back_off_and_alert` |
 | `quarantined` | transient: the failures are network errors, 5xx or 429, or the run was stopped (`lock`, `database`, `pause`) | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
-| `quarantined` | drift: anything else (parse failures, blank fields, schema drift, low volume, 404s, a collector error) | `quarantine`, `try_fallback_route`, `open_incident` |
+| `quarantined` | drift: anything else (parse failures, blank fields, schema drift, a volume below the floor, 404s, a collector error) | `quarantine`, `try_fallback_route`, `open_incident` |
 
 A failure counts as transient when the run's `error` and `throttled` fetch outcomes
 outnumber its `not_found` and `gone` ones and no document failed a hash or host check.
@@ -229,6 +239,20 @@ A route is also skipped, here and after drift, when the run's window starts furt
 than its `history_days`: it would leave out the older days without saying so.
 `lawc_health_triage_actions_total` counts the decision, so an escalated retry counts as
 `retry`.
+
+**A short run is made once more** (`jobs._once_more`). The job queues the same route again, due three
+hours later: another route reads less, and on 30 December 2026 the EU's list was short for hours. It is a
+daily run like the first, behind the source's lock, and at the portal's own pace.
+
+- Only after a daily run, never after a run by hand or a backfill.
+- At most one a day, in the source's timezone. When that run is short too, the next daily run goes on.
+- Not when the run, or another run in the window, had a request refused; nor when a portal asked it for a
+  slower pace.
+- `LAWC_HEALER_RETRY_LIMIT=0` switches it off with the other retries.
+- While it waits, `lawc run --defer` for the source is refused, as for every waiting run.
+
+A short run does not reset the count of quarantined runs either: it does not show that the source works
+again.
 
 **What is wired now.** The verdict itself is enforced by the pipeline: nothing
 publishes unless `publishable`. A blocked host is closed for every process until the owner
@@ -387,6 +411,11 @@ seconds, for every registered source, scheduled or not:
 | `lawc_source_recent` | `source`, `nth`, `figure` | the newest 10 runs, `01` the newest: `run` (a code, below), `started`, `seconds`, `documents`, `changed`, `failed` |
 | `lawc_source_day` | `source`, `kind`, `figure`, `day` | documents of the runs that ended that day: `documents` (read), `changed` (changed or withdrawn, by published runs only), `failed`, `unverified` |
 | `lawc_source_day_runs` | `source`, `result`, `day` | runs that ended that day: a state above, or `stopped` (cancelled, or its process died) |
+| `lawc_source_start_timestamp_seconds` | `source` | when the run started that the next daily run looks back from (section 4) |
+| `lawc_source_lacking` | `source` | known documents that the latest short run did not get; 0 when a whole run came after it |
+| `lawc_source_empty_weekdays` | `source` | weekdays in a row, up to the latest run, on which the source's runs found nothing |
+| `lawc_source_never_came_back` | `source`, `days` | documents that did not come back in so many days, after which the latest whole run moved on; absent when it lacked none |
+| `lawc_source_new_failures` | `source` | documents that the latest published run could not collect or read, and that had not failed in the run before it |
 | `lawc_run_documents` | `source`, `kind` | what a run that is collecting or being published has staged so far |
 | `lawc_run_started_timestamp_seconds` | `source`, `kind` | when that run started |
 | `lawc_fetch_host_requests` | `portal`, `day` | requests to the portal, from every process |
@@ -427,7 +456,7 @@ seconds, for every registered source, scheduled or not:
 
 **How it behaves:**
 
-- **A source adds 69 series, 1 per portal and 2 per document type** with W67, whatever happens: 109
+- **A source adds 69 series, four or five more with a schedule (W77), 1 per portal and 2 per document type** with W67, whatever happens: 109
   for nl_bwb, the most. A place in a list is a label (`nth`), never a run's id.
 - **The hourly count has a loop of its own.** The worker's start, its runs and the readings of every 30
   seconds never wait for it; a stop cuts it off and gives it one second to close its connection. The database ends it after 50 seconds, for that transaction
@@ -436,7 +465,9 @@ seconds, for every registered source, scheduled or not:
 - **A type without a name** in `[about.types]` counts as `other`, so a new one is noticed. A type
   without documents has no series.
 
-- **No alert reads them** (a test checks): a source without a schedule would alert for nothing.
+- **Alerts read only the last five of `lawc_source_`** in the first table, from `start` to `new_failures`
+  (a test checks). Those exist only for a source with a schedule; with the others, a source without one
+  would alert for nothing.
 - **No label holds text from the database.** A verdict's reason can quote a document, and some name
   private people. `check` is a word from a fixed list (`lawc.health.causes`); the reason stays in
   `run.verdict_reason`. Names and types come from `source.toml`.
@@ -582,7 +613,8 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
     switched on is late until its first daily run. The table says so when all is well, and when the
     worker does not answer, so it is never empty. Then every source: its full name, country, what it
     holds, website, documents, when it is collected, when it last published, its state and its last 7
-    days. Then the runs that are going on, and the age of the figures, which are old when it grows.
+    days. Then the runs that are going on, and the age of the figures, which are old when it grows. Then
+    whether the lists held all (section 4), for each source with a schedule.
   - *What was collected?* Bars per day, one colour per country: documents, changed documents, and
     backfills with corrections.
   - *What went wrong?* Bars per day: runs by result, and documents that failed or are unverified.
@@ -639,6 +671,11 @@ these rules treat that as normal, except "portals not read".
 | law-collector: portals not read | `lawc_fetch_portals_read_timestamp_seconds` | more than 900 s ago, or no data for an hour | the worker could not read the state of the portals for 15 minutes, or no worker answers. The metrics above keep their old values then, so a portal that closes sends no message. Look at Postgres and at the worker's log; `lawc rates` shows the portals. The query takes the last hour, so it also fires for a worker that starts again and again, and not at a deploy |
 | law-collector: run quarantined | `lawc_health_run_verdict{verdict="quarantined"}` | 1 | read the run's `verdict_reason`; the incident (W12) tracks the fix |
 | law-collector: run held for review | `lawc_health_run_verdict{verdict="held"}` | 1 | check the run's change summary, then `lawc release <run_id>` |
+| law-collector: known documents missing | `lawc_source_lacking` | above 0 | nothing at once: what the run found is published, a daily run is made once more after three hours, and the next run reads the same days again. It resolves when a run is whole. When it stays for days, compare the source's list with the ids in the run's `stats.short` |
+| law-collector: nothing found for three weekdays | `lawc_source_empty_weekdays` | above 2 | look whether the source still answers as it did. In 2026 no source had more than two (the EU at Easter) |
+| law-collector: start stands still | days since `lawc_source_start_timestamp_seconds` | more than 14 | look at the held, quarantined and short runs. After 29 days nl_bwb and nl_op lose withdrawals (section 4) |
+| law-collector: moved on without documents | `lawc_source_never_came_back` | above 0 | after seven days a short run moved the start. Look whether the source still has the ids in its `stats.start_moved`. It resolves at the next whole run, which means nothing more |
+| law-collector: published without documents | `lawc_source_new_failures` | above 0 | look at `failed_documents` in the run's stats. A document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand |
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
 | law-collector: fix proposed | `lawc_healer_incidents{state="fix_proposed"}` | above 0 | review the agent's pull request; it never merges itself |
@@ -675,10 +712,14 @@ at 36 hours: never commit a shorter threshold.
 
 ## 9. Known limits
 
-- **One baseline per weekday,** not per route: a run on a fallback route is compared
-  with the primary route's volume.
-- **Public holidays** look like a low-volume weekday and quarantine that day's run
-  (and alert). The next run rediscovers its items.
+- **A quiet day cannot be checked.** With fewer than 20 documents due, after a weekend for example, a list
+  that lacks some of them is taken as whole. Two or three runs read the same document, so it is lost
+  only when each of their lists lacks it. The EU's runs also look back 14 days
+  ([collectors §6.5](collectors.md#65-the-look-back)).
+- **A document that is new since the run before** is never due, so a list that lacks only new
+  documents looks whole. The next run reads those hours again, and collects them if they are there.
+- **A run that listed over 5,000 documents of one kind** (`listed.cut`) is not compared; the runs after
+  it are, with the ids that it kept.
 - **A required field that is blank in a tiny run** (one of two documents) quarantines
   it: there is no minimum count.
 - **Triage acts only on runs the worker runs** (section 6): an inline `lawc run` is
@@ -696,13 +737,17 @@ Verified on 2026-12-14 against Postgres 17 in the local stack with
 `uv run pytest tests/health tests/pipeline/test_verdicts.py tests/pipeline/test_publish.py`:
 
 - the acceptance runs (`test_health_acceptance.py`): healthy is `publishable`, volume halved
-  is `quarantined`, all required values blank is `quarantined`, WAF responses are
+  is `publishable` since W77, all required values blank is `quarantined`, WAF responses are
   `blocked` (even when the run failed), and a busy day of four times the median with
   field rates intact is `publishable`; the same through `publish_run` against
   Postgres, with a baseline the evaluator reads from the database
 - early rejection (`test_health_screening.py`, 2026-12-25): for each check of rules 1 to
   3, `screen` gives the same verdict, reason, causes and triage as `assess`, whatever the
   changed share; it says nothing about a publishable or held run
+- 2026-12-30 (W77), `test_health_short_runs.py`, through the whole pipeline: the limits of 20 documents
+  and 80%, the start that stays, the end after seven days, and an empty run that never moves the
+  start; the retry and an incident over an empty weekend (`tests/runs/test_run_jobs.py`); the figures
+  that the alerts read (`tests/runs/test_source_metrics.py`)
 - each signal and check (`test_health_signals.py`, `test_health_checks.py`), the
   baseline query and the triage hook (`test_health_baseline.py`), triage
   (`test_health_triage.py`), metrics (`test_health_metrics.py`), the thresholds against

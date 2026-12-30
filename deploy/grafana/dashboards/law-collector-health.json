@@ -208,22 +208,22 @@
                     "type": "value",
                     "options": {
                       "published": {
-                        "text": "✓ published",
+                        "text": "\u2713 published",
                         "index": 0,
                         "color": "green"
                       },
                       "held": {
-                        "text": "● waiting for you",
+                        "text": "\u25cf waiting for you",
                         "index": 1,
                         "color": "orange"
                       },
                       "rejected": {
-                        "text": "✕ rejected",
+                        "text": "\u2715 rejected",
                         "index": 2,
                         "color": "red"
                       },
                       "refused": {
-                        "text": "⊘ refused by the portal",
+                        "text": "\u2298 refused by the portal",
                         "index": 3,
                         "color": "red"
                       },
@@ -233,17 +233,17 @@
                         "color": "text"
                       },
                       "late": {
-                        "text": "◷ late",
+                        "text": "\u25f7 late",
                         "index": 5,
                         "color": "orange"
                       },
                       "fine": {
-                        "text": "✓ all is well",
+                        "text": "\u2713 all is well",
                         "index": 6,
                         "color": "green"
                       },
                       "no figures": {
-                        "text": "✕ no figures",
+                        "text": "\u2715 no figures",
                         "index": 7,
                         "color": "red"
                       }
@@ -361,7 +361,7 @@
                     "options": {
                       "0": {
                         "index": 0,
-                        "text": "–"
+                        "text": "\u2013"
                       }
                     }
                   }
@@ -380,7 +380,7 @@
       "id": 100,
       "type": "table",
       "title": "Every source",
-      "description": "One line for each source. Click a name for its page: what it is, its document types, its portals and its last runs.\n\nDocuments: what is not withdrawn, counted once an hour; \"not yet\" until the first count after a restart. Last published: any kind of run.\n\nThe numbered columns are the last 7 days, by day of the month (Amsterdam). The last run that ended on a day decides: ✓ published, ● waiting for you, ✕ rejected, ⊘ refused by the portal, – stopped, · no run, ? unknown. With a ✓ before it, an earlier run of that day was published. A run whose process was killed counts on the day its row was closed, by the source's next run or by hand.",
+      "description": "One line for each source. Click a name for its page: what it is, its document types, its portals and its last runs.\n\nDocuments: what is not withdrawn, counted once an hour; \"not yet\" until the first count after a restart. Last published: any kind of run.\n\nThe numbered columns are the last 7 days, by day of the month (Amsterdam). The last run that ended on a day decides: \u2713 published, \u25cf waiting for you, \u2715 rejected, \u2298 refused by the portal, \u2013 stopped, \u00b7 no run, ? unknown. With a \u2713 before it, an earlier run of that day was published. A run whose process was killed counts on the day its row was closed, by the source's next run or by hand.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -719,22 +719,22 @@
                     "type": "value",
                     "options": {
                       "published": {
-                        "text": "✓ published",
+                        "text": "\u2713 published",
                         "index": 0,
                         "color": "green"
                       },
                       "held": {
-                        "text": "● waiting for you",
+                        "text": "\u25cf waiting for you",
                         "index": 1,
                         "color": "orange"
                       },
                       "rejected": {
-                        "text": "✕ rejected",
+                        "text": "\u2715 rejected",
                         "index": 2,
                         "color": "red"
                       },
                       "refused": {
-                        "text": "⊘ refused by the portal",
+                        "text": "\u2298 refused by the portal",
                         "index": 3,
                         "color": "red"
                       },
@@ -778,32 +778,32 @@
                     "options": {
                       "0": {
                         "index": 0,
-                        "text": "·",
+                        "text": "\u00b7",
                         "color": "transparent"
                       },
                       "1": {
                         "index": 1,
-                        "text": "✓",
+                        "text": "\u2713",
                         "color": "green"
                       },
                       "2": {
                         "index": 2,
-                        "text": "●",
+                        "text": "\u25cf",
                         "color": "orange"
                       },
                       "3": {
                         "index": 3,
-                        "text": "✕",
+                        "text": "\u2715",
                         "color": "red"
                       },
                       "4": {
                         "index": 4,
-                        "text": "⊘",
+                        "text": "\u2298",
                         "color": "red"
                       },
                       "5": {
                         "index": 5,
-                        "text": "–",
+                        "text": "\u2013",
                         "color": "#8e8e8e"
                       },
                       "9": {
@@ -813,27 +813,27 @@
                       },
                       "12": {
                         "index": 7,
-                        "text": "✓ ●",
+                        "text": "\u2713 \u25cf",
                         "color": "orange"
                       },
                       "13": {
                         "index": 8,
-                        "text": "✓ ✕",
+                        "text": "\u2713 \u2715",
                         "color": "red"
                       },
                       "14": {
                         "index": 9,
-                        "text": "✓ ⊘",
+                        "text": "\u2713 \u2298",
                         "color": "red"
                       },
                       "15": {
                         "index": 10,
-                        "text": "✓ –",
+                        "text": "\u2713 \u2013",
                         "color": "#8e8e8e"
                       },
                       "19": {
                         "index": 11,
-                        "text": "✓ ?",
+                        "text": "\u2713 ?",
                         "color": "purple"
                       }
                     }
@@ -1142,13 +1142,162 @@
       }
     },
     {
+      "id": 25,
+      "type": "table",
+      "title": "Did the lists hold all?",
+      "description": "A run reads two days that the run before read too, so documents of those days must be listed again. A run that lacks too many of them, or finds nothing, publishes what it found, and the next run reads the same days again: its start stays. Looks back from: the run that last moved the start; more than a week ago needs a look. Lacking: known documents that the latest short run did not get. Empty weekdays: in a row. Never came back: after seven days the source moved on without them. New failures: documents that the latest published run could not collect or read, and that had not failed the run before. A source without a schedule is not shown.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (max by (source) (lawc_source_start_timestamp_seconds{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info)) * 1000",
+          "legendFormat": "",
+          "refId": "start",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (max by (source) (lawc_source_lacking{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
+          "legendFormat": "",
+          "refId": "lacking",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (max by (source) (lawc_source_empty_weekdays{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
+          "legendFormat": "",
+          "refId": "empty",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (max by (source) (lawc_source_never_came_back{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
+          "legendFormat": "",
+          "refId": "never",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (max by (source) (lawc_source_new_failures{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
+          "legendFormat": "",
+          "refId": "failures",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "name": 0,
+              "Value #start": 1,
+              "Value #lacking": 2,
+              "Value #empty": 3,
+              "Value #never": 4,
+              "Value #failures": 5
+            },
+            "renameByName": {
+              "Value #start": "looks back from",
+              "Value #lacking": "lacking",
+              "Value #empty": "empty weekdays",
+              "Value #never": "never came back",
+              "Value #failures": "new failures",
+              "name": "source"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "si: "
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "source"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 310
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "looks back from"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "source",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
       "id": 4,
       "type": "row",
       "title": "What was collected?",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 29,
         "w": 24,
         "h": 1
       },
@@ -1165,7 +1314,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 30,
         "w": 8,
         "h": 8
       },
@@ -1316,7 +1465,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 24,
+        "y": 30,
         "w": 8,
         "h": 8
       },
@@ -1467,7 +1616,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 24,
+        "y": 30,
         "w": 8,
         "h": 8
       },
@@ -1614,7 +1763,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 38,
         "w": 24,
         "h": 1
       },
@@ -1631,7 +1780,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 33,
+        "y": 39,
         "w": 12,
         "h": 8
       },
@@ -1835,7 +1984,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 33,
+        "y": 39,
         "w": 12,
         "h": 8
       },
@@ -1984,7 +2133,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 47,
         "w": 24,
         "h": 1
       },
@@ -2001,7 +2150,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 42,
+        "y": 48,
         "w": 24,
         "h": 7
       },
@@ -2151,7 +2300,7 @@
                     "options": {
                       "pattern": "^normal$",
                       "result": {
-                        "text": "✓ normal",
+                        "text": "\u2713 normal",
                         "color": "green",
                         "index": 0
                       }
@@ -2162,7 +2311,7 @@
                     "options": {
                       "pattern": "^trial$",
                       "result": {
-                        "text": "● trial",
+                        "text": "\u25cf trial",
                         "color": "blue",
                         "index": 1
                       }
@@ -2173,7 +2322,7 @@
                     "options": {
                       "pattern": "^(half speed until .+)$",
                       "result": {
-                        "text": "½ $1",
+                        "text": "\u00bd $1",
                         "color": "orange",
                         "index": 2
                       }
@@ -2184,7 +2333,7 @@
                     "options": {
                       "pattern": "^(paused until .+)$",
                       "result": {
-                        "text": "‖ $1",
+                        "text": "\u2016 $1",
                         "color": "orange",
                         "index": 3
                       }
@@ -2195,7 +2344,7 @@
                     "options": {
                       "pattern": "^closed$",
                       "result": {
-                        "text": "✕ closed",
+                        "text": "\u2715 closed",
                         "color": "red",
                         "index": 4
                       }
@@ -2277,7 +2426,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 49,
+        "y": 55,
         "w": 12,
         "h": 8
       },
@@ -2464,7 +2613,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 49,
+        "y": 55,
         "w": 12,
         "h": 8
       },
@@ -2670,7 +2819,7 @@
       "maxPerRow": 2,
       "gridPos": {
         "x": 0,
-        "y": 57,
+        "y": 63,
         "w": 12,
         "h": 8
       },
@@ -2851,7 +3000,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 73,
+        "y": 79,
         "w": 24,
         "h": 1
       },
@@ -2868,7 +3017,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 74,
+        "y": 80,
         "w": 8,
         "h": 4
       },
@@ -2937,7 +3086,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 74,
+        "y": 80,
         "w": 5,
         "h": 4
       },
@@ -3062,7 +3211,7 @@
       },
       "gridPos": {
         "x": 5,
-        "y": 74,
+        "y": 80,
         "w": 5,
         "h": 4
       },
@@ -3128,7 +3277,7 @@
       },
       "gridPos": {
         "x": 10,
-        "y": 74,
+        "y": 80,
         "w": 6,
         "h": 4
       },
@@ -3182,7 +3331,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 78,
+        "y": 84,
         "w": 16,
         "h": 12
       },
@@ -3393,7 +3542,7 @@
               },
               {
                 "id": "noValue",
-                "value": "–"
+                "value": "\u2013"
               }
             ]
           },
@@ -3433,7 +3582,7 @@
               },
               {
                 "id": "noValue",
-                "value": "–"
+                "value": "\u2013"
               }
             ]
           },
@@ -3451,47 +3600,47 @@
                     "options": {
                       "1": {
                         "index": 0,
-                        "text": "✓ fix proposed",
+                        "text": "\u2713 fix proposed",
                         "color": "green"
                       },
                       "2": {
                         "index": 1,
-                        "text": "◒ part of a fix",
+                        "text": "\u25d2 part of a fix",
                         "color": "orange"
                       },
                       "3": {
                         "index": 2,
-                        "text": "✕ no fix found",
+                        "text": "\u2715 no fix found",
                         "color": "red"
                       },
                       "4": {
                         "index": 3,
-                        "text": "✕ out of time",
+                        "text": "\u2715 out of time",
                         "color": "red"
                       },
                       "5": {
                         "index": 4,
-                        "text": "✕ failed",
+                        "text": "\u2715 failed",
                         "color": "red"
                       },
                       "6": {
                         "index": 5,
-                        "text": "– worker stopped",
+                        "text": "\u2013 worker stopped",
                         "color": "#8e8e8e"
                       },
                       "7": {
                         "index": 6,
-                        "text": "⊘ refused: budget",
+                        "text": "\u2298 refused: budget",
                         "color": "#8e8e8e"
                       },
                       "8": {
                         "index": 7,
-                        "text": "… working",
+                        "text": "\u2026 working",
                         "color": "blue"
                       },
                       "9": {
                         "index": 8,
-                        "text": "– finished, no outcome",
+                        "text": "\u2013 finished, no outcome",
                         "color": "#8e8e8e"
                       }
                     }
@@ -3530,7 +3679,7 @@
               },
               {
                 "id": "noValue",
-                "value": "–"
+                "value": "\u2013"
               }
             ]
           },
@@ -3546,7 +3695,7 @@
               },
               {
                 "id": "noValue",
-                "value": "–"
+                "value": "\u2013"
               }
             ]
           },
@@ -3566,7 +3715,7 @@
               },
               {
                 "id": "noValue",
-                "value": "–"
+                "value": "\u2013"
               }
             ]
           },
@@ -3590,7 +3739,7 @@
               },
               {
                 "id": "noValue",
-                "value": "–"
+                "value": "\u2013"
               }
             ]
           },
@@ -3616,7 +3765,7 @@
               },
               {
                 "id": "noValue",
-                "value": "–"
+                "value": "\u2013"
               }
             ]
           }
@@ -3638,7 +3787,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 78,
+        "y": 84,
         "w": 8,
         "h": 12
       },

@@ -1204,8 +1204,8 @@ about 300,000 works in the three classes.
 | `required_fields` | `work.type`, `expression.title`, `provisions`, `provisions.text` | every expression has a class, a title (SPARQL gives one in every language) and text; `provisions.text` makes a parser that blanks the text quarantine |
 | `change_threshold` | 0.02 | see below |
 
-**The volume band.** It applies until the source has three publishable runs on the same
-weekday. Volume is the run's discovered references, one per work and language: 3.9 per
+**The volume band.** `volume_min` always applies; a volume above `volume_max` is noted until the
+source has three publishable runs on the same weekday. Volume is the run's discovered references, one per work and language: 3.9 per
 work on average (most works have all four languages). A daily run reads about three days
 (48 hours of overlap): the busiest three weekdays above, 8 to 10 December, hold 426 works,
 about 1,700 references. The live discovery from Friday 2026-12-11 to Monday evening found
