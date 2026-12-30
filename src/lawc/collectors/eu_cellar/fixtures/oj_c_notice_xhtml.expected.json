@@ -118,5 +118,11 @@
       "heading": null,
       "text": "Non-opposition to a notified concentration\n(Case M.12631 – SLB / KELVION)\n(Text with EEA relevance)\n(C/2026/6591)\nOn 8 December 2026, the Commission decided not to oppose the above notified concentration and to declare it compatible with the internal market. This decision is based on Article 6(1)(b) of Council Regulation (EC) No 139/2004 of 20 January 2004 on the control of concentrations between undertakings (the EC Merger Regulation) (1). The full text of the decision is available only in English and will be made public after it is cleared of any business secrets it may contain. It will be available:\n— | in the merger section of the ‘Competition policy’ website of the Commission (https://competition-cases.ec.europa.eu/search). This website provides various facilities to help locate individual merger decisions, including company name, case number, date and sectoral indexes,\n— | in electronic form on the EUR-Lex website (http://eur-lex.europa.eu/homepage.html?locale=en) under document number 32026M12631. EUR-Lex is the online point of access to European Union law.\n(1) OJ L 24, 29.1.2004, p. 1, ELI: http://data.europa.eu/eli/reg/2004/139/oj."
     }
+  ],
+  "unstated": [
+    "work.metadata.titles",
+    "work.metadata.languages",
+    "work.metadata.dates_entry_into_force",
+    "expression.valid_to"
   ]
 }

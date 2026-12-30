@@ -91,6 +91,7 @@ def act(celex: str, languages: str = "nl en de fr", **extra: list[str]) -> dict[
         "celex": [celex],
         "format": [f"{CODES[language]}|fmx4" for language in languages.split()],
         "in_force": ["1"],
+        "date_document": ["2020-01-01"],
         **extra,
     }
 
@@ -400,6 +401,20 @@ async def test_missing_refused_and_without_text_are_told_apart(
     assert notes[invalid] == f"run {run}, invalid_document: two provisions of one name"
     assert report.lines("no document") == [[silent, "", "02015R0830-20150529", "no_text_language"]]
     await everything_listed_is_accounted_for(env, portal, report, list(works))
+
+
+async def test_an_act_that_the_eu_has_not_dated_gives_no_document(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    """It is not missing, so nobody is told to collect it, and it is no error."""
+    undated = uuid(1)
+    portal.part = ACTS_IN_FORCE
+    portal.works({undated: act("32026R2673", date_document=[])}, listed=[undated])
+    await published.run({})
+    report = await compare(ACTS)
+    assert report.code == cli.EXIT_OK, report.err
+    assert report.lines("no document") == [[undated, "", "32026R2673", "no_start_date"]]
+    assert report.lines("missing") == report.lines("gone") == []
 
 
 async def test_what_a_run_found_too_large_or_refused_in_its_look_back_is_refused(

@@ -1,0 +1,197 @@
+"""What a source leaves out of an answer is unknown: the published value stays (W78).
+
+On 30 December 2026 the EU's search described some laws in part: the same modification date,
+and fewer titles, no dates or no identifiers. Run 63 stored 8 titles of a law that had 24.
+"""
+
+from datetime import date
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from sqlalchemy import select
+
+from lawc.collectors.base import NormalizedDocument, RawSnapshot
+from lawc.db.models import Expression
+from lawc.db.models.staging import StagedItem
+from lawc.pipeline import PublishOutcome
+
+if TYPE_CHECKING:
+    from tests.pipeline.conftest import PipelineHarness
+
+TITLES = {"DEU": "Verordnung", "ENG": "Regulation", "NLD": "Verordening"}
+FULL: dict[str, Any] = {
+    "title": "Verordening",
+    "valid_from": date(2026, 12, 11),
+    "valid_to": date(2030, 1, 1),
+    "published_on": date(2026, 12, 11),
+    "gazette_ref": "2026/2728",
+    "metadata": {"eli": "http://x/oj", "amending_acts": ["32026D1", "32026D2"]},
+}
+WORK: dict[str, Any] = {"celex": "32026D2728", "titles": TITLES, "languages": sorted(TITLES)}
+# What the reader gives when the answer lacks the dates, the identifiers and two titles.
+PART: dict[str, Any] = {
+    "title": "the title inside the file",
+    "valid_from": date(2026, 12, 3),  # the document's date
+    "valid_to": None,
+    "published_on": None,
+    "gazette_ref": None,
+    "metadata": {"amending_acts": ["32026D1", "32026D2"]},
+}
+PART_WORK: dict[str, Any] = {"titles": {"ENG": "Regulation (new)"}, "languages": ["ENG"]}
+UNSTATED = (
+    "expression.title",
+    "expression.valid_from",
+    "expression.valid_to",
+    "expression.published_on",
+    "expression.gazette_ref",
+    "expression.metadata.eli",
+    "work.metadata.celex",
+    "work.metadata.titles",
+    "work.metadata.languages",
+)
+type Item = tuple[RawSnapshot, NormalizedDocument]
+
+
+def item(
+    harness: "PipelineHarness",
+    fields: dict[str, Any],
+    work: dict[str, Any],
+    unstated: tuple[str, ...] = (),
+    *,
+    later: bool = True,
+    text: str = "De tekst.",
+    version: str = "A@1",
+) -> Item:
+    raw, document = harness.document(
+        "A",
+        version=version,
+        articles=(("1", None, text),),
+        retrieved_at=harness.later if later else harness.now,
+    )
+    return raw, document.model_copy(
+        update={
+            "expression": document.expression.model_copy(update=fields),
+            "work": document.work.model_copy(update={"metadata": work}),
+            "unstated": unstated,
+        }
+    )
+
+
+async def stored(harness: "PipelineHarness") -> tuple[dict[str, Any], dict[str, Any]]:
+    async with harness.env.session_factory() as session:
+        row = (await session.scalars(select(Expression))).one()
+    fields = {name: getattr(row, name) for name in FULL if name != "metadata"}
+    metadata = {k: v for k, v in row.source_metadata.items() if k in ("eli", "amending_acts")}
+    return fields | {"metadata": metadata}, (await harness.work("A")).source_metadata
+
+
+async def test_what_an_answer_leaves_out_stays_as_it_is_published(
+    harness: "PipelineHarness",
+) -> None:
+    await harness.publish_items(item(harness, FULL, WORK, later=False))
+    before = await harness.events()
+
+    outcome = await harness.publish_items(item(harness, PART, PART_WORK, UNSTATED))
+
+    fields, work = await stored(harness)
+    assert fields == FULL
+    assert work == WORK | {"titles": TITLES | {"ENG": "Regulation (new)"}}  # the new title wins
+    # No change: nothing to tell a subscriber, and nothing for the hold rule.
+    assert await harness.events() == before
+    changes = outcome.changes
+    assert (changes.unchanged, changes.metadata_updates, changes.changed_works) == (1, 0, 0)
+    assert changes.as_json()["kept"] == dict.fromkeys(sorted(UNSTATED), 1)
+    assert changes.as_json()["kept_works"] == 1
+
+
+async def test_without_the_reader_s_word_a_missing_value_is_removed(
+    harness: "PipelineHarness",
+) -> None:
+    """At the Dutch sources an end date that goes away is meant."""
+    await harness.publish_items(item(harness, FULL, WORK, later=False))
+    outcome = await harness.publish_items(item(harness, PART, PART_WORK))
+    assert await stored(harness) == (PART, PART_WORK)
+    assert (outcome.changes.metadata_updates, outcome.changes.as_json()["kept"]) == (1, {})
+
+
+async def test_a_value_that_the_answer_does_give_replaces_ours(harness: "PipelineHarness") -> None:
+    await harness.publish_items(item(harness, FULL, WORK, later=False))
+    new = PART | {"gazette_ref": "2026/2729", "title": "Een nieuwe titel"}
+    await harness.publish_items(item(harness, new, PART_WORK, ("expression.valid_to",)))
+    fields, work = await stored(harness)
+    assert fields == new | {"valid_to": FULL["valid_to"]}
+    assert work == PART_WORK
+
+
+async def test_a_complete_answer_later_corrects_a_first_one_in_part(
+    harness: "PipelineHarness",
+) -> None:
+    await harness.publish_items(item(harness, PART, PART_WORK, UNSTATED, later=False))
+    assert await stored(harness) == (PART, PART_WORK)  # nothing of ours to keep
+    before = await harness.events()
+    outcome = await harness.publish_items(item(harness, FULL, WORK))
+    assert await stored(harness) == (FULL, WORK)
+    assert await harness.events() == before
+    changes = outcome.changes
+    assert (changes.metadata_updates, changes.new_versions, changes.changed) == (1, 0, 0)
+    assert changes.as_json()["kept"] == {}
+
+
+async def test_a_new_text_is_published_and_the_rest_stays(harness: "PipelineHarness") -> None:
+    await harness.publish_items(item(harness, FULL, WORK, later=False))
+    outcome = await harness.publish_items(
+        item(harness, PART, PART_WORK, UNSTATED, text="Een andere tekst.")
+    )
+    assert (await stored(harness))[0] == FULL
+    assert (outcome.changes.corrections, outcome.changes.changed) == (1, 1)
+
+
+async def test_a_new_version_keeps_what_the_law_has(harness: "PipelineHarness") -> None:
+    """The version has no row to keep anything from; the law it belongs to has."""
+    await harness.publish_items(item(harness, FULL, WORK, later=False))
+    fields = PART | {"valid_from": date(2027, 1, 1)}
+    await harness.publish_items(item(harness, fields, PART_WORK, UNSTATED, version="A@2"))
+    assert (await harness.work("A")).source_metadata["languages"] == sorted(TITLES)
+    async with harness.env.session_factory() as session:
+        row = await session.scalar(select(Expression).where(Expression.native_id == "A@2"))
+    assert row is not None and (row.published_on, row.valid_to) == (None, None)
+
+
+async def test_a_kept_end_that_no_longer_fits_the_start_is_not_kept(
+    harness: "PipelineHarness",
+) -> None:
+    await harness.publish_items(item(harness, FULL, WORK, later=False))
+    fields = FULL | {"valid_from": date(2031, 1, 1), "valid_to": None}
+    outcome = await harness.publish_items(item(harness, fields, WORK, ("expression.valid_to",)))
+    assert (await stored(harness))[0] == fields
+    assert outcome.changes.as_json()["kept"] == {}
+
+
+async def test_a_shorter_list_is_stored_and_counted(harness: "PipelineHarness") -> None:
+    """The amending acts: fewer of them can be right, so they are not kept."""
+    await harness.publish_items(item(harness, FULL, WORK, later=False))
+    fields = FULL | {"metadata": FULL["metadata"] | {"amending_acts": ["32026D1"]}}
+    outcome = await harness.publish_items(item(harness, fields, WORK))
+    assert (await stored(harness))[0] == fields
+    assert outcome.changes.as_json()["shortened"] == {"expression.metadata.amending_acts": 1}
+
+
+async def test_a_row_staged_before_this_rule_says_nothing_was_left_out(
+    harness: "PipelineHarness",
+) -> None:
+    await harness.publish_items(item(harness, FULL, WORK, later=False))
+    run = await harness.run(item(harness, PART, PART_WORK, UNSTATED))
+    async with harness.env.session_factory.begin() as session:
+        [row] = await session.scalars(select(StagedItem).where(StagedItem.run_id == run))
+        assert row.document is not None
+        row.document = {key: value for key, value in row.document.items() if key != "unstated"}
+    outcome: PublishOutcome = await harness.publish(run)
+    assert await stored(harness) == (PART, PART_WORK)
+    assert outcome.changes.as_json()["kept"] == {}
+
+
+@pytest.mark.parametrize("name", ["title", "expression.titel", "work.metadata.", "work.type"])
+def test_a_field_that_cannot_be_kept_is_refused(harness: "PipelineHarness", name: str) -> None:
+    _, document = harness.document("A")
+    with pytest.raises(ValueError, match="unstated"):
+        NormalizedDocument.model_validate(document.model_dump() | {"unstated": [name]})

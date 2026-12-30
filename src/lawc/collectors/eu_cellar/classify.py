@@ -21,6 +21,7 @@ metadata, so they agree.
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 
 ACT_CONSOLIDATED = "act_consolidated"
 OJ_ACT = "official-journal-act"
@@ -33,6 +34,8 @@ NO_CELEX = "no_celex"
 NO_TEXT = "no_text_language"
 NO_METADATA = "no_metadata"
 NO_BASE_ACT = "no_base_act"
+NO_START_DATE = "no_start_date"
+"""CELLAR's answers leave out the dates of some acts for a time (eu-cellar.md §3.1)."""
 SERIES_PREFIX = "consolidated:"
 DELETE_NOTIFICATION = "delete_notification"
 
@@ -95,6 +98,23 @@ def work_native_id(cls: str, cellar_id: str, metadata: Mapping[str, Sequence[str
     return f"{SERIES_PREFIX}{base}" if base is not None else None
 
 
+def read_date(value: str | None) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
+def act_date(cls: str, metadata: Mapping[str, Sequence[str]]) -> date | None:
+    """The date an act's text starts from: its publication, else the date of the document."""
+    published = ("date_publication", "issue_date")
+    keys = published if cls == OJ_ACT else published[::-1]
+    dates = (read_date(next(iter(metadata.get(key, ())), None)) for key in (*keys, "date_document"))
+    return next((found for found in dates if found is not None), None)
+
+
 def _class(types: frozenset[str], metadata: Mapping[str, Sequence[str]]) -> str | None:
     if ACT_CONSOLIDATED in types:
         return ACT_CONSOLIDATED
@@ -129,5 +149,8 @@ def classify(cellar_id: str, metadata: Mapping[str, Sequence[str]]) -> Classifie
     formats = text_formats(metadata)
     if not formats:
         return Classified(cellar_id, None, cls, NO_TEXT)
+    # A consolidation is taken without a date: its file can hold it.
+    if cls != ACT_CONSOLIDATED and act_date(cls, metadata) is None:
+        return Classified(cellar_id, None, cls, NO_START_DATE)
     languages = {language: available[0] for language, available in formats.items()}
     return Classified(cellar_id, cls, cls, None, languages, formats)

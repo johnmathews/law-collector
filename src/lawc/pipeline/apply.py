@@ -17,7 +17,7 @@ never writes an event itself.
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import Enum, auto
@@ -30,7 +30,7 @@ from sqlalchemy import delete, func, insert, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import lawc.collectors
-from lawc.collectors.base import Alias, NormalizedExpression, NormalizedWork
+from lawc.collectors.base import KEEPABLE, Alias, NormalizedDocument, NormalizedExpression
 from lawc.collectors.source_config import load_source_config
 from lawc.db.models import (
     ChangeKind,
@@ -161,6 +161,36 @@ def _expression_fields(expression: NormalizedExpression, raw_sha256: str) -> dic
         "schema_version": expression.schema_version,
         "source_metadata": dict(expression.metadata),
     }
+
+
+def _known(ours: Any, theirs: Any) -> Any:
+    """The value of a field that the source left out, or gave in part: ours. Titles and other
+    maps are joined, the new value first; so are lists."""
+    if ours is None:
+        return theirs
+    if isinstance(ours, dict) and isinstance(theirs, dict):
+        return ours | theirs
+    if isinstance(ours, list) and isinstance(theirs, list):
+        more = [value for value in ours if value not in theirs]
+        return sorted([*theirs, *more], key=str) if more else theirs
+    return ours
+
+
+def _keep(
+    fields: dict[str, Any], published: Mapping[str, Any], unstated: Iterable[str], owner: str
+) -> list[str]:
+    """Put the published value back in `fields` for each unstated name of `owner` (such as
+    `work.metadata.`). Returns the names where that made a difference."""
+    kept = []
+    for name in unstated:
+        key = name.removeprefix(owner)
+        if key == name or "." in key:
+            continue
+        value = _known(published.get(key), fields.get(key))
+        if value != fields.get(key):
+            fields[key] = value
+            kept.append(name)
+    return kept
 
 
 class Applier:
@@ -408,7 +438,7 @@ class Applier:
             # The work's own fields follow the latest observation of any of its versions.
             latest = await self._latest_retrieval(work.id)
             if latest is None or document.expression.retrieved_at >= latest:
-                _update_work(work, document.work)
+                self._update_work(work, document)
         await self._aliases(work.id, document.work.aliases)
 
     async def _aliases(self, work_id: int, aliases: tuple[Alias, ...]) -> None:
@@ -616,6 +646,7 @@ class Applier:
         text_changed = any(op.op is not ChangeOp.UNCHANGED for op in ops)
         reordered = [linked.item.path for linked in old] != [item.path for item in items]
         fields = _expression_fields(normalized, entry.raw_sha256)
+        self._keep_unstated(existing, fields, entry.document.unstated)
         metadata_changed = any(getattr(existing, name) != value for name, value in fields.items())
         if not (text_changed or reordered or metadata_changed):
             self.changes.unchanged += 1
@@ -646,6 +677,41 @@ class Applier:
         self.changes.mark_changed(existing.work_id)
         self._provision_events(ops, old, new_ids, existing, existing.id, correction=True)
         return True
+
+    def _keep_unstated(
+        self, existing: Expression, fields: dict[str, Any], unstated: tuple[str, ...]
+    ) -> None:
+        """What the source left out is not known to have changed: `fields` gets the published
+        value. Counted, since it also keeps what the source has really taken away."""
+        published = {name: getattr(existing, name) for name in KEEPABLE}
+        kept = _keep(fields, published, unstated, "expression.")
+        for start, end in (("valid_from", "valid_to"), ("efficacy_from", "efficacy_to")):
+            first = fields[start] or fields["valid_from"]
+            if f"expression.{end}" in kept and fields[end] <= first:  # not the end of this one
+                fields[end] = None
+                kept.remove(f"expression.{end}")
+        metadata, before = fields["source_metadata"], existing.source_metadata
+        kept += _keep(metadata, before, unstated, "expression.metadata.")
+        self._count_kept(existing.work_id, kept)
+        for key, value in metadata.items():
+            old = before.get(key)
+            if isinstance(value, list) and isinstance(old, list) and len(value) < len(old):
+                self.changes.shortened[f"expression.metadata.{key}"] += 1
+
+    def _update_work(self, work: Work, document: NormalizedDocument) -> None:
+        """A work's own fields follow the latest document, in place and without an event."""
+        work.jurisdiction = document.work.jurisdiction
+        work.type = document.work.type
+        if document.work.metadata:
+            metadata = dict(document.work.metadata)
+            kept = _keep(metadata, work.source_metadata, document.unstated, "work.metadata.")
+            self._count_kept(work.id, kept)
+            work.source_metadata = metadata
+
+    def _count_kept(self, work_id: int, names: list[str]) -> None:
+        self.changes.kept.update(names)
+        if names:
+            self.changes.kept_work_ids.add(work_id)
 
     async def _link(
         self,
@@ -1060,14 +1126,6 @@ class Applier:
 def _restores(event: PendingEvent) -> bool:
     """Whether `event` is a restored work's `added` (`Applier._announce_restore`)."""
     return event.details.get("restored") is True
-
-
-def _update_work(work: Work, normalized: NormalizedWork) -> None:
-    """A work's own fields follow the latest document, in place and without an event."""
-    work.jurisdiction = normalized.jurisdiction
-    work.type = normalized.type
-    if normalized.metadata:
-        work.source_metadata = dict(normalized.metadata)
 
 
 def withdrawn_event(

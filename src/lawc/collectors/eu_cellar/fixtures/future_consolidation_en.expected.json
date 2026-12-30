@@ -169,5 +169,9 @@
       "heading": "ANNEX II",
       "text": "No | Reference of the standard | Date of withdrawal\n1. | EN ISO 7840:2018 Small craft – Fire-resistant fuel hoses (ISO 7840:2013) | 27 February 2023\n2. | EN ISO 8469:2018 Small craft – Non-fire-resistant fuel hoses (ISO 8469:2013) | 27 February 2023\n3. | EN ISO 8666:2018 Small craft – Principal data (ISO 8666:2016) | 29 December 2023\n4. | EN ISO 8847:2017 Small craft – Steering gear – Cable and pulley systems (ISO 8847:2004) | 10 September 2023\n5. | EN ISO 9093-1:2018 Small craft – Seacocks and through-hull fittings – Part 1: Metallic (ISO 9093-1:1994) | 27 February 2023\n6. | EN ISO 9093-2:2018 Small craft – Seacocks and through-hull fittings – Part 2: Non-metallic (ISO 9093-2:2002) | 27 February 2023\n7. | EN ISO 9775:2017 Small craft – Remote steering systems for single outboard motors of 15 kW to 40 kW power (ISO 9775:1990) | 27 February 2023\n8. | EN ISO 10087:2019 Craft identification and coding system for small craft | 17 April 2024\n9. | EN 15609:2012 LPG equipment and accessories – LPG propulsion systems for boats, yachts and other craft | 29 December 2023\n10. | EN ISO 15652:2017 Small craft – Remote steering systems for inboard mini jet boats (ISO 15652:2003) | 27 February 2023\n11. | EN ISO 16147:2017 Small craft – Inboard diesel engines – Engine-mounted fuel and electrical components (ISO 16147:2002, including Amd 1:2013) | 27 February 2023"
     }
+  ],
+  "unstated": [
+    "work.metadata.titles",
+    "work.metadata.languages"
   ]
 }

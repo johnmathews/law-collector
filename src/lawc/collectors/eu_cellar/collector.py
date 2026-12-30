@@ -59,10 +59,12 @@ from lawc.collectors.base import (
     SourceHttp,
 )
 from lawc.collectors.eu_cellar.classify import (
+    ACT_CONSOLIDATED,
     DELETE_NOTIFICATION,
     LANGUAGES,
     NO_BASE_ACT,
     NO_METADATA,
+    NO_START_DATE,
     OUT_OF_SCOPE,
     SCOPE_HINTS,
     bucket,
@@ -114,6 +116,10 @@ a run measures it: 4.1 s at 2 seconds a request (production run 15, 517 s for 12
 less half a second for each of its two requests (docs/sources/eu-cellar.md §4.1)."""
 COUNT_SHORTFALL = 0.005
 """A scoped part that found more than this share fewer works than its count fails."""
+MAX_NAMED_UNDATED = 50
+UNDATED_ACTS, UNDATED_SHARE = 10, 0.25
+"""Discovery fails with more acts without a date than this number and this share of them. The
+most seen in the three days that a daily run reads is 7, among 189 laws (December 2026)."""
 METADATA_BATCH = 40
 MAX_NAMED_WORKS = 100  # one run of named works; about 400 documents, 20 minutes
 MEDIA_TYPES = {"fmx4": "application/zip;mtype=fmx4", "xhtml": "application/xhtml+xml"}
@@ -211,6 +217,7 @@ class EuCellarCollector(BaseCollector):
         self._read = deleted | candidates.keys()
         refs = await self._references(candidates, chosen, skipped, labels)
         self._count(skipped, chosen)
+        _check_dates(refs, skipped)
         for ref in refs:
             yield ref
 
@@ -512,6 +519,7 @@ class EuCellarCollector(BaseCollector):
                 left_out[cellar_id] = reason
 
         ids = sorted(candidates)
+        undated: list[str] = []
         refs: list[DocRef] = []
         for batch_start in range(0, len(ids), METADATA_BATCH):
             batch = ids[batch_start : batch_start + METADATA_BATCH]
@@ -524,6 +532,8 @@ class EuCellarCollector(BaseCollector):
                 decision = classify(cellar_id, found)
                 if decision.cls is None:
                     skip(cellar_id, str(decision.skip_reason), decision.bucket)
+                    if decision.skip_reason == NO_START_DATE:
+                        undated.append(cellar_id)
                     continue
                 native_id = work_native_id(decision.cls, cellar_id, found)
                 if native_id is None:  # pragma: no cover - classify skips it as no_base_act
@@ -553,6 +563,13 @@ class EuCellarCollector(BaseCollector):
                             hints=hints,
                         )
                     )
+        if undated:
+            log.info(
+                "%d acts have no date to start from: %s",
+                len(undated),
+                ", ".join(undated[:MAX_NAMED_UNDATED]),
+                extra={"source": self.config.key, "route": route},
+            )
         return refs
 
     # --- signals --------------------------------------------------------------------- #
@@ -855,6 +872,20 @@ def _oj_references(ref: DocRef) -> list[str]:
         else:
             normalised.add(f"{given}/{found.group(2)}/{int(found.group(3))}")
     return sorted(normalised)
+
+
+def _check_dates(refs: Sequence[DocRef], skipped: Mapping[tuple[str, str], int]) -> None:
+    """A few answers lack the date for a time. Many at once mean that CELLAR's search is not
+    well or names the date otherwise, and skipping them would lose acts in silence."""
+    undated = sum(count for (reason, _), count in skipped.items() if reason == NO_START_DATE)
+    dated = {ref.native_id for ref in refs if ref.hints["class"] != ACT_CONSOLIDATED}
+    acts = undated + len(dated)
+    if undated > UNDATED_ACTS and undated > UNDATED_SHARE * acts:
+        msg = (
+            f"{undated} of {acts} acts have no date to start from: CELLAR's answers are "
+            "incomplete, or it names the date otherwise"
+        )
+        raise CollectorError(msg)
 
 
 def _expression_id(cellar_id: str, language: str) -> str:

@@ -346,14 +346,51 @@ class NormalizedProvision(BaseModel):
     text: str
 
 
+KEEPABLE = frozenset(
+    {
+        "title",
+        "valid_from",
+        "valid_to",
+        "efficacy_from",
+        "efficacy_to",
+        "published_on",
+        "gazette_ref",
+        "source_declared",
+        "authentic_url",
+    }
+)
+"""The fields of an expression that `NormalizedDocument.unstated` may name."""
+
+
 class NormalizedDocument(BaseModel):
-    """What `parse` returns: one expression of one work, with its provisions in order."""
+    """What `parse` returns: one expression of one work, with its provisions in order.
+
+    `unstated` names the fields that the source's answer left out, or may have given in
+    part, for a source whose answers are incomplete for a time (eu_cellar). Publishing then
+    keeps the published value (`lawc.pipeline.apply`). Every other source leaves it empty:
+    there a value that is gone was taken away. A name is `expression.<field>`,
+    `expression.metadata.<key>` or `work.metadata.<key>`. It also names a field that holds a
+    second choice, such as a start date taken from the document's date.
+    """
 
     model_config = _FROZEN
 
     work: NormalizedWork
     expression: NormalizedExpression
     provisions: tuple[NormalizedProvision, ...]
+    unstated: tuple[str, ...] = Field(default=(), exclude_if=lambda names: not names)
+
+    @field_validator("unstated")
+    @classmethod
+    def _unstated_can_be_kept(cls, names: tuple[str, ...]) -> tuple[str, ...]:
+        for name in names:
+            owner, _, rest = name.partition(".")
+            key = rest.removeprefix("metadata.")
+            in_metadata = owner in ("expression", "work") and key != rest and key != ""
+            if not in_metadata and not (owner == "expression" and rest in KEEPABLE):
+                msg = f"unstated names {name!r}, which is no field that can be kept"
+                raise ValueError(msg)
+        return names
 
     @field_validator("provisions")
     @classmethod

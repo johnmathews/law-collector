@@ -59,6 +59,12 @@ class RunFacts:
     stats: dict[str, Any]
 
 
+_NOT_PLAIN = frozenset(
+    {"events", "kept", "shortened", "changed_work_ids", "created_work_ids", "kept_work_ids"}
+)
+"""The fields of `ChangeSummary` that `as_json` writes in another form, or not at all."""
+
+
 @dataclass
 class ChangeSummary:
     """What publishing a run's staged items does, or would do, to the published state.
@@ -72,6 +78,9 @@ class ChangeSummary:
     that differ from their predecessor, and corrections. Withdrawals: `withdrawn`
     (tombstoned now), `already_withdrawn`, `unknown_withdrawals`, and
     `superseded_withdrawals` (the source served the item again after withdrawing it).
+    `kept` counts, per field, the documents whose source left the field out while a value was
+    published, which stays (`NormalizedDocument.unstated`), and `kept_works` their works.
+    `shortened` counts the documents with a list in their metadata that got shorter.
     `events` counts change events by kind. `computed` is whether the whole run was applied
     to get these counts: False for a run rejected without applying it, whose counts are 0,
     and for one whose apply failed part-way.
@@ -103,6 +112,9 @@ class ChangeSummary:
     alias_conflicts: int = 0
     published_works: int = 0
     computed: bool = False
+    kept: Counter[str] = field(default_factory=Counter)
+    shortened: Counter[str] = field(default_factory=Counter)
+    kept_work_ids: set[int] = field(default_factory=set, repr=False)
     events: Counter[str] = field(default_factory=Counter)
     changed_work_ids: set[int] = field(default_factory=set, repr=False)
     created_work_ids: set[int] = field(default_factory=set, repr=False)
@@ -138,13 +150,11 @@ class ChangeSummary:
 
     def as_json(self) -> dict[str, Any]:
         """The summary as JSON values (`run.stats["publish"]`, the CLI's output)."""
-        names = [
-            name
-            for name in self.__dataclass_fields__
-            if name not in ("events", "changed_work_ids", "created_work_ids")
-        ]
+        names = [name for name in self.__dataclass_fields__ if name not in _NOT_PLAIN]
         values: dict[str, Any] = {name: getattr(self, name) for name in names}
-        values["events"] = dict(sorted(self.events.items()))
+        for name in ("events", "kept", "shortened"):
+            values[name] = dict(sorted(getattr(self, name).items()))
+        values["kept_works"] = len(self.kept_work_ids)
         values["changed_works"] = self.changed_works
         values["changed_share"] = round(self.changed_share, 4)
         return values

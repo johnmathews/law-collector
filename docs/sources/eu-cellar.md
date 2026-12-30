@@ -208,10 +208,16 @@ expression is created without text. A work with none of the four languages is sk
 | `no_celex` | a work of a collected class without a CELEX: CELLAR keeps some consolidations under a consolidation number alone, or its answer lacks the number for a time. The look-back reads it again (section 3.1) |
 | `no_base_act` | a consolidation whose metadata names no base act CELEX, or more than one: it cannot be put in a consolidation series (section 5) |
 | `no_text_language` | an in-scope work has no Formex or XHTML in nl, en, de or fr |
+| `no_start_date` | an act without a publication date and without a date of its own: CELLAR's answer leaves them out for a time. The look-back reads it again (section 3.1). Not for a consolidation, whose file can hold the date |
 | `no_metadata` | SPARQL returned nothing for a work in the feed (not indexed yet; the overlap and the look-back read it again) |
 | `delete_notification` | the work's latest notification is a `delete` |
 
 A run's row holds the same counts per reason (`stats.skipped`).
+
+**An act without a date is no failure (W78).** Before, the reader refused it, and a run in which more
+than 5% of the documents fail is quarantined: on a quiet day one act in four languages was enough. The
+log names the acts, at most 50 a line. **More than 10 of them, and more than a quarter of the acts,
+end discovery with an error:** CELLAR's search is then not well, or names the date otherwise.
 
 `collection` is a fixed bucket, so the label set stays small: the three classes, then
 `procurement`, `case-law`, `preparatory`, `publication`, `signature` and `other`.
@@ -242,6 +248,22 @@ number are missing, and later they are back **with the same modification date**.
 02017A1207(01)-20260609 was complete on 2026-12-28 at 08:35 CET and had no formats at 12:45 CET, both
 times with a modification date of 22 December. Of the 44 consolidated texts changed since that day, 10
 were incomplete when run 51 read them and complete a day later. The longest gap seen is about 5 days.
+
+**A list lacks works for a time too.** On 2026-12-30 the lists per day named 850 works changed since
+16 December; the look-back's one list, an hour later, lacked 204 of them, all of 22 and 23 December. The
+list for 22 December gave 173 works at 13:49 CET and 60 at 15:14.
+
+**What an answer leaves out never replaces what is published (W78).** On that day answers in part took
+titles from 5 published laws (24 titles became 8 for 32023D0740). So the reader names the fields that
+the answer left out, `unstated`, and publishing keeps the published value
+([pipeline §3](../pipeline.md#3-publishing-a-staged-document)):
+
+- the dates, the title, the CELEX, the ELI, the OJ reference and the base act stay, and titles are
+  joined per language;
+- without a publication date the reader takes the document's date as the start, which is a second
+  choice: the published start stays;
+- an open end is written out by CELLAR as 9999-12-31, so an answer without an end date says nothing;
+- a shorter list of amending acts is taken, because it can be right. It is counted (`shortened`).
 
 A run skips such a work, and 48 hours after its date neither the feed nor the sweep names it again. So
 each daily run, after its normal documents:

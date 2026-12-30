@@ -178,5 +178,10 @@
       "heading": "ANNEX",
       "text": "Norway's financial contribution\n1. | In order to take account of possible future enlargement of the European Union and to avoid further adjustments, the formula for the calculation of Norway's contribution will be as follows: Amount of the Community subsidy excluding Reitox financing/(Number of Member States of the European Union + 1) – 10 %.\n2. | The financial contribution from Norway must not be less than EUR 271 000 (2004 prices) irrespective of the number of Member States of the Union. This amount corresponds to the cost of enlargement per country as estimated by the EMCDDA in 2001. That amount will be subject to a technical adjustment each year based on price trends and gross national income (GNI) in the European Union."
     }
+  ],
+  "unstated": [
+    "work.metadata.titles",
+    "work.metadata.languages",
+    "expression.gazette_ref"
   ]
 }

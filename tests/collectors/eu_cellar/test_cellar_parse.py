@@ -761,3 +761,70 @@ def test_pin_the_fixture_references_point_at_cellar_content_negotiation() -> Non
         assert ref.url.startswith("https://publications.europa.eu/resource/cellar/")
         assert "eur-lex" not in meta["source_url"]
         assert datetime.fromisoformat(meta["retrieved_at"]).tzinfo == UTC
+
+
+# --- what the answer left out (W78) ---------------------------------------------------- #
+
+ALWAYS = ("work.metadata.titles", "work.metadata.languages")
+"""How many titles a law has is not known, so its titles are always joined."""
+
+
+def unstated(case: str, *without: str) -> set[str]:
+    """The fields that the reader calls unstated when the metadata lacks the keys `without`."""
+    hints = dict(snapshot(case).ref.hints)
+    metadata = hints["metadata"]
+    assert isinstance(metadata, dict)
+    hints["metadata"] = {key: value for key, value in metadata.items() if key not in without}
+    document = parse(case, hints=hints)
+    assert set(ALWAYS) <= set(document.unstated)
+    return set(document.unstated) - set(ALWAYS)
+
+
+@pytest.mark.parametrize(
+    ("without", "fields"),
+    [
+        ("celex", {"work.metadata.celex"}),
+        ("sector", {"work.metadata.sector"}),
+        ("title", {"expression.title"}),
+        ("date_document", {"work.metadata.date_document"}),
+        ("date_entry_into_force", {"work.metadata.dates_entry_into_force"}),
+        ("date_end_of_validity", {"expression.valid_to"}),
+        ("eli", {"expression.authentic_url"}),
+    ],
+)
+def test_an_act_names_what_its_answer_left_out(without: str, fields: set[str]) -> None:
+    assert unstated("gdpr_en", without) == unstated("gdpr_en") | fields
+    assert not fields & unstated("gdpr_en")
+
+
+def test_without_a_publication_date_the_start_is_only_a_second_choice() -> None:
+    dates = ("date_publication", "issue_date")
+    assert {"expression.valid_from", "expression.published_on"} <= unstated("gdpr_en", *dates)
+    assert "expression.valid_from" not in unstated("gdpr_en")
+
+
+def test_an_open_end_that_is_written_out_is_stated() -> None:
+    """9999-12-31: the act has no end. Without the key, the end is unknown."""
+    document = parse("gdpr_en")
+    assert document.expression.valid_to is None
+    assert "expression.valid_to" not in document.unstated
+
+
+def test_an_oj_act_names_its_reference_and_series() -> None:
+    case, names = "oj_c_notice_en", {"expression.gazette_ref", "work.metadata.oj_collection"}
+    assert names <= unstated(case, "oj_reference", "id_document", "oj_collection")
+    assert not names & unstated(case)
+
+
+def test_a_consolidation_names_its_own_fields() -> None:
+    case = "gdpr_consolidated_en"
+    assert unstated(case) == set()
+    keys = ("celex", "eli", "id_document", "date_consolidated", "based_on_eli")
+    assert unstated(case, *keys) == {
+        "expression.metadata.celex",
+        "expression.metadata.eli",
+        "expression.metadata.consolidation_number",
+        "expression.metadata.consolidation_date",
+        "expression.authentic_url",
+        "work.metadata.base_act",
+    }  # not the start: the file holds it
