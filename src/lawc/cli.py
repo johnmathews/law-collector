@@ -38,10 +38,11 @@ Sources:
     lawc count <source> [--route R ...] [--from DATE --to DATE]
                                  count the works a backfill's routes would read, and
                                  estimate its documents and days; collects nothing
-    lawc compare <source> --route R
+    lawc compare <source> --route R [--record [--dry-run]]
                                  compare a route's list with the published documents:
                                  what is missing, what is gone and why, and what cannot
-                                 be collected; collects nothing (docs/collectors.md §8)
+                                 be collected; collects nothing (docs/collectors.md §8).
+                                 --record writes down what is missing, for the API
     lawc release <run_id>        publish a run the pipeline held for review, and heal the
                                  source's open incident (docs/operations.md §2)
     lawc publish <run_id>        publish again a run whose publish died (docs/pipeline.md §8)
@@ -169,7 +170,7 @@ from lawc.runs.cancel import (
     UnknownRunError,
     cancel_run,
 )
-from lawc.runs.compare import NothingCollectedError, compare_route
+from lawc.runs.compare import NothingCollectedError, Recording, compare_route
 from lawc.runs.compare import report as comparison_report
 from lawc.runs.correct import correct_expressions
 from lawc.runs.jobs import conninfo_from_url, create_app, defer_run
@@ -345,6 +346,14 @@ def _parser() -> argparse.ArgumentParser:
         required=True,
         metavar="R",
         help="a route that lists what the source holds now, such as eu_cellar's in-force routes",
+    )
+    compare.add_argument(
+        "--record",
+        action="store_true",
+        help="write down what is missing, so the API says that a newer version exists",
+    )
+    compare.add_argument(
+        "--dry-run", action="store_true", help="with --record: print what it would write"
     )
 
     release = commands.add_parser("release", help="publish a run held for review")
@@ -807,6 +816,12 @@ async def _count(args: argparse.Namespace) -> int:
 
 async def _compare(args: argparse.Namespace, settings: Settings) -> int:
     """Compare a route's list with the published documents (`lawc.runs.compare`)."""
+    if args.dry_run and not args.record:
+        _error("--dry-run goes with --record; without it, compare writes nothing")
+        return EXIT_USAGE
+    recording = Recording.NONE
+    if args.record:
+        recording = Recording.DRY_RUN if args.dry_run else Recording.WRITE
     registry = load_registry()
     try:
         source = registry.get(args.source)
@@ -826,7 +841,7 @@ async def _compare(args: argparse.Namespace, settings: Settings) -> int:
         return EXIT_USAGE
     environment = open_environment(settings)
     try:
-        result = await compare_route(environment, source, args.route)
+        result = await compare_route(environment, source, args.route, recording)
     except NothingCollectedError as error:
         _error(str(error))
         return EXIT_USAGE

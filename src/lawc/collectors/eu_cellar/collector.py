@@ -73,7 +73,12 @@ from lawc.collectors.eu_cellar.classify import (
     work_native_id,
 )
 from lawc.collectors.eu_cellar.compare import on_part, why_gone
-from lawc.collectors.eu_cellar.document import declared_schema, known_version, parse_document
+from lawc.collectors.eu_cellar.document import (
+    declared_schema,
+    known_version,
+    parse_document,
+    version_from,
+)
 from lawc.collectors.eu_cellar.feed import FeedEntry, latest_by_work, parse_feed_page
 from lawc.collectors.eu_cellar.formex import ZIP_MAGIC
 from lawc.collectors.eu_cellar.sparql import (
@@ -464,6 +469,8 @@ class EuCellarCollector(BaseCollector):
                         language: _expression_id(work, language) for language in decision.languages
                     },
                     left_out=decision.skip_reason if found else NO_METADATA,
+                    law=(work_native_id(decision.cls, work, found) or "") if decision.cls else "",
+                    version=version_from(decision.cls, found) if decision.cls else None,
                 )
             )
         return described

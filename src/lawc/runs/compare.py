@@ -18,8 +18,8 @@ reads the list now and tells, per document (a work in one language):
   puts its id on every document it sees, so a later route takes a document over.)
 - **not read**: listed, but the requests ended before the work was described.
 
-**It writes nothing of its own**: no document, run or staged row, and no raw file (the
-answers are not kept, `_KeepNothing`). It holds the source's run lock while it asks, so the
+**It collects nothing**: no document, run or staged row, and no raw file (the answers are not
+kept, `_KeepNothing`). It holds the source's run lock while it asks, so the
 source never gets a run's requests and these at once.
 
 **A failed request ends the asking.** The fetch layer has then already tried as often as the
@@ -27,6 +27,12 @@ source's policy allows, or met a bot check, which nobody may retry. What was rea
 reported, the rest is `not read`, and the comparison is incomplete, as it is when the number
 of works found does not lie between the counts before and after the list. After a list that
 broke off nothing is called gone: the document may be on a page that was not read.
+
+**With `Recording.WRITE` it writes one table**, `missing_version` (W75), from which the API says
+that a newer version exists: a row for each missing or refused document that the source dates.
+It also asks for the works of the rows that are not in the list, and removes each row whose
+document the source no longer offers, in the list or out of it. A version that only left the list
+is still missing. An incomplete comparison writes nothing. `Recording.DRY_RUN` only tells.
 """
 
 import logging
@@ -45,10 +51,13 @@ from lawc.blobstore import InMemoryBlobStore, StoredBlob
 from lawc.blobstore.keys import sha256_hex
 from lawc.collectors.base import CollectorError, ComparesWorks, ListedWork, SourceHttp
 from lawc.collectors.registry import RegisteredSource
+from lawc.db.missing import Missing, forget_missing, missing_documents, record_missing
 from lawc.db.models import Expression, Run, Source, Work
+from lawc.db.models.missing import MissingReason
 from lawc.db.repository import expression_is_visible
 from lawc.fetch import Fetcher, FetchError
 from lawc.pipeline.errors import one_line
+from lawc.pipeline.publish import source_publish_lock
 from lawc.runs.failures import Failure, last_failures
 from lawc.runs.locking import source_lock
 from lawc.runs.service import RunEnvironment, pace_for
@@ -63,6 +72,14 @@ _LOG_EVERY = 50  # batches
 
 class NothingCollectedError(RuntimeError):
     """The database has no row for the source, so nothing of it is published."""
+
+
+class Recording(StrEnum):
+    """What a comparison does with `missing_version`."""
+
+    NONE = "none"
+    DRY_RUN = "dry run"
+    WRITE = "write"
 
 
 class State(StrEnum):
@@ -100,6 +117,11 @@ class Comparison:
     items: list[Item] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     """Why the result is incomplete, empty when it is complete."""
+    recording: Recording = Recording.NONE
+    to_write: list[Missing] = field(default_factory=list)
+    to_remove: list[str] = field(default_factory=list)
+    undated: int = 0
+    """Missing documents that the source gives no date for: they get no row."""
 
     def of(self, state: State) -> list[Item]:
         return sorted(item for item in self.items if item.state is state)
@@ -124,7 +146,12 @@ class _KeepNothing(InMemoryBlobStore):
         return StoredBlob(sha256=digest, key=self.key_for(digest), size=len(data), created=False)
 
 
-async def compare_route(env: RunEnvironment, source: RegisteredSource, route: str) -> Comparison:
+async def compare_route(
+    env: RunEnvironment,
+    source: RegisteredSource,
+    route: str,
+    recording: Recording = Recording.NONE,
+) -> Comparison:
     """Compare one route's list with the published documents.
 
     Raises SourceBusyError while a run of the source holds its lock and NothingCollectedError
@@ -136,7 +163,7 @@ async def compare_route(env: RunEnvironment, source: RegisteredSource, route: st
     if source_id is None:
         msg = f"{source.key} has collected nothing in this database, so there is nothing to compare"
         raise NothingCollectedError(msg)
-    result = Comparison(source.key, route, datetime.now(UTC))
+    result = Comparison(source.key, route, datetime.now(UTC), recording=recording)
     async with source_lock(env.engine, source_id, source.key):
         store = _KeepNothing()
         async with Fetcher(
@@ -155,8 +182,17 @@ async def compare_route(env: RunEnvironment, source: RegisteredSource, route: st
                 await session.execute(text("SET TRANSACTION READ ONLY"))
                 published = await _published(session, source_id, collector, route)
                 failures = await last_failures(session, source_id)
+                noted = await missing_documents(session, source_id)
             result.published = sum(document.covered for document in published.values())
-            await _Comparing(collector, route, published, failures, result).run()
+            comparing = _Comparing(collector, route, published, failures, result)
+            await comparing.run()
+            if recording is not Recording.NONE:
+                await comparing.note(noted)
+        if recording is Recording.WRITE and not result.problems:
+            async with env.session_factory.begin() as session:
+                await source_publish_lock(session, source_id)
+                await forget_missing(session, source_id, result.to_remove)
+                await record_missing(session, source_id, result.to_write, run_id=None)
     return result
 
 
@@ -215,6 +251,46 @@ class _Comparing:
             pass
         self._new()
         await self._gone()
+
+    async def note(self, noted: Sequence[str]) -> None:
+        """What `missing_version` should gain and lose, given the documents it names now."""
+        if self.result.problems:
+            return
+        described = {work: listed for work, listed in self.works.items() if listed is not None}
+        unlisted = {self.collector.work_of(document) for document in noted} - set(described)
+        try:
+            for batch in self._batches(sorted(unlisted)):
+                found = await self.collector.describe_works(batch)
+                described.update({work.work: work for work in found})
+        except (CollectorError, FetchError) as error:
+            self._ended("reading the works noted as missing", error)
+            return
+        for document in noted:
+            listed = described.get(self.collector.work_of(document))
+            if listed is not None and document not in listed.documents.values():
+                self.result.to_remove.append(document)
+        for item in (*self.result.of(State.MISSING), *self.result.of(State.REFUSED)):
+            listed = described[item.work]
+            if listed.version is None or not listed.law:
+                self.result.undated += 1
+                continue
+            document = listed.documents[item.language]
+            self.result.to_write.append(
+                Missing(
+                    native_id=document,
+                    work_native_id=listed.law,
+                    language=item.language,
+                    valid_from=listed.version.valid_from,
+                    name=listed.version.name,
+                    reason=self._reason(document),
+                )
+            )
+
+    def _reason(self, document: str) -> MissingReason:
+        failure = self.failures.get(document)
+        if failure is None:
+            return MissingReason.NOT_COLLECTED
+        return MissingReason.NOT_READABLE if failure.refused else MissingReason.NOT_DELIVERED
 
     def _ended(self, what: str, error: Exception) -> _AskingEndedError:
         self.result.problems.append(f"{what} failed, and nothing was asked after it: {error}")
@@ -337,6 +413,25 @@ def _explained(items: Sequence[Item]) -> str:
     return f"{len(items)} ({unexplained} unexplained)"
 
 
+def _recorded(result: Comparison) -> Iterator[str]:
+    """What `--record` did, or would do."""
+    if result.recording is Recording.NONE:
+        return
+    if result.problems:
+        yield "missing versions: nothing was written, because the comparison is incomplete"
+        return
+    dry = result.recording is Recording.DRY_RUN
+    yield f"missing versions {'it would write' if dry else 'written'}: {len(result.to_write)}"
+    yield f"missing versions {'it would remove' if dry else 'removed'}: {len(result.to_remove)}"
+    yield f"missing versions without a date, not written: {result.undated}"
+    for item in result.to_write:
+        starts, name = item.valid_from.isoformat(), item.name or ""
+        said = ("write", item.native_id, starts, name, item.reason.value)
+        yield "\t".join(map(one_line, said))
+    for document in result.to_remove:
+        yield f"remove\t{one_line(document)}"
+
+
 def report(result: Comparison, named_works: tuple[str, int]) -> Iterator[str]:
     """The comparison as `lawc compare` prints it: a summary, one tab-separated line an item
     (state, work, language, name, note), then the commands that collect what is missing.
@@ -366,6 +461,7 @@ def report(result: Comparison, named_works: tuple[str, int]) -> Iterator[str]:
         for item in result.of(state):
             said = (item.state, item.work, item.language, item.name, item.note)
             yield "\t".join(map(one_line, said))
+    yield from _recorded(result)
     route, longest = named_works
     named = {item.work for item in missing}
     if odd := {work for work in named if not work.isprintable()}:  # a line break, say

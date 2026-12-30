@@ -13,7 +13,7 @@ from datetime import date
 from itertools import batched
 from typing import Any, Self
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -66,7 +66,10 @@ def failed_versions(stats: Mapping[str, Any]) -> list[Missing]:
 async def record_missing(
     session: AsyncSession, source_id: int, missing: Iterable[Missing], *, run_id: int | None
 ) -> None:
-    """Add or update a row for each, then remove the rows of what the database holds."""
+    """Add or update a row for each, then remove the rows of what the database holds.
+
+    The caller holds the source's publish lock, so no document is stored in between.
+    `run_id` is the run that tried them; without one a row keeps the run it names."""
     rows = {
         item.native_id: {
             "source_id": source_id,
@@ -80,13 +83,14 @@ async def record_missing(
         }
         for item in missing
     }
-    changing = ("work_native_id", "language", "valid_from", "name", "reason", "run_id")
+    changing = ("work_native_id", "language", "valid_from", "name", "reason")
     for batch in batched(rows.values(), _BATCH, strict=False):
         statement = insert(MissingVersion).values(list(batch))
         await session.execute(
             statement.on_conflict_do_update(
                 index_elements=["source_id", "native_id"],
-                set_={column: statement.excluded[column] for column in changing},
+                set_={column: statement.excluded[column] for column in changing}
+                | {"run_id": func.coalesce(statement.excluded.run_id, MissingVersion.run_id)},
             )
         )
     held = (
@@ -104,3 +108,19 @@ async def record_missing(
         .where(MissingVersion.source_id == source_id, held.exists())
         .execution_options(synchronize_session=False)
     )
+
+
+async def missing_documents(session: AsyncSession, source_id: int) -> list[str]:
+    """The id of every document the source has a row for."""
+    query = select(MissingVersion.native_id).where(MissingVersion.source_id == source_id)
+    return list(await session.scalars(query.order_by(MissingVersion.native_id)))
+
+
+async def forget_missing(session: AsyncSession, source_id: int, documents: Iterable[str]) -> None:
+    """Remove the rows of documents that the source no longer offers."""
+    for batch in batched(documents, _BATCH, strict=False):
+        await session.execute(
+            delete(MissingVersion).where(
+                MissingVersion.source_id == source_id, MissingVersion.native_id.in_(batch)
+            )
+        )

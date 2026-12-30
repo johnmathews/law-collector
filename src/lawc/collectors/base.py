@@ -652,6 +652,15 @@ class CountsWorks(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class KnownVersion:
+    """Which version of its law a document is, as the source describes it (`KnowsVersions`)."""
+
+    valid_from: date
+    name: str | None = None
+    """What people call the version (a CELEX number)."""
+
+
+@dataclass(frozen=True, slots=True)
 class ListedWork:
     """What a run would collect of one work in a route's list (`ComparesWorks`)."""
 
@@ -663,6 +672,10 @@ class ListedWork:
     """The `expression_native_id` of the document in each language."""
     left_out: str | None = None
     """Why the work gives no document, when it gives none."""
+    law: str = ""
+    """The id of the law its documents belong to (`DocRef.native_id`), or empty."""
+    version: KnownVersion | None = None
+    """The version of that law it is; None when the source gives no date."""
 
 
 @runtime_checkable
@@ -751,15 +764,6 @@ class LooksBack(Protocol):
         """The documents of the works changed since `since`, the oldest change first, without
         the works that this collector's `discover` read already. It withdraws nothing."""
         ...
-
-
-@dataclass(frozen=True, slots=True)
-class KnownVersion:
-    """Which version of its law a document is, as the source describes it (`KnowsVersions`)."""
-
-    valid_from: date
-    name: str | None = None
-    """What people call the version (a CELEX number)."""
 
 
 @runtime_checkable

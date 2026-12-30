@@ -50,6 +50,7 @@ from lawc.db.models import (
     Work,
 )
 from lawc.db.models.fetch import FetchHost
+from lawc.db.models.missing import MissingReason, MissingVersion
 from lawc.db.models.staging import StagedItem
 from lawc.db.session import create_session_factory
 from lawc.fetch import ManualClock
@@ -297,9 +298,9 @@ Compare = Callable[..., Any]
 
 @pytest.fixture
 def compare(env: RunEnvironment, capsys: pytest.CaptureFixture[str]) -> Compare:
-    async def run(route: str = CONSOLIDATED) -> Report:
+    async def run(route: str = CONSOLIDATED, options: Sequence[str] = ()) -> Report:
         capsys.readouterr()
-        code = await cli.main_async(["compare", "eu_cellar", "--route", route])
+        code = await cli.main_async(["compare", "eu_cellar", "--route", route, *options])
         captured = capsys.readouterr()
         return Report(code, captured.out, captured.err)
 
@@ -932,3 +933,112 @@ async def test_a_bot_check_during_the_comparison_closes_the_portal(
         host = await session.get_one(FetchHost, EU_HOST)
     assert host.closed_at is not None
     assert host.closed_by == "lawc compare eu_cellar"
+
+
+# --- writing down what is missing (`--record`, W75) ----------------------------------------- #
+
+RECORD = ("--record",)
+DRY = ("--record", "--dry-run")
+
+
+async def noted(env: RunEnvironment) -> list[MissingVersion]:
+    async with env.session_factory() as session:
+        query = select(MissingVersion).order_by(MissingVersion.native_id)
+        return list(await session.scalars(query))
+
+
+async def test_record_writes_a_row_for_each_missing_or_refused_document(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    held, refused, failed, untried = (uuid(n) for n in range(1, 5))
+    versions = {
+        held: consolidation("02005R0396-20080410", "nl", date_consolidated=["2008-04-10"]),
+        refused: consolidation("02005R0396-20260819", "nl", date_consolidated=["2026-08-19"]),
+        failed: consolidation("02005R0396-20250101", "nl", date_consolidated=["2025-01-01"]),
+        untried: consolidation("02005R0396-20240101", "nl", date_consolidated=["2024-01-01"]),
+    }
+    portal.works(versions, listed=list(versions))
+    await published.work(held, versions[held], "nl")
+    stages = [[f"{refused}.nl", "parse", "d1"], [f"{failed}.nl", "fetch", "d2"]]
+    await published.run({"failed_expressions": stages})
+
+    report = await compare(options=DRY)
+    assert (report.code, await noted(env)) == (0, [])
+    assert "missing versions it would write: 3" in report.out
+    assert f"write\t{refused}.nl\t2026-08-19\t02005R0396-20260819\tnot_readable" in report.out
+
+    report = await compare(options=RECORD)
+    assert report.code == 0, report.err
+    assert "missing versions written: 3" in report.out
+    rows = await noted(env)
+    assert [(row.native_id, row.reason.value) for row in rows] == [
+        (f"{refused}.nl", "not_readable"),
+        (f"{failed}.nl", "not_delivered"),
+        (f"{untried}.nl", "not_collected"),
+    ]
+    assert {row.work_native_id for row in rows} == {"consolidated:32005R0396"}
+    assert (rows[0].valid_from, rows[0].name) == (date(2026, 8, 19), "02005R0396-20260819")
+    assert {(row.language, row.run_id) for row in rows} == {("nl", None)}
+
+
+async def test_a_row_goes_when_the_eu_no_longer_offers_the_document(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    """Listed without the language, or unknown to CELLAR: gone. A version that only left the
+    list (its law is no longer in force) still exists, and we still do not have it: it stays."""
+    listed, unknown, left = (uuid(n) for n in range(1, 4))
+    dates: dict[str, list[str]] = {"date_consolidated": ["2026-08-19"]}
+    portal.works(
+        {
+            listed: consolidation("02005R0396-20260819", "nl", **dates),
+            left: consolidation("02006R0001-20260819", "nl", **dates),
+        },
+        listed=[listed],
+    )
+    async with env.session_factory.begin() as session:
+        for document in (f"{listed}.de", f"{unknown}.nl", f"{left}.nl"):
+            session.add(
+                MissingVersion(
+                    source_id=published.source_id,
+                    native_id=document,
+                    work_native_id="consolidated:X",
+                    language=document[-2:],
+                    valid_from=DAY,
+                    reason=MissingReason.NOT_READABLE,
+                )
+            )
+
+    report = await compare(options=DRY)
+    assert "missing versions it would remove: 2" in report.out
+    assert f"remove\t{listed}.de" in report.out and f"remove\t{unknown}.nl" in report.out
+    assert len(await noted(env)) == 3
+
+    assert (await compare(options=RECORD)).code == 0
+    assert [row.native_id for row in await noted(env)] == [f"{listed}.nl", f"{left}.nl"]
+
+
+async def test_an_incomplete_comparison_writes_nothing(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    works = {uuid(1): consolidation("02005R0396-20260819", date_consolidated=["2026-08-19"])}
+    portal.works(works, listed=list(works))
+    portal.fail = lambda query: 500 if is_metadata(query) else None
+    report = await compare(options=RECORD)
+    assert report.code == 1
+    assert "nothing was written" in report.out
+    assert await noted(env) == []
+
+
+async def test_a_document_without_a_date_is_counted_and_not_written(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    works = {uuid(1): consolidation("02005R0396-20260819", "nl")}
+    portal.works(works, listed=list(works))
+    report = await compare(options=RECORD)
+    assert "without a date, not written: 1" in report.out
+    assert await noted(env) == []
+
+
+async def test_dry_run_needs_record(compare: Compare, published: Published) -> None:
+    report = await compare(options=("--dry-run",))
+    assert (report.code, "goes with --record" in report.err) == (2, True)

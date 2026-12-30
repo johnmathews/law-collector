@@ -227,12 +227,15 @@ def known_version(ref: DocRef) -> KnownVersion | None:
     cls, metadata = ref.hints.get("class"), ref.hints.get("metadata")
     if not isinstance(cls, str) or not isinstance(metadata, dict):
         return None
-    described = cast(Metadata, metadata)
+    return version_from(cls, cast(Metadata, metadata))
+
+
+def version_from(cls: str, metadata: Metadata) -> KnownVersion | None:
     try:
-        valid_from, _ = _valid_from(cls, described, {})
+        valid_from, _ = _valid_from(cls, metadata, {})
     except ParseError:
         return None
-    return KnownVersion(valid_from, _first(described, "celex"))
+    return KnownVersion(valid_from, _first(metadata, "celex"))
 
 
 def _authentic_url(cls: str, metadata: Metadata, code: str) -> str | None:
