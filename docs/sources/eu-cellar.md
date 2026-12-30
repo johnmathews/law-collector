@@ -666,9 +666,12 @@ files.
 - **Run 62** (2026-12-30): the works changed from 2026-12-15 to 2026-12-20, through the `sparql` route.
   1,362 documents, none failed: 66 new, 54 with new metadata, the rest unchanged. Run 60 tried the
   route first on one day, 2026-12-25: 8 documents, all unchanged.
-- **Run 63** (2026-12-30): the same from 2026-12-21 to 2026-12-29. @@FIGURES OF RUN 63@@
-- **Run @@N@@** (`lawc run eu_cellar --since 2026-12-29T00:00:00+00:00`): the same route as the daily
-  run, with the first look-back (section 3.1): @@FIGURES OF RUN N@@
+- **Run 63** (2026-12-30): the same from 2026-12-21 to 2026-12-29. 1,396 documents: 768 of
+  203 new laws, 24 new versions, 3 corrected texts, 97 with new metadata, 504 unchanged. 28 more
+  failed, of 7 acts: CELLAR gives no date yet for the start of their validity. The look-back
+  (section 3.1) collects them once it does.
+- **Run 64** (`lawc run eu_cellar --since 2026-12-29T00:00:00+00:00`): the same route as the daily
+  run, with the first look-back (section 3.1): @@FIGURES OF RUN 64@@
 
 No request was blocked in any of them.
 
@@ -692,14 +695,14 @@ Nothing asks for them again until CELLAR changes the work, or until someone runs
 `lawc backfill --works` (section 4.3). The large ones need a change of the reader first.
 
 **The switch-on.** `enabled = true` from 2026-12-30: the worker runs `feed` at 07:15 Amsterdam time
-every day. The first scheduled run, on 2026-12-31, reads from run @@N@@'s start less 48 hours:
-@@SINCE@@. A backfill does not move that start; run 4 of 2026-12-17 was the last publishable run
+every day. The first scheduled run, on 2026-12-31, reads from run 64's start less 48 hours:
+2026-12-28 14:47 CET. A backfill does not move that start; run 4 of 2026-12-17 was the last publishable run
 that was none.
 
 **A later re-parse stays possible.** This collector never withdraws, so its daily runs never close
 the way to `lawc reparse` (section 4.2), as they do for nl_bwb and nl_op.
 
-**The stale alert** counts from the end of the latest publishable run, run @@N@@'s:
+**The stale alert** counts from the end of the latest publishable run, run 64's:
 `law-collector: source stale` would fire 36 hours later, after the first scheduled run.
 
 ## 5. From a Formex or XHTML file to a document

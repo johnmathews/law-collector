@@ -10,8 +10,8 @@ John decided on 2026-12-29: the EU goes on daily without asking again, once the 
 
 ## 2. What was checked
 
-- **Every catch-up run is published and checked:** runs 58 to 62, @@63 AND N@@. None was held, and none met a 403, a 429 or a bot check. In run 59 CELLAR answered HTTP 500 often enough that the pace went from 40 to 20 requests a minute for an hour, as it should.
-- **The start of the first scheduled run** is @@SINCE@@: run @@N@@'s start less 48 hours, read from the live database after that run. Before it, the last publishable run that was no backfill was run 4 of 2026-12-17.
+- **Every catch-up run is published and checked:** runs 58 to 64. None was held, and none met a 403, a 429 or a bot check. In run 59 CELLAR answered HTTP 500 often enough that the pace went from 40 to 20 requests a minute for an hour, as it should.
+- **The start of the first scheduled run** is 2026-12-28 14:47 CET: run 64's start less 48 hours, read from the live database after that run. Before it, the last publishable run that was no backfill was run 4 of 2026-12-17.
 - **The recount.** Every Formex file of the backfill was read again with today's reader and compared, provision by provision, with the hashes in the database: 158,024 of 158,036 are equal. The other 12, of 3 acts, keep an older text, because today's reader refuses their files. The rest of the 211,920 published EU documents were read by today's reader in runs 51, 55, 58 and 59. The 34,563 documents of run 55 were also compared text by text. 335 differ from what was staged, all through the storage's own clean-up (Unicode form, invisible characters).
 
 ## 3. The points that waited for the switch-on

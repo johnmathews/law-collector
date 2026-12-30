@@ -137,7 +137,7 @@ The 28-day baseline takes over once the source has history.
      no such run at all it reads only `initial_lookback_days`, and what changed in between
      is never collected. nl_op's catch-up run 32 (`event-files`) was that anchor
      ([nl_op §4.1](nl-op.md#41-the-backfill-and-the-switch-on)), and eu_cellar's was
-     run @@N@@ (`feed`).
+     run 64 (`feed`).
    - Name what is still missing, with the reason. For eu_cellar, §4.6 lists 425 documents. The
      source itself cannot deliver 15 of them, in 8 consolidated texts: CELLAR answers HTTP 500.
 2. Check the source's coverage page in the API guides: `docs-site/build.py`
