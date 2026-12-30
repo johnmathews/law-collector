@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from lawc.collectors.base import NormalizedDocument, RawSnapshot
 from lawc.db.models import Expression, ProvisionVersion, RunVerdict
+from lawc.db.models.missing import MissingReason, MissingVersion
 from lawc.db.models.staging import StagedItem
 from lawc.pipeline import PublishOutcome
 
@@ -262,6 +263,32 @@ async def test_a_kept_text_keeps_its_time_so_a_newer_one_still_replaces_it(
 
     outcome = await harness.publish(held)
     assert (outcome.changes.stale, outcome.changes.corrections) == (0, 1)
+
+
+async def test_a_version_whose_text_is_kept_is_not_missing(harness: "PipelineHarness") -> None:
+    """The text and its time stay those of the Formex. The document is ours all the same, so a
+    notice that names it goes, and that of another version stays (W75)."""
+    await harness.publish_items(item(harness, file("formex"), WORK, later=False))
+    source_id = await harness.source_id()
+    async with harness.env.session_factory.begin() as session:
+        for document in ("A@1", "A@2"):
+            session.add(
+                MissingVersion(
+                    source_id=source_id,
+                    native_id=document,
+                    work_native_id="A",
+                    language="nl",
+                    valid_from=FULL["valid_from"],
+                    reason=MissingReason.NOT_DELIVERED,
+                )
+            )
+    kept = await harness.publish_items(item(harness, file("xhtml"), WORK, SECOND, text="XHTML."))
+    async with harness.env.session_factory() as session:
+        row = (await session.scalars(select(Expression))).one()
+        missing = list(await session.scalars(select(MissingVersion.native_id)))
+    assert kept.changes.as_json()["kept_texts"] == ["A@1"]
+    assert (row.source_format, row.retrieved_at) == ("formex", harness.now)
+    assert missing == ["A@2"]
 
 
 @pytest.mark.parametrize(("old", "new"), [("xhtml", "xhtml"), ("xhtml", "formex")])

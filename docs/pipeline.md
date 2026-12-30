@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([left out](../tests/pipeline/test_apply_unstated.py), [missing versions](../tests/pipeline/test_missing_versions.py)); 2026-12-29 ([the hold rule](../tests/pipeline/test_verdicts.py), [refused documents](../tests/runs/test_refused_documents.py), [the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([left out](../tests/pipeline/test_apply_unstated.py), [missing](../tests/pipeline/test_missing_versions.py)); 2026-12-29 ([holds](../tests/pipeline/test_verdicts.py), [refusals](../tests/runs/test_refused_documents.py), [e2e](../tests/e2e/test_no_false_changes.py), [restores](../tests/pipeline/test_apply_restore.py), [memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
