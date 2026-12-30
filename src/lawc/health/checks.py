@@ -18,12 +18,13 @@ exactly when `hold_rule` says so and no earlier rule objects.
 """
 
 import calendar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Self
 
 from lawc.config import Settings, get_settings
 from lawc.db.models import RunKind, RunVerdict
+from lawc.health.known_again import described, marks
 from lawc.health.signals import Baseline, Signals, VolumeBasis, VolumeSignal, measure
 from lawc.health.thresholds import HealthThresholds
 from lawc.pipeline.verdicts import (
@@ -137,27 +138,14 @@ def _thin(volume: VolumeSignal, baseline: Baseline, thresholds: HealthThresholds
     )
 
 
-def _volume(
-    review: RunScreening, signals: Signals, baseline: Baseline, thresholds: HealthThresholds
-) -> list[Finding]:
+def _volume(review: RunScreening, signals: Signals) -> list[Finding]:
+    """Only `source.toml` says how few documents are too few. A comparison with earlier days
+    cannot: it stopped ordinary quiet days, and let half a day pass (docs/health.md §4)."""
     volume = signals.volume
     key = review.run.source_key
-    if volume.basis is VolumeBasis.BAND and volume.volume < volume.band[0]:
-        reason = (
-            f"volume {volume.volume} is below {key}'s volume_min of {volume.band[0]} "
-            f"({_thin(volume, baseline, thresholds)})"
-        )
-        return [Finding(Check.VOLUME, RunVerdict.QUARANTINED, reason)]
-    if volume.basis is not VolumeBasis.BASELINE or volume.median is None:
+    if volume.basis is VolumeBasis.SKIPPED or volume.volume >= volume.band[0]:
         return []
-    score = volume.score if volume.score is not None else 0.0
-    if volume.volume >= thresholds.volume_min_ratio * volume.median or score > -thresholds.volume_z:
-        return []
-    reason = (
-        f"volume {volume.volume} is below {thresholds.volume_min_ratio:.0%} of the median "
-        f"{volume.median:g} of the last {volume.samples} {_weekday(baseline)} runs (robust "
-        f"score {score:.1f}, limit -{thresholds.volume_z:g})"
-    )
+    reason = f"volume {volume.volume} is below {key}'s volume_min of {volume.band[0]}"
     return [Finding(Check.VOLUME, RunVerdict.QUARANTINED, reason)]
 
 
@@ -211,7 +199,7 @@ def _health(
                 transient=signals.transient,
             )
         )
-    found += _volume(review, signals, baseline, thresholds)
+    found += _volume(review, signals)
     return found
 
 
@@ -371,8 +359,9 @@ def assess(
         verdict = _publishable(review, signals, baseline, thresholds)
     else:
         causes = next(found for rule, found in rules if rule(review) == verdict)
+    short = marks(review.run, baseline.known, thresholds)
     return Assessment(
-        verdict=verdict,
+        verdict=replace(verdict, reason=verdict.reason + described(short), marks=short),
         signals=signals,
         findings=tuple(finding for _, found in rules for finding in found),
         causes=tuple(causes),

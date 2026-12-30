@@ -13,6 +13,7 @@ from statistics import median as _median
 from typing import Any
 
 from lawc.db.models import RunKind
+from lawc.health.known_again import KnownAgain
 from lawc.health.thresholds import HealthThresholds
 from lawc.pipeline.verdicts import RunScreening
 
@@ -46,7 +47,8 @@ class Baseline:
     `volumes` are those of the comparable earlier runs, one a day (section 4 of the doc);
     `weekday` is the run's weekday in the source's timezone (0 is Monday); `days` the
     window looked back over. `last_good_at` is when the source's latest publishable run
-    (other than this one) finished, and `run_finished_at` when this run finished.
+    (other than this one) finished, and `run_finished_at` when this run finished. `known`:
+    the documents of earlier runs that this run had to list again.
     """
 
     volumes: tuple[int, ...] = ()
@@ -54,6 +56,7 @@ class Baseline:
     days: int = 28
     last_good_at: datetime | None = None
     run_finished_at: datetime | None = None
+    known: KnownAgain = field(default_factory=KnownAgain)
 
 
 class VolumeBasis(StrEnum):

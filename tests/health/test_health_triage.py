@@ -49,7 +49,7 @@ def test_drift_quarantines_tries_the_fallback_and_opens_an_incident(
 ) -> None:
     blank = make_stats(blank={"provisions.text": 500})
     assert _actions(make_review(stats=blank)) == DRIFT
-    assert _actions(make_review(volume=50)) == DRIFT
+    assert _actions(make_review(volume=50, volume_min=60)) == DRIFT
     assert _actions(make_review(stats=make_stats(schema_drift={"toy-3": 1}))) == DRIFT
     crashed = make_review(status=RunStatus.FAILED, error="KeyError: 'items'")
     assert _actions(crashed) == DRIFT

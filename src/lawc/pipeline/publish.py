@@ -314,7 +314,7 @@ async def _record(
     Returns the number of events written and the run's `finished_at`, which the
     last-good gauge takes once the transaction commits.
     """
-    stats = {**run.stats, "publish": changes.as_json()}
+    stats = {**run.stats, **verdict.marks, "publish": changes.as_json()}
     finished_at: datetime | None = await session.scalar(
         update(Run)
         .where(Run.id == run.id)

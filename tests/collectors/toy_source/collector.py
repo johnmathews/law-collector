@@ -68,6 +68,7 @@ class ToyCollector(BaseCollector):
                     language=item.get("language"),
                     hints={key: item[key] for key in ("starts", "name") if key in item},
                     sha256=item.get("sha256"),
+                    source_modified=item.get("modified"),
                     route=route,
                 )
 

@@ -15,8 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc.collectors.source_config import SourceConfig
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict
+from lawc.health.known_again import load_known_again
 from lawc.health.signals import Baseline
 from lawc.pipeline.verdicts import RunFacts
+from lawc.runs.service import SHORT
 
 
 async def load_baseline(
@@ -38,6 +40,7 @@ async def load_baseline(
             Run.status == RunStatus.SUCCEEDED,
             Run.verdict == RunVerdict.PUBLISHABLE,
             Run.kind != RunKind.BACKFILL,
+            Run.stats[SHORT].is_(None),  # it got too little: no measure of an ordinary day
             Run.started_at >= started_at - timedelta(days=days),
             Run.started_at < started_at,
         )
@@ -58,4 +61,5 @@ async def load_baseline(
         days=days,
         last_good_at=last_good_at,
         run_finished_at=this.finished_at,
+        known=await load_known_again(session, run, timedelta(hours=config.schedule.overlap_hours)),
     )

@@ -37,7 +37,7 @@ def _cases(stats: MakeStats) -> dict[Check, dict[str, Any]]:
             "failed": 50,
             "stats": stats(documents=50, outcomes={"ok": 51, "error": 50}, failures={"fetch": 50}),
         },
-        Check.VOLUME: {"volume": 1},
+        Check.VOLUME: {"volume": 1, "volume_min": 60},
         Check.UNVERIFIED: {"stats": stats() | {"unverified": 40}},
         Check.HOLD: {"changed": 900},
     }

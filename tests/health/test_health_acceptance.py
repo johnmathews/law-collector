@@ -1,7 +1,8 @@
 """W10's acceptance criteria: the verdict for four synthetic runs, and a busy day.
 
 - healthy: `publishable`
-- volume halved: `quarantined`
+- volume halved: `publishable`, for a quiet day looks the same (W77); what tells them apart is
+  in `test_health_short_runs.py`
 - all required field values blank: `quarantined`
 - WAF responses: `blocked`
 - a legitimate busy day of four times the median volume, field rates intact: `publishable`
@@ -40,10 +41,10 @@ def test_a_healthy_run_is_publishable(make_review: "MakeReview") -> None:
     assert "median 100" in assessment.verdict.reason
 
 
-def test_a_run_with_half_the_volume_is_quarantined(make_review: "MakeReview") -> None:
+def test_a_run_with_half_the_volume_is_publishable(make_review: "MakeReview") -> None:
     assessment = assess(make_review(volume=50), BASELINE)
-    assert assessment.verdict.verdict is RunVerdict.QUARANTINED
-    assert "volume 50" in assessment.verdict.reason
+    assert assessment.verdict.verdict is RunVerdict.PUBLISHABLE
+    assert "50 documents" in assessment.verdict.reason
     assert "median 100" in assessment.verdict.reason
 
 
@@ -85,7 +86,7 @@ def test_a_busy_day_of_four_times_the_median_is_publishable(make_review: "MakeRe
     ("case", "expected"),
     [
         ("healthy", RunVerdict.PUBLISHABLE),
-        ("halved", RunVerdict.QUARANTINED),
+        ("halved", RunVerdict.PUBLISHABLE),
         ("all-blank", RunVerdict.QUARANTINED),
         ("waf", RunVerdict.BLOCKED),
         ("busy-day", RunVerdict.PUBLISHABLE),

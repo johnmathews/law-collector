@@ -133,7 +133,12 @@ UNVERIFIED = PromCounter(
     "file it serves (a stale declaration).",
     ["source"],
 )
+SHORT = "short"
+"""The `run.stats` key of a run that got too little (`lawc.health.known_again`): what it found
+is published, and the next run reads its days again."""
 MAX_FAILED_DOCUMENTS = 50
+MAX_LISTED = 5_000
+"""Ids that a run's row keeps of what it listed, of each of the two kinds (`_Tally.listed`)."""
 MAX_FAILED_SNAPSHOTS = 10_000
 """Parse failures whose `(expression_native_id, raw_sha256)` a run keeps for a re-parse."""
 NO_SUCH_FILE = frozenset({404, 406, 410})
@@ -319,6 +324,11 @@ class _Tally:
     run_id: int
     sink: DocumentSink | None
     seen: set[tuple[str, str, str | None, str | None, str | None]] = field(default_factory=set)
+    recent: datetime | None = None
+    """For a run that is no backfill: the next run reads what changed since then again."""
+    again: list[str] = field(default_factory=list)
+    other: list[str] = field(default_factory=list)
+    """What the run listed: the documents that changed since `recent`, and the others."""
     discovered: int = 0
     duplicates: int = 0
     fetched: int = 0
@@ -345,6 +355,20 @@ class _Tally:
     blank_max: float | None = None
     """Only for a look-back: the highest share of blank values in a required field. A document
     over it, or with an unknown schema version, is left out: it would keep the run back."""
+
+    def _note_listed(self, ref: DocRef) -> None:
+        if self.recent is not None:
+            changed = ref.source_modified
+            due = changed is not None and changed >= self.recent
+            (self.again if due else self.other).append(ref.expression_native_id or ref.native_id)
+
+    def listed(self) -> dict[str, Any]:
+        """For the run's row: the health rules compare the next run's list with it."""
+        return {
+            "again": self.again[:MAX_LISTED],
+            "other": self.other[:MAX_LISTED],
+            "cut": max(len(self.again), len(self.other)) > MAX_LISTED,
+        }
 
     @property
     def failed(self) -> int:
@@ -492,6 +516,7 @@ class _Tally:
             return
         self.seen.add(ref.dedup_key)
         self.discovered += 1
+        self._note_listed(ref)
         if ref.kind is DocRefKind.WITHDRAWN:
             self.withdrawn += 1
             if not self.source.collector_class.emits_withdrawals:
@@ -717,7 +742,8 @@ async def discovery_start(
     Only a succeeded run through the collector's primary route counts (with `published`,
     only a publishable one), never a backfill. Another route can miss what only the
     primary lists, so its runs do not move the start: the next primary run reads those
-    days again. A run without a recorded route went through the primary.
+    days again. A run without a recorded route went through the primary. Nor does a run that
+    got too little move it (`lawc.health.known_again`).
 
     Without a primary run, the source's first run on any route is the anchor; without any
     run, the start is `initial_lookback_days` ago. Reads only.
@@ -727,7 +753,9 @@ async def discovery_start(
     route = Run.stats["route"].astext
     query = (
         select(
-            func.max(Run.started_at).filter(or_(route.is_(None), route == primary)),
+            func.max(Run.started_at).filter(
+                or_(route.is_(None), route == primary), Run.stats[SHORT].is_(None)
+            ),
             func.min(Run.started_at),
         )
         .join(Source, Source.id == Run.source_id)
@@ -818,6 +846,8 @@ def _stats(
     }
     if works is not None:
         stats["works"] = list(works)
+    if tally.recent is not None:
+        stats["listed"] = storable(tally.listed())
     if http is not None:  # whichever request was refused, a document's or a list's
         by_host = http.outcomes_by_host.items()
         closed = [host for host, counts in by_host if counts[FetchOutcome.BLOCKED.value]]
@@ -1060,6 +1090,8 @@ async def run_source(
         )
         still_ours = partial(_still_ours, env, lock, run_id)
         tally = _Tally(source=source, run_id=run_id, sink=sink, still_ours=still_ours)
+        if kind is not RunKind.BACKFILL:
+            tally.recent = datetime.now(UTC) - timedelta(hours=source.config.schedule.overlap_hours)
         http: SourceHttp | None = None
         collector: BaseCollector | None = None
         looked: dict[str, Any] = {}
@@ -1157,6 +1189,7 @@ async def run_source(
 
 __all__ = [
     "PARSE_STAGES",
+    "SHORT",
     "CollectingSink",
     "DocumentRefusedError",
     "DocumentSink",

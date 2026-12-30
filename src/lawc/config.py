@@ -137,8 +137,11 @@ class Settings(GateSettings):
     # Health checks (W10): what makes a run quarantined. docs/health.md §4 and §5 explain each.
     health_baseline_days: int = Field(default=28, ge=1)
     health_baseline_min_runs: int = Field(default=3, ge=1)
-    health_volume_min_ratio: float = Field(default=0.6, gt=0, lt=1)
     health_volume_z: float = Field(default=3.5, gt=0)
+    # A run must list again what earlier runs listed in the hours it reads twice (W77).
+    health_known_again_due_min: int = Field(default=20, ge=1)
+    health_known_again_ratio_min: float = Field(default=0.8, gt=0, le=1)
+    health_start_days_max: int = Field(default=7, ge=1)
     health_null_rate_max: float = Field(default=0.2, ge=0, lt=1)
     health_parse_failure_rate_max: float = Field(default=0.05, ge=0, lt=1)
     health_fetch_failure_rate_max: float = Field(default=0.2, ge=0, lt=1)

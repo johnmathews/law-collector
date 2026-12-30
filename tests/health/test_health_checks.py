@@ -25,7 +25,9 @@ def test_blocked_wins_over_every_other_check(
     make_review: "MakeReview", make_stats: "MakeStats"
 ) -> None:
     stats = make_stats(documents=40, blank=ALL_BLANK, outcomes={"ok": 40, "blocked": 1})
-    review = make_review(volume=40, status=RunStatus.FAILED, error="blocked", stats=stats)
+    review = make_review(
+        volume=40, volume_min=60, status=RunStatus.FAILED, error="blocked", stats=stats
+    )
     assessment = assess(review, BASELINE)
     assert assessment.verdict.verdict is RunVerdict.BLOCKED
     assert {Check.BLOCKED, Check.COMPLETION, Check.NULL_RATE, Check.VOLUME} <= _checks(assessment)
@@ -73,7 +75,7 @@ def test_every_failed_check_is_named_in_the_reason(
         failures={"parse": 10},
         schema_drift={"toy-3": 40},
     )
-    review = make_review(volume=50, fetched=50, parsed=40, failed=10, stats=stats)
+    review = make_review(volume=50, volume_min=60, fetched=50, parsed=40, failed=10, stats=stats)
     assessment = assess(review, BASELINE)
     reason = assessment.verdict.reason
     assert assessment.verdict.verdict is RunVerdict.QUARANTINED
@@ -166,7 +168,7 @@ def test_fetch_failures_above_the_limit_quarantine(
     assert finding.transient
 
 
-def test_the_band_applies_until_the_baseline_has_enough_runs(
+def test_the_floor_of_a_source_always_applies_and_its_ceiling_only_names_a_busy_day(
     make_review: "MakeReview", toy: RegisteredSource
 ) -> None:
     health = Health(volume_min=50, volume_max=200, required_fields=("expression.title",))
@@ -175,10 +177,12 @@ def test_the_band_applies_until_the_baseline_has_enough_runs(
     low = assess(make_review(volume=40, config=config), thin)
     assert low.verdict.verdict is RunVerdict.QUARANTINED
     assert "below toy_source's volume_min of 50" in low.verdict.reason
-    assert "2 of the 3" in low.verdict.reason
+    enough = Baseline(volumes=(40, 41, 39), weekday=0)
+    assert assess(make_review(volume=40, config=config), enough).verdict == low.verdict
     high = assess(make_review(volume=500, config=config), thin)
     assert high.verdict.verdict is RunVerdict.PUBLISHABLE
     assert "above toy_source's volume_max of 200" in high.verdict.reason
+    assert "2 of the 3" in high.verdict.reason
 
 
 def test_a_backfill_is_not_judged_on_its_volume(make_review: "MakeReview") -> None:
@@ -197,7 +201,8 @@ def test_a_small_dip_is_publishable_and_says_what_was_compared(make_review: "Mak
     assert assessment.findings == ()
 
 
-def test_thresholds_can_be_tuned(make_review: "MakeReview") -> None:
-    lenient = HealthThresholds(volume_min_ratio=0.4)
-    assert assess(make_review(volume=50), BASELINE, lenient).verdict.verdict == "publishable"
-    assert assess(make_review(volume=30), BASELINE, lenient).verdict.verdict == "quarantined"
+def test_thresholds_can_be_tuned(make_review: "MakeReview", make_stats: "MakeStats") -> None:
+    review = make_review(volume=100, stats=make_stats(blank={"expression.title": 40}))
+    assert assess(review, BASELINE).verdict.verdict == "quarantined"
+    lenient = HealthThresholds(null_rate_max=0.5)
+    assert assess(review, BASELINE, lenient).verdict.verdict == "publishable"
