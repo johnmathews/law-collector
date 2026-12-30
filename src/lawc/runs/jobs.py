@@ -688,6 +688,7 @@ def create_app(
     webhooks: RuntimeFactory | None = None,
     healer: HealerFactory | None = None,
     maintenance: Maintenance | None = None,
+    schedule_sources: bool = True,
 ) -> RunApp:
     """The app with its tasks and one periodic job per enabled source.
 
@@ -699,7 +700,8 @@ def create_app(
     tasks their runtime, and gives a `HealthEvaluator` without a hook the one that queues
     the triage job; without it the healer's tasks are registered but nothing queues them.
     `maintenance` gives the housekeeping tasks what they use and schedules them; without
-    it they are registered but nothing schedules them.
+    it they are registered but nothing schedules them. Without `schedule_sources` (a local
+    stack) no source gets its periodic job; a run that is asked for still works.
     """
     app = RunApp(connector=PsycopgConnector(conninfo=conninfo), registry=registry)
     provider = verdicts if verdicts is not None else default_verdict_provider()
@@ -784,7 +786,7 @@ def create_app(
         log.info("scheduled run due", extra={"source": source, "timestamp": timestamp})
         return await _run(context, source, RunKind.SCHEDULED)
 
-    for registered in registry.enabled():
+    for registered in registry.enabled() if schedule_sources else ():
         schedule = registered.config.schedule
         app.periodic(
             cron=schedule.cron,

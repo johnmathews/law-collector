@@ -346,14 +346,58 @@ class NormalizedProvision(BaseModel):
     text: str
 
 
+TEXT = "text"
+"""In `NormalizedDocument.unstated`: the file is a second choice, for want of a better format."""
+KEEPABLE = frozenset(
+    {
+        "title",
+        "valid_from",
+        "valid_to",
+        "efficacy_from",
+        "efficacy_to",
+        "published_on",
+        "gazette_ref",
+        "source_declared",
+        "authentic_url",
+    }
+)
+"""The fields of an expression that `NormalizedDocument.unstated` may name, beside `TEXT`."""
+
+
 class NormalizedDocument(BaseModel):
-    """What `parse` returns: one expression of one work, with its provisions in order."""
+    """What `parse` returns: one expression of one work, with its provisions in order.
+
+    `unstated` names the fields that the source's answer left out, or may have given in
+    part, for a source whose answers are incomplete for a time (eu_cellar). Publishing then
+    keeps the published value (`lawc.pipeline.apply`). Every other source leaves it empty:
+    there a value that is gone was taken away. A name is `expression.<field>`,
+    `expression.metadata.<key>` or `work.metadata.<key>`. It also names a field that holds a
+    second choice, such as a start date taken from the document's date.
+
+    Three names have a rule of their own in publishing. `expression.published_on` with a
+    value is the first of a list that may be short, so the earlier date stays.
+    `expression.valid_from` (with `source_declared`) follows it. `expression.text` keeps a
+    published text that was read from a file of another format.
+    """
 
     model_config = _FROZEN
 
     work: NormalizedWork
     expression: NormalizedExpression
     provisions: tuple[NormalizedProvision, ...]
+    unstated: tuple[str, ...] = Field(default=(), exclude_if=lambda names: not names)
+
+    @field_validator("unstated")
+    @classmethod
+    def _unstated_can_be_kept(cls, names: tuple[str, ...]) -> tuple[str, ...]:
+        for name in names:
+            owner, _, rest = name.partition(".")
+            key = rest.removeprefix("metadata.")
+            in_metadata = owner in ("expression", "work") and key != rest and key != ""
+            if not in_metadata and not (owner == "expression" and rest in KEEPABLE | {TEXT}):
+                msg = f"unstated names {name!r}, which is no field that can be kept"
+                raise ValueError(msg)
+        return names
 
     @field_validator("provisions")
     @classmethod
@@ -692,6 +736,9 @@ class LookBackBatch:
     aliases: Mapping[str, tuple[str, str]] = field(default_factory=dict)
     """Per `expression_native_id`, an alias (scheme and value) that `parse` gives the work
     and that stays when the source puts the document under another work."""
+    second_choice: Collection[str] = ()
+    """The documents, by `expression_native_id`, for which the source lists only a file that
+    does not replace a better one (`NormalizedDocument.unstated`, `expression.text`)."""
 
 
 @runtime_checkable

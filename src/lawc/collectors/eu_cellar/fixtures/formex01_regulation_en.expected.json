@@ -171,5 +171,11 @@
       "heading": "ANNEX",
       "text": "QUANTITATIVE LIMITS\n(tonnes)\nProducts | 2004\nSA (flat products)\nSA1 (coils) | 55228\nSA1a (coils for re-rolling) | 5500\nSA2 (heavy plate) | 852\nSA3 (other flat products) | 80082"
     }
+  ],
+  "unstated": [
+    "work.metadata.titles",
+    "work.metadata.languages",
+    "expression.published_on",
+    "expression.valid_from"
   ]
 }

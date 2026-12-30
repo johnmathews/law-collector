@@ -12,6 +12,7 @@ import tracemalloc
 import zipfile
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import JsonValue
@@ -761,3 +762,107 @@ def test_pin_the_fixture_references_point_at_cellar_content_negotiation() -> Non
         assert ref.url.startswith("https://publications.europa.eu/resource/cellar/")
         assert "eur-lex" not in meta["source_url"]
         assert datetime.fromisoformat(meta["retrieved_at"]).tzinfo == UTC
+
+
+# --- what the answer left out (W78) ---------------------------------------------------- #
+
+ALWAYS = ("work.metadata.titles", "work.metadata.languages")
+"""How many titles a law has is not known, so its titles are always joined."""
+
+
+def unstated(case: str, *without: str) -> set[str]:
+    """The fields that the reader calls unstated when the metadata lacks the keys `without`."""
+    hints = dict(snapshot(case).ref.hints)
+    metadata = hints["metadata"]
+    assert isinstance(metadata, dict)
+    hints["metadata"] = {key: value for key, value in metadata.items() if key not in without}
+    document = parse(case, hints=hints)
+    assert set(ALWAYS) <= set(document.unstated)
+    return set(document.unstated) - set(ALWAYS)
+
+
+@pytest.mark.parametrize(
+    ("without", "fields"),
+    [
+        ("celex", {"work.metadata.celex"}),
+        ("sector", {"work.metadata.sector"}),
+        ("title", {"expression.title"}),
+        ("date_document", {"work.metadata.date_document"}),
+        ("date_entry_into_force", {"work.metadata.dates_entry_into_force"}),
+        ("date_end_of_validity", {"expression.valid_to"}),
+        ("eli", {"expression.authentic_url"}),
+    ],
+)
+def test_an_act_names_what_its_answer_left_out(without: str, fields: set[str]) -> None:
+    assert unstated("gdpr_en", without) == unstated("gdpr_en") | fields
+    assert not fields & unstated("gdpr_en")
+
+
+DATES = {"expression.published_on", "expression.valid_from"}
+
+
+def test_the_dates_of_an_act_that_can_have_two_issues_are_always_named() -> None:
+    """778 older acts have more than one issue date. One date does not say that it is the first."""
+    assert unstated("gdpr_en") >= DATES
+    assert unstated("gdpr_en", "issue_date") >= DATES
+
+
+def test_an_oj_act_names_its_dates_only_without_its_publication_date() -> None:
+    assert not DATES & unstated("oj_c_notice_en")
+    assert unstated("oj_c_notice_en", "date_publication") >= DATES
+
+
+def test_an_issue_date_is_no_publication_date_of_an_oj_act() -> None:
+    hints: Any = json.loads(json.dumps(snapshot("oj_c_notice_en").ref.hints))
+    del hints["metadata"]["date_publication"]
+    hints["metadata"]["issue_date"] = ["2026-12-09"]
+    expression = parse("oj_c_notice_en", hints=hints).expression
+    assert (expression.published_on, expression.valid_from) == (None, date(2026, 12, 9))
+
+
+def test_an_xhtml_file_is_named_as_a_second_choice() -> None:
+    of_the_file = {f"expression.metadata.{k}" for k in ("format", "schema_file")}
+    assert unstated("oj_c_notice_xhtml") >= {"expression.text", *of_the_file}
+    assert "expression.text" not in unstated("oj_c_notice_en")
+
+
+def test_a_reference_from_the_identifiers_is_only_a_second_choice() -> None:
+    assert "expression.gazette_ref" in unstated("oj_c_notice_en", "oj_reference")
+    assert "expression.gazette_ref" not in unstated("oj_c_notice_en")
+
+
+def test_an_open_end_that_is_written_out_is_stated() -> None:
+    """9999-12-31: the act has no end. Without the key, the end is unknown."""
+    document = parse("gdpr_en")
+    assert document.expression.valid_to is None
+    assert "expression.valid_to" not in document.unstated
+
+
+def test_an_oj_act_names_its_reference_and_series() -> None:
+    case, names = "oj_c_notice_en", {"expression.gazette_ref", "work.metadata.oj_collection"}
+    assert names <= unstated(case, "oj_reference", "id_document", "oj_collection")
+    assert not names & unstated(case)
+
+
+def test_a_consolidation_names_its_own_fields() -> None:
+    case = "gdpr_consolidated_en"
+    assert unstated(case) == set()
+    keys = (
+        "celex",
+        "eli",
+        "id_document",
+        "date_consolidated",
+        "based_on_eli",
+        "consolidates_celex",
+    )
+    assert unstated(case, *keys) == {
+        "expression.metadata.celex",
+        "expression.metadata.eli",
+        "expression.metadata.consolidation_number",
+        "expression.metadata.consolidation_date",
+        "expression.metadata.amending_acts",
+        "expression.authentic_url",
+        "expression.valid_from",
+        "expression.source_declared",
+        "work.metadata.base_act",
+    }

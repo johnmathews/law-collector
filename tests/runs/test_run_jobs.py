@@ -23,6 +23,7 @@ from procrastinate import exceptions
 from procrastinate.jobs import Job, Status
 from prometheus_client import CollectorRegistry
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from lawc.collectors.base import Route
 from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
@@ -60,6 +61,7 @@ from lawc.runs.jobs import (
     RETENTION_TASK,
     RUN_TASK,
     SCHEDULED_TASK,
+    STALLED_TASK,
     TRIAGE_QUEUE,
     TRIAGE_TASK,
     VERDICT_CHECKS,
@@ -144,6 +146,22 @@ def test_one_periodic_job_per_enabled_source(
     assert task.configure_kwargs["task_kwargs"] == {"source": "toy_source"}
     assert {RUN_TASK, SCHEDULED_TASK} <= set(app.tasks)
     assert app.tasks[RUN_TASK].queue == QUEUE
+
+
+def test_without_a_schedule_the_other_jobs_stay(enabled_toy: RegisteredSource) -> None:
+    """A local stack: a run asked for by hand is queued and taken as before."""
+    app = create_app(
+        conninfo="postgresql://unused/x",
+        registry=Registry([enabled_toy]),
+        environment=None,
+        maintenance=Maintenance(settings=Settings(_env_file=None), sessions=async_sessionmaker()),
+        schedule_sources=False,
+    )
+    assert {task for task, _ in app.periodic_registry.periodic_tasks} == {
+        STALLED_TASK,
+        RETENTION_TASK,
+    }
+    assert {RUN_TASK, SCHEDULED_TASK} <= set(app.tasks)
 
 
 async def test_a_second_worker_cannot_take_a_run_of_a_running_source(app: RunApp) -> None:

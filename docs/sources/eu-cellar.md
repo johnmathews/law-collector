@@ -208,10 +208,16 @@ expression is created without text. A work with none of the four languages is sk
 | `no_celex` | a work of a collected class without a CELEX: CELLAR keeps some consolidations under a consolidation number alone, or its answer lacks the number for a time. The look-back reads it again (section 3.1) |
 | `no_base_act` | a consolidation whose metadata names no base act CELEX, or more than one: it cannot be put in a consolidation series (section 5) |
 | `no_text_language` | an in-scope work has no Formex or XHTML in nl, en, de or fr |
+| `no_start_date` | an act without a publication date and without a date of its own: CELLAR's answer leaves them out for a time. The look-back reads it again (section 3.1). Not for a consolidation, whose file can hold the date |
 | `no_metadata` | SPARQL returned nothing for a work in the feed (not indexed yet; the overlap and the look-back read it again) |
 | `delete_notification` | the work's latest notification is a `delete` |
 
 A run's row holds the same counts per reason (`stats.skipped`).
+
+**An act without a date is no failure (W78).** Before, the reader refused it, and a run in which more
+than 5% of the documents fail is quarantined: on a quiet day one act in four languages was enough. The
+log names the acts, at most 50 a line. **More than 10 of them, and more than a quarter of the acts,
+end discovery with an error:** CELLAR's search is then not well, or names the date otherwise.
 
 `collection` is a fixed bucket, so the label set stays small: the three classes, then
 `procurement`, `case-law`, `preparatory`, `publication`, `signature` and `other`.
@@ -243,6 +249,39 @@ number are missing, and later they are back **with the same modification date**.
 times with a modification date of 22 December. Of the 44 consolidated texts changed since that day, 10
 were incomplete when run 51 read them and complete a day later. The longest gap seen is about 5 days.
 
+**A list lacks works for a time too.** On 2026-12-30 the lists per day named 850 works changed since
+16 December; the look-back's one list, an hour later, lacked 204 of them, all of 22 and 23 December. The
+list for 22 December gave 173 works at 13:49 CET and 60 at 15:14.
+
+**What an answer leaves out never replaces what is published (W78).** On that day answers in part took
+titles from 5 published laws (24 titles became 8 for 32023D0740). So the reader names the fields that
+the answer left out, `unstated`, and publishing keeps the published value
+([pipeline §3](../pipeline.md#3-publishing-a-staged-document)):
+
+- the dates, the title, the CELEX, the ELI, the OJ reference, the amending acts and the base act stay
+  when their key is missing, and titles are joined per language;
+- without a publication date the reader takes the document's date as the start. That is a second
+  choice, so a published start stays, unless it was a second choice as well;
+- **an older act can have more than one issue date** (778 of 15,597 on 2026-12-30), and one date does
+  not say that it is the first. So the earliest one ever given stays, also when the EU corrects it to a
+  later day. An OJ act has one `date_publication`, which is taken as it is;
+- **an XHTML file never replaces a text read from Formex.** The reader asks for XHTML only when it got
+  no Formex. The published text stays, with its file and the time that file was collected, and there is
+  no event. The run names the document (`stats.publish.kept_texts`). The law can have changed in the
+  meantime, so **the look-back reads such a document again** once CELLAR lists its Formex, within its 14
+  days. This holds for a version that is published already. A new version is published from the XHTML
+  when there is no Formex, and corrected when it comes;
+- an open end is written out by CELLAR as 9999-12-31, so an answer without an end date says nothing;
+- a value that a list lost, a later end date and another class are taken, because they can be right.
+  They are counted (`lost`), and stay until the law is read again;
+- a title that the reader took from the file stays for as long as CELLAR gives none.
+
+**A law whose first answer was in part** has only that part, and is not read again by itself: only a new
+change at the EU, or `backfill --works`, completes it.
+
+`tests/pipeline/test_apply_eu_gaps.py` leaves out one key or one value at a time from every recorded
+answer, and checks that nothing published gets poorer.
+
 A run skips such a work, and 48 hours after its date neither the feed nor the sweep names it again. So
 each daily run, after its normal documents:
 
@@ -250,7 +289,7 @@ each daily run, after its normal documents:
    sweep's query;
 2. reads the metadata of those it did not read a moment ago, 40 at a time, the oldest change first;
 3. collects each document that is not stored yet: of a skipped work, a language that came later, or a
-   download that failed.
+   download that failed. And each whose text stayed for want of its Formex, when that is listed now.
 
 What it leaves out, its limits (1,000 documents, 90 minutes, 10 failed downloads in a row) and what
 happens when it fails are the same for every source: [collectors §6.5](../collectors.md#65-the-look-back). It cannot find a work that CELLAR leaves

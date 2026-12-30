@@ -7,7 +7,9 @@ its languages, and after `overlap_hours` nothing looks at it again. The same goe
 download that failed.
 
 So a run of a source with `schedule.look_back_days` reads the works changed in those days
-again (`LooksBack.look_back`) and collects each document that **has no row**:
+again (`LooksBack.look_back`) and collects each document that **has no row**, and each whose
+published text **stayed because the new file was a second choice** (`_texts_to_read_again`),
+once the source lists a better file:
 
 - A withdrawn document has a row, and a withdrawn work counts as known whole: neither is
   downloaded each day.
@@ -42,8 +44,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.collectors.base import BaseCollector, DocRef, LookBackBatch, LooksBack
-from lawc.db.models import Expression, IdentifierAlias, Work
-from lawc.db.repository import work_is_visible
+from lawc.db.models import Expression, IdentifierAlias, Run, Work
+from lawc.db.repository import expression_not_tombstoned, work_is_visible
 from lawc.fetch import Clock, FetchOutcome
 from lawc.fetch.errors import FetchStoppedError, PauseTooLongError
 from lawc.runs.cancel import RunCancelledError
@@ -64,12 +66,13 @@ their edge is not downloaded once more."""
 
 @dataclass(slots=True)
 class LookedBack:
-    """What a look-back did. `found` is what had no row: what was tried, `refused_before`,
-    `other_work` and `documents_waiting`."""
+    """What a look-back did. `found` is what had no row, and the `texts_again` that may have
+    changed since: what was tried, `refused_before`, `other_work` and `documents_waiting`."""
 
     since: date
     works: int = 0
     found: int = 0
+    texts_again: int = 0
     refused_before: int = 0
     other_work: list[str] = field(default_factory=list)
     documents_waiting: int = 0
@@ -169,14 +172,16 @@ async def _look(
     looked = trying.looked
     async with sessions() as session:
         before = await tried_before(session, source_id, since - REMEMBER_LONGER)
+        texts = await _texts_to_read_again(session, source_id, since - REMEMBER_LONGER)
     last: list[tuple[int, DocRef]] = []
     async for batch in collector.look_back(since):
         looked.works += batch.works
         looked.works_waiting = batch.left
         async with sessions() as session:
-            new, elsewhere = await _without_a_row(session, source_id, batch, tried)
+            new, elsewhere = await _to_collect(session, source_id, batch, tried, texts)
         wanted = [ref for ref in new if made_from(ref) not in before.refused.get(_id(ref), ())]
         looked.found += len(new) + len(elsewhere)
+        looked.texts_again += sum(_id(ref) in texts for ref in new)
         looked.other_work += elsewhere
         looked.refused_before += len(new) - len(wanted)
         looked.documents_waiting += len(wanted)
@@ -192,11 +197,42 @@ def _id(ref: DocRef) -> str:
     return storable(str(ref.expression_native_id))
 
 
-async def _without_a_row(
-    session: AsyncSession, source_id: int, batch: LookBackBatch, tried: Collection[str | None]
+async def _texts_to_read_again(
+    session: AsyncSession, source_id: int, since: datetime
+) -> frozenset[str]:
+    """The documents whose text a run since `since` left as it was, because the source gave
+    only a second choice of file (`ChangeSummary.kept_texts`), and that no run has read from a
+    better one since: a kept text keeps the retrieval time of its own file."""
+    runs = await session.execute(
+        select(Run.started_at, Run.stats["publish"]["kept_texts"])
+        .where(Run.source_id == source_id, Run.started_at >= since)
+        .order_by(Run.id)
+    )
+    kept = {document: started_at for started_at, texts in runs for document in texts or ()}
+    if not kept:
+        return frozenset()
+    rows = await session.execute(
+        select(Expression.native_id, Expression.retrieved_at)
+        .join(Work, Work.id == Expression.work_id)
+        .where(
+            Work.source_id == source_id,
+            Expression.native_id.in_(kept),
+            expression_not_tombstoned(Expression.id),
+        )
+    )
+    return frozenset(name for name, at in rows if name is not None and at < kept[name])
+
+
+async def _to_collect(
+    session: AsyncSession,
+    source_id: int,
+    batch: LookBackBatch,
+    tried: Collection[str | None],
+    texts: Collection[str],
 ) -> tuple[list[DocRef], list[str]]:
-    """The documents that no run published, not even one withdrawn since. Those of a work
-    that is published under another id come apart, by their own id.
+    """The documents that no run published, not even one withdrawn since, and those of `texts`
+    for which the source lists a better file now. Those of a work that is published under
+    another id come apart, by their own id.
 
     An id that the database cannot store has no row: `storable` lets the question be asked,
     and staging then refuses the document alone."""
@@ -236,6 +272,10 @@ async def _without_a_row(
         own = by_id.get(storable(ref.native_id))
         other = by_alias.get(aliases.get(_id(ref), ("", "")))
         found = [work for work in (own, other) if work is not None]
+        if own is not None and own[1] and (own[0], _id(ref)) in known and _id(ref) in texts:
+            if ref.expression_native_id not in batch.second_choice:
+                new.append(ref)
+            continue
         if any(not visible or (work, _id(ref)) in known for work, visible in found):
             continue
         if other is not None and other != own:

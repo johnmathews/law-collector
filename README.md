@@ -111,7 +111,7 @@ make up                  # builds the image, starts the stack, waits until all a
 | `garage` | Garage, the S3-compatible store for raw snapshots | S3 API at `http://localhost:3900` |
 | `garage-init` | one-shot job: lays out Garage, creates bucket `lawc-raw` and the access key | exits when done |
 | `api` | the HTTP API, with its reference at `/docs` | `http://localhost:8100` |
-| `worker` | the background worker: scheduled runs, webhooks, triage and repair jobs | metrics at `http://localhost:9101/metrics` |
+| `worker` | the background worker: webhooks, triage and repair jobs, and the runs you ask for. A local stack runs no source on a schedule | metrics at `http://localhost:9101/metrics` |
 
 Check it is up:
 

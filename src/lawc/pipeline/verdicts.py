@@ -59,6 +59,14 @@ class RunFacts:
     stats: dict[str, Any]
 
 
+MAX_KEPT_TEXTS = 1000
+"""How many documents `kept_texts` names in a run's row: what one look-back can collect."""
+_NOT_PLAIN = frozenset(
+    {"events", "kept", "lost", "changed_work_ids", "created_work_ids", "kept_work_ids"}
+)
+"""The fields of `ChangeSummary` that `as_json` writes in another form, or not at all."""
+
+
 @dataclass
 class ChangeSummary:
     """What publishing a run's staged items does, or would do, to the published state.
@@ -72,6 +80,13 @@ class ChangeSummary:
     that differ from their predecessor, and corrections. Withdrawals: `withdrawn`
     (tombstoned now), `already_withdrawn`, `unknown_withdrawals`, and
     `superseded_withdrawals` (the source served the item again after withdrawing it).
+    `kept` counts, per field, the documents whose source left the field out while a value was
+    published, which stays (`NormalizedDocument.unstated`), and `kept_works` their works.
+    `kept_texts` names the documents whose text stayed because the new file was a second
+    choice: the look-back reads them again (`lawc.runs.look_back`).
+    `lost` counts, per field, the published values that the new document no longer has: an
+    entry of a metadata list or a whole metadata field, an end date that went away or moved
+    to a later day, and a law's type. Other columns are not counted.
     `events` counts change events by kind. `computed` is whether the whole run was applied
     to get these counts: False for a run rejected without applying it, whose counts are 0,
     and for one whose apply failed part-way.
@@ -103,6 +118,10 @@ class ChangeSummary:
     alias_conflicts: int = 0
     published_works: int = 0
     computed: bool = False
+    kept: Counter[str] = field(default_factory=Counter)
+    lost: Counter[str] = field(default_factory=Counter)
+    kept_texts: list[str] = field(default_factory=list)
+    kept_work_ids: set[int] = field(default_factory=set, repr=False)
     events: Counter[str] = field(default_factory=Counter)
     changed_work_ids: set[int] = field(default_factory=set, repr=False)
     created_work_ids: set[int] = field(default_factory=set, repr=False)
@@ -138,13 +157,12 @@ class ChangeSummary:
 
     def as_json(self) -> dict[str, Any]:
         """The summary as JSON values (`run.stats["publish"]`, the CLI's output)."""
-        names = [
-            name
-            for name in self.__dataclass_fields__
-            if name not in ("events", "changed_work_ids", "created_work_ids")
-        ]
+        names = [name for name in self.__dataclass_fields__ if name not in _NOT_PLAIN]
         values: dict[str, Any] = {name: getattr(self, name) for name in names}
-        values["events"] = dict(sorted(self.events.items()))
+        for name in ("events", "kept", "lost"):
+            values[name] = dict(sorted(getattr(self, name).items()))
+        values["kept_texts"] = self.kept_texts[:MAX_KEPT_TEXTS]
+        values["kept_works"] = len(self.kept_work_ids)
         values["changed_works"] = self.changed_works
         values["changed_share"] = round(self.changed_share, 4)
         return values

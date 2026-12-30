@@ -6,7 +6,9 @@ EU's search described it on 28 December 2026 at 08:35 CET (complete) and at 12:4
 by that date leads back to it. The answers are trimmed to this work's rows.
 """
 
+import io
 import json
+import zipfile
 from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
@@ -20,7 +22,7 @@ from sqlalchemy.pool import NullPool
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.base import LookBackBatch
 from lawc.collectors.registry import RegisteredSource
-from lawc.db.models import Expression, Run, RunVerdict
+from lawc.db.models import Expression, Run, RunVerdict, Work
 from lawc.db.session import create_session_factory
 from lawc.fetch import ManualClock
 from lawc.health import HealthEvaluator
@@ -34,6 +36,7 @@ SINCE = datetime(2026, 12, 15, tzinfo=UTC)
 SWEEP = "2026-12-15T00:00:00+00:00"
 REAL = "341db9b6-c720-11f1-a77b-01aa75ed71a1"
 NOTICE = "006550d7-f504-11f1-a9c0-01aa75ed71a1"  # an OJ C notice, four languages
+CHANGED_NOTICE = "642e787c-f503-11f1-a9c0-01aa75ed71a1"  # C/2026/6591, as in the fixtures
 GERMAN = "7091b475-f503-11f1-a9c0-01aa75ed71a1"  # a corrigendum, German only
 NO_CELEX = "01d045f0-f49f-11f1-a9c0-01aa75ed71a1"  # a consolidation without a CELEX
 
@@ -53,6 +56,18 @@ def changed(kit: "type[Kit]", works: dict[str, str]) -> bytes:
             for work, day in works.items()
         ]
     )
+
+
+def edited_zip(body: bytes, old: bytes, new: bytes) -> bytes:
+    """The ZIP with `old` replaced in its files."""
+    out, found = io.BytesIO(), 0
+    with zipfile.ZipFile(io.BytesIO(body)) as before, zipfile.ZipFile(out, "w") as after:
+        for name in before.namelist():
+            content = before.read(name)
+            found += content.count(old)
+            after.writestr(name, content.replace(old, new))
+    assert found
+    return out.getvalue()
 
 
 async def look(collector: Any, since: datetime = SINCE) -> list[LookBackBatch]:
@@ -212,6 +227,79 @@ async def test_a_work_described_incompletely_for_days_is_collected_when_it_is_co
     assert rows == [f"{REAL}.en"]
 
 
+async def test_an_answer_in_part_takes_nothing_from_a_published_law(
+    kit: "type[Kit]", eu_cellar: RegisteredSource, make_env: MakeEnv
+) -> None:
+    """W78, as run 63 met it: the same modification date, and most titles gone. (Edited: the
+    recorded complete answer without them, its CELEX, its dates and its ELI.)"""
+    complete = [
+        row
+        for row in the_case(kit, "sparql-metadata-2026-12-28-0835-complete.json")
+        if row["k"]["value"] != "format" or row["v"]["value"].startswith("ENG|")
+    ]
+    gone = {"celex", "eli", "date_document", "date_entry_into_force", "id_document"}
+    part = [
+        row
+        for row in complete
+        if row["k"]["value"] not in gone
+        and (row["k"]["value"] != "title" or row["v"]["value"][:3] in ("BUL", "ENG"))
+    ]
+    part.append(next(row for row in complete if row["k"]["value"] == "celex"))  # else skipped
+    since = datetime(2026, 12, 21, tzinfo=UTC)
+    sweeps = {(since.isoformat(), kit.first): changed(kit, {REAL: "2026-12-22"})}
+    files = {(REAL, "ENG", "fmx4"): (kit.fixtures / "gdpr_consolidated_en.raw.zip").read_bytes()}
+
+    async def published(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
+        env = make_env(kit.Api(rows=rows, sweeps=sweeps, files=files))
+        outcome = await run_pipeline(env, eu_cellar, since=since, verdicts=HealthEvaluator())
+        async with env.session_factory() as session:
+            row = (await session.scalars(select(Expression))).one()
+            work = (await session.scalars(select(Work))).one()
+            stats = (await session.get_one(Run, outcome.run.run_id)).stats["publish"]
+        return {"title": row.title, **row.source_metadata}, work.source_metadata, stats
+
+    expression, work, _ = await published(complete)
+    assert len(work["titles"]) > 20 and {"celex", "eli", "date_document"} <= expression.keys()
+    assert (await published(part))[:2] == (expression, work)
+    _, _, stats = await published(part)
+    assert (stats["unchanged"], stats["metadata_updates"], stats["kept_works"]) == (1, 0, 1)
+    assert {"work.metadata.titles", "expression.metadata.eli"} <= stats["kept"].keys()
+
+
+async def test_an_act_is_collected_once_the_eu_has_dated_it(
+    kit: "type[Kit]", eu_cellar: RegisteredSource, make_env: MakeEnv
+) -> None:
+    """CELLAR's answers lacked the dates of seven acts for a time. Their run is not judged by
+    it, and a later look-back collects them."""
+    act = uuid(1)
+    oj_act = "http://publications.europa.eu/ontology/cdm#official-journal-act"
+    facts = [("type", oj_act), ("format", "ENG|fmx4")]
+    undated = [
+        {"work": {"value": f"{kit.cellar}{act}"}, "k": {"value": k}, "v": {"value": v}}
+        for k, v in facts
+    ]
+    date_row = {"k": {"value": "date_publication"}, "v": {"value": "2026-12-22"}}
+    window = datetime(2026, 12, 21, tzinfo=UTC)
+    days = eu_cellar.config.schedule.look_back_days
+    start = datetime.combine(datetime.now(UTC).date() - timedelta(days=days), time(), tzinfo=UTC)
+    page = changed(kit, {act: "2026-12-22"})
+    files = {(act, "ENG", "fmx4"): (kit.fixtures / "gdpr_consolidated_en.raw.zip").read_bytes()}
+
+    async def day(rows: list[dict[str, Any]], since: datetime) -> tuple[RunVerdict, Run]:
+        sweeps = {(at.isoformat(), kit.first): page for at in (window, start)}
+        env = make_env(kit.Api(rows=rows, sweeps=sweeps, files=files))
+        outcome = await run_pipeline(env, eu_cellar, since=since, verdicts=HealthEvaluator())
+        async with env.session_factory() as session:
+            return outcome.publish.verdict, await session.get_one(Run, outcome.run.run_id)
+
+    verdict, run = await day(undated, window)
+    assert (verdict, run.stats["failures"]) == (RunVerdict.PUBLISHABLE, {})
+    assert run.stats["skipped"] == {"no_start_date": 1}
+    later = datetime(2026, 12, 27, tzinfo=UTC)
+    _, run = await day([*undated, {"work": undated[0]["work"], **date_row}], later)
+    assert run.stats["look_back"]["collected"] == 1
+
+
 async def test_a_refusal_of_an_incomplete_description_does_not_block_the_complete_one(
     kit: "type[Kit]", eu_cellar: RegisteredSource, make_env: MakeEnv
 ) -> None:
@@ -283,6 +371,58 @@ async def test_a_refusal_of_the_second_choice_does_not_block_the_first(
             stats = (await session.get_one(Run, outcome.run.run_id)).stats["look_back"]
         results.append((stats["failures"], stats["collected"], stats["refused_before"]))
     assert results == [({fault: 1}, 0, 0), ({}, 1, 0)]
+
+
+async def test_a_text_that_was_kept_is_read_again_once_the_formex_is_back(
+    kit: "type[Kit]", eu_cellar: RegisteredSource, make_env: MakeEnv
+) -> None:
+    """W78: the EU changes a notice while its Formex is missing. The XHTML does not replace the
+    published text. The look-back asks for no file while CELLAR lists only XHTML, and collects the
+    new Formex when it is there, with the event of the change. (Edited: the recorded answer in
+    English only, and a word in the file.)"""
+    # One law that changes is all there is here: the hold rule would keep the run back.
+    health = eu_cellar.config.health.model_copy(update={"change_threshold": 1.0})
+    source = replace(eu_cellar, config=eu_cellar.config.model_copy(update={"health": health}))
+    formex = (kit.fixtures / "oj_c_notice_en.raw.zip").read_bytes()
+    xhtml = (kit.fixtures / "oj_c_notice_xhtml.raw.xhtml").read_bytes()
+    recorded = json.loads(kit.recorded("sparql-metadata-2026-12-11-p1.json"))
+    full = [
+        row
+        for row in recorded["results"]["bindings"]
+        if row["work"]["value"].endswith(CHANGED_NOTICE)
+        and (row["k"]["value"] != "format" or row["v"]["value"].startswith("ENG|"))
+    ]
+    no_formex = [row for row in full if row["v"]["value"] != "ENG|fmx4"]
+    window, later = (datetime(2026, 12, day, tzinfo=UTC) for day in (21, 27))
+    days = eu_cellar.config.schedule.look_back_days
+    start = datetime.combine(datetime.now(UTC).date() - timedelta(days=days), time(), tzinfo=UTC)
+    page = changed(kit, {CHANGED_NOTICE: "2026-12-22"})
+
+    async def day(
+        rows: list[dict[str, Any]], file: bytes, since: datetime
+    ) -> tuple[int, dict[str, Any], dict[str, Any]]:
+        files = {(CHANGED_NOTICE, "ENG", "xhtml"): xhtml, (CHANGED_NOTICE, "ENG", "fmx4"): file}
+        sweeps = {(at.isoformat(), kit.first): page for at in (window, start)}
+        api = kit.Api(rows=rows, sweeps=sweeps, files=files)
+        env = make_env(api)
+        outcome = await run_pipeline(env, source, since=since, verdicts=HealthEvaluator())
+        assert outcome.publish.verdict is RunVerdict.PUBLISHABLE, outcome.publish.reason
+        async with env.session_factory() as session:
+            stats = (await session.get_one(Run, outcome.run.run_id)).stats
+        downloads = sum("/resource/cellar/" in path for path in api.paths())
+        return downloads, stats["look_back"], stats["publish"]
+
+    await day(full, formex, window)
+    _, _, publish = await day(no_formex, formex, window)
+    assert publish["kept_texts"] == [f"{CHANGED_NOTICE}.en"]
+    downloads, looked, _ = await day(no_formex, formex, later)
+    assert (downloads, looked["found"]) == (0, 0)
+    new = edited_zip(formex, b"European Union law", b"the law of the Union")
+    downloads, looked, publish = await day(full, new, later)
+    assert (downloads > 0, looked["texts_again"], looked["collected"]) == (True, 1, 1)
+    assert (publish["corrections"], publish["kept_texts"]) == (1, [])
+    downloads, looked, _ = await day(full, new, later)  # and not every day after that
+    assert (downloads, looked["found"]) == (0, 0)
 
 
 async def test_the_daily_run_looks_back_fourteen_days(eu_cellar: RegisteredSource) -> None:

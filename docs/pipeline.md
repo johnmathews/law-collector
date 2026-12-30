@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 ([the hold rule](../tests/pipeline/test_verdicts.py), [the comparison's bound](../tests/pipeline/test_align.py), [refused documents](../tests/runs/test_refused_documents.py), [the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([left out](../tests/pipeline/test_apply_unstated.py)); 2026-12-29 ([the hold rule](../tests/pipeline/test_verdicts.py), [refused documents](../tests/runs/test_refused_documents.py), [the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -257,6 +257,18 @@ A skipped document changes nothing at all, its work's fields and aliases include
 document stored as history adds its aliases but leaves the work's fields (type,
 jurisdiction, metadata) alone: they follow the current text, not an old version's.
 
+- **What the source left out stays (W78).** A source whose answers are incomplete for a time (only
+  eu_cellar) names the fields that an answer left out (`NormalizedDocument.unstated`). The published
+  value of such a field is kept, maps and lists are joined with the new values first, and a document
+  that differs in nothing else is `unchanged`. So there is no event for it. `stats.publish.kept` counts
+  the documents per field, and `kept_works` the works. `lost` counts, for every source, what the new
+  document no longer has: an entry of a metadata list, a metadata field, an end date that went away or
+  moved to a later day, and the law's type. It does not count the other columns, such as the title.
+  Three fields have a rule of their own. The earlier `published_on` stays, and `valid_from` follows it.
+  A text (`expression.text`) stays when the new one was read from another format, with all that says
+  which file it came from, `retrieved_at` included. So a newer text still replaces it, whenever it is
+  published. `kept_texts` names up to 1,000 such documents, for the look-back. An end that does not fit the final start is not stored. The price: a value that the source really takes away stays until a
+  person removes it. The other sources name nothing, so there a missing value is removed.
 - **Matching.** By `(work, language, native_id)`. An expression without a native id
   is matched by `(work, language, valid_from)`, so collectors should set version ids.
 - **Predecessor.** The visible expression of the work in the same language with the
