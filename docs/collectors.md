@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)); 2026-12-29 (W71: [the look-back](../tests/runs/test_look_back.py); W67: [the about table](../tests/collectors/test_source_config.py); W61c: [the cancelled runs](../tests/runs/test_cli_cancel.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py); W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py); W55: [the count](../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W61c: [the cancelled runs](../tests/runs/test_cli_cancel.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py); W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >

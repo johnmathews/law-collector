@@ -18,13 +18,18 @@ stored ([collectors §6.5](../docs/collectors.md#65-the-look-back),
   so a few that always fail do not use up the limit.
 - **A thousand documents** are about 250 works, too few to reach the change threshold alone.
 - **A refusal holds only for the same description.** Without its Formex in the answer, an act's text is
-  read from an XHTML file that may be empty. Refusing the complete act for that would defeat the unit.
+  read from an XHTML file that may be empty or too large. Refusing the complete act for that would defeat
+  the unit. So a refusal records the format that was read.
 - **A document that would keep the run back is left out.** It would be found again each day and hold back
   14 days of normal documents.
 - **A consolidated text whose base act gets another number is not collected again.** Its alias `cellar`
   leads to the published work.
 - **A block still publishes nothing.** Publishing would mean another health rule for blocks, and the
   next run reads the same days again.
+- **A file that does not exist is no outage.** A 404, 406 or 410 neither counts towards the ten failures
+  in a row nor starts the count again. Otherwise a group of such files hides the good ones behind it.
+- **A new schema version that only the look-back meets is seen.** The file is left out as `schema_drift`,
+  before the reader can refuse it, and the run logs a warning.
 - **Every failure is in the run's row, with its stage.** A run gave the reason of its first 50 only, so
   the too large 32024R1679 went unnamed in run 51 and would have been downloaded every day.
 
