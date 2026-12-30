@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([left out](../tests/pipeline/test_apply_unstated.py)); 2026-12-29 ([the hold rule](../tests/pipeline/test_verdicts.py), [refused documents](../tests/runs/test_refused_documents.py), [the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([left out](../tests/pipeline/test_apply_unstated.py), [missing versions](../tests/pipeline/test_missing_versions.py)); 2026-12-29 ([the hold rule](../tests/pipeline/test_verdicts.py), [refused documents](../tests/runs/test_refused_documents.py), [the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -329,6 +329,11 @@ jurisdiction, metadata) alone: they follow the current text, not an old version'
   distinct `(provision, language, hash)`, shared by every expression that contains
   it. A new version's `predecessor_id` is the version it replaced: at the same path
   for `modified` and for a renumbering in place, at the old path for `renumbered`.
+
+**The versions it could not collect.** In the same transaction, a publishable or released run writes
+`missing_version` from its record ([data model §6](data-model.md#6-change-withdrawal-and-quarantine),
+`lawc.db.missing`): a row for each failed document that the source dates, and none for a document
+the database holds. No change event tells of it.
 
 ## 4. Normalisation and the hash
 

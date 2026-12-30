@@ -177,6 +177,11 @@ batches, without those its `discover` read already, and an alias that names each
 when the source moves it. The run then collects what is not stored yet
 (section 6.5). Only eu_cellar does.
 
+A collector may implement `KnowsVersions`, so the API can name the versions that could not be
+collected ([data model §6](data-model.md#6-change-withdrawal-and-quarantine)). `version_of(ref)` gives a
+reference's start date and name from the reference alone. `offers(document)` says whether the source
+still offers a document, or None when this run cannot tell. Only eu_cellar does.
+
 `emits_withdrawals` is a class attribute, true by default. A source with no signal for a
 withdrawal at all sets it to false (eu_cellar only). It is a promise, and the run holds the
 source to it: a `WITHDRAWN` reference from such a source fails the run. In return, a later
@@ -332,6 +337,8 @@ primary succeeds, the window starts at the source's first run ever.
 | `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256`. A character Postgres cannot store is written as `\ufffd` |
 | `failed_snapshots` | every `parse` and `invalid_document` failure, up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
 | `failed_expressions` | every failure of a document with an `expression_native_id`, up to 10,000: `[expression_native_id, stage, digest]`. The stage is `too_large` for a file over the download limit. The digest is of what was read: the format and the source's description (section 6.5) |
+| `failed_versions` | the same failures, up to 10,000, when the collector can say which version it is (`KnowsVersions`): `[expression_native_id, native_id, language, valid_from, name, reason]`. Publishing writes them to `missing_version` ([data model §6](data-model.md#6-change-withdrawal-and-quarantine)) |
+| `no_longer_offered` | documents in `missing_version` that the source does not offer any more, as this run read. Publishing removes their rows |
 | `skipped` | works that discovery left out, per reason. Only for a collector that counts them (`BaseCollector.skipped`; eu_cellar), so a missing key does not mean none |
 | `look_back` | only when the source looks back: what it did (section 6.5) |
 | `reparse_of`, `reparse` | only for a re-parse: the run it re-parsed, and its pairing and `--all` counts (section 6.1) |
@@ -818,7 +825,7 @@ are released, the second changes nothing: a document with the same text is not p
 | `other_work`, `other_work_documents` | left out, because its work is published under another id; the first 50 by name |
 | `documents_waiting`, `works_waiting` | for the next run: documents found and not tried, and works not read |
 | `fetch_outcomes` | its requests by outcome. A refusal (`blocked`) counts for the run too |
-| `failed_documents`, `failed_snapshots`, `failed_expressions` | as for the run itself |
+| `failed_documents`, `failed_snapshots`, `failed_expressions`, `failed_versions` | as for the run itself |
 | `schema_drift` | only when it left out files for it: the undeclared versions, counted |
 | `error` | only when it ended early: why. Also there when it ended the run |
 
@@ -1000,7 +1007,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc backfill <key> --route R --works ID [ID ...]` | collects only the named works, in place of a window ([eu_cellar §4.3](sources/eu-cellar.md#43-collecting-named-works-w51)); not with `--defer` or `--reuse-run`; exit `2` for a list it refuses |
 | `lawc discover <key> --date D [--route R]` | runs discovery alone, from the start of day D (UTC) to now, through the real fetch layer with the source's host policies: prints each reference (kind, native id, version id) and the counts; downloads no document and writes nothing to the database or the blob store |
 | `lawc count <key> [--route R ...] [--from D --to D]` | counts, read-only, the works the routes would read in a backfill (default: every route that can count, and today for both dates), through the real fetch layer: per route the works, estimated documents and days, and with more than one route the sum, the overlap (sum less the distinct count of their union) and the distinct total. Only a `CountsWorks` collector's countable routes can count; anything else is exit `2` ([eu_cellar §4.1](sources/eu-cellar.md#41-the-scoped-backfill-w32)) |
-| `lawc compare <key> --route R` | compares, per work and language, a route's list with the published documents: what is missing, what was refused before, what gives no document, and what is gone with the reason found; ends with the `lawc backfill --works` commands for what is missing. Collects nothing and writes no document, run or staged row; exit `1` when the result is incomplete, `2` for a source or route that cannot be compared, `3` while a run holds the source ([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)) |
+| `lawc compare <key> --route R [--record [--dry-run]]` | compares, per work and language, a route's list with the published documents: what is missing, what was refused before, what gives no document, and what is gone with the reason found; ends with the `lawc backfill --works` commands for what is missing. Collects nothing and writes no document, run or staged row; `--record` writes down in `missing_version` what is missing, and `--dry-run` with it only prints that; exit `1` when the result is incomplete, `2` for a source or route that cannot be compared, `3` while a run holds the source ([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)) |
 | `lawc rates` | lists each portal's rate, the rate reached, its ceiling and its state; `lawc rates show <host>` gives its record per rate, its problems and its history; `lawc rates set <host> <rate>`, `close <host>`, `open <host> --rate N`, `resume <host>` (ends a pause) and `note <host>` change it while runs collect and ask `--by` and `--why`; exit `2` for a change the rules refuse ([operations §2.1](operations.md#21-a-portals-request-rate)) |
 | `lawc release <run_id> [--reason TEXT]` | publishes a `held` run against the current state ([held runs](pipeline.md#8-held-and-quarantined-runs)), then heals the source's active incident as a publishable worker run does (left alone while a session is investigating it) and prints it as `incident` (key and state, or null); exit `1` if the run published but the heal failed |
 | `lawc publish <run_id>` | publishes a finished run that was never judged, because its publish died (the worker was killed mid-publish); the maintenance sweep does this on its own, at most twice ([held and quarantined runs](pipeline.md#8-held-and-quarantined-runs)); exit `3` while the source is busy |

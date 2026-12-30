@@ -9,7 +9,7 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migrations `0001` and `0003` to `0011`. Migration `0002` adds the job queue's own tables
+> migrations `0001` and `0003` to `0012`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
 > which are not models; `0003` adds `staged_item`, where a run stages what it found
 > until [the pipeline](pipeline.md) judges and publishes it; `0004` adds `api_key` and
@@ -22,7 +22,7 @@
 > lets `fetch_state.last_outcome` hold `no_content`; `0008` adds `account`,
 > `account_session` and `login_attempt`, the web app's accounts, sessions and sign-in
 > attempts, and `api_key.account_id` ([web app](web-app.md)); `0011` adds `agent_step` and
-> what a repair session did to `agent_session`. Why the model looks like this:
+> what a repair session did to `agent_session`; `0012` adds `missing_version`. Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -197,6 +197,18 @@ database.
   not yet applied to its consolidated text (F9). The table exists from M1 and stays
   empty until UK sources arrive in M2. Every API response carries an
   `unapplied_effects` field, an empty list in M1.
+- **Missing versions** (`missing_version`, W75). Documents that a source lists and lawc does not
+  have, so the API can say that a newer version exists
+  ([API §7.2](api.md#72-conventions-of-the-law-endpoints)). A row names the law by the source's id,
+  because a law without any version here has no `work` row.
+  - **Comes:** when a run is published, for each document it could not collect whose start date the
+    source gives (`stats.failed_versions`). A held, quarantined or failed run writes none. For what
+    was missing before W75, and what no run tried: `lawc compare --record`
+    ([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)).
+  - **Goes:** when the document is stored; when a published run read the work and the source offers
+    it in other languages and no longer in this one (`stats.no_longer_offered`); or when
+    `lawc compare --record` finds that the source does not offer the document.
+  - A document in the database is never missing, also when it was withdrawn.
 
 ## 7. Tables
 
@@ -213,6 +225,7 @@ database.
 | `provision_version` | Hash, number, heading, text, predecessor, search vector | (`provision_id`, `language`, `text_sha256`) unique; not its own predecessor |
 | `expression_provision` | Which version of each provision an expression contains, in order | Key (`expression_id`, `provision_id`); composite foreign keys keep work and language consistent; `ordinal` unique per expression, checked at commit |
 | `unapplied_effect` | Known, unapplied amendments | Empty in M1 |
+| `missing_version` | A document that a source lists and lawc does not have: `native_id` and `work_native_id` (the source's ids), `language`, `valid_from`, `name`, `reason` (`not_readable`, `not_delivered`, `not_collected`), `run_id` (the run that last tried it; NULL from `lawc compare --record`), `observed_at` (when first noted) | (`source_id`, `native_id`) unique; (`source_id`, `work_native_id`) indexed |
 | `tombstone` | Withdrawn works and expressions | Exactly one of `work_id`, `expression_id`; at most one per target |
 | `change_event` | The change feed | Append-only; `id` is the cursor; a withdrawal carries no provision text; a modification changes the version |
 | `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; deleted 3 days after the run finished, unless the run is held, quarantined or its source's latest publishable run. A run that stopped at a closed portal keeps them until 3 days after it opened |

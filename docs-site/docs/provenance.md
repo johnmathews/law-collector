@@ -15,7 +15,8 @@ version is, so you can pass that on and check what matters.
   their accuracy.
 - **A copy can be wrong or late.** law-collector converts each source's files into
   provisions, and a source can lag the official publication. Some amendments may not be
-  applied yet (`unapplied_effects`, [versions](versions.md#7-laws-not-yet-up-to-date)).
+  applied yet (`unapplied_effects`), or a newer version may be missing here
+  (`missing_versions`, [versions](versions.md#7-laws-not-yet-up-to-date)).
 
 Before anyone relies on a text for a legal decision, check it against the authentic
 version. If you show law-collector's data to others, tell them it is a copy.

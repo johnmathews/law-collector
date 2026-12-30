@@ -95,6 +95,13 @@ knows of but has not yet applied to the text. A text with unapplied effects is n
 law as it stands. The current sources declare none, so the list is empty today. Read it
 anyway, because sources added later fill it.
 
+The same answers carry `missing_versions`: versions that law-collector knows of and does not
+have. Each gives the `language`, the first day it is valid, the version's `name` (for EU law its
+CELEX number, so you can look it up on EUR-Lex) and the `reason`. When the list is not empty,
+the text you see is not the newest: read that version at the source.
+
+An empty list means that law-collector knows of none. It does not prove that there is none.
+
 ## 8. Withdrawn works
 
 A work its source withdrew, or that law-collector took down, answers `410` of type

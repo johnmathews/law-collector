@@ -212,6 +212,7 @@ async def test_a_document_without_a_row_is_collected_after_the_normal_ones(
         "failed_documents": [],
         "failed_snapshots": [],
         "failed_expressions": [],
+        "failed_versions": [],
     }
 
 
