@@ -128,8 +128,9 @@ it, and tells the owner what it could not fix.
 1. **Signals.** Each run records volume, null rate per required field, parse and
    schema failures, the mix of HTTP status classes, the share of documents changed
    (unless step 6 rejected the run first), and any change in the declared schema version.
-2. **Detection.** Rules plus a robust z-score (median and MAD) against a 28-day
-   baseline flag a run that is off trend.
+2. **Detection.** Rules judge the run. A run that lacks documents which earlier runs
+   listed is published, and the next run reads the same days again
+   ([health §4](health.md#4-did-the-run-get-everything)).
 3. **Triage.** Transient errors are retried. A `blocked` source backs off and alerts.
    Drift quarantines the run, and triage asks for a fallback run and an incident
    together.
