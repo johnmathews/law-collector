@@ -410,6 +410,28 @@ async def test_a_second_session_is_refused_while_one_runs(make_gate: Make, tmp_p
     assert len(docker.started) == 2
 
 
+async def test_the_gate_is_free_as_soon_as_it_has_refused(make_gate: Make, tmp_path: Path) -> None:
+    docker = Recorder()
+    here = make_gate(docker)
+    async with here.running() as socket:
+        reader, writer = await asyncio.open_unix_connection(socket)
+        try:
+            await wire.send_json(writer, wire.REQUEST, {**REPAIR, "session_key": "refused"})
+            await wire.send_json(writer, *A_LINK)
+            events = []
+            while "refused" not in events:
+                message = await asyncio.wait_for(wire.receive(reader), 10)
+                assert message is not None
+                events.append(json.loads(message[1])["event"])
+            # Nothing of it is left, and its caller has not hung up.
+            assert (docker.there, here.ledger.held()) == ({}, set())
+            assert not list((here.folder / "files").glob("*"))
+            async with GateCall.ask(socket, REPAIR, bundle(tmp_path)):
+                assert len(docker.started) == 2
+        finally:
+            writer.close()
+
+
 async def test_without_docker_the_gate_serves_and_says_why(make_gate: Make) -> None:
     docker = Recorder()
     docker.down = True
