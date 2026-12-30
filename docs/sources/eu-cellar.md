@@ -258,8 +258,10 @@ titles from 5 published laws (24 titles became 8 for 32023D0740). So the reader 
 the answer left out, `unstated`, and publishing keeps the published value
 ([pipeline §3](../pipeline.md#3-publishing-a-staged-document)):
 
-- the dates, the title, the CELEX, the ELI, the OJ reference, the amending acts and the base act stay
-  when their key is missing, and titles are joined per language;
+- the dates, the title, the CELEX, the ELI, the OJ reference and the base act stay when their key is
+  missing, and titles are joined per language;
+- the amending acts of a consolidation are joined too: 32023D2447 had 2, then 1, 2 and 1 again on one
+  day. The price is that a wrong act or title stays when the EU takes it back;
 - without a publication date the reader takes the document's date as the start. That is a second
   choice, so a published start stays, unless it was a second choice as well;
 - **an older act can have more than one issue date** (778 of 15,597 on 2026-12-30), and one date does

@@ -9,7 +9,7 @@ On 2026-12-30, on the way to the EU's daily schedule, run 63 refused 7 acts beca
 The comparison of all 3,065 documents of runs 62 to 64 with every earlier answer in our storage:
 
 - 5 consolidated texts had lost titles: 32023D0740 (24 became 8), 32024D1641 and 32025R1272 (17), 32025R1919 and 32026D0455 (20).
-- 32023D2447 names one amending act fewer. That can be right.
+- 32023D2447 names one amending act fewer. That seemed possibly right. Later that day it was a gap as well, and since W74 these acts are joined.
 - No date, identifier or text was lost.
 
 The lists were incomplete as well. The look-back's list lacked 204 works that the lists per day had named an hour before. 5 new laws of 22 December were missing in our database, and run 65 collected them by name.

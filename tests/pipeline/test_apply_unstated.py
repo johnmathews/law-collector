@@ -290,8 +290,24 @@ async def test_what_the_law_itself_loses_is_counted(harness: "PipelineHarness") 
     }
 
 
+async def test_the_amending_acts_of_two_answers_are_joined(harness: "PipelineHarness") -> None:
+    """The EU gave 32023D2447 one act, then two, then one again, within three hours. The same
+    acts once more are no change."""
+    names = ("expression.metadata.amending_acts",)
+
+    def answer(*acts: str, later: bool = True) -> Item:
+        fields = FULL | {"metadata": FULL["metadata"] | {"amending_acts": list(acts)}}
+        return item(harness, fields, WORK, names, later=later)
+
+    await harness.publish_items(answer("32026D2", later=False))
+    for given, updated in ((("32026D1",), 1), (("32026D2",), 0), (("32026D1", "32026D2"), 0)):
+        changes = (await harness.publish_items(answer(*given))).changes
+        assert (await stored(harness))[0] == FULL
+        assert (changes.metadata_updates, changes.as_json()["lost"]) == (updated, {})
+
+
 async def test_a_shorter_list_is_stored_and_counted(harness: "PipelineHarness") -> None:
-    """The amending acts: fewer of them can be right, so they are not kept."""
+    """A list that the reader does not name: fewer values can be right."""
     await harness.publish_items(item(harness, FULL, WORK, later=False))
     fields = FULL | {"metadata": FULL["metadata"] | {"amending_acts": ["32026D1"]}}
     outcome = await harness.publish_items(item(harness, fields, WORK))

@@ -846,21 +846,14 @@ def test_an_oj_act_names_its_reference_and_series() -> None:
 
 def test_a_consolidation_names_its_own_fields() -> None:
     case = "gdpr_consolidated_en"
-    assert unstated(case) == set()
-    keys = (
-        "celex",
-        "eli",
-        "id_document",
-        "date_consolidated",
-        "based_on_eli",
-        "consolidates_celex",
-    )
-    assert unstated(case, *keys) == {
+    always = {"expression.metadata.amending_acts"}  # one can be missing without a sign of it
+    assert unstated(case) == always
+    keys = ("celex", "eli", "id_document", "date_consolidated", "based_on_eli")
+    assert unstated(case, *keys) == always | {
         "expression.metadata.celex",
         "expression.metadata.eli",
         "expression.metadata.consolidation_number",
         "expression.metadata.consolidation_date",
-        "expression.metadata.amending_acts",
         "expression.authentic_url",
         "expression.valid_from",
         "expression.source_declared",

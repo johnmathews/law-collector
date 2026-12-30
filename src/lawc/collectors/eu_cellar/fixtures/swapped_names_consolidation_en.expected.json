@@ -191,6 +191,7 @@
   ],
   "unstated": [
     "work.metadata.titles",
-    "work.metadata.languages"
+    "work.metadata.languages",
+    "expression.metadata.amending_acts"
   ]
 }
