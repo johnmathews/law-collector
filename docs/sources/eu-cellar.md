@@ -680,6 +680,10 @@ the 8 of run 7's window.
 | 2 | 32016M8264 `en`; 02004R0794-20160317 `fr` | the ZIP gives no order for its XHTML files; the ZIP holds no Formex document |
 | 8 | works `55113a7e-ef84-11f1-a9c0-01aa75ed71a1`, `c03763cb-e483-11f1-b745-01aa75ed71a1` | the metadata gave no date for the start of their validity |
 
+**An old version then stands as the newest one.** For 32005R0396 the newest published text is the
+version of 2008-04-10, in all four languages; for 32015R2403 in French it is that of 2017-07-26. In the
+other series with a missing version, a newer one is published, or none at all.
+
 Nothing asks for them again until CELLAR changes the work, or until someone runs
 `lawc backfill --works` (section 4.3). The large ones need a change of the reader first.
 
