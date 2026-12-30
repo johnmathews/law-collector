@@ -954,7 +954,7 @@ failing before its fix:
 | search serves the first 1,000 hits; the cursor past them is a 422 | `test_search.py::test_search_serves_the_first_hits_and_refuses_a_cursor_past_them` |
 | a query past the time limit is `503 query-timeout`, not a 500; the limit holds for the read's transaction only | `test_search.py::test_a_search_past_the_time_limit_is_a_503_problem_not_a_500`, `test_works.py::test_every_read_has_a_statement_timeout_and_a_cancelled_query_is_a_problem` |
 | a page of works reads its unapplied effects in one query, the same effects `Repository.unapplied_effects_of` reads | `test_works.py::test_a_page_of_works_reads_its_unapplied_effects_in_one_query` |
-| an answer names the newer versions we do not have, in its language and by its date only; a list and a search read them in one query | `test_missing_versions.py` |
+| an answer names the newer versions we do not have, in its language and by its date only; a list and a search read them in one query | `test_read_missing_versions.py` |
 
 `test_read_openapi.py` checks that every law endpoint has a response model and its
 problem responses in the OpenAPI description.
