@@ -94,6 +94,8 @@ PORTALS_SECONDS = 30.0
 PORTALS_READ_SECONDS = 10.0
 PORTALS_STUCK = 3
 """How many readings of a kind may hang at once. Each can hold a connection."""
+READ_END_SECONDS = 1.0
+"""How long a worker that stops waits for a reading it cut off to close its connection."""
 COUNT_EVERY_SECONDS = 3600.0
 COUNT_AGAIN_SECONDS = 300.0
 COUNT_SECONDS = 60.0
@@ -212,7 +214,8 @@ async def _read(
 
     A reading that takes too long is cancelled and left behind, not waited for: when the
     database falls silent while a session closes, a cancel does not end it for a while.
-    `hanging` remembers those from one pass to the next."""
+    `hanging` remembers those from one pass to the next. When the worker stops, a reading
+    gets `READ_END_SECONDS` to close its connection."""
     if len(hanging) >= PORTALS_STUCK:
         reading.close()
         return TimeoutError(f"{len(hanging)} readings hang")
@@ -221,9 +224,14 @@ async def _read(
     task.add_done_callback(hanging.discard)
     try:
         ended, _ = await asyncio.wait({task}, timeout=seconds or PORTALS_READ_SECONDS)
-    finally:
+    except asyncio.CancelledError:
         task.cancel()
-    return task.exception() if ended else TimeoutError("no answer from the database")
+        await asyncio.wait({task}, timeout=READ_END_SECONDS)
+        raise
+    if not ended:
+        task.cancel()
+        return TimeoutError("no answer from the database")
+    return task.exception()
 
 
 async def show_health(
@@ -412,8 +420,8 @@ async def documents_counted(
 ) -> AsyncIterator[None]:
     """Count the documents of every source while the worker runs: at once, then `every`
     seconds, or `again` after a count that failed. Nothing waits for it: not the worker's
-    start or stop, and not the readings above. A count that fails leaves the last one, with
-    its time."""
+    start, and not the readings above; a stop gives it a second to close (`_read`). A count
+    that fails leaves the last one, with its time."""
     sources = list(sources)
     hanging: set[asyncio.Task[object]] = set()
     failing: set[str] = set()
