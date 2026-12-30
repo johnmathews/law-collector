@@ -822,6 +822,9 @@ three tasks on the `runs` queue:
 - `lawc.scheduled_run`, registered once per **enabled** source as a periodic job with
   the source's `cron` and `timezone` (`periodic_id` is the source key). procrastinate
   defers a missed occurrence up to 10 minutes late, and no later.
+  **On a local stack (`LAWC_ENV=local`) no source is registered**, and the worker says so when it
+  starts: the machine can share its internet address with the server, whose pace it does not know.
+  `lawc run` by hand still works, and so does the housekeeping.
 - `lawc.run_source`, for runs asked for by `lawc run --defer`, `lawc backfill
   --defer`, or the triage job (a retry on the run's route, or a fallback `route`),
   due after a delay (`defer_run(..., delay=)`).

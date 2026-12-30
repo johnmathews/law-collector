@@ -532,6 +532,9 @@ async def run_worker(
         blobs=environment.blobstore,
         registry=registry,
     )
+    # A local stack and the server can share an internet address, and each keeps its own
+    # pace: a portal would get twice the requests, and may block the address.
+    schedule_sources = settings.env != "local"
     app = create_app(
         conninfo=conninfo_from_url(settings.database_url),
         registry=registry,
@@ -543,6 +546,7 @@ async def run_worker(
         ),
         healer=lambda: healer,
         maintenance=Maintenance(settings=settings, sessions=environment.session_factory),
+        schedule_sources=schedule_sources,
     )
     for what in ("closed", "pace"):  # nothing read yet, also while it waits for Postgres
         PORTALS_READ.labels(what).set(0)
@@ -559,12 +563,14 @@ async def run_worker(
                 "version": __version__,
                 "metrics_port": server.port,
                 "sources": registry.keys(),
-                "scheduled": [source.key for source in registry.enabled()],
+                "scheduled": [s.key for s in registry.enabled() if schedule_sources],
                 "queues": {
                     options["name"]: options["concurrency"] for options in queue_workers(settings)
                 },
             },
         )
+        if not schedule_sources:
+            log.info("LAWC_ENV=local: no source is scheduled; `lawc run <key>` runs one by hand")
         if on_started is not None:
             on_started(server.port)
         await wait_for_queue_schema(conninfo_from_url(settings.database_url))

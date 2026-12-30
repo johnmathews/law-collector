@@ -384,6 +384,55 @@ async def test_the_worker_restores_the_last_good_gauge_of_its_enabled_sources(
     assert REGISTRY.get_sample_value(LAST_GOOD, {"source": f"{key}_off"}) is None
 
 
+PRODUCTION = {
+    "s3_access_key_id": "GKprod",
+    "s3_secret_access_key": "prod-secret",
+    "web_client_ip_header": "CF-Connecting-IP",
+}
+
+
+@pytest.mark.parametrize(
+    ("env", "own", "scheduled"), [("local", {}, []), ("production", PRODUCTION, ["on"])]
+)
+async def test_a_local_worker_puts_no_source_on_its_schedule(
+    env: Any,
+    own: dict[str, Any],
+    scheduled: list[str],
+    fresh_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    toy: RegisteredSource,
+) -> None:
+    # A local stack and the server share an internet address and not their pace, so a portal
+    # would see both. `lawc run` by hand still works.
+    source = _toy_copy(toy.path, tmp_path / "on", "on", enabled=True)
+    apps = []
+
+    async def schema_ready(conninfo: str) -> None:
+        return None
+
+    def build(**kwargs: Any) -> _NoWorkers:
+        apps.append(create_app(**kwargs))
+        return _NoWorkers()
+
+    monkeypatch.setattr(worker_module, "create_app", build)
+    monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
+    settings = Settings(
+        _env_file=None, env=env, database_url=fresh_database_url, metrics_port=0, **own
+    )
+    with caplog.at_level(logging.INFO, logger="lawc.worker"):
+        await worker_module.run_worker(settings, Registry([source]), wait=False)
+
+    periodic = [name for _, name in apps[0].periodic_registry.periodic_tasks]
+    assert [name for name in periodic if name == "on"] == scheduled
+    assert "stalled-jobs" in periodic
+    [started] = [r for r in caplog.records if r.getMessage() == "worker started"]
+    assert vars(started)["scheduled"] == scheduled
+    said = [r for r in caplog.records if "no source is scheduled" in r.getMessage()]
+    assert len(said) == (env == "local")
+
+
 async def test_a_last_good_gauge_that_cannot_be_read_does_not_stop_the_worker(
     caplog: pytest.LogCaptureFixture, empty_database_url: str
 ) -> None:
