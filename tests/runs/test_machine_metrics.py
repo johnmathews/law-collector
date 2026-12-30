@@ -1,5 +1,6 @@
 """What Prometheus sees of the database, the job queue and the requests to the portals."""
 
+import asyncio
 import subprocess
 import sys
 from collections.abc import AsyncIterator
@@ -7,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
+from procrastinate import App, PsycopgConnector
 from prometheus_client import CollectorRegistry
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -67,10 +69,10 @@ async def job(
     *,
     events: dict[str, timedelta] | None = None,
     due: timedelta | None = None,
-) -> None:
+) -> int:
     """A job of `queue`; `events` and `due` say how long ago, negative for what is to come."""
     now = datetime.now(UTC)
-    job_id = await session.scalar(
+    job_id: int = await session.scalar(
         text(
             "INSERT INTO procrastinate_jobs (queue_name, task_name, status, scheduled_at) "
             "VALUES (:queue, 'test', CAST(:status AS procrastinate_job_status), :at) RETURNING id"
@@ -82,13 +84,18 @@ async def job(
         text("DELETE FROM procrastinate_events WHERE job_id = :job"), {"job": job_id}
     )
     for kind, ago in (events or {}).items():
-        await session.execute(
-            text(
-                "INSERT INTO procrastinate_events (job_id, type, at) "
-                "VALUES (:job, CAST(:kind AS procrastinate_job_event_type), :at)"
-            ),
-            {"job": job_id, "kind": kind, "at": now - ago},
-        )
+        await event(session, job_id, kind, ago)
+    return job_id
+
+
+async def event(session: AsyncSession, job_id: int, kind: str, ago: timedelta) -> None:
+    await session.execute(
+        text(
+            "INSERT INTO procrastinate_events (job_id, type, at) "
+            "VALUES (:job, CAST(:kind AS procrastinate_job_event_type), :at)"
+        ),
+        {"job": job_id, "kind": kind, "at": datetime.now(UTC) - ago},
+    )
 
 
 @pytest.mark.parametrize(
@@ -138,7 +145,21 @@ async def test_the_work_of_the_database(sessions: Sessions, figures: SourceFigur
     shown = await read(sessions, figures)
     assert set(shown["lawc_db_transactions_total"]) == {("committed",), ("rolled back",)}
     assert set(shown["lawc_db_blocks_total"]) == {("memory",), ("disk",)}
-    assert shown["lawc_db_longest_query_seconds"][()] >= 0
+    assert shown["lawc_db_longest_query_seconds"][()] == 0  # its own query does not count
+
+
+async def test_the_longest_query_is_one_that_runs(
+    sessions: Sessions, figures: SourceFigures, fresh_database_url: str
+) -> None:
+    conninfo = conninfo_from_url(fresh_database_url)
+    async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as other:
+        query = asyncio.create_task(other.execute("SELECT pg_sleep(20)"))
+        async with asyncio.timeout(10):
+            while not (await read(sessions, figures))["lawc_db_longest_query_seconds"][()] > 0.2:
+                await asyncio.sleep(0.05)
+        await other.cancel_safe()
+        with pytest.raises(psycopg.errors.QueryCanceled):
+            await query
 
 
 async def test_a_session_that_waits_for_a_lock_is_counted(
@@ -191,15 +212,43 @@ async def test_the_jobs_of_a_day_and_how_long_they_took(
             await job(session, "runs", "succeeded", events=events)
         events = {"started": timedelta(hours=3), "failed": timedelta(hours=2)}
         await job(session, "webhooks", "failed", events=events)
+        events = {"started": timedelta(minutes=50), "aborted": timedelta(minutes=30)}
+        await job(session, "healer", "aborted", events=events)
     shown = await read(sessions, figures)
     day = shown["lawc_jobs_day"]
     assert day["collecting", "finished"] == 3
     assert day["collecting", "failed"] == 0
     assert day["webhooks", "failed"] == 1
+    assert day["repair", "cut short"] == 1
+    assert day["repair", "finished"] == day["repair", "failed"] == 0
     took = shown["lawc_jobs_day_seconds"]
     assert took["collecting", "half"] == pytest.approx(120, abs=1)
     assert took["collecting", "longest"] == pytest.approx(540, abs=1)
-    assert ("triage", "half") not in took  # nothing ended, which is not 0 seconds
+    assert took["repair", "longest"] == pytest.approx(1200, abs=1)
+    # Where nothing ended there is no time, which is not 0 seconds.
+    assert {queue for queue, _ in took} == {"collecting", "webhooks", "repair"}
+
+
+async def test_the_time_of_a_job_is_that_of_its_last_try(
+    sessions: Sessions, figures: SourceFigures
+) -> None:
+    async with sessions.begin() as session:
+        events = {"started": timedelta(hours=5), "succeeded": timedelta(hours=1)}
+        first = await job(session, "runs", "succeeded", events=events)
+        await event(session, first, "started", timedelta(hours=1, minutes=3))
+    took = (await read(sessions, figures))["lawc_jobs_day_seconds"]
+    assert took["collecting", "longest"] == pytest.approx(180, abs=1)
+
+
+async def test_a_job_planned_for_a_time_long_past_hides_nothing(
+    sessions: Sessions, figures: SourceFigures
+) -> None:
+    """Its `scheduled` event has that time, and a later id than what ended today."""
+    async with sessions.begin() as session:
+        events = {"started": timedelta(hours=2), "succeeded": timedelta(hours=1)}
+        await job(session, "runs", "succeeded", events=events)
+        await job(session, "runs", "todo", events={"scheduled": timedelta(days=3)})
+    assert (await read(sessions, figures))["lawc_jobs_day"]["collecting", "finished"] == 1
 
 
 async def test_a_job_that_ended_before_the_day_does_not_count(
@@ -251,8 +300,22 @@ def test_every_queue_has_a_name_and_its_number_at_once(figures: SourceFigures) -
     assert served == set(QUEUES)
 
 
-def test_a_command_names_its_connections() -> None:
-    """Every connection of a process, procrastinate's too, takes its name from PGAPPNAME."""
+async def test_every_connection_takes_the_name(
+    fresh_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Those of the pool of the runs, and those of the job queue."""
+    monkeypatch.setenv("PGAPPNAME", "lawc worker")
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    async with engine.connect() as connection:
+        assert await connection.scalar(text("SHOW application_name")) == "lawc worker"
+    await engine.dispose()
+    connector = PsycopgConnector(conninfo=conninfo_from_url(fresh_database_url))
+    async with App(connector=connector).open_async():
+        shown = await connector.execute_query_one_async("SHOW application_name")
+    assert shown == {"application_name": "lawc worker"}
+
+
+def test_a_command_sets_the_name_of_its_connections() -> None:
     code = (
         "import asyncio, os; from lawc import cli; "
         "cli._dispatch = lambda args: asyncio.sleep(0, 0); "

@@ -15,6 +15,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 _BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
 _CHECKS = {"/healthz", "/readyz", "/metrics"}
 _SURFACES = (("/v1", "API"), ("/app", "web app"))
+_ALL_SURFACES = (*(surface for _, surface in _SURFACES), "website", "check")
+_ANSWERS = ("2xx", "3xx", "4xx", "5xx")
 
 
 def surface_of(path: str) -> str:
@@ -44,6 +46,11 @@ class TrafficMetrics:
             buckets=_BUCKETS,
             registry=registry,
         )
+        # Each starts at 0: `rate` does not see the first request of a series that starts at 1.
+        for surface in _ALL_SURFACES:
+            self.duration.labels(surface)
+            for answer in _ANSWERS:
+                self.requests.labels(surface, answer)
 
 
 TRAFFIC = TrafficMetrics()

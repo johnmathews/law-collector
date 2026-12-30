@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [worker](../tests/runs/test_worker.py); §8: [dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [rejection](../tests/health/test_health_screening.py); §6: [jobs](../tests/runs/test_run_jobs.py); §7.2: [figures](../tests/runs/test_source_metrics.py); §7.3: [the repair agent](../tests/healer/test_record.py); §7.4: [machine](../tests/runs/test_machine_metrics.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [worker](../tests/runs/test_worker.py); §7.4: [machine](../tests/runs/test_machine_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [rejection](../tests/health/test_health_screening.py); §6: [jobs](../tests/runs/test_run_jobs.py); §7.2: [figures](../tests/runs/test_source_metrics.py); §7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -540,7 +540,7 @@ seconds. All are gauges, but for the two in `_total`, which Postgres counts:
 | `lawc_jobs` | `queue`, `state` | jobs now: `running`, `due` (waits for a free place), `later` (planned) |
 | `lawc_jobs_at_once` | `queue` | how many jobs of the queue can run together |
 | `lawc_jobs_longest_wait_seconds` | `queue` | how long the oldest due job has waited; 0 when none waits |
-| `lawc_jobs_day` | `queue`, `result` | jobs that ended in the last 24 hours: `finished`, `failed` |
+| `lawc_jobs_day` | `queue`, `result` | jobs that ended in the last 24 hours: `finished`, `failed`, or `cut short` by a worker that stopped, as for a deploy (a run then starts again as a new job) |
 | `lawc_jobs_day_seconds` | `queue`, `figure` | how long the last try of those took: `half` of them at most this, and the `longest`; absent when none ended |
 | `lawc_fetch_host_per_minute` | `portal` | requests a minute to the portal, by every process, in the last whole five minutes |
 | `lawc_machine_read_timestamp_seconds` | | when the worker last read all of these; 0 until its first reading |
@@ -549,8 +549,8 @@ seconds. All are gauges, but for the two in `_total`, which Postgres counts:
 
 | Metric | Type | Labels | Value |
 | --- | --- | --- | --- |
-| `lawc_http_requests_total` | counter | `surface`, `answer` | requests answered, by class of answer (`2xx` to `5xx`) |
-| `lawc_http_request_duration_seconds` | histogram | `surface` | the time to the end of the answer (`lawc_http_request_duration_seconds_bucket` in a query) |
+| `lawc_http_requests_total` | counter | `surface`, `answer` | requests answered, by class of answer (`2xx` to `5xx`). Each is there from the start, at 0, so that the first failure after a deploy shows |
+| `lawc_http_request_duration_seconds` | histogram | `surface` | the time to the end of the answer, with what a slow caller needs to send or receive (`lawc_http_request_duration_seconds_bucket` in a query) |
 
 - **A program is known by its connection's name.** The `lawc` command sets `PGAPPNAME` to `lawc
   <command>`, which every connection of the process takes. A connection without such a name is `other`:
@@ -562,6 +562,8 @@ seconds. All are gauges, but for the two in `_total`, which Postgres counts:
   (`webhook-dispatch`), `triage and upkeep` (`healer-triage`), `repair` (`healer`).
 - **No exporter for Postgres:** the worker reads what the page needs, so there is no container or
   password to look after. While the worker is down these figures are missing, and the page says so.
+- **The jobs of a day** are found by the id of the last event before it, in a query of its own: with that
+  id as a subquery, Postgres reads every job there ever was (240 ms on a year of jobs, against 8).
 - **A reading that fails** changes nothing, and the log says so once. The database gives up each query
   after 8 seconds.
 - **No label holds a query, a path, a key or an account.**
@@ -604,9 +606,10 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
     last 3 days: the document store on the NAS, the database's disk and the machine's own. *Used* is all
     that is not free, as the alerts count it. On the two disks that includes the 5% that ext4 keeps for
     root (6.4 GB on the database's), so `df` shows less.
-  - *Is the machine busy?* CPU and memory by container, each container's memory against its own limit,
+  - *Is the machine busy?* CPU and memory by container (all that is neither ours nor monitoring is
+    "backfills and other runs", also one started with `docker compose run`), each container's memory against its own limit,
     the database's disk and the network. CPU leaves out the wait for a disk.
-  - *How many requests?* Requests to us a minute, how fast we answer, and our requests to the portals.
+  - *How many requests?* Requests to us a minute (a gap: the API did not run), how fast we answer, and our requests to the portals.
   - *Is the database coping?* Connections by program with the maximum, what fills it, transactions.
   - *Is the worker keeping up?* Whether it answers, the jobs that wait, and the jobs of 24 hours.
 

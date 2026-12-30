@@ -79,11 +79,23 @@ def test_each_request_counts_once_and_is_timed(
         (s.labels["surface"], s.labels["answer"]): s.value
         for family in registry.collect()
         for s in family.samples
-        if s.name == "lawc_http_requests_total"
+        if s.name == "lawc_http_requests_total" and s.value
     }
     assert counted == {(surface, answer): 1}
     name = "lawc_http_request_duration_seconds_count"
     assert registry.get_sample_value(name, {"surface": surface}) == 1
+
+
+def test_every_counter_starts_at_0(registry: CollectorRegistry) -> None:
+    """`rate` sees no increase in a series that starts at 1: the first failure after each deploy."""
+    TrafficMetrics(registry)
+    surfaces = {surface_of(path) for path in ("/v1", "/app", "/", "/metrics")}
+    for surface in surfaces:
+        for answer in ("2xx", "3xx", "4xx", "5xx"):
+            labels = {"surface": surface, "answer": answer}
+            assert registry.get_sample_value("lawc_http_requests_total", labels) == 0
+        name = "lawc_http_request_duration_seconds_count"
+        assert registry.get_sample_value(name, {"surface": surface}) == 0
 
 
 async def test_a_client_that_leaves_is_not_an_answer(registry: CollectorRegistry) -> None:
