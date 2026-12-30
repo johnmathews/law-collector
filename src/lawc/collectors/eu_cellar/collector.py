@@ -50,6 +50,7 @@ from lawc.collectors.base import (
     DocRef,
     Fetched,
     FetchFailedError,
+    KnownVersion,
     ListedWork,
     LookBackBatch,
     NormalizedDocument,
@@ -72,7 +73,7 @@ from lawc.collectors.eu_cellar.classify import (
     work_native_id,
 )
 from lawc.collectors.eu_cellar.compare import on_part, why_gone
-from lawc.collectors.eu_cellar.document import declared_schema, parse_document
+from lawc.collectors.eu_cellar.document import declared_schema, known_version, parse_document
 from lawc.collectors.eu_cellar.feed import FeedEntry, latest_by_work, parse_feed_page
 from lawc.collectors.eu_cellar.formex import ZIP_MAGIC
 from lawc.collectors.eu_cellar.sparql import (
@@ -839,6 +840,9 @@ class EuCellarCollector(BaseCollector):
         return ref.model_copy(
             update={"accept": MEDIA_TYPES[fmt], "hints": {**ref.hints, "format": fmt}}
         )
+
+    def version_of(self, ref: DocRef) -> KnownVersion | None:
+        return known_version(ref)
 
     def parse(self, raw: RawSnapshot) -> NormalizedDocument:
         return parse_document(raw, schema_versions=self.config.schema_versions)

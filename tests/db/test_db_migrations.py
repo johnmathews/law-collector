@@ -50,6 +50,8 @@ AGENT_RECORD_TABLES = {"agent_step"}
 FETCH_PACE_TABLES = {"fetch_host", "fetch_host_event", "fetch_slot", "fetch_issue"}
 # Migration 0008 adds accounts, their web sessions and sign-in attempts (W17).
 ACCOUNT_TABLES = {"account", "account_session", "login_attempt"}
+# Migration 0012 (W75): versions that we know of and do not have.
+MISSING_TABLES = {"missing_version"}
 M1_FUNCTIONS = {
     "lawc_append_only",
     "lawc_change_event_serialize",
@@ -115,6 +117,7 @@ def test_offline_sql_creates_the_extension_and_every_table(
     assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
     tables = M1_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES | WEBHOOK_TABLES
     tables |= INCIDENT_TABLES | ACCOUNT_TABLES | FETCH_PACE_TABLES | AGENT_RECORD_TABLES
+    tables |= MISSING_TABLES
     for table in tables:
         assert f"CREATE TABLE {table} " in sql, table
 
@@ -129,7 +132,8 @@ def test_upgrade_downgrade_upgrade(
     # Migration 0002 adds procrastinate's queue tables (W5), 0003 the staging table (W6),
     # 0004 the API's keys and usage (W13), 0005 the agent's budget record (W11), 0006
     # watches and webhook deliveries (W15), 0007 the healer's incidents (W12), 0008
-    # accounts (W17), 0009 the pace of each portal (W61), 0011 the agent's steps (W69).
+    # accounts (W17), 0009 the pace of each portal (W61), 0011 the agent's steps (W69),
+    # 0012 the versions we do not have (W75).
     assert upgraded["tables"] == (
         M1_TABLES
         | QUEUE_TABLES
@@ -141,6 +145,7 @@ def test_upgrade_downgrade_upgrade(
         | ACCOUNT_TABLES
         | FETCH_PACE_TABLES
         | AGENT_RECORD_TABLES
+        | MISSING_TABLES
         | {"alembic_version"}
     )
     assert "vector" in upgraded["extensions"]

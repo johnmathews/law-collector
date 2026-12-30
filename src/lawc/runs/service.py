@@ -73,6 +73,7 @@ from lawc.collectors.base import (
     DocRefKind,
     FetchFailedError,
     FetchStateStore,
+    KnowsVersions,
     NormalizedDocument,
     RawSnapshot,
     SourceHttp,
@@ -81,7 +82,9 @@ from lawc.collectors.base import (
 )
 from lawc.collectors.registry import RegisteredSource
 from lawc.config import Settings, get_settings
+from lawc.db.missing import MAX_ID_BYTES, Missing
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
+from lawc.db.models.missing import MissingReason
 from lawc.db.session import create_engine, create_session_factory
 from lawc.fetch import (
     Clock,
@@ -106,6 +109,7 @@ from lawc.runs.cancel import RunCancelledError
 from lawc.runs.failures import (
     BLANK_FIELD,
     PARSE_STAGES,
+    REFUSALS,
     TOO_LARGE,
     UNKNOWN_SCHEMA,
     made_from,
@@ -327,6 +331,10 @@ class _Tally:
     failed_documents: list[dict[str, Any]] = field(default_factory=list)
     failed_snapshots: list[list[str | None]] = field(default_factory=list)
     failed_expressions: list[list[str]] = field(default_factory=list)
+    failed_versions: list[list[str | None]] = field(default_factory=list)
+    """The failed documents that the source dates, as `lawc.db.missing` reads them."""
+    describes: KnowsVersions | None = None
+    """The collector, when it can say which version a reference is."""
     no_such_file: int = 0
     """The failed downloads that a working portal answered with `NO_SUCH_FILE`."""
     blanks: dict[str, list[int]] = field(default_factory=dict)
@@ -375,6 +383,35 @@ class _Tally:
         ):
             kind = TOO_LARGE if stage == "fetch" and too_large(reason) else stage
             self.failed_expressions.append([ref.expression_native_id, kind, made_from(ref)])
+        if (
+            len(self.failed_versions) < MAX_FAILED_SNAPSHOTS
+            and (missing := self._missing(stage, ref, reason)) is not None
+        ):
+            self.failed_versions.append(missing.as_json())
+
+    def _missing(self, stage: str, ref: DocRef, reason: str) -> Missing | None:
+        """The version we now know of and do not have; None when the source does not date it,
+        or an id is too long to be stored."""
+        document, language = ref.expression_native_id, ref.language
+        if self.describes is None or document is None or language is None:
+            return None
+        try:
+            version = self.describes.version_of(ref)
+        except Exception:  # best effort, as the failure itself is recorded already
+            log.warning("version_of failed", exc_info=True)
+            return None
+        ids = (document, ref.native_id)
+        if version is None or any(len(value.encode()) > MAX_ID_BYTES for value in ids):
+            return None
+        refused = stage in REFUSALS or too_large(reason)
+        return Missing(
+            native_id=document,
+            work_native_id=ref.native_id,
+            language=language,
+            valid_from=version.valid_from,
+            name=version.name,
+            reason=MissingReason.NOT_READABLE if refused else MissingReason.NOT_DELIVERED,
+        )
 
     def note_version(self, version: str | None) -> None:
         if version is not None:
@@ -446,6 +483,7 @@ class _Tally:
             await self.still_ours()
 
     async def handle(self, collector: BaseCollector, ref: DocRef) -> None:
+        self.describes = collector if isinstance(collector, KnowsVersions) else None
         if ref.dedup_key in self.seen:
             self.duplicates += 1
             return
@@ -769,6 +807,7 @@ def _stats(
         "failed_documents": tally.failed_documents,
         "failed_snapshots": tally.failed_snapshots,
         "failed_expressions": tally.failed_expressions,
+        "failed_versions": storable(tally.failed_versions),
         "required_fields": {
             path: {"blank": blank, "total": total} for path, (blank, total) in tally.blanks.items()
         },
@@ -896,6 +935,7 @@ async def _look_back(
             "failed_documents": back.failed_documents,
             "failed_snapshots": back.failed_snapshots,
             "failed_expressions": back.failed_expressions,
+            "failed_versions": storable(back.failed_versions),
         }
         if looked.error is not None:
             stats["look_back"]["error"] = looked.error[:500]

@@ -17,7 +17,8 @@
    run `quarantined`;
 5. keep the savepoint only for `publishable`, else roll it back;
 6. write `run.verdict`, `verdict_reason`, `changed_count` and `stats["publish"]`, then,
-   for a publishable run only, append the change events, last, so the change-event
+   for a publishable run only, write down the versions it could not collect
+   (`lawc.db.missing`) and append the change events, last, so the change-event
    triggers (one writer at a time, publishable runs only) hold their lock briefly.
 
 After the commit, and only then, it counts the verdict and sets the `lawc_health_*`
@@ -45,6 +46,7 @@ from sqlalchemy.dialects.postgresql import REGCLASS
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.collectors.source_config import SourceConfig
+from lawc.db.missing import failed_versions, record_missing
 from lawc.db.models import (
     ChangeEvent,
     Expression,
@@ -306,7 +308,8 @@ async def _record(
     changes: ChangeSummary,
     events: list[PendingEvent],
 ) -> tuple[int, datetime | None]:
-    """Write the verdict on the run; for a publishable run, append its events.
+    """Write the verdict on the run; for a publishable run, append its events and write
+    down the versions it could not collect (`lawc.db.missing`).
 
     Returns the number of events written and the run's `finished_at`, which the
     last-good gauge takes once the transaction commits.
@@ -323,7 +326,10 @@ async def _record(
         )
         .returning(Run.finished_at)
     )
-    if verdict.verdict is not RunVerdict.PUBLISHABLE or not events:
+    if verdict.verdict is not RunVerdict.PUBLISHABLE:
+        return 0, finished_at
+    await record_missing(session, run.source_id, failed_versions(run.stats), run_id=run.id)
+    if not events:
         return 0, finished_at
     await session.flush()  # the verdict first: the trigger checks it at each insert
     await session.execute(

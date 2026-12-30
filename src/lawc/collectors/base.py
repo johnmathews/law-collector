@@ -753,6 +753,25 @@ class LooksBack(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class KnownVersion:
+    """Which version of its law a document is, as the source describes it (`KnowsVersions`)."""
+
+    valid_from: date
+    name: str | None = None
+    """What people call the version (a CELEX number)."""
+
+
+@runtime_checkable
+class KnowsVersions(Protocol):
+    """Optional: a collector whose references say when a version starts. A document that
+    cannot be collected can then be named as missing (`lawc.db.missing`)."""
+
+    def version_of(self, ref: DocRef) -> KnownVersion | None:
+        """The version a reference is, from the reference alone; None without a date."""
+        ...
+
+
 @runtime_checkable
 class DescribesFromStorage(Protocol):
     """Optional: a collector that can make the reference of a document it collected before

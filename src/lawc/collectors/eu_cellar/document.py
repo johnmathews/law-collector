@@ -18,12 +18,14 @@ reference's hints, where discovery put the CELLAR UUID and the work's SPARQL met
 
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, cast
 
 from pydantic import JsonValue
 
 from lawc.collectors.base import (
     Alias,
+    DocRef,
+    KnownVersion,
     NormalizedDocument,
     NormalizedExpression,
     NormalizedWork,
@@ -218,6 +220,19 @@ def _valid_from(
         return found, False
     msg = "the metadata gives no date to start the expression's validity"
     raise ParseError(msg)
+
+
+def known_version(ref: DocRef) -> KnownVersion | None:
+    """The start and the CELEX number of the version a reference is, from its metadata."""
+    cls, metadata = ref.hints.get("class"), ref.hints.get("metadata")
+    if not isinstance(cls, str) or not isinstance(metadata, dict):
+        return None
+    described = cast(Metadata, metadata)
+    try:
+        valid_from, _ = _valid_from(cls, described, {})
+    except ParseError:
+        return None
+    return KnownVersion(valid_from, _first(described, "celex"))
 
 
 def _authentic_url(cls: str, metadata: Metadata, code: str) -> str | None:
