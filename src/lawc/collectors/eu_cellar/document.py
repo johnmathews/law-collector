@@ -242,9 +242,10 @@ def _unstated(
     cls: str, metadata: Metadata, code: str, work: NormalizedWork, expression: NormalizedExpression
 ) -> tuple[str, ...]:
     """The fields that CELLAR's answer left out: for a time it lacks parts of a work
-    (docs/sources/eu-cellar.md §3.1). A list can be short without a sign of it. So titles are
-    always named, and publishing joins them; and so is the date of an act that can have been in
-    more than one issue of the Official Journal, of which the first counts."""
+    (docs/sources/eu-cellar.md §3.1). A list can be short without a sign of it. So titles and
+    the acts of a consolidation are always named, and publishing joins them. So is the date of
+    an act that can have been in more than one issue of the Official Journal, of which the
+    first counts."""
     consolidated = cls == ACT_CONSOLIDATED
     own, own_name = (
         (expression.metadata, "expression.metadata")
@@ -267,8 +268,7 @@ def _unstated(
     if consolidated:
         if not (_first(metadata, "based_on") and _first(metadata, "based_on_eli")):
             names.append("work.metadata.base_act")
-        if not _first(metadata, "consolidates_celex"):
-            names.append("expression.metadata.amending_acts")
+        names.append("expression.metadata.amending_acts")
         if read_date(_first(metadata, "date_consolidated")) is None:
             names += ["expression.valid_from", "expression.source_declared"]
         return tuple(names)

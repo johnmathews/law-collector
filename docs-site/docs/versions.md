@@ -85,8 +85,8 @@ response states the `as_of` it used, so log that value along with the text.
 `lang` takes an ISO 639-1 code such as `nl` or `en`. Without it, a work's text is in
 English when the work has an English version valid on the date, and otherwise in the
 first language, by code, that has one. The Dutch sources publish in Dutch. The EU
-source, being built, keeps metadata in all 24 official languages and full text in
-Dutch, English, German and French.
+source keeps metadata in all 24 official languages and full text in Dutch, English,
+German and French.
 
 ## 7. Laws not yet up to date
 

@@ -685,8 +685,8 @@ at 36 hours: never commit a shorter threshold.
   [operations §2](operations.md#2-deploying-and-upgrading)) reaches the alerts through the
   database, within about 30 seconds (section 7.1): only its verdict, only while it is the source's
   latest judged run, and only for an enabled source. A run of a source that is not enabled, such as
-  a backfill of `eu_cellar`, sends no message except "portal closed" (section 8): watch its log and
-  its run row.
+  the first backfill of a new one, sends no message except "portal closed" (section 8): watch its log
+  and its run row.
 
 ## 10. Verification
 

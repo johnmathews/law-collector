@@ -39,7 +39,6 @@ TAKEN = {
     "work.cdm_types",
     "work.class",
     "work.dates_entry_into_force",
-    "expression.amending_acts",
     "expression.dates_entry_into_force",
 }
 """What a shorter answer may change: a list with fewer values can be right. Each
@@ -143,7 +142,6 @@ COUNTED_AS = {
     "type": "work.type",
     "work.cdm_types": "work.metadata.cdm_types",
     "work.dates_entry_into_force": "work.metadata.dates_entry_into_force",
-    "expression.amending_acts": "expression.metadata.amending_acts",
     "expression.dates_entry_into_force": "expression.metadata.dates_entry_into_force",
     "valid_to": "expression.valid_to",
 }

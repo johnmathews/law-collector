@@ -5,13 +5,10 @@
 key = "eu_cellar"
 name = "EU legislation and the Official Journal (CELLAR)"
 jurisdiction = "EU"
-# Enable after a backfill, so the hold rule measures a day's changes against the
-# collection, not against a few days of it. The backfill the owner approved (W32) is three
-# runs, one per route: `lawc backfill eu_cellar --route R --from D1 --to D2` with R
-# sparql-consolidated-in-force and sparql-acts-in-force (both ignore the window: give
-# today for D1 and D2), and sparql-oj-by-date (D1 two years ago, D2 today). Routes are
-# the collector's (`routes()`), not keys here; docs/sources/eu-cellar.md §4.1.
-enabled = false
+# Enabled after the backfill (W32: everything in force and two years of the Official
+# Journal) and a hand run from 2026-12-29, so the hold rule measures a day's changes against
+# the collection, not against a few days of it. docs/sources/eu-cellar.md §4.6.
+enabled = true
 description = "OJ L and C acts, sector-3 legislation and consolidated texts from CELLAR: metadata in all 24 languages, text in Dutch, English, German and French."
 # The Formex schema families the main XML declares (formex-01.xx to formex-04.xx in acts of
 # 2004 to 2009, formex-05.xx, formex-06.xx), and the XHTML fallback (F15).

@@ -258,8 +258,10 @@ titles from 5 published laws (24 titles became 8 for 32023D0740). So the reader 
 the answer left out, `unstated`, and publishing keeps the published value
 ([pipeline §3](../pipeline.md#3-publishing-a-staged-document)):
 
-- the dates, the title, the CELEX, the ELI, the OJ reference, the amending acts and the base act stay
-  when their key is missing, and titles are joined per language;
+- the dates, the title, the CELEX, the ELI, the OJ reference and the base act stay when their key is
+  missing, and titles are joined per language;
+- the amending acts of a consolidation are joined too: 32023D2447 had 2, then 1, 2 and 1 again on one
+  day. The price is that a wrong act or title stays when the EU takes it back;
 - without a publication date the reader takes the document's date as the start. That is a second
   choice, so a published start stays, unless it was a second choice as well;
 - **an older act can have more than one issue date** (778 of 15,597 on 2026-12-30), and one date does
@@ -296,8 +298,8 @@ happens when it fails are the same for every source: [collectors §6.5](../colle
 out for longer than 14 days. `lawc compare` can (section 4.4), except in the OJ C series, which is in
 neither of its lists.
 
-**The cost** is one metadata request per 40 works changed in the 14 days, expected to be about 50
-requests a day. No daily run has measured it yet.
+**The cost** is one metadata request per 40 works changed in the 14 days, and the downloads of what it
+finds: 15 requests in run 64 for 524 works, and 72 in run 68 for 728 works and 52 documents.
 
 ## 4. Routes and backfill
 
@@ -551,14 +553,9 @@ hash and 411 by key (the W38 survey's read-only count, 2026-12-21). The re-parse
 from the file (`stored_snapshot_ref`: a ZIP is `fmx4`, anything else `xhtml`), as a fetch
 would.
 
-Run 7's staged rows are past the 3-day staging retention. They stay only while run 16
-holds eu_cellar's run lock, and the retention deletes them in batches once it frees.
-Without them the re-parse skips run 7's documents by what is published (collectors
-§6.1). Read-only counts of 2026-12-21: 71,651 of the 72,597 files run 7 staged were
-first stored during run 7, and 72,581 of its expressions still carry run 7's id; run
-16's publish will re-tag those it observes. The 946 files first stored before run 7 all
-still carry run 7's id, and none shares a key with any of the 464 unreferenced ZIPs
-stored up to run 7's finish.
+**Run 7's window is done.** Run 43 (2026-12-27) read its failures again and published 341
+documents, 298 of them paired by key. The other 16, which had no stored
+file to pair with, came in with runs 59 and 61.
 
 ### 4.3 Collecting named works (W51)
 
@@ -644,6 +641,79 @@ is `<CELLAR work id>.<language>`.
   `metadata_query`, older documents cannot be corrected this way and are refused by name.
 - **The format** is the one of the stored file, as for a re-parse (§4.2): a document that fell back
   to XHTML stays XHTML.
+
+### 4.6 The backfill and the switch-on (W74)
+
+**The backfill** is the scope of section 4.1, one run per part:
+
+| Part | Run | Ended | Documents | Works after |
+| --- | --- | --- | --- | --- |
+| Official Journal, 2024-12-16 to 2026-12-16 | 7 | 2026-12-19 | 72,597 | 18,653 |
+| acts in force | 40 | 2026-12-27 | 107,647 | 42,431 |
+| failures of run 7, read again | 43 | 2026-12-27 | 341 | 42,508 |
+| consolidated texts in force | 51 | 2026-12-29 | 46,846 | 46,632 |
+
+Run 55 (2026-12-30) then corrected 27,700 published documents after the reader's fixes
+(section 4.5). A recount that day read 158,036 Formex files from before run 51 again with the
+corrected reader. 158,024 documents are equal, provision by provision. The other 12, of 3 acts
+(32017R1486, 32015R0523 and 32015R0864), keep an older text, because the reader now refuses their
+files.
+
+**The catch-up.** The parts end on different days, so these runs read what changed since:
+
+- **Runs 58 and 59** (2026-12-30): the 88 works that failed in run 40 or that `lawc compare` listed as
+  missing. They published 324 documents, 271 of them missing before.
+- **Run 61**: 2026/2673 and 2026/2563, the last 8 documents of run 7's window. CELLAR's
+  answers had held no date for the start of their validity before.
+- **Run 62** (2026-12-30): the works changed from 2026-12-15 to 2026-12-20, through the `sparql` route.
+  1,362 documents, none failed: 66 new, 54 with new metadata, the rest unchanged. Run 60 tried the
+  route first on one day, 2026-12-25: 8 documents, all unchanged.
+- **Run 63** (2026-12-30): the same from 2026-12-21 to 2026-12-29. 1,396 documents: 768 of
+  203 new laws, 24 new versions, 3 corrected texts, 97 with new metadata, 504 unchanged. 28 more
+  failed, of 7 acts whose dates were missing in CELLAR's answer. 5 of the 7 were published already,
+  with their dates.
+- **Run 64** (`lawc run eu_cellar --since 2026-12-29T00:00:00+00:00`): the same route as the daily
+  run, with the first look-back (section 3.1). 307 documents, none failed: 48 of 12 new laws, 5 new
+  versions, 19 with new metadata, 235 unchanged. The look-back read 524 works and found nothing new.
+- **Run 65** (2026-12-30): 5 new laws of 22 December by name, 20 documents. 2 of them are of run 63's
+  7 acts; run 63's lists had lacked the other 3.
+- **Runs 66 and 68** (2026-12-30): the daily route twice more, on the code that keeps what an answer
+  leaves out (section 3.1). 314 and 351 documents, none failed. Their look-backs found 11 documents of
+  3 laws and 52 of 13 new acts, which the lists or descriptions of before had lacked. Run 68 read the
+  same laws as run 66 and gave no event but `added` for the 52.
+- **Run 67** (2026-12-30): 6 laws by name, 24 documents. 5 of them have all 24 titles again.
+
+No request was blocked in any of them.
+
+**What is missing, and why.** 425 documents on 2026-12-30, all in the lists of what is in force
+(section 4.4):
+
+| Documents | Which | Reason |
+| --- | --- | --- |
+| 352 | versions of 32005R0396 (pesticide limits, 260), 32016R2070 (32), 22012A1215(01) and 22012A1221(01) (20 each), 22008A1030(01) and 22012A0424(01) (8 each), 32008R0149 (4) | too large to read (section 5) |
+| 37 | 32008D0805, 32012D0196, 32018R0688, 32019R0439, 32021R1971, 32021R2017, 32022R0951, 32023R0313, 32024R0348 (4 each), 32011D0265 (1) | too large to read |
+| 4 | 02024R1679-20240628 | over the download limit |
+| 15 | 32003D0508 (02003D0508-20050519 and 02003D0508-20091130, 4 each); 01999A0318(01)-20130726 `de` and `nl`; 02014L0034-20140329 `nl`; 01995R1683-20170817 `nl`; 02014R0361-20140430 `de`; 02014R1352-20160930 `fr`; 02015R2403-20180628 `fr` | CELLAR answers HTTP 500, on 2026-12-28 or 29 and again on 2026-12-30 |
+| 15 | 32015D1181, 32015D1182, 32015D1410, 32015D1411 (`nl`, `de`, `fr`), 32021O0827 (`nl`, `en`, `fr`) | CELLAR gives a file in another language |
+| 2 | 32016M8264 `en`; 02004R0794-20160317 `fr` | the ZIP gives no order for its XHTML files; the ZIP holds no Formex document |
+
+**An old version then stands as the newest one.** For 32005R0396 the newest published text is the
+version of 2008-04-10, in all four languages; for 32015R2403 in French it is that of 2017-07-26. In the
+other series with a missing version, a newer one is published, or none at all.
+
+Nothing asks for them again until CELLAR changes the work, or until someone runs
+`lawc backfill --works` (section 4.3). The large ones need a change of the reader first.
+
+**The switch-on.** `enabled = true` from 2026-12-30: the worker runs `feed` at 07:15 Amsterdam time
+every day. The first scheduled run, on 2026-12-31, reads from run 68's start less 48 hours:
+2026-12-28 16:55 CET. A backfill does not move that start; run 4 of 2026-12-17 was the last publishable run
+that was none.
+
+**A later re-parse stays possible.** This collector never withdraws, so its daily runs never close
+the way to `lawc reparse` (section 4.2), as they do for nl_bwb and nl_op.
+
+**The stale alert** counts from the end of the latest publishable run, run 68's:
+`law-collector: source stale` would fire 36 hours later, after the first scheduled run.
 
 ## 5. From a Formex or XHTML file to a document
 
@@ -1131,13 +1201,12 @@ changes about 5,000 works or more, such as a re-ingestion like December's if it 
 the text or the metadata the collector keeps. **The framework default of 0.20 would not
 hold normal runs either**, once the backfill has run, but it would let a rewrite of
 about 50,000 works through. Before the backfill any
-threshold can hold: the first days' few hundred works make one day's changes a large
-share. That is why `enabled` stays false until a backfill has run.
+threshold could hold: the first days' few hundred works made one day's changes a large
+share. That is why the schedule was switched on after it (section 4.6).
 
 **After the scoped backfill (W32)** the collection is smaller than the full one this
-reasoning assumed: 56,572 OJ and sector-3 acts (40,456 in force plus 20,072 of two years
-of the OJ, less the 3,956 they share; section 4.1) and about 5,800 consolidation series,
-about 62,400 works, so 0.02 holds a run that changes more than about 1,250 of them. A normal three-day window
+reasoning assumed: 46,648 works on 2026-12-30, so 0.02 holds a run that changes more than
+about 930 of them. A normal three-day window
 touches up to about 430 works, most of them new (`added`, never a change), so it still
 holds no normal run.
 

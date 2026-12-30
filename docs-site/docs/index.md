@@ -26,7 +26,7 @@ version: read [provenance](provenance.md) before you rely on one.
 | Jurisdiction | Sources |
 | --- | --- |
 | Netherlands (`NL`) | consolidated legislation (Basiswettenbestand), and the national gazettes and parliamentary papers |
-| European Union (`EU`) | legislation and the Official Journal, being built |
+| European Union (`EU`) | legislation, consolidated texts and the Official Journal |
 
 The [coverage pages](coverage/index.md) list the sources law-collector has today, and
 `GET /v1/sources/<key>/status` says when each last published.
