@@ -241,7 +241,9 @@ class EuCellarCollector(BaseCollector):
                 str(ref.expression_native_id): ("cellar", str(ref.hints["cellar_id"]))
                 for ref in refs
             }
-            yield LookBackBatch(len(batch), len(works) - start - len(batch), refs, aliases)
+            left = len(works) - start - len(batch)
+            no_formex = {str(r.expression_native_id) for r in refs if r.hints["format"] != "fmx4"}
+            yield LookBackBatch(len(batch), left, refs, aliases, no_formex)
 
     async def backfill(
         self, start: date, end: date, *, route: str | None = None

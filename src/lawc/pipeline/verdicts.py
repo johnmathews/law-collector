@@ -59,6 +59,8 @@ class RunFacts:
     stats: dict[str, Any]
 
 
+MAX_KEPT_TEXTS = 1000
+"""How many documents `kept_texts` names in a run's row: what one look-back can collect."""
 _NOT_PLAIN = frozenset(
     {"events", "kept", "lost", "changed_work_ids", "created_work_ids", "kept_work_ids"}
 )
@@ -80,8 +82,11 @@ class ChangeSummary:
     `superseded_withdrawals` (the source served the item again after withdrawing it).
     `kept` counts, per field, the documents whose source left the field out while a value was
     published, which stays (`NormalizedDocument.unstated`), and `kept_works` their works.
-    `lost` counts, per field, the documents whose source took a value away that was
-    published: from a list, a whole field, an end date for a later one, or the law's type.
+    `kept_texts` names the documents whose text stayed because the new file was a second
+    choice: the look-back reads them again (`lawc.runs.look_back`).
+    `lost` counts, per field, the published values that the new document no longer has: an
+    entry of a metadata list or a whole metadata field, an end date that went away or moved
+    to a later day, and a law's type. Other columns are not counted.
     `events` counts change events by kind. `computed` is whether the whole run was applied
     to get these counts: False for a run rejected without applying it, whose counts are 0,
     and for one whose apply failed part-way.
@@ -115,6 +120,7 @@ class ChangeSummary:
     computed: bool = False
     kept: Counter[str] = field(default_factory=Counter)
     lost: Counter[str] = field(default_factory=Counter)
+    kept_texts: list[str] = field(default_factory=list)
     kept_work_ids: set[int] = field(default_factory=set, repr=False)
     events: Counter[str] = field(default_factory=Counter)
     changed_work_ids: set[int] = field(default_factory=set, repr=False)
@@ -155,6 +161,7 @@ class ChangeSummary:
         values: dict[str, Any] = {name: getattr(self, name) for name in names}
         for name in ("events", "kept", "lost"):
             values[name] = dict(sorted(getattr(self, name).items()))
+        values["kept_texts"] = self.kept_texts[:MAX_KEPT_TEXTS]
         values["kept_works"] = len(self.kept_work_ids)
         values["changed_works"] = self.changed_works
         values["changed_share"] = round(self.changed_share, 4)

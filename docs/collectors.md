@@ -762,9 +762,14 @@ complete. After `overlap_hours` no run would ask again. With `look_back_days` se
 backfill reads the works changed in those days again after its normal documents, and collects every
 document that **has no row** (`lawc.runs.look_back`). It withdraws nothing.
 
+It also collects a published document whose **text stayed because the new file was a second choice**
+(`stats.publish.kept_texts` of a run in that time, [pipeline §3](pipeline.md#3-publishing-a-staged-document)),
+once the source lists a better file. When that is read, the row has a later `retrieved_at` than the run
+that kept the text, and the look-back leaves the document alone again.
+
 **It leaves out:**
 
-- A document with a row, also a withdrawn one, and every document of a withdrawn work.
+- Any other document with a row, also a withdrawn one, and every document of a withdrawn work.
 - What this run tried already.
 - A document that a run of the last `look_back_days` + 2 days **refused**, whatever the run's kind or
   verdict, as long as the source describes it the same way: the same format and the same metadata
@@ -806,7 +811,8 @@ are released, the second changes nothing: a document with the same text is not p
 | Key | Value |
 | --- | --- |
 | `since`, `works`, `skipped` | the first day, the works read, and those without a document per reason |
-| `found` | documents without a row: those tried, `refused_before`, `other_work` and `documents_waiting` |
+| `found` | documents without a row, and `texts_again`: those tried, `refused_before`, `other_work` and `documents_waiting` |
+| `texts_again` | of these, the published documents whose text had stayed |
 | `collected`, `failed`, `failures` | what was tried, and the failures by stage |
 | `refused_before` | left out, because a run refused it as it is described now |
 | `other_work`, `other_work_documents` | left out, because its work is published under another id; the first 50 by name |

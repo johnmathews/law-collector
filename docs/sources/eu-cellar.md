@@ -266,10 +266,14 @@ the answer left out, `unstated`, and publishing keeps the published value
   not say that it is the first. So the earliest one ever given stays, also when the EU corrects it to a
   later day. An OJ act has one `date_publication`, which is taken as it is;
 - **an XHTML file never replaces a text read from Formex.** The reader asks for XHTML only when it got
-  no Formex. The published text stays with its file, and there is no event;
+  no Formex. The published text stays, with its file and the time that file was collected, and there is
+  no event. The run names the document (`stats.publish.kept_texts`). The law can have changed in the
+  meantime, so **the look-back reads such a document again** once CELLAR lists its Formex, within its 14
+  days. This holds for a version that is published already. A new version is published from the XHTML
+  when there is no Formex, and corrected when it comes;
 - an open end is written out by CELLAR as 9999-12-31, so an answer without an end date says nothing;
 - a value that a list lost, a later end date and another class are taken, because they can be right.
-  They are counted (`lost`);
+  They are counted (`lost`), and stay until the law is read again;
 - a title that the reader took from the file stays for as long as CELLAR gives none.
 
 **A law whose first answer was in part** has only that part, and is not read again by itself: only a new
@@ -285,7 +289,7 @@ each daily run, after its normal documents:
    sweep's query;
 2. reads the metadata of those it did not read a moment ago, 40 at a time, the oldest change first;
 3. collects each document that is not stored yet: of a skipped work, a language that came later, or a
-   download that failed.
+   download that failed. And each whose text stayed for want of its Formex, when that is listed now.
 
 What it leaves out, its limits (1,000 documents, 90 minutes, 10 failed downloads in a row) and what
 happens when it fails are the same for every source: [collectors §6.5](../collectors.md#65-the-look-back). It cannot find a work that CELLAR leaves

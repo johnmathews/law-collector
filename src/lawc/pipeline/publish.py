@@ -81,6 +81,8 @@ from lawc.pipeline.verdicts import (
 
 log = logging.getLogger("lawc.pipeline")
 
+MAX_NAMED_TEXTS = 50
+"""How many documents with a kept text the log names."""
 PUBLISH_LOCK_CLASS = 0x6C617770
 """The first key of the per-source publish lock ("lawp"); the second is the source id."""
 
@@ -349,6 +351,13 @@ def _count(outcome: PublishOutcome) -> None:
     if outcome.published:
         for kind, count in outcome.changes.events.items():
             CHANGE_EVENTS.labels(outcome.source_key, kind).inc(count)
+    if texts := outcome.changes.kept_texts:
+        log.info(
+            "%d documents keep their text, because the new file is a second choice: %s",
+            len(texts),
+            ", ".join(texts[:MAX_NAMED_TEXTS]),
+            extra={"source": outcome.source_key, "run_id": outcome.run_id},
+        )
     log.info(
         "run judged: %s",
         outcome.verdict.value,

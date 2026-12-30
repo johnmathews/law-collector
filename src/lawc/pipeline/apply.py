@@ -671,24 +671,28 @@ class Applier:
             return False
         old = await self._linked(existing.id)
         fields = _expression_fields(normalized, entry.raw_sha256)
+        # The retrieval time belongs to the file, like its hash: a text that stays keeps it, so
+        # a newer text is still newer than ours, whenever it comes.
+        retrieved_at = normalized.retrieved_at
         if self._keep_unstated(existing, fields, entry.document.unstated):
             items = [linked.item for linked in old]
+            retrieved_at = existing.retrieved_at
         ops = align([linked.item for linked in old], items)
         text_changed = any(op.op is not ChangeOp.UNCHANGED for op in ops)
         reordered = [linked.item.path for linked in old] != [item.path for item in items]
         metadata_changed = any(getattr(existing, name) != value for name, value in fields.items())
         if not (text_changed or reordered or metadata_changed):
             self.changes.unchanged += 1
-            if normalized.retrieved_at > existing.retrieved_at:
+            if retrieved_at > existing.retrieved_at:
                 # The same bytes, seen again: record the later observation, nothing else.
-                existing.retrieved_at = normalized.retrieved_at
+                existing.retrieved_at = retrieved_at
                 existing.run_id = self.run.id
                 await self.session.flush()
             return True
 
         for name, value in fields.items():
             setattr(existing, name, value)
-        existing.retrieved_at = normalized.retrieved_at
+        existing.retrieved_at = retrieved_at
         existing.run_id = self.run.id
         await self.session.flush()
         if not (text_changed or reordered):
@@ -734,6 +738,7 @@ class Applier:
         kept += _keep(metadata, before, sorted(names), "expression.metadata.")
         if text_stays:
             kept.append(f"expression.{TEXT}")
+            self.changes.kept_texts.append(str(existing.native_id))
             for name in _OF_THE_FILE:
                 fields[name] = getattr(existing, name)
             metadata[INTEGRITY_KEY] = before.get(INTEGRITY_KEY)

@@ -6,6 +6,7 @@ or without one value of a key, then from the whole one again. No event may leave
 fail. A new field of the reader is covered without a word here.
 """
 
+from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -40,10 +41,9 @@ TAKEN = {
     "work.dates_entry_into_force",
     "expression.amending_acts",
     "expression.dates_entry_into_force",
-    "valid_to",
 }
-"""What a shorter answer may change: a list with fewer values can be right, and so
-can a later end. Each is counted."""
+"""What a shorter answer may change: a list with fewer values can be right. Each
+is counted, but for the class, which is always the type. A later end is taken too (`is_later`)."""
 
 OF_A_RUN = {"id", "work_id", "run_id", "retrieved_at", "updated_at", "observed_at"}
 
@@ -69,10 +69,13 @@ def answers() -> dict[str, tuple[str, Answer]]:
     for path in sorted(RECORDED.glob("sparql-metadata-*.json")):
         for work, metadata in group_metadata(parse_select(path.read_bytes())).items():
             out[f"{path.stem}/{work[:8]}"] = ("en", metadata)
-    # Two that no recorded answer shows: an end before the publication, and both dates.
+    # Some that no recorded answer shows.
     language, act = out["gdpr_en"]
     out["an end before the publication"] = language, act | {"date_end_of_validity": ["2016-04-30"]}
     out["two ends"] = language, act | {"date_end_of_validity": ["2026-12-31", "2027-12-31"]}
+    out["an end and none"] = language, act | {"date_end_of_validity": ["2017-05-31", "9999-12-31"]}
+    language, act = out["formex01_regulation_en"]  # published on 2004-12-02 and 2006-06-07
+    out["an end between two issues"] = language, act | {"date_end_of_validity": ["2005-12-31"]}
     language, act = out["oj_c_notice_en"]
     out["both dates"] = language, act | {"issue_date": ["2026-12-09", "2026-12-14"]}
     return {name: found for name, found in out.items() if item("x", *found, day=0) is not None}
@@ -136,6 +139,24 @@ async def published(harness: "PipelineHarness") -> dict[str, dict[str, Any]]:
         }
 
 
+COUNTED_AS = {
+    "type": "work.type",
+    "work.cdm_types": "work.metadata.cdm_types",
+    "work.dates_entry_into_force": "work.metadata.dates_entry_into_force",
+    "expression.amending_acts": "expression.metadata.amending_acts",
+    "expression.dates_entry_into_force": "expression.metadata.dates_entry_into_force",
+    "valid_to": "expression.valid_to",
+}
+"""The name of each field that may change in `stats.publish.lost`."""
+
+
+def is_later(parts: dict[str, Answer], change: tuple[str, str, str, str]) -> bool:
+    """Whether the end moved to a later day, or to the "no end" that the answer writes out."""
+    gap, _, old, new = change
+    ends = parts[gap]["date_end_of_validity"] if gap.startswith("date_end_of_validity ") else []
+    return new > old if new != "None" else ends == ["9999-12-31"]
+
+
 @pytest.mark.parametrize("name", sorted(answers()))
 async def test_nothing_published_gets_poorer(harness: "PipelineHarness", name: str) -> None:
     language, whole = answers()[name]
@@ -159,9 +180,12 @@ async def test_nothing_published_gets_poorer(harness: "PipelineHarness", name: s
     }
     # A gap that names a value (`key value`) left a list shorter; the others left out the key.
     taken = {change for change in changed if " " in change[0] and change[1] in TAKEN}
-    assert changed - taken == set()
+    ends = {change for change in changed if change[1] == "valid_to" and is_later(parts, change)}
+    assert changed - taken - ends == set()
     assert (await harness.events()) == events
-    assert bool(changed) == bool(counts["lost"])
+    expected = Counter(COUNTED_AS.get(field) for _, field, *_ in changed)
+    del expected[None]
+    assert counts["lost"] == dict(expected)
     await publish(2, dict.fromkeys(parts, whole))
     assert await published(harness) == before
     assert (await harness.events()) == events

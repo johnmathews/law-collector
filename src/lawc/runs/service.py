@@ -883,6 +883,7 @@ async def _look_back(
             "works": looked.works,
             "skipped": dict(Counter(collector.skipped) - before),
             "found": looked.found,
+            "texts_again": looked.texts_again,
             "collected": back.parsed,
             "failed": back.failed,
             "failures": dict(back.failures),

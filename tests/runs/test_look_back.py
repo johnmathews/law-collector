@@ -199,6 +199,7 @@ async def test_a_document_without_a_row_is_collected_after_the_normal_ones(
         "works": 1,
         "skipped": {},
         "found": 1,
+        "texts_again": 0,
         "collected": 1,
         "failed": 0,
         "failures": {},

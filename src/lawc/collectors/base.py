@@ -736,6 +736,9 @@ class LookBackBatch:
     aliases: Mapping[str, tuple[str, str]] = field(default_factory=dict)
     """Per `expression_native_id`, an alias (scheme and value) that `parse` gives the work
     and that stays when the source puts the document under another work."""
+    second_choice: Collection[str] = ()
+    """The documents, by `expression_native_id`, for which the source lists only a file that
+    does not replace a better one (`NormalizedDocument.unstated`, `expression.text`)."""
 
 
 @runtime_checkable

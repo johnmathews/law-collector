@@ -274,7 +274,9 @@ def _unstated(
         return tuple(names)
     if cls != OJ_ACT or expression.published_on is None:
         names += ["expression.published_on", "expression.valid_from"]
-    if read_date(_first(metadata, "date_end_of_validity")) is None:  # 9999-12-31: no end
+    end = read_date(_first(metadata, "date_end_of_validity"))
+    if end is None or (end != OPEN_END and expression.valid_to is None):
+        # Not given, or before the answer's own start. 9999-12-31 says that there is no end.
         names.append("expression.valid_to")
     if not _first(metadata, "oj_reference") and (cls == OJ_ACT or expression.gazette_ref is None):
         names.append("expression.gazette_ref")

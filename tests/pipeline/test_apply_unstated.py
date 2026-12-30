@@ -241,6 +241,29 @@ async def test_a_text_from_a_second_choice_of_file_does_not_replace_ours(
     assert outcome.changes.as_json()["kept"] == dict.fromkeys(sorted(SECOND), 1)
 
 
+async def test_a_kept_text_keeps_its_time_so_a_newer_one_still_replaces_it(
+    harness: "PipelineHarness",
+) -> None:
+    """A held run read the changed Formex before CELLAR lost it. Released after the run that met
+    only the XHTML, its text is newer than the published one."""
+    await harness.publish_items(item(harness, file("formex"), WORK, later=False))
+    raw, document = item(harness, file("formex"), WORK, text="De gewijzigde tekst.")
+    between = harness.now + (harness.later - harness.now) / 2
+    newer = document.expression.model_copy(update={"retrieved_at": between})
+    held = await harness.run((raw, document.model_copy(update={"expression": newer})))
+    work = WORK | {"celex": "32026D9999"}
+    kept = await harness.publish_items(item(harness, file("xhtml"), work, SECOND, text="XHTML."))
+    async with harness.env.session_factory() as session:
+        row = (await session.scalars(select(Expression))).one()
+    assert row.retrieved_at == harness.now
+    assert kept.changes.as_json()["kept_texts"] == ["A@1"]
+    # The law's own fields still follow the newest answer.
+    assert (await harness.work("A")).source_metadata["celex"] == "32026D9999"
+
+    outcome = await harness.publish(held)
+    assert (outcome.changes.stale, outcome.changes.corrections) == (0, 1)
+
+
 @pytest.mark.parametrize(("old", "new"), [("xhtml", "xhtml"), ("xhtml", "formex")])
 async def test_a_second_choice_of_file_is_itself_replaced(
     harness: "PipelineHarness", old: str, new: str
