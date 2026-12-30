@@ -1,6 +1,6 @@
 # Subscriber web app
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 ([the account tests](../tests/accounts/) against Postgres 17 and the web app's checks); 2026-12-21 ([the landing pages' end-to-end tests](#12-verification)). **Covers:** `src/lawc/accounts/**`, `src/lawc/api/routes/account.py`, `src/lawc/db/models/accounts.py`, `web/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([the account tests](../tests/accounts/) against Postgres 17 and the web app's checks); 2026-12-21 ([the landing pages' end-to-end tests](#12-verification)). **Covers:** `src/lawc/accounts/**`, `src/lawc/api/routes/account.py`, `src/lawc/db/models/accounts.py`, `web/**`. **Supersedes:** none.
 
 > Purpose
 >

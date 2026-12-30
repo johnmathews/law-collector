@@ -42,13 +42,18 @@ and counts as a parse failure (`failures`, `failed_snapshots`) and in `schema_ve
 import asyncio
 import logging
 import re
-from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
+from collections import Counter, defaultdict
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from contextlib import (
+    AbstractAsyncContextManager,
+    asynccontextmanager,
+    contextmanager,
+    nullcontext,
+)
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
-from typing import Any, Protocol, Self, cast
+from typing import Any, Protocol, Self
 from urllib.parse import urlsplit
 
 import httpx2
@@ -75,7 +80,7 @@ from lawc.collectors.base import (
     with_integrity,
 )
 from lawc.collectors.registry import RegisteredSource
-from lawc.config import Settings
+from lawc.config import Settings, get_settings
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.db.session import create_engine, create_session_factory
 from lawc.fetch import (
@@ -84,6 +89,7 @@ from lawc.fetch import (
     FetchOutcome,
     HashMismatchError,
     HostNotAllowedError,
+    SystemClock,
 )
 from lawc.fetch.errors import (
     CallerReplacedError,
@@ -97,8 +103,18 @@ from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, MemoryPace, Pace, Pati
 from lawc.fetch.result import Integrity
 from lawc.fetch.shared import SharedPace
 from lawc.runs.cancel import RunCancelledError
+from lawc.runs.failures import (
+    BLANK_FIELD,
+    PARSE_STAGES,
+    TOO_LARGE,
+    UNKNOWN_SCHEMA,
+    made_from,
+    storable,
+    too_large,
+)
 from lawc.runs.fetch_state import DbFetchState
 from lawc.runs.locking import SourceBusyError, SourceLock, source_lock
+from lawc.runs.look_back import LookedBack, first_day, look_back
 
 log = logging.getLogger("lawc.runs")
 
@@ -117,9 +133,10 @@ UNVERIFIED = PromCounter(
 MAX_FAILED_DOCUMENTS = 50
 MAX_FAILED_SNAPSHOTS = 10_000
 """Parse failures whose `(expression_native_id, raw_sha256)` a run keeps for a re-parse."""
+NO_SUCH_FILE = frozenset({404, 406, 410})
+"""Answers of a portal that works and does not have the file (406: not in this format)."""
 PROGRESS_EVERY = 1000
 """Discovered documents between two progress lines of a run."""
-PARSE_STAGES = frozenset({"parse", "invalid_document"})
 ABANDONED = "abandoned: the process running it ended before it finished"
 
 
@@ -182,21 +199,6 @@ def database_message(error: DBAPIError) -> str:
 def _describe(error: Exception) -> str:
     text = database_message(error) if isinstance(error, DBAPIError) else str(error)
     return f"{type(error).__name__}: {text}"
-
-
-_UNSTORABLE = re.compile("[\0\ud800-\udfff]")
-
-
-def storable[T](value: T) -> T:
-    """`value` with every character Postgres cannot store as U+FFFD: a run's record holds
-    the source's own ids and error texts, and writing it must never fail."""
-    if isinstance(value, str):
-        return cast(T, _UNSTORABLE.sub("\ufffd", value))
-    if isinstance(value, dict):
-        return cast(T, {storable(key): storable(item) for key, item in value.items()})
-    if isinstance(value, list | tuple):
-        return cast(T, [storable(item) for item in value])
-    return value
 
 
 @dataclass
@@ -324,16 +326,24 @@ class _Tally:
     failures: Counter[str] = field(default_factory=Counter)
     failed_documents: list[dict[str, Any]] = field(default_factory=list)
     failed_snapshots: list[list[str | None]] = field(default_factory=list)
+    failed_expressions: list[list[str]] = field(default_factory=list)
+    no_such_file: int = 0
+    """The failed downloads that a working portal answered with `NO_SUCH_FILE`."""
     blanks: dict[str, list[int]] = field(default_factory=dict)
     progress_logged: int = 0
     still_ours: Callable[[], Awaitable[None]] | None = None
     """Raises when the run may have been replaced: it then hands nothing more to the sink."""
+    blank_max: float | None = None
+    """Only for a look-back: the highest share of blank values in a required field. A document
+    over it, or with an unknown schema version, is left out: it would keep the run back."""
 
     @property
     def failed(self) -> int:
         return sum(self.failures.values())
 
     def fail(self, stage: str, ref: DocRef, reason: str, raw_sha256: str | None = None) -> None:
+        """Count and name a failed document. After a download `ref` is the file's own, which
+        says the format that was read."""
         self.failures[stage] += 1
         reason = storable(reason)
         log.info(
@@ -359,6 +369,12 @@ class _Tally:
             and len(self.failed_snapshots) < MAX_FAILED_SNAPSHOTS
         ):
             self.failed_snapshots.append([ref.expression_native_id, raw_sha256])
+        if (
+            ref.expression_native_id is not None
+            and len(self.failed_expressions) < MAX_FAILED_SNAPSHOTS
+        ):
+            kind = TOO_LARGE if stage == "fetch" and too_large(reason) else stage
+            self.failed_expressions.append([ref.expression_native_id, kind, made_from(ref)])
 
     def note_version(self, version: str | None) -> None:
         if version is not None:
@@ -376,6 +392,34 @@ class _Tally:
         config = self.source.config
         known = set(config.schema_versions) | set(config.refused_schema_versions)
         return {v: n for v, n in sorted(self.schema_versions.items()) if v not in known}
+
+    def looking_back(self) -> "_Tally":
+        """A tally for the look-back: it knows what this one saw, and counts apart. So the
+        health rules judge the day's documents alone, and each of these is judged by itself."""
+        return _Tally(
+            self.source,
+            self.run_id,
+            self.sink,
+            self.seen,
+            still_ours=self.still_ours,
+            blank_max=get_settings().health_null_rate_max,
+        )
+
+    def _is_new_to_the_look_back(self, version: str | None) -> bool:
+        """Whether a look-back leaves out a file for its undeclared schema version."""
+        config = self.source.config
+        known = {*config.schema_versions, *config.refused_schema_versions}
+        return self.blank_max is not None and version is not None and version not in known
+
+    def _too_blank(self, document: NormalizedDocument) -> str | None:
+        """Why a look-back leaves out a document for its blank fields, if it does."""
+        if self.blank_max is None:
+            return None
+        for path in self.source.config.health.required_fields:
+            blank, total = blank_counts(document, path)
+            if total and blank / total > self.blank_max:
+                return f"{path} is blank in {blank} of {total} values"
+        return None
 
     def log_progress(self, extra_counts: Callable[[], dict[str, int]] | None) -> None:
         """One INFO line each `PROGRESS_EVERY` discovered documents: a run of days shows
@@ -434,8 +478,9 @@ class _Tally:
         except FetchStoppedError:
             raise  # no request may go out, so every later document would fail the same way
         except FetchFailedError as error:
-            self.fail("fetch", ref, str(error))
+            self.fail("fetch", error.ref or ref, str(error))
             result = error.result
+            self.no_such_file += result.status in NO_SUCH_FILE
             if result.outcome is FetchOutcome.BLOCKED:  # the host is closed: stop at once
                 host = urlsplit(result.final_url).hostname or ""
                 raise HostClosedError(host, str(error)) from error
@@ -455,23 +500,34 @@ class _Tally:
         except Exception:  # the sniff is best effort; parse decides
             log.warning("declared_schema_version failed", exc_info=True)
             declared = None
+        if self._is_new_to_the_look_back(declared):  # before the reader, which may refuse it
+            self.note_version(declared)
+            self.fail(UNKNOWN_SCHEMA, raw.ref, f"undeclared version {declared}", raw.sha256)
+            return
         try:
             document = collector.parse(raw)
         except ValidationError as error:
             self.note_version(declared)
-            self.fail("invalid_document", ref, str(error), raw.sha256)
+            self.fail("invalid_document", raw.ref, str(error), raw.sha256)
             return
         except Exception as error:
             self.note_version(declared)
-            self.fail("parse", ref, f"{type(error).__name__}: {error}", raw.sha256)
+            self.fail("parse", raw.ref, f"{type(error).__name__}: {error}", raw.sha256)
             return
-        self.note_version(declared or document.expression.schema_version)
+        version = declared or document.expression.schema_version
+        self.note_version(version)
+        if self._is_new_to_the_look_back(version):
+            self.fail(UNKNOWN_SCHEMA, raw.ref, f"undeclared version {version}", raw.sha256)
+            return
+        if why := self._too_blank(document):
+            self.fail(BLANK_FIELD, raw.ref, why, raw.sha256)
+            return
         if self.sink is not None:
             await self._check_that_it_is_ours()
             try:
                 await self.sink.document(self.run_id, raw, with_integrity(document, raw))
             except DocumentRefusedError as error:
-                self.fail("invalid_document", ref, str(error), raw.sha256)
+                self.fail("invalid_document", raw.ref, str(error), raw.sha256)
                 return
         self.parsed += 1
         self.note_required_fields(document)
@@ -712,6 +768,7 @@ def _stats(
         "failures": dict(tally.failures),
         "failed_documents": tally.failed_documents,
         "failed_snapshots": tally.failed_snapshots,
+        "failed_expressions": tally.failed_expressions,
         "required_fields": {
             path: {"blank": blank, "total": total} for path, (blank, total) in tally.blanks.items()
         },
@@ -783,6 +840,104 @@ def _why_stopped(error: Exception) -> dict[str, str]:
             return {"stopped": "pause", "stopped_host": error.host}
         case _:
             return {}
+
+
+async def _look_back(
+    env: RunEnvironment,
+    source_id: int,
+    collector: BaseCollector,
+    tally: _Tally,
+    stats: dict[str, Any],
+) -> None:
+    """Look back after the normal documents (`lawc.runs.look_back`), and say in `stats` what
+    it did, also when it ends the run."""
+    back, before = tally.looking_back(), Counter(collector.skipped)
+    since = first_day(collector)
+    looked = LookedBack(since.date())
+
+    async def handle(ref: DocRef) -> bool | None:
+        failed, missing = back.failures["fetch"], back.no_such_file
+        await back.handle(collector, ref)
+        if back.no_such_file > missing:
+            return None
+        return back.failures["fetch"] == failed
+
+    try:
+        with _counted_apart(collector.http) as outcomes:
+            await look_back(
+                collector,
+                env.session_factory,
+                source_id,
+                handle,
+                since=since,
+                tried={document for _, _, document, _, _ in tally.seen},
+                clock=env.clock or SystemClock(),
+                looked=looked,
+            )
+    except Exception as error:
+        looked.error = _describe(error)
+        raise
+    finally:
+        stats["look_back"] = {
+            "since": looked.since.isoformat(),
+            "works": looked.works,
+            "skipped": dict(Counter(collector.skipped) - before),
+            "found": looked.found,
+            "collected": back.parsed,
+            "failed": back.failed,
+            "failures": dict(back.failures),
+            "refused_before": looked.refused_before,
+            "other_work": len(looked.other_work),
+            "other_work_documents": looked.other_work[:MAX_FAILED_DOCUMENTS],
+            "documents_waiting": looked.documents_waiting,
+            "works_waiting": looked.works_waiting,
+            "fetch_outcomes": dict(outcomes),
+            "failed_documents": back.failed_documents,
+            "failed_snapshots": back.failed_snapshots,
+            "failed_expressions": back.failed_expressions,
+        }
+        if looked.error is not None:
+            stats["look_back"]["error"] = looked.error[:500]
+        if drift := back.drift():
+            stats["look_back"]["schema_drift"] = drift
+            log.warning(
+                "the look-back left out documents with undeclared schema versions %s",
+                drift,
+                extra={"source": collector.config.key, "run_id": tally.run_id},
+            )
+        log.info(
+            "looked back to %s: %d works read, %d documents without a row, %d collected, "
+            "%d failed, %d refused before, %d under another work, %d documents and %d works "
+            "wait for the next run",
+            looked.since,
+            looked.works,
+            looked.found,
+            back.parsed,
+            back.failed,
+            looked.refused_before,
+            len(looked.other_work),
+            looked.documents_waiting,
+            looked.works_waiting,
+            extra={"source": collector.config.key, "run_id": tally.run_id},
+        )
+
+
+@contextmanager
+def _counted_apart(http: SourceHttp) -> Iterator[Counter[str]]:
+    """Count the requests made here in a counter of their own. The triage reads the run's
+    outcomes as those of its normal part. A refusal stays with the run: it ends it."""
+    outcomes, by_host, apart = http.outcomes, http.outcomes_by_host, Counter[str]()
+    http.outcomes, http.outcomes_by_host = apart, defaultdict(Counter)
+    try:
+        yield apart
+    finally:
+        blocked = FetchOutcome.BLOCKED.value
+        if apart[blocked]:
+            outcomes[blocked] += apart[blocked]
+        for host, counts in http.outcomes_by_host.items():
+            if counts[blocked]:
+                by_host[host][blocked] += counts[blocked]
+        http.outcomes, http.outcomes_by_host = outcomes, by_host
 
 
 async def _references(
@@ -861,6 +1016,7 @@ async def run_source(
         still_ours = partial(_still_ours, env, lock, run_id)
         tally = _Tally(source=source, run_id=run_id, sink=sink, still_ours=still_ours)
         http: SourceHttp | None = None
+        looked: dict[str, Any] = {}
         status, error = RunStatus.SUCCEEDED, None
         stopped: dict[str, str] = {}
         ending: BaseException | None = None
@@ -885,6 +1041,10 @@ async def run_source(
                 async for ref in _references(collector, kind, since, window, route, works):
                     await tally.handle(collector, ref)
                     tally.log_progress(env.progress)
+                if collector.skipped is not None:
+                    looked["skipped"] = dict(collector.skipped)
+                if kind is not RunKind.BACKFILL and source.config.schedule.look_back_days:
+                    await _look_back(env, source_id, collector, tally, looked)
             await still_ours()  # before the row says that it can be published
         except (asyncio.CancelledError, KeyboardInterrupt, RunCancelledError) as stop:
             status, error, ending = RunStatus.CANCELLED, "cancelled", stop
@@ -895,7 +1055,7 @@ async def run_source(
             if http is not None and isinstance(caught, FetchStoppedError):
                 _count_not_sent(http, caught)
 
-        stats = _stats(env, tally, http, route_name, since, window, works) | stopped
+        stats = _stats(env, tally, http, route_name, since, window, works) | looked | stopped
         try:
             await _finish_run(env, run_id, status, tally, stats, error)
         except RunCancelledError as by_hand:
@@ -948,6 +1108,7 @@ async def run_source(
 
 
 __all__ = [
+    "PARSE_STAGES",
     "CollectingSink",
     "DocumentRefusedError",
     "DocumentSink",

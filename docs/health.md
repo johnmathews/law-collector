@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§8: [the dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [screening](../tests/health/test_health_screening.py); §6: [the jobs](../tests/runs/test_run_jobs.py); §7: [the worker](../tests/runs/test_worker.py), [the figures](../tests/runs/test_source_metrics.py); §7.3: [the agent](../tests/healer/test_record.py); §7.4: [the machine](../tests/runs/test_machine_metrics.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [worker](../tests/runs/test_worker.py); §8: [dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §3: [rejection](../tests/health/test_health_screening.py); §6: [jobs](../tests/runs/test_run_jobs.py); §7.2: [figures](../tests/runs/test_source_metrics.py); §7.3: [the repair agent](../tests/healer/test_record.py); §7.4: [machine](../tests/runs/test_machine_metrics.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -427,8 +427,8 @@ seconds, for every registered source, scheduled or not:
 
 - **A source adds 69 series, 1 per portal and 2 per document type** with W67, whatever happens: 109
   for nl_bwb, the most. A place in a list is a label (`nth`), never a run's id.
-- **The hourly count has a loop of its own.** The worker's start and stop, its runs and the readings
-  of every 30 seconds never wait for it. The database ends it after 50 seconds, for that transaction
+- **The hourly count has a loop of its own.** The worker's start, its runs and the readings of every 30
+  seconds never wait for it; a stop cuts it off and gives it one second to close its connection. The database ends it after 50 seconds, for that transaction
   only, and the worker gives it up after 60. The last counts then stay, with their time, and it tries
   again in five minutes.
 - **A type without a name** in `[about.types]` counts as `other`, so a new one is noticed. A type
@@ -601,7 +601,9 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
 - `dashboards/law-collector-machine.json`: whether the machine has room and keeps up, over 24 hours
   (the graph of the storage used always shows 30 days).
   - *Is there room?* Each place with data, its size, its maximum and when it is full at the pace of the
-    last 3 days: the document store on the NAS, the database's disk and the machine's own.
+    last 3 days: the document store on the NAS, the database's disk and the machine's own. *Used* is all
+    that is not free, as the alerts count it. On the two disks that includes the 5% that ext4 keeps for
+    root (6.4 GB on the database's), so `df` shows less.
   - *Is the machine busy?* CPU and memory by container, each container's memory against its own limit,
     the database's disk and the network. CPU leaves out the wait for a disk.
   - *How many requests?* Requests to us a minute, how fast we answer, and our requests to the portals.

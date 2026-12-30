@@ -37,7 +37,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from itertools import batched
-from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,15 +49,15 @@ from lawc.db.models import Expression, Run, Source, Work
 from lawc.db.repository import expression_is_visible
 from lawc.fetch import Fetcher, FetchError
 from lawc.pipeline.errors import one_line
+from lawc.runs.failures import Failure, last_failures
 from lawc.runs.locking import source_lock
-from lawc.runs.service import PARSE_STAGES, RunEnvironment, pace_for
+from lawc.runs.service import RunEnvironment, pace_for
 
 log = logging.getLogger("lawc.runs.compare")
 
 UNEXPLAINED = "unexplained"
 NOT_ASKED = "reason not asked"
 OTHER_LANGUAGE = "the EU does not offer this language"
-_OVER_THE_LIMIT = "bytes limit"  # how the fetch layer words a body it does not take
 _LOG_EVERY = 50  # batches
 
 
@@ -116,12 +115,6 @@ class _Published:
     """What it is when the list does not hold it."""
 
 
-@dataclass(frozen=True, slots=True)
-class _Failure:
-    refused: bool
-    note: str
-
-
 class _KeepNothing(InMemoryBlobStore):
     """The fetch layer stores each answer it accepts. A comparison reads over a thousand of
     them and needs none again, so they are neither written nor held in memory."""
@@ -161,7 +154,7 @@ async def compare_route(env: RunEnvironment, source: RegisteredSource, route: st
                 # Postgres itself refuses a write from here.
                 await session.execute(text("SET TRANSACTION READ ONLY"))
                 published = await _published(session, source_id, collector, route)
-                failures = await _failures(session, source_id)
+                failures = await last_failures(session, source_id)
             result.published = sum(document.covered for document in published.values())
             await _Comparing(collector, route, published, failures, result).run()
     return result
@@ -200,31 +193,6 @@ async def _published(
     }
 
 
-async def _failures(session: AsyncSession, source_id: int) -> dict[str, _Failure]:
-    """The last recorded failure of each document. A run names its first 50 failures and
-    up to 10,000 parse failures (`lawc.runs.service`), so a failed download may be unnamed."""
-    runs = await session.execute(
-        select(Run.id, Run.stats["failed_snapshots"], Run.stats["failed_documents"])
-        .where(Run.source_id == source_id)
-        .order_by(Run.id)
-    )
-    failures: dict[str, _Failure] = {}
-    for run_id, snapshots, documents in runs:
-        for document, _ in snapshots or ():
-            failures[document] = _Failure(True, f"run {run_id}, parse")
-        for entry in documents or ():
-            failures[entry["expression_native_id"]] = _failure(run_id, entry)
-    return failures
-
-
-def _failure(run_id: int, entry: Mapping[str, Any]) -> _Failure:
-    stage, reason = str(entry["stage"]), " ".join(str(entry["reason"]).split())
-    return _Failure(
-        refused=stage in PARSE_STAGES or _OVER_THE_LIMIT in reason,
-        note=f"run {run_id}, {stage}: {reason}",
-    )
-
-
 class _AskingEndedError(Exception):
     """A request failed: ask the source nothing more."""
 
@@ -234,7 +202,7 @@ class _Comparing:
     collector: ComparesWorks
     route: str
     published: Mapping[str, _Published]
-    failures: Mapping[str, _Failure]
+    failures: Mapping[str, Failure]
     result: Comparison
     works: dict[str, ListedWork | None] = field(default_factory=dict)
     """Every listed work, with its description once it is read."""
@@ -306,7 +274,7 @@ class _Comparing:
             for language, document in listed.documents.items():
                 if document in self.published:
                     continue
-                failure = self.failures.get(document, _Failure(False, ""))
+                failure = self.failures.get(document, Failure(False, ""))
                 state = State.REFUSED if failure.refused else State.MISSING
                 items.append(Item(state, work, language, listed.name, failure.note))
 

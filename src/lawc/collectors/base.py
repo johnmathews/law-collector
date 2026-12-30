@@ -25,7 +25,7 @@ import re
 from abc import ABC, abstractmethod
 from collections import Counter, defaultdict
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Protocol, Self, runtime_checkable
@@ -57,10 +57,12 @@ class ParseError(CollectorError):
 
 
 class FetchFailedError(CollectorError):
-    """A fetch ended in an outcome other than `ok` or `not_modified`. `result` says why."""
+    """A fetch ended in an outcome other than `ok` or `not_modified`. `result` says why.
+    `ref` is the reference of the file asked for, when that is not the discovered one."""
 
-    def __init__(self, result: FetchResult) -> None:
+    def __init__(self, result: FetchResult, ref: "DocRef | None" = None) -> None:
         self.result = result
+        self.ref = ref
         super().__init__(
             f"fetch {result.outcome.value} for {result.url}: {result.reason or result.status}"
         )
@@ -677,6 +679,33 @@ class CollectsNamedWorks(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class LookBackBatch:
+    """Some works that a look-back read again (`LooksBack`)."""
+
+    works: int
+    """How many works were read for this batch."""
+    left: int
+    """How many are still to be read after it."""
+    refs: Sequence[DocRef]
+    """Their documents. Each names its `expression_native_id`."""
+    aliases: Mapping[str, tuple[str, str]] = field(default_factory=dict)
+    """Per `expression_native_id`, an alias (scheme and value) that `parse` gives the work
+    and that stays when the source puts the document under another work."""
+
+
+@runtime_checkable
+class LooksBack(Protocol):
+    """Optional: a collector that can read again the works that changed some time ago, for a
+    source that may describe a work incompletely at first (`schedule.look_back_days`,
+    `lawc.runs.look_back`)."""
+
+    def look_back(self, since: datetime) -> AsyncIterator[LookBackBatch]:
+        """The documents of the works changed since `since`, the oldest change first, without
+        the works that this collector's `discover` read already. It withdraws nothing."""
+        ...
+
+
 @runtime_checkable
 class DescribesFromStorage(Protocol):
     """Optional: a collector that can make the reference of a document it collected before
@@ -721,6 +750,9 @@ class BaseCollector(ABC):
     def __init__(self, config: "SourceConfig", http: SourceHttp) -> None:
         self.config = config
         self.http = http
+        self.skipped: Counter[str] | None = None
+        """Works that discovery saw and left out, per reason, for the run's row. None: this
+        collector does not say, which is not the same as none skipped."""
 
     @abstractmethod
     def routes(self) -> Sequence[Route]:
