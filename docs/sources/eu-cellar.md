@@ -628,6 +628,28 @@ finding, with tabs between state, CELLAR id, language, CELEX and note:
   first 50 failures, all parse failures and, since W71, all files over the download limit. Another failed
   download can be `missing` without a note.
 
+**`--record` writes down what is missing (W75)**, so the API says that a newer version exists
+([data model §6](../data-model.md#6-change-withdrawal-and-quarantine)). First with `--dry-run`, which
+prints the same and writes nothing:
+
+```bash
+lawc compare eu_cellar --route sparql-consolidated-in-force --record --dry-run
+```
+
+- **It writes** a row for each `missing` or `refused` document that CELLAR dates, with its reason. Not
+  for one that we withdrew.
+- **It names what CELLAR seems to have dropped** (`dropped`): a document with a row that CELLAR does
+  not offer any more. It asks for every work that has a row, also those not in the list, 40 a
+  request. A version that only left the list still exists, and is still missing.
+- **It removes a row only by name:** `--remove-dropped DOCUMENT ...`, and only when this comparison
+  finds the document dropped too. CELLAR describes some works without their texts for a few hours
+  (section 3.1), and a row removed too early does not come back. When CELLAR says nothing at all about
+  the work, the row stays: that can be a fault of the moment.
+- **It writes nothing when the result is incomplete**, which includes a listed work that comes back
+  without a description, or when the run lock was lost on the way.
+
+When to run it: [operations §2.2](../operations.md#22-the-versions-we-do-not-have).
+
 ### 4.5 Correcting published documents (W59)
 
 `lawc reparse eu_cellar --expressions FILE` reads published documents again from their stored
@@ -1251,7 +1273,8 @@ Verified on 2026-12-14:
 - **The comparison (W64, 2026-12-28).** `test_cellar_compare.py` runs `lawc compare` on made-up
   lists and published documents: each state and reason of section 4.4, a failed page, a bot check,
   counts that do not agree, and no write. The query behind the reasons (`standing_query`) was run
-  offline on a small graph with rdflib; CELLAR itself has not answered it yet.
+  offline on a small graph with rdflib; CELLAR itself has not answered it yet. `--record` (W75): what
+  it writes, names and leaves alone, and that an incomplete comparison writes nothing.
 - **ZIP bounds (W36, 2026-12-19).** `test_cellar_parse.py`: an image over the expansion
   ratio no longer refuses its act; an XML member over it still does (seen red with the
   check switched off); an image still counted against the size bounds (until W47);

@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([the API tests](../tests/api/) against Postgres 17; §10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies re-read against `app.py`; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([the API tests](../tests/api/) against Postgres 17, with `missing_versions`; §10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies re-read against `app.py`; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -415,6 +415,23 @@ their response models in `lawc.api.schemas`.
   `Repository.unapplied_effects_of`). M1's sources declare none, so in M1 it is an
   empty list; UK sources (M2) fill it. A text with unapplied effects is not the law as
   it stands.
+- **Missing versions** (W75). The same answers carry `missing_versions`: versions that
+  law-collector knows of and does not have, so that an old text is never taken for the newest.
+  Each has its `language`, `valid_from`, `name` (a CELEX number, to find the text at the source)
+  and `reason`: `not_readable` (the file is too large or could not be read), `not_delivered` (the
+  source lists it and gave no file) or `not_collected` (law-collector has no record of trying it).
+
+  | Answer | Names |
+  | --- | --- |
+  | a work, a provision | every one in the language shown, newer than the version shown, that started by `as_of` |
+  | a list item, a search hit | the newest of those, by `in_force_on`, `as_of` or today |
+  | a diff | those of either side, each by its own date |
+  | a work's versions | every one of the work, in `lang` when given, future ones included; not one that starts on the same day as a version we have (the source may list a version under two ids) |
+
+  **An empty list means that law-collector knows of none, not that there is none.** A law without
+  any version here is not in the API at all. The rows are in `missing_version`
+  ([data model §6](data-model.md#6-change-withdrawal-and-quarantine)); they come with the work's
+  source in one query for every work of a response (`lawc.api.routes.works.works_out`).
 - **Every read has a time limit.** Each response is read in one read-only transaction
   (`lawc.api.routes.works.read_session`), whose database queries may run for 5 seconds
   each (`READ_STATEMENT_TIMEOUT_MS`: Postgres's `statement_timeout`, set for that
@@ -495,7 +512,8 @@ default 100). Filters, all optional and combined with AND:
 `q`, `in_force_on` and `lang` test one version: a work is kept when one of its
 versions passes all three.
 
-Each item of both is `{"work": {...}, "version": {...}, "unapplied_effects": [...]}`.
+Each item of both is `{"work": {...}, "version": {...}, "unapplied_effects": [...],
+"missing_versions": [...]}`.
 `version` is the one the work is listed by, so its title names the work: in `lang`
 when given; preferably valid on `in_force_on` (else today); then English, then by
 language code; and when none is valid on that date, the latest. It is null only for a
@@ -517,7 +535,8 @@ work with no version left to serve.
     {"path": "/Artikel1", "number": "1", "heading": "Begripsomschrijving",
      "text": "In deze regeling wordt verstaan onder: ...", "sha256": "5c0e..."}
   ],
-  "unapplied_effects": []
+  "unapplied_effects": [],
+  "missing_versions": []
 }
 ```
 
@@ -527,7 +546,8 @@ equal hashes mean equal text, so a client can tell what changed without comparin
 text.
 
 **`GET /v1/works/{id}/versions?lang=`** lists every version still served, by language,
-then validity start, then observation; with the work and its unapplied effects.
+then validity start, then observation; with the work, its unapplied effects and its missing
+versions.
 
 **`GET /v1/works/{id}/provisions/{path}?as_of=&lang=`** answers one provision of the
 version valid on `as_of`, with that version and the work. `{path}` is a provision's
@@ -554,7 +574,8 @@ one language, with the alignment the pipeline uses to emit change events
      "text": "...", "previous_text": "...", "similarity": null, "redline": "fine",
      "redline_html": "1 Begripsomschrijving\n... van de afdeling <del>operaties 2</del><ins>opsporing</ins> en ..."}
   ],
-  "unapplied_effects": []
+  "unapplied_effects": [],
+  "missing_versions": []
 }
 ```
 
@@ -686,7 +707,8 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
 The versions an official gazette published on `date` (`published_on`), such as one
 day's Staatsblad, Staatscourant and parliamentary papers (`nl_op`), by version id,
 paged (up to 1,000, default 100). Filters: `source`, `jurisdiction`, `type`, `lang`.
-Each item is `{"work": {...}, "version": {...}, "unapplied_effects": [...]}`, where
+Each item is `{"work": {...}, "version": {...}, "unapplied_effects": [...],
+"missing_versions": [...]}`, where
 `version` is the published one. Consolidations (`nl_bwb`) have no publication date, so
 they never appear here.
 
@@ -743,7 +765,7 @@ jurisdiction), one hit per provision, best first. Filters: `lang`, `jurisdiction
 
 Each hit: `work`, `version`, `provision` (`path`, `number`, `heading`), `as_of`,
 `snippet`, `snippet_html`, `rank`, `url` (the provision's endpoint, as of the same
-date) and `unapplied_effects`.
+date), `unapplied_effects` and `missing_versions`.
 
 Languages without a Postgres stemmer (nine EU languages) match words only exactly
 (F21). M1's full-text languages (nl, en, de, fr) all have one.
@@ -932,6 +954,7 @@ failing before its fix:
 | search serves the first 1,000 hits; the cursor past them is a 422 | `test_search.py::test_search_serves_the_first_hits_and_refuses_a_cursor_past_them` |
 | a query past the time limit is `503 query-timeout`, not a 500; the limit holds for the read's transaction only | `test_search.py::test_a_search_past_the_time_limit_is_a_503_problem_not_a_500`, `test_works.py::test_every_read_has_a_statement_timeout_and_a_cancelled_query_is_a_problem` |
 | a page of works reads its unapplied effects in one query, the same effects `Repository.unapplied_effects_of` reads | `test_works.py::test_a_page_of_works_reads_its_unapplied_effects_in_one_query` |
+| an answer names the newer versions we do not have, in its language and by its date only; a list and a search read them in one query | `test_read_missing_versions.py` |
 
 `test_read_openapi.py` checks that every law endpoint has a response model and its
 problem responses in the OpenAPI description.

@@ -443,6 +443,31 @@ processes do not know of the refusal. When `lawc rates` does not show the portal
 hand with the command that the line names, with your name in place of `WHO`. A process that was killed
 writes no such line. So after an outage look in its log for `refused a request` too.
 
+### 2.2 The versions we do not have
+
+The API names versions that a source lists and lawc does not have
+([data model §6](data-model.md#6-change-withdrawal-and-quarantine)). Runs add to that list, and take a version
+off it when they store it. So the operator runs this for both routes
+(`sparql-consolidated-in-force`, `sparql-acts-in-force`):
+
+- **once**, after the release that brings `0012`: the older failures are not in the list yet;
+- **every three months**, and after a release that changes what the reader accepts.
+
+```bash
+docker compose -f compose.prod.yml run --rm --name lawc-record worker \
+  compare eu_cellar --route sparql-consolidated-in-force --record --dry-run
+```
+
+Read the lines `write` and `dropped`, then run it again without `--dry-run`.
+
+**A `dropped` version** is one the EU does not offer any more. It stays in the list, as the EU also leaves
+texts out for a few hours. When a second comparison, at least a week later, still names it, run the
+command with `--remove-dropped` and the ids of those documents. Others keep their notice.
+
+It asks the EU about 400
+requests (consolidated texts, half an hour) or 1,150 (acts, 75 minutes), and holds the source's run
+lock: start it well after the daily run.
+
 ## 3. Migrations
 
 `migrate` runs `alembic upgrade head` on every `up`; the API and the worker start only

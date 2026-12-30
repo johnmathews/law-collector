@@ -18,8 +18,8 @@ reads the list now and tells, per document (a work in one language):
   puts its id on every document it sees, so a later route takes a document over.)
 - **not read**: listed, but the requests ended before the work was described.
 
-**It writes nothing of its own**: no document, run or staged row, and no raw file (the
-answers are not kept, `_KeepNothing`). It holds the source's run lock while it asks, so the
+**It collects nothing**: no document, run or staged row, and no raw file (the answers are not
+kept, `_KeepNothing`). It holds the source's run lock while it asks, so the
 source never gets a run's requests and these at once.
 
 **A failed request ends the asking.** The fetch layer has then already tried as often as the
@@ -27,30 +27,48 @@ source's policy allows, or met a bot check, which nobody may retry. What was rea
 reported, the rest is `not read`, and the comparison is incomplete, as it is when the number
 of works found does not lie between the counts before and after the list. After a list that
 broke off nothing is called gone: the document may be on a page that was not read.
+
+**With `Recording.WRITE` it writes one table**, `missing_version` (W75), from which the API says
+that a newer version exists: a row for each missing or refused document that the source dates.
+It also asks for the works of the rows that are not in the list, and names each document that
+the source seems to have dropped. A version that only left the list is still missing. It removes
+such a row only when the operator names the document (`remove`) and the source describes its
+work: a source may leave something out for a while. An incomplete comparison writes nothing.
+`Recording.DRY_RUN` only tells.
 """
 
 import logging
 import shlex
 from collections import Counter, defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from itertools import batched
 
 from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc.blobstore import InMemoryBlobStore, StoredBlob
 from lawc.blobstore.keys import sha256_hex
 from lawc.collectors.base import CollectorError, ComparesWorks, ListedWork, SourceHttp
 from lawc.collectors.registry import RegisteredSource
+from lawc.db.missing import (
+    Missing,
+    forget_missing,
+    held_documents,
+    missing_documents,
+    record_missing,
+)
 from lawc.db.models import Expression, Run, Source, Work
+from lawc.db.models.missing import MissingReason
 from lawc.db.repository import expression_is_visible
 from lawc.fetch import Fetcher, FetchError
 from lawc.pipeline.errors import one_line
+from lawc.pipeline.publish import source_publish_lock
 from lawc.runs.failures import Failure, last_failures
-from lawc.runs.locking import source_lock
+from lawc.runs.locking import SourceBusyError, SourceLock, source_lock
 from lawc.runs.service import RunEnvironment, pace_for
 
 log = logging.getLogger("lawc.runs.compare")
@@ -63,6 +81,14 @@ _LOG_EVERY = 50  # batches
 
 class NothingCollectedError(RuntimeError):
     """The database has no row for the source, so nothing of it is published."""
+
+
+class Recording(StrEnum):
+    """What a comparison does with `missing_version`."""
+
+    NONE = "none"
+    DRY_RUN = "dry run"
+    WRITE = "write"
 
 
 class State(StrEnum):
@@ -85,6 +111,16 @@ class Item:
     note: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class Dropped:
+    """A document noted as missing that the source does not offer, as it answers now."""
+
+    document: str
+    why: str
+    described: bool
+    """The source said something about its work."""
+
+
 @dataclass(slots=True)
 class Comparison:
     source: str
@@ -100,6 +136,19 @@ class Comparison:
     items: list[Item] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     """Why the result is incomplete, empty when it is complete."""
+    recording: Recording = Recording.NONE
+    to_write: list[Missing] = field(default_factory=list)
+    dropped: list[Dropped] = field(default_factory=list)
+    """Documents noted as missing that the source seems to have dropped."""
+    remove: frozenset[str] = frozenset()
+    """The documents whose rows the operator wants removed."""
+    withdrawn: int = 0
+    """Missing documents that the database holds and does not serve: they get no row."""
+    undated: int = 0
+    """Missing documents that the source gives no date for: they get no row."""
+
+    def removable(self) -> list[Dropped]:
+        return [item for item in self.dropped if item.document in self.remove and item.described]
 
     def of(self, state: State) -> list[Item]:
         return sorted(item for item in self.items if item.state is state)
@@ -124,8 +173,16 @@ class _KeepNothing(InMemoryBlobStore):
         return StoredBlob(sha256=digest, key=self.key_for(digest), size=len(data), created=False)
 
 
-async def compare_route(env: RunEnvironment, source: RegisteredSource, route: str) -> Comparison:
-    """Compare one route's list with the published documents.
+async def compare_route(
+    env: RunEnvironment,
+    source: RegisteredSource,
+    route: str,
+    recording: Recording = Recording.NONE,
+    *,
+    remove: Collection[str] = (),
+) -> Comparison:
+    """Compare one route's list with the published documents, and record what is missing.
+    `remove` names documents whose rows go, when the source has indeed dropped them.
 
     Raises SourceBusyError while a run of the source holds its lock and NothingCollectedError
     for a source without a row, both before any request, and TypeError for a source whose
@@ -136,8 +193,9 @@ async def compare_route(env: RunEnvironment, source: RegisteredSource, route: st
     if source_id is None:
         msg = f"{source.key} has collected nothing in this database, so there is nothing to compare"
         raise NothingCollectedError(msg)
-    result = Comparison(source.key, route, datetime.now(UTC))
-    async with source_lock(env.engine, source_id, source.key):
+    result = Comparison(source.key, route, datetime.now(UTC), recording=recording)
+    result.remove = frozenset(remove)
+    async with source_lock(env.engine, source_id, source.key) as lock:
         store = _KeepNothing()
         async with Fetcher(
             source.config.host_policies(),
@@ -155,9 +213,41 @@ async def compare_route(env: RunEnvironment, source: RegisteredSource, route: st
                 await session.execute(text("SET TRANSACTION READ ONLY"))
                 published = await _published(session, source_id, collector, route)
                 failures = await last_failures(session, source_id)
+                noted = await missing_documents(session, source_id)
             result.published = sum(document.covered for document in published.values())
-            await _Comparing(collector, route, published, failures, result).run()
+            comparing = _Comparing(collector, route, published, failures, result)
+            await comparing.run()
+            if recording is not Recording.NONE:
+                await comparing.note(noted)
+                await _leave_out_withdrawn(env, source_id, result)
+        if recording is Recording.WRITE and not result.problems and await _still_held(lock, result):
+            async with env.session_factory.begin() as session:
+                await source_publish_lock(session, source_id)
+                removing = [item.document for item in result.removable()]
+                await forget_missing(session, source_id, removing)
+                await record_missing(session, source_id, result.to_write)
     return result
+
+
+async def _leave_out_withdrawn(env: RunEnvironment, source_id: int, result: Comparison) -> None:
+    async with env.session_factory() as session:
+        documents = [item.native_id for item in result.to_write]
+        held = await held_documents(session, source_id, documents)
+    result.withdrawn = len(held)
+    result.to_write = [item for item in result.to_write if item.native_id not in held]
+
+
+async def _still_held(lock: SourceLock, result: Comparison) -> bool:
+    """Whether the run lock was held all the time. A comparison takes over an hour, and a run
+    that came and went meanwhile makes what was read old."""
+    try:
+        lost = await lock.keep()
+    except (SourceBusyError, SQLAlchemyError) as error:
+        lost = True
+        log.warning("could not take the run lock again: %s", error)
+    if lost:
+        result.problems.append("the run lock was lost, so a run may have come and gone meanwhile")
+    return not lost
 
 
 async def _published(
@@ -216,6 +306,43 @@ class _Comparing:
         self._new()
         await self._gone()
 
+    async def note(self, noted: Sequence[str]) -> None:
+        """What `missing_version` should gain and lose, given the documents it names now."""
+        if self.result.problems:
+            return
+        described = {work: listed for work, listed in self.works.items() if listed is not None}
+        unlisted = {self.collector.work_of(document) for document in noted} - set(described)
+        try:
+            for batch in self._batches(sorted(unlisted)):
+                found = await self.collector.describe_works(batch)
+                described.update({work.work: work for work in found})
+        except (CollectorError, FetchError) as error:
+            self._ended("reading the works noted as missing", error)
+            return
+        for document in noted:
+            listed = described.get(self.collector.work_of(document))
+            if listed is not None and document not in listed.documents.values():
+                why = OTHER_LANGUAGE if listed.documents else str(listed.left_out)
+                self.result.dropped.append(Dropped(document, why, listed.described))
+        for item in (*self.result.of(State.MISSING), *self.result.of(State.REFUSED)):
+            listed = described[item.work]
+            if listed.version is None or not listed.law:
+                self.result.undated += 1
+                continue
+            document = listed.documents[item.language]
+            failure = self.failures.get(document)
+            self.result.to_write.append(
+                Missing(
+                    native_id=document,
+                    work_native_id=listed.law,
+                    language=item.language,
+                    valid_from=listed.version.valid_from,
+                    name=listed.version.name,
+                    reason=_missing_reason(failure),
+                    run_id=failure.run_id if failure else None,
+                )
+            )
+
     def _ended(self, what: str, error: Exception) -> _AskingEndedError:
         self.result.problems.append(f"{what} failed, and nothing was asked after it: {error}")
         return _AskingEndedError(what)
@@ -254,6 +381,8 @@ class _Comparing:
             self.works.update({work.work: work for work in described})
             if number % _LOG_EVERY == 0:
                 log.info("compared %d of %d listed works", number * len(batch), len(self.works))
+        if silent := sum(work is not None and not work.described for work in self.works.values()):
+            self.result.problems.append(f"{silent} listed works came back without a description")
 
     def _batches(self, works: Sequence[str]) -> Iterator[list[str]]:
         return (
@@ -326,6 +455,12 @@ class _Comparing:
         return reasons
 
 
+def _missing_reason(failure: Failure | None) -> MissingReason:
+    if failure is None:
+        return MissingReason.NOT_COLLECTED
+    return MissingReason.NOT_READABLE if failure.refused else MissingReason.NOT_DELIVERED
+
+
 def _lost_language(listed: ListedWork) -> str:
     if listed.documents:
         return OTHER_LANGUAGE
@@ -335,6 +470,50 @@ def _lost_language(listed: ListedWork) -> str:
 def _explained(items: Sequence[Item]) -> str:
     unexplained = sum(item.note == UNEXPLAINED for item in items)
     return f"{len(items)} ({unexplained} unexplained)"
+
+
+def _recorded(result: Comparison) -> Iterator[str]:
+    """What `--record` did, or would do."""
+    if result.recording is Recording.NONE:
+        return
+    if result.problems:
+        yield "missing versions: nothing was written, because the comparison is incomplete"
+        return
+    dry = result.recording is Recording.DRY_RUN
+    yield f"missing versions {'it would write' if dry else 'written'}: {len(result.to_write)}"
+    removed = result.removable()
+    kept = [item for item in result.dropped if item not in removed]
+    yield f"missing versions the source seems to have dropped, kept: {len(kept)}"
+    refused = _not_removed(result)
+    if result.remove:
+        yield f"missing versions {'it would remove' if dry else 'removed'}: {len(removed)}"
+        yield f"missing versions named and not removed: {len(refused)}"
+    yield f"missing versions without a date, not written: {result.undated}"
+    yield f"missing versions withdrawn here, not written: {result.withdrawn}"
+    for item in result.to_write:
+        starts, name = item.valid_from.isoformat(), item.name or ""
+        said = ("write", item.native_id, starts, name, item.reason.value)
+        yield "\t".join(map(one_line, said))
+    for what, items in (("dropped", kept), ("remove" if dry else "removed", removed)):
+        for gone in items:
+            yield "\t".join(map(one_line, (what, gone.document, gone.why)))
+    for document, why in refused:
+        yield "\t".join(map(one_line, ("not removed", document, why)))
+
+
+def _not_removed(result: Comparison) -> list[tuple[str, str]]:
+    """The documents that the operator named and that keep their row, if they have one."""
+    silent = {item.document for item in result.dropped if not item.described}
+    left = result.remove - {item.document for item in result.removable()}
+    return [
+        (
+            document,
+            "the source says nothing about its work"
+            if document in silent
+            else "no missing version that the source dropped",
+        )
+        for document in sorted(left)
+    ]
 
 
 def report(result: Comparison, named_works: tuple[str, int]) -> Iterator[str]:
@@ -366,6 +545,7 @@ def report(result: Comparison, named_works: tuple[str, int]) -> Iterator[str]:
         for item in result.of(state):
             said = (item.state, item.work, item.language, item.name, item.note)
             yield "\t".join(map(one_line, said))
+    yield from _recorded(result)
     route, longest = named_works
     named = {item.work for item in missing}
     if odd := {work for work in named if not work.isprintable()}:  # a line break, say

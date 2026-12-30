@@ -4,7 +4,15 @@ from datetime import date
 
 from pydantic import BaseModel, Field
 
-from lawc.api.schemas.common import UNAPPLIED_EFFECTS, UnappliedEffect, Version, Work
+from lawc.api.schemas.common import (
+    ALL_MISSING_VERSIONS,
+    MISSING_VERSIONS,
+    UNAPPLIED_EFFECTS,
+    MissingVersion,
+    UnappliedEffect,
+    Version,
+    Work,
+)
 
 
 class Provision(BaseModel):
@@ -32,6 +40,7 @@ class WorkDocument(BaseModel):
     version: Version = Field(description="The version valid on `as_of`.")
     provisions: list[Provision] = Field(description="Its provisions, in document order.")
     unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+    missing_versions: list[MissingVersion] = Field(description=MISSING_VERSIONS)
 
 
 class VersionList(BaseModel):
@@ -42,6 +51,7 @@ class VersionList(BaseModel):
         description="Its versions, by language, then validity start, then observation."
     )
     unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+    missing_versions: list[MissingVersion] = Field(description=ALL_MISSING_VERSIONS)
 
 
 class ProvisionDocument(BaseModel):
@@ -53,3 +63,4 @@ class ProvisionDocument(BaseModel):
     version: Version = Field(description="The version valid on `as_of`.")
     provision: Provision = Field(description="The provision.")
     unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+    missing_versions: list[MissingVersion] = Field(description=MISSING_VERSIONS)

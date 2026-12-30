@@ -17,7 +17,8 @@
    run `quarantined`;
 5. keep the savepoint only for `publishable`, else roll it back;
 6. write `run.verdict`, `verdict_reason`, `changed_count` and `stats["publish"]`, then,
-   for a publishable run only, append the change events, last, so the change-event
+   for a publishable run only, write down the versions it could not collect
+   (`lawc.db.missing`) and append the change events, last, so the change-event
    triggers (one writer at a time, publishable runs only) hold their lock briefly.
 
 After the commit, and only then, it counts the verdict and sets the `lawc_health_*`
@@ -45,6 +46,7 @@ from sqlalchemy.dialects.postgresql import REGCLASS
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.collectors.source_config import SourceConfig
+from lawc.db.missing import failed_versions, record_missing
 from lawc.db.models import (
     ChangeEvent,
     Expression,
@@ -207,7 +209,7 @@ async def _lock_to_judge(session: AsyncSession, run_id: int) -> RunFacts:
     return locked.facts
 
 
-async def _source_lock(session: AsyncSession, source_id: int) -> None:
+async def source_publish_lock(session: AsyncSession, source_id: int) -> None:
     await session.execute(select(func.pg_advisory_xact_lock(PUBLISH_LOCK_CLASS, source_id)))
 
 
@@ -306,7 +308,8 @@ async def _record(
     changes: ChangeSummary,
     events: list[PendingEvent],
 ) -> tuple[int, datetime | None]:
-    """Write the verdict on the run; for a publishable run, append its events.
+    """Write the verdict on the run; for a publishable run, append its events and write
+    down the versions it could not collect (`lawc.db.missing`).
 
     Returns the number of events written and the run's `finished_at`, which the
     last-good gauge takes once the transaction commits.
@@ -323,7 +326,10 @@ async def _record(
         )
         .returning(Run.finished_at)
     )
-    if verdict.verdict is not RunVerdict.PUBLISHABLE or not events:
+    if verdict.verdict is not RunVerdict.PUBLISHABLE:
+        return 0, finished_at
+    await record_missing(session, run.source_id, failed_versions(run.stats, run.id))
+    if not events:
         return 0, finished_at
     await session.flush()  # the verdict first: the trigger checks it at each insert
     await session.execute(
@@ -390,7 +396,7 @@ async def publish_run(
     """
     async with session_factory() as session, session.begin():
         run = await _lock_to_judge(session, run_id)
-        await _source_lock(session, run.source_id)
+        await source_publish_lock(session, run.source_id)
 
         changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
         publisher = Applier(session, run, changes)
@@ -453,7 +459,7 @@ async def quarantine_unpublished(
     """
     async with session_factory() as session, session.begin():
         run = await _lock_to_judge(session, run_id)
-        await _source_lock(session, run.source_id)
+        await source_publish_lock(session, run.source_id)
         changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
         verdict = Verdict(RunVerdict.QUARANTINED, reason)
         written, finished_at = await _record(session, run, verdict, changes, [])
@@ -548,7 +554,7 @@ async def release_run(
             if refusal is not None or locked is None:
                 raise ReleaseRefusedError(run_id, refusal or "")
             run = locked.facts
-            await _source_lock(session, run.source_id)
+            await source_publish_lock(session, run.source_id)
             if (refusal := await _newer_correction(session, run)) is not None:
                 raise ReleaseRefusedError(run_id, refusal)
             await _raise_write_settings(session)
@@ -625,7 +631,7 @@ async def takedown(
     if work is None:
         msg = f"there is no work with id {target_work_id}"
         raise LookupError(msg)
-    await _source_lock(session, work.source_id)
+    await source_publish_lock(session, work.source_id)
 
     target = (
         Tombstone.expression_id == expression_id

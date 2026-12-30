@@ -4,7 +4,14 @@ from datetime import date
 
 from pydantic import BaseModel, Field
 
-from lawc.api.schemas.common import UNAPPLIED_EFFECTS, UnappliedEffect, Version, Work
+from lawc.api.schemas.common import (
+    NEWEST_MISSING_VERSION,
+    UNAPPLIED_EFFECTS,
+    MissingVersion,
+    UnappliedEffect,
+    Version,
+    Work,
+)
 
 
 class HitProvision(BaseModel):
@@ -30,6 +37,7 @@ class SearchHit(BaseModel):
     rank: float = Field(description="How well it matches; higher is better.")
     url: str = Field(description="The provision's endpoint, as of the same date and language.")
     unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+    missing_versions: list[MissingVersion] = Field(description=NEWEST_MISSING_VERSION)
 
 
 class SearchPage(BaseModel):

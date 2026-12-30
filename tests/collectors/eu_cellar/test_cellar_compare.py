@@ -50,10 +50,11 @@ from lawc.db.models import (
     Work,
 )
 from lawc.db.models.fetch import FetchHost
+from lawc.db.models.missing import MissingReason, MissingVersion
 from lawc.db.models.staging import StagedItem
 from lawc.db.session import create_session_factory
 from lawc.fetch import ManualClock
-from lawc.runs.locking import source_lock
+from lawc.runs.locking import SourceLock, source_lock
 from lawc.runs.service import RunEnvironment
 
 if TYPE_CHECKING:
@@ -297,9 +298,9 @@ Compare = Callable[..., Any]
 
 @pytest.fixture
 def compare(env: RunEnvironment, capsys: pytest.CaptureFixture[str]) -> Compare:
-    async def run(route: str = CONSOLIDATED) -> Report:
+    async def run(route: str = CONSOLIDATED, options: Sequence[str] = ()) -> Report:
         capsys.readouterr()
-        code = await cli.main_async(["compare", "eu_cellar", "--route", route])
+        code = await cli.main_async(["compare", "eu_cellar", "--route", route, *options])
         captured = capsys.readouterr()
         return Report(code, captured.out, captured.err)
 
@@ -932,3 +933,189 @@ async def test_a_bot_check_during_the_comparison_closes_the_portal(
         host = await session.get_one(FetchHost, EU_HOST)
     assert host.closed_at is not None
     assert host.closed_by == "lawc compare eu_cellar"
+
+
+# --- writing down what is missing (`--record`, W75) ----------------------------------------- #
+
+RECORD = ("--record",)
+DRY = ("--record", "--dry-run")
+
+
+async def noted(env: RunEnvironment) -> list[MissingVersion]:
+    async with env.session_factory() as session:
+        query = select(MissingVersion).order_by(MissingVersion.native_id)
+        return list(await session.scalars(query))
+
+
+async def test_record_writes_a_row_for_each_missing_or_refused_document(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    held, refused, failed, untried = (uuid(n) for n in range(1, 5))
+    versions = {
+        held: consolidation("02005R0396-20080410", "nl", date_consolidated=["2008-04-10"]),
+        refused: consolidation("02005R0396-20260819", "nl", date_consolidated=["2026-08-19"]),
+        failed: consolidation("02005R0396-20250101", "nl", date_consolidated=["2025-01-01"]),
+        untried: consolidation("02005R0396-20240101", "nl", date_consolidated=["2024-01-01"]),
+    }
+    portal.works(versions, listed=list(versions))
+    await published.work(held, versions[held], "nl")
+    stages = [[f"{refused}.nl", "parse", "d1"], [f"{failed}.nl", "fetch", "d2"]]
+    tried = await published.run({"failed_expressions": stages})
+
+    report = await compare(options=DRY)
+    assert (report.code, await noted(env)) == (0, [])
+    assert "missing versions it would write: 3" in report.out
+    assert f"write\t{refused}.nl\t2026-08-19\t02005R0396-20260819\tnot_readable" in report.out
+
+    report = await compare(options=RECORD)
+    assert report.code == 0, report.err
+    assert "missing versions written: 3" in report.out
+    rows = await noted(env)
+    assert [(row.native_id, row.reason.value) for row in rows] == [
+        (f"{refused}.nl", "not_readable"),
+        (f"{failed}.nl", "not_delivered"),
+        (f"{untried}.nl", "not_collected"),
+    ]
+    assert {row.work_native_id for row in rows} == {"consolidated:32005R0396"}
+    assert (rows[0].valid_from, rows[0].name) == (date(2026, 8, 19), "02005R0396-20260819")
+    assert [(row.language, row.run_id) for row in rows] == [
+        ("nl", tried),
+        ("nl", tried),
+        ("nl", None),
+    ]
+
+
+async def note(env: RunEnvironment, published: Published, *documents: str) -> None:
+    async with env.session_factory.begin() as session:
+        for document in documents:
+            session.add(
+                MissingVersion(
+                    source_id=published.source_id,
+                    native_id=document,
+                    work_native_id="consolidated:X",
+                    language=document[-2:],
+                    valid_from=DAY,
+                    reason=MissingReason.NOT_READABLE,
+                )
+            )
+
+
+async def test_what_the_eu_seems_to_have_dropped_is_removed_only_by_name(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    """Listed without the language, or unknown to CELLAR. A version that only left the list (its
+    law is no longer in force) still exists, and we still do not have it. A row goes only when
+    the operator names it and the EU describes its work: an answer without anything about it
+    can be a fault of the moment."""
+    listed, unknown, left = (uuid(n) for n in range(1, 4))
+    dates: dict[str, list[str]] = {"date_consolidated": ["2026-08-19"]}
+    portal.works(
+        {
+            listed: consolidation("02005R0396-20260819", "nl", **dates),
+            left: consolidation("02006R0001-20260819", "nl", **dates),
+        },
+        listed=[listed],
+    )
+    german, french, unheard, offered = f"{listed}.de", f"{listed}.fr", f"{unknown}.nl", f"{left}.nl"
+    await note(env, published, german, french, unheard, offered)
+    everything = [german, french, f"{listed}.nl", unheard, offered]
+
+    report = await compare(options=RECORD)
+    assert "missing versions the source seems to have dropped, kept: 3" in report.out
+    for document in (german, french, unheard):
+        assert f"dropped\t{document}\t" in report.out
+    assert [row.native_id for row in await noted(env)] == everything
+
+    named = ("--remove-dropped", german, unheard, offered)
+    report = await compare(options=(*DRY, *named))
+    assert "missing versions it would remove: 1" in report.out
+    assert [row.native_id for row in await noted(env)] == everything
+
+    report = await compare(options=(*RECORD, *named))
+    assert "missing versions removed: 1" in report.out
+    assert "missing versions the source seems to have dropped, kept: 2" in report.out
+    assert "missing versions named and not removed: 2" in report.out
+    assert f"removed\t{german}\t" in report.out
+    assert f"not removed\t{unheard}\tthe source says nothing about its work" in report.out
+    assert f"not removed\t{offered}\tno missing version that the source dropped" in report.out
+    everything.remove(german)
+    assert [row.native_id for row in await noted(env)] == everything
+
+
+async def test_listed_works_that_the_source_does_not_describe_make_it_incomplete(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare, kit: "type[Kit]"
+) -> None:
+    """HTTP 200 with zero rows, for works the source listed a moment before."""
+    works = {uuid(1): consolidation("02005R0396-20260819", "nl", date_consolidated=["2026-08-19"])}
+    portal.works(works, listed=list(works))
+    await note(env, published, f"{uuid(1)}.nl")
+    portal.answer = lambda query: kit.sparql_answer([]) if is_metadata(query) else None
+    report = await compare(options=(*RECORD, "--remove-dropped", f"{uuid(1)}.nl"))
+    assert report.code == 1
+    assert "1 listed works came back without a description" in report.out
+    assert [row.native_id for row in await noted(env)] == [f"{uuid(1)}.nl"]
+
+
+async def test_a_version_we_withdrew_is_not_written(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    works = {uuid(1): consolidation("02005R0396-20260819", "nl", date_consolidated=["2026-08-19"])}
+    portal.works(works, listed=list(works))
+    await published.work(uuid(1), works[uuid(1)], "nl")
+    async with env.session_factory.begin() as session:
+        expression_id = await session.scalar(select(Expression.id))
+        session.add(Tombstone(expression_id=expression_id, reason=TombstoneReason.TAKEDOWN))
+    report = await compare(options=RECORD)
+    assert "missing versions written: 0" in report.out
+    assert "missing versions withdrawn here, not written: 1" in report.out
+    assert await noted(env) == []
+
+
+async def test_nothing_is_written_after_the_run_lock_was_lost(
+    env: RunEnvironment,
+    portal: Portal,
+    published: Published,
+    compare: Compare,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A comparison takes over an hour. If its lock was lost, a run may have come and gone."""
+    works = {uuid(1): consolidation("02005R0396-20260819", "nl", date_consolidated=["2026-08-19"])}
+    portal.works(works, listed=list(works))
+
+    async def lost(lock: SourceLock) -> bool:
+        return True
+
+    monkeypatch.setattr(SourceLock, "keep", lost)
+    report = await compare(options=RECORD)
+    assert (report.code, "the run lock was lost" in report.out) == (1, True)
+    assert await noted(env) == []
+
+
+async def test_an_incomplete_comparison_writes_nothing(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    works = {uuid(1): consolidation("02005R0396-20260819", date_consolidated=["2026-08-19"])}
+    portal.works(works, listed=list(works))
+    portal.fail = lambda query: 500 if is_metadata(query) else None
+    report = await compare(options=RECORD)
+    assert report.code == 1
+    assert "nothing was written" in report.out
+    assert await noted(env) == []
+
+
+async def test_a_document_without_a_date_is_counted_and_not_written(
+    env: RunEnvironment, portal: Portal, published: Published, compare: Compare
+) -> None:
+    works = {uuid(1): consolidation("02005R0396-20260819", "nl")}
+    portal.works(works, listed=list(works))
+    report = await compare(options=RECORD)
+    assert "without a date, not written: 1" in report.out
+    assert await noted(env) == []
+
+
+@pytest.mark.parametrize("options", [("--dry-run",), ("--remove-dropped", "a.nl")])
+async def test_the_other_options_need_record(
+    compare: Compare, published: Published, options: tuple[str, ...]
+) -> None:
+    report = await compare(options=options)
+    assert (report.code, "goes with --record" in report.err) == (2, True)

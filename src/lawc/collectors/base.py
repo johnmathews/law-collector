@@ -652,6 +652,16 @@ class CountsWorks(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class KnownVersion:
+    """Which version of its law a document is, as the source describes it
+    (`BaseCollector.version_of`)."""
+
+    valid_from: date
+    name: str | None = None
+    """What people call the version (a CELEX number)."""
+
+
+@dataclass(frozen=True, slots=True)
 class ListedWork:
     """What a run would collect of one work in a route's list (`ComparesWorks`)."""
 
@@ -663,6 +673,12 @@ class ListedWork:
     """The `expression_native_id` of the document in each language."""
     left_out: str | None = None
     """Why the work gives no document, when it gives none."""
+    described: bool = True
+    """False when the source listed the work and then said nothing at all about it."""
+    law: str = ""
+    """The id of the law its documents belong to (`DocRef.native_id`), or empty."""
+    version: KnownVersion | None = None
+    """The version of that law it is; None when the source gives no date."""
 
 
 @runtime_checkable
@@ -815,6 +831,12 @@ class BaseCollector(ABC):
         """Yield every document of the source dated in `[start, end]` (inclusive)."""
         msg = f"{self.config.key} has no backfill route"
         raise BackfillNotSupportedError(msg)
+
+    def version_of(self, ref: DocRef) -> KnownVersion | None:
+        """The version a reference is, from the reference alone; None when it does not say. A
+        document that cannot be collected is then named as missing (`lawc.db.missing`). A
+        collector that wraps another one has to pass this on."""
+        return None
 
     async def fetch(self, ref: DocRef) -> RawSnapshot:
         """Download one document. The default is one GET of `ref.url`."""
