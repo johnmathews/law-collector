@@ -298,8 +298,8 @@ happens when it fails are the same for every source: [collectors §6.5](../colle
 out for longer than 14 days. `lawc compare` can (section 4.4), except in the OJ C series, which is in
 neither of its lists.
 
-**The cost** is one metadata request per 40 works changed in the 14 days: 15 requests in run 64, for 524
-works.
+**The cost** is one metadata request per 40 works changed in the 14 days, and the downloads of what it
+finds: 15 requests in run 64 for 524 works, and 72 in run 68 for 728 works and 52 documents.
 
 ## 4. Routes and backfill
 
@@ -677,8 +677,11 @@ files.
   versions, 19 with new metadata, 235 unchanged. The look-back read 524 works and found nothing new.
 - **Run 65** (2026-12-30): 5 new laws of 22 December by name, 20 documents. 2 of them are of run 63's
   7 acts; run 63's lists had lacked the other 3.
-- **Run @@NN@@**: the daily route once more, on the code that keeps what an answer leaves out
-  (section 3.1), and the 6 laws whose details had suffered: @@FIGURES@@
+- **Runs 66 and 68** (2026-12-30): the daily route twice more, on the code that keeps what an answer
+  leaves out (section 3.1). 314 and 351 documents, none failed. Their look-backs found 11 documents of
+  3 laws and 52 of 13 new acts, which the lists or descriptions of before had lacked. Run 68 read the
+  same laws as run 66 and gave no event but `added` for the 52.
+- **Run 67** (2026-12-30): 6 laws by name, 24 documents. 5 of them have all 24 titles again.
 
 No request was blocked in any of them.
 
@@ -702,14 +705,14 @@ Nothing asks for them again until CELLAR changes the work, or until someone runs
 `lawc backfill --works` (section 4.3). The large ones need a change of the reader first.
 
 **The switch-on.** `enabled = true` from 2026-12-30: the worker runs `feed` at 07:15 Amsterdam time
-every day. The first scheduled run, on 2026-12-31, reads from run @@NN@@'s start less 48 hours:
-@@START@@. A backfill does not move that start; run 4 of 2026-12-17 was the last publishable run
+every day. The first scheduled run, on 2026-12-31, reads from run 68's start less 48 hours:
+2026-12-28 16:55 CET. A backfill does not move that start; run 4 of 2026-12-17 was the last publishable run
 that was none.
 
 **A later re-parse stays possible.** This collector never withdraws, so its daily runs never close
 the way to `lawc reparse` (section 4.2), as they do for nl_bwb and nl_op.
 
-**The stale alert** counts from the end of the latest publishable run, run @@NN@@'s:
+**The stale alert** counts from the end of the latest publishable run, run 68's:
 `law-collector: source stale` would fire 36 hours later, after the first scheduled run.
 
 ## 5. From a Formex or XHTML file to a document
