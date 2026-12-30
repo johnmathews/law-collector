@@ -758,8 +758,12 @@ def test_each_container_belongs_to_one_part() -> None:
 
 
 def test_no_request_and_no_api_look_different() -> None:
-    """0 while the API is down would read as: nobody asked."""
-    assert not [q for q in _machine_queries() if "lawc_http_" in q and "vector" in q]
+    """0 while the API is down would read as: nobody asked. The worker has them too, at 0."""
+    queries = [query for query in _machine_queries() if "lawc_http_" in query]
+    assert queries
+    for query in queries:
+        assert "vector" not in query
+        assert query.count("lawc_http_") == query.count('{role="api", ')
 
 
 def test_the_uptime_checks_are_not_requests() -> None:
