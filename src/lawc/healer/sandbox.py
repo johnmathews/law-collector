@@ -1,17 +1,13 @@
-"""The repair agent's sandbox: one egress proxy and one runner container per session.
+"""The repair agent's sessions, as the worker runs them: through the agent gate.
 
-ADR-0015 records the design; docs/repair-agent.md explains it. In short:
+ADR-0015 records the sandbox and ADR-0021 the gate; docs/repair-agent.md explains both. The
+worker has no access to Docker. It asks the gate (`lawc.healer.gate`) for a session on a unix
+socket and sends the bundle along; the gate starts the containers, passes the lines between
+the runner and the worker, and says at the end what the session cost.
 
-- The **runner** starts with no network at all (`--network none`), a read-only root
-  filesystem, every capability dropped, as a non-root user. The incident bundle is
-  mounted read-only; the workspace is in memory. Its one way out is a unix socket, on a
-  volume only it and its proxy mount, to the egress proxy.
-- The **egress proxy** alone holds the API key (a file mounted read-only), forwards only
-  Messages API calls to `api.anthropic.com`, refuses server-side tools, meters the spend
-  and stops the session at its cap. It logs its spend on stdout, which the host reads.
-- The **tool channel** is the runner's standard input and output: one JSON object per
-  line. The host answers `fetch_page` and `propose_patch` calls through a `ToolHandler`
-  and treats every line as hostile.
+The **tool channel** is the runner's standard input and output: one JSON object per line. The
+worker answers `fetch_page` and `propose_patch` calls through a `ToolHandler` and treats every
+line as hostile.
 
 `run_budgeted_session` wraps a session in the kill switch and the budget (lawc.healer.budget).
 """
@@ -20,10 +16,7 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
-import re
-from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
@@ -33,38 +26,35 @@ from uuid import uuid4
 
 from lawc.config import Settings
 from lawc.db.models.healer import SessionEnd
+from lawc.healer import wire
 from lawc.healer.budget import AgentBudget, ModelUse, Reservation
+from lawc.healer.containers import SESSION_KEY, SOURCE_KEY, SandboxConfigError, SandboxError
 from lawc.healer.record import StepLog, saved_in_the_end, storable
 from lawc.healer.tools import ToolHandler, ToolReply
 
+__all__ = ["SandboxConfigError", "SandboxError"]  # callers need not know where they live
+
 log = logging.getLogger(__name__)
 
-LABEL = "lawc.healer.session"
-EGRESS_DIR = "/run/egress"
-PROXY_SOCKET = f"{EGRESS_DIR}/proxy.sock"
-KEY_PATH = "/run/secrets/anthropic_api_key"
-UPSTREAM_CA_PATH = "/run/secrets/upstream-ca.pem"
 # The largest line either side of the channel may send: a page or a diff, with room.
 MAX_LINE = 8 * 1024 * 1024
 MAX_CALLS = 500
 MAX_EVENTS = 2000
 EVENT_TEXT = 2000
 EVENT_DEPTH = 50
-# A Docker host user for root workers: the sandbox never runs anything as root.
-FALLBACK_USER = "10001:10001"
-_SESSION_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+# Added to the session's own limit, which the gate keeps: for the files, the start of the
+# proxy and the cleaning up. Past it the worker takes the gate for lost.
+GATE_MARGIN = 420.0
+CONNECT_SECONDS = 10.0
+MAX_REPLAY_OUTPUT = 64 * 1024 * 1024
 
 
 class AgentDisabledError(RuntimeError):
     """The kill switch is off (`LAWC_HEALER_ENABLED=false`)."""
 
 
-class SandboxConfigError(ValueError):
-    """The sandbox's settings cannot start a session."""
-
-
-class SandboxError(RuntimeError):
-    """A Docker command the sandbox depends on failed."""
+class GateRefusedError(SandboxError):
+    """The gate did not start a session: it is not there, or it said no. Nothing was spent."""
 
 
 class SessionStatus(StrEnum):
@@ -74,125 +64,35 @@ class SessionStatus(StrEnum):
 
 
 @dataclass(frozen=True)
-class DockerResult:
-    returncode: int
-    stdout: bytes
-    stderr: bytes
-
-
-class DockerCLI:
-    """The `docker` command line, run as a subprocess (no Docker SDK dependency)."""
-
-    def __init__(self, executable: str = "docker") -> None:
-        self.executable = executable
-
-    async def run(
-        self, args: Sequence[str], *, timeout: float = 60, check: bool = True
-    ) -> DockerResult:
-        """Run `docker <args>` to completion. Raises SandboxError on failure if `check`."""
-        process = await asyncio.create_subprocess_exec(
-            self.executable,
-            *args,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
-        except TimeoutError:
-            process.kill()
-            await process.wait()
-            msg = f"docker {args[0] if args else ''} timed out after {timeout:g} s"
-            raise SandboxError(msg) from None
-        result = DockerResult(process.returncode or 0, stdout, stderr)
-        if check and result.returncode != 0:
-            detail = stderr.decode("utf-8", errors="replace").strip()[-2000:]
-            msg = f"docker {args[0] if args else ''} failed ({result.returncode}): {detail}"
-            raise SandboxError(msg)
-        return result
-
-    async def start(self, args: Sequence[str]) -> asyncio.subprocess.Process:
-        """Start `docker <args>` with its standard streams piped (the runner)."""
-        return await asyncio.create_subprocess_exec(
-            self.executable,
-            *args,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            limit=MAX_LINE,
-        )
-
-
-def host_user() -> str:
-    """The containers' `uid:gid`: this process's, unless it is root."""
-    uid, gid = os.getuid(), os.getgid()
-    if uid == 0:
-        return FALLBACK_USER
-    return f"{uid}:{gid}"
-
-
-def _mount_path(path: Path, what: str) -> str:
-    text = str(path)
-    if not path.is_absolute():
-        msg = f"{what} must be an absolute path on the Docker host, got {text!r}"
-        raise SandboxConfigError(msg)
-    if "," in text or "\n" in text:
-        msg = f"{what} cannot contain a comma or a newline: {text!r}"
-        raise SandboxConfigError(msg)
-    return text
-
-
-@dataclass(frozen=True)
 class SandboxConfig:
-    """How sessions run. `from_settings` builds it from `LAWC_HEALER_*`.
+    """What the worker knows of a session. `from_settings` builds it from `LAWC_HEALER_*`. The
+    gate has the same model, cap and time limit in its own settings, and those decide."""
 
-    `upstream_ca_file` is for tests only: the proxy then trusts that CA (and no other) for
-    `api.anthropic.com`, so a stub model server can stand in for Anthropic.
-    """
-
-    runner_image: str
-    proxy_image: str
-    api_key_file: Path
+    gate_socket: Path
     model: str
     session_cap_usd: Decimal
     max_turns: int
     timeout_seconds: float
-    egress_network: str = "bridge"
-    user: str = field(default_factory=host_user)
-    upstream_ca_file: Path | None = None
-    name_prefix: str = "lawc-agent"
 
     def __post_init__(self) -> None:
-        _mount_path(self.api_key_file, "LAWC_HEALER_API_KEY_FILE")
-        if self.upstream_ca_file is not None:
-            _mount_path(self.upstream_ca_file, "the upstream CA file")
-        if self.session_cap_usd <= 0:
-            msg = "the session cap must be positive"
+        if not self.gate_socket.is_absolute():
+            msg = f"LAWC_HEALER_GATE_SOCKET must be an absolute path, got {self.gate_socket}"
             raise SandboxConfigError(msg)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
-        if not settings.healer_api_key_file:
-            msg = (
-                "LAWC_HEALER_API_KEY_FILE is not set: the egress proxy needs the path of the "
-                "API key's file on the Docker host (docs/repair-agent.md §8)"
-            )
-            raise SandboxConfigError(msg)
         return cls(
-            runner_image=settings.healer_runner_image,
-            proxy_image=settings.healer_proxy_image,
-            api_key_file=Path(settings.healer_api_key_file),
+            gate_socket=Path(settings.healer_gate_socket),
             model=settings.healer_model,
             session_cap_usd=settings.healer_session_cap_usd,
             max_turns=settings.healer_max_turns,
             timeout_seconds=float(settings.healer_session_timeout_seconds),
-            egress_network=settings.healer_egress_network,
         )
 
 
 @dataclass(frozen=True)
 class SessionRequest:
-    """One session: the source, the bundle (a path on the Docker host) and the task."""
+    """One session: the source, the bundle (a folder of the worker) and the task."""
 
     source_key: str
     bundle_dir: Path
@@ -204,23 +104,12 @@ class SessionRequest:
     attempt: int | None = None
 
     def __post_init__(self) -> None:
-        if not _SESSION_KEY.match(self.session_key):
+        if not SESSION_KEY.fullmatch(self.session_key):
             msg = f"invalid session key {self.session_key!r}"
             raise ValueError(msg)
-        if not re.fullmatch(r"[a-z][a-z0-9_]*", self.source_key):
+        if not SOURCE_KEY.fullmatch(self.source_key):
             msg = f"invalid source key {self.source_key!r}"
             raise ValueError(msg)
-        _mount_path(self.bundle_dir, "the bundle directory")
-
-
-@dataclass(frozen=True)
-class SessionNames:
-    """The Docker objects of one session, all labelled `lawc.healer.session=<key>`."""
-
-    key: str
-    proxy: str
-    runner: str
-    volume: str
 
 
 @dataclass(frozen=True)
@@ -259,20 +148,149 @@ def _clip(value: Any, depth: int = 0) -> Any:
     return str(value)[:EVENT_TEXT]
 
 
+class LineError(RuntimeError):
+    """The runner sent something that is not a whole line of a sensible length."""
+
+
+async def gate_answers(socket: Path) -> bool:
+    """Whether the agent gate listens. This is a look only: the gate takes it for no request."""
+    try:
+        async with asyncio.timeout(CONNECT_SECONDS):
+            _, writer = await asyncio.open_unix_connection(socket)
+    except OSError:
+        return False
+    writer.close()
+    return True
+
+
+class GateCall:
+    """One request to the agent gate: what is sent to the container, and what comes back.
+
+    It reads only when it is asked for more, so a container that prints without end fills no
+    memory here.
+    """
+
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self._reader = reader
+        self._writer = writer
+        self._buffer = bytearray()
+        # How it ended, as the gate says it. None: it runs, or the gate went away.
+        self.ended: Mapping[str, Any] | None = None
+
+    @classmethod
+    @contextlib.asynccontextmanager
+    async def ask(
+        cls, socket: Path, request: Mapping[str, Any], folder: Path
+    ) -> "AsyncIterator[GateCall]":
+        """Ask the gate for `request` with the files in `folder`, and wait until it has started.
+        GateRefusedError when it does not: then nothing ran. Leaving the block ends what runs."""
+        try:
+            async with asyncio.timeout(CONNECT_SECONDS):
+                reader, writer = await asyncio.open_unix_connection(socket)
+        except OSError as error:  # TimeoutError is one
+            why = error.strerror or type(error).__name__
+            msg = f"the agent gate does not answer at {socket} ({why})"
+            raise GateRefusedError(msg) from None
+        call = cls(reader, writer)
+        try:
+            await call._start(request, folder)
+            yield call
+        finally:
+            writer.close()
+
+    async def _start(self, request: Mapping[str, Any], folder: Path) -> None:
+        try:
+            await wire.send_json(self._writer, wire.REQUEST, request)
+            await self._until("accepted")
+            # It may refuse the files halfway: then the answer says why, not the sending.
+            with contextlib.suppress(ConnectionError):
+                await wire.send_files(self._writer, folder)
+            await self._until("started")
+        except (wire.WireError, ConnectionError) as error:
+            msg = f"the agent gate did not start it: {error}"
+            raise GateRefusedError(msg) from None
+
+    async def _until(self, expected: str) -> None:
+        message = await wire.receive(self._reader)
+        if message is None:
+            msg = "it closed the connection"
+            raise wire.WireError(msg)
+        event = self._event(message)
+        if event.get("event") == "refused":
+            msg = f"the agent gate refused: {str(event.get('why'))[:1000]}"
+            raise GateRefusedError(msg)
+        if event.get("event") != expected:
+            msg = f"it said {str(event.get('event'))[:40]!r}"
+            raise wire.WireError(msg)
+
+    @staticmethod
+    def _event(message: tuple[bytes, bytes]) -> dict[str, Any]:
+        kind, payload = message
+        return wire.as_object(payload) if kind == wire.EVENT else {}
+
+    async def send(self, data: bytes) -> None:
+        await wire.send(self._writer, wire.INPUT, data)
+
+    async def _more(self) -> bool:
+        """Read one message into the buffer. False when there is no more output."""
+        if self.ended is not None:
+            return False
+        message = await wire.receive(self._reader)
+        if message is None:
+            return False
+        if message[0] == wire.OUTPUT:
+            self._buffer += message[1]
+            return True
+        event = self._event(message)
+        if event.get("event") != "ended":
+            msg = "the agent gate said something else than how it ended"
+            raise wire.WireError(msg)
+        self.ended = event
+        return False
+
+    async def line(self) -> bytes | None:
+        """The next line of the output, or None at its end."""
+        searched = 0
+        while (end := self._buffer.find(b"\n", searched)) < 0:
+            searched = len(self._buffer)
+            if searched > MAX_LINE:
+                msg = f"the runner sent a line longer than {MAX_LINE} bytes"
+                raise LineError(msg)
+            if not await self._more():
+                if self._buffer.strip():
+                    msg = "the runner's last line was cut off"
+                    raise LineError(msg)
+                return None
+        line = bytes(self._buffer[: end + 1])
+        del self._buffer[: end + 1]
+        return line
+
+    async def output(self, limit: int) -> bytes:
+        """All of the output, or SandboxError past `limit` bytes."""
+        while await self._more():
+            if len(self._buffer) > limit:
+                await self.finish()
+                msg = f"it printed more than {limit} bytes"
+                raise SandboxError(msg)
+        return bytes(self._buffer)
+
+    async def finish(self) -> None:
+        """Stop what still runs, and wait until the gate says how it ended."""
+        if self.ended is None:
+            with contextlib.suppress(ConnectionError):
+                await wire.send(self._writer, wire.STOP)
+        self._buffer.clear()
+        while await self._more():
+            self._buffer.clear()
+
+
 class _Channel:
     """The host end of the runner's stdio channel for one session."""
 
     def __init__(
-        self,
-        process: asyncio.subprocess.Process,
-        tools: ToolHandler,
-        on_step: StepSink | None = None,
+        self, call: "GateCall", tools: ToolHandler, on_step: StepSink | None = None
     ) -> None:
-        if process.stdin is None or process.stdout is None:
-            msg = "the runner must be started with its standard input and output piped"
-            raise SandboxError(msg)
-        self._stdin = process.stdin
-        self._stdout = process.stdout
+        self._gate = call
         self._tools = tools
         self._on_step = on_step
         self._write_lock = asyncio.Lock()
@@ -286,30 +304,18 @@ class _Channel:
         line = json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n"
         async with self._write_lock:
             try:
-                self._stdin.write(line)
-                await self._stdin.drain()
-            except (BrokenPipeError, ConnectionResetError):
-                log.debug("the runner closed its standard input")
-
-    def close(self) -> None:
-        if not self._stdin.is_closing():
-            self._stdin.close()
+                await self._gate.send(line)
+            except ConnectionError:
+                log.debug("the agent gate closed the connection")
 
     async def serve(self) -> None:
         """Answer calls until the runner closes its output or breaks the protocol."""
         try:
-            while True:
-                try:
-                    line = await self._stdout.readuntil(b"\n")
-                except asyncio.IncompleteReadError as eof:
-                    if eof.partial.strip():
-                        self.error = "the runner's last line was cut off"
-                    return
-                except asyncio.LimitOverrunError:
-                    self.error = f"the runner sent a line longer than {MAX_LINE} bytes"
-                    return
+            while (line := await self._gate.line()) is not None:
                 if not self._dispatch(line):
                     return
+        except LineError as error:
+            self.error = str(error)
         finally:
             for task in self._calls:
                 task.cancel()
@@ -367,184 +373,10 @@ class _Channel:
 
 
 class Sandbox:
-    """Runs repair-agent sessions in Docker. One instance can run sessions concurrently."""
+    """Runs repair-agent sessions through the agent gate, which runs one at a time."""
 
-    def __init__(self, config: SandboxConfig, *, docker: DockerCLI | None = None) -> None:
+    def __init__(self, config: SandboxConfig) -> None:
         self.config = config
-        self.docker = docker or DockerCLI()
-
-    def names(self, session_key: str) -> SessionNames:
-        base = f"{self.config.name_prefix}-{session_key}"
-        return SessionNames(
-            key=session_key, proxy=f"{base}-proxy", runner=f"{base}-runner", volume=f"{base}-egress"
-        )
-
-    def proxy_args(self, names: SessionNames) -> list[str]:
-        """`docker run` arguments for the session's egress proxy (detached)."""
-        config = self.config
-        args = [
-            "run",
-            "--detach",
-            "--name",
-            names.proxy,
-            "--label",
-            f"{LABEL}={names.key}",
-            "--network",
-            config.egress_network,
-            "--read-only",
-            "--tmpfs",
-            "/tmp:rw,size=16m,mode=1777",  # noqa: S108 - a tmpfs inside the container
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--pids-limit",
-            "64",
-            "--memory",
-            "256m",
-            "--cpus",
-            "1",
-            "--user",
-            config.user,
-            "--mount",
-            f"type=volume,source={names.volume},target={EGRESS_DIR}",
-            "--mount",
-            f"type=bind,source={_mount_path(config.api_key_file, 'the key file')},"
-            f"target={KEY_PATH},readonly",
-        ]
-        if config.upstream_ca_file is not None:
-            args += [
-                "--mount",
-                f"type=bind,source={_mount_path(config.upstream_ca_file, 'the CA file')},"
-                f"target={UPSTREAM_CA_PATH},readonly",
-                "--env",
-                f"SSL_CERT_FILE={UPSTREAM_CA_PATH}",
-            ]
-        return [
-            *args,
-            config.proxy_image,
-            "--socket",
-            PROXY_SOCKET,
-            "--key-file",
-            KEY_PATH,
-            "--model",
-            config.model,
-            "--session-cap-usd",
-            str(config.session_cap_usd),
-        ]
-
-    def runner_args(
-        self, names: SessionNames, bundle_dir: Path, command: Sequence[str] = ()
-    ) -> list[str]:
-        """`docker run` arguments for the runner: no network, read-only, no capabilities.
-
-        `command` replaces the image's command (tests run probes with it).
-        """
-        config = self.config
-        return [
-            "run",
-            "--rm",
-            "--interactive",
-            "--name",
-            names.runner,
-            "--label",
-            f"{LABEL}={names.key}",
-            "--network",
-            "none",
-            "--read-only",
-            "--tmpfs",
-            "/tmp:rw,size=256m,mode=1777",  # noqa: S108 - a tmpfs inside the container
-            "--tmpfs",
-            "/home/agent:rw,size=64m,mode=1777",
-            "--tmpfs",
-            "/workspace:rw,size=512m,mode=1777",
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--pids-limit",
-            "512",
-            "--memory",
-            "2g",
-            "--cpus",
-            "2",
-            "--init",
-            "--user",
-            config.user,
-            "--env",
-            "HOME=/home/agent",
-            "--mount",
-            f"type=bind,source={_mount_path(bundle_dir, 'the bundle directory')},"
-            "target=/bundle,readonly",
-            "--mount",
-            f"type=volume,source={names.volume},target={EGRESS_DIR},readonly",
-            config.runner_image,
-            *command,
-        ]
-
-    async def start_proxy(self, names: SessionNames, *, ready_timeout: float = 30) -> None:
-        """Create the session's volume, start its proxy and wait until it listens."""
-        await self.docker.run(["volume", "create", "--label", f"{LABEL}={names.key}", names.volume])
-        await self.docker.run(self.proxy_args(names))
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + ready_timeout
-        while True:
-            logs = await self.docker.run(["logs", names.proxy], check=False)
-            if any(event.get("event") == "listening" for event in _json_lines(logs.stdout)):
-                return
-            state = await self.docker.run(
-                ["inspect", "--format", "{{.State.Running}}", names.proxy], check=False
-            )
-            if state.stdout.strip() == b"false":
-                detail = (logs.stdout + logs.stderr).decode("utf-8", errors="replace")[-2000:]
-                msg = f"the egress proxy exited before it was ready: {detail}"
-                raise SandboxError(msg)
-            if loop.time() > deadline:
-                msg = f"the egress proxy was not ready after {ready_timeout:g} s"
-                raise SandboxError(msg)
-            await asyncio.sleep(0.1)
-
-    async def proxy_account(self, names: SessionNames) -> tuple[Decimal | None, ModelUse | None]:
-        """What the session may have cost, and its calls and tokens, from the proxy's log.
-
-        The cost is the `committed_usd` of the log's last line: the metered spend plus the
-        worst case of every request still in flight when the proxy stopped. The proxy logs
-        each request as admitted before it forwards it, so this never under-counts. Read it
-        after `halt`, so no request can start after it. None (unreadable, or a proxy that
-        never logged a line) makes the caller charge the whole reservation.
-        """
-        try:
-            logs = await self.docker.run(["logs", names.proxy], check=False)
-        except SandboxError:
-            return None, None
-        if logs.returncode != 0:
-            return None, None
-        events = _json_lines(logs.stdout)
-        committed: Decimal | None = None
-        for event in events:
-            try:
-                value = Decimal(str(event["committed_usd"]))
-            except (KeyError, InvalidOperation, ValueError):
-                continue
-            if value.is_finite() and value >= 0:
-                committed = value
-        return committed, _model_use(events) if committed is not None else None
-
-    async def proxy_spend(self, names: SessionNames) -> Decimal | None:
-        """The cost alone (`proxy_account`)."""
-        return (await self.proxy_account(names))[0]
-
-    async def halt(self, names: SessionNames) -> None:
-        """Kill the session's containers, keeping the proxy's log. Never raises."""
-        with contextlib.suppress(SandboxError):
-            await self.docker.run(["kill", names.runner, names.proxy], check=False)
-
-    async def stop(self, names: SessionNames) -> None:
-        """Remove the session's containers and volume. Never raises."""
-        with contextlib.suppress(SandboxError):
-            await self.docker.run(["rm", "--force", names.runner, names.proxy], check=False)
-        with contextlib.suppress(SandboxError):
-            await self.docker.run(["volume", "rm", "--force", names.volume], check=False)
 
     def start_message(self, request: SessionRequest) -> dict[str, Any]:
         return {
@@ -561,159 +393,93 @@ class Sandbox:
     async def run(
         self, request: SessionRequest, tools: ToolHandler, *, on_step: StepSink | None = None
     ) -> SessionResult:
-        """Run one session to its end and clean up after it, whatever happens."""
-        names = self.names(request.session_key)
-        log.info(
-            "repair agent session starting",
-            extra={"source": request.source_key, "session_key": names.key},
-        )
+        """Run one session to its end. The gate cleans up after it, whatever happens here.
+
+        GateRefusedError when the gate started nothing.
+        """
+        extra = {"source": request.source_key, "session_key": request.session_key}
+        log.info("repair agent session starting", extra=extra)
+        ask = {"ask": "repair", "session_key": request.session_key}
+        channel: _Channel | None = None
+        ended: Mapping[str, Any] | None = None
+        lost = "the agent gate went away during the session"
         try:
-            await self.start_proxy(names)
-            result = await self._run_runner(names, request, tools, on_step)
-        except SandboxError as error:
-            result = SessionResult(names.key, SessionStatus.FAILED, None, str(error))
-        finally:
-            spent: Decimal | None = None
-            use: ModelUse | None = None
-            try:
-                # Kill first: then no request can start after the log is read.
-                await self.halt(names)
-                spent, use = await self.proxy_account(names)
-            finally:
-                # Always: the proxy holds the key, and the volume its socket.
-                await self.stop(names)
-        result = SessionResult(
-            session_key=result.session_key,
-            status=result.status,
-            spent_usd=spent,
-            detail=result.detail,
-            exit_code=result.exit_code,
-            result=result.result,
-            transcript=result.transcript,
-            use=use,
-        )
+            async with (
+                asyncio.timeout(self.config.timeout_seconds + GATE_MARGIN),
+                GateCall.ask(self.config.gate_socket, ask, request.bundle_dir) as call,
+            ):
+                channel = _Channel(call, tools, on_step)
+                await channel.send(self.start_message(request))
+                await channel.serve()
+                await call.finish()
+                ended = call.ended
+        except TimeoutError:
+            lost = "the agent gate did not end the session in time"
+        except (wire.WireError, ConnectionError) as error:
+            lost = f"{lost}: {error}"
+        result = self._result(request, channel, ended, lost)
         log.info(
             "repair agent session ended",
             extra={
-                "source": request.source_key,
-                "session_key": names.key,
+                **extra,
                 "status": result.status.value,
-                "spent_usd": str(spent),
+                "spent_usd": str(result.spent_usd),
+                "gate_month_usd": ended.get("month_usd") if ended is not None else None,
             },
         )
         return result
 
-    async def _run_runner(
+    def _result(
         self,
-        names: SessionNames,
         request: SessionRequest,
-        tools: ToolHandler,
-        on_step: StepSink | None = None,
+        channel: _Channel | None,
+        ended: Mapping[str, Any] | None,
+        lost: str,
     ) -> SessionResult:
-        process = await self.docker.start(self.runner_args(names, request.bundle_dir))
-        channel = _Channel(process, tools, on_step)
-        stderr_tail: deque[str] = deque(maxlen=50)
-        drain = asyncio.create_task(_drain(process, stderr_tail))
+        said = (channel.result if channel is not None else None) or {}
+        code = ended.get("exit_code") if ended is not None else None
         status = SessionStatus.FAILED
-        try:
-            await channel.send(self.start_message(request))
-            async with asyncio.timeout(self.config.timeout_seconds):
-                await channel.serve()
-                if channel.error is None:
-                    await process.wait()  # it exits after sending its result
-        except TimeoutError:
-            status = SessionStatus.TIMEOUT
-        finally:
-            channel.close()
-            if process.returncode is None:
-                with contextlib.suppress(SandboxError):
-                    await self.docker.run(["rm", "--force", names.runner], check=False)
-                with contextlib.suppress(ProcessLookupError):
-                    process.kill()
-                await process.wait()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(drain, 5)
-        result = channel.result or {}
-        if status is SessionStatus.TIMEOUT:
-            detail = f"the session ran past {self.config.timeout_seconds:g} s and was stopped"
-        elif channel.error is not None:
+        if channel is not None and channel.error is not None:
             detail = channel.error
-        elif result.get("status") == "finished" and process.returncode == 0:
+        elif ended is None:
+            detail = lost
+        elif ended.get("timed_out"):
+            status = SessionStatus.TIMEOUT
+            detail = f"the session ran past {self.config.timeout_seconds:g} s and was stopped"
+        elif ended.get("error"):
+            detail = str(ended["error"])
+        elif said.get("status") == "finished" and code == 0:
             status = SessionStatus.FINISHED
-            detail = str(result.get("detail", "the agent finished"))
+            detail = str(said.get("detail", "the agent finished"))
         else:
-            detail = str(result.get("detail") or "the runner ended without a result")
-            if stderr_tail:
-                detail += f"; runner stderr: {' | '.join(stderr_tail)[-1000:]}"
+            detail = str(said.get("detail") or "the runner ended without a result")
+            if errors := str(ended.get("stderr") or "").strip():
+                detail += f"; runner stderr: {' | '.join(errors.splitlines())[-1000:]}"
+        spent, use = _cost(ended)
         return SessionResult(
-            session_key=names.key,
+            session_key=request.session_key,
             status=status,
-            spent_usd=None,
+            spent_usd=spent,
             detail=detail,
-            exit_code=process.returncode,
-            result=result,
-            transcript=tuple(channel.transcript),
+            exit_code=code,
+            result=said,
+            transcript=tuple(channel.transcript) if channel is not None else (),
+            use=use,
         )
 
 
-async def _drain(process: asyncio.subprocess.Process, tail: deque[str]) -> None:
-    """Read the runner's stderr into the log and keep its last lines."""
-    if process.stderr is None:
-        return
-    while True:
-        try:
-            line = await process.stderr.readline()
-        except ValueError:  # a line past the stream limit: skip it
-            continue
-        if not line:
-            return
-        text = line.decode("utf-8", errors="replace").rstrip()[:500]
-        tail.append(text)
-        log.debug("runner: %s", text)
-
-
-def _json_lines(data: bytes) -> list[dict[str, Any]]:
-    events = []
-    for line in data.splitlines():
-        try:
-            event = json.loads(line)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            continue
-        if isinstance(event, dict):
-            events.append(event)
-    return events
-
-
-def _model_use(events: Sequence[Mapping[str, Any]]) -> ModelUse:
-    """The calls to the model that the proxy forwarded, and their tokens. Counting the
-    tokens of a prompt is a request too, but not a call: it is free and answers nothing."""
-    calls = 0
-    tokens = dict.fromkeys(
-        (
-            "input_tokens",
-            "output_tokens",
-            "cache_read_input_tokens",
-            "cache_creation_input_tokens",
-        ),
-        0,
-    )
-    for event in events:
-        path = str(event.get("path", "")).partition("?")[0]
-        if event.get("event") != "forwarded" or path != "/v1/messages":
-            continue
-        calls += 1
-        usage = event.get("usage")
-        for name in tokens:
-            value = usage.get(name) if isinstance(usage, Mapping) else None
-            if isinstance(value, int) and value > 0:
-                tokens[name] += value
-    return ModelUse(
-        calls=calls,
-        input_tokens=tokens["input_tokens"],
-        output_tokens=tokens["output_tokens"],
-        cache_read_tokens=tokens["cache_read_input_tokens"],
-        cache_write_tokens=tokens["cache_creation_input_tokens"],
-    )
+def _cost(ended: Mapping[str, Any] | None) -> tuple[Decimal | None, ModelUse | None]:
+    """What the gate counted, or None when it is not known: then the whole cap is charged."""
+    if ended is None or not isinstance(ended.get("spent_usd"), str):
+        return None, None
+    try:
+        spent = Decimal(ended["spent_usd"])
+    except InvalidOperation:
+        return None, None
+    if not spent.is_finite() or spent < 0:
+        return None, None
+    use = ended.get("use")
+    return spent, ModelUse(**use) if isinstance(use, Mapping) else None
 
 
 _ENDS = {
@@ -760,7 +526,8 @@ async def run_budgeted_session(
     """One session behind the kill switch and the budget.
 
     Raises AgentDisabledError when the agent is switched off and BudgetExhaustedError
-    when the session would pass the monthly cap; in both cases no container starts. The
+    when the session would pass the monthly cap; in both cases the gate is not asked.
+    Raises GateRefusedError when the gate started nothing, and then nothing is charged. The
     reservation is settled with the proxy's metered spend, or with the whole cap when the
     spend is unknown. The steps are saved while it runs (`lawc.healer.record`).
     """
@@ -780,6 +547,11 @@ async def run_budgeted_session(
     try:
         async with steps.saving():
             result = await sandbox.run(request, tools, on_step=steps.add)
+    except GateRefusedError as error:
+        result = SessionResult(
+            request.session_key, SessionStatus.FAILED, Decimal(0), detail=str(error)
+        )
+        raise
     except asyncio.CancelledError:
         stopped = True  # the worker stops
         raise

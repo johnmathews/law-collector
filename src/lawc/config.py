@@ -37,8 +37,10 @@ def _split(value: str) -> list[str]:
     return [entry.strip() for entry in value.split(",") if entry.strip()]
 
 
-class Settings(BaseSettings):
-    """Every runtime setting the service reads. One instance per process (`get_settings`)."""
+class GateSettings(BaseSettings):
+    """What the agent gate reads (`python -m lawc.healer.gate`, ADR-0021): the repair agent's
+    switch, caps and containers. No password and no key is among them, so the gate has none to
+    lose. The worker reads the same ones, through `Settings`."""
 
     model_config = SettingsConfigDict(
         env_prefix="LAWC_",
@@ -48,13 +50,55 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    log_level: LogLevel = "INFO"
+
+    # Off until the owner switches it on: the worker then asks for no session, and the gate
+    # starts none. Caps in US dollars; a session reserves its whole cap before it starts.
+    # The API key belongs to the egress proxy alone: `healer_api_key_file` is the path, on
+    # the Docker host, of the file the home server's secret store deploys; nothing here
+    # reads it.
+    healer_enabled: bool = False
+    healer_monthly_cap_usd: Decimal = Field(
+        default=Decimal(50), gt=0, max_digits=12, decimal_places=6
+    )
+    healer_session_cap_usd: Decimal = Field(
+        default=Decimal(5), gt=0, max_digits=12, decimal_places=6
+    )
+    healer_model: str = Field(default="claude-opus-5-5", min_length=1)
+    healer_runner_image: str = Field(
+        default="ghcr.io/johnmathews/law-collector-agent-runner:latest", min_length=1
+    )
+    healer_proxy_image: str = Field(
+        default="ghcr.io/johnmathews/law-collector-egress-proxy:latest", min_length=1
+    )
+    healer_api_key_file: str = ""
+    healer_egress_network: str = Field(default="bridge", min_length=1)
+    healer_session_timeout_seconds: int = Field(default=1800, ge=60)
+    # Where the worker reaches the agent gate, and the gate's own folder, at the same path in
+    # its container and on the Docker host: the files of a session, and its count of the money.
+    healer_gate_socket: str = Field(default="/run/agent-gate/gate.sock", min_length=1)
+    healer_gate_dir: str = ""
+
+    @model_validator(mode="after")
+    def _session_cap_within_monthly_cap(self) -> Self:
+        if self.healer_session_cap_usd > self.healer_monthly_cap_usd:
+            msg = (
+                "LAWC_HEALER_SESSION_CAP_USD must not exceed LAWC_HEALER_MONTHLY_CAP_USD "
+                f"({self.healer_session_cap_usd} > {self.healer_monthly_cap_usd})"
+            )
+            raise ValueError(msg)
+        return self
+
+
+class Settings(GateSettings):
+    """Every runtime setting the service reads. One instance per process (`get_settings`)."""
+
     # The default is production (W18), so a deployment that forgets LAWC_ENV still
     # refuses the local-only credentials below (`_production_needs_real_credentials`).
     # The local stack declares `LAWC_ENV=local` in `.env` (from `.env.example`); the tests
     # run with `LAWC_ENV=test` (tests/conftest.py). Anything that opens a demo credential
     # needs `LAWC_ENV=local` set explicitly (`demo_credentials_allowed`).
     env: Environment = "production"
-    log_level: LogLevel = "INFO"
 
     # Postgres, through SQLAlchemy on psycopg 3. Hidden from repr: it holds a password.
     database_url: str = Field(
@@ -149,34 +193,15 @@ class Settings(BaseSettings):
     account_login_window_seconds: int = Field(default=900, ge=60)
     account_max_keys: int = Field(default=10, ge=1, le=100)
 
-    # The repair agent (W11): docs/repair-agent.md §8. Off until the owner switches it on.
-    # The API key belongs to the egress proxy alone: `healer_api_key_file` is the path, on
-    # the Docker host, of the file the home server's secret store deploys; nothing here
-    # reads it. Caps in US dollars; a session reserves its whole cap before it starts.
-    healer_enabled: bool = False
-    healer_monthly_cap_usd: Decimal = Field(
-        default=Decimal(50), gt=0, max_digits=12, decimal_places=6
-    )
-    healer_session_cap_usd: Decimal = Field(
-        default=Decimal(5), gt=0, max_digits=12, decimal_places=6
-    )
-    healer_model: str = Field(default="claude-opus-5-5", min_length=1)
-    healer_runner_image: str = Field(
-        default="ghcr.io/johnmathews/law-collector-agent-runner:latest", min_length=1
-    )
-    healer_proxy_image: str = Field(
-        default="ghcr.io/johnmathews/law-collector-egress-proxy:latest", min_length=1
-    )
-    healer_api_key_file: str = ""
-    healer_egress_network: str = Field(default="bridge", min_length=1)
-    healer_session_timeout_seconds: int = Field(default=1800, ge=60)
+    # The repair agent (W11): docs/repair-agent.md §8. The switch, the caps and what the agent
+    # gate needs are in `GateSettings`.
     healer_max_turns: int = Field(default=60, ge=1)
     # How long the texts of a session stay: its steps, patch and replay (W69, the owner's
     # choice on 2026-12-29). Its outcome, times, tokens and cost stay for good.
     healer_text_days: int = Field(default=90, ge=1)
 
     # Incidents and pull requests (W12): docs/repair-agent.md §9 and §10. Bundles are
-    # written under `healer_bundle_dir`, a path the worker and the Docker host both see.
+    # written under `healer_bundle_dir`, a folder of the worker's own.
     # The GitHub App opens the agent's pull requests; it is unset until the owner creates
     # it (all three of id, installation and key file, or none). Its private key is only
     # ever a file path: `openssl` signs with the file, and nothing here reads it.
@@ -314,16 +339,6 @@ class Settings(BaseSettings):
                 "LAWC_WEB_CLIENT_IP_HEADER=CF-Connecting-IP in the deployment's lawc.env "
                 "(behind the Cloudflare tunnel), or name the header your proxy puts the "
                 "client's address in"
-            )
-            raise ValueError(msg)
-        return self
-
-    @model_validator(mode="after")
-    def _session_cap_within_monthly_cap(self) -> Self:
-        if self.healer_session_cap_usd > self.healer_monthly_cap_usd:
-            msg = (
-                "LAWC_HEALER_SESSION_CAP_USD must not exceed LAWC_HEALER_MONTHLY_CAP_USD "
-                f"({self.healer_session_cap_usd} > {self.healer_monthly_cap_usd})"
             )
             raise ValueError(msg)
         return self

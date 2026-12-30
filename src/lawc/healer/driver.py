@@ -11,7 +11,7 @@
    incident `unhealed`, and gives its attempt back);
 3. takes the agent's last accepted proposal (`HostTools.proposal`), applies its patch to
    a copy of the bundle's code, and replays the source's golden fixtures on the host's
-   terms: the container (`DockerReplayer`, no network) parses each fixture with the
+   terms: the container (`GateReplayer`, no network) parses each fixture with the
    patched code, without any expected file, and reports documents; the host compares
    them with the expected files of its own unpatched copy (`prepare_replay`,
    `judge_replay`). The agent's own replay is only reported, never trusted;
@@ -29,6 +29,7 @@ The tracker sets `lawc_healer_incidents` at each move, and Grafana tells the own
 `fix_proposed`, `partly_healed` and `unhealed` (docs/repair-agent.md §9).
 """
 
+import asyncio
 import functools
 import json
 import logging
@@ -52,6 +53,7 @@ from lawc.config import Settings
 from lawc.fetch.shared import SharedPace
 from lawc.healer.budget import AgentBudget, BudgetExhaustedError
 from lawc.healer.bundle import BundleBuilder
+from lawc.healer.containers import SandboxConfigError
 from lawc.healer.github import (
     GitHubApp,
     GitHubError,
@@ -71,14 +73,15 @@ from lawc.healer.record import (
     saved_in_the_end,
 )
 from lawc.healer.sandbox import (
+    GATE_MARGIN,
+    MAX_REPLAY_OUTPUT,
     AgentDisabledError,
-    DockerCLI,
+    GateCall,
+    GateRefusedError,
     Sandbox,
     SandboxConfig,
-    SandboxConfigError,
     SessionRequest,
     SessionResult,
-    host_user,
     run_budgeted_session,
 )
 from lawc.healer.tools import (
@@ -425,88 +428,52 @@ def _new_nonce() -> str:
     return secrets.token_hex(16)
 
 
-class DockerReplayer:
-    """The fixtures parsed in the runner image, with no network, on the patched code.
+class GateReplayer:
+    """The fixtures parsed on the patched code, in a container that the agent gate starts.
 
     The patched code is the agent's, so it never runs in the worker: the container has no
-    network, a read-only root and code, no capabilities and the worker's own user, as the
-    runner does (docs/repair-agent.md §3). `repo` must be a path on the Docker host. The
-    container runs `python -m lawc.healer.driver parse-fixtures <source> <nonce>`, from
-    the bundle's own (unpatched) copy of this module.
+    network, a read-only root and code, and no capabilities (docs/repair-agent.md §3). It
+    runs `python -m lawc.healer.driver parse-fixtures <source> <nonce>`, from the bundle's
+    own (unpatched) copy of this module.
     """
 
     def __init__(
         self,
-        image: str,
+        socket: Path,
         *,
-        docker: DockerCLI | None = None,
-        python: str = "/opt/lawc/bin/python",
         timeout: float = REPLAY_TIMEOUT,
-        user: str | None = None,
         nonce: Callable[[], str] = _new_nonce,
     ) -> None:
-        self.image = image
-        self.docker = docker or DockerCLI()
-        self.python = python
+        self.socket = socket
         self.timeout = timeout
-        self.user = user or host_user()
         self._nonce = nonce
-
-    def args(self, source_key: str, repo: Path, nonce: str) -> list[str]:
-        if not repo.is_absolute() or "," in str(repo):
-            msg = f"the replay's code must be an absolute path without commas: {repo}"
-            raise ValueError(msg)
-        return [
-            "run",
-            "--rm",
-            "--network",
-            "none",
-            "--read-only",
-            "--tmpfs",
-            "/tmp:rw,size=64m,mode=1777",  # noqa: S108 - a tmpfs inside the container
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--pids-limit",
-            "128",
-            "--memory",
-            "1g",
-            "--cpus",
-            "1",
-            "--user",
-            self.user,
-            "--env",
-            "HOME=/tmp",
-            "--env",
-            "PYTHONPATH=/repo/src",
-            "--env",
-            "PYTHONDONTWRITEBYTECODE=1",
-            "--workdir",
-            "/repo",
-            "--mount",
-            f"type=bind,source={repo},target=/repo,readonly",
-            "--entrypoint",
-            self.python,
-            self.image,
-            "-m",
-            "lawc.healer.driver",
-            "parse-fixtures",
-            source_key,
-            nonce,
-        ]
 
     async def parse(self, source_key: str, repo: Path) -> ParseRun:
         nonce = self._nonce()
+        ask = {
+            "ask": "replay",
+            "session_key": f"replay-{secrets.token_hex(16)}",
+            "source_key": source_key,
+            "nonce": nonce,
+        }
         try:
-            result = await self.docker.run(
-                self.args(source_key, repo, nonce), timeout=self.timeout, check=False
-            )
+            async with (
+                asyncio.timeout(self.timeout + GATE_MARGIN),
+                GateCall.ask(self.socket, ask, repo) as call,
+            ):
+                output = await call.output(MAX_REPLAY_OUTPUT)
+                ended = call.ended
         except Exception as error:  # the replay failed; the incident records why
-            return ParseRun((), error=f"the replay did not run: {error}"[:_DETAIL])
-        run = read_parse_output(result.stdout.decode("utf-8", errors="replace"), nonce)
+            why = str(error) or type(error).__name__
+            return ParseRun((), error=f"the replay did not run: {why}"[:_DETAIL])
+        if ended is None:
+            return ParseRun((), error="the replay did not run: the agent gate went away")
+        if ended.get("timed_out") or ended.get("error"):
+            why = str(ended.get("error") or "it took too long and was stopped")
+            return ParseRun((), error=f"the replay did not run: {why}"[:_DETAIL])
+        run = read_parse_output(output.decode("utf-8", errors="replace"), nonce)
         if run.error is not None:
-            stderr = result.stderr.decode("utf-8", errors="replace").strip()[-1500:]
+            stderr = str(ended.get("stderr") or "").strip()[-1500:]
             if stderr:
                 run = replace(run, error=f"{run.error}: {stderr}")
         return run
@@ -772,16 +739,16 @@ class HealDriver:
         blobs: BlobStore,
         sources: Callable[[str], RegisteredSource],
     ) -> "HealDriver":
-        """The production driver: W11's sandbox and budget, Docker replay, the GitHub App.
+        """The production driver: sessions and replays through the agent gate, the budget and
+        the GitHub App.
 
-        Raises SandboxConfigError when a setting it needs is missing: the bundle folder
-        (`LAWC_HEALER_BUNDLE_DIR`) or the API key's file. The worker builds it only while
-        the healer is enabled.
+        Raises SandboxConfigError when the bundle folder (`LAWC_HEALER_BUNDLE_DIR`) is not
+        set. The worker builds it only while the healer is enabled.
         """
         if not settings.healer_bundle_dir:
             msg = (
-                "LAWC_HEALER_BUNDLE_DIR is not set: bundles need a folder the worker and the "
-                "Docker host both see (docs/repair-agent.md §8)"
+                "LAWC_HEALER_BUNDLE_DIR is not set: the worker needs a folder for bundles "
+                "(docs/repair-agent.md §8)"
             )
             raise SandboxConfigError(msg)
         sandbox = Sandbox(SandboxConfig.from_settings(settings))
@@ -791,7 +758,7 @@ class HealDriver:
             tracker=tracker,
             bundles=BundleBuilder(Path(settings.healer_bundle_dir), blobs, sessions=sessions),
             run_session=budgeted_runner(settings, budget, sandbox),
-            replayer=DockerReplayer(settings.healer_runner_image, docker=sandbox.docker),
+            replayer=GateReplayer(sandbox.config.gate_socket),
             sources=sources,
             tools=host_tools(sessions),
             github=GitHubApp.from_settings(settings),
@@ -927,6 +894,9 @@ class HealDriver:
         except BudgetExhaustedError as error:
             # Refused before any container started: no attempt is used up.
             return await unhealed(incident, detail=f"no session: {error}", attempts=previous)
+        except GateRefusedError as error:
+            # The gate is away or said no: nothing ran, so no attempt is used up.
+            return await unhealed(incident, detail=f"no session: {error}"[:500], attempts=previous)
         except StaleIncidentError:
             raise  # another process moved it (a sweep of a lost session): it wins
         except Exception as error:
@@ -1004,16 +974,63 @@ class HealDriver:
             if pull is not None
             else f"{summary}; no GitHub App is set up, so the patch waits on the incident"
         )
-        return await self._move(
-            incident,
-            state,
-            detail=detail,
-            proposal=proposal_json,
-            replay=replay_json,
-            branch=pull.branch if pull else None,
-            pr_number=pull.number if pull else None,
-            pr_url=pull.url if pull else None,
-        )
+        moved: dict[str, Any] = {
+            "detail": detail,
+            "proposal": proposal_json,
+            "replay": replay_json,
+            "branch": pull.branch if pull else None,
+            "pr_number": pull.number if pull else None,
+            "pr_url": pull.url if pull else None,
+        }
+        if pull is None:
+            return await self._move(incident, state, **moved)
+        return await self._move_with_pull_request(incident, state, pull, moved)
+
+    async def _move_with_pull_request(
+        self,
+        incident: IncidentRecord,
+        state: IncidentState,
+        pull: PullRequest,
+        moved: Mapping[str, Any],
+    ) -> IncidentRecord:
+        """Move the incident once its pull request is open, trying again while the database is
+        away: a pull request that no incident names is one that nobody looks for."""
+        key = incident.session_key or incident.key
+        result = incident
+
+        async def move() -> None:
+            nonlocal result
+            try:
+                result = await self.tracker.transition(incident, state, **moved)
+            except StaleIncidentError:
+                # An earlier try may have arrived although its answer did not.
+                stored = await self.tracker.store.get(incident.key)
+                if stored is None or stored.pr_number != pull.number:
+                    raise
+                result = stored
+
+        try:
+            await saved_in_the_end(move, what="pull request", session_key=key)
+        except Exception as error:
+            log.error(
+                "incident %s has an open pull request that it does not name: %s (%s)",
+                incident.key,
+                pull.url,
+                error,
+                extra={"source": incident.source_key, "incident": incident.key},
+            )
+            if isinstance(error, StaleIncidentError):
+                await self._save_outcome(
+                    replace(incident, state=state, **moved),
+                    proposal=moved["proposal"],
+                    replay=moved["replay"],
+                )
+                raise
+            detail = f"{moved['detail']}; the move to {state.value} failed: {error}"
+            return await self._move(
+                incident, IncidentState.UNHEALED, **{**moved, "detail": detail[:500]}
+            )
+        return result
 
 
 if __name__ == "__main__":  # the replay container: `python -m lawc.healer.driver ...`

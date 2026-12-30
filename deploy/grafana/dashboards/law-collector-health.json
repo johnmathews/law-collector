@@ -2930,7 +2930,7 @@
       "id": 15,
       "type": "stat",
       "title": "The agent now",
-      "description": "Switched off, ready, working on an incident, or stopped until next month because another session does not fit in this month's money. The worker reads it from its tables every 30 seconds.",
+      "description": "Switched off, ready, working on an incident, or stopped until next month because another session does not fit in this month's money. 'no gate' means that the agent is on and the worker cannot reach the agent gate, so no session can start. The worker reads it from its tables every 30 seconds.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

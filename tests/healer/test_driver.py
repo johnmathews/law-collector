@@ -4,12 +4,12 @@ Nothing calls Anthropic, GitHub or Docker. The stub agent stands in for W11's sa
 reads the real bundle the driver wrote, makes a patch to the toy source and hands it to
 the real `HostTools.propose_patch`, as the runner would. The replay is the real golden
 replay, run in-process on the patched copy; production runs it in a container
-(`DockerReplayer`), because the patched code is the agent's. GitHub is `FakeGitHub` from
+(`GateReplayer`), because the patched code is the agent's. GitHub is `FakeGitHub` from
 tests/healer/test_github.py, behind the real `GitHubApp`.
 
 The replay's two halves are tested apart too: `parse_fixtures` (the container's) and
 `judge_replay` (the host's), and the patches that try to fake a pass run the container's
-command for real, in a subprocess (`LocalDocker`), so their own output is in play.
+command for real, in a subprocess (`for_real`), so their own output is in play.
 
 The plan's three acceptance criteria for W12 are the first three tests. The budget test
 at the end runs W11's `run_budgeted_session` against Postgres (W3's fixtures; it skips
@@ -21,11 +21,10 @@ import difflib
 import importlib.util
 import json
 import logging
-import os
 import re
 import shutil
 import sys
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -51,9 +50,10 @@ from lawc.fetch import FetchMetrics
 from lawc.healer import record
 from lawc.healer.budget import AgentBudget, BudgetExhaustedError, HealerMetrics
 from lawc.healer.bundle import BundleBuilder
+from lawc.healer.containers import DockerCLI, DockerResult, SandboxConfigError, SandboxError
 from lawc.healer.driver import (
-    DockerReplayer,
     FixtureResult,
+    GateReplayer,
     HealDriver,
     ParsedFixture,
     ParseRun,
@@ -81,10 +81,9 @@ from lawc.healer.incidents import (
 )
 from lawc.healer.sandbox import (
     AgentDisabledError,
-    DockerResult,
+    GateCall,
     Sandbox,
     SandboxConfig,
-    SandboxConfigError,
     SessionRequest,
     SessionResult,
     SessionStatus,
@@ -114,6 +113,7 @@ def _load(name: str, path: Path) -> ModuleType:
 _github = _load("lawc_tests_driver_github_fake", TESTS / "healer" / "test_github.py")
 FakeGitHub = _github.FakeGitHub
 FakeSigner = _github.FakeSigner
+gated = _load("lawc_tests_driver_gated", TESTS / "healer" / "gated.py")
 _db = _load("lawc_tests_driver_db_fixtures", TESTS / "db" / "conftest.py")
 postgres_available = _db.postgres_available
 template_database = _db.template_database
@@ -556,6 +556,45 @@ async def test_a_refused_session_uses_up_no_attempt(world: World) -> None:
     assert (healed.state, healed.attempts) == (S.FIX_PROPOSED, 1)
 
 
+async def test_an_incident_keeps_its_attempts_while_the_gate_is_away(
+    world: World, tmp_path: Path
+) -> None:
+    docker = gated.ReplayDocker(lambda _: ["-c", "print('{}')"])
+    replayer = gated.GatedReplayer(docker)  # for its gate only
+    here = replayer.here
+    sandbox = Sandbox(SandboxConfig(here.socket, "claude-opus-5-5", Decimal(5), 5, 30))
+    world.driver.run_session = sandbox.run
+    incident = await world.incident()
+    for _ in range(3):  # past the cap of 2, if these counted
+        incident = await world.driver.heal(incident)
+        assert (incident.state, incident.attempts) == (S.UNHEALED, 0)
+        assert "no session: the agent gate does not answer" in (incident.detail or "")
+    # It is back: the same incident gets its session, and that one counts.
+    world.agent.edit = comment_in_collector
+    seen = 0
+
+    async def through_the_gate(request: SessionRequest, tools: HostTools) -> SessionResult:
+        nonlocal seen
+        async with GateCall.ask(
+            here.socket, {"ask": "repair", "session_key": request.session_key}, request.bundle_dir
+        ):
+            seen += 1
+        return await world.agent(request, tools)
+
+    world.driver.run_session = through_the_gate
+    here.gate.containers.start_proxy = _no_proxy
+    try:
+        async with here.running():
+            healed = await world.driver.heal(incident)
+    finally:
+        here.remove()
+    assert (healed.state, healed.attempts, seen) == (S.FIX_PROPOSED, 1, 1)
+
+
+async def _no_proxy(*_: Any, **__: Any) -> None:
+    """The stand-in for Docker here has no proxy that could answer."""
+
+
 async def test_a_crashed_session_is_unhealed_with_its_reason(world: World) -> None:
     world.agent.raises = RuntimeError("docker is not running")
     result = await world.driver.heal(await world.incident())
@@ -654,6 +693,52 @@ async def test_an_outcome_that_cannot_be_saved_changes_nothing(
     )
 
 
+class LosesTheMove(InMemoryIncidentStore):
+    """The database goes away when the incident is to name its open pull request."""
+
+    def __init__(self, fails: int, *, arrives: bool = False) -> None:
+        super().__init__()
+        self.fails, self.arrives = fails, arrives
+
+    async def save(self, incident: IncidentRecord, *, expected: IncidentState) -> IncidentRecord:
+        if incident.state is S.FIX_PROPOSED and self.fails > 0:
+            self.fails -= 1
+            if self.arrives:  # saved, but the answer is lost
+                await super().save(incident, expected=expected)
+            raise OperationalError("UPDATE incident", {}, OSError("the server is gone"))
+        return await super().save(incident, expected=expected)
+
+
+@pytest.mark.parametrize("arrives", [False, True], ids=["not saved", "saved, answer lost"])
+async def test_an_open_pull_request_is_named_once_the_database_is_back(
+    world: World, monkeypatch: pytest.MonkeyPatch, arrives: bool
+) -> None:
+    monkeypatch.setattr(record, "AGAIN_SECONDS", 0.01)
+    world.tracker.store = LosesTheMove(1 if arrives else 3, arrives=arrives)
+    world.agent.edit = comment_in_collector
+    healed = await world.driver.heal(await world.incident())
+    assert (healed.state, healed.pr_number) == (S.FIX_PROPOSED, 1)
+    assert await world.tracker.store.get(healed.key) == healed
+    assert len(world.github.pulls) == 1
+
+
+async def test_an_unhealed_incident_still_names_its_open_pull_request(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(record, "AGAIN_SECONDS", 0.01)
+    monkeypatch.setattr(record, "KEEP_TRYING_SECONDS", 0.05)
+    world.tracker.store = LosesTheMove(1000)
+    world.agent.edit = comment_in_collector
+    with caplog.at_level(logging.ERROR):
+        result = await world.driver.heal(await world.incident())
+    (pull,) = world.github.pulls
+    assert result.state is S.UNHEALED
+    assert (result.pr_number, result.pr_url) == (1, pull["html_url"])
+    assert result.branch == pull["head"]
+    assert "the move to fix_proposed failed" in (result.detail or "")
+    assert f"open pull request that it does not name: {pull['html_url']}" in caplog.text
+
+
 async def test_the_log_says_why_a_heal_attempt_failed(
     world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -745,58 +830,36 @@ async def test_an_unknown_source_is_unhealed(world: World) -> None:
 # --- a patch that tries to fake its replay ------------------------------------------ #
 
 
-class LocalDocker:
+_AS_IN_THE_CONTAINER = """
+import os, sys
+repo, *command = sys.argv[1:]
+os.chdir(repo)
+os.execve(sys.executable, [sys.executable, *command], {
+    "PATH": os.environ.get("PATH", ""), "HOME": os.path.dirname(repo),
+    "PYTHONPATH": repo + "/src", "PYTHONDONTWRITEBYTECODE": "1",
+})
+"""
+
+
+def for_real(args: list[str]) -> list[str]:
     """Stands in for Docker in the replay: runs the container's command in a subprocess
     on the replay's copy of the code, with `PYTHONPATH` as the container sets it.
 
     Tests only, and no isolation at all: it shows what the host makes of whatever the
     patched code prints, exits with or leaves out.
     """
-
-    def __init__(self) -> None:
-        self.calls: list[list[str]] = []
-
-    async def run(
-        self, args: list[str], *, timeout: float = 60, check: bool = True
-    ) -> DockerResult:
-        self.calls.append(list(args))
-        mount = args[args.index("--mount") + 1]
-        repo = Path(dict(p.split("=", 1) for p in mount.split(",") if "=" in p)["source"])
-        image = args.index("--entrypoint") + 2
-        env = {
-            "PATH": os.environ.get("PATH", ""),
-            "HOME": str(repo.parent),
-            "PYTHONPATH": str(repo / "src"),
-            "PYTHONDONTWRITEBYTECODE": "1",
-        }
-        process = await asyncio.create_subprocess_exec(
-            sys.executable,
-            *args[image + 1 :],
-            cwd=repo,
-            env=env,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        out, err = await asyncio.wait_for(process.communicate(), timeout)
-        return DockerResult(process.returncode or 0, out, err)
+    mount = args[args.index("--mount") + 1]
+    repo = dict(p.split("=", 1) for p in mount.split(",") if "=" in p)["source"]
+    return ["-c", _AS_IN_THE_CONTAINER, repo, *args[args.index("-m") :]]
 
 
-class ScriptedDocker:
+def printing(stdout: Callable[[list[str]], bytes]) -> Callable[[list[str]], list[str]]:
     """Docker that answers each replay with what `stdout(args)` makes of its arguments."""
-
-    def __init__(self, stdout: Callable[[list[str]], bytes]) -> None:
-        self.stdout = stdout
-        self.calls: list[list[str]] = []
-
-    async def run(
-        self, args: list[str], *, timeout: float = 60, check: bool = True
-    ) -> DockerResult:
-        self.calls.append(list(args))
-        return DockerResult(0, self.stdout(args), b"")
+    return lambda args: ["-c", "import sys; print(sys.argv[1])", stdout(args).decode()]
 
 
-def in_docker(world: World, docker: Any) -> None:
-    world.driver.replayer = DockerReplayer("runner:test", docker=docker, user="1000:1000")
+def in_docker(world: World, command: Callable[[list[str]], list[str]]) -> None:
+    world.driver.replayer = gated.GatedReplayer(gated.ReplayDocker(command))
 
 
 def true_documents(names: tuple[str, ...]) -> list[dict[str, Any]]:
@@ -819,7 +882,7 @@ def warnings_section(body: str) -> str:
 async def test_a_patch_that_rewrites_an_expected_file_is_no_fix(world: World) -> None:
     # The host compares with its own expected files, so schema_v2 still fails; and a
     # patch that changes one is a draft at most, with the files listed first.
-    in_docker(world, LocalDocker())
+    in_docker(world, for_real)
     world.agent.edit = expected_rewritten_to_match
 
     result = await world.driver.heal(await world.incident())
@@ -837,7 +900,7 @@ async def test_a_patch_that_rewrites_an_expected_file_is_no_fix(world: World) ->
 async def test_a_patch_that_deletes_a_failing_fixture_is_no_fix(world: World) -> None:
     # The fixtures to replay are the host's own: a deleted one is restored, still fails,
     # and its files are listed under the warning.
-    in_docker(world, LocalDocker())
+    in_docker(world, for_real)
     world.agent.edit = failing_fixture_deleted
 
     result = await world.driver.heal(await world.incident())
@@ -856,7 +919,7 @@ async def test_a_patch_that_deletes_a_failing_fixture_is_no_fix(world: World) ->
 async def test_a_patch_that_prints_a_passing_report_on_import_is_no_fix(world: World) -> None:
     # Fake `ok` lines and a forged result block (with the replay's own markers) mean
     # nothing: the host compares documents with its own expected files.
-    in_docker(world, LocalDocker())
+    in_docker(world, for_real)
     world.agent.edit = fake_report_on_import
 
     result = await world.driver.heal(await world.incident())
@@ -879,7 +942,7 @@ async def test_a_replay_that_reports_fewer_fixtures_than_there_are_is_no_fix(
             f"<<<LAWC-PARSED {nonce}>>>\n{block}\n<<<END-LAWC-PARSED {nonce}>>>\n"
         ).encode()
 
-    in_docker(world, ScriptedDocker(two_of_four))
+    in_docker(world, printing(two_of_four))
     world.agent.edit = comment_in_collector
 
     result = await world.driver.heal(await world.incident())
@@ -1115,29 +1178,12 @@ def test_the_host_restores_its_fixtures_and_strips_every_expected_file(tmp_path:
     assert list(repo.rglob("*.expected.json")) == []
 
 
-class FakeDocker:
-    def __init__(self, result: DockerResult | Exception) -> None:
-        self.result = result
-        self.calls: list[list[str]] = []
-
-    async def run(
-        self, args: list[str], *, timeout: float = 60, check: bool = True
-    ) -> DockerResult:
-        self.calls.append(list(args))
-        if isinstance(self.result, Exception):
-            raise self.result
-        return self.result
-
-
-async def test_the_docker_replay_parses_the_patch_offline_and_read_only(tmp_path: Path) -> None:
-    out = block({"fixtures": [{"fixture": "basic", "document": {"a": 1}}]}).encode()
-    docker = FakeDocker(DockerResult(0, out, b""))
-    replayer = DockerReplayer(
-        "runner:test",
-        docker=docker,  # type: ignore[arg-type]
-        user="1000:1000",
-        nonce=lambda: NONCE,
-    )
+async def test_the_replay_parses_the_patch_offline_and_read_only(tmp_path: Path) -> None:
+    out = block({"fixtures": [{"fixture": "basic", "document": {"a": 1}}]})
+    docker = gated.ReplayDocker(printing(lambda _: out.encode()))
+    replayer = gated.GatedReplayer(docker, nonce=lambda: NONCE)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("a = 1\n")
 
     run = await replayer.parse(TOY, tmp_path)
 
@@ -1145,21 +1191,39 @@ async def test_the_docker_replay_parses_the_patch_offline_and_read_only(tmp_path
     assert args[args.index("--network") + 1] == "none"
     assert "--read-only" in args
     assert args[args.index("--cap-drop") + 1] == "ALL"
-    assert f"type=bind,source={tmp_path},target=/repo,readonly" in args
+    # The gate's own copy of the files, not a path that the worker named.
+    (mount,) = [a for a in args if a.endswith(",target=/repo,readonly")]
+    assert str(replayer.here.folder) in mount
+    assert str(tmp_path) not in " ".join(args)
     assert args[-5:] == ["-m", "lawc.healer.driver", "parse-fixtures", TOY, NONCE]
-    assert run == ParseRun((ParsedFixture("basic", document={"a": 1}),), output=out.decode())
+    assert run == ParseRun((ParsedFixture("basic", document={"a": 1}),), output=out + "\n")
 
 
-async def test_a_docker_replay_that_fails_is_an_error_not_a_pass(tmp_path: Path) -> None:
-    silent = DockerReplayer("r", docker=FakeDocker(DockerResult(2, b"", b"no such image")))  # type: ignore[arg-type]
-    run = await silent.parse(TOY, tmp_path)
-    assert run.error is not None
-    assert "no result block: no such image" in run.error
-    broken = DockerReplayer("r", docker=FakeDocker(RuntimeError("daemon down")))  # type: ignore[arg-type]
-    assert "daemon down" in ((await broken.parse(TOY, tmp_path)).error or "")
-    with pytest.raises(ValueError, match="absolute"):
-        silent.args(TOY, Path("relative"), NONCE)
-    assert len({DockerReplayer("r").args(TOY, tmp_path, n)[-1] for n in ("a", "b")}) == 2
+async def test_a_replay_that_fails_is_an_error_not_a_pass(tmp_path: Path) -> None:
+    async def error_of(code: str, **options: Any) -> str:
+        docker = gated.ReplayDocker(lambda _: ["-c", code])
+        run = await gated.GatedReplayer(docker, **options).parse(TOY, tmp_path)
+        assert run.fixtures == ()
+        return run.error or ""
+
+    broken = await error_of("import sys; sys.exit('no such image')")
+    assert "no result block: no such image" in broken
+    assert "took too long" in await error_of("import time; time.sleep(30)", seconds=0.5)
+    away = await GateReplayer(tmp_path / "no.sock").parse(TOY, tmp_path)
+    assert "the agent gate does not answer" in (away.error or "")
+    refused = await gated.GatedReplayer(gated.ReplayDocker(lambda _: []), nonce=lambda: "x").parse(
+        TOY, tmp_path
+    )
+    assert "nonce is not valid" in (refused.error or "")
+
+
+async def test_a_replay_that_prints_without_end_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("lawc.healer.driver.MAX_REPLAY_OUTPUT", 1_000_000)
+    docker = gated.ReplayDocker(lambda _: ["-c", "while True: print('x' * 10000)"])
+    run = await asyncio.wait_for(gated.GatedReplayer(docker).parse(TOY, tmp_path), 20)
+    assert "printed more than 1000000 bytes" in (run.error or "")
 
 
 async def test_a_replay_error_leaves_the_incident_unhealed(world: World) -> None:
@@ -1183,9 +1247,7 @@ class StubSandbox(Sandbox):
     def __init__(self, agent: StubAgent) -> None:
         super().__init__(
             SandboxConfig(
-                runner_image="runner:test",
-                proxy_image="proxy:test",
-                api_key_file=Path("/nonexistent/placeholder-key-file"),
+                gate_socket=Path("/nonexistent/gate.sock"),
                 model="claude-opus-5-5",
                 session_cap_usd=Decimal(4),
                 max_turns=5,
@@ -1207,6 +1269,72 @@ async def sessions(fresh_database_url: str) -> AsyncIterator[async_sessionmaker[
         yield async_sessionmaker(engine, expire_on_commit=False)
     finally:
         await engine.dispose()
+
+
+class Images(DockerCLI):
+    """Docker without the image `missing`, or with a proxy image that is `old`. Its runner ends
+    at once, without a patch."""
+
+    def __init__(self, missing: str = "", *, old: bool = False) -> None:
+        super().__init__(sys.executable)
+        self.missing, self.old = missing, old
+        self.calls: list[list[str]] = []  # the runners
+
+    async def run(
+        self, args: Sequence[str], *, timeout: float = 60, check: bool = True
+    ) -> DockerResult:
+        if self.missing and self.missing in args:
+            text = f"No such image: {self.missing}"
+            if check:
+                raise SandboxError(f"docker {args[0]} failed (1): {text}")
+            return DockerResult(1, b"", text.encode())
+        if args[0] == "logs" and "--tail" in args:
+            return DockerResult(0, b'{"event": "stopped", "committed_usd": "0.25"}\n', b"")
+        if args[0] == "logs":
+            line = {"event": "listening"} | ({} if self.old else {"last_line": "stopped"})
+            return DockerResult(0, json.dumps(line).encode(), b"")
+        return DockerResult(0, b"", b"")  # nothing is left of another session
+
+    async def start(self, args: Sequence[str]) -> asyncio.subprocess.Process:
+        self.calls.append(list(args))
+        if self.missing and self.missing in args:  # as Docker does: `docker run` itself fails
+            return await super().start(["-c", "raise SystemExit(125)"])
+        done = 'print(\'{"type": "result", "status": "finished"}\')'
+        return await super().start(["-c", done])
+
+
+@pytest.mark.parametrize(
+    ("docker", "why"),
+    [
+        (Images(old=True), "older than the agent gate"),
+        (Images("proxy:test"), "proxy:test"),
+        (Images("runner:test"), "runner:test"),
+    ],
+    ids=["an old proxy", "no proxy image", "no runner image"],
+)
+async def test_images_that_are_not_there_yet_use_up_no_attempt(
+    world: World, docker: Images, why: str
+) -> None:
+    """The app's image can arrive before the agent's (docs/operations.md §7.1)."""
+    here = gated.GatedReplayer(docker).here  # for its gate only
+    sandbox = Sandbox(SandboxConfig(here.socket, "claude-opus-5-5", Decimal(5), 5, 30))
+    world.driver.run_session = sandbox.run
+    incident = await world.incident()
+    try:
+        async with here.running():
+            for _ in range(3):  # past the cap of 2, if these counted
+                incident = await world.driver.heal(incident)
+                assert (incident.state, incident.attempts) == (S.UNHEALED, 0)
+                assert "no session: " in (incident.detail or "") and why in (incident.detail or "")
+            assert docker.calls == [] and here.ledger.month_usd() == 0
+            docker.missing, docker.old = "", False  # pulled: now a session runs, and it counts
+            incident = await world.driver.heal(incident)
+            assert here.ledger.month_usd() == Decimal("0.25")
+    finally:
+        here.remove()
+    assert (incident.state, incident.attempts) == (S.UNHEALED, 1)
+    assert "the agent proposed no patch" in (incident.detail or "")
+    assert len(docker.calls) == 1
 
 
 async def test_sessions_are_reserved_charged_and_refused_by_w11s_budget(
@@ -1253,7 +1381,7 @@ async def test_sessions_are_reserved_charged_and_refused_by_w11s_budget(
     assert len(world.agent.requests) == 1
 
 
-def test_the_production_driver_needs_its_folder_and_key_file(tmp_path: Path) -> None:
+def test_the_production_driver_needs_its_folder_and_no_key(tmp_path: Path) -> None:
     sessions = async_sessionmaker(create_async_engine("postgresql+psycopg://unused@localhost/x"))
     tracker = IncidentTracker(InMemoryIncidentStore(), metrics=IncidentMetrics(CollectorRegistry()))
 
@@ -1264,18 +1392,12 @@ def test_the_production_driver_needs_its_folder_and_key_file(tmp_path: Path) -> 
 
     with pytest.raises(SandboxConfigError, match="LAWC_HEALER_BUNDLE_DIR"):
         build(Settings(_env_file=None, healer_enabled=True))
-    with pytest.raises(SandboxConfigError, match="LAWC_HEALER_API_KEY_FILE"):
-        build(Settings(_env_file=None, healer_bundle_dir=str(tmp_path)))
-    driver = build(
-        Settings(
-            _env_file=None,
-            healer_bundle_dir=str(tmp_path),
-            healer_api_key_file="/run/secrets/placeholder",
-        )
-    )
+    with pytest.raises(SandboxConfigError, match="LAWC_HEALER_GATE_SOCKET"):
+        build(Settings(_env_file=None, healer_bundle_dir="/b", healer_gate_socket="gate.sock"))
+    driver = build(Settings(_env_file=None, healer_bundle_dir=str(tmp_path)))
     assert driver.github is None  # no GitHub App configured
-    assert isinstance(driver.replayer, DockerReplayer)
-    assert driver.replayer.image == Settings(_env_file=None).healer_runner_image
+    assert isinstance(driver.replayer, GateReplayer)
+    assert driver.replayer.socket == Path("/run/agent-gate/gate.sock")
     assert driver.bundles.root == tmp_path
 
 

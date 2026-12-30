@@ -1,6 +1,6 @@
 # The repair agent: its sandbox, incidents and pull requests
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 (§7: [the record](../tests/healer/test_record.py), [the budget](../tests/healer/test_budget.py)), 2026-12-28 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the tools](../tests/healer/test_tools.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§2 to §4, §6: [the gate](../tests/healer/test_gate.py); §7: [the record](../tests/healer/test_record.py), [the budget](../tests/healer/test_budget.py)), 2026-12-28 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the tools](../tests/healer/test_tools.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
 
 > Purpose
 >
@@ -9,7 +9,8 @@
 > the incidents it works on, the pull requests it leads to, and how to set up the GitHub
 > App that opens them. Read it before changing anything under `agent/` or
 > `src/lawc/healer/`, or before giving the agent a new tool. The decisions are [ADR-0009](adr/0009-repair-agent-agent-sdk-owned-container.md),
-> [ADR-0010](adr/0010-agent-budget-cap.md) and [ADR-0015](adr/0015-repair-agent-sandbox.md).
+> [ADR-0010](adr/0010-agent-budget-cap.md), [ADR-0015](adr/0015-repair-agent-sandbox.md) and
+> [ADR-0021](adr/0021-agent-gate.md).
 > W11 built the sandbox (sections 2 to 8); W12 built the incidents, the bundles, the
 > worker's triage and heal jobs and the pull requests around it (sections 3.1, 9 and 10).
 
@@ -34,19 +35,23 @@ approves.
    `AgentDisabledError` and nothing else happens.
 2. **Budget.** `AgentBudget.reserve` reserves the per-session cap in Postgres, or refuses
    the session (section 7). A refused session starts no container.
-3. **Proxy.** The host creates a Docker volume for the session and starts the egress
-   proxy with it, the key file mounted read-only, and the session cap. It waits until the
-   proxy answers on its socket.
-4. **Runner.** The host starts the runner with `docker run -i` and writes the session's
-   start message to its standard input. The runner copies `/bundle/repo` to
+3. **Proxy.** The worker asks the **agent gate** for a session and sends it the bundle
+   ([the design](specs/261229-agent-gate.md)). The gate sets the session's cap aside in its own
+   count, creates a Docker volume for the session and starts the egress proxy with it, the key
+   file mounted read-only, and the session cap. It waits until the proxy answers on its socket.
+   When the gate refuses or does not answer, nothing ran: the session costs $0, and the incident
+   keeps its attempt.
+4. **Runner.** The gate starts the runner with `docker run -i` and passes lines between it and
+   the worker, which sends the session's start message. The runner copies `/bundle/repo` to
    `/workspace/repo`, starts its relay to the proxy, and runs the agent.
 5. **Tools.** While the agent works, the runner sends tool calls on its standard output
-   and the host answers each one (section 5).
-6. **End.** The runner sends its result and exits, or is killed at the timeout. The host
-   kills both containers, reads what the session may have cost from the proxy's log
-   (section 4), removes the containers and the volume, and settles the reservation with
-   that amount. The removal runs whatever happens before it, so the proxy that holds the
-   key never outlives its session.
+   and the worker answers each one (section 5). The gate does not read them.
+6. **End.** The runner sends its result and exits, or is killed at the timeout. The gate
+   kills the runner, stops the proxy, reads the total that the proxy writes as its last line
+   (section 4), removes the containers and the volume, and tells the worker the amount, which
+   settles the reservation. The removal runs whatever happens before it. When the gate itself is
+   gone and does not come back, each container ends by itself 5 minutes after the session's
+   limit, the proxy with the key too.
 
 `Sandbox.run` does steps 3 to 6; the caller gets a `SessionResult` with the status
 (`finished`, `failed` or `timeout`), the metered spend (none if the proxy's log could not
@@ -62,9 +67,9 @@ tool results, every string cut to 2,000 characters). The accepted proposal stays
 | Network | none (`--network none`); a relay on `127.0.0.1:8080` to the proxy's socket | `LAWC_HEALER_EGRESS_NETWORK` (default `bridge`), to reach `api.anthropic.com` |
 | Holds | a placeholder `ANTHROPIC_API_KEY`; no secret | the API key, from a file mounted read-only at `/run/secrets/anthropic_api_key` |
 | Filesystem | read-only root; `/bundle` read-only; `/run/egress` read-only; `/workspace` (512 MB), `/home/agent` (64 MB) and `/tmp` (256 MB) in memory | read-only root; `/run/egress` (the socket's volume); `/tmp` (16 MB) in memory |
-| User | the uid and gid of the process that starts the session (10001 if that is root) | the same |
-| Limits | all capabilities dropped, `no-new-privileges`, 512 processes, 2 GB memory, 2 CPUs, `--init` | all capabilities dropped, `no-new-privileges`, 64 processes, 256 MB memory, 1 CPU |
-| Lives | one session; removed at the end | one session; removed at the end |
+| User | 10003 | the same; only this user reads the key file |
+| Limits | all capabilities dropped, `no-new-privileges`, 512 processes, 768 MB memory, 2 CPUs, `--init` | all capabilities dropped, `no-new-privileges`, 64 processes, 128 MB memory, 1 CPU |
+| Lives | one session; removed at the end, and ends by itself 5 minutes after the session's limit | the same |
 
 Inside the runner the agent has Claude Code's `Read`, `Glob`, `Grep`, `Edit` and `Write`,
 plus law-collector's three tools. A hook allows reads under `/bundle` and `/workspace`
@@ -76,9 +81,9 @@ would have nowhere to go anyway.
 ### 3.1 The bundle and the workspace
 
 `lawc.healer.bundle.BundleBuilder` writes one bundle per session under
-`LAWC_HEALER_BUNDLE_DIR/<session key>` (`<incident>-<attempt>-<4 hex digits>`), a path of
-the Docker host, and deletes it
-when the session ends:
+`LAWC_HEALER_BUNDLE_DIR/<session key>` (`<incident>-<attempt>-<4 hex digits>`), sends it to
+the gate, and deletes it when the session ends. The gate unpacks it in a folder of its own, which the
+runner sees as `/bundle`:
 
 ```text
 bundle/
@@ -192,14 +197,16 @@ Opus prices, plus $0.004 to $0.008 per kilobyte of conversation, by its cache ma
 metered spend so far, and `committed_usd`: that spend plus the worst case of every
 request in flight. The proxy writes `admitted`, with the request's worst case, before a
 byte of the request goes upstream, and writes a line at once after every change to
-either amount, so the log's last line is its final state. The key is never logged.
+either amount. When it is stopped it takes no more requests and writes `stopped`, with both
+amounts and the session's calls and tokens, as its last line. The key is never logged.
 
-**What a session is charged.** At the end the host kills the proxy, so no request can
-start after it reads the log, and takes the last line's `committed_usd`. After a clean
-end that is the metered spend. A session stopped with a request in flight, at the
-timeout, after an error or because the proxy died, is charged that request's worst case,
-so the spend is never under-counted. If the log cannot be read, or holds no such line,
-the reservation's whole cap is charged.
+**What a session is charged.** At the end the gate kills the runner and then stops the
+proxy with SIGTERM, and takes `committed_usd` from the `stopped` line. After a clean end
+that is the metered spend. A session stopped with a request in flight is charged that
+request's worst case, so the spend is never under-counted. **The whole cap is charged when
+`stopped` is not the log's last line, or when a container of the session may still run.**
+Docker drops log lines without an error when the disk is full, so an earlier line proves
+nothing: it can say $0.01 after $4.80 was spent.
 
 ## 5. The agent's tools
 
@@ -284,8 +291,8 @@ its tool calls, edits, patches and reports. And everything inside the runner onc
 session has started, including the harness itself, because replay runs the agent's code
 there: the host treats every line the runner sends as hostile.
 
-**What is trusted.** The host process that runs sessions (the worker), the Docker daemon,
-the egress proxy, the images CI builds from `main`, and Postgres.
+**What is trusted.** The agent gate, the Docker daemon, the egress proxy,
+the host process that runs sessions (the worker, but not with Docker or with the month's money), the images CI builds from `main`, and Postgres.
 
 **The assets.** The Anthropic API key and the money behind it; the home server, its other
 services and its secrets (the Docker daemon, database and S3 credentials, W12's GitHub App
@@ -297,12 +304,13 @@ key); and the code that reaches `main`.
 | Runner to the proxy | the proxy's checks (section 4) | Messages API calls to `api.anthropic.com`, within the session cap, with listed headers, betas and fields | other hosts, paths and methods; a head with a control character, a non-token name or a repeated single header, so no smuggled second request; unlisted betas and fields; server-side tools; other models; spend past the cap |
 | Proxy to Anthropic | TLS to a fixed host | the forwarded calls | any other destination |
 | Runner to the host | the stdio channel and `HostTools` | `fetch_page` within the source's hosts; `propose_patch`, checked | everything else; a malformed line ends the session |
+| Worker to Docker | the agent gate ([ADR-0021](adr/0021-agent-gate.md)) | `repair` and `replay`, with a key, a source's name and files | every other request and field; a link or a path out of the folder; a second session; a session past the gate's own count of the month |
 | Runner to the host's files | mounts | reads of the bundle | writes: no host folder is writable |
 | Runner to the kernel | non-root user, no capabilities, `no-new-privileges`, Docker's default seccomp profile, limits | ordinary system calls | privilege changes, devices |
 | Patch to `main` | W12's pull request, the host's replay in a container with no network (the container reports parsed documents; the host compares them with its own expected files), CI's golden replay, the owner's review, branch protection | a reviewed patch | an unreviewed merge; a path outside the source's package or outside `[A-Za-z0-9_./-]`; a patch made against other code (no fuzz); a pass faked by rewriting or deleting fixtures or by printing a report |
 | Agent text to GitHub | the PR body's escaping (section 10.1) | text a reviewer reads | a mention, an issue reference or a closing keyword that GitHub acts on; HTML; a broken code block |
 | Host to GitHub | the GitHub App's installation token, limited to this repository and to contents and pull requests (section 10.3) | a commit on a `heal/<source>/<incident>` branch, its pull request, and that pull request's draft state | any other branch, a merge (no code path calls one; `_request` refuses `PUT`, merge paths and any GraphQL but the two draft-state mutations) |
-| Spend | the proxy (session cap), its committed amount (section 4) and the reservation in Postgres (monthly cap) | one session's cap at a time | a session that would cross the monthly cap; an under-count when a session is stopped mid-request |
+| Spend | the proxy (session cap), its committed amount (section 4), and the reservations in Postgres and in the gate (monthly cap) | one session's cap at a time | a session that would cross the monthly cap; an under-count when a session is stopped mid-request |
 
 **What an escape gives an attacker.**
 
@@ -324,7 +332,7 @@ key); and the code that reaches `main`.
   only allowlisted headers, betas and fields, and runs read-only, as a non-root user with
   no capabilities. If it is suspected, rotate the key.
 - **A bug in the host's handling of the channel** gives the worker's privileges: the
-  database, the object store and the Docker daemon. The channel has size limits and every
+  database and the object store, and sessions up to the gate's own monthly cap. The channel has size limits and every
   input is validated by a schema before use.
 - **An escape from the container to the kernel** gives the host, and everything on it.
 
@@ -347,6 +355,9 @@ keeps the record in the `agent_session` table ([data model](data-model.md#7-tabl
   written and no container starts.
 - **The estimate is the cap.** A session is priced in advance at its whole per-session
   cap, because the proxy will not let it spend more.
+- **The gate counts too,** in a file that the worker cannot reach, and the higher count decides
+  ([the design §3](specs/261229-agent-gate.md#3-two-counts-of-the-months-money)). Grafana and
+  `lawc agent list` show the count in Postgres.
 - **After a session**, `AgentBudget.settle` records the proxy's committed amount
   (section 4): the metered spend, plus the worst case of any request still in flight
   when the session was stopped, whether it finished or failed. When that cannot be read,
@@ -393,8 +404,8 @@ Everything a session did can be read afterwards ([the design](specs/261229-repai
 - **The log** has no steps, but it says why something failed, with the whole error, and that can
   quote the agent or a document. The documents are public, so nothing hides it. No metric holds a
   text. The pull request holds what section 10 says, and nothing from the steps.
-- **Tokens and calls** come from the proxy's log. When it cannot be read they are unknown, and the
-  cost is the whole cap.
+- **Tokens and calls** come from the last line of the proxy's log. Without that line they are unknown,
+  and the cost is the whole cap (section 4).
 
 To read it, on the server ([operations §7](operations.md#7-the-repair-agent)):
 
@@ -419,12 +430,14 @@ terminal. Grafana shows the money and the last 10 sessions
 | `LAWC_HEALER_MODEL` | `claude-opus-5-5` | the one model the proxy lets the session use |
 | `LAWC_HEALER_RUNNER_IMAGE` | `ghcr.io/johnmathews/law-collector-agent-runner:latest` | the runner image |
 | `LAWC_HEALER_PROXY_IMAGE` | `ghcr.io/johnmathews/law-collector-egress-proxy:latest` | the proxy image |
-| `LAWC_HEALER_API_KEY_FILE` | empty | the key file's path on the Docker host; a session refuses to start without it |
+| `LAWC_HEALER_API_KEY_FILE` | empty | the key file's path on the Docker host; the gate does not start without it when the agent is on |
+| `LAWC_HEALER_GATE_SOCKET` | `/run/agent-gate/gate.sock` | where the worker reaches the agent gate |
+| `LAWC_HEALER_GATE_DIR` | empty | the gate's own folder, at the same path in its container and on the Docker host |
 | `LAWC_HEALER_EGRESS_NETWORK` | `bridge` | the Docker network the proxy reaches the internet on |
 | `LAWC_HEALER_SESSION_TIMEOUT_SECONDS` | `1800` | a session still running after this is killed; an incident `investigating` for twice this has lost its session and is swept to `unhealed` (section 9; the "repair session lost" alert's 3600 s assumes the default) |
 | `LAWC_HEALER_MAX_TURNS` | `60` | the agent's turn limit |
 | `LAWC_HEALER_TEXT_DAYS` | `90` | days a session's steps, patch and replay are kept (section 7.1) |
-| `LAWC_HEALER_BUNDLE_DIR` | empty | where bundles are written: a path the worker and the Docker host both see at the same place |
+| `LAWC_HEALER_BUNDLE_DIR` | empty | where the worker writes bundles before it sends them to the gate: any folder of its own |
 | `LAWC_HEALER_GITHUB_APP_ID` | empty | the GitHub App's id (section 10.3); set all three App settings or none |
 | `LAWC_HEALER_GITHUB_INSTALLATION_ID` | empty | the App's installation on this repository |
 | `LAWC_HEALER_GITHUB_APP_PRIVATE_KEY_FILE` | empty | the path of the App's private key file on the worker's host; never the key itself |
@@ -437,23 +450,24 @@ terminal. Grafana shows the money and the last 10 sessions
 | `LAWC_HEALER_MAX_ATTEMPTS_PER_INCIDENT` | `2` | agent sessions one incident may have; past it no heal is queued or started, and the incident stays `unhealed` (section 9.1) |
 
 **The API key belongs to the proxy only.** The owner keeps the Anthropic API key in the
-home server's secret store, which deploys it as a file readable by the worker's user, and
+home server's secret store, which deploys it as a file readable only by user 10003, and
 sets `LAWC_HEALER_API_KEY_FILE` to that file's path on the Docker host. The key never goes
-in `.env`, in an environment variable or in an image. The worker passes the path to Docker
-and never opens the file. Rotating the key means replacing the file; the next session's
+in `.env`, in an environment variable or in an image. The gate passes the path to Docker,
+and neither the gate nor the worker can open the file. Rotating the key means replacing the file; the next session's
 proxy reads it.
 
 **Images.** `.github/workflows/release.yml` builds and pushes both images on every push to
 `main`, as `latest` and `sha-<short sha>`: `ghcr.io/johnmathews/law-collector-agent-runner`
 (built from the repository root, so the replay has law-collector's locked dependencies)
 and `ghcr.io/johnmathews/law-collector-egress-proxy`. The runner's own dependencies are
-locked in `agent/runner/uv.lock`; the proxy has none.
+locked in `agent/runner/uv.lock`; the proxy has none. **The proxy must match the gate:** one from
+before 2026-12-30 writes no `stopped` line, so every session would count as the whole cap. The proxy
+says at its start that it writes one. Without that, or when one of the two images is not on the server,
+the gate refuses before it starts the runner: that costs nothing, the incident keeps its attempt, and it
+says "pull the agent's images".
 
-**Deploying (W18).** The worker needs the Docker daemon, which is root-equivalent on the
-host. The first deploy runs with the healer off, so it has no Docker access; choosing
-how the worker gets it (a narrow socket proxy or a rootless daemon) is a step in
-switching the healer on ([operations §7](operations.md#7-the-repair-agent)). Bundle paths and the key file path are paths on the
-Docker host, so a worker in a container must see the bundle at the same path.
+**Deploying.** The agent gate and the worker's way to it are in a Compose file of their own. How to switch
+the agent on and off is in [operations §7](operations.md#7-the-repair-agent).
 
 ## 9. Incidents
 
@@ -528,7 +542,7 @@ incident):
    (section 10). Without a GitHub App the proposal stays on the incident.
 
 **The host's replay.** The patched code runs only in the runner image, with no network,
-a read-only root and code, no capabilities (`DockerReplayer`), and there it reports
+a read-only root and code, no capabilities (the agent gate starts it: `GateReplayer`), and there it reports
 parsed documents, never a verdict. The host decides what passes:
 
 - **The expected set is the host's.** `prepare_replay` lists the fixtures from the
@@ -618,7 +632,7 @@ use) and passes it to `create_app(healer=...)`.
    incident at its
    attempt cap too, so a heal job queued before the cap was reached starts no further
    session. The driver is built on the first heal job;
-   without `LAWC_HEALER_BUNDLE_DIR` or the API key's file that job fails with the
+   without `LAWC_HEALER_BUNDLE_DIR` that job fails with the
    reason, and the worker still collects.
 
 **What a heal never holds.** The heal job takes no procrastinate `lock` (a worker killed
@@ -645,8 +659,9 @@ carries on.
 per failing run, limited only by the monthly budget (section 7). With the cap, an
 incident has at most `LAWC_HEALER_MAX_ATTEMPTS_PER_INCIDENT` sessions:
 
-- an attempt counts once a session may have run: a refusal (budget or kill switch)
-  gives it back, a lost session keeps it;
+- an attempt counts once a session may have run: a refusal (budget, kill switch or
+  agent gate) gives it back, a lost session keeps it. The gate refuses whenever something fails
+  before it starts the runner, such as a missing image or a proxy that does not start;
 - when the last allowed session ends `unhealed`, the driver logs one warning, "heal
   attempts spent", with the source and the incident key;
 - later failures still join the incident, which stays `unhealed`, so the "incident
@@ -759,6 +774,13 @@ The container tests skip when Docker is unavailable, and fail instead under
 | `fetch_page` refuses a host outside the source's list | `test_tools.py::test_fetch_page_refuses_hosts_outside_the_source` |
 | A session past the monthly cap does not start, and raises the alert | `test_budget.py::test_a_session_past_the_monthly_cap_does_not_start` |
 | A session stopped with a request in flight is charged at least that request's worst case | `test_sandbox.py::test_a_session_cut_off_mid_request_is_charged_its_worst_case` |
+| The gate refuses every request but `repair` and `replay`, and every field, name and file that does not belong in them | `test_gate.py::test_any_other_request_is_refused_and_starts_nothing`, `::test_files_that_do_not_belong_in_the_folder_are_refused` |
+| What the gate starts is this list of arguments and no other | `test_gate.py::test_the_containers_are_exactly_these` |
+| The month's cap holds when the worker's database says that nothing was spent | `test_gate.py::test_the_gate_holds_the_month_whatever_the_worker_says` |
+| No container is left when the worker or the gate is killed, or time is up | `test_gate.py::test_no_container_is_left_when_the_worker_or_the_gate_is_killed`, `::test_the_containers_end_by_themselves_when_no_gate_comes_back`, `::test_a_session_past_its_time_is_ended_counted_and_removed` |
+| A cost that is not certain counts as the whole hold: no last line, or a container that may still run | `test_gate.py::test_without_the_last_line_of_the_proxy_the_whole_hold_counts`, `::test_a_container_that_may_still_run_costs_the_whole_hold`, `test_sandbox.py::test_the_proxy_s_last_line_is_its_total_when_it_is_stopped` |
+| An image that is missing or too old uses up no attempt of the incident, and costs nothing | `test_driver.py::test_images_that_are_not_there_yet_use_up_no_attempt`, `test_sandbox.py::test_a_missing_image_is_a_refusal_that_names_it` |
+| The runner ends before the money is counted, also when the gate is stopped meanwhile | `test_gate.py::test_the_runner_ends_then_the_proxy_and_only_then_the_money_is_counted`, `::test_a_gate_that_stops_while_it_counts_finishes_the_count` |
 | The proxy and its volume are removed even when the spend cannot be read | `test_sandbox.py::test_the_proxy_and_its_volume_are_removed_even_if_the_spend_cannot_be_read` |
 
 The end-to-end test runs a real Agent SDK session in the runner, through the proxy, with a
@@ -771,7 +793,7 @@ positive control that finds the key in the proxy.
 
 The same file checks, without Docker, the proxy's request-head parsing, header and field
 allowlists, body checks, metering and worst case, the runner's file guard and diff, the
-container arguments, the order of the end of a session (kill, read, remove), and the
+container arguments, the order of the end of a session (kill, stop, read, remove), and the
 host's end of the channel against a runner that misbehaves in each way section 5 lists.
 
 **W12's acceptance criteria** run with a stub agent (it reads the real bundle and calls
