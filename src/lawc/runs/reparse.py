@@ -1519,8 +1519,13 @@ class ReparseOutcome:
         return self.pipeline.publish
 
     def summary(self) -> dict[str, Any]:
-        """The pipeline's summary plus `reparse_of` and `reparse`, as JSON values."""
-        return {**self.pipeline.summary(), **self.reparse}
+        """The pipeline's summary plus `reparse_of` and `reparse`, as JSON values. Of the
+        versions taken over it gives the number: there may be thousands."""
+        summary = {**self.pipeline.summary(), **self.reparse}
+        reparse = summary.get("reparse") or {}
+        if versions := reparse.get("failed_versions"):
+            summary["reparse"] = {**reparse, "failed_versions": len(versions)}
+        return summary
 
 
 class StoredDocuments(BaseCollector):

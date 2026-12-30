@@ -641,8 +641,10 @@ lawc compare eu_cellar --route sparql-consolidated-in-force --record --dry-run
 - **It names what CELLAR seems to have dropped** (`dropped`): a document with a row that CELLAR does
   not offer any more. It asks for every work that has a row, also those not in the list, 40 a
   request. A version that only left the list still exists, and is still missing.
-- **It removes those rows only with `--remove-dropped`.** CELLAR describes some works without their
-  texts for a few hours (section 3.1), and a row removed too early does not come back.
+- **It removes a row only by name:** `--remove-dropped DOCUMENT ...`, and only when this comparison
+  finds the document dropped too. CELLAR describes some works without their texts for a few hours
+  (section 3.1), and a row removed too early does not come back. When CELLAR says nothing at all about
+  the work, the row stays: that can be a fault of the moment.
 - **It writes nothing when the result is incomplete**, which includes a listed work that comes back
   without a description, or when the run lock was lost on the way.
 

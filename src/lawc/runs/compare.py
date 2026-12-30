@@ -30,15 +30,17 @@ broke off nothing is called gone: the document may be on a page that was not rea
 
 **With `Recording.WRITE` it writes one table**, `missing_version` (W75), from which the API says
 that a newer version exists: a row for each missing or refused document that the source dates.
-It also asks for the works of the rows that are not in the list, and removes each row whose
-document the source no longer offers, in the list or out of it. A version that only left the list
-is still missing. An incomplete comparison writes nothing. `Recording.DRY_RUN` only tells.
+It also asks for the works of the rows that are not in the list, and names each document that
+the source seems to have dropped. A version that only left the list is still missing. It removes
+such a row only when the operator names the document (`remove`) and the source describes its
+work: a source may leave something out for a while. An incomplete comparison writes nothing.
+`Recording.DRY_RUN` only tells.
 """
 
 import logging
 import shlex
 from collections import Counter, defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -109,6 +111,16 @@ class Item:
     note: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class Dropped:
+    """A document noted as missing that the source does not offer, as it answers now."""
+
+    document: str
+    why: str
+    described: bool
+    """The source said something about its work."""
+
+
 @dataclass(slots=True)
 class Comparison:
     source: str
@@ -126,13 +138,17 @@ class Comparison:
     """Why the result is incomplete, empty when it is complete."""
     recording: Recording = Recording.NONE
     to_write: list[Missing] = field(default_factory=list)
-    dropped: list[tuple[str, str]] = field(default_factory=list)
-    """Documents noted as missing that the source seems to have dropped, and why it seems so."""
-    remove_dropped: bool = False
+    dropped: list[Dropped] = field(default_factory=list)
+    """Documents noted as missing that the source seems to have dropped."""
+    remove: frozenset[str] = frozenset()
+    """The documents whose rows the operator wants removed."""
     withdrawn: int = 0
     """Missing documents that the database holds and does not serve: they get no row."""
     undated: int = 0
     """Missing documents that the source gives no date for: they get no row."""
+
+    def removable(self) -> list[Dropped]:
+        return [item for item in self.dropped if item.document in self.remove and item.described]
 
     def of(self, state: State) -> list[Item]:
         return sorted(item for item in self.items if item.state is state)
@@ -163,10 +179,10 @@ async def compare_route(
     route: str,
     recording: Recording = Recording.NONE,
     *,
-    remove_dropped: bool = False,
+    remove: Collection[str] = (),
 ) -> Comparison:
     """Compare one route's list with the published documents, and record what is missing.
-    `remove_dropped` also removes the rows of what the source seems to have dropped.
+    `remove` names documents whose rows go, when the source has indeed dropped them.
 
     Raises SourceBusyError while a run of the source holds its lock and NothingCollectedError
     for a source without a row, both before any request, and TypeError for a source whose
@@ -178,7 +194,7 @@ async def compare_route(
         msg = f"{source.key} has collected nothing in this database, so there is nothing to compare"
         raise NothingCollectedError(msg)
     result = Comparison(source.key, route, datetime.now(UTC), recording=recording)
-    result.remove_dropped = remove_dropped
+    result.remove = frozenset(remove)
     async with source_lock(env.engine, source_id, source.key) as lock:
         store = _KeepNothing()
         async with Fetcher(
@@ -207,8 +223,8 @@ async def compare_route(
         if recording is Recording.WRITE and not result.problems and await _still_held(lock, result):
             async with env.session_factory.begin() as session:
                 await source_publish_lock(session, source_id)
-                if remove_dropped:
-                    await forget_missing(session, source_id, (item for item, _ in result.dropped))
+                removing = [item.document for item in result.removable()]
+                await forget_missing(session, source_id, removing)
                 await record_missing(session, source_id, result.to_write)
     return result
 
@@ -307,7 +323,7 @@ class _Comparing:
             listed = described.get(self.collector.work_of(document))
             if listed is not None and document not in listed.documents.values():
                 why = OTHER_LANGUAGE if listed.documents else str(listed.left_out)
-                self.result.dropped.append((document, why))
+                self.result.dropped.append(Dropped(document, why, listed.described))
         for item in (*self.result.of(State.MISSING), *self.result.of(State.REFUSED)):
             listed = described[item.work]
             if listed.version is None or not listed.law:
@@ -465,18 +481,39 @@ def _recorded(result: Comparison) -> Iterator[str]:
         return
     dry = result.recording is Recording.DRY_RUN
     yield f"missing versions {'it would write' if dry else 'written'}: {len(result.to_write)}"
-    if result.remove_dropped:
-        yield f"missing versions {'it would remove' if dry else 'removed'}: {len(result.dropped)}"
-    else:
-        yield f"missing versions the source seems to have dropped, kept: {len(result.dropped)}"
+    removed = result.removable()
+    kept = [item for item in result.dropped if item not in removed]
+    yield f"missing versions the source seems to have dropped, kept: {len(kept)}"
+    refused = _not_removed(result)
+    if result.remove:
+        yield f"missing versions {'it would remove' if dry else 'removed'}: {len(removed)}"
+        yield f"missing versions named and not removed: {len(refused)}"
     yield f"missing versions without a date, not written: {result.undated}"
     yield f"missing versions withdrawn here, not written: {result.withdrawn}"
     for item in result.to_write:
         starts, name = item.valid_from.isoformat(), item.name or ""
         said = ("write", item.native_id, starts, name, item.reason.value)
         yield "\t".join(map(one_line, said))
-    for document, why in result.dropped:
-        yield f"{'remove' if result.remove_dropped else 'dropped'}\t{one_line(document)}\t{why}"
+    for what, items in (("dropped", kept), ("remove" if dry else "removed", removed)):
+        for gone in items:
+            yield "\t".join(map(one_line, (what, gone.document, gone.why)))
+    for document, why in refused:
+        yield "\t".join(map(one_line, ("not removed", document, why)))
+
+
+def _not_removed(result: Comparison) -> list[tuple[str, str]]:
+    """The documents that the operator named and that keep their row, if they have one."""
+    silent = {item.document for item in result.dropped if not item.described}
+    left = result.remove - {item.document for item in result.removable()}
+    return [
+        (
+            document,
+            "the source says nothing about its work"
+            if document in silent
+            else "no missing version that the source dropped",
+        )
+        for document in sorted(left)
+    ]
 
 
 def report(result: Comparison, named_works: tuple[str, int]) -> Iterator[str]:

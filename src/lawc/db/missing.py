@@ -61,8 +61,13 @@ class Missing:
 
 def failed_versions(stats: Mapping[str, Any], run_id: int) -> list[Missing]:
     """The versions a run could not collect: those a re-parse took over from the run it reads
-    again, its own, and its look-back's. The last one named wins."""
-    parts = (stats.get("reparse") or {}, stats, stats.get("look_back") or {})
+    again, its own, and its look-back's. The last one named wins.
+
+    A re-parse has a new id and knows only what that earlier run knew, so its rows name that run:
+    they must not replace those of a run in between."""
+    reparse = stats.get("reparse") or {}
+    run_id = reparse.get("of_run", run_id)
+    parts = (reparse, stats, stats.get("look_back") or {})
     return [
         Missing.from_json(value, run_id)
         for part in parts

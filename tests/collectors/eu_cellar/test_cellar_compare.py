@@ -1000,11 +1000,13 @@ async def note(env: RunEnvironment, published: Published, *documents: str) -> No
             )
 
 
-async def test_what_the_eu_seems_to_have_dropped_is_named_and_removed_only_on_request(
+async def test_what_the_eu_seems_to_have_dropped_is_removed_only_by_name(
     env: RunEnvironment, portal: Portal, published: Published, compare: Compare
 ) -> None:
     """Listed without the language, or unknown to CELLAR. A version that only left the list (its
-    law is no longer in force) still exists, and we still do not have it."""
+    law is no longer in force) still exists, and we still do not have it. A row goes only when
+    the operator names it and the EU describes its work: an answer without anything about it
+    can be a fault of the moment."""
     listed, unknown, left = (uuid(n) for n in range(1, 4))
     dates: dict[str, list[str]] = {"date_consolidated": ["2026-08-19"]}
     portal.works(
@@ -1014,21 +1016,30 @@ async def test_what_the_eu_seems_to_have_dropped_is_named_and_removed_only_on_re
         },
         listed=[listed],
     )
-    await note(env, published, f"{listed}.de", f"{unknown}.nl", f"{left}.nl")
-    everything = [f"{listed}.de", f"{listed}.nl", f"{unknown}.nl", f"{left}.nl"]
+    german, french, unheard, offered = f"{listed}.de", f"{listed}.fr", f"{unknown}.nl", f"{left}.nl"
+    await note(env, published, german, french, unheard, offered)
+    everything = [german, french, f"{listed}.nl", unheard, offered]
 
     report = await compare(options=RECORD)
-    assert "missing versions the source seems to have dropped, kept: 2" in report.out
-    assert f"dropped\t{listed}.de" in report.out and f"dropped\t{unknown}.nl" in report.out
+    assert "missing versions the source seems to have dropped, kept: 3" in report.out
+    for document in (german, french, unheard):
+        assert f"dropped\t{document}\t" in report.out
     assert [row.native_id for row in await noted(env)] == everything
 
-    report = await compare(options=(*DRY, "--remove-dropped"))
-    assert "missing versions it would remove: 2" in report.out
-    assert len(await noted(env)) == 4
+    named = ("--remove-dropped", german, unheard, offered)
+    report = await compare(options=(*DRY, *named))
+    assert "missing versions it would remove: 1" in report.out
+    assert [row.native_id for row in await noted(env)] == everything
 
-    report = await compare(options=(*RECORD, "--remove-dropped"))
-    assert "missing versions removed: 2" in report.out
-    assert [row.native_id for row in await noted(env)] == [f"{listed}.nl", f"{left}.nl"]
+    report = await compare(options=(*RECORD, *named))
+    assert "missing versions removed: 1" in report.out
+    assert "missing versions the source seems to have dropped, kept: 2" in report.out
+    assert "missing versions named and not removed: 2" in report.out
+    assert f"removed\t{german}\t" in report.out
+    assert f"not removed\t{unheard}\tthe source says nothing about its work" in report.out
+    assert f"not removed\t{offered}\tno missing version that the source dropped" in report.out
+    everything.remove(german)
+    assert [row.native_id for row in await noted(env)] == everything
 
 
 async def test_listed_works_that_the_source_does_not_describe_make_it_incomplete(
@@ -1039,7 +1050,7 @@ async def test_listed_works_that_the_source_does_not_describe_make_it_incomplete
     portal.works(works, listed=list(works))
     await note(env, published, f"{uuid(1)}.nl")
     portal.answer = lambda query: kit.sparql_answer([]) if is_metadata(query) else None
-    report = await compare(options=(*RECORD, "--remove-dropped"))
+    report = await compare(options=(*RECORD, "--remove-dropped", f"{uuid(1)}.nl"))
     assert report.code == 1
     assert "1 listed works came back without a description" in report.out
     assert [row.native_id for row in await noted(env)] == [f"{uuid(1)}.nl"]
@@ -1102,9 +1113,9 @@ async def test_a_document_without_a_date_is_counted_and_not_written(
     assert await noted(env) == []
 
 
-@pytest.mark.parametrize("option", ["--dry-run", "--remove-dropped"])
+@pytest.mark.parametrize("options", [("--dry-run",), ("--remove-dropped", "a.nl")])
 async def test_the_other_options_need_record(
-    compare: Compare, published: Published, option: str
+    compare: Compare, published: Published, options: tuple[str, ...]
 ) -> None:
-    report = await compare(options=(option,))
+    report = await compare(options=options)
     assert (report.code, "goes with --record" in report.err) == (2, True)

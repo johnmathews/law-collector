@@ -13,10 +13,13 @@ newer versions that lawc knows of and does not have.
   offered the law in other languages and not in this one. The review proved that wrong: the EU leaves a
   language out for a few hours (W71), the look-back does not try a refused file twice, and the notice was gone
   for good. A notice that stays too long does less harm than silence. `lawc compare --record` names what the
-  EU seems to have dropped, and removes it only with `--remove-dropped`.
-- **The newest run wins.** Releasing an older run overwrote what a newer one had written.
+  EU seems to have dropped, and removes only the documents that the operator names.
+- **The newest run wins.** Releasing an older run overwrote what a newer one had written, and so did a
+  re-parse, which has a new id and old knowledge. Its rows now name the run it read again.
 - **A document is found by its id alone**, since a source may move it to another law. That needed an index on
   `expression.native_id`: 450,000 rows today.
+- **The migration makes that index first.** After the new table, whose foreign keys lock `run`, it ended in a
+  deadlock with a running publish.
 - **Collectors that wrap another one** (a backfill that reuses files, a re-parse) named nothing at first,
   because the check for an optional method does not see through the wrapper. `version_of` is now a method of
   every collector, with None as its answer.

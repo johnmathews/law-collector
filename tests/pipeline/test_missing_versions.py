@@ -274,6 +274,40 @@ async def test_a_reparse_names_them_too_with_those_its_run_could_not_download(
     assert rows == [("V2", MissingReason.NOT_READABLE), ("V3", MissingReason.NOT_DELIVERED)]
 
 
+async def test_a_reparse_of_an_older_run_changes_no_row_of_a_newer_one(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    judge: Judge,
+    fixed_verdict: "type[FixedVerdict]",
+) -> None:
+    """A re-parse has a new id and knows only what the run it reads again knew."""
+    _add(toy_api, "V1", "2020-01-01", _good("V1", "2020-01-01"))
+    _add(toy_api, "V2", "2021-01-01", UNREADABLE)
+    _add(toy_api, "V3", "2022-01-01")
+    _add(toy_api, "V4", "2023-01-01", UNREADABLE)
+    quarantined = fixed_verdict(RunVerdict.QUARANTINED)
+    old = await run_pipeline(
+        run_env, toy, kind=RunKind.BACKFILL, window=DAY, route="all", verdicts=quarantined
+    )
+    del toy_api.documents["V2"]
+    toy_api.documents["V3"] = UNREADABLE
+    toy_api.items.pop()
+    newer = await judge(RunVerdict.PUBLISHABLE)
+    after = [
+        ("V2", MissingReason.NOT_DELIVERED, newer),
+        ("V3", MissingReason.NOT_READABLE, newer),
+    ]
+    assert [(row.native_id, row.reason, row.run_id) for row in await _rows(run_env)] == after
+
+    ok = fixed_verdict(RunVerdict.PUBLISHABLE)
+    outcome = await reparse_run(run_env, toy, old.run.run_id, all_documents=True, verdicts=ok)
+
+    after.append(("V4", MissingReason.NOT_READABLE, old.run.run_id))
+    assert [(row.native_id, row.reason, row.run_id) for row in await _rows(run_env)] == after
+    assert outcome.summary()["reparse"]["failed_versions"] == 3  # not the list, for a terminal
+
+
 async def test_what_a_look_back_could_not_collect_is_named_too(
     run_env: RunEnvironment, judge: Judge, toy_api: "ToyApi"
 ) -> None:

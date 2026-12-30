@@ -23,6 +23,10 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    # Storing a document removes its row, whatever law it is stored under. This index comes
+    # first: it waits for a running publish, which writes `run` last. The foreign keys of the
+    # new table lock `run`, and a wait with that lock held would be a deadlock.
+    op.create_index(op.f("ix_expression_native_id"), "expression", ["native_id"])
     op.create_table(
         "missing_version",
         sa.Column("id", sa.BigInteger(), sa.Identity(always=True), nullable=False),
@@ -59,8 +63,6 @@ def upgrade() -> None:
         "missing_version",
         ["source_id", "work_native_id"],
     )
-    # Storing a document removes its row, whatever law it is stored under.
-    op.create_index(op.f("ix_expression_native_id"), "expression", ["native_id"])
 
 
 def downgrade() -> None:

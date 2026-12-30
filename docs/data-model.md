@@ -207,8 +207,11 @@ database.
     ([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)).
   - **Goes:** when the document is stored, under whatever law. A run removes a row in no other
     case, because a source may leave a document out for a while (W71). What the source has dropped
-    for good, the operator removes with `lawc compare --record --remove-dropped`.
+    for good, the operator removes by name with `lawc compare --record --remove-dropped`.
   - **The newest run wins:** releasing an older run changes no row that a newer one wrote.
+    A re-parse counts as the run it reads again, and its rows name that run.
+  - **A gap, accepted as rare:** when the source moves a document to another law and it then cannot be
+    read, the law it left has no notice.
   - A document in the database is never missing, also when it was withdrawn.
 
 ## 7. Tables
@@ -226,7 +229,7 @@ database.
 | `provision_version` | Hash, number, heading, text, predecessor, search vector | (`provision_id`, `language`, `text_sha256`) unique; not its own predecessor |
 | `expression_provision` | Which version of each provision an expression contains, in order | Key (`expression_id`, `provision_id`); composite foreign keys keep work and language consistent; `ordinal` unique per expression, checked at commit |
 | `unapplied_effect` | Known, unapplied amendments | Empty in M1 |
-| `missing_version` | A document that a source lists and lawc does not have: `native_id` and `work_native_id` (the source's ids), `language`, `valid_from`, `name`, `reason` (`not_readable`, `not_delivered`, `not_collected`), `run_id` (the run that last tried it; NULL when none is known to have), `observed_at` (when first noted) | (`source_id`, `native_id`) unique; (`source_id`, `work_native_id`) indexed |
+| `missing_version` | A document that a source lists and lawc does not have: `native_id` and `work_native_id` (the source's ids), `language`, `valid_from`, `name`, `reason` (`not_readable`, `not_delivered`, `not_collected`), `run_id` (the run that last tried it, and for a re-parse the run it read again; NULL when none is known to have), `observed_at` (when first noted) | (`source_id`, `native_id`) unique; (`source_id`, `work_native_id`) indexed |
 | `tombstone` | Withdrawn works and expressions | Exactly one of `work_id`, `expression_id`; at most one per target |
 | `change_event` | The change feed | Append-only; `id` is the cursor; a withdrawal carries no provision text; a modification changes the version |
 | `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; deleted 3 days after the run finished, unless the run is held, quarantined or its source's latest publishable run. A run that stopped at a closed portal keeps them until 3 days after it opened |

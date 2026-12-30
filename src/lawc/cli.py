@@ -38,7 +38,7 @@ Sources:
     lawc count <source> [--route R ...] [--from DATE --to DATE]
                                  count the works a backfill's routes would read, and
                                  estimate its documents and days; collects nothing
-    lawc compare <source> --route R [--record [--remove-dropped] [--dry-run]]
+    lawc compare <source> --route R [--record [--remove-dropped DOCUMENT ...] [--dry-run]]
                                  compare a route's list with the published documents:
                                  what is missing, what is gone and why, and what cannot
                                  be collected; collects nothing (docs/collectors.md §8).
@@ -354,8 +354,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     compare.add_argument(
         "--remove-dropped",
-        action="store_true",
-        help="with --record: also remove the notices of what the source seems to have dropped",
+        nargs="+",
+        default=(),
+        metavar="DOCUMENT",
+        help="with --record: remove the notices of these documents, which an earlier comparison "
+        "named as `dropped`, when the source still does not offer them",
     )
     compare.add_argument(
         "--dry-run", action="store_true", help="with --record: print what it would write"
@@ -848,7 +851,7 @@ async def _compare(args: argparse.Namespace, settings: Settings) -> int:
     environment = open_environment(settings)
     try:
         result = await compare_route(
-            environment, source, args.route, recording, remove_dropped=args.remove_dropped
+            environment, source, args.route, recording, remove=args.remove_dropped
         )
     except NothingCollectedError as error:
         _error(str(error))
