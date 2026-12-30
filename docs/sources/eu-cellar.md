@@ -651,8 +651,10 @@ is `<CELLAR work id>.<language>`.
 | consolidated texts in force | 51 | 2026-12-29 | 46,846 | 46,632 |
 
 Run 55 (2026-12-30) then corrected 27,700 published documents after the reader's fixes
-(section 4.5). A recount that day read every stored Formex file of the backfill again and found
-@@RECOUNT@@.
+(section 4.5). A recount that day read 158,036 Formex files from before run 51 again with the
+corrected reader. 158,024 documents are equal, provision by provision. The other 12, of 3 acts
+(32017R1486, 32015R0523 and 32015R0864), keep an older text, because the reader now refuses their
+files.
 
 **The catch-up.** The parts end on different days, so these runs read what changed since:
 

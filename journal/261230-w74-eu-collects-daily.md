@@ -12,7 +12,7 @@ John decided on 2026-12-29: the EU goes on daily without asking again, once the 
 
 - **Every catch-up run is published and checked:** runs 58, 59, @@RUNS OF THE WINDOWS@@ and @@N@@. None was held, and none met a 403, a 429 or a bot check. In run 59 CELLAR answered HTTP 500 often enough that the pace went from 40 to 20 requests a minute for an hour, as it should.
 - **The start of the first scheduled run** is @@SINCE@@: run @@N@@'s start less 48 hours, read from the live database after that run. Before it, the last publishable run that was no backfill was run 4 of 2026-12-17.
-- **The recount.** Every Formex file of the backfill was read again with today's reader and compared, provision by provision, with the hashes in the database: @@RECOUNT@@. The 34,563 documents of run 55 were also compared text by text. 335 differ from what was staged, all through the storage's own clean-up (Unicode form, invisible characters).
+- **The recount.** Every Formex file of the backfill was read again with today's reader and compared, provision by provision, with the hashes in the database: 158,024 of 158,036 are equal. The other 12, of 3 acts, keep an older text, because today's reader refuses their files. The rest of the 211,920 published EU documents were read by today's reader in runs 51, 55, 58 and 59. The 34,563 documents of run 55 were also compared text by text. 335 differ from what was staged, all through the storage's own clean-up (Unicode form, invisible characters).
 
 ## 3. The points that waited for the switch-on
 
@@ -20,7 +20,8 @@ John decided on 2026-12-29: the EU goes on daily without asking again, once the 
 | --- | --- |
 | Re-read run 7's failures first, because daily runs can block a re-read (W41) | done: run 43 read them again, and 341 were published. eu_cellar never withdraws, so its daily runs cannot block a re-read |
 | Works whose CELEX number or text formats are missing in CELLAR's answer for a time | done: the look-back (W71) |
-| Consolidated texts without exactly one base CELEX number | @@BASE@@ |
+| Consolidated texts without exactly one base CELEX number: count them | done: 1 of 15,245 in force, 02021D0512-20231227 (`lawc compare`, 2026-12-29). It is not collected, and each run counts such works as `no_base_act` |
+| A metadata answer that reaches the endpoint's 10,000 rows may be cut short | done: the collector asks for that batch again in two halves |
 | The time of a mass re-ingestion in §7 (W19) | done: §7 says 32 hours since W55 |
 
 ## 4. What stays open
