@@ -78,6 +78,11 @@ cron = "15 7 * * *"
 timezone = "Europe/Amsterdam"
 overlap_hours = 48
 initial_lookback_days = 2
+# W71: a work's text formats or CELEX number can be missing from CELLAR's answers for days,
+# and its modification date does not move when they return. So each run also reads the works
+# changed in these days again, and collects the documents that are not stored yet
+# (docs/sources/eu-cellar.md §3.1). The longest gap seen was 5 days.
+look_back_days = 14
 
 [health]
 volume_min = 0

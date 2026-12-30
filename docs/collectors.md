@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W61c: [the cancelled runs](../tests/runs/test_cli_cancel.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py); W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py); W55: [the count](../tests/collectors/eu_cellar/test_cellar_count.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W61c: [the cancelled runs](../tests/runs/test_cli_cancel.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py); W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -28,6 +28,8 @@
 | `lawc.runs.reuse` | `lawc backfill --reuse-run`: a backfill that died, run again with the files it stored (section 6.3) |
 | `lawc.runs.rates` | what `lawc rates` shows and changes, and the gauge of closed portals (section 8) |
 | `lawc.runs.compare` | `lawc compare`: a route's list against what is published (section 8) |
+| `lawc.runs.look_back` | a daily run's second look at works that changed some time ago (section 6.5) |
+| `lawc.runs.failures` | what earlier runs of a source could not collect, from their rows |
 | `lawc.runs.locking`, `lawc.runs.fetch_state` | the per-source run lock; fetch state and raw rows in Postgres |
 | `lawc.runs.jobs`, `lawc.runs.worker` | the procrastinate app, the periodic jobs, the worker process |
 | `lawc.cli` | the `lawc` command, also the image's entry point |
@@ -79,6 +81,7 @@ cron = "0 3 * * *"                 # five fields, checked by croniter
 timezone = "Europe/Amsterdam"
 overlap_hours = 48                 # each run looks back this far past the last one
 initial_lookback_days = 2          # how far the first run looks back
+look_back_days = 14                # read works changed in these days again (section 6.5); default 0
 
 [health]                           # baselines for the health checks (W10)
 volume_min = 0
@@ -168,6 +171,11 @@ A collector may also implement `ComparesWorks`, which adds to `CountsWorks` what
 by page, what a run would collect of each work, and why a work is not in the list. Only
 eu_cellar's two in-force routes can be compared
 ([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)).
+
+A collector may implement `LooksBack`: `look_back(since)` yields the works changed since a day, in
+batches, without those its `discover` read already, and an alias that names each document's work also
+when the source moves it. The run then collects what is not stored yet
+(section 6.5). Only eu_cellar does.
 
 `emits_withdrawals` is a class attribute, true by default. A source with no signal for a
 withdrawal at all sets it to false (eu_cellar only). It is a promise, and the run holds the
@@ -273,6 +281,7 @@ green.
    and the run puts its integrity into the document's `expression.metadata["integrity"]`
    (`with_integrity`) before the sink, so the staged document and the published
    expression's `source_metadata` keep it. `parse` never sees it.
+   Then a run that is not a backfill looks back, if the source asks for it (section 6.5).
 7. It finishes the row in one update: `status`, `finished_at`, the counts,
    `schema_versions`, `stats` and `error`.
 
@@ -320,6 +329,9 @@ primary succeeds, the window starts at the source's first run ever.
 | `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
 | `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256`. A character Postgres cannot store is written as `\ufffd` |
 | `failed_snapshots` | every `parse` and `invalid_document` failure, up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
+| `failed_expressions` | every failure of a document with an `expression_native_id`, up to 10,000: `[expression_native_id, stage, digest]`. The stage is `too_large` for a file over the download limit. The digest is of what was read: the format and the source's description (section 6.5) |
+| `skipped` | works that discovery left out, per reason. Only for a collector that counts them (`BaseCollector.skipped`; eu_cellar), so a missing key does not mean none |
+| `look_back` | only when the source looks back: what it did (section 6.5) |
 | `reparse_of`, `reparse` | only for a re-parse: the run it re-parsed, and its pairing and `--all` counts (section 6.1) |
 | `reuse` | only for a rerun with `--reuse-run`: the run whose files it took, and how many (section 6.3) |
 | `corrects` | only for a correction with `--expressions`: how many documents and stored answers it read, and what it could not read (section 6.4) |
@@ -346,7 +358,7 @@ warning log line, the `lawc_run_schema_drift_total{source,schema_version}` count
 out-of-scope collection or class, or an item with no text in a collected language, count in
 `lawc_collector_skipped_items_total{source,reason,collection}`. The counter lives in
 `lawc.collectors.metrics` so every source shares one registration; `nl_op` and
-`eu_cellar` count into it. Skips are not failures and do not appear in `run.stats`.
+`eu_cellar` count into it. Skips are not failures. eu_cellar's are also in `run.stats.skipped`.
 
 ### 6.1 Re-parsing a run's failures (`lawc reparse`)
 
@@ -740,6 +752,67 @@ documents again.
 **Collectors.** It needs `DescribesFromStorage` (`collectors/base.py`): `described_works` says
 which works a stored answer describes, and `described_documents` makes their references from
 it. Only eu_cellar has it ([eu_cellar §4.5](sources/eu-cellar.md#45-correcting-published-documents-w59)).
+
+### 6.5 The look-back
+
+A source can describe a work incompletely, or fail to send its file, and never announce that it is
+complete. After `overlap_hours` no run would ask again. With `look_back_days` set, each run except a
+backfill reads the works changed in those days again after its normal documents, and collects every
+document that **has no row** (`lawc.runs.look_back`). It withdraws nothing.
+
+**It leaves out:**
+
+- A document with a row, also a withdrawn one, and every document of a withdrawn work.
+- What this run tried already.
+- A document that a run of the last `look_back_days` + 2 days **refused**, whatever the run's kind or
+  verdict, as long as the source describes it the same way: the same format and the same metadata
+  (`failed_expressions`). An incomplete description can cause a refusal, and the complete one is then
+  tried. After a fix of the reader, collect the work by hand (`lawc backfill --works`): `lawc reparse`
+  does not take a daily run.
+- A document of a work that is published **under another id**. The source moved it, and collecting it
+  would open a second work beside the published one. It is counted and named (`other_work`).
+- A document that would keep the whole run back: a required field blank over the health limit
+  (`blank_field`), or a schema version that `source.toml` does not name (`schema_drift`, before the file
+  is read). It counts as a refusal. For such a version the run logs a warning and names it in
+  `look_back.schema_drift`.
+
+**The order:** the oldest changes first. A document whose download failed in an earlier run comes after
+all others, the one tried longest ago first.
+
+**It ends early** at the first of these, and the rest waits for the next run:
+
+- **1,000 documents**, about an hour at the EU's pace;
+- **90 minutes**, checked before each download;
+- **10 failed downloads in a row**, an outage: each can take many seconds of retries, and the day's
+  documents wait for the look-back. An answer that the file does not exist (404, 406 or 410) neither
+  counts nor starts the count again.
+
+**The verdict** is about the normal documents. The look-back's volume, failures, request outcomes, blank
+fields and schema versions stay apart, so it can neither hide a quiet feed nor keep back a good day. Only
+the share of changed works counts, because its documents are published with the rest.
+
+**When it fails**, or the source asks for a long pause, the run goes on with what it has, says why in
+`look_back.error` and logs a warning. A document whose data the database refuses fails alone. Four things end the run as they always do: a refusal or bot check
+(nothing is published), a lost lock, an absent database and a stop by hand. It does not start when the
+normal part broke off.
+
+**After a held run** the next run finds the same documents again, because they have no row yet. If both
+are released, the second changes nothing: a document with the same text is not published twice.
+
+`stats.look_back`:
+
+| Key | Value |
+| --- | --- |
+| `since`, `works`, `skipped` | the first day, the works read, and those without a document per reason |
+| `found` | documents without a row: those tried, `refused_before`, `other_work` and `documents_waiting` |
+| `collected`, `failed`, `failures` | what was tried, and the failures by stage |
+| `refused_before` | left out, because a run refused it as it is described now |
+| `other_work`, `other_work_documents` | left out, because its work is published under another id; the first 50 by name |
+| `documents_waiting`, `works_waiting` | for the next run: documents found and not tried, and works not read |
+| `fetch_outcomes` | its requests by outcome. A refusal (`blocked`) counts for the run too |
+| `failed_documents`, `failed_snapshots`, `failed_expressions` | as for the run itself |
+| `schema_drift` | only when it left out files for it: the undeclared versions, counted |
+| `error` | only when it ended early: why. Also there when it ended the run |
 
 ## 7. Scheduling, locking and the job queue
 

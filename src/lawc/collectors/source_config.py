@@ -48,6 +48,9 @@ class Schedule(BaseModel):
       on the primary route minus this overlap, so a late-published change is not missed
       (the NL event files are read for D-1 and D-2).
     - `initial_lookback_days`: how far back the very first run looks.
+    - `look_back_days`: after its normal documents, a run also reads the works changed in
+      these last days, and collects each document that is not stored yet
+      (`lawc.runs.look_back`). 0, the default: it does not.
     """
 
     model_config = _STRICT
@@ -56,6 +59,7 @@ class Schedule(BaseModel):
     timezone: str = "UTC"
     overlap_hours: float = Field(default=48.0, ge=0)
     initial_lookback_days: int = Field(default=2, ge=1)
+    look_back_days: int = Field(default=0, ge=0, le=60)
 
     @field_validator("cron")
     @classmethod

@@ -70,7 +70,13 @@ def toy() -> RegisteredSource:
     return load_source_package(TOY_DIR)
 
 
-def toy_document(native_id: str, *, schema: str = "toy-1", text: str = "Tekst.") -> bytes:
+def toy_document(
+    native_id: str,
+    *,
+    schema: str = "toy-1",
+    text: str = "Tekst.",
+    aliases: dict[str, str] | None = None,
+) -> bytes:
     """A toy document's bytes."""
     body: dict[str, Any] = {
         "schema": schema,
@@ -79,6 +85,7 @@ def toy_document(native_id: str, *, schema: str = "toy-1", text: str = "Tekst.")
         "language": "nl",
         "title": f"Wet {native_id}",
         "valid_from": "2026-01-01",
+        "aliases": aliases or {},
     }
     if schema == "toy-2":
         body["sections"] = [{"nr": "1", "kop": None, "body": text}]
