@@ -155,4 +155,4 @@ backfill is published:
 | --- | --- | --- | --- | --- |
 | NL consolidated legislation (BWB) | `nl_bwb` | event files, SRU, manifests with SHA-512 | W7 | on since 2026-12-21 ([nl_bwb §4.2](nl-bwb.md#42-the-backfill-and-the-switch-on)) |
 | NL national gazettes and parliamentary papers | `nl_op` | event files, repository SRU | W8 | on since 2026-12-24 ([nl_op §4.1](nl-op.md#41-the-backfill-and-the-switch-on)) |
-| EU legislation and Official Journal | `eu_cellar` | ingestion feed, SPARQL, content negotiation | W9 | on since @@DATE@@ ([eu_cellar §4.6](eu-cellar.md#46-the-backfill-and-the-switch-on-w74)) |
+| EU legislation and Official Journal | `eu_cellar` | ingestion feed, SPARQL, content negotiation | W9 | on since 2026-12-30 ([eu_cellar §4.6](eu-cellar.md#46-the-backfill-and-the-switch-on-w74)) |

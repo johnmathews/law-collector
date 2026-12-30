@@ -663,10 +663,12 @@ files.
   missing. They published 324 documents, 271 of them missing before.
 - **Run 61**: 2026/2673 and 2026/2563, the last 8 documents of run 7's window. CELLAR had no date for
   the start of their validity until then.
-- **@@RUNS OF THE WINDOWS@@**: the works changed from 2026-12-15 to 2026-12-29, through the `sparql`
-  route: @@DOCUMENTS@@ documents.
+- **Run 62** (2026-12-30): the works changed from 2026-12-15 to 2026-12-20, through the `sparql` route.
+  1,362 documents, none failed: 66 new, 54 with new metadata, the rest unchanged. Run 60 tried the
+  route first on one day, 2026-12-25: 8 documents, all unchanged.
+- **Run 63** (2026-12-30): the same from 2026-12-21 to 2026-12-29. @@FIGURES OF RUN 63@@
 - **Run @@N@@** (`lawc run eu_cellar --since 2026-12-29T00:00:00+00:00`): the same route as the daily
-  run, with the first look-back (section 3.1): @@FIGURES@@.
+  run, with the first look-back (section 3.1): @@FIGURES OF RUN N@@
 
 No request was blocked in any of them.
 
@@ -689,8 +691,8 @@ other series with a missing version, a newer one is published, or none at all.
 Nothing asks for them again until CELLAR changes the work, or until someone runs
 `lawc backfill --works` (section 4.3). The large ones need a change of the reader first.
 
-**The switch-on.** `enabled = true` from @@DATE@@: the worker runs `feed` at 07:15 Amsterdam time
-every day. The first scheduled run, on @@DATE+1@@, reads from run @@N@@'s start less 48 hours:
+**The switch-on.** `enabled = true` from 2026-12-30: the worker runs `feed` at 07:15 Amsterdam time
+every day. The first scheduled run, on 2026-12-31, reads from run @@N@@'s start less 48 hours:
 @@SINCE@@. A backfill does not move that start; run 4 of 2026-12-17 was the last publishable run
 that was none.
 
