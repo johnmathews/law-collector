@@ -296,8 +296,8 @@ happens when it fails are the same for every source: [collectors §6.5](../colle
 out for longer than 14 days. `lawc compare` can (section 4.4), except in the OJ C series, which is in
 neither of its lists.
 
-**The cost** is one metadata request per 40 works changed in the 14 days, expected to be about 50
-requests a day. No daily run has measured it yet.
+**The cost** is one metadata request per 40 works changed in the 14 days: 15 requests in run 64, for 524
+works.
 
 ## 4. Routes and backfill
 
@@ -661,17 +661,22 @@ files.
 
 - **Runs 58 and 59** (2026-12-30): the 88 works that failed in run 40 or that `lawc compare` listed as
   missing. They published 324 documents, 271 of them missing before.
-- **Run 61**: 2026/2673 and 2026/2563, the last 8 documents of run 7's window. CELLAR had no date for
-  the start of their validity until then.
+- **Run 61**: 2026/2673 and 2026/2563, the last 8 documents of run 7's window. CELLAR's
+  answers had held no date for the start of their validity before.
 - **Run 62** (2026-12-30): the works changed from 2026-12-15 to 2026-12-20, through the `sparql` route.
   1,362 documents, none failed: 66 new, 54 with new metadata, the rest unchanged. Run 60 tried the
   route first on one day, 2026-12-25: 8 documents, all unchanged.
 - **Run 63** (2026-12-30): the same from 2026-12-21 to 2026-12-29. 1,396 documents: 768 of
   203 new laws, 24 new versions, 3 corrected texts, 97 with new metadata, 504 unchanged. 28 more
-  failed, of 7 acts: CELLAR gives no date yet for the start of their validity. The look-back
-  (section 3.1) collects them once it does.
+  failed, of 7 acts whose dates were missing in CELLAR's answer. 5 of the 7 were published already,
+  with their dates.
 - **Run 64** (`lawc run eu_cellar --since 2026-12-29T00:00:00+00:00`): the same route as the daily
-  run, with the first look-back (section 3.1): @@FIGURES OF RUN 64@@
+  run, with the first look-back (section 3.1). 307 documents, none failed: 48 of 12 new laws, 5 new
+  versions, 19 with new metadata, 235 unchanged. The look-back read 524 works and found nothing new.
+- **Run 65** (2026-12-30): 5 new laws of 22 December by name, 20 documents. 2 of them are of run 63's
+  7 acts; run 63's lists had lacked the other 3.
+- **Run @@NN@@**: the daily route once more, on the code that keeps what an answer leaves out
+  (section 3.1), and the 6 laws whose details had suffered: @@FIGURES@@
 
 No request was blocked in any of them.
 
@@ -695,14 +700,14 @@ Nothing asks for them again until CELLAR changes the work, or until someone runs
 `lawc backfill --works` (section 4.3). The large ones need a change of the reader first.
 
 **The switch-on.** `enabled = true` from 2026-12-30: the worker runs `feed` at 07:15 Amsterdam time
-every day. The first scheduled run, on 2026-12-31, reads from run 64's start less 48 hours:
-2026-12-28 14:47 CET. A backfill does not move that start; run 4 of 2026-12-17 was the last publishable run
+every day. The first scheduled run, on 2026-12-31, reads from run @@NN@@'s start less 48 hours:
+@@START@@. A backfill does not move that start; run 4 of 2026-12-17 was the last publishable run
 that was none.
 
 **A later re-parse stays possible.** This collector never withdraws, so its daily runs never close
 the way to `lawc reparse` (section 4.2), as they do for nl_bwb and nl_op.
 
-**The stale alert** counts from the end of the latest publishable run, run 64's:
+**The stale alert** counts from the end of the latest publishable run, run @@NN@@'s:
 `law-collector: source stale` would fire 36 hours later, after the first scheduled run.
 
 ## 5. From a Formex or XHTML file to a document
