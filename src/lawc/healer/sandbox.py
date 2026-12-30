@@ -211,8 +211,6 @@ class GateCall:
             raise GateRefusedError(msg) from None
 
     async def _until(self, expected: str) -> None:
-        if self.ended is not None:
-            return
         message = await wire.receive(self._reader)
         if message is None:
             msg = "it closed the connection"
@@ -221,9 +219,7 @@ class GateCall:
         if event.get("event") == "refused":
             msg = f"the agent gate refused: {str(event.get('why'))[:1000]}"
             raise GateRefusedError(msg)
-        if event.get("event") == "ended":
-            self.ended = event
-        elif event.get("event") != expected:
+        if event.get("event") != expected:
             msg = f"it said {str(event.get('event'))[:40]!r}"
             raise wire.WireError(msg)
 
@@ -412,10 +408,9 @@ class Sandbox:
                 asyncio.timeout(self.config.timeout_seconds + GATE_MARGIN),
                 GateCall.ask(self.config.gate_socket, ask, request.bundle_dir) as call,
             ):
-                if call.ended is None:
-                    channel = _Channel(call, tools, on_step)
-                    await channel.send(self.start_message(request))
-                    await channel.serve()
+                channel = _Channel(call, tools, on_step)
+                await channel.send(self.start_message(request))
+                await channel.serve()
                 await call.finish()
                 ended = call.ended
         except TimeoutError:

@@ -37,8 +37,10 @@ socket is as good as root on the server, so the worker should not have it.
   last line, and otherwise starts nothing, at no cost. At first that used up one of the incident's two attempts,
   as did a missing image: two deploys later nobody would have repaired it. Whatever fails before the runner starts
   is a refusal now, and the attempt is given back.
-- **Empty files cost memory.** 3,800 of them, each in deep folders, ended the gate. Each file and folder counts as
-  4 KiB now.
+- **Files and folders cost memory, also empty ones.** 3,800 empty files in deep folders ended the gate, and so did 14,000
+  small files on a server without swap, as ours is. A limit on their size did not help enough: 690 files in 16,000
+  folders still ended it once in four times. So there is one limit now: 2,000 files and folders together. A real
+  bundle has about 300.
 - **A client that never reads kept its connection.** It is cut off after 2 seconds.
 - **A stop during a start could leave a container.** The gate now waits until Docker has made it.
 - **"Off" by hand does not last** on the home server: its role writes the files again at the next run. The

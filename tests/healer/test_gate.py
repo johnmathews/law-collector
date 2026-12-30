@@ -24,8 +24,11 @@ from typing import Any
 
 import pytest
 
+import lawc.healer
+from lawc.collectors.registry import Registry
 from lawc.config import GateSettings
 from lawc.healer import wire
+from lawc.healer.bundle import MAX_EVIDENCE_FILES, collect_repo
 from lawc.healer.containers import (
     ContainerConfig,
     Containers,
@@ -325,17 +328,8 @@ async def test_files_that_do_not_belong_in_the_folder_are_refused(
     assert after == before
 
 
-async def test_too_many_files_are_refused(tmp_path: Path) -> None:
-    reader = asyncio.StreamReader()
-    for n in range(4):
-        head = json.dumps({"path": f"f{n}", "size": 0}).encode()
-        reader.feed_data(b"F" + len(head).to_bytes(4) + head)
-    with pytest.raises(wire.WireError, match="more than 3 files"):
-        await wire.receive_files(reader, tmp_path / "new", max_files=3)
-
-
 @pytest.mark.parametrize("deep", [True, False])
-async def test_small_files_and_folders_count_as_what_they_take(tmp_path: Path, deep: bool) -> None:
+async def test_files_and_folders_have_one_limit_together(tmp_path: Path, deep: bool) -> None:
     """Empty files in many folders took all of the gate's memory within seconds."""
     reader = asyncio.StreamReader()
     for n in range(500):
@@ -344,8 +338,8 @@ async def test_small_files_and_folders_count_as_what_they_take(tmp_path: Path, d
         reader.feed_data(b"F" + len(header).to_bytes(4, "big") + header)
     reader.feed_data(b"Z" + bytes(4))
     # 500 files in 500 folders, or in 23 each.
-    with pytest.raises(wire.WireError, match="larger than"):
-        await wire.receive_files(reader, tmp_path / "in", max_bytes=999 * 4096)
+    with pytest.raises(wire.WireError, match="more than 999 files and folders"):
+        await wire.receive_files(reader, tmp_path / "in", max_files=999)
     made = sum(len(folders) + len(files) for _, folders, files in os.walk(tmp_path / "in"))
     assert made <= 999
 
@@ -686,6 +680,22 @@ async def test_a_proxy_that_cannot_say_what_it_cost_starts_no_session(
     assert len(docker.started) == 1  # the proxy only
 
 
+async def test_an_end_before_the_start_is_a_refusal(tmp_path: Path, make_gate: Make) -> None:
+    """Whatever a gate says instead of "started": no runner ran."""
+    here = make_gate(Recorder())
+
+    async def odd(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        for event in ("accepted", "ended"):
+            await wire.send_json(writer, wire.EVENT, {"event": event, "error": "no proxy"})
+        await reader.read()
+        writer.close()
+
+    async with await asyncio.start_unix_server(odd, here.socket):
+        with pytest.raises(GateRefusedError, match="did not start it"):
+            async with asyncio.timeout(10):
+                await worker(here).run(session(tmp_path), _sandbox.FakeTools())
+
+
 async def test_a_refusal_after_the_start_is_not_free(tmp_path: Path, make_gate: Make) -> None:
     """The worker counts $0 only when nothing started."""
     here = make_gate(Recorder())
@@ -716,6 +726,29 @@ async def test_a_runner_that_docker_cannot_start_is_a_session_and_is_counted(
     assert result.status is SessionStatus.FAILED and "too many open files" in result.detail
     assert result.spent_usd is not None and result.spent_usd > 0
     assert result.spent_usd == here.ledger.month_usd()
+
+
+async def test_as_many_files_as_a_bundle_needs_and_no_more(make_gate: Make) -> None:
+    """Thousands of files get the gate killed for its memory on a server without swap."""
+    docker = Recorder("print('{}')")
+    here = make_gate(docker)
+    async with here.running() as socket:
+        for count, what in ((2000, "ended"), (2001, "refused")):
+            files = [(wire.FILE, {"path": f"f{n}", "size": 0}) for n in range(count)]
+            answer = await say(socket, (wire.REQUEST, REPAIR), *files, (wire.FILES_END, b""))
+            assert answer["event"] == what, answer
+        assert answer["why"] == "more than 2000 files and folders"
+    assert len(docker.started) == 2  # one session's proxy and runner
+
+
+def test_a_real_bundle_is_far_below_the_gate_s_limit() -> None:
+    package = Path(lawc.healer.__file__).parents[1]
+    for source in Registry.discover():
+        files, _ = collect_repo(package, source)
+        folders = {folder for file in files for folder in Path(file).parents}
+        # Beside the code: the evidence, twice at most, and a few files that describe it.
+        most = len(files) + len(folders) + 2 * MAX_EVIDENCE_FILES + 10
+        assert most < wire.MAX_FILES / 4, source.key
 
 
 async def test_a_count_that_cannot_be_read_starts_no_session(

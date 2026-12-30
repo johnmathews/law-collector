@@ -31,9 +31,9 @@ Closing the connection ends the session. The messages are in `lawc.healer.wire`.
   (`lawc.healer.containers`). A request with any other field is refused.
 - **The money.** The cap of a session, the model and the path of the key's file are the gate's
   settings. The gate cannot read that file: only the proxy's user can.
-- **The files.** At most 65 MiB and 20,000 of them, unpacked in a folder of the gate's own. Each file and
-  each folder counts as at least 4 KiB, because an empty one takes memory too. Links and paths that lead
-  out of the folder are refused.
+- **The files.** At most 65 MiB, and at most 2,000 files and folders together: a real bundle has about 300, and an
+  empty one takes memory too. They are unpacked in a folder of the gate's own. Links and paths that lead out of
+  it are refused.
 - **One at a time.** A second request is refused, and at most 16 connections may be open. One that does not
   read its answer is cut off after 2 seconds.
 
