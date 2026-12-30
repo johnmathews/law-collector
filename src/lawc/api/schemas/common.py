@@ -18,6 +18,8 @@ from lawc.api.errors import INVALID_REQUEST, ProblemError
 from lawc.api.provenance import Provenance
 from lawc.collectors.source_config import SourceConfig
 from lawc.db import models as db
+from lawc.db.models import missing as db_missing
+from lawc.db.models.missing import MissingReason
 
 # --- invalid parameters ------------------------------------------------------------ #
 
@@ -284,6 +286,48 @@ UNAPPLIED_EFFECTS = (
 )
 
 
+class MissingVersion(BaseModel):
+    """A version that the source lists and law-collector does not have (W75)."""
+
+    language: str = Field(description="Its language, ISO 639-1.")
+    valid_from: date = Field(description="First day the version is valid.")
+    name: str | None = Field(
+        description="What the source calls the version (a CELEX number), to find it there."
+    )
+    reason: MissingReason = Field(
+        description="Why it is missing: `not_readable` (the file is too large, or could not be "
+        "read), `not_delivered` (the source lists it and did not give the file) or "
+        "`not_collected` (no run has tried it yet)."
+    )
+
+    @classmethod
+    def of(cls, missing: db_missing.MissingVersion) -> Self:
+        return cls(
+            language=missing.language,
+            valid_from=missing.valid_from,
+            name=missing.name,
+            reason=missing.reason,
+        )
+
+
+MISSING_VERSIONS = (
+    "Versions in the same language that law-collector knows of and does not have, newer than "
+    "the text shown and valid from a day up to the date asked for, oldest first: the text "
+    "shown is then not the law as it stands. Empty means that none is known, not that there "
+    "is none."
+)
+NEWEST_MISSING_VERSION = (
+    "At most one: the newest version in the same language that law-collector knows of and does "
+    "not have, newer than the version shown. The work itself names them all. Empty means that "
+    "none is known, not that there is none."
+)
+ALL_MISSING_VERSIONS = (
+    "Every version of the work that law-collector knows of and does not have, by language, "
+    "then validity start, future ones included. Empty means that none is known, not that "
+    "there is none."
+)
+
+
 class WorkItem(BaseModel):
     """A work in a list, with the version it is listed by."""
 
@@ -293,6 +337,7 @@ class WorkItem(BaseModel):
         "names it; null only when no version is left to serve."
     )
     unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+    missing_versions: list[MissingVersion] = Field(description=NEWEST_MISSING_VERSION)
 
 
 class WorkList(BaseModel):

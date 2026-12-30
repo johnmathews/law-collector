@@ -5,7 +5,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from lawc.api.schemas.common import UNAPPLIED_EFFECTS, UnappliedEffect, Version, Work
+from lawc.api.schemas.common import (
+    UNAPPLIED_EFFECTS,
+    MissingVersion,
+    UnappliedEffect,
+    Version,
+    Work,
+)
 
 
 class DiffSide(BaseModel):
@@ -80,3 +86,9 @@ class WorkDiff(BaseModel):
         "`from`'s order."
     )
     unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+    missing_versions: list[MissingVersion] = Field(
+        description="Versions in the same language that law-collector knows of and does not "
+        "have, and that were valid on `from` or on `to` instead of the text compared, or came "
+        "between that text and the date: the diff may then miss or misdate a change. Empty "
+        "means that none is known, not that there is none."
+    )
