@@ -184,20 +184,25 @@ class Gate:
         except (RefusedError, wire.WireError, TimeoutError) as error:
             await self._refuse(writer, str(error) or "no request came")
             return
+        refused, ended = None, {}
         try:
             async with self._docker:
                 ended = await self._work(ask, reader, writer)
         except (RefusedError, wire.WireError) as error:
-            await self._refuse(writer, str(error))
-            # The worker may still be sending: closing now could lose it the answer.
-            with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(ASK_SECONDS):
-                    while await reader.read(65536):
-                        pass
-            return
+            refused = str(error)
         finally:
+            # `_work` has removed and counted everything. Free before the answer goes out: the
+            # worker may ask again at once, and one that does not hang up holds up nobody.
             self._working = False
-        await self._say(writer, {"event": "ended", **ended})
+        if refused is None:
+            await self._say(writer, {"event": "ended", **ended})
+            return
+        await self._refuse(writer, refused)
+        # The worker may still be sending: closing now could lose it the answer.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(ASK_SECONDS):
+                while await reader.read(65536):
+                    pass
 
     async def _say(self, writer: asyncio.StreamWriter, message: dict[str, Any]) -> None:
         """Tell the worker; one that does not listen is taken for gone."""
