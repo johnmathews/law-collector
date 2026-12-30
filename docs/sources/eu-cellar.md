@@ -552,8 +552,8 @@ from the file (`stored_snapshot_ref`: a ZIP is `fmx4`, anything else `xhtml`), a
 would.
 
 **Run 7's window is done.** Run 43 (2026-12-27) read its failures again and published 341
-documents, 298 of them paired by key. The other 16, whose metadata had no date at first, came in with
-runs 59 and 61.
+documents, 298 of them paired by key. The other 16, which had no stored
+file to pair with, came in with runs 59 and 61.
 
 ### 4.3 Collecting named works (W51)
 
