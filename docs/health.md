@@ -549,7 +549,7 @@ seconds. All are gauges, but for the two in `_total`, which Postgres counts:
 
 | Metric | Type | Labels | Value |
 | --- | --- | --- | --- |
-| `lawc_http_requests_total` | counter | `surface`, `answer` | requests answered, by class of answer (`2xx` to `5xx`). Each is there from the start, at 0, so that the first failure after a deploy shows |
+| `lawc_http_requests_total` | counter | `surface`, `answer` | requests answered, by class of answer (`2xx` to `5xx`). Each is there from the start, at 0, so that the first failure after a deploy shows. The worker has them too, always 0: a query needs `role="api"` |
 | `lawc_http_request_duration_seconds` | histogram | `surface` | the time to the end of the answer, with what a slow caller needs to send or receive (`lawc_http_request_duration_seconds_bucket` in a query) |
 
 - **A program is known by its connection's name.** The `lawc` command sets `PGAPPNAME` to `lawc

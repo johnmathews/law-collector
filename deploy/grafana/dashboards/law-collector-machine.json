@@ -1212,7 +1212,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(lawc_http_requests_total{surface=\"API\", answer=~\"[23]xx\"}[5m])) * 60",
+          "expr": "sum(rate(lawc_http_requests_total{role=\"api\", surface=\"API\", answer=~\"[23]xx\"}[5m])) * 60",
           "legendFormat": "API",
           "refId": "A",
           "instant": false,
@@ -1223,7 +1223,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(lawc_http_requests_total{surface=\"web app\", answer=~\"[23]xx\"}[5m])) * 60",
+          "expr": "sum(rate(lawc_http_requests_total{role=\"api\", surface=\"web app\", answer=~\"[23]xx\"}[5m])) * 60",
           "legendFormat": "web app",
           "refId": "B",
           "instant": false,
@@ -1234,7 +1234,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(lawc_http_requests_total{surface=\"website\", answer=~\"[23]xx\"}[5m])) * 60",
+          "expr": "sum(rate(lawc_http_requests_total{role=\"api\", surface=\"website\", answer=~\"[23]xx\"}[5m])) * 60",
           "legendFormat": "website",
           "refId": "C",
           "instant": false,
@@ -1245,7 +1245,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(lawc_http_requests_total{surface!=\"check\", answer=\"4xx\"}[5m])) * 60",
+          "expr": "sum(rate(lawc_http_requests_total{role=\"api\", surface!=\"check\", answer=\"4xx\"}[5m])) * 60",
           "legendFormat": "refused (4xx)",
           "refId": "D",
           "instant": false,
@@ -1256,7 +1256,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum(rate(lawc_http_requests_total{surface!=\"check\", answer=\"5xx\"}[5m])) * 60",
+          "expr": "sum(rate(lawc_http_requests_total{role=\"api\", surface!=\"check\", answer=\"5xx\"}[5m])) * 60",
           "legendFormat": "failed (5xx)",
           "refId": "E",
           "instant": false,
@@ -1389,7 +1389,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(lawc_http_request_duration_seconds_bucket{surface!=\"check\"}[5m])))",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(lawc_http_request_duration_seconds_bucket{role=\"api\", surface!=\"check\"}[5m])))",
           "legendFormat": "half within",
           "refId": "A",
           "instant": false,
@@ -1400,7 +1400,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(lawc_http_request_duration_seconds_bucket{surface!=\"check\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(lawc_http_request_duration_seconds_bucket{role=\"api\", surface!=\"check\"}[5m])))",
           "legendFormat": "95% within",
           "refId": "B",
           "instant": false,
