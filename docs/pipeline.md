@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([left out](../tests/pipeline/test_apply_unstated.py), [missing](../tests/pipeline/test_missing_versions.py)); 2026-12-29 ([holds](../tests/pipeline/test_verdicts.py), [refusals](../tests/runs/test_refused_documents.py), [e2e](../tests/e2e/test_no_false_changes.py), [restores](../tests/pipeline/test_apply_restore.py), [memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([marks](../tests/health/test_health_triage.py)); 2026-12-30 ([left out](../tests/pipeline/test_apply_unstated.py)); 2026-12-29 ([holds](../tests/pipeline/test_verdicts.py), [refusals](../tests/runs/test_refused_documents.py), [e2e](../tests/e2e/test_no_false_changes.py), [restores](../tests/pipeline/test_apply_restore.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -205,6 +205,10 @@ summary covers the whole run. It is `false` for a run that was not applied, whos
 counts are 0 because they are not known (`published_works` still is), and for one whose
 apply failed part-way. Runs judged before this
 was added on 2026-12-25 have no `computed`.
+
+A verdict can also carry `marks`: what else the run's row must say, as keys of `run.stats`.
+The publish writes them with the verdict. The health rules use them for short runs and for
+starts ([health §4](health.md#4-did-the-run-get-everything)).
 
 Metrics follow the stored verdict. After the transaction commits, and only then,
 `publish_run` and `release_run` count the verdict (`lawc_pipeline_verdicts_total`) and
