@@ -360,6 +360,8 @@ class _Tally:
     a web page: they say nothing about what the source lacks (`Signals.transient`)."""
     no_such_file: int = 0
     """The failed downloads that a working portal answered with `NO_SUCH_FILE`."""
+    not_acceptable: int = 0
+    """Of those, the 406s that the fetch layer counts as an `error`."""
     blanks: dict[str, list[int]] = field(default_factory=dict)
     progress_logged: int = 0
     still_ours: Callable[[], Awaitable[None]] | None = None
@@ -580,6 +582,7 @@ class _Tally:
             self._set_aside(collector, before, but=result.outcome)
             self.fail("fetch", error.ref or ref, str(error))
             self.no_such_file += result.status in NO_SUCH_FILE
+            self.not_acceptable += result.status == 406 and result.outcome is FetchOutcome.ERROR
             if result.outcome is FetchOutcome.BLOCKED:  # the host is closed: stop at once
                 host = urlsplit(result.final_url).hostname or ""
                 raise HostClosedError(host, str(error)) from error
@@ -908,6 +911,8 @@ def _stats(
             stats["web_pages"] = http.web_pages
     if tally.set_aside:
         stats["outcomes_set_aside"] = dict(tally.set_aside)
+    if tally.not_acceptable:
+        stats["not_acceptable"] = tally.not_acceptable
     drift = tally.drift()
     if drift:
         stats["schema_drift"] = {

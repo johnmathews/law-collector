@@ -61,4 +61,5 @@
 - **`lawc reparse` reads a stored file again that a reader took for a web page.** After the reader learns a new
   format, nothing is downloaded twice.
 - **Of a document only the last answer counts,** so a 404 for one format and a 503 for the other is a passing
-  failure.
+  failure. A 406 is none: when every document got a 404 and then a 406, no incident opened. It counts with the
+  404s now, also when both formats got a 406, which never opened one before.

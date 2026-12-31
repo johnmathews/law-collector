@@ -99,6 +99,17 @@ def test_a_404_for_one_format_is_no_loss_when_the_document_came_in_another(
     assert triage(assess(review, Baseline()), review).transient
 
 
+@pytest.mark.parametrize(("refused", "passing"), [(10, True), (15, False), (30, False)])
+def test_a_406_counts_as_a_file_that_does_not_exist(
+    make_review: "MakeReview", make_stats: "MakeStats", refused: int, passing: bool
+) -> None:
+    """The fetch layer calls it an `error`, which would look passing."""
+    stats = make_stats(documents=70, failures={"fetch": 30}, outcomes={"ok": 70, "error": 30})
+    stats["not_acceptable"] = refused
+    review = make_review(parsed=70, failed=30, stats=stats)
+    assert triage(assess(review, Baseline()), review).transient is passing
+
+
 def test_documents_that_are_gone_still_count_beside_web_pages(
     make_review: "MakeReview", make_stats: "MakeStats"
 ) -> None:

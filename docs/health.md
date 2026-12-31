@@ -243,7 +243,8 @@ outnumber its `not_found` and `gone` ones and no document failed a hash or host 
 when its download went well and the reader recognised the page: the source is collected again, and no incident
 opens. So a new format of the EU, which its reader cannot tell from a web page, sends an alert and starts no
 repair session. **Of a document only the last answer counts:** a 404 for one format says nothing when the document came in
-another, or when that one got a 503 (`stats.outcomes_set_aside`).
+another, or when that one got a 503 (`stats.outcomes_set_aside`). **A 406 as the last answer counts with the
+404s** (`stats.not_acceptable`), though its fetch outcome is `error`: the portal works and has no such file.
 **A page in place of a document does not excuse a run that failed.** Only the answers to its lists, and passing
 errors of its documents, do: a list with a new layout opens an incident, whatever pages came beside it.
 A run that did not complete because it was stopped (section 2) is transient whatever its

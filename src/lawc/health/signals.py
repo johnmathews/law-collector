@@ -127,6 +127,9 @@ class Signals:
     """Of the run's normal part: the documents that ended in one."""
     set_aside: Mapping[str, int] = field(default_factory=dict)
     """Of `outcomes`, those of documents that came in another format or ended in a web page."""
+    not_acceptable: int = 0
+    """The documents whose last answer was a 406, which `outcomes` counts as an `error`: the
+    portal works and has no such file."""
     web_page: str | None = None
     """The reason of the first web page among the named failures."""
     refusal: str | None = None
@@ -160,11 +163,11 @@ class Signals:
 
     @property
     def transient_outcomes(self) -> int:
-        return self._of_failed_documents(TRANSIENT_OUTCOMES)
+        return self._of_failed_documents(TRANSIENT_OUTCOMES) - self.not_acceptable
 
     @property
     def persistent_outcomes(self) -> int:
-        return self._of_failed_documents(PERSISTENT_OUTCOMES)
+        return self._of_failed_documents(PERSISTENT_OUTCOMES) + self.not_acceptable
 
     def _of_failed_documents(self, names: tuple[str, ...]) -> int:
         return sum(self.outcomes.get(n, 0) - self.set_aside.get(n, 0) for n in names)
@@ -172,7 +175,7 @@ class Signals:
     @property
     def transient(self) -> bool:
         """The fetch failures look passing: network errors, 5xx, 429 and web pages outnumber
-        404/410, and no document failed a hash or host check. A document that ended in a web
+        404/406/410, and no document failed a hash or host check. A document that ended in a web
         page counts as that alone, also when its download went well and a reader knew the page.
         A 404 for one format counts only when the document came in no other."""
         return self._outnumber(self.transient_outcomes + self.web_page_documents)
@@ -321,6 +324,7 @@ def measure(review: RunScreening, baseline: Baseline, thresholds: HealthThreshol
         web_pages=_count(stats.get("web_pages")),
         web_page_documents=failures.get(WEB_PAGE, 0),
         set_aside=_counts(stats.get("outcomes_set_aside")),
+        not_acceptable=_count(stats.get("not_acceptable")),
         web_page=first_at(stats, WEB_PAGE),
         refusal=quoted(_name(stats.get("refused"))),
         closed_host=_name(stats.get("closed_host")),

@@ -189,11 +189,12 @@ async def test_a_page_that_only_the_reader_knows_is_no_drift(
     assert (await texts())[:2] == before
 
 
-@pytest.mark.parametrize(("last", "passing"), [(503, True), (404, False)])
+@pytest.mark.parametrize(("last", "passing"), [(503, True), (404, False), (406, False)])
 async def test_a_documents_last_answer_is_the_one_that_counts(
     run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi", last: int, passing: bool
 ) -> None:
-    """A 404 for its first format says nothing about a document whose second one gets a 503."""
+    """A 404 for its first format says nothing about a document whose second one gets a 503.
+    A 406 for the second one does: the portal works and has no file in that format either."""
     toy_class: Any = toy.collector_class
     decisions: list[TriageDecision] = []
 

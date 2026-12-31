@@ -622,8 +622,10 @@ async def load_past_run(
         if parse_failures and not complete:
             named = stats.get("failed_snapshots")
             count = len(named) if isinstance(named, list) else 0
+            # Past the cap nothing tells how many more of the web pages a reader refused.
+            least = "at least " if count >= MAX_FAILED_SNAPSHOTS else ""
             msg = (
-                f"run {run_id} has {parse_failures} parse failures, and its "
+                f"run {run_id} has {least}{parse_failures} parse failures, and its "
                 f"failed_snapshots names {count} of them (a run from before W38, or past "
                 f"the {MAX_FAILED_SNAPSHOTS:,} cap): --all needs every failure named. "
                 f"`lawc reparse {source.key} --run {run_id}` (without --all) re-parses its "

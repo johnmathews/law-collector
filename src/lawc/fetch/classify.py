@@ -50,7 +50,9 @@ _BEFORE_ROOT = re.compile(rb"\s*+<(?:\?[^>]*+>|(?P<comment>!--))")
 _ROOT = re.compile(rb"\s*+<(?:!doctype\s++)?([a-z_][^\s<>/]*+)", re.IGNORECASE)
 _OPENS_A_PAGE = frozenset(
     b"html head title base link meta style script noscript body header main nav div center p span "
-    b"br hr h1 h2 h3 h4 h5 h6 font b strong pre img iframe table form".split()
+    b"br hr h1 h2 h3 h4 h5 h6 font b strong pre img iframe table form section article aside "
+    b"footer ul ol dl a i em u small big input button label select textarea fieldset svg picture "
+    b"figure video canvas dialog details address blockquote code template".split()
 )
 """The elements that a page starts with when it leaves out `<html>`; no XML of a source does."""
 _IN_PLACE = "in place of a document"

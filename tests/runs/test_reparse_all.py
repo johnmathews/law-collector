@@ -1383,6 +1383,20 @@ async def test_all_refuses_a_run_whose_failures_are_not_all_named(
     await _refused(run_env, toy, past, "names 0 of them")
 
 
+async def test_past_the_cap_the_refusal_does_not_claim_an_exact_number(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    broken: set[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Which web pages a reader refused is known by the names, and those stop at the cap."""
+    past = await _quarantined_run(run_env, toy, toy_api, broken)
+    named = len((await _run(run_env, past)).stats["failed_snapshots"])
+    monkeypatch.setattr("lawc.runs.reparse.MAX_FAILED_SNAPSHOTS", named)
+    await _refused(run_env, toy, past, f"has at least {named} parse failures")
+
+
 async def test_all_refuses_a_run_that_lost_staged_rows(
     run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi", broken: set[str]
 ) -> None:

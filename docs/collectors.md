@@ -357,6 +357,7 @@ succeeds.
 | `schema_drift` | only when present: `{"undeclared": {version: count}, "declared": [...]}` |
 | `web_pages` | only when one came: the web pages in place of a document or a list, also in the look-back ([fetch layer §4.2](fetch-layer.md#42-a-web-page-in-place-of-a-document)) |
 | `outcomes_set_aside` | of `fetch_outcomes`, the failed requests that were not a document's last one, and the last one too when it brought a web page. Triage leaves them out ([health §6](health.md#6-triage)) |
+| `not_acceptable` | only when above 0: the documents whose last answer was a 406. Triage counts them with the 404s |
 | `refused` | only when a portal refused a request: its answer |
 | `closed_host` | only when a host refused a request or was closed: that host. The run's staged documents stay until it is open again |
 | `stopped`, `stopped_host` | only for a run that ended early through no fault of its collector: `lock`, `database` or `pause`, and for a pause the host that asked for it. Triage counts it as passing and runs the source again, except for a backfill: that one waits for `--reuse-run` ([health §6](health.md#6-triage)) |
