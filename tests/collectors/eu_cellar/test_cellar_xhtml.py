@@ -5,6 +5,7 @@ shape of CELLAR's consolidated XHTML (an `eli-container` with `art_N` and `anx_N
 subdivisions, a reference line, a disclaimer and amendment markers).
 """
 
+import time
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 
@@ -289,8 +290,11 @@ def test_a_file_of_too_many_elements_is_refused_before_a_tree_is_built(
 
 def test_closing_tags_do_not_count_as_elements(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_xml, "MAX_ELEMENTS", 4)
-    page = b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>a</p><p>b</p></body></html>'
-    assert [p.text for p in read_xhtml(page).units.provisions()] == ["a\nb"]
+    page = (
+        b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p class="hd-lg">EN</p>'
+        b"<p>a</p></body></html>"
+    )
+    assert [p.text for p in read_xhtml(page).units.provisions()] == ["a"]
 
 
 def test_a_page_of_too_many_bytes_is_refused_before_a_tree_is_built(
@@ -305,3 +309,100 @@ def test_a_page_of_too_many_bytes_is_refused_before_a_tree_is_built(
     body = b"<html><body><p>" + b"a" * xhtml.MAX_BYTES + b"</p></body></html>"
     with pytest.raises(ParseError, match=r"the XHTML is [\d,]+ bytes, more than [\d,]+"):
         read_xhtml(body)
+
+
+# --- the mark of an EU document (W80) -------------------------------------------------- #
+
+NS = 'xmlns="http://www.w3.org/1999/xhtml"'
+CELEX_TITLES = (  # the eight stored pages of 32004D0003(02): no class, no comment, no namespace
+    "Geconsolideerde TEKST: 32004D0003(02) \u2014 NL \u2014 03.11.2004",
+    "Consolidated TEXT: 32004D0003(02) \u2014 EN \u2014 03.11.2004",
+    "Konsolidierter TEXT: 32004D0003(02) \u2014 DE \u2014 03.11.2004",
+    "TEXTE consolid\u00e9: 32004D0003(02) \u2014 FR \u2014 03.11.2004",
+    "Geconsolideerde TEKST: 32004D0003(02) \u2014 NL \u2014 15.03.2006",
+    "Consolidated TEXT: 32004D0003(02) \u2014 EN \u2014 15.03.2006",
+    "Konsolidierter TEXT: 32004D0003(02) \u2014 DE \u2014 15.03.2006",
+    "TEXTE consolid\u00e9: 32004D0003(02) \u2014 FR \u2014 15.03.2006",
+)
+MARKED = {
+    "OJ header": f'<html {NS}><body><p class="oj-hd-lg">EN</p><p>Text.</p></body></html>',
+    "OJ header before 2013": f'<html {NS}><body><p class="hd-lg">EN</p><p>Text.</p></body></html>',
+    "ELI container": f'<html {NS}><body><div class="eli-container">Text.</div></body></html>',
+    "converter comment": f"<html {NS}><!--CONVEX # converter_version:9.7.0 # generated_on:"
+    '20210719-1116--><head/><body><p class="Normal">Text.</p></body></html>',
+    "reference line": f'<html {NS}><body><p class="reference">02099R0001 \u2014 EN \u2014 '
+    "01.01.2100 \u2014 001.001 \u2014 1</p><p>Text.</p></body></html>",
+}
+
+
+@pytest.mark.parametrize("page", MARKED.values(), ids=MARKED.keys())
+def test_a_page_with_one_mark_of_an_eu_document_is_read(page: str) -> None:
+    assert [p.text for p in read_xhtml(page.encode()).units.provisions()] == ["Text."]
+
+
+@pytest.mark.parametrize("title", CELEX_TITLES)
+def test_an_old_consolidation_is_known_by_the_line_in_its_title(title: str) -> None:
+    page = f"<html><head><title>{title}</title></head><body><p>Text.</p></body></html>"
+    assert [p.text for p in read_xhtml(page.encode()).units.provisions()] == ["Text."]
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        f'<html {NS}><head><title>Sign in</title></head><body><form action="/login"><p>Your '
+        'account</p><input type="password" name="p"/></form></body></html>',
+        f"<html {NS}><head><title>Subscribe</title></head><body><p>This text is for "
+        "subscribers.</p></body></html>",
+        # what a web page can share with an EU page: common classes, the number asked for
+        f"<html {NS}><head><title>Sign in to read 32004D0003(02)</title></head><body>"
+        '<p class="normal">32004D0003(02)</p><p class="reference">Error 12</p></body></html>',
+        f"<html {NS}><body><p>A page without a title.</p></body></html>",
+    ],
+    ids=["login", "payment", "looks alike", "no title"],
+)
+def test_a_page_without_a_mark_of_an_eu_document_is_refused(page: str) -> None:
+    with pytest.raises(ParseError, match="no mark of an EU document"):
+        read_xhtml(page.encode())
+
+
+def test_the_refusal_names_the_pages_title_on_one_line_and_cut_short() -> None:
+    page = (
+        f"<html {NS}><head><title> Sign\n in {'x' * 500}</title></head><body><p>a</p></body></html>"
+    )
+    with pytest.raises(ParseError) as refused:
+        read_xhtml(page.encode())
+    assert "(title 'Sign in xxx" in str(refused.value)
+    assert "\n" not in str(refused.value)
+    assert len(str(refused.value)) < 200
+
+
+@pytest.mark.parametrize("name", ["reference", "hd-lg"])
+def test_elements_inside_one_another_are_read_once(name: str) -> None:
+    """60,000 of them took 19 s when the text of each was read, and all that it holds."""
+    deep = f'<p class="{name}">' * 60_000 + "</p>" * 60_000
+    page = ET.fromstring(f"<body>{deep}</body>")  # noqa: S314 - our own text
+    began = time.process_time()
+    assert xhtml._language(page) is None
+    if name == "reference":
+        assert not xhtml._is_marked(page, b"")
+    assert time.process_time() - began < 3
+
+
+REFERENCE_LINE = "02099R0001 \u2014 EN \u2014 01.01.2100"
+
+
+@pytest.mark.parametrize(
+    ("inner", "language"),
+    [
+        ('<p class="hd-lg">FR EN</p>', "FR"),
+        ('<div><p class="reference hd-lg">FR</p></div>', "FR"),
+        (f'</p><p class="reference">{REFERENCE_LINE}</p><p>', "EN"),
+        (f'</p><p class="hd-lg"> </p><p class="reference">{REFERENCE_LINE}</p><p>', "EN"),
+    ],
+)
+def test_a_language_is_found_inside_and_after_a_line_that_states_none(
+    inner: str, language: str
+) -> None:
+    page = ET.fromstring(f'<body><p class="reference">Error 12{inner}</p></body>')  # noqa: S314
+    assert xhtml._is_marked(page, b"")
+    assert xhtml._language(page) == language

@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-30 (§3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py); §4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§5: [the mark](../../tests/collectors/eu_cellar/test_cellar_xhtml.py)); on 2026-12-30 (§3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py); §4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py)); before that §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -933,6 +933,22 @@ act's tree is still held while its annexes are read. The count comes from the ta
 | an XHTML act of 35 MB, accepted | 423,000 | 466 MB |
 | an XHTML act of 72 MB, refused | 856,000 | 909 MB |
 | an XHTML act of 130 MB, refused | 1,550,000 | about 1,560 MB; it had the backfill killed at 1 GiB |
+
+**The mark of an EU document (W80).** An XHTML page is read only when it has one of these marks:
+
+| Mark | Stored pages it is the first mark of |
+| --- | --- |
+| the OJ header's language line (class `oj-hd-lg`, or `hd-lg` before about 2013) | 4,682 |
+| the comment of the Publications Office's converter (`<!-- CONVEX # converter_version:`) | 572 |
+| a consolidation's reference line (class `reference`, with its dashes) | 67 |
+| the reference line as the page's title: `Consolidated TEXT: 32004D0003(02) — EN — 03.11.2004` | 8 |
+| a document's container (class `eli-container`) | 0: these pages have the header too |
+
+The counts are of all 5,329 pages stored by 2026-12-31; none is without a mark. A page without one
+is a `ParseError` that gives its title: a web page in place of a document, or a format the
+EU has not used before. It is not published, and `stats.failures` counts it. Common class names
+(`normal`) and an act's number alone are no marks. The files of an XHTML ZIP need none: their names
+must be the EU's own, all of one OJ issue ("Order of the files", below).
 
 **XHTML byte bound (W47).** An XHTML file over 40 MiB is a `ParseError` too: a page of few
 elements and much text passes the element bound. The largest page accepted is 34.7 MB. A

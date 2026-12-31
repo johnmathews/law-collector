@@ -19,13 +19,16 @@ Page furniture is left out: the OJ header table (`oj-hd-*`, `hd-*` on pages of b
 about 2013), a consolidation's reference line
 and disclaimer, and the amendment markers (`►B`, `►M1`, `◄`). The plain DOCTYPE is
 allowed; an ENTITY is not (`_xml.read_xml`).
+
+A page must have a mark of an EU document (`_MARK_CLASSES` and below): its title and dates come
+from CELLAR's metadata, so they say nothing about the file (W80).
 """
 
 import io
 import re
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
@@ -77,6 +80,18 @@ _ANNEX_ID = re.compile(r"(?:^|\.)anx_\s*([IVX]+|\d+)$")
 # The foot of an OJ page, outside its documents: the page's own ELI and the ISSN.
 _FOOTER = re.compile(r"(?:ELI: https?://\S+|ISSN \d{4}-\d{3}[\dX]\b.*)$")
 _HEADER_LANGUAGE = frozenset({"oj-hd-lg", "hd-lg"})
+_REFERENCE = frozenset({"reference"})  # `02099R0001 — EN — 01.01.2100 — 001.001 — 1`
+
+# The marks of an EU document. Each of the 5,329 pages stored on 2026-12-31 has at least one.
+_MARK_CLASSES = _HEADER_LANGUAGE | {_CONTAINER}
+_MARK_COMMENT = re.compile(rb"<!--\s*CONVEX\s*#\s*converter_version:")
+"""The Publications Office's converter names itself; the only mark of the Commission's own
+documents, whose classes are those of a text editor (`Normal`, `Heading1`)."""
+_MARK_TITLE = re.compile(r"\b\d{5}[A-Z]{1,2}\d{4}(?:\(\d\d\))? — [A-Z]{2} — \d\d\.\d\d\.\d{4}$")
+"""The reference line as the page's title, on old consolidations that have no class at all:
+`Consolidated TEXT: 32004D0003(02) — EN — 03.11.2004`. A number alone is no mark: a web page
+can name the act it was asked for."""
+_MAX_TITLE = 80
 
 
 @dataclass(slots=True)
@@ -310,7 +325,13 @@ def read_xhtml(body: bytes) -> XhtmlText:
     if len(body) > MAX_BYTES:
         msg = f"the XHTML is {len(body):,} bytes, more than {MAX_BYTES:,}"
         raise ParseError(msg)
-    page = _body(read_xml(body, "XHTML", allow_doctype=True))
+    root = read_xml(body, "XHTML", allow_doctype=True)
+    page = _body(root)
+    if not _is_marked(root, body):
+        title = _page_title(root)
+        named = f"title {title[:_MAX_TITLE]!r}" if title else "no title"
+        msg = f"the page has no mark of an EU document ({named})"
+        raise ParseError(msg)
     units = Units()
     document = _Page(units)
     document.read(page)
@@ -328,14 +349,50 @@ def _body(root: ET.Element) -> ET.Element:
     return page
 
 
+def _page_title(root: ET.Element) -> str:
+    title = next((e for e in root.iter() if local(e.tag) == "title"), None)
+    return "" if title is None else collapse("".join(title.itertext()))
+
+
+def _outermost(
+    root: ET.Element, *kinds: frozenset[str], tag: str | None = None
+) -> Iterator[tuple[frozenset[str], ET.Element]]:
+    """The elements with a class of a kind, in document order, each with that kind. One inside
+    another of its kind is left out: the outer text holds its text, so what the outer one does
+    not state, it does not state either. So each text is read once for a kind, however deep the
+    elements stand in one another."""
+    waiting = [(root, kinds)]
+    while waiting:
+        element, wanted = waiting.pop()
+        if tag is None or element.tag == tag:
+            classes = _classes(element).split()
+            found = [kind for kind in wanted if not kind.isdisjoint(classes)]
+            yield from ((kind, element) for kind in found)
+            wanted = tuple(kind for kind in wanted if kind not in found)
+        if wanted:
+            waiting += [(child, wanted) for child in reversed(element)]
+
+
+def _is_reference_line(text: str) -> bool:
+    return text.count("—") >= 2
+
+
+def _is_marked(root: ET.Element, body: bytes) -> bool:
+    """Whether a page has a mark that the EU's own pages have and a web page has not."""
+    for kind, element in _outermost(root, _MARK_CLASSES, _REFERENCE):
+        if kind is _MARK_CLASSES or _is_reference_line("".join(element.itertext())):
+            return True
+    return bool(_MARK_COMMENT.search(body) or _MARK_TITLE.search(_page_title(root)))
+
+
 def _language(page: ET.Element) -> str | None:
     """The language the page's header or reference line states, if it has one."""
-    for paragraph in page.iter(f"{page.tag[: -len('body')]}p"):
-        classes = _classes(paragraph)
-        text = collapse("".join(paragraph.itertext()))
-        if _HEADER_LANGUAGE & set(classes.split()) and text:
+    paragraph = f"{page.tag[: -len('body')]}p"
+    for kind, element in _outermost(page, _HEADER_LANGUAGE, _REFERENCE, tag=paragraph):
+        text = collapse("".join(element.itertext()))
+        if kind is _HEADER_LANGUAGE and text:
             return _header_language(text)
-        if "reference" in classes.split() and text.count("—") >= 2:
+        if kind is _REFERENCE and _is_reference_line(text):
             return text.split("—")[1].strip()
     return None
 

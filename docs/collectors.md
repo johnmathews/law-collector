@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§6: [short runs](../tests/health/test_health_short_runs.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py); W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§6: [short runs](../tests/health/test_health_short_runs.py); `parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
