@@ -991,7 +991,7 @@
           },
           "annotations": {
             "summary": "{{ $labels.source }}: {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents that earlier runs listed did not come back in {{ $labels.days }} days, so the next run moves on without them. Their ids are in the run's stats, under start_moved. Look whether the source still has them",
-            "description": "lawc_source_never_came_back exists while the run that last moved the source's start did so because the start had stood still for seven days. It resolves at the next whole run, which means nothing more. law-collector docs/health.md section 4."
+            "description": "lawc_source_never_came_back exists while the run that last moved the source's start did so because its lists had been short for seven days. It resolves at the next whole run, which means nothing more. law-collector docs/health.md section 4."
           },
           "notification_settings": {
             "receiver": "Pushover",
@@ -1075,7 +1075,7 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: the latest run published without {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents that it could not collect or read, and that had not failed in the run before. Which ones, and why: failed_documents in the run's stats",
+            "summary": "{{ $labels.source }}: the latest run published without {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents that it could not collect or read, and that had not failed in the published run before. Which ones, and why: failed_documents in the run's stats",
             "description": "lawc_source_new_failures counts only documents that did not fail in the source's previous run, so a document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came. law-collector docs/health.md section 8."
           },
           "notification_settings": {
