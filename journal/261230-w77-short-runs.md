@@ -26,6 +26,17 @@ stop a whole quiet day.
   joined it, whose files it gets. Before, it was told the first reason with the number of the latest run.
   The reasons themselves left the task: they can quote a portal's text, so the agent reads them as data.
 
+**After the review (2026-12-31)**
+
+- **The seven days count from the first short run that read documents,** in calendar days. They counted
+  from the last whole run, so a week of quarantined runs used them up, and the first cut list after it
+  would have moved the start past documents that nobody read.
+- **A run with a later `--since` never moves the start.** It did so before W77 too.
+- **An empty answer on a weekday also gets the retry,** and a retry is marked in its row, so it never
+  starts another. It waits in a job without the source's lock.
+- **New failures are compared with the last published run,** not with a quarantined or held one between.
+- **The agent's good files come from a whole run** that still has them: staged files go after 3 days.
+
 **What it cannot see.** With fewer than 20 documents due it says nothing, and new documents that a list
 lacks are never due. Two or three runs read each document, which covers most of that.
 

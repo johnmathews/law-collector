@@ -1006,6 +1006,44 @@ async def test_only_documents_that_did_not_fail_the_day_before_are_new_failures(
     assert seen(figures, NEW_FAILURES) == {("daily",): 0}
 
 
+async def test_a_failure_after_a_run_that_was_not_published_is_new(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    """The usual order after trouble: the quarantined run failed on the same documents, and
+    no alert spoke of them."""
+    failed = {"failed_expressions": [["B", "parse", "x"]]}
+    await _days_ago(sessions, 4)
+    await _days_ago(sessions, 3, verdict=RunVerdict.QUARANTINED, stats=failed)
+    await _days_ago(sessions, 2, verdict=RunVerdict.HELD, stats=failed)
+    await _days_ago(sessions, 1, stats=failed)
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    assert seen(figures, NEW_FAILURES) == {("daily",): 1}
+
+
+async def test_a_source_that_never_had_a_whole_run_has_figures_too(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    first = await _days_ago(sessions, 5, stats=EMPTY)  # Thursday
+    await _days_ago(sessions, 4, stats=EMPTY)
+    await _days_ago(sessions, 1, stats=EMPTY)
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    assert seen(figures, START) == {("daily",): first.timestamp()}
+    assert seen(figures, EMPTY_DAYS) == {("daily",): 3}
+
+
+async def test_a_run_with_a_later_start_changes_no_figure_of_the_lists(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    late = {"short": {"why": "late", "due": 0, "back": 0, "missing": []}}
+    whole = await _days_ago(sessions, 5)  # Thursday
+    await _days_ago(sessions, 4, stats=TOO_FEW)
+    await _days_ago(sessions, 1, stats=late)
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    assert seen(figures, START) == {("daily",): whole.timestamp()}
+    assert seen(figures, LACKING) == {("daily",): 10}
+    assert seen(figures, EMPTY_DAYS) == {("daily",): 0}
+
+
 async def test_a_source_without_a_schedule_has_no_figures_that_an_alert_reads(
     sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
 ) -> None:

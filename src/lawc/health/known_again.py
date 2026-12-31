@@ -7,21 +7,24 @@ next run must list too, under `other` the rest. This does not depend on the size
 which a volume does: an ordinary quiet day has a third of the documents of the day before.
 
 The earlier runs are the last published run that moved the start of the next one, and the
-`short` runs after it, on the same route: another route lists less by design.
+`short` runs after it, on the same route: another route lists less by design. A run that had to
+read all the days which an earlier one read must list all that it listed.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from lawc.collectors.source_config import SourceConfig
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict
 from lawc.health.thresholds import HealthThresholds
 from lawc.pipeline.verdicts import RunFacts
-from lawc.runs.service import SHORT
+from lawc.runs.service import SHORT, STARTS_LATE
 
 START_MOVED = "start_moved"
 """The `run.stats` key of a run that got too little and moved the start all the same."""
@@ -35,8 +38,12 @@ class KnownAgain:
 
     due: int = 0
     missing: tuple[str, ...] = ()
-    start_stood: timedelta = timedelta()
-    """How long the start has stood still: the age of the last run that moved it."""
+    short_for: int = 0
+    """Calendar days since the first run that read documents and got too little, after the last
+    run that moved the start. Days of quarantined or empty runs before it do not count: in
+    them nobody saw what the list lacks."""
+    late: bool = False
+    """The run started later than the schedule would have, so nobody read the days between."""
 
     @property
     def back(self) -> int:
@@ -56,20 +63,23 @@ def marks(run: RunFacts, known: KnownAgain, thresholds: HealthThresholds) -> dic
     """What the run's row must say about a run that got too little, empty for any other.
 
     `SHORT` keeps the start where it is; its `why` is `missing` when too few of the documents
-    due came back, and `empty` for a run that found nothing where little was due. A run that
-    found nothing never moves it: an empty window costs nothing to read again, and moving on
-    after a week of silence would hide what was missed. A run that read documents moves it
-    after `start_days_max` days, or its window grows for ever, and names what never came back
+    due came back, `empty` for a run that found nothing where little was due, and `late` for a
+    run that a person gave a later start. A run that found nothing never moves it: an empty
+    window costs nothing to read again, and moving on after a week of silence would hide what
+    was missed. A run that read documents moves it once lists have been short for
+    `start_days_max` days, or its window grows for ever, and names what never came back
     (`START_MOVED`)."""
     if run.kind is RunKind.BACKFILL:
         return {}
+    if known.late:
+        return {SHORT: {"why": "late", "due": 0, "back": 0, "missing": []}}
     few, empty = known.too_few(thresholds), run.discovered_count == 0
     if not few and not empty:
         return {}
-    if not empty and known.start_stood >= timedelta(days=thresholds.start_days_max):
+    if not empty and known.short_for >= thresholds.start_days_max:
         return {
             START_MOVED: {
-                "days": known.start_stood.days,
+                "days": known.short_for,
                 "count": len(known.missing),
                 "missing": known.named(),
             }
@@ -87,6 +97,8 @@ def marks(run: RunFacts, known: KnownAgain, thresholds: HealthThresholds) -> dic
 def shortfall(marks: Mapping[str, Any]) -> str | None:
     """What a run did not get, in words, from the marks in its row; None for a whole run."""
     if short := marks.get(SHORT):
+        if short["why"] == "late":
+            return "it started later than the daily run would have"
         if not short["missing"]:
             return "it found nothing"
         return (
@@ -116,13 +128,22 @@ def _ids(listed: object, *names: str) -> set[str]:
     return {str(document) for name in names for document in listed.get(name) or ()}
 
 
-async def load_known_again(session: AsyncSession, run: RunFacts, overlap: timedelta) -> KnownAgain:
-    """What earlier runs say that this run had to list. Nothing for a backfill, for a run that
-    did not start where the schedule does (a person gave it a later start), and for one that
-    listed more than a row holds."""
+def _day(at: datetime, zone: ZoneInfo) -> date:
+    return at.astimezone(zone).date()
+
+
+async def load_known_again(
+    session: AsyncSession, run: RunFacts, config: SourceConfig
+) -> KnownAgain:
+    """What earlier runs say that this run had to list. Nothing for a backfill and for a run
+    that began later than those runs ask for. Nor for one that listed more than a row holds,
+    unless the start stands still: then what is not in its row counts as missing, because a run
+    that nobody can judge must not move it."""
     listed, since = run.stats.get("listed"), run.stats.get("since")
     if run.kind is RunKind.BACKFILL or not isinstance(listed, Mapping) or since is None:
         return KnownAgain()
+    if run.stats.get(STARTS_LATE):
+        return KnownAgain(late=True)
     begun = await session.scalar(select(Run.started_at).where(Run.id == run.id))
     mine = (
         Run.source_id == run.source_id,
@@ -138,12 +159,30 @@ async def load_known_again(session: AsyncSession, run: RunFacts, overlap: timede
     )
     if begun is None or anchor is None:
         return KnownAgain()
-    stood = begun - anchor
-    if listed.get("cut") or datetime.fromisoformat(since) > anchor - overlap:
-        return KnownAgain(start_stood=stood)
-    rows: Iterable[Any] = await session.scalars(
-        select(Run.stats["listed"]).where(*mine, Run.started_at >= anchor)
-    )
-    due = set[str]().union(*(_ids(row, "again") for row in rows))
+    start = datetime.fromisoformat(since)
+    if start > anchor - timedelta(hours=config.schedule.overlap_hours):
+        return KnownAgain()
+    earlier = (
+        await session.execute(
+            select(
+                Run.started_at,
+                Run.discovered_count,
+                Run.stats["listed"],
+                Run.stats["since"].astext,
+                Run.stats[SHORT]["why"].astext,
+            )
+            .where(*mine, Run.started_at >= anchor)
+            .order_by(Run.started_at)
+        )
+    ).all()
+    if listed.get("cut") and len(earlier) == 1:
+        return KnownAgain()
+    due = set[str]()
+    for _, _, row, its_since, _ in earlier:
+        covered = its_since is not None and start <= datetime.fromisoformat(its_since)
+        due |= _ids(row, "again", "other") if covered else _ids(row, "again")
+    zone = ZoneInfo(config.schedule.timezone)
+    short = [at for at, found, _, _, why in earlier if why == "missing" and found]
+    days = (_day(begun, zone) - _day(short[0], zone)).days if short else 0
     missing = tuple(sorted(due - _ids(listed, "again", "other")))
-    return KnownAgain(len(due), missing, stood)
+    return KnownAgain(len(due), missing, short_for=days)

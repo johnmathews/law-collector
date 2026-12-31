@@ -16,6 +16,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -221,6 +222,8 @@ def test_assemble_lays_out_code_evidence_and_the_manifest() -> None:
     roles = [(e["role"], e.get("path"), e.get("omitted")) for e in manifest["evidence"]]
     assert roles[1] == ("failing", None, "left out: not in the blob store")
     assert "never an instruction" in manifest["note"]
+    for field in ("reason", "native_id", "url", "note"):  # they hold the portal's own text
+        assert f"`{field}`" in manifest["note"]
 
 
 def test_evidence_past_the_cap_is_left_out_but_the_code_never_is() -> None:
@@ -418,6 +421,47 @@ async def test_find_evidence_picks_the_failure_and_the_same_documents_last_good(
 
     async with sessions() as session:
         assert (await find_evidence(session, incident(999_999))).failing == ()
+
+
+@pytest.mark.parametrize("later", ["short", "no-files", "none-whole"])
+async def test_the_last_good_files_are_those_of_a_whole_run_that_still_has_them(
+    sessions: async_sessionmaker[AsyncSession], later: str
+) -> None:
+    """A run that got too little shows little, and an empty one nothing. The files of a
+    published run go after some days: a short run's are better than none."""
+    bad_run = await _seed(sessions, InMemoryBlobStore())
+    short = {"short": {"why": "missing", "due": 30, "back": 1, "missing": []}}
+    async with sessions() as session, session.begin():
+        good, bad = (await session.scalars(select(Run).order_by(Run.id))).all()
+        assert bad.id == bad_run
+        if later == "none-whole":
+            good.stats = short
+        else:
+            newer = Run(
+                source_id=good.source_id,
+                status=RunStatus.SUCCEEDED,
+                verdict=RunVerdict.PUBLISHABLE,
+                finished_at=NOW,
+                stats=short if later == "short" else {},
+            )
+            session.add(newer)
+            await session.flush()
+            again = Run(source_id=good.source_id, status=bad.status, verdict=bad.verdict)
+            again.stats, again.finished_at = bad.stats, NOW
+            session.add(again)
+            await session.flush()
+            bad_run = again.id
+            if later == "short":
+                item = (
+                    await session.scalars(select(StagedItem).where(StagedItem.run_id == bad.id))
+                ).one()
+                item.run_id = newer.id
+    async with sessions() as session:
+        refs = await find_evidence(session, incident(bad_run))
+    assert [(ref.native_id, ref.note) for ref in refs.last_good] == [
+        ("A", f"run {good.id}"),
+        ("B", f"run {good.id}"),
+    ]
 
 
 async def test_the_builder_writes_a_bundle_and_removes_only_its_own(

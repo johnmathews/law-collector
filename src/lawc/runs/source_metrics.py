@@ -48,7 +48,7 @@ from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.rates import AMSTERDAM
 from lawc.runs.reparse import REPARSE_OF
-from lawc.runs.service import ABANDONED, SHORT, on_primary_route
+from lawc.runs.service import ABANDONED, SHORT, not_late, on_primary_route
 
 DAYS = 14
 SATURDAY = 5
@@ -486,7 +486,8 @@ async def _states(session: AsyncSession, sources: Mapping[str, RegisteredSource]
 
 
 async def _lists(session: AsyncSession, source: RegisteredSource) -> list[Sample]:
-    """What the source's lists lacked since the run that last moved its start."""
+    """What the source's lists lacked since the run that last moved its start; without one, since
+    the source's first run, which the start then counts from."""
     key = source.key
     published = (
         select(Run.started_at, Run.stats[SHORT], Run.stats[START_MOVED])
@@ -500,13 +501,19 @@ async def _lists(session: AsyncSession, source: RegisteredSource) -> list[Sample
         )
     )
     whole = published.where(Run.stats[SHORT].is_(None)).order_by(Run.started_at.desc()).limit(1)
-    if (last := (await session.execute(whole)).first()) is None:
-        return []
-    begun, _, moved = last
+    if (last := (await session.execute(whole)).first()) is not None:
+        begun, _, moved = last
+        after = published.where(Run.started_at > begun)
+    else:
+        oldest = published.where(not_late()).order_by(Run.started_at).limit(1)
+        if (first := await session.scalar(oldest)) is None:
+            return []
+        begun, moved, after = first, None, published
     zone = ZoneInfo(source.config.schedule.timezone)
     lacking, empty = 0, set[date]()
-    after = published.where(Run.started_at > begun).order_by(Run.started_at)
-    for started, short, _ in await session.execute(after):
+    for started, short, _ in await session.execute(after.order_by(Run.started_at)):
+        if short["why"] == "late":
+            continue
         if short["why"] == "missing":
             lacking = short["due"] - short["back"]
             empty.clear()
@@ -536,7 +543,8 @@ def _failed(*lists: list[Any] | None, named: list[Any] | None) -> set[str]:
 
 async def _new_failures(session: AsyncSession, source: RegisteredSource) -> list[Sample]:
     """A document that cannot be collected fails again each day that it is in the window, so
-    only one that did not fail in the run before counts."""
+    only one that did not fail in the published run before counts. A run in between that was
+    held or quarantined set off no alert about its documents."""
     failures = (
         select(
             Run.stats["failed_expressions"],
@@ -546,7 +554,7 @@ async def _new_failures(session: AsyncSession, source: RegisteredSource) -> list
         .join(Source, Source.id == Run.source_id)
         .where(
             Source.key == source.key,
-            Run.status == RunStatus.SUCCEEDED,
+            Run.verdict == RunVerdict.PUBLISHABLE,
             Run.kind != RunKind.BACKFILL,
         )
         .order_by(Run.started_at.desc())

@@ -11,7 +11,9 @@ from enum import StrEnum
 from lawc.db.models import RunKind, RunVerdict
 from lawc.health.checks import Assessment, Check
 from lawc.pipeline.verdicts import RunScreening
-from lawc.runs.service import SHORT
+from lawc.runs.service import AGAIN_AFTER, SHORT
+
+SATURDAY = 5
 
 
 class Action(StrEnum):
@@ -54,12 +56,18 @@ class TriageDecision:
 
 
 def _collect_again(assessment: Assessment, review: RunScreening) -> bool:
-    """A daily run that missed known documents is made once more, but never after the source
-    refused a request or asked for a slower pace."""
+    """A daily run that missed known documents, or that found nothing on a weekday, is made
+    once more: never a run that was itself made once more, and never after a request that ended
+    refused or with a 429. A 429 that a later try made good only slows the source's pace, and
+    so does one of the look-back."""
+    if AGAIN_AFTER in review.run.stats:
+        return False
     why = assessment.verdict.marks.get(SHORT, {}).get("why")
+    weekday = assessment.weekday is None or assessment.weekday < SATURDAY
+    too_little = why == "missing" or (why == "empty" and weekday)
     outcomes = assessment.signals.outcomes
     refused = outcomes.get("blocked", 0) + outcomes.get("throttled", 0)
-    return why == "missing" and review.run.kind is RunKind.SCHEDULED and not refused
+    return too_little and review.run.kind is RunKind.SCHEDULED and not refused
 
 
 def triage(assessment: Assessment, review: RunScreening) -> TriageDecision:

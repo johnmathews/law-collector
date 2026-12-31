@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§3 to §6: [short runs](../tests/health/test_health_short_runs.py), [jobs](../tests/runs/test_run_jobs.py); §7: [figures](../tests/runs/test_source_metrics.py), [machine](../tests/runs/test_machine_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§3 to §6: [short runs](../tests/health/test_health_short_runs.py), [jobs](../tests/runs/test_run_jobs.py); §7: [figures](../tests/runs/test_source_metrics.py)); 2026-12-30 (§7: [machine](../tests/runs/test_machine_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -116,7 +116,8 @@ Why this order:
 The verdict's reason names each failed check with its numbers, for example
 `health checks failed: provisions.text is blank in 120 of 120 values (100%, limit 20%);
 nothing is published and the raw data stays staged`. A publishable run's reason says
-what was compared, and notes a busy day.
+what was compared, notes a busy day, and counts the documents that the run leaves out because they
+could not be fetched or read.
 
 ## 4. Did the run get everything?
 
@@ -130,29 +131,39 @@ keeps the ids that it listed (`stats.listed`, [collectors §6](collectors.md#6-r
 run on the same route is compared with them (`lawc.health.known_again`):
 
 - **Due** are the documents of the last run that moved the start, and of the short runs after it,
-  that changed in the hours that both runs read.
+  that changed in the hours that both runs read. All that a short run listed is due, because the next run
+  reads all of its days again.
 - A document **came back** when the run listed it, also when its download failed or it is withdrawn.
 - **The run is short** when at least 20 documents are due and under 80% of them came back, or when it
   found nothing at all. With fewer than 20 due nothing can be said, and a run that found something
   counts as whole.
-- A backfill, a run by hand with a later start, and a run on another route than the one before are
-  not compared.
+- A backfill, and a run on another route than the one before, are not compared.
+- A run that listed over 5,000 ids of one kind is not compared either, because its row does not hold them all.
+  While the start stands still it is: an id that its row lacks then counts as missing.
+- **A document that the EU deletes** after a run listed it does not come back: the collector skips a
+  `delete` notification ([eu_cellar](sources/eu-cellar.md)). It counts as missing. That matters only
+  when a fifth of the documents due go at once; the runs since W74 (2026-12-28 to 31) met no deletion.
+
+**A run by hand with a later start** (`lawc run <key> --since <yesterday>`) is `short` too, with `late` as
+its `why`: nobody read the days before its `since`, so it never moves the start. What it listed is due in
+the next run.
 
 **A short run is published.** What it found is right. It carries a mark, `stats.short`: `why`
-(`missing`, or `empty` for a run that found nothing where little was due), `due`, `back`, and up to
+(`missing`, `empty` for a run that found nothing where little was due, or `late`), `due`, `back`, and up to
 1,000 ids that are `missing`. The mark has four effects:
 
 | Where | Effect |
 | --- | --- |
 | the start ([collectors §6](collectors.md#6-runs)) | stays where it is, so the next run reads the same days again |
-| triage (section 6) | a daily run with `missing` is made once more after three hours |
+| triage (section 6) | a daily run with `missing`, or on a weekday with `empty`, is made once more after three hours |
 | incidents ([repair agent §9](repair-agent.md#9-incidents)) | stay as they are, also when the run is released by hand |
 | the baseline below | leaves the run out |
 
 **An end after seven days.** A start that stands still makes every run longer, and the event files of
-nl_bwb and nl_op reach 31 days back: past 29 days older withdrawals are lost. So when the start has
-stood still for `health_start_days_max` (7) days, a run that read documents moves it, although it
-is short. Its row says so in `stats.start_moved`: the `days`, the `count` of documents that never came
+nl_bwb and nl_op reach 31 days back: past 29 days older withdrawals are lost. So a run that read documents moves the
+start, although it is short, when the first such run was `health_start_days_max` (7) calendar days
+before, in the source's timezone. Days with only quarantined, held or empty runs do not count before that
+first run: the source had no chance to bring the documents back. Its row says so in `stats.start_moved`: the `days` since that first run, the `count` of documents that never came
 back, and their ids. **A run that found nothing never moves the start**, however long it lasts:
 reading an empty window again costs nothing, and moving on would hide what was missed. A start can
 also stand still because runs are held or quarantined. The alert "start stands still" (section 8)
@@ -184,7 +195,7 @@ process when `default_verdict_provider()` builds the evaluator.
 | `LAWC_HEALTH_KNOWN_AGAIN_RATIO_MIN` | 0.8 | and at least this share of them must come back |
 | `LAWC_HEALTH_START_DAYS_MAX` | 7 | after so many days a short run that read documents moves the start |
 | `LAWC_HEALTH_NULL_RATE_MAX` | 0.2 | the highest blank rate a required field may have |
-| `LAWC_HEALTH_PARSE_FAILURE_RATE_MAX` | 0.05 | the highest share of fetched documents that may fail to parse |
+| `LAWC_HEALTH_PARSE_FAILURE_RATE_MAX` | 0.05 | the highest share of fetched documents that may fail to parse; a daily or manual run over it is still published when the failures are of one or two works and of at most half of the documents (section 3) |
 | `LAWC_HEALTH_FETCH_FAILURE_RATE_MAX` | 0.2 | the highest share of documents that may fail to fetch |
 | `LAWC_HEALTH_UNVERIFIED_RATE_MAX` | 0.05 | the highest share of fetched documents that may be `unverified` in a daily or manual run before it is held |
 | `LAWC_HEALTH_UNVERIFIED_RATE_MAX_BACKFILL` | 0.05 | the same, for backfill runs |
@@ -208,7 +219,7 @@ the evaluator's verdict is stored (section 7.1).
 | Verdict | Cause | Actions |
 | --- | --- | --- |
 | `publishable` | | none |
-| `publishable` | a daily run that is short because known documents are missing (section 4), without a refused or throttled request | `retry`: once, after three hours |
+| `publishable` | a daily run that is short because known documents are missing, or that found nothing on a weekday (section 4), without a request that ended refused or with a 429 | `retry`: once, after three hours |
 | `held` | too much changed at once, too many unverified documents, or a correction of published documents | `await_release`: the owner reviews it and runs `lawc release` |
 | `blocked` | WAF, bot challenge, 403 | `back_off_and_alert` |
 | `quarantined` | transient: the failures are network errors, 5xx or 429, or the run was stopped (`lock`, `database`, `pause`) | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
@@ -240,16 +251,20 @@ than its `history_days`: it would leave out the older days without saying so.
 `lawc_health_triage_actions_total` counts the decision, so an escalated retry counts as
 `retry`.
 
-**A short run is made once more** (`jobs._once_more`). The job queues the same route again, due three
+**A short run is made once more** (`jobs._once_more`). The job queues the same route again three
 hours later: another route reads less, and on 30 December 2026 the EU's list was short for hours. It is a
 daily run like the first, behind the source's lock, and at the portal's own pace.
 
 - Only after a daily run, never after a run by hand or a backfill.
-- At most one a day, in the source's timezone. When that run is short too, the next daily run goes on.
-- Not when the run, or another run in the window, had a request refused; nor when a portal asked it for a
-  slower pace.
+- Once: the second run's row names the first (`stats.again_after`), and such a run is never made again. When
+  it is short too, the next daily run goes on.
+- Not when the run, or another run in the window, had a request refused; nor when one of its requests
+  ended with a 429. A 429 that a later try made good does not count, nor one of the look-back: the
+  portal's pace is slower by then ([fetch layer §3.2](fetch-layer.md#32-what-slows-a-host-down-or-closes-it)),
+  and the second run keeps to it.
 - `LAWC_HEALER_RETRY_LIMIT=0` switches it off with the other retries.
-- While it waits, `lawc run --defer` for the source is refused, as for every waiting run.
+- The wait is a job of its own (`lawc.run_again`), without the source's lock, so other runs and publishes of
+  the source go on. When a run of the source waits already, that one is enough.
 
 A short run does not reset the count of quarantined runs either: it does not show that the source works
 again.
@@ -411,11 +426,11 @@ seconds, for every registered source, scheduled or not:
 | `lawc_source_recent` | `source`, `nth`, `figure` | the newest 10 runs, `01` the newest: `run` (a code, below), `started`, `seconds`, `documents`, `changed`, `failed` |
 | `lawc_source_day` | `source`, `kind`, `figure`, `day` | documents of the runs that ended that day: `documents` (read), `changed` (changed or withdrawn, by published runs only), `failed`, `unverified` |
 | `lawc_source_day_runs` | `source`, `result`, `day` | runs that ended that day: a state above, or `stopped` (cancelled, or its process died) |
-| `lawc_source_start_timestamp_seconds` | `source` | when the run started that the next daily run looks back from (section 4) |
+| `lawc_source_start_timestamp_seconds` | `source` | when the run started that the next daily run looks back from (section 4); for a source without a whole run, its first run |
 | `lawc_source_lacking` | `source` | known documents that the latest short run did not get; 0 when a whole run came after it |
 | `lawc_source_empty_weekdays` | `source` | weekdays in a row, up to the latest run, on which the source's runs found nothing |
 | `lawc_source_never_came_back` | `source`, `days` | documents that did not come back in so many days, after which the latest whole run moved on; absent when it lacked none |
-| `lawc_source_new_failures` | `source` | documents that the latest published run could not collect or read, and that had not failed in the run before it |
+| `lawc_source_new_failures` | `source` | documents that the latest published run could not collect or read, and that had not failed in the published run before it |
 | `lawc_run_documents` | `source`, `kind` | what a run that is collecting or being published has staged so far |
 | `lawc_run_started_timestamp_seconds` | `source`, `kind` | when that run started |
 | `lawc_fetch_host_requests` | `portal`, `day` | requests to the portal, from every process |
@@ -745,8 +760,8 @@ Verified on 2026-12-14 against Postgres 17 in the local stack with
   3, `screen` gives the same verdict, reason, causes and triage as `assess`, whatever the
   changed share; it says nothing about a publishable or held run
 - 2026-12-30 (W77), `test_health_short_runs.py`, through the whole pipeline: the limits of 20 documents
-  and 80%, the start that stays, the end after seven days, and an empty run that never moves the
-  start; the retry and an incident over an empty weekend (`tests/runs/test_run_jobs.py`); the figures
+  and 80%, the start that stays, the end after seven days, an empty run and one with a later
+  start that never move the start; the retry and an incident over an empty weekend (`tests/runs/test_run_jobs.py`); the figures
   that the alerts read (`tests/runs/test_source_metrics.py`)
 - each signal and check (`test_health_signals.py`, `test_health_checks.py`), the
   baseline query and the triage hook (`test_health_baseline.py`), triage

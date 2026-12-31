@@ -1,7 +1,6 @@
 """Triage: what should happen after a verdict. A pure function of the assessment."""
 
 from dataclasses import replace
-from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -61,7 +60,7 @@ def test_drift_quarantines_tries_the_fallback_and_opens_an_incident(
 SHORT_BASELINE = Baseline(
     volumes=(100, 98, 102, 100),
     weekday=0,
-    known=KnownAgain(30, tuple(f"W{number}" for number in range(10)), timedelta(days=1)),
+    known=KnownAgain(30, tuple(f"W{number}" for number in range(10)), short_for=1),
 )
 
 
@@ -92,16 +91,34 @@ def test_a_daily_run_that_misses_known_documents_is_made_again(
 
 def test_a_run_that_moves_the_start_after_a_week_is_still_short(make_review: "MakeReview") -> None:
     """No retry: the next run moves on. But it proves nothing about an open incident."""
-    known = replace(SHORT_BASELINE.known, start_stood=timedelta(days=7))
+    known = replace(SHORT_BASELINE.known, short_for=7)
     review = make_review()
     decision = triage(assess(review, replace(SHORT_BASELINE, known=known)), review)
     assert (decision.short, decision.actions) == (True, ())
     assert not triage(assess(review, BASELINE), review).short
 
 
-def test_an_empty_day_on_which_little_was_due_is_ordinary(make_review: "MakeReview") -> None:
+@pytest.mark.parametrize(
+    ("weekday", "actions"),
+    [(4, (Action.RETRY,)), (5, ()), (6, ())],
+    ids=["friday", "saturday", "sunday"],
+)
+def test_an_empty_answer_is_asked_for_again_on_a_weekday(
+    make_review: "MakeReview", weekday: int, actions: tuple[Action, ...]
+) -> None:
+    """Also when little was due; an empty weekend is ordinary."""
     review = make_review(volume=0)
-    decision = triage(assess(review, BASELINE), review)
+    decision = triage(assess(review, replace(BASELINE, weekday=weekday)), review)
+    assert (decision.short, decision.actions) == (True, actions)
+
+
+@pytest.mark.parametrize("volume", [0, 100])
+def test_a_run_that_was_made_once_more_is_not_made_again(
+    make_review: "MakeReview", make_stats: "MakeStats", volume: int
+) -> None:
+    """Whatever the clock says: a retry that waited past midnight is still one."""
+    review = make_review(volume=volume, stats=make_stats() | {"again_after": 41})
+    decision = triage(assess(review, SHORT_BASELINE), review)
     assert (decision.short, decision.actions) == (True, ())
 
 

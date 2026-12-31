@@ -137,6 +137,17 @@ def test_a_few_unreadable_laws_do_not_stop_a_quiet_day(
     assert assess(review, Baseline()).verdict.verdict is verdict
 
 
+def test_the_reason_of_a_published_run_names_the_documents_that_it_leaves_out(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    stats = make_stats(documents=17, failures={"parse": 1, "fetch": 2}) | {"unreadable_works": 1}
+    review = make_review(volume=20, fetched=18, parsed=17, failed=3, stats=stats)
+    verdict = assess(review, Baseline()).verdict
+    assert verdict.verdict is RunVerdict.PUBLISHABLE
+    assert "left out: 2 could not be fetched and 1 could not be read" in verdict.reason
+    assert "left out" not in assess(make_review(), Baseline()).verdict.reason
+
+
 def test_a_backfill_stops_at_the_limit_however_few_laws_are_unreadable(
     make_review: "MakeReview", make_stats: "MakeStats"
 ) -> None:

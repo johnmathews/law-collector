@@ -1,6 +1,6 @@
 # NL consolidated legislation (BWB)
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-29 ([the fallback](../../tests/runs/test_run_jobs.py), [the source-config pins](../../tests/collectors/nl_bwb/test_bwb_source_config.py), [the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py), [the stale-manifest tests](../../tests/collectors/nl_bwb/test_stale_manifest.py), [the schema-version tests](../../tests/collectors/nl_bwb/test_toestand.py); on 2026-12-27 the backfill counts, read from the production database). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-29 ([the fallback](../../tests/runs/test_run_jobs.py), [the source-config pins](../../tests/collectors/nl_bwb/test_bwb_source_config.py), [the sweep-order tests](../../tests/collectors/nl_bwb/test_sweep_order.py), [the stale-manifest tests](../../tests/collectors/nl_bwb/test_stale_manifest.py), [the schema-version tests](../../tests/collectors/nl_bwb/test_toestand.py); on 2026-12-27 the backfill counts, read from the production database). **Covers:** `src/lawc/collectors/nl_bwb/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -228,7 +228,7 @@ successful run that is not a backfill, less `overlap_hours`: hand run 1 started 
 rereads about seven and a half days of event files and SRU records, which covers
 what changed while the windows ran (window 1, the current law, was read on 2026-12-19).
 What the backfill already published comes back unchanged. Hand run 1 met 1 unverified
-file in 1,022, so the daily limit of 5% stays.
+file in 1,022, so the daily limit of 5% unverified files stays.
 
 **The stale alert.** The last-good gauge is the finish of the latest publishable run of
 any kind: run 14's, 2026-12-21 13:29 CET. `law-collector: source stale` fires after 36

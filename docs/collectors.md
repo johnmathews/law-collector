@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W61c: [the cancelled runs](../tests/runs/test_cli_cancel.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py); W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§6: [short runs](../tests/health/test_health_short_runs.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py); W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -319,10 +319,11 @@ Another route can miss what only the primary lists: `nl_op`'s `event-files` miss
 change to the metadata alone. So a fallback run, or a hand run with another `--route`,
 publishes what it finds, and the next primary run still reads from the last primary run.
 After a long outage that window is long, and most of it comes back unchanged. A run that got
-too little does not move it either, for at most seven days, and a run that found nothing never does
+too little does not move it either, for at most seven days; a run that found nothing never does, nor
+one with a later `--since` than its start would have been
 ([health §4](health.md#4-did-the-run-get-everything)). A backfill
 never moves the start, and a run without a recorded route counts as primary. Until a
-primary run has succeeded, the source's first run on any route is the anchor. Renaming
+primary run has succeeded, the source's first run on any route is the anchor (not one with a later `--since`). Renaming
 the primary route, or putting another first, has the same effect: until a run on the new
 primary succeeds, the window starts at the source's first run ever.
 
@@ -339,6 +340,8 @@ primary succeeds, the window starts at the source's first run ever.
 | `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
 | `unreadable_works` | how many works had a document that was fetched and could not be read ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
 | `listed` | not for a backfill: the ids of what the run listed, each by its `expression_native_id`, else its `native_id`. `again`: those that changed in the last `overlap_hours`, which the next run must list too; `other`: the rest; up to 5,000 of each, and `cut` when there were more |
+| `starts_late` | only for a run whose `--since` is later than its start would have been |
+| `again_after` | only for a daily run made once more: the id of the run that got too little |
 | `short`, `start_moved` | only for a run that got too little: what it lacked, or what the source moved on without ([health §4](health.md#4-did-the-run-get-everything)) |
 | `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256`. A character Postgres cannot store is written as `\ufffd` |
 | `failed_snapshots` | every `parse` and `invalid_document` failure, up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
@@ -888,7 +891,7 @@ runs five procrastinate workers in one process on that app (`queue_workers`):
 | `runs` | 1 | run jobs (up to an hour each) |
 | `webhooks` | `LAWC_WEBHOOK_CONCURRENCY` (4) | webhook deliveries |
 | `webhook-dispatch` | 1 | the webhook dispatcher |
-| `healer-triage` | 1 | W12's triage jobs, and the worker's housekeeping (all short) |
+| `healer-triage` | 1 | W12's triage jobs, the wait before a short run is made once more (`lawc.run_again`), and the worker's housekeeping (all short) |
 | `healer` | 1 | heal sessions (up to 30 minutes each) |
 
 So a slow webhook receiver never holds up a run or the dispatcher, nor a long run the
@@ -1029,7 +1032,8 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 `run`, `backfill`, `release`, `reparse` and `publish` log their work on stderr as the
 JSON lines the worker writes; stdout carries the outcome alone.
 
-`--since` takes a date (midnight UTC) or an ISO date-time with a timezone. A held run
+`--since` takes a date (midnight UTC) or an ISO date-time with a timezone. A later one than the automatic
+start publishes what it finds, and the next daily run still reads all the days. A held run
 also prints, on stderr, why it is held and the `lawc release <run_id>` that publishes
 it; a quarantined one why it is quarantined. Exit codes:
 `0` success (for `run`: the run was published or held); `1` a failed or quarantined

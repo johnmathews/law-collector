@@ -136,6 +136,10 @@ UNVERIFIED = PromCounter(
 SHORT = "short"
 """The `run.stats` key of a run that got too little (`lawc.health.known_again`): what it found
 is published, and the next run reads its days again."""
+STARTS_LATE = "starts_late"
+"""The `run.stats` key of a run whose given `since` is later than its start would have been."""
+AGAIN_AFTER = "again_after"
+"""The `run.stats` key of a daily run made once more: the id of the run that got too little."""
 MAX_FAILED_DOCUMENTS = 50
 MAX_LISTED = 5_000
 """Ids that a run's row keeps of what it listed, of each of the two kinds (`_Tally.listed`)."""
@@ -734,6 +738,11 @@ async def _close_abandoned(env: RunEnvironment, source_id: int) -> None:
         log.warning("closed abandoned runs", extra={"source_id": source_id, "run_ids": closed})
 
 
+def not_late() -> ColumnElement[bool]:
+    """Whether a run started where the schedule would have, or earlier."""
+    return func.coalesce(Run.stats[SHORT]["why"].astext != "late", True)
+
+
 def on_primary_route(source: RegisteredSource) -> ColumnElement[bool]:
     """Whether a run went through the source's primary route, as one without a route did."""
     route = Run.stats["route"].astext
@@ -748,17 +757,17 @@ async def discovery_start(
     Only a succeeded run through the collector's primary route counts (with `published`,
     only a publishable one), never a backfill. Another route can miss what only the
     primary lists, so its runs do not move the start: the next primary run reads those
-    days again. A run without a recorded route went through the primary. Nor does a run that
-    got too little move it (`lawc.health.known_again`).
+    days again. A run without a recorded route went through the primary. Nor does a run move it
+    that got too little, or that a person gave a later start (`lawc.health.known_again`).
 
-    Without a primary run, the source's first run on any route is the anchor; without any
-    run, the start is `initial_lookback_days` ago. Reads only.
+    Without a primary run, the anchor is the source's first run on any route that did not
+    start later; without any, the start is `initial_lookback_days` ago. Reads only.
     """
     schedule = source.config.schedule
     query = (
         select(
             func.max(Run.started_at).filter(on_primary_route(source), Run.stats[SHORT].is_(None)),
-            func.min(Run.started_at),
+            func.min(Run.started_at).filter(not_late()),
         )
         .join(Source, Source.id == Run.source_id)
         .where(
@@ -1076,8 +1085,11 @@ async def run_source(
     )
     async with locked as lock:
         await _close_abandoned(env, source_id)
-        if kind is not RunKind.BACKFILL and since is None:
-            since = await discovery_start(env.session_factory, source, published=False)
+        late = False
+        if kind is not RunKind.BACKFILL:
+            due = await discovery_start(env.session_factory, source, published=since is not None)
+            since = since or due
+            late = since > due
         run_id = await _start_run(env, source_id, kind)
         named = {} if works is None else {"works": works}  # a killed run stores no stats
         log.info(
@@ -1096,7 +1108,7 @@ async def run_source(
             tally.recent = datetime.now(UTC) - timedelta(hours=source.config.schedule.overlap_hours)
         http: SourceHttp | None = None
         collector: BaseCollector | None = None
-        looked: dict[str, Any] = {}
+        looked: dict[str, Any] = {STARTS_LATE: True} if late else {}
         status, error = RunStatus.SUCCEEDED, None
         stopped: dict[str, str] = {}
         ending: BaseException | None = None
@@ -1190,8 +1202,10 @@ async def run_source(
 
 
 __all__ = [
+    "AGAIN_AFTER",
     "PARSE_STAGES",
     "SHORT",
+    "STARTS_LATE",
     "CollectingSink",
     "DocumentRefusedError",
     "DocumentSink",
@@ -1202,6 +1216,7 @@ __all__ = [
     "database_message",
     "ensure_source",
     "holding_source",
+    "not_late",
     "pace_for",
     "refusal",
     "run_source",

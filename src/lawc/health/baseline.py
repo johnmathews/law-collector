@@ -61,5 +61,5 @@ async def load_baseline(
         days=days,
         last_good_at=last_good_at,
         run_finished_at=this.finished_at,
-        known=await load_known_again(session, run, timedelta(hours=config.schedule.overlap_hours)),
+        known=await load_known_again(session, run, config),
     )

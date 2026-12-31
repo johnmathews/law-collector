@@ -7,8 +7,10 @@ through the whole pipeline with the real health rules.
 """
 
 from collections.abc import Awaitable, Callable, Iterable
-from datetime import UTC, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select, update
@@ -34,26 +36,28 @@ def names(count: int, start: int = 0) -> list[str]:
 @pytest.fixture
 def collect(run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi") -> Collect:
     """One run in which the source lists `documents`, each changed an hour ago unless `old`.
-    The run then started `days` ago."""
+    The run then started `days` ago, or at `begun`."""
 
     async def go(
         documents: Iterable[str],
         *,
         days: float = 0,
+        begun: datetime | None = None,
         old: Iterable[str] = (),
+        old_days: int = 9,
         text: str = "Tekst.",
         **arguments: Any,
     ) -> Run:
         now, old = datetime.now(UTC), set(old)
         toy_api.items.clear()
         for name in documents:
-            changed = now - (timedelta(days=9) if name in old else timedelta(hours=1))
+            changed = now - (timedelta(days=old_days) if name in old else timedelta(hours=1))
             body = toy_api.document(name, text=text)
             toy_api.add(name, body, version=name, modified=changed.isoformat())
         arguments = {"kind": RunKind.SCHEDULED, "verdicts": HealthEvaluator(), **arguments}
         outcome = await run_pipeline(run_env, toy, **arguments)
         async with run_env.session_factory.begin() as session:
-            begun = now - timedelta(days=days)
+            begun = begun or now - timedelta(days=days)
             await session.execute(
                 update(Run)
                 .where(Run.id == outcome.run.run_id)
@@ -63,6 +67,12 @@ def collect(run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi") -
             return (await session.scalars(select(Run).where(Run.id == outcome.run.run_id))).one()
 
     return go
+
+
+def _local(days: int, at: time) -> datetime:
+    """A time of day so many days ago, in the toy source's timezone."""
+    zone = ZoneInfo("Europe/Amsterdam")
+    return datetime.combine(datetime.now(zone).date() - timedelta(days=days), at, tzinfo=zone)
 
 
 async def start(env: RunEnvironment, source: RegisteredSource) -> datetime:
@@ -97,7 +107,8 @@ async def test_few_known_documents_prove_nothing(
 
 
 async def test_a_document_that_changed_before_the_overlap_is_not_due(collect: Collect) -> None:
-    await collect(names(40), days=1, old=names(30))
+    month = datetime.now(UTC) - timedelta(days=30)
+    await collect(names(40), days=1, old=names(30), since=month)
     assert "short" not in (await collect(["NEW"])).stats
 
 
@@ -147,7 +158,8 @@ async def test_an_empty_run_never_moves_the_start(
 async def test_after_seven_days_a_run_that_read_documents_moves_the_start(
     run_env: RunEnvironment, toy: RegisteredSource, collect: Collect
 ) -> None:
-    await collect(names(20), days=7.1)
+    await collect(names(20), days=9)
+    await collect(names(12), begun=_local(7, time(23, 59)))
     last = await collect(names(10))
     assert "short" not in last.stats
     moved = last.stats["start_moved"]
@@ -156,16 +168,97 @@ async def test_after_seven_days_a_run_that_read_documents_moves_the_start(
     assert await start(run_env, toy) == last.started_at - OVERLAP
 
 
+async def test_the_seven_days_are_calendar_days_in_the_sources_timezone(
+    run_env: RunEnvironment, toy: RegisteredSource, collect: Collect
+) -> None:
+    first = await collect(names(20), days=9)
+    await collect(names(12), begun=_local(6, time(0, 0)))
+    assert "short" in (await collect(names(10))).stats
+    assert await start(run_env, toy) == first.started_at - OVERLAP
+
+
+async def test_days_without_a_good_run_do_not_use_up_the_seven_days(
+    run_env: RunEnvironment, toy: RegisteredSource, collect: Collect
+) -> None:
+    """After a week of quarantined and empty runs the first cut list would have moved the start
+    at once, past documents that nobody read."""
+    first = await collect(names(20), days=8)
+    for day in range(7, 0, -1):
+        await collect([], days=day)
+    async with run_env.session_factory.begin() as session:
+        await session.execute(
+            update(Run)
+            .where(Run.id != first.id, Run.id % 2 == 0)
+            .values(verdict=RunVerdict.QUARANTINED)
+        )
+    cut = await collect(["W0"])
+    assert cut.stats["short"]["back"] == 1
+    assert await start(run_env, toy) == first.started_at - OVERLAP
+
+
+async def test_a_list_too_long_to_compare_does_not_move_a_start_that_stands_still(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    collect: Collect,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("lawc.runs.service.MAX_LISTED", 20)
+    first = await collect(names(20), days=3)
+    ordinary = await collect(names(21, start=50), days=2)
+    assert "short" not in ordinary.stats  # a big day alone says nothing
+    await collect(names(5), days=1)
+    long = await collect(names(21, start=200))
+    assert "short" in long.stats
+    assert await start(run_env, toy) == ordinary.started_at - OVERLAP != first.started_at
+
+
+async def test_all_that_a_short_run_listed_is_due_in_the_next_run(collect: Collect) -> None:
+    """Both read from the same start, so also what changed before the last two days."""
+    await collect(names(20), days=3)
+    longer = names(30, start=50)
+    await collect(names(10) + longer, old=longer, old_days=4, days=1)
+    third = await collect(names(20))
+    assert (third.stats["short"]["due"], third.stats["short"]["back"]) == (50, 20)
+
+
 async def test_a_run_on_another_route_is_not_compared(collect: Collect) -> None:
     """It reads less by design, and never moves the start."""
     await collect(names(20), days=1)
     assert "short" not in (await collect(["NEW"], route="all")).stats
 
 
-async def test_a_hand_run_with_a_later_start_is_not_compared(collect: Collect) -> None:
-    await collect(names(20), days=1)
+async def test_a_run_with_a_later_start_never_moves_the_start(
+    run_env: RunEnvironment, toy: RegisteredSource, collect: Collect
+) -> None:
+    """Nobody read the days before its `since`. What it listed is due in the next run."""
+    first = await collect(names(20), days=1)
     since = datetime.now(UTC) - timedelta(hours=2)
-    assert "short" not in (await collect(["NEW"], kind=RunKind.MANUAL, since=since)).stats
+    by_hand = await collect(names(9, start=50), kind=RunKind.MANUAL, since=since)
+    assert by_hand.verdict is RunVerdict.PUBLISHABLE
+    assert by_hand.stats["short"]["why"] == "late"
+    assert "started later" in (by_hand.verdict_reason or "")
+    assert await start(run_env, toy) == first.started_at - OVERLAP
+    assert (await collect(names(20))).stats["short"]["due"] == 29
+
+
+async def test_a_first_run_with_a_later_start_does_not_set_it(
+    run_env: RunEnvironment, toy: RegisteredSource, collect: Collect
+) -> None:
+    schedule = toy.config.schedule.model_copy(update={"initial_lookback_days": 30})
+    month = replace(toy, config=toy.config.model_copy(update={"schedule": schedule}))
+    before = await start(run_env, month)
+    await collect(["NEW"], kind=RunKind.MANUAL, since=datetime.now(UTC) - timedelta(hours=2))
+    assert timedelta() <= await start(run_env, month) - before < timedelta(minutes=1)
+
+
+async def test_a_run_with_an_earlier_start_is_an_ordinary_run(
+    run_env: RunEnvironment, toy: RegisteredSource, collect: Collect
+) -> None:
+    await collect(names(20), days=1)
+    since = datetime.now(UTC) - timedelta(days=5)
+    by_hand = await collect(names(20), kind=RunKind.MANUAL, since=since)
+    assert "short" not in by_hand.stats
+    assert await start(run_env, toy) == by_hand.started_at - OVERLAP
 
 
 async def test_a_backfill_is_neither_short_nor_a_measure(collect: Collect) -> None:

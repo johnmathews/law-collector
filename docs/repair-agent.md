@@ -1,6 +1,6 @@
 # The repair agent: its sandbox, incidents and pull requests
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§2 to §4, §6: [the gate](../tests/healer/test_gate.py); §7: [the record](../tests/healer/test_record.py), [the budget](../tests/healer/test_budget.py)), 2026-12-28 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the tools](../tests/healer/test_tools.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§3.1: [the bundle](../tests/healer/test_bundle.py)); 2026-12-30 (§2 to §4, §6: [the gate](../tests/healer/test_gate.py); §7: [the record](../tests/healer/test_record.py), [the budget](../tests/healer/test_budget.py)), 2026-12-28 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
 
 > Purpose
 >
@@ -93,8 +93,9 @@ bundle/
                        package whole, fixtures included
   evidence/failing/    up to 5 raw files of the failing run: its failed documents first
                        (`run.stats.failed_documents`), then what it staged
-  evidence/last_good/  up to 5 raw files of the source's latest publishable run before
-                       it, the failing documents' own earlier versions first
+  evidence/last_good/  up to 5 raw files of the source's latest whole published run
+                       before it that still has its staged files (3 days), else of a
+                       short one; the failing documents' own earlier versions first
   evidence/run.json    the failing run's row: status, verdict, reason, error, counts, stats
   evidence/logs.txt    log lines the caller passes, newest first kept, secrets redacted
 ```
@@ -479,7 +480,10 @@ joins it (its `last_run_id` moves on). The two can be different faults, also whe
 check. So the session's task names both (`driver.session_prompt`): the first run with its
 checks, and the latest joined one, which replaces the one before. It says that the files under
 `evidence/` belong to the latest. A verdict's reason can quote a document, so the task holds neither
-reason: it says where the agent finds each in the bundle, as untrusted data. A join changes neither the state nor the number of sessions spent.
+reason: it says where the agent finds each in the bundle, as untrusted data. A join changes neither the state nor the number of sessions
+spent. So a new fault that joins an incident with a proposed repair (`fix_proposed`, `partly_healed`)
+starts no session. The owner sees the quarantine alert and repairs it by hand: while the fault lasts, no
+run publishes, so the incident cannot heal.
 `IncidentTracker.on_triage` takes each
 `HealthEvaluator` decision whose verdict was stored, from the worker's triage job
 (section 9.1).

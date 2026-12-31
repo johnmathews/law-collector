@@ -104,6 +104,8 @@ class Assessment:
     signals: Signals
     findings: tuple[Finding, ...]
     causes: tuple[Finding, ...]
+    weekday: int | None = None
+    """The run's, in the source's timezone (0 is Monday)."""
 
 
 # --- the health checks -------------------------------------------------------------- #
@@ -261,8 +263,15 @@ def _publishable(
     return Verdict(
         RunVerdict.PUBLISHABLE,
         f"the run passed its health checks ({_volume_note(review, signals, baseline, thresholds)}"
-        f"); {_share(review)}, within the change threshold of {threshold:.0%}",
+        f"); {_share(review)}, within the change threshold of {threshold:.0%}{_refused(signals)}",
     )
+
+
+def _refused(signals: Signals) -> str:
+    """How many documents a published run leaves out, for the end of its reason."""
+    counts = ((signals.fetch_failures, "fetched"), (signals.parse_failures, "read"))
+    parts = [f"{count} could not be {what}" for count, what in counts if count]
+    return f"; documents left out: {' and '.join(parts)}" if parts else ""
 
 
 def _as_finding(check: Check, verdict: Verdict | None, *, transient: bool = False) -> list[Finding]:
@@ -365,4 +374,5 @@ def assess(
         signals=signals,
         findings=tuple(finding for _, found in rules for finding in found),
         causes=tuple(causes),
+        weekday=baseline.weekday,
     )

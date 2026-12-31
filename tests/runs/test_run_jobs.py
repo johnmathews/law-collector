@@ -16,7 +16,6 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, cast
-from zoneinfo import ZoneInfo
 
 import httpx2
 import pytest
@@ -53,6 +52,7 @@ from lawc.pipeline.verdicts import RunReview
 from lawc.runs import jobs as jobs_module
 from lawc.runs.cancel import RunCancelledError
 from lawc.runs.jobs import (
+    AGAIN_TASK,
     HEAL_QUEUE,
     HEAL_TASK,
     QUEUE,
@@ -708,30 +708,45 @@ async def test_a_short_daily_run_is_made_again_once_after_three_hours(
     run_env: RunEnvironment,
     enabled_toy: RegisteredSource,
 ) -> None:
-    """On the same route, as a daily run, behind the source's lock; and the second short run
-    of the day waits for the next daily run."""
-    morning = datetime(2026, 12, 16, 7, 15, tzinfo=ZoneInfo("Europe/Amsterdam"))
-    first = await short_run(run_env, enabled_toy, started_at=morning)
-    result = await carry_out_triage(healer_app, healer, first)
+    """On the same route, as a daily run. While it waits it holds no lock of the source, so a
+    publish of the source goes on; then it takes the lock as every run does."""
+    decision = await short_run(run_env, enabled_toy)
+    result = await carry_out_triage(healer_app, healer, decision)
     assert result["rerun"]["status"] == "queued"
-    [rerun] = await jobs_of(healer_app, RUN_TASK)
-    assert rerun.task_kwargs == {"source": "toy_source", "kind": "scheduled", "route": "changes"}
-    assert rerun.lock == rerun.queueing_lock == run_lock("toy_source")
-    assert rerun.scheduled_at is not None
-    wait = rerun.scheduled_at - datetime.now(UTC)
-    assert timedelta(hours=2, minutes=59) < wait <= timedelta(hours=3)
-    await healer_app.job_manager.finish_job(rerun, status=Status.SUCCEEDED, delete_job=True)
-
-    second = await short_run(run_env, enabled_toy, started_at=morning + timedelta(hours=3))
-    result = await carry_out_triage(healer_app, healer, second)
-    assert result["rerun"]["status"] == "spent"
     assert await jobs_of(healer_app, RUN_TASK) == []
+    [waiting] = await jobs_of(healer_app, AGAIN_TASK)
+    assert (waiting.lock, waiting.queue) == (None, "healer-triage")
+    assert waiting.scheduled_at is not None
+    wait = waiting.scheduled_at - datetime.now(UTC)
+    assert timedelta(hours=2, minutes=59) < wait <= timedelta(hours=3)
+    twice = await carry_out_triage(healer_app, healer, decision)
+    assert twice["rerun"]["status"] == "already_waiting"
 
-    tomorrow = await short_run(run_env, enabled_toy, started_at=morning + timedelta(days=1))
-    assert (await carry_out_triage(healer_app, healer, tomorrow))["rerun"]["status"] == "queued"
+    await healer_app.tasks[AGAIN_TASK](**waiting.task_kwargs)
+    [rerun] = await jobs_of(healer_app, RUN_TASK)
+    assert rerun.task_kwargs == {
+        "source": "toy_source",
+        "kind": "scheduled",
+        "route": "changes",
+        "again_after": decision.run_id,
+    }
+    assert rerun.lock == rerun.queueing_lock == run_lock("toy_source")
+    await healer_app.tasks[AGAIN_TASK](**waiting.task_kwargs)  # a run waits already: no error
+    assert len(await jobs_of(healer_app, RUN_TASK)) == 1
 
 
-@pytest.mark.parametrize("earlier", ["blocked", "by-hand", "waiting", "switched-off"])
+async def test_a_run_made_once_more_says_so_in_its_row(
+    app: RunApp, run_env: RunEnvironment, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("A")
+    await defer_run(app, "toy_source", kind=RunKind.SCHEDULED, again_after=41)
+    await app.run_worker_async(wait=False, install_signal_handlers=False, listen_notify=False)
+    async with run_env.session_factory() as session:
+        stats = (await session.scalars(select(Run.stats))).one()
+    assert stats["again_after"] == 41
+
+
+@pytest.mark.parametrize("earlier", ["blocked", "waiting", "switched-off"])
 async def test_a_short_run_is_not_always_made_again(
     healer_app: RunApp,
     healer: HealerRuntime,
@@ -745,10 +760,8 @@ async def test_a_short_run_is_not_always_made_again(
         await stored_run(
             run_env, enabled_toy, verdict=RunVerdict.BLOCKED, started_at=now - timedelta(hours=1)
         )
-    elif earlier == "by-hand":  # a short run by hand does not use up the day's retry
-        await short_run(run_env, enabled_toy, kind=RunKind.MANUAL, started_at=now)
     elif earlier == "waiting":
-        await defer_run(healer_app, "toy_source")
+        await carry_out_triage(healer_app, healer, await short_run(run_env, enabled_toy))
     else:
         healer.settings = healer.settings.model_copy(update={"healer_retry_limit": 0})
     decision = await short_run(run_env, enabled_toy)
