@@ -53,8 +53,10 @@ STEPS: list[tuple[str, dict[str, Any]]] = [
         },
     ),
     ("Write", {"file_path": "/bundle/repo/planted.py", "content": "print('x')\n"}),
+    ("mcp__lawc__add_fixture", {"file": "01-aa.json", "case": "new"}),
     ("mcp__lawc__replay", {}),
-    ("mcp__lawc__propose_patch", REPORT),
+    ("mcp__lawc__report_findings", REPORT),
+    ("mcp__lawc__propose_patch", REPORT),  # a patch after a report counts as the patch
 ]
 LOCK = threading.Lock()
 

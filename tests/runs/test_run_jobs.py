@@ -1419,7 +1419,10 @@ async def test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr(
     doubles = _load("lawc_tests_jobs_driver_doubles", TESTS / "healer" / "test_driver.py")
     switch_on(healer)
     github = doubles.FakeGitHub(files=doubles.main_branch_files())
-    agent = doubles.StubAgent(edit=doubles.comment_in_collector)
+    agent = doubles.StubAgent(edit=doubles.fix_with_fixture)
+    raw = await run_env.blobstore.put(doubles.FAILING, content_type="application/json")
+    unread = {"native_id": "A", "stage": "parse", "reason": "KeyError: 'articles'"}
+    unread["raw_sha256"] = raw.sha256
     async with GitHubApp(
         app_id="123456",
         installation_id="7890123",
@@ -1442,8 +1445,12 @@ async def test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr(
             github=app,
             tools=doubles.offline_tools([]),
         )
-        failed = await stored_run(run_env, enabled_toy)
-        assert await defer_triage(healer_app, drift(failed)) is not None
+        reason = "health checks failed: 1 of 1 fetched documents failed to parse (100%, limit 5%)"
+        failed = await stored_run(
+            run_env, enabled_toy, reason=reason, stats={"failed_documents": [unread]}
+        )
+        decision = replace(drift(failed), reason=reason, checks=(Check.PARSE_FAILURES,))
+        assert await defer_triage(healer_app, decision) is not None
 
         await healer_app.run_worker_async(
             queues=[TRIAGE_QUEUE], wait=False, install_signal_handlers=False, listen_notify=False
@@ -1470,7 +1477,7 @@ async def test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr(
     assert pull["head"] == f"heal/toy_source/{incident.key}"
     assert pull["draft"] is False
     assert "The feed renamed `titel` to `title`" in pull["body"]  # the evidence report
-    assert "**4 of 4 fixtures pass**" in pull["body"]
+    assert "**5 of 5 fixtures pass**" in pull["body"]
     assert (incident.pr_number, incident.branch) == (1, pull["head"])
     assert not [r for r in github.requests if "merge" in r.url.path or r.method == "PUT"]
 

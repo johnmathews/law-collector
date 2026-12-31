@@ -347,7 +347,9 @@ async def delete_old_texts(
                 Incident.closed_at < cutoff,
                 Incident.state == IncidentState.HEALED,
                 # Written as JSON null by the incident store, so both kinds of nothing.
-                Incident.proposal["diff"].is_not(None) | Incident.replay["total"].is_not(None),
+                Incident.proposal["diff"].is_not(None)
+                | Incident.proposal["report"].is_not(None)
+                | Incident.replay["total"].is_not(None),
             )
             .values(proposal=None, replay=None)
         )

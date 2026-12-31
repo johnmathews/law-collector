@@ -1,6 +1,6 @@
-"""The repair agent's host-side tools: `fetch_page` and `propose_patch`.
+"""The repair agent's host-side tools: `fetch_page`, `propose_patch` and `report_findings`.
 
-The agent runs in a container with no network (docs/repair-agent.md). Two of its tools
+The agent runs in a container with no network (docs/repair-agent.md). Three of its tools
 need the host: the runner sends their calls over its standard output and the sandbox
 hands each one to a `ToolHandler`, normally `HostTools`. Everything in a call is written
 by the model, which may be following instructions planted in a page, so every input is
@@ -11,6 +11,7 @@ validated here before use:
   value per call, with a note that it is data and not instructions.
 - `propose_patch` checks the agent's unified diff (every path inside the source's package)
   and its evidence report, and keeps the last accepted one for W12's pull request.
+- `report_findings` checks the same report without a patch, and keeps it for the owner (W81).
 """
 
 import hashlib
@@ -116,6 +117,22 @@ class PatchProposal:
             },
             ensure_ascii=False,
         )
+
+
+class _ReportFindingsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    report: EvidenceReport
+
+
+@dataclass(frozen=True)
+class Findings:
+    """An accepted report without a patch: it is saved where a proposal is, without a diff."""
+
+    report: EvidenceReport
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"report": self.report.model_dump(mode="json")}
 
 
 def _invalid(error: ValidationError) -> str:
@@ -408,6 +425,8 @@ class HostTools:
         self.fetches = 0
         self.proposals = 0
         self.proposal: PatchProposal | None = None
+        self.reports = 0
+        self.findings: Findings | None = None
 
     async def __aenter__(self) -> Self:
         return self
@@ -430,6 +449,8 @@ class HostTools:
             return await self.fetch_page(fetch.url)
         if tool == "propose_patch":
             return self.propose_patch(payload)
+        if tool == "report_findings":
+            return self.report_findings(payload)
         return ToolReply(ok=False, text=f"unknown tool {tool!r}")
 
     def _refuse_url(self, url: str) -> str | None:
@@ -540,6 +561,7 @@ class HostTools:
         self.proposal = PatchProposal(
             diff=proposal.diff, files=files, report=proposal.report, replay=proposal.replay
         )
+        self.findings = None
         log.info(
             "agent proposed a patch",
             extra={"source": self.source_key, "files": len(files), "proposal": self.proposals},
@@ -550,3 +572,27 @@ class HostTools:
             f"touching {', '.join(files)}. The last accepted proposal is the one the owner "
             "reviews.",
         )
+
+    def report_findings(self, payload: Mapping[str, Any]) -> ToolReply:
+        """Check a report without a patch and keep it. A patch has a report of its own, so the
+        findings give way to one."""
+        if self.proposal is not None:
+            return ToolReply(
+                ok=False,
+                text="report_findings refused: a patch is accepted already, and the patch has a "
+                "report of its own",
+            )
+        if self.reports >= self._max_proposals:
+            return ToolReply(
+                ok=False,
+                text=f"report_findings refused: the session's limit of {self._max_proposals} "
+                "reports is used up",
+            )
+        self.reports += 1
+        try:
+            found = _ReportFindingsInput.model_validate(payload)
+        except ValidationError as error:
+            return ToolReply(ok=False, text=_invalid(error))
+        self.findings = Findings(found.report)
+        log.info("agent reported its findings", extra={"source": self.source_key})
+        return ToolReply(ok=True, text="Report accepted: the owner reads it. Your work is done.")

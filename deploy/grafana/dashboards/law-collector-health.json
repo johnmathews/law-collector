@@ -3642,6 +3642,11 @@
                         "index": 8,
                         "text": "\u2013 finished, no outcome",
                         "color": "#8e8e8e"
+                      },
+                      "10": {
+                        "index": 9,
+                        "text": "\u2261 report, no fix",
+                        "color": "orange"
                       }
                     }
                   }

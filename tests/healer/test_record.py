@@ -638,6 +638,18 @@ async def test_an_outcome_is_written_beside_its_own_session(sessions: Sessions) 
     assert (two.pr_number, two.pr_url) == (7, "https://example.org/7")
 
 
+FOUND: dict[str, Any] = {
+    "report": {
+        "summary": "The list moved.",
+        "root_cause": "A new address\x1b[31m since 1 January.",
+        "fields_affected": ["expression.title"],
+        "evidence": [{"url": "https://x/list", "observation": "HTTP 404"}],
+        "confidence": "low",
+    }
+}
+"""What `report_findings` leaves: a report without a patch."""
+
+
 # --- how long the texts stay --------------------------------------------------------- #
 
 
@@ -651,6 +663,9 @@ async def test_old_texts_go_and_the_row_stays_and_an_open_incident_keeps_its_cop
     ids = {
         "closed long ago": await an_incident(sessions, "k-000001", closed_at=old, **healed),
         "closed lately": await an_incident(sessions, "k-000002", closed_at=new, **healed),
+        "only a report": await an_incident(
+            sessions, "k-000004", closed_at=old, **healed | {"proposal": FOUND, "replay": None}
+        ),
         "still open": await an_incident(
             sessions, "k-000003", state=IncidentState.UNHEALED, **times, **copy
         ),
@@ -663,7 +678,7 @@ async def test_old_texts_go_and_the_row_stays_and_an_open_incident_keeps_its_cop
 
     done_ = await delete_old_texts(sessions, older_than=timedelta(days=90), now=NOW)
 
-    assert (done_.sessions, done_.incidents) == (1, 1)
+    assert (done_.sessions, done_.incidents) == (1, 2)
     row = await row_of(sessions, "old")
     assert (row.proposal, row.replay, row.texts_deleted_at) == (None, None, NOW)
     assert await steps_of(sessions, "old") == []
@@ -678,7 +693,12 @@ async def test_old_texts_go_and_the_row_stays_and_an_open_incident_keeps_its_cop
             name: (await session.get_one(Incident, number)).proposal is not None
             for name, number in ids.items()
         }
-    assert kept == {"closed long ago": False, "closed lately": True, "still open": True}
+    assert kept == {
+        "closed long ago": False,
+        "closed lately": True,
+        "only a report": False,
+        "still open": True,
+    }
     again = await delete_old_texts(sessions, older_than=timedelta(days=90), now=NOW)
     assert (again.sessions, again.incidents) == (0, 0)
 
@@ -828,30 +848,32 @@ async def test_the_last_ten_sessions_with_what_came_of_each(sessions: Sessions) 
         ("out of time", ended(SessionStatus.TIMEOUT), IncidentState.UNHEALED),
         ("failed", ended(SessionStatus.FAILED), IncidentState.UNHEALED),
         ("no outcome", ended(), None),  # its patch is being checked, or that was cut off
+        ("report, no fix", ended(SessionStatus.TIMEOUT), IncidentState.UNHEALED),
     ]
     for word, end, outcome in ends:
-        key = word.replace(" ", "-")
+        key = word.replace(" ", "-").replace(",", "")
         await run(sessions, Stub([says("a")], end), key, incident_key="20261214-abcdef", attempt=1)
         if outcome is not None:
             pull = {"pr_number": 7, "pr_url": "u"}
             done = an_attempt(outcome, **pull)
-            await write(done, session_key=key, proposal=None, replay=None)
+            report = FOUND if word == "report, no fix" else None
+            await write(done, session_key=key, proposal=report, replay=None)
 
     now = await shown(sessions, NOW + timedelta(minutes=10))
     figure = {key[1]: value for key, value in now.items() if key[0] == "lawc_healer_recent"}
-    got = [figure[f"{nth:02}", "outcome"] for nth in range(1, 7)]
+    got = [figure[f"{nth:02}", "outcome"] for nth in range(1, 8)]
     assert got == [OUTCOME_CODES[word] for word, _, _ in reversed(ends)]
-    assert figure["06", "pull_request"] == 7
-    assert ("04", "pull_request") not in figure
-    assert figure["06", "tokens"] == 6500
-    assert figure["06", "spent_usd"] == 1.25
-    assert (figure["06", "steps"], figure["06", "attempt"]) == (1, 1)
+    assert figure["07", "pull_request"] == 7
+    assert ("05", "pull_request") not in figure
+    assert figure["07", "tokens"] == 6500
+    assert figure["07", "spent_usd"] == 1.25
+    assert (figure["07", "steps"], figure["07", "attempt"]) == (1, 1)
     sources = {key[1][1:] for key in now if key[0] == "lawc_healer_recent_id"}
     assert sources == {("nl_bwb", "20261214-abcdef")}
 
     late = await shown(sessions, NOW + timedelta(hours=2))
-    assert late["lawc_healer_recent", ("01", "outcome")] == OUTCOME_CODES["no outcome"]
-    assert late["lawc_healer_recent", ("01", "spent_usd")] == 1.25
+    assert late["lawc_healer_recent", ("02", "outcome")] == OUTCOME_CODES["no outcome"]
+    assert late["lawc_healer_recent", ("02", "spent_usd")] == 1.25
     for n in range(6):
         await run(sessions, Stub([]), f"more-{n}")
     assert len([key for key in await shown(sessions) if key[0] == "lawc_healer_recent_id"]) == 10
@@ -943,6 +965,36 @@ async def test_a_person_reads_back_one_session(sessions: Sessions, ask: Callable
     _, gone = await ask("show", "1", "--patch")
     assert "texts deleted on 14 Dec 2026" in gone
     assert "deleted for their age" in gone
+
+
+async def test_the_report_comes_before_the_steps_with_and_without_a_patch(
+    sessions: Sessions, ask: Callable[..., Any]
+) -> None:
+    write, done = SessionOutcomes(sessions), an_attempt(IncidentState.UNHEALED)
+    for number, given in enumerate((FOUND, FOUND | {"diff": "+new line"}, {"report": "odd"}), 1):
+        await run(sessions, Stub([says("a step")]), f"s-{number}")
+        await write(done, session_key=f"s-{number}", proposal=given, replay=None)
+
+    _, out = await ask("show", "1", "--patch")
+    assert "  Outcome  report, no fix: why" in out
+    report, steps = out.split("a step")
+    for line in (
+        "Report of the agent (its own words, not checked)",
+        "  Summary     The list moved.",
+        "  Root cause  A new address\ufffd[31m since 1 January.",
+        "  Fields      expression.title",
+        "  Confidence  low",
+        "  Seen        https://x/list: HTTP 404",
+    ):
+        assert line in report, line
+    assert "No patch." in steps
+    _, with_patch = await ask("show", "2")
+    assert "  Outcome  no fix: why" in with_patch
+    assert "  Summary     The list moved." in with_patch
+    code, odd = await ask("show", "3")
+    assert (code, "Report" in odd) == (0, False)
+    _, listed = await ask("list")
+    assert [("report, no fix" in line) for line in listed.splitlines()[2:]] == [True, False, True]
 
 
 async def test_a_session_that_did_not_end_well_says_what_is_not_known(

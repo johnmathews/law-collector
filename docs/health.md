@@ -579,7 +579,7 @@ start and every 30 seconds, also while the agent is off, so a restart loses noth
 `held` together are the sum that the cap is checked against: one function makes both. A lost
 session is `held` at its whole cap, then `spent`. `outcome` is a code: 1 fix proposed, 2 part of a
 fix, 3 no fix, 4 out of time, 5 failed, 6 worker stopped, 7 refused for the budget, 8 working, 9
-finished without an outcome (its patch is being checked, or that was cut off). No label holds a text of a session.
+finished without an outcome (its patch is being checked, or that was cut off), 10 report, no fix. No label holds a text of a session.
 
 The worker sets both incident gauges from the `incident` table at start, after the
 queue schema wait and the sweep of lost sessions, and after every incident change. The
@@ -668,7 +668,7 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
   - *Repair agent*: what it does now, this month's money spent and left, the incidents by state, the
     last 10 sessions with their outcome and cost, and the money per month with the cap as a line. A
     month without a session says "none yet this month", not $0. Every step of a session is in
-    `lawc agent show` ([repair agent §7.1](repair-agent.md#71-the-record-of-a-session)).
+    `lawc agent show <number>` ([repair agent §7.1](repair-agent.md#71-the-record-of-a-session)).
 
   The bars show 14 days, and the portals' problems seven, whatever the time range. Collecting happens
   once a day, so nothing is shown per hour, except how far a run is.
@@ -717,10 +717,10 @@ these rules treat that as normal, except "portals not read".
 | law-collector: moved on without documents | `lawc_source_never_came_back` | above 0 | after seven short days a run moved the start. Look whether the source still has the ids in its `stats.start_moved`. It resolves at the next whole run, which means nothing more |
 | law-collector: published without documents | `lawc_source_new_failures` | above 0 | look at `failed_documents` and `unpublished` in the run's stats. An id under `unpublished` did not come back, or changed again, after a held, quarantined or failed run listed it. That list can be wrong, so look first whether those ids exist. A document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came |
 | law-collector: web page in place of a document | `lawc_health_run_web_pages` | above 0 | look at the page: its address and title are in the run's `error` (for a list), `failed_documents`, `look_back.failed_documents` or `look_back.error`. A notice of maintenance passes by itself; a page that asks for payment does not ([fetch layer §4.2](fetch-layer.md#42-a-web-page-in-place-of-a-document)). It resolves at the next run without one |
-| law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand |
+| law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand. `lawc agent list` shows its sessions, and `lawc agent show N` prints what it reported |
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
 | law-collector: fix proposed | `lawc_healer_incidents{state="fix_proposed"}` | above 0 | review the agent's pull request; it never merges itself |
-| law-collector: incident partly healed | `lawc_healer_incidents{state="partly_healed"}` | above 0 | review the agent's draft pull request, and fix the fields still failing by hand |
+| law-collector: incident partly healed | `lawc_healer_incidents{state="partly_healed"}` | above 0 | check the agent's draft pull request by hand: it says which fixtures still fail, which existing ones the patch changes, or which fault is not proven repaired |
 | law-collector: repair agent at half of its month's money | `lawc_healer_month_usd`, `spent`, for three hours after `lawc_healer_half_spent_timestamp_seconds` | half of the cap is reached ($25) | look with `lawc agent list` whether the sessions are worth it. The agent goes on. It comes once a month: the tables say when half was reached, and the rule fires for three hours from then, also across a deploy or a gap in the data. Then it resolves by itself; that second message means nothing more |
 | law-collector: repair session lost | seconds since `lawc_healer_investigating_since_timestamp_seconds` | more than 3600 | the worker is hung or can't reach Postgres ([§7.3](#73-the-healers-metrics-a-contract-for-w11-and-w12)) |
 

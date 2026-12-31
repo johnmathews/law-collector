@@ -146,6 +146,8 @@ source's first run is never late: there is no run to go on from."""
 AGAIN_AFTER = "again_after"
 """The `run.stats` key of a daily run made once more: the id of the run that got too little."""
 MAX_FAILED_DOCUMENTS = 50
+MAX_FAILED_REFS = 5
+"""As many files as the repair agent gets (`lawc.healer.bundle`)."""
 MAX_LISTED = 5_000
 """Ids that a run's row keeps of what it listed, of each of the two kinds (`_Tally.listed`)."""
 MAX_FAILED_SNAPSHOTS = 10_000
@@ -211,6 +213,17 @@ def database_message(error: DBAPIError) -> str:
     message = str(primary).partition(': "')[0]
     detail = getattr(diag, "message_detail", None) or ""
     return f"{message}: {detail}" if _SAFE_DETAIL.match(detail) else message
+
+
+def reading_failed(error: Exception) -> str:
+    """The reason that a run records for a file whose parse raised `error`. The host of the
+    repair agent compares it with what the old code says of the same file."""
+    named = "" if isinstance(error, ValidationError) else f"{type(error).__name__}: "
+    return kept_reason(f"{named}{error}")
+
+
+def kept_reason(reason: str) -> str:
+    return storable(reason)[:500]
 
 
 def _describe(error: Exception) -> str:
@@ -350,6 +363,7 @@ class _Tally:
     """The works with a document that was fetched and could not be read."""
     failed_documents: list[dict[str, Any]] = field(default_factory=list)
     failed_snapshots: list[list[str | None]] = field(default_factory=list)
+    failed_refs: list[dict[str, Any]] = field(default_factory=list)
     failed_expressions: list[list[str]] = field(default_factory=list)
     failed_versions: list[list[str | None]] = field(default_factory=list)
     """The failed documents that the source dates, as `lawc.db.missing` reads them."""
@@ -408,7 +422,7 @@ class _Tally:
                     "expression_native_id": ref.expression_native_id,
                     "url": ref.url,
                     "stage": stage,
-                    "reason": reason[:500],
+                    "reason": kept_reason(reason),
                     "raw_sha256": raw_sha256,
                 }
             )
@@ -429,6 +443,21 @@ class _Tally:
             and (missing := self._missing(stage, ref, reason)) is not None
         ):
             self.failed_versions.append(missing.as_json())
+
+    def _unread(self, stage: str, raw: RawSnapshot, reason: str) -> None:
+        """A failed file of `PARSE_STAGES`. The first ones keep what a golden fixture of them
+        needs (`FixtureMeta`), so that a reader sees there what it saw in the run."""
+        self.fail(stage, raw.ref, reason, raw.sha256)
+        if len(self.failed_refs) < MAX_FAILED_REFS:
+            self.failed_refs.append(
+                {
+                    "raw_sha256": raw.sha256,
+                    "ref": raw.ref.model_dump(mode="json", exclude_none=True),
+                    "source_url": raw.source_url,
+                    "retrieved_at": raw.retrieved_at.isoformat(),
+                    "media_type": raw.media_type,
+                }
+            )
 
     def _set_aside(
         self, collector: BaseCollector, before: Counter[str], *, but: FetchOutcome | None = None
@@ -611,7 +640,7 @@ class _Tally:
             document = collector.parse(raw)
         except ValidationError as error:
             self.note_version(declared)
-            self.fail("invalid_document", raw.ref, str(error), raw.sha256)
+            self._unread("invalid_document", raw, reading_failed(error))
             return
         except WebPageError as error:
             self.fetched -= 1  # no document came
@@ -620,7 +649,7 @@ class _Tally:
             return
         except Exception as error:
             self.note_version(declared)
-            self.fail("parse", raw.ref, f"{type(error).__name__}: {error}", raw.sha256)
+            self._unread("parse", raw, reading_failed(error))
             return
         version = declared or document.expression.schema_version
         self.note_version(version)
@@ -635,7 +664,7 @@ class _Tally:
             try:
                 await self.sink.document(self.run_id, raw, with_integrity(document, raw))
             except DocumentRefusedError as error:
-                self.fail("invalid_document", raw.ref, str(error), raw.sha256)
+                self._unread("invalid_document", raw, str(error))
                 return
         self.parsed += 1
         self.note_required_fields(document)
@@ -890,6 +919,7 @@ def _stats(
         "unreadable_works": len(tally.unreadable_works),
         "failed_documents": tally.failed_documents,
         "failed_snapshots": tally.failed_snapshots,
+        "failed_refs": tally.failed_refs,
         "failed_expressions": tally.failed_expressions,
         "failed_versions": storable(tally.failed_versions),
         "required_fields": {
