@@ -241,6 +241,13 @@ def _aware(value: str) -> datetime:
     return parsed
 
 
+def _said(value: str) -> str:
+    """Some words, not only spaces."""
+    if not (words := value.strip()):
+        raise argparse.ArgumentTypeError("say why, in a few words")
+    return words
+
+
 def _date(value: str) -> date:
     try:
         return date.fromisoformat(value)
@@ -426,7 +433,9 @@ def _parser() -> argparse.ArgumentParser:
         "out; changes nothing else, and is refused while the source's run lock is held",
     )
     close.add_argument("run_id", type=int, help="the run's id (`lawc run` prints it)")
-    close.add_argument("--reason", required=True, help="why nobody needs it, kept in run.stats")
+    close.add_argument(
+        "--reason", required=True, type=_said, help="why nobody needs it, kept in run.stats"
+    )
 
     replay = commands.add_parser("replay", help="re-parse golden fixtures and compare values")
     replay.add_argument("source")

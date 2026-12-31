@@ -363,7 +363,59 @@ def test_closing_a_second_reading_or_the_run_that_it_reads() -> None:
     shut = replace(held, closed=AT - HOUR)
     problem = only(facts(first, shut))
     assert problem.command == backfill("x") and "read its files again" not in problem.text
-    assert only(facts(replace(first, closed=AT - HOUR), held)).closed
+
+
+def test_closing_a_run_does_not_hide_a_second_reading_that_is_open() -> None:
+    again = {"kind": K.BACKFILL, "rereads": 1, "whole": True}
+    for closed in (2, 40):  # after both, and long before the second reading
+        first = run(1, V.QUARANTINED, 90, kind=K.BACKFILL, closed=AT - closed * HOUR)
+        found = problems(facts(first, run(2, V.HELD, 5, **again)))
+        assert [p.runs for p in found if p.closed] == ([{1}] if closed == 2 else [])
+        (open_,) = (p for p in found if not p.resolved)
+        assert open_.runs == {2} and open_.command == lawc("release", "2")
+        assert open_.needs and open_.other == close(2)
+        # A later reading of all the files did its work, or a person closes it too.
+        done = run(3, V.PUBLISHABLE, 1, **again)
+        assert all(p.resolved for p in problems(facts(first, run(2, V.HELD, 5, **again), done)))
+        shut = run(2, V.HELD, 5, **again, closed=AT - HOUR)
+        assert all(p.resolved for p in problems(facts(first, shut)))
+    # So the email names every run to close.
+    first = run(1, V.QUARANTINED, 90, kind=K.BACKFILL, again="x")
+    bad = [run(n, V.QUARANTINED, 9 - n, **again) for n in (2, 3)]
+    assert only(facts(first, *bad)).other.splitlines() == [close(3), close(2), close(1)]
+    killed = run(2, None, 5, status=RunStatus.FAILED, **again)
+    assert only(facts(first, killed)).other.splitlines() == [lawc("runs", "cancel", "2"), close(1)]
+
+
+def test_a_daily_run_is_resolved_by_one_that_read_its_first_day_too() -> None:
+    old, new = AT - 700 * HOUR, AT - 70 * HOUR
+    for verdict in (V.QUARANTINED, V.BLOCKED):
+        bad = run(1, verdict, 20, kind=K.MANUAL, since=old)
+        daily = run(2, V.PUBLISHABLE, 4, since=new)
+        problem = only(facts(bad, daily))
+        assert not problem.resolved and problem.needs and "did not read all" in problem.text
+        assert problem.command == lawc("run", "daily", "--since", old.isoformat(), "--defer")
+        assert problem.other == close(1)
+        tried = only(facts(bad, daily, scheduled=frozenset()))  # not collected daily yet
+        assert not tried.needs and tried.other == close(1)
+        assert only(facts(bad, daily, run(3, V.PUBLISHABLE, 2, since=old))).ended == AT - 2 * HOUR
+        assert only(facts(bad, replace(daily, since=None))).resolved
+        assert only(facts(replace(bad, since=None), daily)).resolved
+
+
+@pytest.mark.parametrize("how", ["read again", "done again", "the next day"])
+def test_a_release_during_the_last_email_is_told_for_what_it_resolved(how: str) -> None:
+    out = SINCE - HOUR / 2
+    went = {"released": True, "published": out, "documents": 24_000, "kind": K.BACKFILL}
+    bad = run(1, V.QUARANTINED, 90, kind=K.BACKFILL)
+    if how == "read again":
+        went |= {"rereads": 1, "whole": True}
+    elif how == "done again":
+        bad = replace(bad, redone_by=(2,))
+    else:
+        bad, went = replace(bad, kind=K.SCHEDULED), went | {"kind": K.SCHEDULED}
+    found = problems(facts(bad, run(2, V.PUBLISHABLE, 30, **went)))
+    assert {1} in [problem.runs for problem in found] and all(p.resolved for p in found)
 
 
 def test_a_backfill_whose_publish_died_has_its_work_in_its_row() -> None:

@@ -168,6 +168,7 @@ def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None
         rereads=row.rereads,
         whole=row.whole,
         documents=row.parsed_count,
+        since=datetime.fromisoformat(row.since) if row.since and row.kind in DAILY else None,
         late=row.late,
         closed=closed,
         closed_why=str(row.closed["reason"] or "") if closed else "",

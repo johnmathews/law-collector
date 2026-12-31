@@ -366,6 +366,10 @@ async def test_a_run_that_a_person_closed_and_one_that_starts_late(
     assert [run.closed for run in facts.runs] == [AT - 2 * HOUR, None, None]
     assert [run.closed_why for run in facts.runs] == ["a trial", "", ""]
     assert [run.late for run in facts.runs] == [False, False, True]
+    began = (AT - 80 * HOUR).isoformat()
+    number = await _run(sessions, source_id, 3, stats={"since": began})
+    (last,) = (run for run in (await _read(sessions, source)).runs if run.id == number)
+    assert last.since == AT - 80 * HOUR
 
 
 async def test_corrections_are_released_in_the_order_of_the_email(

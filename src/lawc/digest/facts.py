@@ -56,6 +56,8 @@ class RunFact:
     """The run whose stored files it read again."""
     whole: bool = False
     """It read all of them again (`lawc reparse --all`), not only those that had failed."""
+    since: datetime | None = None
+    """From when a daily run read, when its row says so."""
     late: bool = False
     """It was started by hand from a later moment than its own start, so it did not read all days
     since the last run."""

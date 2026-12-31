@@ -62,7 +62,7 @@ when it tells that one too.
 
 | Problem | Resolved when | Needs the owner |
 | --- | --- | --- |
-| Any run below that was not published | also when the owner closes it: "Closed by you", with the reason, in the next email only | no |
+| Any run below that was not published | also when the owner closes it: "Closed by you", with the reason, in the next email only. A second reading of its files that is still open keeps a line of its own | no |
 | A held run | it is released, or a later run published the same days | yes |
 | A rejected or failed daily run, or run by hand | a later one is published | yes, unless another daily run is going on |
 | A daily run that was cancelled | one was published that day or later | no |
@@ -75,8 +75,9 @@ when it tells that one too.
 | An incident | it is healed | when the repair agent proposed a fix, gave up or is off |
 | Any other alert | it stops | as its rule says (`RULES` in `problems.py`) |
 
-- **A daily run that was started by hand from a later day** (`lawc run --since`) resolves nothing: it did not
-  read all the days.
+- **A daily run is resolved only by one that read all its days:** the later run started from the same day or an
+  earlier one (`stats.since`), and was not started by hand from a later day (`lawc run --since`). When runs since
+  then read fewer days, the email has the command that reads them, and the one that closes the run.
 - **"The same work"** is what the tables can show: the later run took the same route over at least the same days or
   documents. A run without `--route` has the source's daily route in its row; it counts as the only route that
   backfills, where a source has one. The routes that read everything in force always count, since
@@ -107,7 +108,9 @@ when it tells that one too.
 - **A release has no time of its own** in the tables. The email uses the time that its changes carry, which is
   when publishing started. So it can be earlier than the end of the alert. When a release may still have been
   going on at the last email, the next one tells it. That is an estimate from its number of documents, so a large
-  release of the hours before 11:00 can be told twice.
+  release of the hours before 11:00 can be told twice. Two kinds can be missed as resolved: one that was slower
+  than the estimate, and one that changed nothing, which has only the time of its run. The line of the open
+  problem is gone all the same.
 
 ## 5. How it is sent
 

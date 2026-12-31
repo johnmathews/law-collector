@@ -180,5 +180,7 @@ async def test_closing_needs_a_known_run_and_a_reason(
     assert "there is no run with id 999" in capsys.readouterr().err
     with pytest.raises(UnknownRunError):
         await close_run(cli_env.engine, cli_env.session_factory, 999, reason="x")
-    with pytest.raises(SystemExit):
-        await cli.main_async(["runs", "close", "1"])
+    for reason in ([], ["--reason", ""], ["--reason", "  "]):
+        with pytest.raises(SystemExit) as refused:
+            await cli.main_async(["runs", "close", "1", *reason])
+        assert refused.value.code == cli.EXIT_USAGE

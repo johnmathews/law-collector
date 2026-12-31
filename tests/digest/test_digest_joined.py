@@ -9,7 +9,7 @@ import pytest
 
 from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.db.models.healer import IncidentState
-from lawc.digest.commands import backfill, lawc
+from lawc.digest.commands import backfill, close, lawc
 from lawc.digest.facts import (
     ClosedPortal,
     Facts,
@@ -276,3 +276,30 @@ def test_work_that_is_not_done_is_never_hidden() -> None:
                 or problem.needs
                 or (problem.what.startswith("the portal refuses"))
             ), (names, state, problem)
+
+
+def _reread(number: int, verdict: RunVerdict, *, whole: bool, closed: bool) -> RunFact:
+    shut = AT - HOUR if closed else None
+    more: dict[str, Any] = {"kind": K.BACKFILL, "rereads": 1, "whole": whole, "closed": shut}
+    return run(number, verdict, 6 - number, **more)
+
+
+def test_no_second_reading_that_is_open_is_hidden() -> None:
+    """Over every mix of a backfill, two readings of its files, and what a person closed."""
+    states = [V.HELD, V.QUARANTINED, V.BLOCKED]
+    yes = [True, False]
+    readings = list(product(states, yes, yes))
+    count = 0
+    for origin, shut, one, two in product(states, (None, 2, 50), readings, [None, *readings]):
+        closed = None if shut is None else AT - shut * HOUR
+        runs = [run(1, origin, 90, kind=K.BACKFILL, again="x", closed=closed)]
+        runs.append(_reread(2, one[0], whole=one[1], closed=one[2]))
+        if two is not None:
+            runs.append(_reread(3, two[0], whole=two[1], closed=two[2]))
+        found = [problem for problem in problems(facts(*runs)) if not problem.resolved]
+        for reading in runs:
+            if reading.closed is None:
+                count += 1
+                typed = [line for p in found for line in (p.command + "\n" + p.other).splitlines()]
+                assert close(reading.id) in typed, (runs, found)
+    assert count > 500
