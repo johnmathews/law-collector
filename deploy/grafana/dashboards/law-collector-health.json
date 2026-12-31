@@ -2606,7 +2606,7 @@
       "id": 20,
       "type": "barchart",
       "title": "Problems per day",
-      "description": "Of the portals chosen above, over the last seven days in Amsterdam, whatever the time range. Each counts once. Told to wait: a 429. Refused: a bot check or a 403. Other: any other bad answer, such as a 406, or a file that is incomplete or too large.",
+      "description": "Of the portals chosen above, over the last seven days in Amsterdam, whatever the time range. Each counts once. Told to wait: a 429. Refused: a bot check, a login page, or a 401, 402 or 403. Other: any other bad answer, such as a 406, or a file that is incomplete or too large.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

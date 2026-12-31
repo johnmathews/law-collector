@@ -20,7 +20,7 @@ class FetchStoppedError(FetchError):
 
 
 class HostClosedError(FetchStoppedError):
-    """The host refused a request (a bot check or a 403) or the owner closed it."""
+    """The host refused a request (`classify.REFUSED_BY`) or the owner closed it."""
 
 
 class PauseTooLongError(FetchStoppedError):

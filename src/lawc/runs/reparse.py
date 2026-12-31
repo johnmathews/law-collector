@@ -118,6 +118,7 @@ from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, FetchState, Run, RunKind, RunStatus, RunVerdict, Source, Work
 from lawc.db.models import RawSnapshot as RawSnapshotRow
 from lawc.db.models.staging import StagedItem, StagedItemKind
+from lawc.fetch.classify import REFUSED_BY
 from lawc.fetch.fetcher import verify_body
 from lawc.fetch.metrics import FetchMetrics
 from lawc.fetch.result import Integrity, IntegrityMismatch
@@ -366,8 +367,8 @@ def _refuse_blocked_for_all(run_id: int, stats: dict[str, Any]) -> None:
     if isinstance(blocked, int) and blocked > 0:
         requests = "request" if blocked == 1 else "requests"
         msg = (
-            f"run {run_id}: the source refused {blocked} {requests} (a WAF, a bot challenge "
-            "or HTTP 403), so the run is incomplete and --all cannot re-read it. Never work "
+            f"run {run_id}: the source refused {blocked} {requests} ({REFUSED_BY}), "
+            "so the run is incomplete and --all cannot re-read it. Never work "
             "around a block: `lawc rates` shows whether the portal is still closed, and only "
             "the owner opens it. Then collect the window again"
         )

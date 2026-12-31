@@ -4,7 +4,7 @@ Until W61 a run went on after a bot check and marked every later document as fai
 first runs have a clock of their own, so their pace is in memory; the others share it through
 Postgres, as real runs do."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Coroutine
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -20,6 +20,8 @@ from lawc.db.models import Run, RunKind, RunStatus, RunVerdict
 from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchHostEventKind, FetchSlot
 from lawc.db.models.staging import StagedItem
 from lawc.fetch import ManualClock, shared
+from lawc.health import HealthEvaluator
+from lawc.health.triage import Action, TriageDecision
 from lawc.pipeline.service import PipelineOutcome, run_pipeline
 from lawc.runs.jobs import prune_staged_items
 from lawc.runs.reuse import rerun_reusing
@@ -71,6 +73,80 @@ async def test_a_bot_check_on_the_last_document_stops_the_run_too(
     outcome = await run_pipeline(env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all")
     assert outcome.run.status == RunStatus.FAILED
     assert outcome.publish.verdict is RunVerdict.BLOCKED
+
+
+HTML = {"content-type": "text/html"}
+LOGIN = b'<html><title>Sign in</title><body><input type="password"/></body></html>'
+NOTICE = b"<html><title>Maintenance</title><body>Back soon.</body></html>"
+
+
+def _sends(
+    toy_api: "ToyApi", path: str, page: bytes
+) -> Callable[[httpx2.Request], Coroutine[None, None, httpx2.Response]]:
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == path:
+            toy_api.requests.append(request)
+            return httpx2.Response(200, content=page, headers=HTML)
+        return await toy_api.handle(request)
+
+    return handle
+
+
+async def test_a_run_stops_at_the_first_login_page_and_its_reason_says_so(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    for name in ("A", "B", "C"):
+        toy_api.add(name)
+    transport = httpx2.MockTransport(_sends(toy_api, "/docs/B.json", LOGIN))
+    env = replace(run_env, clock=ManualClock(), transport=transport)
+    outcome = await run_pipeline(
+        env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all", verdicts=HealthEvaluator()
+    )
+    assert [request.url.path for request in toy_api.requests][-1] == "/docs/B.json"
+    assert outcome.publish.verdict is RunVerdict.BLOCKED
+    assert "refused 1 request (HTTP 200 with a login page)" in outcome.publish.reason
+    assert "`lawc rates open toy.example.test --rate N" in outcome.publish.reason
+    async with run_env.session_factory() as session:
+        assert (await session.scalars(select(StagedItem.id))).all() != []  # A is kept
+
+
+async def test_a_web_page_in_place_of_a_document_fails_that_document_alone(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    for name in ("A", "B", "C"):
+        toy_api.add(name)
+    transport = httpx2.MockTransport(_sends(toy_api, "/docs/B.json", NOTICE))
+    env = replace(run_env, clock=ManualClock(), transport=transport)
+    outcome = await run_pipeline(
+        env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all", verdicts=HealthEvaluator()
+    )
+    assert (outcome.run.parsed, outcome.run.failed) == (2, 1)
+    assert outcome.run.status == RunStatus.SUCCEEDED
+    assert "most often: HTTP 200 with a web page (title 'Maintenance')" in outcome.publish.reason
+
+
+async def test_a_web_page_in_place_of_a_list_is_passing(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    decisions: list[TriageDecision] = []
+
+    async def keep(decision: TriageDecision) -> None:
+        decisions.append(decision)
+
+    transport = httpx2.MockTransport(_sends(toy_api, "/all", NOTICE))
+    env = replace(run_env, clock=ManualClock(), transport=transport)
+    outcome = await run_pipeline(
+        env,
+        toy,
+        kind=RunKind.BACKFILL,
+        window=WINDOW,
+        route="all",
+        verdicts=HealthEvaluator(on_triage=keep),
+    )
+    assert outcome.publish.verdict is RunVerdict.QUARANTINED
+    assert "with a web page (title 'Maintenance')" in outcome.publish.reason
+    [decision] = decisions
+    assert Action.OPEN_INCIDENT not in decision.actions
 
 
 # --- through Postgres --------------------------------------------------------------------- #

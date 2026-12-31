@@ -92,6 +92,7 @@ class Harness:
             self.calls.append(request)
             return await handler(request)
 
+        self.pace = MemoryPace(self.clock, patience)
         self.fetcher = Fetcher(
             policies or {SRU: fast("application/xml")},
             self.store,
@@ -99,7 +100,7 @@ class Harness:
             clock=self.clock,
             rng=lambda: jitter,
             metrics=FetchMetrics(self.registry),
-            pace=MemoryPace(self.clock, patience),
+            pace=self.pace,
         )
 
     def sample(self, name: str, **labels: str) -> float:
@@ -278,6 +279,50 @@ async def test_403_is_blocked_not_gone() -> None:
     async with h.fetcher:
         result = await h.fetcher.fetch(SRU_URL)
     assert result.outcome is FetchOutcome.BLOCKED
+
+
+@pytest.mark.parametrize("status", [401, 402, 200])
+async def test_a_login_is_asked_for_once_and_closes_the_host_without_being_a_bot_check(
+    status: int,
+) -> None:
+    page = b'<html><body><input type="password"/></body></html>'
+    h = Harness(respond(status, page, {"content-type": "text/html"}))
+    heard: list[Answer] = []
+    answered = h.pace.answered
+
+    async def listen(host: str, policy: HostPolicy, turn: Turn, answer: Answer) -> None:
+        heard.append(answer)
+        await answered(host, policy, turn, answer)
+
+    h.pace.answered = listen  # type: ignore[method-assign]
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+        with pytest.raises(HostClosedError):
+            await h.fetcher.fetch(SRU_URL)
+    assert result.outcome is FetchOutcome.BLOCKED
+    assert len(h.calls) == 1
+    assert h.store.writes == 0
+    assert [answer.bot_check for answer in heard] == [False]
+
+
+async def test_a_web_page_in_place_of_a_document_is_not_stored_nor_asked_for_twice() -> None:
+    page = b"<html><head><title>Maintenance</title></head><body>Back soon.</body></html>"
+    h = Harness(respond(200, page, {"content-type": "text/html"}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+        again = await h.fetcher.fetch(SRU_URL)  # the host stays open
+    assert (result.outcome, again.outcome) == (FetchOutcome.ERROR, FetchOutcome.ERROR)
+    assert "title 'Maintenance'" in result.reason
+    assert result.attempts == 1
+    assert h.store.writes == 0
+
+
+async def test_the_accept_header_of_the_request_says_whether_html_was_asked_for() -> None:
+    page = b"<html><body>As asked.</body></html>"
+    h = Harness(respond(200, page, {"content-type": "text/html"}))
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL, headers={"Accept": "text/html"})
+    assert result.outcome is FetchOutcome.OK
 
 
 async def test_410_is_gone_and_404_is_not_found() -> None:

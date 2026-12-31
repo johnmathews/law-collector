@@ -1,6 +1,6 @@
 # Health checks, verdicts, metrics and alerts
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§3 to §6: [short runs](../tests/health/test_health_short_runs.py), [jobs](../tests/runs/test_run_jobs.py); §7: [figures](../tests/runs/test_source_metrics.py)); 2026-12-30 (§7: [machine](../tests/runs/test_machine_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§2: [re-parse](../tests/runs/test_reparse.py); §7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§3 to §6: [short runs](../tests/health/test_health_short_runs.py), [jobs](../tests/runs/test_run_jobs.py); §7: [figures](../tests/runs/test_source_metrics.py), [reasons](../tests/health/test_health_reasons.py)); 2026-12-30 (§7: [machine](../tests/runs/test_machine_metrics.py); §8: [dashboards](../tests/health/test_health_grafana.py)); 2026-12-29 (§7.3: [the repair agent](../tests/healer/test_record.py)). **Covers:** `src/lawc/health/**`, `deploy/grafana/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -44,7 +44,7 @@ applying the run; nothing is fetched again.
 | Fetch failures | `run.stats["failures"]` | (`fetch` + `hash_mismatch` + `host_not_allowed` + `snapshot_missing` + `snapshot_ambiguous` + `not_rediscovered`) / documents the run tried to fetch. The last three come only from a re-parse, whose documents are read from storage; `not_rediscovered` is a parse failure the re-parsed run recorded that its replayed discovery left out ([collectors §6.1](collectors.md#61-re-parsing-a-runs-failures-lawc-reparse)) |
 | Unverified rate | `run.stats["unverified"]` | documents kept as `unverified` / `run.fetched_count`: their source declared a size and hash that both differ from the file it serves, a stale record ([fetch layer §4.1](fetch-layer.md#41-declared-hashes-and-integrity)). They were fetched, so they are not fetch failures |
 | Status-class mix | `run.stats["fetch_outcomes"]` | fetch-layer outcomes counted: `ok`, `not_modified`, `no_content`, `blocked`, `not_found`, `gone`, `throttled`, `error` |
-| Blocked | `fetch_outcomes["blocked"]` | requests refused by a WAF, a bot challenge or a 403 |
+| Blocked | `fetch_outcomes["blocked"]` | requests refused by a bot check, a login page, or a 401, 402 or 403 |
 | Stopped | `run.stats["stopped"]` | the run ended early through no fault of its collector: it lost its run lock (`lock`), Postgres stayed away (`database`), or a portal asked for too long a wait (`pause`, with the portal in `stopped_host`) |
 | Schema-version change | `run.stats["schema_drift"]` | files declaring a version that `source.toml` does not list (F15) |
 | Share of documents changed | `RunReview.changes` | works changed or withdrawn ÷ works published before the run (W6's share) |
@@ -115,9 +115,12 @@ Why this order:
 
 The verdict's reason names each failed check with its numbers, for example
 `health checks failed: provisions.text is blank in 120 of 120 values (100%, limit 20%);
-nothing is published and the raw data stays staged`. A publishable run's reason says
-what was compared, notes a busy day, and counts the documents that the run leaves out because they
-could not be fetched or read.
+nothing is published and the raw data stays staged`. For failed downloads it names the most
+frequent reason too (`most often: HTTP 200 with a web page (title '...') in place of a document`), and
+for a refusal the portal's answer and how the owner opens the portal again. These quote the portal, on
+one line and at most 200 characters, so they stay out of labels and alerts. A publishable run's
+reason says what was compared, notes a busy day, and counts the documents that the run leaves out because
+they could not be fetched or read, with the first web page that came in place of one.
 
 ## 4. Did the run get everything?
 
@@ -230,13 +233,14 @@ the evaluator's verdict is stored (section 7.1).
 | `publishable` | | none |
 | `publishable` | a daily run that is short because known documents are missing, or that found nothing on a weekday (section 4), without a request that ended refused or with a 429 | `retry`: once, after three hours |
 | `held` | too much changed at once, too many unverified documents, or a correction of published documents | `await_release`: the owner reviews it and runs `lawc release` |
-| `blocked` | WAF, bot challenge, 403 | `back_off_and_alert` |
+| `blocked` | a bot check, a login page, or a 401, 402 or 403 | `back_off_and_alert` |
 | `quarantined` | transient: the failures are network errors, 5xx or 429, or the run was stopped (`lock`, `database`, `pause`) | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
 | `quarantined` | drift: anything else (parse failures, blank fields, schema drift, a volume below the floor, 404s, a collector error) | `quarantine`, `try_fallback_route`, `open_incident` |
 
 A failure counts as transient when the run's `error` and `throttled` fetch outcomes
 outnumber its `not_found` and `gone` ones and no document failed a hash or host check.
-`error` is every answer without an outcome of its own, so a 401 counts as transient too.
+`error` is every answer without an outcome of its own, a web page in place of a document among them: the
+source is collected again, and no incident opens.
 A run that did not complete because it was stopped (section 2) is transient whatever its
 counts are, unless a document failed a hash or host check: the 404s it met before that say
 nothing about why it stopped (W61).
@@ -338,6 +342,7 @@ All carry the `lawc_health_` prefix and a `source` label (the source key).
 | `lawc_health_run_documents` | gauge | `source` | the volume of the latest run the evaluator measured |
 | `lawc_health_volume_baseline` | gauge | `source` | the baseline median it was compared with; absent while the band applies |
 | `lawc_health_run_changes` | gauge | `source` | that run's changed documents plus withdrawals (`run.changed_count`); absent when that run was rejected before it was applied |
+| `lawc_health_run_web_pages` | gauge | `source` | web pages that came in place of a document or a list, among the failures that the latest judged run names (its first 50, and as many of its look-back) |
 | `lawc_health_quarantines_total` | counter | `source`, `check` | quarantined runs, once per cause: each check that decided it (`completion`, `schema_drift`, `parse_failures`, `null_rate`, `fetch_failures`, `volume`), or `apply` (a staged item could not be applied) or `provider_error` (the provider or its hook raised) |
 | `lawc_health_triage_actions_total` | counter | `source`, `action` | triage actions of the evaluator's stored verdicts (section 6) |
 
@@ -413,6 +418,9 @@ shown.
 **Only the latest judged run is shown.** When a later run of the source is published, also from
 the command line, a held run disappears from the gauge and its alert resolves. The held run still
 waits for `lawc release`.
+
+**The web pages** are read from the latest judged run with the verdict gauge, at start and every 30
+seconds, and set nowhere else.
 
 The volume, baseline, changes and last-run gauges are not restored. They hold what the
 evaluator measured and when, which is not stored, so they are absent until the next judged
@@ -691,7 +699,7 @@ these rules treat that as normal, except "portals not read".
 | --- | --- | --- | --- |
 | law-collector: source stale | hours since `lawc_health_last_good_run_timestamp_seconds` | more than 36 h | look at the source's recent runs and their verdict reasons; a run may be quarantined, held or not running at all |
 | law-collector: source blocked | `lawc_health_run_verdict{verdict="blocked"}` | 1 | the source refused us, or its portal was closed already; never work around it. See "portal closed" |
-| law-collector: portal closed | `lawc_fetch_host_closed` | 1 | no process asks this portal any more, after a bot check, a 403 or `lawc rates close`; only the owner opens it ([operations §2.1](operations.md#21-a-portals-request-rate)). It fires within a minute or two, also for a backfill container, and resolves ten minutes after the portal is opened: the query looks ten minutes back, so a deploy does not end it. A portal that closes again within those ten minutes sends no new message: look at `lawc rates` ten minutes after opening one. A run the worker judged `blocked` raises "source blocked" as well |
+| law-collector: portal closed | `lawc_fetch_host_closed` | 1 | no process asks this portal any more, after a bot check, a login page, a 401, 402 or 403, or `lawc rates close`. Look at the page first; only the owner opens it ([operations §2.1](operations.md#21-a-portals-request-rate)). It fires within a minute or two, also for a backfill container, and resolves ten minutes after the portal is opened: the query looks ten minutes back, so a deploy does not end it. A portal that closes again within those ten minutes sends no new message: look at `lawc rates` ten minutes after opening one. A run the worker judged `blocked` raises "source blocked" as well |
 | law-collector: portal asked for a long pause | `lawc_fetch_host_pause_seconds` | more than 3600 | a run waits at most an hour, so runs that need the portal stop. Collect again after the time in the message, or end the pause with `lawc rates resume` when the portal is known to be back. It resolves in the last hour of the pause |
 | law-collector: trial of a rate finished | `lawc_fetch_trial_result` | 1 | the message says whether the rate held, the answer times before and during the trial, and the command for the next step or the cause. The owner decides about a next step. It comes about six minutes after the trial, when the last answers are counted. A trial that ends because its portal closes has no message: "portal closed" speaks. It resolves by itself after three hours or at the next `lawc rates set`; that second message means nothing more |
 | law-collector: portals not read | `lawc_fetch_portals_read_timestamp_seconds` | more than 900 s ago, or no data for an hour | the worker could not read the state of the portals for 15 minutes, or no worker answers. The metrics above keep their old values then, so a portal that closes sends no message. Look at Postgres and at the worker's log; `lawc rates` shows the portals. The query takes the last hour, so it also fires for a worker that starts again and again, and not at a deploy |
@@ -702,6 +710,7 @@ these rules treat that as normal, except "portals not read".
 | law-collector: start stands still | days since `lawc_source_start_timestamp_seconds` | more than 14 | look at the held, quarantined and short runs. After 29 days nl_bwb and nl_op lose withdrawals (section 4). A run by hand with a later `--since` does not move the start |
 | law-collector: moved on without documents | `lawc_source_never_came_back` | above 0 | after seven short days a run moved the start. Look whether the source still has the ids in its `stats.start_moved`. It resolves at the next whole run, which means nothing more |
 | law-collector: published without documents | `lawc_source_new_failures` | above 0 | look at `failed_documents` and `unpublished` in the run's stats. An id under `unpublished` did not come back, or changed again, after a held, quarantined or failed run listed it. That list can be wrong, so look first whether those ids exist. A document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came |
+| law-collector: web page in place of a document | `lawc_health_run_web_pages` | above 0 | look at the page: its address and title are in the run's `error` and `failed_documents`. A notice of maintenance passes by itself; a page that asks for payment does not ([fetch layer §4.2](fetch-layer.md#42-a-web-page-in-place-of-a-document)). It resolves at the next run without one |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand |
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
 | law-collector: fix proposed | `lawc_healer_incidents{state="fix_proposed"}` | above 0 | review the agent's pull request; it never merges itself |

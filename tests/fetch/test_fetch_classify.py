@@ -4,11 +4,13 @@ The rule: only 200, or a status the host explicitly declares, is success. A WAF 
 challenge is `blocked`, never `gone` or `ok` (F1, F2), whatever its status code.
 """
 
+import time
+
 import httpx2
 import pytest
 
 from lawc.fetch import FetchOutcome, HostPolicy
-from lawc.fetch.classify import classify
+from lawc.fetch.classify import challenge, classify, is_web_page, refuses
 
 POLICY = HostPolicy(accept="application/xml")
 SRU_BODY = (
@@ -105,7 +107,6 @@ def test_403_is_blocked_not_gone() -> None:
         (429, FetchOutcome.THROTTLED),
         (500, FetchOutcome.ERROR),
         (503, FetchOutcome.ERROR),
-        (401, FetchOutcome.ERROR),
         (201, FetchOutcome.ERROR),
         (202, FetchOutcome.ERROR),
         (204, FetchOutcome.NO_CONTENT),
@@ -125,16 +126,120 @@ def test_ok_and_not_modified_are_the_only_successes() -> None:
     assert {o for o in FetchOutcome if o.is_success} == {FetchOutcome.OK, FetchOutcome.NOT_MODIFIED}
 
 
+# --- a login, a payment or another web page in place of a document (W80) ----------------- #
+
+HTML = {"content-type": "text/html; charset=utf-8"}
+XHTML = {"content-type": "application/xhtml+xml;charset=UTF-8"}
+LOGIN = (
+    b"<!DOCTYPE html><html><head><title>Sign in</title></head><body><form>"
+    b'<input name="user"/><input class="x" type="password"/></form></body></html>'
+)
+PAY = b"<html><head><title>\n Subscribe\n now </title></head><body>For subscribers.</body></html>"
+
+
 @pytest.mark.parametrize(
-    "page",
+    ("status", "asks"), [(401, "the portal asks for a login"), (402, "the portal asks for payment")]
+)
+def test_a_portal_that_asks_for_a_login_or_payment_refuses(status: int, asks: str) -> None:
+    outcome, reason = classify(status, httpx2.Headers(HTML), LOGIN, POLICY, conditional=False)
+    assert outcome is FetchOutcome.BLOCKED
+    assert reason == f"HTTP {status}: {asks}"
+    assert refuses(status, httpx2.Headers())
+
+
+@pytest.mark.parametrize("headers", [HTML, XHTML, {}], ids=["html", "xhtml", "no type"])
+@pytest.mark.parametrize("field", [b'type="password"', b"type = 'password'", b"TYPE=Password"])
+def test_a_page_with_a_password_field_is_a_login_page(
+    headers: dict[str, str], field: bytes
+) -> None:
+    page = LOGIN.replace(b'type="password"', field)
+    outcome, reason = classify(200, httpx2.Headers(headers), page, POLICY, conditional=False)
+    assert outcome is FetchOutcome.BLOCKED
+    assert reason == "HTTP 200 with a login page"  # it closes the portal, so no words of a page
+
+
+@pytest.mark.parametrize("headers", [HTML, {}, {"content-type": "application/xml"}])
+def test_a_web_page_without_a_password_field_is_an_error_that_names_its_title(
+    headers: dict[str, str],
+) -> None:
+    outcome, reason = classify(200, httpx2.Headers(headers), PAY, POLICY, conditional=False)
+    assert outcome is FetchOutcome.ERROR
+    assert reason == "HTTP 200 with a web page (title 'Subscribe now') in place of a document"
+    assert is_web_page(reason)
+
+
+@pytest.mark.parametrize("tag", [b'<form action="/">', b"<input name='q'/>", b"<INPUT>"])
+def test_an_xhtml_page_with_a_form_is_a_web_page(tag: bytes) -> None:
+    page = b"<html><head/><body>" + tag + b"</body></html>"
+    outcome, reason = classify(200, httpx2.Headers(XHTML), page, POLICY, conditional=False)
+    assert outcome is FetchOutcome.ERROR
+    assert reason == "HTTP 200 with a web page (no title) in place of a document"
+    assert is_web_page(reason)
+
+
+def test_an_xhtml_page_without_a_form_is_for_the_collector_to_judge() -> None:
+    text = (
+        b"<html><head><title>L_2026</title></head><body><p>input, form, password</p></body></html>"
+    )
+    assert _classify(200, XHTML, text) is FetchOutcome.OK
+
+
+def test_a_title_is_cut_short_and_cannot_end_a_sentence_of_ours() -> None:
+    page = b"<html><title>a; b's \x00 " + b"x" * 500 + b"</title></html>"
+    _, reason = classify(200, httpx2.Headers(HTML), page, POLICY, conditional=False)
+    assert ";" not in reason
+    assert "\x00" not in reason
+    assert len(reason) < 160
+
+
+@pytest.mark.parametrize(
+    "part",
+    [b"<input ", b"<input type ", b"<title ", b"<title>", b"<form ", b"<input type=" + b" " * 99],
+)
+def test_a_page_made_to_be_slow_to_search_is_judged_at_once(part: bytes) -> None:
+    """Tags that never close: a search from each of them to the end would take minutes."""
+    page = b"<html>" + part * (2 * 1024 * 1024 // len(part))
+    started = time.process_time()
+    outcome, _ = classify(200, httpx2.Headers(HTML), page, POLICY, conditional=False)
+    assert outcome is FetchOutcome.ERROR
+    assert time.process_time() - started < 2
+
+
+@pytest.mark.parametrize("accept", ["text/html", "application/xml, Text/HTML;q=0.5"])
+def test_html_that_was_asked_for_is_a_document(accept: str) -> None:
+    outcome, _ = classify(
+        200, httpx2.Headers(HTML), LOGIN, POLICY, conditional=False, accept=accept
+    )
+    assert outcome is FetchOutcome.OK
+
+
+def test_a_web_page_under_a_status_that_the_host_declares_is_recognised_too() -> None:
+    policy = HostPolicy(accept="application/xml", accept_statuses=frozenset({406}))
+    assert _classify(406, HTML, PAY, policy) is FetchOutcome.ERROR
+
+
+@pytest.mark.parametrize("status", [404, 410, 500])
+def test_a_web_page_that_comes_with_an_error_keeps_the_meaning_of_its_status(status: int) -> None:
+    assert _classify(status, HTML, LOGIN) is _classify(status)
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "body", "expected"),
     [
-        b"<html><head><title>Staatscourant 2026, 123</title></head></html>",
-        b"<!DOCTYPE html><html><body>no title</body></html>",
+        (202, {"x-amzn-waf-action": "challenge"}, b"", True),
+        (200, HTML, EVEN_GEDULD, True),
+        (401, {"cf-mitigated": "challenge"}, b"", True),
+        (401, HTML, LOGIN, False),
+        (402, HTML, PAY, False),
+        (403, {}, b"", False),
+        (200, HTML, LOGIN, False),
     ],
 )
-def test_an_ordinary_html_page_is_not_a_challenge(page: bytes) -> None:
-    # Whether HTML is the right content for an API is the collector's question, not ours.
-    assert _classify(200, {"content-type": "text/html"}, page) is FetchOutcome.OK
+def test_only_a_challenge_is_a_bot_check(
+    status: int, headers: dict[str, str], body: bytes, expected: bool
+) -> None:
+    assert _classify(status, headers, body) is FetchOutcome.BLOCKED
+    assert (challenge(httpx2.Headers(headers), body) is not None) is expected
 
 
 # --- 204 No Content (plan §10: the BWB repository root on a day without an event file) --- #

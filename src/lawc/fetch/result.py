@@ -16,7 +16,7 @@ class FetchOutcome(StrEnum):
 
     - `ok`: status 200, or a status the host declares in `accept_statuses`; stored.
     - `not_modified`: 304 to a conditional request; the stored blob is reused.
-    - `blocked`: a WAF or bot challenge, or 403. Never retried; the host is not contacted
+    - `blocked`: a refusal (`classify.REFUSED_BY`). Never retried; the host is not contacted
       again by this Fetcher. Not `gone`: the document may well exist.
     - `not_found`: 404. `gone`: 410.
     - `throttled`: 429 after the retries, or any retried status (a 503, say) whose

@@ -1,0 +1,158 @@
+"""What a verdict and an alert say about downloads that brought no document (W80)."""
+
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from prometheus_client import CollectorRegistry
+
+from lawc.db.models import RunStatus, RunVerdict
+from lawc.health import Baseline, HealthMetrics, assess, restore_verdicts, triage
+from lawc.health.causes import cause, failed_checks
+from lawc.health.checks import Check
+from lawc.health.reasons import web_pages
+from lawc.health.triage import Action
+from lawc.runs.service import RunEnvironment
+
+if TYPE_CHECKING:
+    from tests.health.conftest import AddRun, MakeReview, MakeStats
+
+URL = "https://portal.example/doc/"
+PAGE = "HTTP 200 with a web page (title 'Subscribe now') in place of a document"
+SERVER = "HTTP 500 is not a success status for this host"
+
+
+def failed(*reasons: str, stage: str = "fetch") -> list[dict[str, Any]]:
+    return [
+        {"stage": stage, "reason": f"fetch error for {URL}{n}: {reason}"}
+        for n, reason in enumerate(reasons)
+    ]
+
+
+def _stats(make_stats: "MakeStats", named: list[dict[str, Any]]) -> dict[str, Any]:
+    stats = make_stats(documents=70, failures={"fetch": 30}, outcomes={"ok": 71, "error": 30})
+    return stats | {"failed_documents": named}
+
+
+def test_a_verdict_names_the_most_frequent_reason_of_the_failed_downloads(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    stats = _stats(make_stats, failed(SERVER, PAGE, PAGE) + failed("odd", "odd", "odd", stage="x"))
+    review = make_review(volume=100, parsed=70, failed=30, stats=stats)
+    assessment = assess(review, Baseline())
+    reason = assessment.verdict.reason
+    assert "with fetch outcomes error 30, ok 71, most often: " + PAGE in reason
+    assert cause(RunVerdict.QUARANTINED, reason, corrects=False) == Check.FETCH_FAILURES
+    # Passing: it is collected again, and no incident and no session follow.
+    assert Action.OPEN_INCIDENT not in triage(assessment, review).actions
+
+
+@pytest.mark.parametrize("part", ["normal", "look-back"])
+def test_a_published_run_names_a_web_page_from_the_first_one_on(
+    make_review: "MakeReview", make_stats: "MakeStats", part: str
+) -> None:
+    """One page among other failures, or in the look-back, stops no run. It is named all the
+    same: a page that asks for payment comes back each day."""
+    named = failed(SERVER, SERVER, PAGE)
+    stats = make_stats(documents=97, failures={"fetch": 3}, outcomes={"ok": 97, "error": 3})
+    stats |= {"failed_documents": named} if part == "normal" else {}
+    stats |= {"look_back": {"failed_documents": named}} if part == "look-back" else {}
+    verdict = assess(make_review(parsed=97, stats=stats), Baseline()).verdict
+    assert verdict.verdict is RunVerdict.PUBLISHABLE
+    assert PAGE in verdict.reason
+
+
+def test_redirects_to_one_host_count_as_one_reason(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    to_login = "redirect to login.example, which has no fetch policy: https://login.example/?doc="
+    stats = _stats(make_stats, failed(SERVER, to_login + "1", to_login + "2"))
+    reason = assess(make_review(parsed=70, stats=stats), Baseline()).verdict.reason
+    assert "most often: redirect to login.example, which has no fetch policy; " in reason
+
+
+def test_words_of_a_portal_name_no_check_and_stay_short(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    odd = "HTTP 200: Even geduld; documents declare schema versions that x; " + "y" * 900
+    stats = _stats(make_stats, failed(odd))
+    reason = assess(make_review(parsed=70, stats=stats), Baseline()).verdict.reason
+    assert failed_checks(reason) == (Check.FETCH_FAILURES.value,)
+    assert "y" * 200 not in reason
+
+
+def test_a_verdict_without_a_named_failure_reads_as_before(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    reason = assess(make_review(parsed=70, stats=_stats(make_stats, [])), Baseline()).verdict.reason
+    assert "most often" not in reason
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "HTTP 200 with a login page",
+        "HTTP 401: the portal asks for a login",
+        "HTTP 402: the portal asks for payment",
+        "HTTP 403 Forbidden",
+    ],
+)
+def test_a_blocked_run_says_what_the_portal_answered_and_how_to_go_on(
+    make_review: "MakeReview", make_stats: "MakeStats", answer: str
+) -> None:
+    stats = make_stats(documents=3, outcomes={"ok": 3, "blocked": 1})
+    stats["closed_host"] = "portal.example"
+    review = make_review(
+        parsed=3,
+        status=RunStatus.FAILED,
+        error=f"HostClosedError: fetch blocked for {URL}1: {answer}",
+        stats=stats,
+    )
+    verdict = assess(review, Baseline()).verdict
+    assert verdict.verdict is RunVerdict.BLOCKED
+    assert verdict.reason.startswith(f"the source refused 1 request ({answer}), so ")
+    look, opens = verdict.reason.index("look at"), verdict.reason.index("`lawc rates open ")
+    assert look < opens
+    assert "`lawc rates open portal.example --rate N --by WHO --why WHY`" in verdict.reason
+
+
+def test_a_run_that_met_a_closed_portal_says_that_it_may_have_been_closed_before(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    review = make_review(
+        parsed=0,
+        status=RunStatus.FAILED,
+        error="HostClosedError: closed by hand (since yesterday, John)",
+        stats=make_stats(documents=0, outcomes={"blocked": 1}),
+    )
+    reason = assess(review, Baseline()).verdict.reason
+    assert "or its portal was closed already" in reason
+    assert "`lawc rates open HOST --rate N --by WHO --why WHY`" in reason
+
+
+def test_web_pages_are_counted_wherever_a_run_names_them() -> None:
+    stats = {
+        "failed_documents": failed(PAGE, SERVER, PAGE),
+        "look_back": {"failed_documents": failed(PAGE)},
+    }
+    assert web_pages(stats, None) == 3
+    assert web_pages({}, f"FetchFailedError: fetch error for {URL}: {PAGE}") == 1
+    assert web_pages({"failed_documents": None, "look_back": {"error": "x"}}, "RuntimeError") == 0
+
+
+async def test_the_gauge_shows_the_web_pages_of_the_latest_judged_run(
+    run_env: RunEnvironment, add_run: "AddRun"
+) -> None:
+    registry = CollectorRegistry()
+    metrics = HealthMetrics(registry)
+
+    async def shown() -> float | None:
+        await restore_verdicts(run_env.session_factory, ["toy_source"], metrics)
+        return registry.get_sample_value("lawc_health_run_web_pages", {"source": "toy_source"})
+
+    assert await shown() is None
+    await add_run(stats={"failed_documents": failed(PAGE, PAGE)})  # published without them
+    assert await shown() == 2
+    await add_run(stats={"failed_documents": failed(PAGE)}, verdict=None)
+    assert await shown() == 2  # not judged yet
+    await add_run(stats={"failed_documents": failed(SERVER)})
+    assert await shown() == 0

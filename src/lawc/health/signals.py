@@ -14,6 +14,7 @@ from typing import Any
 
 from lawc.db.models import RunKind
 from lawc.health.known_again import KnownAgain
+from lawc.health.reasons import first_web_page, most_frequent, refusal
 from lawc.health.thresholds import HealthThresholds
 from lawc.pipeline.verdicts import RunScreening
 
@@ -116,6 +117,13 @@ class Signals:
     """Why a run ended early through no fault of its collector: `lock`, `database` or `pause`."""
     stopped_host: str | None = None
     """The host that asked for the pause; None for the other two."""
+    fetch_reason: str | None = None
+    """The most frequent reason of the named downloads that failed."""
+    web_page: str | None = None
+    """The reason of the first web page that came in place of a document."""
+    refusal: str | None = None
+    """What the portal answered to the request that it refused."""
+    closed_host: str | None = None
 
     @property
     def unverified_rate(self) -> float:
@@ -291,4 +299,8 @@ def measure(review: RunScreening, baseline: Baseline, thresholds: HealthThreshol
         outcomes_by_host=_counts_by_host(stats.get("fetch_outcomes_by_host")),
         stopped=_name(stats.get("stopped")),
         stopped_host=_name(stats.get("stopped_host")),
+        fetch_reason=most_frequent(stats, FETCH_STAGES),
+        web_page=first_web_page(stats),
+        refusal=refusal(run.error),
+        closed_host=_name(stats.get("closed_host")),
     )

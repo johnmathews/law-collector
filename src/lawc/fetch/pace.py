@@ -74,7 +74,7 @@ class Answer:
     """What one request brought: what the pace has to know of it.
 
     `status` is None when no answer came (a network error or a timeout). `bot_check` tells a
-    bot check from a plain 403; both have the outcome `blocked`. `first_byte` is the time to
+    bot check from any other refusal; both have the outcome `blocked`. `first_byte` is the time to
     the answer's headers, and `retry_after` the pause the host asked for, in seconds."""
 
     url: str
