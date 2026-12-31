@@ -25,8 +25,10 @@ WORK_REPO = Path("/workspace/repo")
 LAWC_PYTHON = os.environ.get("LAWC_PYTHON", "/opt/lawc/bin/python")
 REPLAY_TIMEOUT = 300.0
 MAX_OUTPUT = 50_000
-MAX_FIXTURE = 500_000
-"""Bytes: the host takes a diff of at most 512 KiB (`lawc.healer.tools`)."""
+MAX_DIFF = 512 * 1024
+"""Bytes: the host takes no larger diff (`lawc.healer.tools.MAX_DIFF_BYTES`)."""
+ROOM = 100 * 1024
+"""Kept free in it for the expected file (86 kB for a law of 462 kB) and the code."""
 CASE = re.compile(r"[A-Za-z0-9_-]{1,80}")
 SKIP_DIRS = frozenset({"__pycache__", ".git", ".mypy_cache", ".pytest_cache", ".ruff_cache"})
 
@@ -63,25 +65,47 @@ def add_fixture(
     if not CASE.fullmatch(case):
         raise PatchError("a case name is 1 to 80 letters, digits, '_' and '-'")
     data = (bundle / entry["path"]).read_bytes()
-    if b"\x00" in data or len(data) > MAX_FIXTURE:
-        why = "binary" if b"\x00" in data else "too large"
-        raise PatchError(
-            f"the file is {why}, so no patch can hold it. Propose the patch without this "
-            "fixture and say so in the report: a person adds it"
-        )
     folder = work_repo / source_dir(source_key) / "fixtures"
     if any(folder.glob(f"{case}.*")):
         raise PatchError(f"the case {case} exists; choose another name")
     folder.mkdir(parents=True, exist_ok=True)
     meta = json.dumps(entry.get("fixture_meta") or {}, indent=2, ensure_ascii=False)
-    (folder / f"{case}.raw{Path(entry['path']).suffix}").write_bytes(data)
+    raw = folder / f"{case}.raw{Path(entry['path']).suffix}"
+    raw.write_bytes(data)
     (folder / f"{case}.meta.json").write_text(meta + "\n", encoding="utf-8")
+    try:
+        _lines(raw, "the file")  # refuses what is not text
+        if len(make_diff(source_key, bundle / "repo", work_repo).encode()) + ROOM > MAX_DIFF:
+            raise PatchError("the file is too large, with what the patch holds already")
+    except PatchError as error:
+        remove_fixture(source_key, case, bundle, work_repo)
+        raise PatchError(
+            f"{error}. If this file cannot be in the patch, propose it without this fixture "
+            "and say so in the report: a person adds it"
+        ) from error
     return (
         f"Added {case}.raw{Path(entry['path']).suffix} and {case}.meta.json in {folder}. Do not "
-        f"change the raw file. Write {case}.expected.json. Compare the meta file with those of "
-        "the other fixtures: of a file that could not be read, the bundle knows only its ids "
-        "and its address, so add what is missing under `ref`."
+        f"change the raw file. Write {case}.expected.json. The meta file is what the run knew: "
+        "change it only when `ref` lacks what the other fixtures have (a run of an older "
+        "release). The host checks that the old code fails on it for the reason in the run."
     )
+
+
+def remove_fixture(
+    source_key: str, case: str, bundle: Path = BUNDLE, work_repo: Path = WORK_REPO
+) -> str:
+    """Take back a fixture that the agent added; never one that the bundle has."""
+    if not CASE.fullmatch(case):
+        raise PatchError("a case name is 1 to 80 letters, digits, '_' and '-'")
+    fixtures = f"{source_dir(source_key)}/fixtures"
+    if any((bundle / "repo" / fixtures).glob(f"{case}.*")):
+        raise PatchError(f"{case} is in the bundle; only a fixture that you added can go")
+    added = sorted((work_repo / fixtures).glob(f"{case}.*"))
+    if not added:
+        raise PatchError(f"there is no fixture {case}")
+    for path in added:
+        path.unlink()
+    return f"Removed {', '.join(path.name for path in added)}."
 
 
 def _files(root: Path) -> set[str]:

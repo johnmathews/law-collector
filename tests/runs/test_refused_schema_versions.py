@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.db.models import Run, RunKind
+from lawc.runs.replay import FixtureMeta
 from lawc.runs.service import RunEnvironment, _Tally, run_source
 
 if TYPE_CHECKING:
@@ -74,6 +75,26 @@ async def test_a_refused_file_is_a_parse_failure_and_not_drift(
     assert failed["native_id"] == "R"
     assert failed["raw_sha256"] == raw_sha256  # so `lawc reparse` can find the stored file
     assert "unknown toy schema 'toy-0'" in failed["reason"]
+
+
+async def test_the_first_files_that_could_not_be_read_keep_their_whole_reference(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """With it a failed file becomes a golden fixture that the reader sees as the run did."""
+    source = _refusing(toy, "toy-0")
+    toy_api.add("A")
+    for number in range(7):
+        toy_api.add(f"R{number}", toy_api.document(f"R{number}", schema="toy-0"))
+    await run_source(run_env, source, kind=RunKind.MANUAL)
+    async with run_env.session_factory() as session:
+        [run] = (await session.scalars(select(Run))).all()
+    kept = run.stats["failed_refs"]
+    failed = run.stats["failed_documents"]
+    assert [k["raw_sha256"] for k in kept] == [f["raw_sha256"] for f in failed[:5]]
+    meta = FixtureMeta.model_validate({k: v for k, v in kept[0].items() if k != "raw_sha256"})
+    assert meta.ref.native_id == failed[0]["native_id"]
+    assert (meta.ref.route, meta.source_url) == (run.stats["route"], failed[0]["url"])
+    assert meta.media_type == "application/json"
 
 
 async def test_the_same_file_is_drift_when_the_source_does_not_refuse_it(

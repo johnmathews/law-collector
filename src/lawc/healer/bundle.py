@@ -127,6 +127,10 @@ class EvidenceRef:
     meta: Mapping[str, Any] | None = None
     """Of a failing file: what a golden fixture's `.meta.json` has to say (`FixtureMeta`), as
     far as the run still knows it."""
+    failed_at: str | None = None
+    """The stage at which the run failed on this file; None for a file that it read."""
+    reason: str | None = None
+    """Why, as the run recorded it (`failed_documents`)."""
 
 
 @dataclass(frozen=True)
@@ -294,6 +298,8 @@ def assemble_bundle(
                 "url": ref.url,
                 "native_id": ref.native_id,
                 "note": ref.note,
+                "failed_at": ref.failed_at,
+                "reason": ref.reason,
             }
             if role == "failing" and ref.meta is not None:
                 begun = {"retrieved_at": (run or {}).get("started_at")}
@@ -394,6 +400,12 @@ def failing_refs_from_stats(stats: Mapping[str, Any]) -> list[EvidenceRef]:
     failed = stats.get("failed_documents")
     if not isinstance(failed, list):
         return refs
+    kept = stats.get("failed_refs")  # a run of an older release has none
+    whole = {
+        entry["raw_sha256"]: {n: v for n, v in entry.items() if n != "raw_sha256"}
+        for entry in (kept if isinstance(kept, list) else [])
+        if isinstance(entry, dict) and "raw_sha256" in entry and "ref" in entry
+    }
     for item in failed:
         if not isinstance(item, dict):
             continue
@@ -410,7 +422,9 @@ def failing_refs_from_stats(stats: Mapping[str, Any]) -> list[EvidenceRef]:
                     if isinstance(item.get("native_id"), str)
                     else None,
                     note=f"failed at {stage}: {reason}" if stage else None,
-                    meta={"ref": known, "source_url": known.get("url")},
+                    meta=whole.get(sha, {"ref": known, "source_url": known.get("url")}),
+                    failed_at=stage if isinstance(stage, str) else None,
+                    reason=reason if isinstance(reason, str) else None,
                 )
             )
     return refs

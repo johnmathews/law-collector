@@ -838,7 +838,7 @@ async def test_session_end_to_end_and_no_key_in_the_runner(
     assert set(init["tools"]) == {
         "Read", "Glob", "Grep", "Edit", "Write",
         "mcp__lawc__replay", "mcp__lawc__fetch_page", "mcp__lawc__propose_patch",
-        "mcp__lawc__report_findings", "mcp__lawc__add_fixture",
+        "mcp__lawc__report_findings", "mcp__lawc__add_fixture", "mcp__lawc__remove_fixture",
     }  # fmt: skip
     assert init["permission_mode"] == "dontAsk"
     results = {e["tool_use_id"]: e for e in events if e.get("kind") == "tool_result"}
@@ -1467,7 +1467,11 @@ def test_a_failing_file_becomes_a_fixture_byte_for_byte(tmp_path: Path) -> None:
         ("01-aa.xml", "../new", b"<a/>", "letters"),
         ("01-aa.xml", "", b"<a/>", "letters"),
         ("01-aa.xml", "new", b"PK\x00", "binary"),
+        ("01-aa.xml", "new", "é".encode("latin-1"), "UTF-8"),
         ("01-aa.xml", "new", b"a" * 600_000, "too large"),
+        # The diff puts a "+" before each line, and the expected file has to fit in it too.
+        ("01-aa.xml", "new", b"a\n" * 200_000, "too large"),
+        ("01-aa.xml", "new", b"a" * 462_000, "too large"),
     ],
 )
 def test_a_fixture_that_no_patch_can_hold_is_refused_at_once(
@@ -1476,7 +1480,32 @@ def test_a_fixture_that_no_patch_can_hold_is_refused_at_once(
     bundle, work = _bundle_with(tmp_path, data)
     with pytest.raises(workspace.PatchError, match=reason):
         workspace.add_fixture("toy_source", file, case, bundle, work)
-    assert not (work / "src/lawc/collectors/toy_source/fixtures").exists()
+    assert not list((work / "src/lawc/collectors/toy_source").glob("fixtures/*"))
+
+
+def test_a_fixture_must_fit_beside_the_ones_before_it(tmp_path: Path) -> None:
+    bundle, work = _bundle_with(tmp_path, b"a" * 250_000)
+    workspace.add_fixture("toy_source", "01-aa.xml", "one", bundle, work)
+    with pytest.raises(workspace.PatchError, match="too large"):
+        workspace.add_fixture("toy_source", "01-aa.xml", "two", bundle, work)
+    fixtures = work / "src/lawc/collectors/toy_source/fixtures"
+    assert sorted(path.name for path in fixtures.iterdir()) == ["one.meta.json", "one.raw.xml"]
+
+
+def test_the_agent_takes_back_only_a_fixture_that_it_added(tmp_path: Path) -> None:
+    fixtures = "src/lawc/collectors/toy_source/fixtures"
+    bundle, work = _bundle_with(tmp_path, b"<a/>")
+    for repo in (bundle / "repo", work):
+        _repo(repo, {f"{fixtures}/old.raw.xml": "<b/>"})
+    workspace.add_fixture("toy_source", "01-aa.xml", "new", bundle, work)
+    (work / fixtures / "new.expected.json").write_text("{}")
+    workspace.remove_fixture("toy_source", "new", bundle, work)
+    assert [path.name for path in (work / fixtures).iterdir()] == ["old.raw.xml"]
+    assert workspace.make_diff("toy_source", bundle / "repo", work) == ""
+    for case, why in (("old", "bundle"), ("new", "no fixture"), ("*", "letters")):
+        with pytest.raises(workspace.PatchError, match=why):
+            workspace.remove_fixture("toy_source", case, bundle, work)
+    assert (work / fixtures / "old.raw.xml").exists()
 
 
 def test_a_new_fixture_replaces_none(tmp_path: Path) -> None:

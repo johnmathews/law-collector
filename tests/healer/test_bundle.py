@@ -315,7 +315,18 @@ def test_failing_refs_come_from_the_runs_failed_documents() -> None:
         "A",
         "failed at parse: KeyError: 'titel'",
         {"ref": {"native_id": "A", "url": url}, "source_url": url},
+        "parse",
+        "KeyError: 'titel'",
     )
+    whole = {
+        "ref": {"native_id": "A", "url": url, "hints": {"einddatum": "2020-01-01"}},
+        "source_url": f"{url}?moved",
+        "retrieved_at": "2026-12-15T09:00:00Z",
+    }
+    (ref,) = failing_refs_from_stats(stats | {"failed_refs": [whole | {"raw_sha256": "a" * 64}]})
+    assert ref.meta == whole
+    (ref,) = failing_refs_from_stats(stats | {"failed_refs": ["x", {"raw_sha256": "b" * 64}]})
+    assert ref.meta == {"ref": {"native_id": "A", "url": url}, "source_url": url}
     assert failing_refs_from_stats({}) == []
 
 
@@ -617,6 +628,8 @@ async def test_the_builder_writes_a_bundle_and_removes_only_its_own(
 
     manifest = json.loads((path / "incident.json").read_text())
     assert [e["native_id"] for e in manifest["evidence"]] == ["A", "C", "A", "B"]
+    assert [e["failed_at"] for e in manifest["evidence"]] == ["parse", None, None, None]
+    assert [e["reason"] for e in manifest["evidence"]] == ["KeyError", None, None, None]
     assert len(list((path / "evidence" / "failing").iterdir())) == 1
     assert len(list((path / "evidence" / "staged").iterdir())) == 1
     assert (path / "repo/src/lawc/collectors/toy_source/collector.py").is_file()

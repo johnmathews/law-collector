@@ -9,7 +9,7 @@ No text of a portal gets into the task from here, only numbers and our own words
 """
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from lawc.collectors.base import REQUIRED_FIELD_PATHS
@@ -37,8 +37,8 @@ _KINDS = (
     ),
     (
         "no_answer",
-        "{} request got no usable answer (network error, time-out, 429 or 5xx)",
-        "{} requests got no usable answer (network error, time-out, 429 or 5xx)",
+        "{} request got no usable answer (network error, time-out, 429, 5xx or another error)",
+        "{} requests got no usable answer (network error, time-out, 429, 5xx or another error)",
     ),
     (
         "refused",
@@ -79,10 +79,15 @@ class Fault:
     files: frozenset[str] = frozenset()
     what: str = ""
     unreadable: bool = False
+    unread: Mapping[str, str] = field(default_factory=dict)
+    """Those of `files` that failed to parse in the run, with the reason that it recorded. The
+    old code can fail on any file for a fixture's own wrong `.meta.json`: that proves nothing."""
     versions: tuple[str, ...] = ()
     blank: tuple[str, ...] = ()
     lost: bool = False
     """Files show it, and none of them could be loaded into the bundle."""
+    names: Mapping[str, str] = field(default_factory=dict)
+    """The native id of each of `files`, where the run knew it."""
 
     @property
     def in_files(self) -> bool:
@@ -94,11 +99,12 @@ def fault_of(
 ) -> Fault:
     """Read it from the bundle: `manifest` is its `incident.json`, `run` its `run.json`."""
     checks = checks_of_latest(incident, run)
-    failing = frozenset(
-        str(entry["sha256"])
+    entries = {
+        str(entry["sha256"]): entry
         for entry in manifest["evidence"]
         if entry.get("role") == "failing" and "path" in entry
-    )
+    }
+    failing = frozenset(entries)
     versions, blank = faults_of_read_files(run.get("verdict_reason"), run.get("stats"))
     unreadable = Check.PARSE_FAILURES in checks or not checks
     if failing and (not checks or FILE_CHECKS.intersection(checks)):
@@ -108,7 +114,19 @@ def fault_of(
             Check.NULL_RATE: bool(blank),
         }
         rest = [check for check in checks if not shown.get(Check(check))]
-        return Fault(failing, _sentences(_stopped(rest, run)), unreadable, versions, blank)
+        return Fault(
+            failing,
+            _sentences(_stopped(rest, run)),
+            unreadable,
+            {
+                sha: str(entry.get("reason"))
+                for sha, entry in entries.items()
+                if entry.get("failed_at") in PARSE_STAGES
+            },
+            versions,
+            blank,
+            names={sha: str(e["native_id"]) for sha, e in entries.items() if e.get("native_id")},
+        )
     known = _stopped(checks, run)
     lost = bool(FILE_CHECKS.intersection(checks))
     if lost:
@@ -123,9 +141,12 @@ def fault_of(
         )
     beside = [] if Check.FETCH_FAILURES in checks else _downloads(run)
     if beside and known:
-        known.append("Smaller, and it did not stop the run: " + "; ".join(beside))
+        # The row does not say which request ended a run early: it can be one of these.
+        ended = {Check.COMPLETION, Check.BLOCKED}.intersection(checks)
+        lead = "Its requests: " if ended else "Smaller, and it did not stop the run: "
+        known.append(lead + "; ".join(beside))
     what = _sentences(known or beside or ["No file of the run shows what went wrong"])
-    return Fault(what=what, lost=lost)
+    return Fault(what=what, lost=lost, unreadable=lost and Check.PARSE_FAILURES in checks)
 
 
 def _sentences(known: list[str]) -> str:
@@ -157,10 +178,12 @@ def checks_named(reason: str | None, stats: Any) -> tuple[str, ...]:
 
 
 def _our_words(reason: str | None, stats: Any) -> str:
-    """The reason without the schema versions that it quotes, which are a portal's text too."""
+    """The reason without the schema versions that it quotes, which are a portal's text too.
+    The longest goes first: it can hold the text of another."""
     text = reason or ""
-    for name, count in _undeclared(stats).items():
-        text = text.replace(f"{name} ({count})", "")
+    quoted = [f"{name} ({count})" for name, count in _undeclared(stats).items()]
+    for version in sorted(quoted, key=len, reverse=True):
+        text = text.replace(version, "")
     return text
 
 

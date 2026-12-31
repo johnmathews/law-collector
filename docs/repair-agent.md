@@ -72,7 +72,7 @@ tool results, every string cut to 2,000 characters). The accepted proposal or re
 | Lives | one session; removed at the end, and ends by itself 5 minutes after the session's limit | the same |
 
 Inside the runner the agent has Claude Code's `Read`, `Glob`, `Grep`, `Edit` and `Write`,
-plus law-collector's five tools. A hook allows reads under `/bundle` and `/workspace`
+plus law-collector's six tools. A hook allows reads under `/bundle` and `/workspace`
 only, and writes under `/workspace` only. It has no shell, no web tools, no sub-agents and
 no MCP servers but law-collector's own, and it loads no settings files. The program's
 background traffic (telemetry, updates, error reports, feature flags) is switched off, and
@@ -236,6 +236,7 @@ session. Past 2,000 events the rest are only counted (section 7.1). An unknown t
 | `Read`, `Glob`, `Grep` | runner | read the bundle and the workspace |
 | `Edit`, `Write` | runner | change the workspace copy |
 | `mcp__lawc__add_fixture` | runner | copies a file of `evidence/failing/` byte for byte to a new golden fixture of the source, with a `.meta.json` of what the bundle knows; the agent writes the expected file |
+| `mcp__lawc__remove_fixture` | runner | takes back a fixture that the agent added in this session, never one of the bundle |
 | `mcp__lawc__replay` | runner | `lawc replay <source>` on the bundle's code with the workspace's copy of the source's package laid over it; prints each fixture's result |
 | `mcp__lawc__fetch_page` | host | one GET through the fetch layer, with the incident source's host policies only |
 | `mcp__lawc__propose_patch` | runner, then host | diffs the workspace against the bundle, runs the replay, and sends both with the agent's evidence report for the host to check |
@@ -243,8 +244,10 @@ session. Past 2,000 events the rest are only counted (section 7.1). An unknown t
 
 **`add_fixture`** exists because `Read` shows no byte order mark and no carriage return, so a copy made with
 `Read` and `Write` is another file. More than half of the `nl_op` fixtures have one of the two. It reads only
-`evidence/failing/`, writes only the source's fixtures, and never replaces a file. A binary file, or one over
-500,000 bytes, fits in no patch, and the tool says so.
+`evidence/failing/`, writes only the source's fixtures, and never replaces a file. The `.meta.json` holds the whole
+reference that the run had (`stats.failed_refs`, or the staged document's). It refuses what no patch can hold: a
+binary file, one that is not UTF-8, and one that leaves less than 100 KiB of the 512 KiB of a diff for the expected
+file and the code.
 
 **Replay** runs inside the runner because it executes the agent's code. It overlays only
 `src/lawc/collectors/<source>/`, so an edit to the replay harness cannot make a fixture
@@ -590,7 +593,8 @@ latest run failed, and the evidence:
   refused, a web page, another file). The agent compares the addresses with what the source answers now. It makes
   no fixture. An unreadable file in such a run is named as another, smaller fault.
 - **The files are gone** (no longer stored, or too large): the task says so, and the agent fetches one or two of
-  those documents again.
+  those documents again. For unreadable files their addresses are in `stats.failed_documents`. A file with a blank
+  field or an unknown version was read, so the task names the entries with `omitted` in `incident.json`.
 
 In each case it stops when the source refuses.
 
@@ -599,8 +603,11 @@ every patch that leaves the parser alone, and a new one can pass with the old pa
 passes, the host also replays the new ones with the code as it was. A new fixture is proof of a fault when:
 
 - its raw file has the same sha256 as a file in `evidence/failing/`: that file failed in the run
-- the old code shows the fault on it: it cannot read the file, or gives a blank value in the field that
-  stopped the run, or the schema version is not in the old `source.toml`
+- the old code shows the fault on it: it gives a blank value in the field that stopped the run, or a schema
+  version that the old `source.toml` does not list, or it cannot read the file
+- when the old code cannot read it, it says why in the same words as the run did for that file
+  (`stats.failed_documents`). Without this, a wrong `.meta.json` could stop the old code on any file, and a patch
+  that only accepts the wrong one would be proven
 - the patched code gives the expected document, and the fault is not in it
 
 **Each fault that stopped the run needs its own proof:** the unreadable files, each schema version and each blank
@@ -608,11 +615,16 @@ field. Otherwise the patch is a draft, "not proven", and the pull request names 
 proof, because the replay has no network. So a patch for a run that stopped on downloads is a draft, also when it
 repairs the parser as well.
 
+**One repaired file proves its kind of failure,** not each file. So the pull request says which others have no
+fixture, also when it is ready for review: "2 of the 3 failing files in the bundle have no fixture: `<native ids>`".
+
 **What is left:**
 
 - The agent writes the expected file, so the reviewer checks its values.
 - A patch cannot hold a binary file, so a repair for the EU's Formex files (ZIP) is always a draft.
-- A patch over 512 KiB is refused, so a large file, such as a whole code of `nl_bwb`, can never be proof.
+- A patch over 512 KiB is refused, so a large file of `nl_bwb`, from about 420 kB, can never be proof.
+- A run of an older release has no `failed_refs`. The agent completes the `.meta.json` by hand then, and the patch is
+  proven only when the reason is the same.
 
 **The host's replay.** The patched code runs only in the runner image, with no network,
 a read-only root and code, no capabilities (the agent gate starts it: `GateReplayer`), and there it reports

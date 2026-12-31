@@ -98,6 +98,7 @@ from lawc.healer.tools import (
     parse_patch,
 )
 from lawc.runs.replay import Fixture, compare, fixtures_of, parse_guarded
+from lawc.runs.service import reading_failed
 
 log = logging.getLogger(__name__)
 
@@ -129,9 +130,10 @@ def _parse_one(collector: BaseCollector, fixture: Fixture) -> Any:
     try:
         document = parse_guarded(collector, fixture.raw_snapshot())
     except ParseError as error:
-        return entry | {"parse_error": str(error)[:_DETAIL]}
+        return entry | {"parse_error": str(error)[:_DETAIL], "reason": reading_failed(error)}
     except Exception as error:  # the agent's code: anything it raises is a failure
-        return entry | {"error": f"parse raised {type(error).__name__}: {error}"[:_DETAIL]}
+        why = f"parse raised {type(error).__name__}: {error}"[:_DETAIL]
+        return entry | {"error": why, "reason": reading_failed(error)}
     try:
         again = collector.parse(fixture.raw_snapshot())
         sniffed = collector.declared_schema_version(fixture.raw_snapshot())
@@ -195,12 +197,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 @dataclass(frozen=True)
 class ParsedFixture:
-    """One fixture as the container reported it: a document, a ParseError, or an error."""
+    """One fixture as the container reported it: a document, a ParseError, or an error.
+    `reason` is what a run records when its parse raises the same."""
 
     name: str
     document: Any = None
     parse_error: str | None = None
     error: str | None = None
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -229,13 +233,15 @@ def parse_run_from_json(data: Any, output: str = "") -> ParseRun:
     for item in data["fixtures"]:
         if not isinstance(item, dict) or not isinstance(item.get("fixture"), str):
             return bad("a result without a fixture name")
-        outcome = set(item) - {"fixture"}
+        outcome, reason = set(item) - {"fixture", "reason"}, item.get("reason")
         if len(outcome) != 1 or not outcome <= {"document", "parse_error", "error"}:
             return bad(f"result {item['fixture'][:80]!r} has keys {sorted(outcome)}")
         (key,) = outcome
         if key != "document" and not isinstance(item[key], str):
             return bad(f"result {item['fixture'][:80]!r}: {key} is not text")
-        parsed.append(ParsedFixture(name=item["fixture"], **{key: item[key]}))
+        if reason is not None and not isinstance(reason, str):
+            return bad(f"result {item['fixture'][:80]!r}: reason is not text")
+        parsed.append(ParsedFixture(name=item["fixture"], reason=reason, **{key: item[key]}))
     return ParseRun(tuple(parsed), output=output)
 
 
@@ -438,6 +444,21 @@ def _unproven(plan: ReplayPlan, fault: Fault, before: ParseRun) -> str | None:
     return " ".join([*parts, "Check this by hand."])
 
 
+def _without_fixture(plan: ReplayPlan, fault: Fault) -> str | None:
+    """Which failing files the patch has no fixture of: one that is repaired proves the rest
+    of its kind, so a reviewer has to know of the others."""
+    covered = {plan.raw.get(name) for name in plan.new}
+    left = sorted(fault.names.get(sha, sha[:12]) for sha in fault.files - covered)
+    if not left:
+        return None
+    names = ", ".join(_code(name) for name in left)
+    if len(fault.files) == 1:
+        return f"The failing file in the bundle has no fixture: {names}."
+    has = "has" if len(left) == 1 else "have"
+    of = f"{len(left)} of the {len(fault.files)} failing files in the bundle"
+    return f"{of} {has} no fixture: {names}."
+
+
 _UNREADABLE = "(unreadable)"
 
 
@@ -448,8 +469,12 @@ def _repaired(plan: ReplayPlan, fault: Fault, before: ParsedFixture, expected: A
     if now is None:  # it expects that parse fails
         return set()
     then = _document(before.document)
-    versions = {_schema_version(document) for document in (before.document, expected)}
-    found = {v for v in fault.versions if v in versions and v not in plan.declared_before}
+    if then is None:  # as in the run? Else it is the fixture's own .meta.json that stops it
+        why = fault.unread.get(plan.raw[before.name])
+        if why is None or why != before.reason:
+            return set()
+    version = _schema_version(expected if then is None else before.document)
+    found = {v for v in fault.versions if v == version and v not in plan.declared_before}
     if then is None:
         return found | {_UNREADABLE}
     return found | {
@@ -693,13 +718,16 @@ def _task_in_files(incident: IncidentRecord, fault: Fault) -> str:
 
 
 def _task_without_files(incident: IncidentRecord, fault: Fault) -> str:
+    where = 'Those that the bundle knows of have "omitted" in /bundle/incident.json: '
+    where += "each with its native id and address, if there are any."
+    if fault.unreadable:  # only these failed as documents; the others were read
+        where = "Their addresses are in `stats.failed_documents` of /bundle/evidence/run.json."
     known, look = (
         (
             "The files that show this fault could not be loaded, so there is no failing file to "
             "repair the parser with.",
-            "fetch one or two of the documents in `stats.failed_documents` of "
-            "/bundle/evidence/run.json again (fetch_page, the source's own hosts only), and "
-            "compare them with the last good files.",
+            f"fetch one or two of these documents again (fetch_page, the source's own hosts "
+            f"only), and compare them with the last good files. {where}",
         )
         if fault.lost
         else (
@@ -821,11 +849,13 @@ def pull_request_body(
     state: IncidentState,
     *,
     unproven: str | None = None,
+    uncovered: str | None = None,
 ) -> str:
     """The PR's description: warnings first, then the incident, the host's replay and the
     agent's evidence report. Every piece of agent-written text is made inert. The verdict's
     reason stays out: it can quote a portal, such as a page's title, and this text is public.
-    `unproven` says why the repair is not proven although every fixture passes (`_unproven`)."""
+    `unproven` says why the repair is not proven although every fixture passes (`_unproven`),
+    `uncovered` which failing files have no fixture (`_without_fixture`)."""
     verdict = "this is a partial repair, opened as a draft"
     if state is IncidentState.FIX_PROPOSED:
         verdict = "every fixture passes"
@@ -867,6 +897,7 @@ def pull_request_body(
 
 **{report.passed} of {report.total} fixtures pass** with the patch applied: {verdict}. The
 host compared each document the patched code parsed with its own expected files.
+{uncovered or ""}
 
 | Fixture | Result | First mismatch |
 | --- | --- | --- |
@@ -1179,7 +1210,14 @@ class HealDriver:
                     branch=branch_name(source.key, incident.key),
                     patches=patches,
                     title=pull_request_title(source.key, incident.key, state, unproven=unproven),
-                    body=pull_request_body(incident, proposal, report, state, unproven=unproven),
+                    body=pull_request_body(
+                        incident,
+                        proposal,
+                        report,
+                        state,
+                        unproven=unproven,
+                        uncovered=_without_fixture(plan, fault),
+                    ),
                     commit_message=f"Heal {source.key} (incident {incident.key})\n\n"
                     f"Proposed by the repair agent; {summary}.",
                     draft=state is IncidentState.PARTLY_HEALED,

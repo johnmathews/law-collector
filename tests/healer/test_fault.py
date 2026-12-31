@@ -12,7 +12,14 @@ from lawc.healer.incidents import IncidentRecord, IncidentState
 
 NOW = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
 SHA = "a" * 64
-FAILING = {"role": "failing", "path": "evidence/failing/01-aa.json", "sha256": SHA}
+FAILING = {
+    "role": "failing",
+    "path": "evidence/failing/01-aa.json",
+    "sha256": SHA,
+    "failed_at": "parse",
+    "reason": "KeyError: 'titel'",
+    "native_id": "A",
+}
 LEFT_OUT = {"role": "failing", "sha256": "b" * 64, "omitted": "left out: not in the blob store"}
 STAGED = {"role": "staged", "sha256": "c" * 64, "path": "evidence/staged/01-bb.json"}
 NOT_READ = "9 of 10 fetched documents failed to parse (90%, limit 5%)"
@@ -22,6 +29,7 @@ NOT_FETCHED = (
     f"not_found 212, ok 21, most often: HTTP 404 with a web page (title '{HOSTILE}')"
 )
 NO_LIST = f"the run failed before discovery finished (FetchError: {HOSTILE}), so what it staged"
+BLANK_TITLES = "expression.title is blank in 9 of 9 values (100%, limit 20%)"
 GONE: dict[str, Any] = {
     "counts": {"discovered": 230, "fetched": 18},
     "stats": {
@@ -63,7 +71,7 @@ def test_the_fault_names_what_its_files_have() -> None:
         },
         "schema_drift": {"undeclared": {"toy-9": 9}, "declared": ["toy-1"]},
     }
-    blank = "expression.title is blank in 9 of 9 values (100%, limit 20%)"
+    blank = BLANK_TITLES
     found = fault(blank, FAILING, stats=stats)
     assert (found.blank, found.versions, found.unreadable) == (("expression.title",), (), False)
     assert found.what == ""
@@ -74,6 +82,17 @@ def test_the_fault_names_what_its_files_have() -> None:
     assert (found.blank, found.versions, found.unreadable) == ((), (), True)
     found = fault(f"{NOT_READ}; {blank}", FAILING, stats=stats)
     assert (found.blank, found.unreadable) == (("expression.title",), True)
+
+
+def test_only_a_file_that_failed_to_parse_in_the_run_is_an_unread_one() -> None:
+    """The run's own stage says it, and never the note, which quotes the reason."""
+    unread = FAILING | {"sha256": "d" * 64, "failed_at": "invalid_document"}
+    note = "failed at parse: KeyError"
+    read = FAILING | {"sha256": "e" * 64, "failed_at": None, "note": note}
+    other = FAILING | {"sha256": "f" * 64, "failed_at": "hash_mismatch", "note": note}
+    found = fault(NOT_READ, FAILING, unread, read, other)
+    assert found.unread == {SHA: "KeyError: 'titel'", "d" * 64: "KeyError: 'titel'"}
+    assert len(found.files) == 4 and found.names[SHA] == "A"
 
 
 def test_a_check_that_no_file_can_show_is_named_beside_the_files() -> None:
@@ -93,6 +112,7 @@ def test_what_stopped_the_run_goes_before_a_side_issue() -> None:
     assert found.what.startswith("40 of 99 files could not be read")
     assert "could not be loaded into the bundle" in found.what
     assert found.lost and not fault(NOT_FETCHED, LEFT_OUT, **GONE).lost
+    assert found.unreadable and not fault(BLANK_TITLES, LEFT_OUT, stats=stats).unreadable
     side = found.what.index("did not stop the run")
     assert side < found.what.index("1 of 100 documents could not be fetched")
 
@@ -106,6 +126,14 @@ def test_a_schema_version_that_imitates_our_words_names_no_check() -> None:
     drift = f"documents declare schema versions that toy's source.toml does not list: {name} (9)"
     found = fault(drift, FAILING, stats=stats)
     assert (found.in_files, found.versions, found.blank) == (True, (name,), ())
+
+
+def test_a_schema_version_that_holds_another_ones_text_names_no_check() -> None:
+    undeclared = {"v": 1, "v (1); the run failed before discovery finished": 2}
+    quoted = ", ".join(f"{name} ({count})" for name, count in undeclared.items())
+    drift = f"documents declare schema versions that toy's source.toml does not list: {quoted}"
+    found = fault(drift, FAILING, stats={"schema_drift": {"undeclared": undeclared}})
+    assert (found.in_files, found.versions) == (True, tuple(undeclared))
 
 
 @pytest.mark.parametrize("evidence", [[], [STAGED], [LEFT_OUT]])
@@ -136,6 +164,16 @@ def test_a_run_without_a_whole_list_says_so() -> None:
     assert "ended before its list was complete" in found.what
     assert "`error` in /bundle/evidence/run.json" in found.what
     assert HOSTILE not in found.what
+
+
+@pytest.mark.parametrize("check", ["completion", "blocked"])
+def test_a_request_that_can_have_ended_the_run_is_not_called_smaller(check: str) -> None:
+    """The list itself can be what answered 404, and the row does not say which request did."""
+    stats = {"fetch_outcomes": {"ok": 3, "not_found": 1, "blocked": 1}}
+    found = fault("other", STAGED, checks=(check,), counts={"discovered": 0}, stats=stats)
+    assert "Its requests: 1 request was answered with HTTP 404, 406 or 410" in found.what
+    assert "1 request was refused" in found.what
+    assert "smaller" not in found.what.lower()
 
 
 def test_an_error_that_imitates_our_words_names_no_check() -> None:
@@ -187,7 +225,10 @@ def test_every_failed_download_is_named_by_its_kind() -> None:
     stats = {"failures": {"fetch": 17}, "fetch_outcomes": outcomes, "not_acceptable": 2}
     found = fault(NOT_FETCHED, counts={"fetched": 9}, stats=stats)
     assert "8 requests were answered with HTTP 404, 406 or 410 (not found)" in found.what
-    assert "4 requests got no usable answer (network error, time-out, 429 or 5xx)" in found.what
+    assert (
+        "4 requests got no usable answer (network error, time-out, 429, 5xx or another error)"
+        in found.what
+    )
     assert "2 requests were refused (such as HTTP 403 or a bot check)" in found.what
     assert "3 requests were answered with an empty page (HTTP 204)" in found.what
 
@@ -201,7 +242,7 @@ def test_one_is_written_as_one() -> None:
     assert found.what == (
         "5 of 5 documents could not be fetched. "
         "1 request was answered with HTTP 404, 406 or 410 (not found). "
-        "1 request got no usable answer (network error, time-out, 429 or 5xx). "
+        "1 request got no usable answer (network error, time-out, 429, 5xx or another error). "
         "A web page came in place of 1 document. "
         "1 file was not what the source declared (its size or hash). "
         "1 address is on a host that source.toml does not list."

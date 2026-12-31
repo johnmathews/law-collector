@@ -2,7 +2,7 @@
 
 The host starts the runner with `docker run -i` and sends one start message on standard
 input. The runner copies the bundle's code to the workspace, starts its relay to the
-egress proxy, and runs the agent with Claude Code's file tools and law-collector's five
+egress proxy, and runs the agent with Claude Code's file tools and law-collector's six
 tools (an in-process MCP server named `lawc`). It reports the session as events, and its
 end as one result message, on standard output (docs/repair-agent.md §5).
 """
@@ -36,6 +36,7 @@ BASE_URL = f"http://{relay.HOST}:{relay.PORT}"
 FILE_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"]
 LAWC_TOOLS = [
     "mcp__lawc__add_fixture",
+    "mcp__lawc__remove_fixture",
     "mcp__lawc__replay",
     "mcp__lawc__fetch_page",
     "mcp__lawc__propose_patch",
@@ -63,7 +64,8 @@ Your tools:
 - Read, Glob, Grep, Edit and Write, for the files above.
 - mcp__lawc__add_fixture copies a file of evidence/failing/ into a new golden fixture, byte
   for byte, with its .meta.json. Never copy a raw file with Read and Write: they lose line
-  ends and byte order marks. You write its .expected.json.
+  ends and byte order marks. You write its .expected.json. mcp__lawc__remove_fixture takes
+  back a fixture that you added.
 - mcp__lawc__replay runs `lawc replay {source}` on your copy: every golden fixture must
   still pass.
 - mcp__lawc__fetch_page GETs one page from the source's own hosts ({hosts}), through
@@ -209,6 +211,24 @@ def build_tools(channel: Channel, source_key: str) -> list[Any]:
         return _reply(True, said)
 
     @tool(
+        "remove_fixture",
+        "Take back a golden fixture that you added in this session: all its files. The source's "
+        "own fixtures stay.",
+        {
+            "type": "object",
+            "properties": {"case": {"type": "string", "description": "The fixture's name."}},
+            "required": ["case"],
+            "additionalProperties": False,
+        },
+    )
+    async def remove_fixture(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            said = workspace.remove_fixture(source_key, str(args.get("case")))
+        except workspace.PatchError as error:
+            return _reply(False, f"remove_fixture refused: {error}")
+        return _reply(True, said)
+
+    @tool(
         "replay",
         "Run `lawc replay` for the source on your working copy: every golden fixture must "
         "pass. Optionally one fixture case by name.",
@@ -273,7 +293,7 @@ def build_tools(channel: Channel, source_key: str) -> list[Any]:
         ok, text = await channel.call("report_findings", {"report": args})
         return _reply(ok, text)
 
-    return [add_fixture, replay, fetch_page, propose_patch, report_findings]
+    return [add_fixture, remove_fixture, replay, fetch_page, propose_patch, report_findings]
 
 
 def build_options(start: dict[str, Any], channel: Channel) -> ClaudeAgentOptions:

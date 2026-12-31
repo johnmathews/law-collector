@@ -1421,7 +1421,8 @@ async def test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr(
     github = doubles.FakeGitHub(files=doubles.main_branch_files())
     agent = doubles.StubAgent(edit=doubles.fix_with_fixture)
     raw = await run_env.blobstore.put(doubles.FAILING, content_type="application/json")
-    unread = {"native_id": "A", "stage": "parse", "reason": "no title", "raw_sha256": raw.sha256}
+    unread = {"native_id": "A", "stage": "parse", "reason": "KeyError: 'articles'"}
+    unread["raw_sha256"] = raw.sha256
     async with GitHubApp(
         app_id="123456",
         installation_id="7890123",
