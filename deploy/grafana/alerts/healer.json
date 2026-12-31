@@ -160,8 +160,8 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: the repair agent's fix passes only some golden fixtures; finish the draft pull request (heal/{{ $labels.source }}/...) by hand",
-            "description": "lawc_healer_incidents counts the source's incidents in each state (law-collector docs/health.md section 7.3). Fires while any is partly_healed: with the agent's patch, some fixtures still fail in the host's replay. The patch is on a draft pull request with each fixture's result in its description. No data (the healer is not running yet) is OK. law-collector docs/repair-agent.md section 9."
+            "summary": "{{ $labels.source }}: the repair agent's fix is not whole or not proven; check the draft pull request (heal/{{ $labels.source }}/...) by hand: it says what is missing",
+            "description": "lawc_healer_incidents counts the source's incidents in each state (law-collector docs/health.md section 7.3). Fires while any is partly_healed: with the agent's patch, some fixtures still fail in the host's replay, or all pass and nothing proves the repair (no failing file, or no new fixture). The patch is on a draft pull request with each fixture's result in its description. No data (the healer is not running yet) is OK. law-collector docs/repair-agent.md section 9."
           },
           "notification_settings": {
             "receiver": "Pushover"

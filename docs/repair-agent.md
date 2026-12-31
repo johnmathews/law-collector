@@ -1,6 +1,6 @@
 # The repair agent: its sandbox, incidents and pull requests
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§3.1: [the bundle](../tests/healer/test_bundle.py)); 2026-12-30 (§2 to §4, §6: [the gate](../tests/healer/test_gate.py); §7: [the record](../tests/healer/test_record.py), [the budget](../tests/healer/test_budget.py)), 2026-12-28 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§3.1: [the bundle](../tests/healer/test_bundle.py); §5: [the sandbox](../tests/healer/test_sandbox.py); §7.1: [the record](../tests/healer/test_record.py); §9, §10.1: [the driver](../tests/healer/test_driver.py), [the jobs](../tests/runs/test_run_jobs.py)); 2026-12-30 (§2 to §4, §6: [the gate](../tests/healer/test_gate.py); §7: [the budget](../tests/healer/test_budget.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
 
 > Purpose
 >
@@ -23,8 +23,8 @@ container with **no network**. Its only way out is a socket to an **egress proxy
 per session, which alone holds the Anthropic API key and forwards nothing but Messages API
 calls to `api.anthropic.com`. The agent reads the bundle, edits a scratch copy of the code,
 replays the source's golden fixtures, may fetch pages from the incident source's own hosts
-through the host, and finishes by proposing a patch with an evidence report. Its output is
-a proposal only: host code opens the pull request, CI replays the fixtures, and the owner
+through the host, and finishes by proposing a patch with an evidence report, or with the
+report alone when no fix follows from what it found. Its output is a proposal only: host code opens the pull request, CI replays the fixtures, and the owner
 approves.
 
 ## 2. A session, step by step
@@ -56,7 +56,7 @@ approves.
 `Sandbox.run` does steps 3 to 6; the caller gets a `SessionResult` with the status
 (`finished`, `failed` or `timeout`), the metered spend (none if the proxy's log could not
 be read), the runner's result line, and the agent's transcript (its text, tool calls and
-tool results, every string cut to 2,000 characters). The accepted proposal stays on the
+tool results, every string cut to 2,000 characters). The accepted proposal or report stays on the
 `HostTools` that answered the session's tool calls.
 
 ## 3. The containers
@@ -72,7 +72,7 @@ tool results, every string cut to 2,000 characters). The accepted proposal stays
 | Lives | one session; removed at the end, and ends by itself 5 minutes after the session's limit | the same |
 
 Inside the runner the agent has Claude Code's `Read`, `Glob`, `Grep`, `Edit` and `Write`,
-plus law-collector's three tools. A hook allows reads under `/bundle` and `/workspace`
+plus law-collector's four tools. A hook allows reads under `/bundle` and `/workspace`
 only, and writes under `/workspace` only. It has no shell, no web tools, no sub-agents and
 no MCP servers but law-collector's own, and it loads no settings files. The program's
 background traffic (telemetry, updates, error reports, feature flags) is switched off, and
@@ -91,14 +91,21 @@ bundle/
                        a list of the evidence (with a note for anything left out)
   repo/src/lawc/       the package as the worker runs it; the incident source's own
                        package whole, fixtures included
-  evidence/failing/    up to 5 raw files of the failing run: its failed documents first
-                       (`run.stats.failed_documents`), then what it staged
+  evidence/failing/    up to 5 raw files of the failing run that show its fault: its
+                       failed documents (`run.stats.failed_documents`), then staged ones
+                       with the blank field or the unknown schema version that stopped it
+  evidence/staged/     up to 5 other files that the same run read well
   evidence/last_good/  up to 5 raw files of the source's latest whole published run
                        before it that still has its staged files (3 days), else of a
                        short one; the failing documents' own earlier versions first
   evidence/run.json    the failing run's row: status, verdict, reason, error, counts, stats
   evidence/logs.txt    log lines the caller passes, newest first kept, secrets redacted
 ```
+
+**A folder without files is not there.** A run that stopped on 404s, or before its list was complete,
+often has no failing file, and the task says so (section 9). A web page that came in place of a document is no
+failing file either: no parser can be repaired with it
+([fetch layer §4.2](fetch-layer.md#42-a-web-page-in-place-of-a-document)).
 
 Raw files come from the blob store (Garage); which ones, from Postgres (`staged_item`,
 `raw_snapshot`). **What never goes in:** files named like secrets (`.env*`, `*.pem`,
@@ -231,6 +238,7 @@ session. Past 2,000 events the rest are only counted (section 7.1). An unknown t
 | `mcp__lawc__replay` | runner | `lawc replay <source>` on the bundle's code with the workspace's copy of the source's package laid over it; prints each fixture's result |
 | `mcp__lawc__fetch_page` | host | one GET through the fetch layer, with the incident source's host policies only |
 | `mcp__lawc__propose_patch` | runner, then host | diffs the workspace against the bundle, runs the replay, and sends both with the agent's evidence report for the host to check |
+| `mcp__lawc__report_findings` | host | keeps the same report without a patch, for the owner |
 
 **Replay** runs inside the runner because it executes the agent's code. It overlays only
 `src/lawc/collectors/<source>/`, so an edit to the replay harness cannot make a fixture
@@ -274,6 +282,14 @@ file. The host then accepts a proposal only if the report is valid and the diff 
 non-empty unified diff, under 512 KiB and at most 100 files, whose every path is relative,
 normalised and under `src/lawc/collectors/<source>/`. At most five proposals a session; the last accepted one
 is the session's. W12 opens the pull request from it.
+
+**`report_findings`** takes the same report, checked in the same way, for a session that found no fix. It
+gives the agent no new access. At most five a session, and the last one counts. A patch that is accepted
+later takes its place, and after an accepted patch it is refused. The report can quote a portal, so it
+goes into no pull request, alert or metric: `lawc agent show` prints it (section 7.1).
+
+**The runner's image and the gate must be of the same release as the worker.** An older runner does not
+have the tool, and an older worker refuses it.
 
 **Paths need their `a/` and `b/`.** Every path in a file header must start with `a/` (the
 old side) or `b/` (the new side), or be `/dev/null`, as `git diff` writes them and the
@@ -388,7 +404,7 @@ Everything a session did can be read afterwards ([the design](specs/261229-repai
 | source, incident, attempt, start, end, how it ended, outcome, pull request, calls, tokens, cost | the session's row in `agent_session` | for good |
 | each step: what the agent said, each tool call and its answer | `agent_step` | 90 days |
 | the reason of the end and of the outcome, in words | the session's row | 90 days |
-| the patch and the replay of each fixture | the session's row, and the incident's | 90 days; an incident that is not closed keeps its copy |
+| the agent's report, the patch and the replay of each fixture | the session's row, and the incident's | 90 days; an incident that is not closed keeps its copy |
 
 - **The steps are saved within two seconds** while the session runs, so a killed worker leaves
   what was done until then. When the database is away, the session goes on and the steps wait in
@@ -413,7 +429,7 @@ To read it, on the server ([operations §7](operations.md#7-the-repair-agent)):
 | Command | What it prints |
 | --- | --- |
 | `lawc agent list [--last N]` | the sessions, newest first: outcome, time, cost, pull request |
-| `lawc agent show 13` | one session: outcome, cost, tokens and a line per step |
+| `lawc agent show 13` | one session: outcome, cost, tokens, the agent's report, and a line per step |
 | `lawc agent show 13 --full` | every text whole, as saved |
 | `lawc agent show 13 --patch` | the patch and the replay of each fixture as well |
 
@@ -492,9 +508,9 @@ whole run publishes, and a short one closes no incident, so the incident cannot 
 | --- | --- | --- |
 | `open` | a run failed the way the healer should look at; nothing tried yet | the run's quarantine alert |
 | `investigating` | an agent session is running on it | nothing; past twice the session timeout, "law-collector: repair session lost" |
-| `fix_proposed` | with the agent's patch, every golden fixture passes on the host; a pull request waits for review | "law-collector: fix proposed" |
-| `partly_healed` | some fixtures pass, some still fail; a draft pull request holds the patch | "law-collector: incident partly healed" |
-| `unhealed` | the agent proposed nothing, or its patch passes no fixture, or no session could run (budget, an error), or the pull request could not be opened, or the session was lost with its worker | "law-collector: incident unhealed" |
+| `fix_proposed` | with the agent's patch, every golden fixture passes on the host, and a new one shows that a file which failed is read now; a pull request waits for review | "law-collector: fix proposed" |
+| `partly_healed` | some fixtures pass and some still fail, or all pass and nothing proves the repair; a draft pull request holds the patch | "law-collector: incident partly healed" |
+| `unhealed` | the agent proposed nothing (it can have reported what it found), or its patch passes no fixture, or no session could run (budget, an error), or the pull request could not be opened, or the session was lost with its worker | "law-collector: incident unhealed" |
 | `healed` | the source published again, whoever fixed it; final | the alert resolves |
 
 ```text
@@ -539,21 +555,46 @@ incident):
    `LAWC_HEALER_MAX_ATTEMPTS_PER_INCIDENT` sessions, it does nothing at all: no bundle,
    no session.
 2. It moves the incident to `investigating` (counting the attempt), writes the bundle
-   (section 3.1) and runs one session through `run_budgeted_session` (sections 2 and 7):
+   (section 3.1), writes the task (below) and runs one session through `run_budgeted_session` (sections 2 and 7):
    the budget is reserved and charged in Postgres. A session past the monthly cap leaves
    the incident `unhealed`, and one refused by the kill switch returns it to `open`; in
    both cases no container started, so the attempt is given back. Each try has a session
    key of its own (`<incident>-<attempt>-<4 hex digits>`), since a refusal's budget row
    keeps the key it was given.
-3. It takes the session's last accepted proposal, applies the patch to a copy of the
+3. Without a patch, a report of the agent leaves the incident `unhealed`, and its detail names the
+   command that prints it. Else it takes the session's last accepted proposal, applies the patch to a copy of the
    bundle's code and replays the source's golden fixtures **on the host's terms**
    (below). The agent's own replay is only quoted, never trusted, and the patched code
    never runs in the worker.
-4. Every fixture passes and no existing fixture file changed: `fix_proposed`. Some pass,
-   or all pass but the patch changes or deletes an existing fixture file:
-   `partly_healed`. None, or no proposal, or the replay failed: `unhealed`.
+4. Every fixture passes, no existing fixture file changed, and the repair is proven (below):
+   `fix_proposed`. Some pass, or all pass but the patch changes or deletes an existing fixture
+   file, or nothing proves it: `partly_healed`. None, or no proposal, or the replay failed: `unhealed`.
 5. For `fix_proposed`, and for `partly_healed` as a draft, it opens the pull request
    (section 10). Without a GitHub App the proposal stays on the incident.
+
+**The task depends on what the run's files show** (`lawc.healer.fault`). It reads the checks that the
+latest run failed, and the evidence:
+
+- **A file shows the fault:** the run failed on unreadable files, an unknown schema version or blank fields, and
+  such a file is in the bundle. The task is to repair the parser, with a golden fixture from that file.
+- **No file shows it:** the run stopped on downloads, before its list was complete, or on files that are gone.
+  The task says what is known, in our own counts and words ("212 of 230 documents could not be
+  fetched"). The agent compares the addresses with what the source answers now, and stops when the source
+  refuses. It makes no fixture. A run that stopped on downloads and also has an unreadable file is of
+  this kind: a repair of that file says nothing about the downloads.
+
+**A repair is proven by a new fixture made from a failing file, and by nothing else.** The old fixtures pass
+with every patch that leaves the parser alone, such as a new address. So a patch is a draft, "not proven",
+unless one of its new fixtures:
+
+- has a raw file with the same sha256 as a file in `evidence/failing/`: that file failed in the run
+- expects a document (one that expects a refusal shows no repair)
+- expects it without the fault: no blank value in a field that stopped the run for its blanks, and no schema
+  version that stopped it unless the patched `source.toml` lists it. Such files were read, so they pass a replay
+  as they were
+
+**What is left:** the agent writes the expected file, so the reviewer checks its values. A patch cannot hold a
+binary file, so a repair for the EU's Formex files (ZIP) is always a draft.
 
 **The host's replay.** The patched code runs only in the runner image, with no network,
 a read-only root and code, no capabilities (the agent gate starts it: `GateReplayer`), and there it reports
@@ -701,8 +742,8 @@ The host, never the agent, opens it (`lawc.healer.github.GitHubApp`):
   result: a draft for `partly_healed`, ready for review for `fix_proposed`. REST cannot
   change that, so it goes through GitHub's GraphQL mutations `convertPullRequestToDraft`
   and `markPullRequestReadyForReview`, the only GraphQL the App sends.
-- **Title** `Heal <source>: incident <key>`, plus `(partial)` for a draft.
-- **Warnings first.** A patch that changes or deletes an existing golden fixture file
+- **Title** `Heal <source>: incident <key>`, plus `(partial)` or `(not proven)` for a draft.
+- **Warnings first.** A repair that nothing proves starts the body with "Not proven" and says why. A patch that changes or deletes an existing golden fixture file
   starts the body with "Warning: this patch changes golden fixtures" and lists those
   files; one that changes the source's `source.toml` (its hosts, routes' endpoints,
   schedule) with "Warning: this patch changes source.toml".
@@ -802,7 +843,7 @@ The container tests skip when Docker is unavailable, and fail instead under
 
 The end-to-end test runs a real Agent SDK session in the runner, through the proxy, with a
 scripted stub model: it fetches an allowed page and is refused another host, is refused a
-read outside the bundle and a write to it, edits the toy collector, replays it and proposes
+read outside the bundle and a write to it, edits the toy collector, replays it, reports what it found and proposes
 the patch, while the stub checks that every call carried the fake key the proxy injected
 and no credential of the runner's. Mid-session it scans the runner's environment, every
 process's environment, its exported filesystem and every mount for the fake key, with a
@@ -823,6 +864,8 @@ real `GitHubApp`; nothing calls Anthropic or GitHub:
 | A stub agent that gives up leaves the incident `unhealed` and sets the alert metric | `test_driver.py::test_a_stub_agent_that_gives_up_leaves_the_incident_unhealed_and_alerting` |
 | A patch that passes some fixtures only gives `partly_healed` | `test_driver.py::test_a_partial_fix_is_partly_healed` |
 | The session is told of the first fault and of the latest one, whose files it gets | `test_driver.py::test_the_session_is_told_of_the_run_whose_files_it_gets` |
+| An agent without a fix leaves its report for the owner, and nothing of it on GitHub | `test_driver.py::test_a_report_without_a_patch_is_kept_for_the_owner` |
+| A patch that passes every fixture and is not proven is a draft that says so | `test_driver.py::test_a_patch_that_nothing_proves_is_a_draft` |
 | The same from a failing run: triage job, heal job, one pull request | `tests/runs/test_run_jobs.py::test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr` |
 
 W12's gate (attempt 2) added a test per way a patch could fake its replay, and for the

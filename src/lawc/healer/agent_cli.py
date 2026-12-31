@@ -1,8 +1,8 @@
 """`lawc agent`: what the repair agent did and what it cost, for the owner (W69).
 
-`lawc agent list` prints the newest sessions, `lawc agent show 13` one of them with every
-step. Both only read. The texts come from the agent and from the pages it read, so nothing
-in them may steer the terminal: `plain` takes the control characters out.
+`lawc agent list` prints the newest sessions, `lawc agent show 13` one of them: what the agent
+reported, then every step. Both only read. The texts come from the agent and from the pages
+it read, so nothing in them may steer the terminal: `plain` takes the control characters out.
 """
 
 import argparse
@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +22,8 @@ from lawc.config import Settings
 from lawc.db.models.healer import AgentSession, AgentSessionStatus, AgentStep, Incident
 from lawc.db.session import create_engine, create_session_factory
 from lawc.healer.budget import month_money, month_start
-from lawc.healer.metrics import outcome_of, stale_after, tokens_of
+from lawc.healer.metrics import ONLY_A_REPORT, outcome_of, stale_after, tokens_of
+from lawc.healer.tools import EvidenceReport
 from lawc.runs.rates import AMSTERDAM, when
 
 SHORT = 160
@@ -110,7 +112,7 @@ async def _money(session: AsyncSession, settings: Settings) -> str:
 async def _list(session: AsyncSession, settings: Settings, last: int) -> list[str]:
     rows = (
         await session.execute(
-            select(AgentSession, Incident.key)
+            select(AgentSession, Incident.key, ONLY_A_REPORT)
             .outerjoin(Incident, Incident.id == AgentSession.incident_id)
             .options(defer(AgentSession.proposal), defer(AgentSession.replay))
             .order_by(AgentSession.id.desc())
@@ -121,8 +123,8 @@ async def _list(session: AsyncSession, settings: Settings, last: int) -> list[st
     if not rows:
         return [*lines, "No session yet."]
     table = [("no.", "started", "source", "incident", "attempt", "outcome", "took", "cost", "PR")]
-    for row, incident in rows:
-        outcome = outcome_of(row, _now(), stale_after(settings))
+    for row, incident, reported in rows:
+        outcome = outcome_of(row, _now(), stale_after(settings), only_a_report=reported)
         table.append(
             (
                 str(row.id),
@@ -150,7 +152,9 @@ async def _show(
     if row is None:
         return None
     incident = await session.get(Incident, row.incident_id) if row.incident_id else None
-    outcome = outcome_of(row, _now(), stale_after(settings))
+    given = row.proposal or {}
+    reported = "report" in given and "diff" not in given
+    outcome = outcome_of(row, _now(), stale_after(settings), only_a_report=reported)
     why = row.outcome_detail or row.refusal_reason or row.ended_detail
     what = f"incident {incident.key}, " if incident is not None else ""
     lines = [
@@ -167,7 +171,7 @@ async def _show(
     use = f"{row.model_calls} calls, {tokens:,} tokens" if tokens is not None else "use not known"
     lines.append(f"  Model    {row.model}, {use}")
     lines.append(f"  Steps    {_steps_line(row, settings)}")
-    lines.append("")
+    lines += ["", *_report(given.get("report"))]
     steps = await session.scalars(
         select(AgentStep).where(AgentStep.session_id == row.id).order_by(AgentStep.nth)
     )
@@ -178,6 +182,26 @@ async def _show(
     if patch:
         lines += ["", *_patch(row)]
     return lines
+
+
+def _report(given: Any) -> Iterator[str]:
+    """What the agent found, whole: it is written for the owner. The host checked its shape."""
+    try:
+        report = EvidenceReport.model_validate(given)
+    except ValidationError:
+        return  # no report, or one that an older release saved
+    yield "Report of the agent (its own words, not checked)"
+    for name, text in (
+        ("Summary", report.summary),
+        ("Root cause", report.root_cause),
+        ("Fields", ", ".join(report.fields_affected) or "none"),
+        ("Confidence", report.confidence),
+        *(("Seen", f"{item.url}: {item.observation}") for item in report.evidence),
+    ):
+        first, *rest = plain(text).splitlines() or [""]
+        yield f"  {name:<10}  {first}".rstrip()
+        yield from (f"{'':14}{line}".rstrip() for line in rest)
+    yield ""
 
 
 def _steps_line(row: AgentSession, settings: Settings) -> str:
@@ -229,7 +253,7 @@ def describe(step: Mapping[str, Any]) -> tuple[str, str]:
 
 
 def _patch(row: AgentSession) -> Iterator[str]:
-    if row.proposal is None:
+    if row.proposal is None or "diff" not in row.proposal:
         gone = row.texts_deleted_at is not None
         yield "The patch and its replay were deleted for their age." if gone else "No patch."
         return

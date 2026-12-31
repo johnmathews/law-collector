@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-15: §5 against the healer and triage code ([incident lifecycle](../src/lawc/healer/incidents.py), [triage](../src/lawc/health/triage.py), [heal-status alerts](../deploy/grafana/alerts/healer.json)); §6 against [its Compose file's tests](../tests/deploy/test_compose_prod.py), and 2026-12-30 for the repair agent ([the second file's tests](../tests/deploy/test_compose_agent_gate.py)); the rest describes the M1 design and was not re-verified. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-15: §5 against the healer and triage code ([incident lifecycle](../src/lawc/healer/incidents.py), [triage](../src/lawc/health/triage.py), [heal-status alerts](../deploy/grafana/alerts/healer.json)); §6 against [its Compose file's tests](../tests/deploy/test_compose_prod.py), and 2026-12-30 for the repair agent ([the second file's tests](../tests/deploy/test_compose_agent_gate.py)); the rest describes the M1 design and was not re-verified. **Supersedes:** none.
 
 > Purpose
 >
@@ -152,8 +152,8 @@ it, and tells the owner what it could not fix.
 | `open` | Waiting for a repair session | none |
 | `investigating` | A repair session is running | only if it lasts over an hour (the session was lost) |
 | `fix_proposed` | A fix pull request waits for review | yes |
-| `partly_healed` | The fix passes for some fixtures and fields only | yes |
-| `unhealed` | The agent gave up, or its budget is spent | yes |
+| `partly_healed` | The fix passes for some fixtures only, or nothing proves it | yes |
+| `unhealed` | The agent gave up, often with a report for the owner, or its budget is spent | yes |
 | `healed` | The source published again, whoever fixed it (final) | none |
 
 Grafana also alerts on a source with no good run for 36 hours, a blocked source, a

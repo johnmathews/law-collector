@@ -6,7 +6,9 @@ A bundle is a folder, mounted read-only into the runner at `/bundle`
     incident.json        what broke: the incident, its run, its checks, what is here
     repo/src/lawc/       the package as this process runs it, the source's own package
                          included (its collector, `source.toml` and golden fixtures)
-    evidence/failing/    raw files of the failing run, as the source served them
+    evidence/failing/    raw files of the failing run that show its fault, as the source
+                         served them
+    evidence/staged/     raw files that the same run read well
     evidence/last_good/  raw files of the source's latest published run that got everything
     evidence/run.json    the failing run's row: verdict, reason, error and statistics
     evidence/logs.txt    log lines the caller passed, secrets redacted
@@ -32,22 +34,26 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import and_, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.blobstore import BlobStore, BlobStoreError
+from lawc.collectors.base import NormalizedDocument, blank_counts
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import RawSnapshot, Run, RunVerdict, Source
 from lawc.db.models.staging import StagedItem
+from lawc.healer.fault import faults_of_read_files
 from lawc.healer.incidents import IncidentRecord
 from lawc.health.known_again import START_MOVED
+from lawc.runs.failures import WEB_PAGE
 from lawc.runs.service import SHORT
 
 log = logging.getLogger(__name__)
 
 MAX_BUNDLE_BYTES = 64 * 1024 * 1024
 MAX_EVIDENCE_FILE_BYTES = 16 * 1024 * 1024
-MAX_EVIDENCE_FILES = 5  # per role: failing, last good
+MAX_EVIDENCE_FILES = 5  # per role: failing, staged, last good
 MAX_REPO_FILE_BYTES = 2 * 1024 * 1024
 MAX_LOG_BYTES = 1024 * 1024
 MAX_LOG_LINE = 2000
@@ -124,6 +130,7 @@ class EvidenceRefs:
     """The snapshots `find_evidence` chose, and the failing run's row."""
 
     failing: tuple[EvidenceRef, ...] = ()
+    staged: tuple[EvidenceRef, ...] = ()
     last_good: tuple[EvidenceRef, ...] = ()
     run: Mapping[str, Any] = field(default_factory=dict)
 
@@ -246,6 +253,7 @@ def assemble_bundle(
     *,
     repo_files: Mapping[str, bytes],
     failing: Sequence[EvidenceFile] = (),
+    staged: Sequence[EvidenceFile] = (),
     last_good: Sequence[EvidenceFile] = (),
     run: Mapping[str, Any] | None = None,
     logs: Iterable[str] = (),
@@ -271,7 +279,7 @@ def assemble_bundle(
         omitted.append(f"evidence/logs.txt: older lines past {MAX_LOG_BYTES // 1024} KiB")
     size = sum(len(data) for data in files.values())
     listed: list[dict[str, Any]] = []
-    for role, evidence in (("failing", failing), ("last_good", last_good)):
+    for role, evidence in (("failing", failing), ("staged", staged), ("last_good", last_good)):
         for index, item in enumerate(evidence, start=1):
             ref = item.ref
             path = f"evidence/{role}/{index:02d}-{ref.sha256[:12]}{_extension(ref.media_type)}"
@@ -373,7 +381,8 @@ async def load_evidence(
 
 
 def failing_refs_from_stats(stats: Mapping[str, Any]) -> list[EvidenceRef]:
-    """The run's failed documents that kept their raw snapshot (`stats.failed_documents`)."""
+    """The run's failed documents that kept their raw snapshot (`stats.failed_documents`). A web
+    page that came in place of a document is none: no parser can be repaired with it."""
     refs: list[EvidenceRef] = []
     failed = stats.get("failed_documents")
     if not isinstance(failed, list):
@@ -382,8 +391,8 @@ def failing_refs_from_stats(stats: Mapping[str, Any]) -> list[EvidenceRef]:
         if not isinstance(item, dict):
             continue
         sha = item.get("raw_sha256")
-        if isinstance(sha, str) and _SHA256.match(sha):
-            stage, reason = item.get("stage"), item.get("reason")
+        stage, reason = item.get("stage"), item.get("reason")
+        if isinstance(sha, str) and _SHA256.match(sha) and stage != WEB_PAGE:
             refs.append(
                 EvidenceRef(
                     sha256=sha,
@@ -407,13 +416,62 @@ def _unique(refs: Iterable[EvidenceRef], limit: int) -> tuple[EvidenceRef, ...]:
     return tuple(seen.values())
 
 
+def _fault_shown(document: Any, versions: Sequence[str], paths: Sequence[str]) -> str | None:
+    """Which of these faults a staged document has: a schema version of `versions`, or a blank
+    value at one of `paths`. None for a document that was read well."""
+    try:
+        read = NormalizedDocument.model_validate(document)
+    except ValidationError:
+        return None
+    if read.expression.schema_version in versions:
+        return f"schema version {read.expression.schema_version} is not in source.toml"
+    blank = next((path for path in paths if blank_counts(read, path)[0]), None)
+    return f"{blank} is blank" if blank else None
+
+
+async def _staged_refs(
+    session: AsyncSession, run: Run, limit: int
+) -> tuple[list[EvidenceRef], list[EvidenceRef]]:
+    """The run's staged files that show its fault, and others that were read well. It reads the
+    documents, a few at a time, only for a fault that a read document can have."""
+    of_run = (StagedItem.run_id == run.id, StagedItem.raw_sha256.is_not(None))
+    columns = (StagedItem.raw_sha256, StagedItem.native_id, StagedItem.ref)
+    versions, paths = faults_of_read_files(run.verdict_reason, run.stats)
+    showing: list[EvidenceRef] = []
+    if versions or paths:
+        rows = await session.stream(
+            select(*columns, StagedItem.document)
+            .where(*of_run)
+            .order_by(StagedItem.id)
+            .execution_options(yield_per=20)
+        )
+        async for sha, native_id, ref, document in rows:
+            if (fault := _fault_shown(document, versions, paths)) is not None:
+                note = f"staged by the run: {fault}"
+                showing.append(EvidenceRef(sha, None, _ref_url(ref), native_id, note))
+            if len(showing) >= limit:
+                break
+        await rows.close()
+    shown = {ref.sha256 for ref in showing}
+    others = await session.execute(
+        select(*columns).where(*of_run).order_by(StagedItem.id).limit(limit + len(shown))
+    )
+    return showing, [
+        EvidenceRef(sha, None, _ref_url(ref), native_id, "staged by the run: it was read well")
+        for sha, native_id, ref in others
+        if sha is not None and sha not in shown
+    ]
+
+
 async def find_evidence(
     session: AsyncSession, incident: IncidentRecord, *, limit: int = MAX_EVIDENCE_FILES
 ) -> EvidenceRefs:
     """Which raw snapshots show the failure, and which the source's last good state.
 
     Failing: the latest failing run's failed documents (their raw snapshot), then what it
-    staged. Last good: what the source's latest published run before it staged, the failing
+    staged that shows a blank field or an unknown schema version, when that stopped it. Staged:
+    other files that it read well, kept apart so that nobody looks for a fault in them (W81).
+    Last good: what the source's latest published run before it staged, the failing
     documents' own earlier versions first. A run that got too little shows little, so a whole
     one goes before it; and a run whose staged files are gone (after the retention) or that
     read none has nothing to show.
@@ -422,17 +480,8 @@ async def find_evidence(
     if run is None:
         return EvidenceRefs()
     stats = run.stats or {}
-    staged = await session.execute(
-        select(StagedItem.raw_sha256, StagedItem.native_id, StagedItem.ref)
-        .where(StagedItem.run_id == run.id, StagedItem.raw_sha256.is_not(None))
-        .order_by(StagedItem.id)
-        .limit(limit)
-    )
-    failing = failing_refs_from_stats(stats) + [
-        EvidenceRef(sha256=sha, native_id=native_id, url=_ref_url(ref), note="staged by the run")
-        for sha, native_id, ref in staged
-        if sha is not None
-    ]
+    showing, staged = await _staged_refs(session, run, limit)
+    failing = failing_refs_from_stats(stats) + showing
     failing_ids = {ref.native_id for ref in failing if ref.native_id}
     has_files = exists().where(StagedItem.run_id == Run.id, StagedItem.raw_sha256.is_not(None))
     whole = and_(Run.stats[SHORT].is_(None), Run.stats[START_MOVED].is_(None))
@@ -462,10 +511,14 @@ async def find_evidence(
             if sha is not None
         ]
     chosen_failing = _unique(failing, limit)
+    chosen_staged = _unique(staged, limit)
     chosen_good = _unique(last_good, limit)
-    media = await _media_types(session, [r.sha256 for r in chosen_failing + chosen_good])
+    media = await _media_types(
+        session, [r.sha256 for r in chosen_failing + chosen_staged + chosen_good]
+    )
     return EvidenceRefs(
         failing=tuple(_with_media(r, media) for r in chosen_failing),
+        staged=tuple(_with_media(r, media) for r in chosen_staged),
         last_good=tuple(_with_media(r, media) for r in chosen_good),
         run={
             "id": run.id,
@@ -551,6 +604,7 @@ class BundleBuilder:
             incident,
             repo_files=repo_files,
             failing=await load_evidence(self.blobs, refs.failing),
+            staged=await load_evidence(self.blobs, refs.staged),
             last_good=await load_evidence(self.blobs, refs.last_good),
             run=refs.run,
             logs=logs,

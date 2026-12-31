@@ -508,3 +508,54 @@ async def test_a_403_to_the_agent_closes_the_portal_for_nobody_else(
     assert isinstance(pace, SharedPace)
     assert pace._picks_addresses is True
     assert pace._who == "the repair agent for toy_source"
+
+
+# --- a report without a patch (W81) --------------------------------------------------- #
+
+
+async def test_the_agent_can_report_what_it_found_without_a_patch(tools: HostTools) -> None:
+    reply = await tools.handle("report_findings", {"report": report()})
+    assert reply.ok, reply.text
+    assert "the owner reads it" in reply.text
+    assert tools.proposal is None
+    assert tools.findings is not None
+    assert tools.findings.as_dict() == {"report": report()}
+
+
+@pytest.mark.parametrize("change", [{"summary": ""}, {"evidence": []}, {"diff": "x"}])
+async def test_a_report_without_a_patch_is_checked_like_the_other(
+    tools: HostTools, change: dict[str, Any]
+) -> None:
+    reply = await tools.handle("report_findings", {"report": report() | change})
+    assert not reply.ok
+    assert "invalid input" in reply.text
+    assert tools.findings is None
+
+
+async def test_a_patch_and_its_own_report_replace_the_findings(tools: HostTools) -> None:
+    assert (await tools.handle("report_findings", {"report": report()})).ok
+    assert (await tools.handle("propose_patch", proposal())).ok
+    assert tools.proposal is not None
+    assert tools.findings is None
+    refused = await tools.handle("report_findings", {"report": report()})
+    assert not refused.ok
+    assert "the patch has a report of its own" in refused.text
+    assert tools.proposal is not None
+
+
+async def test_reports_are_limited_and_can_follow_the_last_refused_patch(
+    toy: RegisteredSource, api: ToyApi
+) -> None:
+    async with HostTools(
+        toy.key,
+        toy.config,
+        transport=httpx2.MockTransport(api),
+        metrics=FetchMetrics(CollectorRegistry()),
+        max_proposals=1,
+    ) as host_tools:
+        assert not (await host_tools.handle("propose_patch", proposal("no diff"))).ok
+        assert (await host_tools.handle("report_findings", {"report": report()})).ok
+        again = await host_tools.handle("report_findings", {"report": report()})
+    assert not again.ok
+    assert "limit of 1 reports" in again.text
+    assert host_tools.findings is not None

@@ -836,11 +836,12 @@ async def test_session_end_to_end_and_no_key_in_the_runner(
     assert set(init["tools"]) == {
         "Read", "Glob", "Grep", "Edit", "Write",
         "mcp__lawc__replay", "mcp__lawc__fetch_page", "mcp__lawc__propose_patch",
+        "mcp__lawc__report_findings",
     }  # fmt: skip
     assert init["permission_mode"] == "dontAsk"
     results = {e["tool_use_id"]: e for e in events if e.get("kind") == "tool_result"}
-    fetched, refused_host, passwd, _read, edited, planted, replayed, proposed = (
-        results[f"toolu_{n}"] for n in range(8)
+    fetched, refused_host, passwd, _read, edited, planted, replayed, found, proposed = (
+        results[f"toolu_{n}"] for n in range(9)
     )
     assert not fetched["is_error"] and "<<<UNTRUSTED-DATA" in fetched["content"]
     assert refused_host["is_error"] and "not one of the source's hosts" in refused_host["content"]
@@ -850,6 +851,8 @@ async def test_session_end_to_end_and_no_key_in_the_runner(
     assert not replayed["is_error"] and "exit 0" in replayed["content"]
     assert not proposed["is_error"] and "accepted" in proposed["content"]
     assert api.requests == ["https://toy.example.test/all"]  # the refused host was never asked
+    assert not found["is_error"] and "Report accepted" in found["content"]
+    assert (tools.reports, tools.findings) == (1, None)  # the patch has a report of its own
     assert tools.proposal is not None
     assert tools.proposal.files == ("src/lawc/collectors/toy_source/collector.py",)
     assert '+HOST = "toy.example.test"  # checked by the repair agent' in tools.proposal.diff

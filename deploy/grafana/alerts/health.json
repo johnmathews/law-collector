@@ -1245,7 +1245,7 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} incident(s) the repair agent could not heal; the collector needs a fix by hand",
+            "summary": "{{ $labels.source }}: {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} incident(s) the repair agent could not heal; the collector needs a fix by hand. `lawc agent list` shows the sessions, and `lawc agent show N` prints what the agent reported",
             "description": "lawc_healer_incidents counts the source's incidents in each state; W12 emits it (the contract is in law-collector docs/health.md section 7.3). Fires while any is unhealed. No data (the healer is not running yet) is OK."
           },
           "notification_settings": {
