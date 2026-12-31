@@ -16,7 +16,7 @@ import httpx2
 import pytest
 from sqlalchemy import func, select, update
 
-from lawc.collectors.base import CollectorError, DocRef, LookBackBatch
+from lawc.collectors.base import DocRef, LookBackBatch
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import ChangeEvent, Expression, Run, RunKind, RunStatus, RunVerdict, Work
 from lawc.fetch import ManualClock
@@ -45,8 +45,10 @@ class Older:
     since: list[datetime] = field(default_factory=list)
     skipped: dict[str, int] = field(default_factory=dict)
     broken: Exception | None = None
-    incomplete: Exception | None = None
-    """Raised after the last batch: some of the source's lists failed."""
+    unlisted: str | None = None
+    """What the first batch says of the source's lists that failed."""
+    asked: list[bool] = field(default_factory=list)
+    """What the collector heard when it asked before each batch whether there is time."""
     paused: str | None = None
     """The document whose download is answered with 503 and `headers`."""
     seconds: float = 0
@@ -71,10 +73,13 @@ def source(toy: RegisteredSource, older: Older) -> RegisteredSource:
             super().__init__(*arguments)
             self.skipped: Counter[str] = Counter()
 
-        async def look_back(self, since: datetime) -> AsyncIterator[LookBackBatch]:
+        async def look_back(
+            self, since: datetime, may_go_on: Callable[[], bool]
+        ) -> AsyncIterator[LookBackBatch]:
             older.since.append(since)
             left = sum(map(len, older.batches))
             for number, batch in enumerate(older.batches):
+                older.asked.append(may_go_on())
                 fetched = await self.http.get(f"https://{HOST}/older/{number}", conditional=False)
                 fetched.require_body()
                 if older.broken is not None:
@@ -91,9 +96,8 @@ def source(toy: RegisteredSource, older: Older) -> RegisteredSource:
                     for name in batch
                 ]
                 aliases = {f"{name}@2026-01-01": ("toy", name) for name in batch}
-                yield LookBackBatch(works=len(batch), left=left, refs=refs, aliases=aliases)
-            if older.incomplete is not None:
-                raise older.incomplete
+                unlisted = older.unlisted if number == 0 else None
+                yield LookBackBatch(len(batch), left, refs, aliases, unlisted=unlisted)
 
     schedule = toy.config.schedule.model_copy(update={"look_back_days": DAYS})
     config = toy.config.model_copy(update={"schedule": schedule})
@@ -761,7 +765,7 @@ async def test_a_mistake_in_a_collectors_look_back_does_not_lose_the_day(
 async def test_a_list_that_failed_does_not_lose_a_download_that_is_tried_again(
     env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
 ) -> None:
-    """W79: such a download comes after all batches, and the error comes after them too."""
+    """W79: such a download comes after all batches."""
     toy_api.add("NEW")
     offer(toy_api, "A")
     older.batches = [["A"]]
@@ -769,12 +773,50 @@ async def test_a_list_that_failed_does_not_lose_a_download_that_is_tried_again(
     await collect()
     assert await published(env) == ["NEW"]
     del toy_api.statuses["A"]
-    older.incomplete = CollectorError("1 of 16 lists failed")
+    older.unlisted = "1 of 16 lists failed"
     outcome = await collect()
     assert await published(env) == ["A", "NEW"]
     stats = await looked(env, outcome)
     assert stats["collected"] == 1
-    assert "1 of 16 lists failed" in stats["error"]
+    assert stats["error"] == "1 of 16 lists failed"
+
+
+@pytest.mark.parametrize("end", ["documents", "time", "failures", "metadata"])
+async def test_a_list_that_failed_is_named_however_the_look_back_ends(
+    end: str,
+    env: RunEnvironment,
+    toy_api: "ToyApi",
+    older: Older,
+    collect: Collect,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    names = [f"D{number:02}" for number in range(12)]
+    toy_api.add("NEW")
+    offer(toy_api, *names)
+    older.batches, older.unlisted = [names[:11], names[11:]], "1 of 16 lists failed: 2026-12-16"
+    reason = ""
+    if end == "documents":
+        monkeypatch.setattr(look_back, "MAX_DOCUMENTS", 1)
+    elif end == "time":
+        older.seconds, reason = look_back.MAX_TIME.total_seconds(), "90 minutes"
+    elif end == "failures":
+        toy_api.statuses |= dict.fromkeys(names, 500)
+        reason = "10 downloads in a row failed"
+    else:
+        older.statuses, reason = {1: 500}, "500"
+    stats = await looked(env, await collect())
+    assert stats["error"].startswith("1 of 16 lists failed: 2026-12-16")
+    assert reason in stats["error"]
+
+
+async def test_the_collector_can_ask_whether_there_is_time(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    toy_api.add("NEW")
+    offer(toy_api, "A", "B")
+    older.batches = [["A"], ["B"]]
+    await collect()
+    assert older.asked == [True, True]
 
 
 @pytest.mark.parametrize("where", ["list", "document"])

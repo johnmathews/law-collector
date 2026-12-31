@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from lawc.blobstore import InMemoryBlobStore
-from lawc.collectors.base import LookBackBatch
+from lawc.collectors.base import CollectorError, LookBackBatch
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, Run, RunVerdict, Work
 from lawc.db.session import create_session_factory
@@ -72,7 +72,7 @@ def edited_zip(body: bytes, old: bytes, new: bytes) -> bytes:
 
 
 async def look(collector: Any, since: datetime = SINCE) -> list[LookBackBatch]:
-    return [batch async for batch in collector.look_back(since)]
+    return [batch async for batch in collector.look_back(since, lambda: True)]
 
 
 def day(number: int) -> str:
@@ -167,17 +167,6 @@ async def test_discovery_says_how_many_works_it_skipped_and_why(
 # --- a list for each day (W79) ---------------------------------------------------------------- #
 
 
-async def gather(collector: Any) -> tuple[list[LookBackBatch], str]:
-    """The batches, and the error after them."""
-    batches: list[LookBackBatch] = []
-    try:
-        async for batch in collector.look_back(SINCE):
-            batches.append(batch)
-    except Exception as error:
-        return batches, f"{type(error).__name__}: {error}"
-    return batches, ""
-
-
 @pytest.mark.usefixtures("three_days")
 async def test_the_look_back_reads_a_list_for_each_day_and_one_for_all(
     kit: "type[Kit]", online: "MakeCollector"
@@ -200,11 +189,12 @@ async def test_the_look_back_reads_a_list_for_each_day_and_one_for_all(
         for query in api.queries("lastModificationDate ?modified")
     ]
     assert windows == [
+        [(">=", day(15))],
         [(">=", day(15)), ("<", day(16))],
         [(">=", day(16)), ("<", day(17))],
         [(">=", day(17)), ("<", day(18))],
-        [(">=", day(15))],
     ]
+    assert batch.unlisted is None
 
 
 @pytest.mark.usefixtures("three_days")
@@ -222,11 +212,12 @@ async def test_a_list_that_fails_does_not_lose_the_others(
         sweep_statuses={(day(16) if a_day else SWEEP, a_day): 500},
     )
     async with online(api) as collector:
-        [batch], error = await gather(collector)
-    assert batch.works == 3
-    assert "1 of 4 lists failed" in error
-    assert ("2026-12-16" if a_day else "since 2026-12-15") in error
-    assert "500" in error
+        [said, batch] = await look(collector)
+    assert (said.works, said.left, batch.works) == (0, 3, 3)  # said before any other request
+    assert said.unlisted is not None
+    assert said.unlisted.startswith("1 of 4 lists failed: ")
+    assert ("2026-12-16" if a_day else "since 2026-12-15") in said.unlisted
+    assert "500" in said.unlisted
 
 
 @pytest.mark.usefixtures("three_days")
@@ -237,46 +228,71 @@ async def test_the_pages_that_came_before_a_list_failed_are_read(
     page = changed(kit, {uuid(1): "2026-12-15"})
     stuck = {(day(15), kit.first): page, (day(15), f"{kit.cellar}{uuid(1)}"): page}
     async with online(kit.Api(day_sweeps=stuck)) as collector:
-        [batch], error = await gather(collector)
+        [said, batch] = await look(collector)
     assert batch.works == 1
-    assert "1 of 4 lists failed" in error
-    assert "did not move past" in error
+    assert "1 of 4 lists failed" in (said.unlisted or "")
 
 
 async def test_an_outage_ends_the_lists_after_three_failures_in_a_row(
     kit: "type[Kit]", online: "MakeCollector", pin_now: Callable[[datetime], None]
 ) -> None:
-    """Each takes three tries. What came before is still read."""
+    """Each takes three tries. What came before is still read, and said in few words: a run's
+    row keeps 500 characters."""
     pin_now(datetime(2026, 12, 29, tzinfo=UTC))
     api = kit.Api(
-        day_sweeps={(day(15), kit.first): changed(kit, {uuid(1): "2026-12-15"})},
+        sweeps={(SWEEP, kit.first): changed(kit, {uuid(1): "2026-12-15"})},
         sweep_statuses={(day(number), True): 503 for number in range(16, 30)},
     )
     async with online(api) as collector:
-        [batch], error = await gather(collector)
+        [said, batch] = await look(collector)
     assert batch.works == 1
-    assert "3 of 16 lists failed" in error
-    assert "12 not asked for" in error
-    # A run's row keeps 500 characters, and an error holds the whole address of the search.
-    assert "2026-12-16, 2026-12-17, 2026-12-18" in error[:200]
-    assert "503" in error[:300]
+    assert said.unlisted is not None
+    assert said.unlisted.startswith(
+        "3 of 16 lists failed, 11 not asked for: 2026-12-16, 2026-12-17, 2026-12-18; "
+    )
+    assert "503" in said.unlisted
+    assert len(said.unlisted) < 300
     asked = api.queries("lastModificationDate ?modified")
-    assert not any(day(19) in query and f'>= "{day(19)}"' in query for query in asked)
+    assert not any(f'>= "{day(19)}"' in query for query in asked)
 
 
 @pytest.mark.usefixtures("three_days")
-async def test_a_refusal_ends_the_look_back_at_once(
+async def test_lists_that_all_failed_are_named_though_there_is_no_work(
     kit: "type[Kit]", online: "MakeCollector"
 ) -> None:
-    api = kit.Api(
-        day_sweeps={(day(15), kit.first): changed(kit, {uuid(1): "2026-12-15"})},
-        sweep_statuses={(day(16), True): 403},
-    )
+    statuses = {(SWEEP, False): 503, (day(15), True): 503, (day(16), True): 503}
+    async with online(kit.Api(sweep_statuses=statuses)) as collector:
+        [said] = await look(collector)
+    assert (said.works, said.left, said.refs) == (0, 0, [])
+    assert "3 of 4 lists failed, 1 not asked for" in (said.unlisted or "")
+
+
+@pytest.mark.usefixtures("three_days")
+async def test_no_list_is_asked_for_when_the_time_is_up(
+    kit: "type[Kit]", online: "MakeCollector"
+) -> None:
+    api = kit.Api(sweeps={(SWEEP, kit.first): changed(kit, {uuid(1): "2026-12-15"})})
+    time_left = iter([True, True, False])
     async with online(api) as collector:
-        batches, error = await gather(collector)
-    assert batches == []
-    assert "403" in error
-    assert len(api.requests) == 2
+        [said, batch] = [
+            found async for found in collector.look_back(SINCE, lambda: next(time_left))
+        ]
+    assert batch.works == 1
+    assert said.unlisted == "0 of 4 lists failed, 2 not asked for"
+    assert len(api.queries("lastModificationDate ?modified")) == 2
+
+
+@pytest.mark.usefixtures("three_days")
+@pytest.mark.parametrize("number", [15, 17], ids=["the first day", "the last"])
+async def test_a_refusal_ends_the_look_back_at_once(
+    number: int, kit: "type[Kit]", online: "MakeCollector"
+) -> None:
+    """The last list too: no request comes after it that would meet the closed host."""
+    api = kit.Api(sweep_statuses={(day(number), True): 403})
+    async with online(api) as collector:
+        with pytest.raises(CollectorError, match="403"):
+            await look(collector)
+    assert len(api.requests) == number - 13
 
 
 # --- the real case, in whole runs ------------------------------------------------------------ #
@@ -552,6 +568,68 @@ async def test_a_text_that_was_kept_is_read_again_once_the_formex_is_back(
     assert (publish["corrections"], publish["kept_texts"]) == (1, [])
     downloads, looked, _ = await day(full, new, later)  # and not every day after that
     assert (downloads, looked["found"]) == (0, 0)
+
+
+async def look_back_of_a_run(
+    kit: "type[Kit]",
+    source: RegisteredSource,
+    make_env: MakeEnv,
+    works: dict[str, str],
+    failing: Callable[[str], dict[tuple[str, bool], int]],
+) -> dict[str, Any]:
+    """What a whole run says of its look-back. The one list names `works`, and `failing` gives
+    the lists that fail, from the day of the first one."""
+    days = source.config.schedule.look_back_days
+    first = datetime.combine(datetime.now(UTC).date() - timedelta(days=days), time(), tzinfo=UTC)
+    oj_act = "http://publications.europa.eu/ontology/cdm#official-journal-act"
+    facts = [("type", oj_act), ("format", "ENG|fmx4"), ("date_publication", "2026-12-22")]
+    rows = [
+        {"work": {"value": f"{kit.cellar}{work}"}, "k": {"value": k}, "v": {"value": v}}
+        for work in works
+        for k, v in facts
+    ]
+    body = (kit.fixtures / "gdpr_consolidated_en.raw.zip").read_bytes()
+    api = kit.Api(
+        rows=rows,
+        sweeps={(first.isoformat(), kit.first): changed(kit, works)},
+        sweep_statuses=failing(first.isoformat()),
+        files={(work, "ENG", "fmx4"): body for work in works},
+    )
+    env = make_env(api)
+    since = datetime.now(UTC) - timedelta(days=2)
+    outcome = await run_pipeline(env, source, since=since, verdicts=HealthEvaluator())
+    async with env.session_factory() as session:
+        stats: dict[str, Any] = (await session.get_one(Run, outcome.run.run_id)).stats["look_back"]
+    return stats
+
+
+async def test_a_run_names_a_list_that_failed_when_its_limit_ends_the_look_back(
+    kit: "type[Kit]",
+    eu_cellar: RegisteredSource,
+    make_env: MakeEnv,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("lawc.runs.look_back.MAX_DOCUMENTS", 1)
+    monkeypatch.setattr("lawc.collectors.eu_cellar.collector.METADATA_BATCH", 1)
+    works = {uuid(number): "2026-12-22" for number in (1, 2, 3)}
+    stats = await look_back_of_a_run(
+        kit, eu_cellar, make_env, works, lambda first: {(first, True): 500}
+    )
+    assert (stats["collected"], stats["works_waiting"]) == (1, 2)
+    assert stats["error"].startswith("1 of 16 lists failed: ")
+
+
+async def test_a_run_reads_the_one_list_when_the_first_three_days_fail(
+    kit: "type[Kit]", eu_cellar: RegisteredSource, make_env: MakeEnv
+) -> None:
+    def three(first: str) -> dict[tuple[str, bool], int]:
+        start = datetime.fromisoformat(first)
+        return {((start + timedelta(days=n)).isoformat(), True): 500 for n in range(3)}
+
+    works = {uuid(number): "2026-12-22" for number in range(1, 15)}
+    stats = await look_back_of_a_run(kit, eu_cellar, make_env, works, three)
+    assert stats["works"] == 14
+    assert stats["error"].startswith("3 of 16 lists failed, 12 not asked for: ")
 
 
 async def test_the_daily_run_looks_back_fourteen_days(eu_cellar: RegisteredSource) -> None:

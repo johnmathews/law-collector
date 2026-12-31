@@ -126,6 +126,7 @@ less half a second for each of its two requests (docs/sources/eu-cellar.md §4.1
 COUNT_SHORTFALL = 0.005
 """A scoped part that found more than this share fewer works than its count fails."""
 LISTS_FAILED_IN_A_ROW = 3  # the look-back's lists: then the portal is away
+LIST_ERROR_LENGTH = 100  # of the last one's error, for the run's row: the log has it whole
 MAX_NAMED_UNDATED = 50
 UNDATED_ACTS, UNDATED_SHARE = 10, 0.25
 """Discovery fails with more acts without a date than this number and this share of them. The
@@ -231,13 +232,17 @@ class EuCellarCollector(BaseCollector):
         for ref in refs:
             yield ref
 
-    async def look_back(self, since: datetime) -> AsyncIterator[LookBackBatch]:
+    async def look_back(
+        self, since: datetime, may_go_on: Callable[[], bool]
+    ) -> AsyncIterator[LookBackBatch]:
         """The works of the three classes changed since `since`, by the sweep's query, a
         metadata batch at a time (docs/sources/eu-cellar.md §3.1). The feed is not read: it
         names the same works by the day of a notice, and a work that is complete again may
-        get none. When a list failed, the error comes after the last batch."""
-        changed, failed = await self._changed_since(since)
+        get none."""
+        changed, unlisted = await self._changed_since(since, may_go_on)
         works = sorted(changed.keys() - self._read, key=lambda work: (changed[work], work))
+        if unlisted is not None:  # before the first request that can fail, or a limit is reached
+            yield LookBackBatch(0, len(works), [], unlisted=unlisted)
         for start in range(0, len(works), METADATA_BATCH):
             batch = works[start : start + METADATA_BATCH]
             skipped: Counter[tuple[str, str]] = Counter()
@@ -250,44 +255,47 @@ class EuCellarCollector(BaseCollector):
             left = len(works) - start - len(batch)
             no_formex = {str(r.expression_native_id) for r in refs if r.hints["format"] != "fmx4"}
             yield LookBackBatch(len(batch), left, refs, aliases, no_formex)
-        if failed is not None:
-            raise CollectorError(failed)
 
-    async def _changed_since(self, since: datetime) -> tuple[dict[str, datetime], str | None]:
-        """The works changed since the day `since` and when, from a list for each day and one
-        for all of them, and what to say when a list failed. Each list lacks works that another
-        has (docs/sources/eu-cellar.md §3.1). `LISTS_FAILED_IN_A_ROW` end the asking: an outage,
-        with three tries each."""
+    async def _changed_since(
+        self, since: datetime, may_go_on: Callable[[], bool]
+    ) -> tuple[dict[str, datetime], str | None]:
+        """The works changed since the day `since` and when, from one list for all days and one
+        for each day, and what to say when a list was not read. Each list lacks works that
+        another has (docs/sources/eu-cellar.md §3.1). The one list comes first, because it
+        names most: `LISTS_FAILED_IN_A_ROW` end the asking, an outage with three tries each."""
         days = [since + timedelta(days=n) for n in range((self.now() - since).days + 1)]
         lists: list[tuple[str, datetime, datetime | None]] = [
-            (f"{day:%Y-%m-%d}", day, day + timedelta(days=1)) for day in days
+            (f"since {since:%Y-%m-%d}", since, None),
+            *((f"{day:%Y-%m-%d}", day, day + timedelta(days=1)) for day in days),
         ]
-        lists.append((f"since {since:%Y-%m-%d}", since, None))
         changed: dict[str, datetime] = {}
         failed: list[str] = []
         why = ""
         asked = in_a_row = 0
         for name, start, end in lists:
+            if in_a_row == LISTS_FAILED_IN_A_ROW or not may_go_on():
+                break
             asked += 1
             try:
                 async for work, modified in self._sweep(start, end):
                     changed.setdefault(work, modified or start)
                 in_a_row = 0
             except CollectorError as error:
-                if isinstance(error, FetchFailedError) and (
-                    error.result.outcome is FetchOutcome.BLOCKED
-                ):
-                    raise
+                if self.http.outcomes[FetchOutcome.BLOCKED.value]:
+                    raise  # a refusal, also a plain 403: the look-back ends the run for it
+                log.warning(
+                    "the look-back's list %s: %s", name, error, extra={"source": self.config.key}
+                )
                 failed.append(name)
                 why = str(error)
                 in_a_row += 1
-            if in_a_row == LISTS_FAILED_IN_A_ROW:
-                break
-        if not failed:
+        if not failed and asked == len(lists):
             return changed, None
-        left = f", {len(lists) - asked} not asked for" if asked < len(lists) else ""
-        said = f"{len(failed)} of {len(lists)} lists failed{left}: {', '.join(failed)}; {why}"
-        log.warning("the look-back: %s", said, extra={"source": self.config.key})
+        said = f"{len(failed)} of {len(lists)} lists failed"
+        if left := len(lists) - asked:
+            said += f", {left} not asked for"
+        if failed:
+            said += f": {', '.join(failed)}; {why[:LIST_ERROR_LENGTH]}"
         return changed, said
 
     async def backfill(

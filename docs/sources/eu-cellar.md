@@ -291,9 +291,10 @@ A run skips such a work, and 48 hours after its date neither the feed nor the sw
 each daily run, after its normal documents:
 
 1. lists the works of the three classes changed in the last 14 days (`look_back_days`), with the
-   sweep's query: a list for each day (UTC) and one for all of them, 16 requests. A work counts once.
-   When a list fails, the works of the others are read, and `look_back.error` names it. After three
-   failures in a row, an outage, no more lists are asked for. A refusal ends the run, as everywhere;
+   sweep's query: one list for all days, then one for each day (UTC), 16 in all. A work counts once.
+   When a list fails, the works of the others are read, and `look_back.error` names it, however the
+   look-back ends. After three failures in a row, an outage, no more lists are asked for, and none
+   after the 90 minutes. A refusal ends the run, as everywhere;
 2. reads the metadata of those it did not read a moment ago, 40 at a time, the oldest change first;
 3. collects each document that is not stored yet: of a skipped work, a language that came later, or a
    download that failed. And each whose text stayed for want of its Formex, when that is listed now.
@@ -303,8 +304,9 @@ happens when it fails are the same for every source: [collectors §6.5](../colle
 out for longer than 14 days. `lawc compare` can (section 4.4), except in the OJ C series, which is in
 neither of its lists.
 
-**The cost** is one metadata request per 40 works changed in the 14 days, and the downloads of what it
-finds: 15 requests in run 64 for 524 works, and 72 in run 68 for 728 works and 52 documents.
+**The cost** is the 16 lists, one metadata request per 40 works changed in the 14 days, and the downloads
+of what it finds. For 524 works, as in run 64, that is 30 requests before the downloads. It is more when a
+list has a second page or a request is tried again.
 
 ## 4. Routes and backfill
 

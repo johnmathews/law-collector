@@ -24,7 +24,7 @@ import hashlib
 import re
 from abc import ABC, abstractmethod
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Collection, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from enum import StrEnum
@@ -807,6 +807,9 @@ class LookBackBatch:
     second_choice: Collection[str] = ()
     """The documents, by `expression_native_id`, for which the source lists only a file that
     does not replace a better one (`NormalizedDocument.unstated`, `expression.text`)."""
+    unlisted: str | None = None
+    """In the first batch, which may be empty for it: the source's lists of changed works that
+    could not be read, in few words for the run's row."""
 
 
 @runtime_checkable
@@ -815,9 +818,12 @@ class LooksBack(Protocol):
     source that may describe a work incompletely at first (`schedule.look_back_days`,
     `lawc.runs.look_back`)."""
 
-    def look_back(self, since: datetime) -> AsyncIterator[LookBackBatch]:
+    def look_back(
+        self, since: datetime, may_go_on: Callable[[], bool]
+    ) -> AsyncIterator[LookBackBatch]:
         """The documents of the works changed since `since`, the oldest change first, without
-        the works that this collector's `discover` read already. It withdraws nothing."""
+        the works that this collector's `discover` read already. It withdraws nothing.
+        `may_go_on` says whether there is time for one more list."""
         ...
 
 

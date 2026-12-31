@@ -816,7 +816,7 @@ all others, the one tried longest ago first.
 **It ends early** at the first of these, and the rest waits for the next run:
 
 - **1,000 documents**, about an hour at the EU's pace;
-- **90 minutes**, checked before each download;
+- **90 minutes**, checked before each download, and before each list of a source with several;
 - **10 failed downloads in a row**, an outage: each can take many seconds of retries, and the day's
   documents wait for the look-back. An answer that the file does not exist (404, 406 or 410) neither
   counts nor starts the count again.
@@ -827,7 +827,7 @@ the share of changed works counts, because its documents are published with the 
 
 **When it fails**, or the source asks for a long pause, the run goes on with what it has, says why in
 `look_back.error` and logs a warning. A source with several lists reads what the others name when one
-fails, and then says so there. A document whose data the database refuses fails alone. Four things end the run as they always do: a refusal or bot check
+fails, and the error names that list first, however the look-back ends (`LookBackBatch.unlisted`). A document whose data the database refuses fails alone. Four things end the run as they always do: a refusal or bot check
 (nothing is published), a lost lock, an absent database and a stop by hand. It does not start when the
 normal part broke off.
 
@@ -848,7 +848,7 @@ are released, the second changes nothing: a document with the same text is not p
 | `fetch_outcomes` | its requests by outcome. A refusal (`blocked`) counts for the run too |
 | `failed_documents`, `failed_snapshots`, `failed_expressions`, `failed_versions` | as for the run itself |
 | `schema_drift` | only when it left out files for it: the undeclared versions, counted |
-| `error` | only when it ended early: why. Also there when it ended the run |
+| `error` | only when it ended early or could not read a list: why. Also there when it ended the run |
 
 ## 7. Scheduling, locking and the job queue
 
