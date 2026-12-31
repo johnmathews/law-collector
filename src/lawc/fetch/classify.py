@@ -10,6 +10,7 @@ an error to retry (plan §10).
 """
 
 import re
+from dataclasses import dataclass
 
 import httpx2
 
@@ -30,22 +31,28 @@ REFUSALS = {
 REFUSED_BY = "a bot check, a login page, or HTTP 401, 402 or 403"
 """Every kind of `blocked` answer, for a message."""
 _WEB_PAGE_BYTES = 1024 * 1024  # how much of a page is searched for a form
-_INPUT = re.compile(rb"<input(?=[\s/>])", re.IGNORECASE)
-_FORM = re.compile(rb"<(?:form|input)(?=[\s/>])", re.IGNORECASE)
+_TAG = re.compile(rb"<(?:(?P<comment>!--)|(?P<end>/?)(?P<name>[a-z][^\s/>]*+))", re.IGNORECASE)
 _ATTRIBUTE = re.compile(
     rb"""[\s/]*+(?P<name>[^\s/>][^\s/>=]*+)
     (?:\s*+=\s*+(?:"(?P<double>[^"]*+)"|'(?P<single>[^']*+)'|(?P<open>["'])|(?P<bare>[^\s>]++))?+)?+""",
     re.VERBOSE,
 )
-_DECLARATION = re.compile(rb"\s*+<\?[^>]*+>")
+_SELF_CLOSED = re.compile(rb"\s*+/\s*+>")
+_TEXT_ENDS = {  # the elements whose content is text for a browser, whatever it looks like
+    name: re.compile(rb"</" + name + rb"(?=[\s/>])", re.IGNORECASE)
+    for name in (b"script", b"style", b"title", b"textarea")
+}
+_COMMENT_END = re.compile(rb"--!?>")  # `<!-->` is a whole comment: its end can share the dashes
+# For the rest of a page whose tags cannot be told apart, such as after a quote without an end.
+_ANY_PASSWORD = re.compile(rb"<input\b[^<>]*\btype\s*=\s*[\"']?password\b", re.IGNORECASE)
+_ANY_FORM = re.compile(rb"<(?:form|input)\b", re.IGNORECASE)
+_BEFORE_ROOT = re.compile(rb"\s*+<(?:\?[^>]*+>|(?P<comment>!--))")
 _ROOT = re.compile(rb"\s*+<(?:!doctype\s++)?([a-z_][^\s<>/]*+)", re.IGNORECASE)
 _OPENS_A_PAGE = frozenset(
-    b"html head title base link meta style script noscript body header main div center p span br "
-    b"hr h1 h2 h3 h4 h5 h6 font b strong pre img iframe table form".split()
+    b"html head title base link meta style script noscript body header main nav div center p span "
+    b"br hr h1 h2 h3 h4 h5 h6 font b strong pre img iframe table form".split()
 )
 """The elements that a page starts with when it leaves out `<html>`; no XML of a source does."""
-_MARKUP = re.compile(rb"<!--|<(?P<end>/?)(?P<name>script|style|title|textarea)\b", re.IGNORECASE)
-_COMMENT_END = re.compile(rb"--!?>")  # `<!-->` is a whole comment: its end can share the dashes
 _IN_PLACE = "in place of a document"
 _IS_WEB_PAGE = re.compile(r"HTTP \d{3} with a web page \(")
 MAX_TITLE = 80
@@ -75,65 +82,64 @@ def _readable(headers: httpx2.Headers, body: bytes) -> bytes:
     return body.removeprefix(b"\xef\xbb\xbf")
 
 
-def _uncommented(page: bytes) -> bytes:
-    """The page without its comments, so that a form in one is no form. What may not be a comment
-    in a browser stays, or it could hide a login: a `<!--` in a script, in a title or in a tag,
-    and one that never ends. Each byte is read a fixed number of times."""
-    kept, copied, at = [], 0, 0
-    raw, in_tag = None, False  # the element whose text is no markup, and whether a tag is open
-    while (found := _MARKUP.search(page, at)) is not None:
-        start, name = found.start(), found["name"]
-        opened, closed = page.rfind(b"<", at, start), page.rfind(b">", at, start)
-        in_tag = opened > closed if opened != closed else in_tag
-        at = found.end()
-        if name is not None:
-            if raw is None and not found["end"]:
-                raw = name.lower()
-            elif found["end"] and raw == name.lower():
-                raw = None
-            in_tag = True
-        elif raw is None and not in_tag:
-            end = _COMMENT_END.search(page, start + 2)
-            if end is None:
-                break
-            kept.append(page[copied:start])
-            copied = at = end.end()
-    return b"".join([*kept, page[copied:]])
-
-
 def _root(page: bytes) -> bytes | None:
-    """The name in its first tag or its DOCTYPE, after any declaration (`<?xml ...?>`); None
-    for a body that starts with anything else."""
+    """The name in its first tag or its DOCTYPE, after declarations (`<?xml ...?>`) and comments;
+    None for a body that starts with anything else."""
     at = 0
-    while (found := _DECLARATION.match(page, at)) is not None:
+    while (found := _BEFORE_ROOT.match(page, at)) is not None:
         at = found.end()
+        if found["comment"]:
+            end = _COMMENT_END.search(page, found.start("comment") + 1)
+            if end is None:
+                return None
+            at = end.end()
     first = _ROOT.match(page, at)
     return None if first is None else first[1].lower()
 
 
-def _asks_for_a_password(page: bytes) -> bool:
-    """Whether it has an `<input type="password">`, read as a browser reads a tag: a quoted value
-    can hold a `>` or name a password, and the first `type` counts. Each byte is read once."""
-    at = 0
-    while (tag := _INPUT.search(page, at)) is not None:
-        at, kind = tag.end(), None
-        while (found := _ATTRIBUTE.match(page, at)) is not None:
-            if found["open"]:
-                return False  # a quote that never ends: a browser shows nothing from here on
-            at = found.end()
-            if kind is None and found["name"].lower() == b"type":
-                kind = found["double"] or found["single"] or (found["bare"] or b"").rstrip(b"/")
-        if kind is not None and kind.lower() == b"password":
-            return True
-    return False
+@dataclass(frozen=True, slots=True)
+class _Seen:
+    """What a browser shows of a page: a form or an input field, a password field, a title."""
+
+    form: bool
+    password: bool
+    title: str
+
+
+def _look_at(page: bytes) -> _Seen:
+    """Walk over its tags as a browser does: comments, scripts and quoted values hold none, and
+    the first `type` of an input counts. Where something never ends, the rest is searched as it
+    is, so that nothing hides a login. Each byte is read a fixed number of times."""
+    form, title, at = False, "", 0
+    while (tag := _TAG.search(page, at)) is not None:
+        start, at = tag.start(), tag.end()
+        if tag["comment"]:
+            end = _COMMENT_END.search(page, start + 2)
+        else:
+            name, kind, unended = tag["name"].lower(), b"", False
+            while not unended and (found := _ATTRIBUTE.match(page, at)) is not None:
+                at, unended = found.end(), found["open"] is not None
+                if not kind and found["name"].lower() == b"type":
+                    kind = found["double"] or found["single"] or (found["bare"] or b"").rstrip(b"/")
+            if name == b"input" and kind.lower() == b"password":
+                return _Seen(True, True, title)
+            form = form or name in (b"form", b"input")
+            if name == b"title" and not title and (words := _TITLE.match(page, start)):
+                title = _shown(words[1])
+            is_text = name in _TEXT_ENDS and not tag["end"] and not _SELF_CLOSED.match(page, at)
+            if not unended and not is_text:
+                continue
+            end = None if unended else _TEXT_ENDS[name].search(page, at)
+        if end is None:
+            password = _ANY_PASSWORD.search(page, start) is not None
+            return _Seen(form or _ANY_FORM.search(page, start) is not None, password, title)
+        at = end.end()
+    return _Seen(form, False, title)
 
 
 def _challenge_page(headers: httpx2.Headers, body: bytes) -> str | None:
     head = _readable(headers, body[:SNIFF_BYTES])
-    if (
-        "html" not in headers.get("content-type", "").lower()
-        and _root(_uncommented(head)) != b"html"
-    ):
+    if "html" not in headers.get("content-type", "").lower() and _root(head) != b"html":
         return None
     match = _TITLE.search(head)
     if match is None:
@@ -162,17 +168,18 @@ def _web_page(
     if "text/html" in accept or "*/*" in accept:
         return None
     as_html = headers.get("content-type", "").partition(";")[0].strip().lower() == "text/html"
-    page = _uncommented(_readable(headers, body[:_WEB_PAGE_BYTES]))
+    page = _readable(headers, body[:_WEB_PAGE_BYTES])
     root = _root(page)
-    if root != b"html" and not (as_html and (root is None or root in _OPENS_A_PAGE)):
+    if root != b"html" and not as_html:
         return None
-    if "xhtml" in accept and not as_html and not _FORM.search(page):
+    seen = _look_at(page)
+    if "xhtml" in accept and not as_html and not seen.form:
         return None
-    if _asks_for_a_password(page):
+    if seen.password:
         return FetchOutcome.BLOCKED, f"HTTP {status} with a login page"
-    found = _TITLE.search(page)
-    title = _shown(found.group(1)) if found is not None else ""
-    named = f"title {title!r}" if title else "no title"
+    if root is not None and root not in _OPENS_A_PAGE:
+        return None
+    named = f"title {seen.title!r}" if seen.title else "no title"
     return FetchOutcome.ERROR, f"HTTP {status} with a web page ({named}) {_IN_PLACE}"
 
 

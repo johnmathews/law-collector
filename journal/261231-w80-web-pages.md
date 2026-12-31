@@ -54,8 +54,9 @@
 - **A page beside a crash hides nothing.** A failed run was passing when one document had ended in a page, so a
   list with a new layout would have been tried again day after day without an incident.
 - **A tag is read as a browser reads it.** A `>` in a quoted value hid a password field, and `data-type="password"`
-  closed a portal without cause. Compared with html5lib on 120,000 random pages: no field that a browser shows
-  was missed. In broken tags it finds some that a browser does not show.
+  closed a portal without cause. One walk over the tags took the place of two searches: pieces of a tag in a
+  script, common on login pages, hid the field after them. Compared with html5lib on 150,000 random pages, 20 of
+  17,467 fields that a browser shows were missed, all after a stray `</`.
 - **XML sent as `text/html` is known by its root,** not by its declaration: 16 of nl_op's files have none.
 - **`lawc reparse` reads a stored file again that a reader took for a web page.** After the reader learns a new
   format, nothing is downloaded twice.

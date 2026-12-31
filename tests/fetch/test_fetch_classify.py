@@ -210,7 +210,15 @@ def test_xml_that_is_sent_as_html_is_no_web_page(start: bytes) -> None:
 
 
 @pytest.mark.parametrize(
-    "body", [b"<title>Error</title>", b"<body>Back soon", b"\n<H1>Error</H1>", b"Back soon", b""]
+    "body",
+    [
+        b"<title>Error</title>",
+        b"<body>Back soon",
+        b"<nav>a</nav>",
+        b"\n<H1>Error</H1>",
+        b"Back soon",
+        b"",
+    ],
 )
 def test_html_without_its_first_tag_is_a_web_page_too(body: bytes) -> None:
     """The tag `<html>` can be left out. No law starts with these, or has no tag at all."""
@@ -299,6 +307,42 @@ def test_a_field_that_only_mentions_a_password_closes_no_portal(tag: bytes) -> N
     assert _classify(200, HTML, page) is FetchOutcome.ERROR
 
 
+@pytest.mark.parametrize(
+    "before",
+    [
+        b"<script>var a = '<input a=\"';</script>",
+        b"<style>/* <input a=' */</style>",
+        b'<title><input a="</title>',
+        b"<textarea><b title='</textarea>",
+        b'<p>it\'s <b title="a > b">5" wide</b></p>',
+        b"<script>",  # it never ends
+        b'<b title="',  # nor does this quote
+    ],
+)
+def test_nothing_before_a_password_field_hides_it(before: bytes) -> None:
+    page = b"<html><body>" + before + b"<input type=password></body></html>"
+    assert _classify(200, HTML, page) is FetchOutcome.BLOCKED
+
+
+@pytest.mark.parametrize("root", [b"login-page", b"toestand", b"nav"])
+def test_a_password_field_closes_the_portal_whatever_the_root_of_the_html(root: bytes) -> None:
+    page = b"<" + root + b"><input type=password></" + root + b">"
+    assert _classify(200, HTML, page) is FetchOutcome.BLOCKED
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        b"<script>show('<input type=\"password\">')</script>",
+        b'<a title="<input type=password>">a</a>',
+        b"<textarea><input type=password></textarea>",
+    ],
+)
+def test_a_password_field_that_no_browser_shows_closes_no_portal(hidden: bytes) -> None:
+    page = b"<html><body>" + hidden + b"</body></html>"
+    assert _classify(200, HTML, page) is FetchOutcome.ERROR
+
+
 def test_a_password_field_in_a_comment_closes_no_portal() -> None:
     page = b"<html><script>a</script><!-- <input type=password> --><p>Back soon</p></html>"
     assert _classify(200, HTML, page) is FetchOutcome.ERROR
@@ -331,6 +375,10 @@ def test_a_title_is_cut_short_and_cannot_end_a_sentence_of_ours() -> None:
             b"<input a=b ",
             b"<input a ",
             b"<input//",
+            b"<b a='c' ",
+            b"<script></",
+            b"<script></script>",
+            b"</",
             b"<!-- ",
             b"<!-- -->",
             b"<a <!-- ",

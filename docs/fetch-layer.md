@@ -302,12 +302,14 @@ source sends its documents as `text/html`, so such a page is recognised and neve
 
 - **What a web page is:** a body whose first tag is `<html>` or its DOCTYPE, unless the request's `Accept`
   header names `text/html` or `*/*`. An XML declaration, comments and UTF-16 are read past. The first megabyte
-  is searched, without its comments.
+  is searched.
 - **A body of type `text/html`** is also a web page when it starts with another element of HTML (`<title>`,
   `<h1>`) or with no tag. With any other root it is XML that the portal names wrongly: 16 of nl_op's stored files
   came so.
-- **A password field** is an `<input>` whose first `type` is `password`. Its attributes are read as a browser reads
-  them, so a `>` in a quoted value hides none, and `data-type="password"` is none.
+- **A password field** is an `<input>` whose first `type` is `password`. The tags are read as a browser reads them,
+  so a `>` in a quoted value hides none, and `data-type="password"` or a piece of a script is none. Where a quote, a
+  comment or a script never ends, the rest of the page is searched as it is. In a body of type `text/html` a
+  password field closes the portal whatever the root is.
 - **When the request asked for XHTML,** an XHTML page can be the document. It is a web page only with a
   `<form>` or an `<input>`: of the 5,329 stored by 2026-12-31, none has either. The others go to the
   collector, which looks for a mark of its own source
