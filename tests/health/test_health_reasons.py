@@ -9,7 +9,6 @@ from lawc.db.models import RunStatus, RunVerdict
 from lawc.health import Baseline, HealthMetrics, assess, restore_verdicts, triage
 from lawc.health.causes import cause, failed_checks
 from lawc.health.checks import Check
-from lawc.health.reasons import web_pages
 from lawc.health.triage import Action
 from lawc.runs.service import RunEnvironment
 
@@ -33,6 +32,56 @@ def _stats(make_stats: "MakeStats", named: list[dict[str, Any]]) -> dict[str, An
     return stats | {"failed_documents": named}
 
 
+def _in_place(make_stats: "MakeStats", **outcomes: int) -> dict[str, Any]:
+    """30 of 100 documents ended in a web page, after or with these answers."""
+    others = {"ok": 70, "not_found": 0} | outcomes
+    stats = make_stats(documents=70, failures={"web_page": 30}, outcomes=others)
+    aside = {name: count for name, count in outcomes.items() if name != "ok"}
+    return stats | {"web_pages": 30, "outcomes_set_aside": aside}
+
+
+@pytest.mark.parametrize(
+    "outcomes",
+    [{"error": 30}, {"error": 30, "not_found": 30}, {"ok": 30}, {"ok": 30, "not_found": 30}],
+    ids=["fetched", "after a 404", "read", "read after a 404"],
+)
+def test_web_pages_are_passing_whoever_knows_them(
+    make_review: "MakeReview", make_stats: "MakeStats", outcomes: dict[str, int]
+) -> None:
+    """The fetch layer knows most by themselves, a reader the others: their download went well.
+    The 404 of a format that the document does not have says nothing about the page."""
+    stats = _in_place(make_stats, **outcomes)
+    review = make_review(parsed=70, failed=30, stats=stats)
+    assessment = assess(review, Baseline())
+    assert assessment.verdict.reason.startswith(
+        "health checks failed: 30 of 100 documents could not be fetched"
+    )
+    assert triage(assessment, review).transient
+
+
+def test_a_404_for_one_format_is_no_loss_when_the_document_came_in_another(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    outcomes = {"ok": 70, "error": 30, "not_found": 60}
+    stats = make_stats(documents=70, failures={"fetch": 30}, outcomes=outcomes)
+    stats["outcomes_set_aside"] = {"not_found": 60}
+    review = make_review(parsed=70, failed=30, stats=stats)
+    assert triage(assess(review, Baseline()), review).transient
+
+
+def test_documents_that_are_gone_still_count_beside_web_pages(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    stats = make_stats(
+        documents=30,
+        failures={"web_page": 30, "fetch": 40},
+        outcomes={"ok": 30, "error": 30, "not_found": 70},
+    )
+    stats |= {"web_pages": 30, "outcomes_set_aside": {"error": 30, "not_found": 30}}
+    review = make_review(parsed=30, failed=70, stats=stats)
+    assert Action.OPEN_INCIDENT in triage(assess(review, Baseline()), review).actions
+
+
 def test_a_verdict_names_the_most_frequent_reason_of_the_failed_downloads(
     make_review: "MakeReview", make_stats: "MakeStats"
 ) -> None:
@@ -53,12 +102,23 @@ def test_a_published_run_names_a_web_page_from_the_first_one_on(
     """One page among other failures, or in the look-back, stops no run. It is named all the
     same: a page that asks for payment comes back each day."""
     named = failed(SERVER, SERVER, PAGE)
+    named[-1]["stage"] = "web_page"
     stats = make_stats(documents=97, failures={"fetch": 3}, outcomes={"ok": 97, "error": 3})
+    stats["web_pages"] = 1
     stats |= {"failed_documents": named} if part == "normal" else {}
     stats |= {"look_back": {"failed_documents": named}} if part == "look-back" else {}
     verdict = assess(make_review(parsed=97, stats=stats), Baseline()).verdict
     assert verdict.verdict is RunVerdict.PUBLISHABLE
-    assert PAGE in verdict.reason
+    assert f"; 1 web page in place of a document or a list, such as: {PAGE}" in verdict.reason
+
+
+def test_web_pages_after_the_fifty_named_failures_are_counted_all_the_same(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    stats = make_stats(documents=97, failures={"fetch": 3}, outcomes={"ok": 97, "error": 3})
+    stats |= {"web_pages": 2, "failed_documents": failed(SERVER, f"HTTP 500 {PAGE}")}
+    reason = assess(make_review(parsed=97, stats=stats), Baseline()).verdict.reason
+    assert reason.endswith("; 2 web pages in place of a document or a list")
 
 
 def test_redirects_to_one_host_count_as_one_reason(
@@ -100,11 +160,11 @@ def test_a_blocked_run_says_what_the_portal_answered_and_how_to_go_on(
     make_review: "MakeReview", make_stats: "MakeStats", answer: str
 ) -> None:
     stats = make_stats(documents=3, outcomes={"ok": 3, "blocked": 1})
-    stats["closed_host"] = "portal.example"
+    stats |= {"closed_host": "portal.example", "refused": answer}
     review = make_review(
         parsed=3,
         status=RunStatus.FAILED,
-        error=f"HostClosedError: fetch blocked for {URL}1: {answer}",
+        error=f"CollectorError: the feed request failed: blocked ({answer}) for {URL}",
         stats=stats,
     )
     verdict = assess(review, Baseline()).verdict
@@ -113,6 +173,7 @@ def test_a_blocked_run_says_what_the_portal_answered_and_how_to_go_on(
     look, opens = verdict.reason.index("look at"), verdict.reason.index("`lawc rates open ")
     assert look < opens
     assert "`lawc rates open portal.example --rate N --by WHO --why WHY`" in verdict.reason
+    assert "`lawc rates show portal.example`" in verdict.reason
 
 
 def test_a_run_that_met_a_closed_portal_says_that_it_may_have_been_closed_before(
@@ -129,16 +190,6 @@ def test_a_run_that_met_a_closed_portal_says_that_it_may_have_been_closed_before
     assert "`lawc rates open HOST --rate N --by WHO --why WHY`" in reason
 
 
-def test_web_pages_are_counted_wherever_a_run_names_them() -> None:
-    stats = {
-        "failed_documents": failed(PAGE, SERVER, PAGE),
-        "look_back": {"failed_documents": failed(PAGE)},
-    }
-    assert web_pages(stats, None) == 3
-    assert web_pages({}, f"FetchFailedError: fetch error for {URL}: {PAGE}") == 1
-    assert web_pages({"failed_documents": None, "look_back": {"error": "x"}}, "RuntimeError") == 0
-
-
 async def test_the_gauge_shows_the_web_pages_of_the_latest_judged_run(
     run_env: RunEnvironment, add_run: "AddRun"
 ) -> None:
@@ -150,9 +201,9 @@ async def test_the_gauge_shows_the_web_pages_of_the_latest_judged_run(
         return registry.get_sample_value("lawc_health_run_web_pages", {"source": "toy_source"})
 
     assert await shown() is None
-    await add_run(stats={"failed_documents": failed(PAGE, PAGE)})  # published without them
+    await add_run(stats={"web_pages": 2})  # published without them
     assert await shown() == 2
-    await add_run(stats={"failed_documents": failed(PAGE)}, verdict=None)
+    await add_run(stats={"web_pages": 1}, verdict=None)
     assert await shown() == 2  # not judged yet
-    await add_run(stats={"failed_documents": failed(SERVER)})
+    await add_run(stats={"failed_documents": failed(PAGE)})  # words alone are no web page
     assert await shown() == 0

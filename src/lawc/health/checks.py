@@ -117,19 +117,18 @@ def _blocked(signals: Signals) -> list[Finding]:
     if not count:
         return []
     requests = "request" if count == 1 else "requests"
-    what = f"({signals.refusal})"
+    what, host = f"({signals.refusal})", signals.closed_host or "HOST"
     if signals.refusal is None:
         what = (
             f"({REFUSED_BY}), or its portal was closed already (`lawc rates` shows by whom and why)"
         )
-    host = signals.closed_host or "HOST"
     return [
         Finding(
             Check.BLOCKED,
             RunVerdict.BLOCKED,
             f"the source refused {count} {requests} {what}, so the run is incomplete and nothing "
             "is published. No process asks that portal until the owner opens it: first look at "
-            "the page that it sent (`lawc rates` shows the address), then "
+            f"the page that it sent (`lawc rates show {host}` gives the address), then "
             f"`lawc rates open {host} --rate N --by WHO --why WHY` (docs/operations.md section "
             "2.1). Never work around a block",
         )
@@ -277,12 +276,15 @@ def _publishable(
 
 
 def _refused(signals: Signals) -> str:
-    """How many documents a published run leaves out, for the end of its reason, and the first
-    web page that came in place of one: it is no document, and can come back each day."""
+    """How many documents a published run leaves out, for the end of its reason, and the web
+    pages that came in place of one: a page is no document, and can come back each day."""
     counts = ((signals.fetch_failures, "fetched"), (signals.parse_failures, "read"))
     parts = [f"{count} could not be {what}" for count, what in counts if count]
     left_out = f"; documents left out: {' and '.join(parts)}" if parts else ""
-    return left_out + (f"; {signals.web_page}" if signals.web_page else "")
+    if not (pages := signals.web_pages):
+        return left_out
+    came = f"{pages} web {'page' if pages == 1 else 'pages'} in place of a document or a list"
+    return f"{left_out}; {came}" + (f", such as: {signals.web_page}" if signals.web_page else "")
 
 
 def _as_finding(check: Check, verdict: Verdict | None, *, transient: bool = False) -> list[Finding]:

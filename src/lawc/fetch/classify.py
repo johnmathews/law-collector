@@ -33,8 +33,12 @@ _WEB_PAGE_BYTES = 1024 * 1024  # how much of a page is searched for a form
 # Each pattern stops at the next `<`: a page of tags that never close would take minutes else.
 _PASSWORD = re.compile(rb"<input\b[^<>]*\btype\s*=\s*[\"']?password\b", re.IGNORECASE)
 _FORM = re.compile(rb"<(?:form|input)\b", re.IGNORECASE)
+_DECLARATION = re.compile(rb"\s*+<\?[^>]*+>")
+_HTML = re.compile(rb"\s*+<(?:!doctype\s+html|html)\b", re.IGNORECASE)
+_MARKUP = re.compile(rb"<!--|<(?P<end>/?)(?P<name>script|style|title|textarea)\b", re.IGNORECASE)
+_COMMENT_END = re.compile(rb"--!?>")  # `<!-->` is a whole comment: its end can share the dashes
 _IN_PLACE = "in place of a document"
-_IS_WEB_PAGE = re.compile(rf"HTTP \d{{3}} with a web page \(.*\) {_IN_PLACE}")
+_IS_WEB_PAGE = re.compile(r"HTTP \d{3} with a web page \(")
 MAX_TITLE = 80
 
 
@@ -51,14 +55,56 @@ def refuses(status: int, headers: httpx2.Headers) -> bool:
     return status in REFUSALS or _challenge_header(headers) is not None
 
 
-def _starts_as_html(body: bytes) -> bool:
-    start = body[:SNIFF_BYTES].removeprefix(b"\xef\xbb\xbf").lstrip()[:14].lower()
-    return start.startswith((b"<!doctype html", b"<html"))
+def _readable(headers: httpx2.Headers, body: bytes) -> bytes:
+    """A body as the patterns here read it: UTF-16 as UTF-8, by its first two bytes or by its
+    headers. Any other encoding of a page writes tags as ASCII does."""
+    named = re.search(r"utf-16(?:le|be)?", headers.get("content-type", "").lower())
+    if body.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return body.decode("utf-16", errors="replace").encode()
+    if named is not None and b"\0" in body[:4]:
+        return body.decode(named[0], errors="replace").encode()
+    return body.removeprefix(b"\xef\xbb\xbf")
+
+
+def _uncommented(page: bytes) -> bytes:
+    """The page without its comments, so that a form in one is no form. What may not be a comment
+    in a browser stays, or it could hide a login: a `<!--` in a script, in a title or in a tag,
+    and one that never ends. Each byte is read a fixed number of times."""
+    kept, copied, at = [], 0, 0
+    raw, in_tag = None, False  # the element whose text is no markup, and whether a tag is open
+    while (found := _MARKUP.search(page, at)) is not None:
+        start, name = found.start(), found["name"]
+        opened, closed = page.rfind(b"<", at, start), page.rfind(b">", at, start)
+        in_tag = opened > closed if opened != closed else in_tag
+        at = found.end()
+        if name is not None:
+            if raw is None and not found["end"]:
+                raw = name.lower()
+            elif found["end"] and raw == name.lower():
+                raw = None
+            in_tag = True
+        elif raw is None and not in_tag:
+            end = _COMMENT_END.search(page, start + 2)
+            if end is None:
+                break
+            kept.append(page[copied:start])
+            copied = at = end.end()
+    return b"".join([*kept, page[copied:]])
+
+
+def _starts_as_html(page: bytes) -> bool:
+    """Whether its first tag is one of a web page, after any declaration (`<?xml ...?>`)."""
+    at = 0
+    while (found := _DECLARATION.match(page, at)) is not None:
+        at = found.end()
+    return _HTML.match(page, at) is not None
 
 
 def _challenge_page(headers: httpx2.Headers, body: bytes) -> str | None:
-    head = body[:SNIFF_BYTES]
-    if "html" not in headers.get("content-type", "").lower() and not _starts_as_html(body):
+    head = _readable(headers, body[:SNIFF_BYTES])
+    if "html" not in headers.get("content-type", "").lower() and not _starts_as_html(
+        _uncommented(head)
+    ):
         return None
     match = _TITLE.search(head)
     if match is None:
@@ -80,16 +126,17 @@ def _web_page(
 ) -> tuple[FetchOutcome, str] | None:
     """What a web page in place of a document means, or None for anything else.
 
-    HTML is a web page unless the request asked for it. XHTML can be a document, so it is one
-    only when it has a form; the collector looks at the rest."""
-    media_type = headers.get("content-type", "").partition(";")[0].strip().lower()
-    page = body[:_WEB_PAGE_BYTES]
-    if media_type == "application/xhtml+xml":
-        if not _FORM.search(page):
-            return None
-    elif any(wanted in accept.lower() for wanted in ("text/html", "*/*")) or not (
-        media_type == "text/html" or _starts_as_html(body)
-    ):
+    HTML is a web page unless the request asked for it. XHTML can be the document that a request
+    asked for, so it is a web page then only with a form; the collector looks at the rest. XML
+    that a portal calls `text/html` is no page."""
+    accept = accept.lower()
+    if "text/html" in accept or "*/*" in accept:
+        return None
+    as_html = headers.get("content-type", "").partition(";")[0].strip().lower() == "text/html"
+    page = _uncommented(_readable(headers, body[:_WEB_PAGE_BYTES]))
+    if not _starts_as_html(page) and not (as_html and _DECLARATION.match(page) is None):
+        return None
+    if "xhtml" in accept and not as_html and not _FORM.search(page):
         return None
     if _PASSWORD.search(page):
         return FetchOutcome.BLOCKED, f"HTTP {status} with a login page"
@@ -107,8 +154,9 @@ def _shown(title: bytes) -> str:
 
 
 def is_web_page(reason: str) -> bool:
-    """Whether a reason of `classify`, also inside a longer text, says so."""
-    return _IS_WEB_PAGE.search(reason) is not None
+    """Whether a reason of `classify` says so. It has to start so: a title further on in any
+    other reason can hold the same words."""
+    return _IS_WEB_PAGE.match(reason) is not None
 
 
 def classify(

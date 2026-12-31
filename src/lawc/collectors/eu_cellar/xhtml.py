@@ -32,7 +32,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from lawc.collectors.base import ParseError
+from lawc.collectors.base import ParseError, WebPageError
 from lawc.collectors.eu_cellar._xml import local, read_xml
 from lawc.collectors.eu_cellar.formex import BoundedZip
 from lawc.collectors.eu_cellar.text import Units, collapse
@@ -331,7 +331,7 @@ def read_xhtml(body: bytes) -> XhtmlText:
         title = _page_title(root)
         named = f"title {title[:_MAX_TITLE]!r}" if title else "no title"
         msg = f"the page has no mark of an EU document ({named})"
-        raise ParseError(msg)
+        raise WebPageError(msg)
     units = Units()
     document = _Page(units)
     document.read(page)

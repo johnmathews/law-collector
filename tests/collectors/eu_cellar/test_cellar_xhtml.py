@@ -11,7 +11,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from lawc.collectors.base import ParseError
+from lawc.collectors.base import ParseError, WebPageError
 from lawc.collectors.eu_cellar import _xml, xhtml
 from lawc.collectors.eu_cellar.xhtml import read_xhtml
 
@@ -361,7 +361,7 @@ def test_an_old_consolidation_is_known_by_the_line_in_its_title(title: str) -> N
     ids=["login", "payment", "looks alike", "no title"],
 )
 def test_a_page_without_a_mark_of_an_eu_document_is_refused(page: str) -> None:
-    with pytest.raises(ParseError, match="no mark of an EU document"):
+    with pytest.raises(WebPageError, match="no mark of an EU document"):
         read_xhtml(page.encode())
 
 

@@ -171,17 +171,92 @@ def test_a_web_page_without_a_password_field_is_an_error_that_names_its_title(
 @pytest.mark.parametrize("tag", [b'<form action="/">', b"<input name='q'/>", b"<INPUT>"])
 def test_an_xhtml_page_with_a_form_is_a_web_page(tag: bytes) -> None:
     page = b"<html><head/><body>" + tag + b"</body></html>"
-    outcome, reason = classify(200, httpx2.Headers(XHTML), page, POLICY, conditional=False)
+    outcome, reason = classify(
+        200, httpx2.Headers(XHTML), page, POLICY, conditional=False, accept="application/xhtml+xml"
+    )
     assert outcome is FetchOutcome.ERROR
     assert reason == "HTTP 200 with a web page (no title) in place of a document"
     assert is_web_page(reason)
 
 
-def test_an_xhtml_page_without_a_form_is_for_the_collector_to_judge() -> None:
-    text = (
-        b"<html><head><title>L_2026</title></head><body><p>input, form, password</p></body></html>"
-    )
-    assert _classify(200, XHTML, text) is FetchOutcome.OK
+@pytest.mark.parametrize("comment", [b"", b'<!-- <form><input type="password"/></form> -->'])
+@pytest.mark.parametrize("start", [b"", b'<?xml version="1.0"?>\n<!DOCTYPE html>\n'])
+@pytest.mark.parametrize("headers", [XHTML, {"content-type": "application/xml"}, {}])
+def test_an_xhtml_page_without_a_form_is_for_the_collector_to_judge(
+    headers: dict[str, str], start: bytes, comment: bytes
+) -> None:
+    text = b"<html><head><title>L_2026</title></head><body><p>form, password</p></body></html>"
+    page = start + text.replace(b"<body>", b"<body>" + comment)
+    asked = HostPolicy(accept="application/xhtml+xml")
+    assert _classify(200, headers, page, asked) is FetchOutcome.OK
+    # To a request for another format it is no answer.
+    assert _classify(200, headers, page) is FetchOutcome.ERROR
+
+
+@pytest.mark.parametrize("start", [b'<?xml version="1.0"?>', b'\n<?xml version="1.0"?><!-- a -->'])
+def test_xml_that_is_sent_as_html_is_no_web_page(start: bytes) -> None:
+    body = start + b"<toestand><form>Formulier</form></toestand>"
+    assert _classify(200, HTML, body) is FetchOutcome.OK
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        LOGIN.decode().encode("utf-16"),
+        b"\xef\xbb\xbf" + LOGIN,
+        b'<?xml version="1.0" encoding="UTF-8"?>\n' + LOGIN,
+        b"<!-- served by 12 -->\n<!-- <act/> -->" + LOGIN,
+        b"<!-- a comment without an end " + LOGIN + b" --> " + LOGIN,
+    ],
+    ids=["utf-16", "bom", "declaration", "comments", "form after a comment"],
+)
+def test_a_login_page_is_known_whatever_stands_before_it(page: bytes) -> None:
+    assert _classify(200, {}, page) is FetchOutcome.BLOCKED
+    assert _classify(200, HTML, page) is FetchOutcome.BLOCKED
+
+
+def test_utf_16_that_only_its_headers_name_is_read_too() -> None:
+    headers = {"content-type": "text/html; charset=UTF-16LE"}
+    assert _classify(200, headers, LOGIN.decode().encode("utf-16-le")) is FetchOutcome.BLOCKED
+    page = EVEN_GEDULD.decode().encode("utf-16-le")
+    assert challenge(httpx2.Headers(headers), page) is not None
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        b"<!-->",
+        b"<!--->",
+        b"<!-- a --!>",
+        b'<script>var a = "<!--";</script>',
+        b"<STYLE>a { content: '<!--' }</STYLE>",
+        b"<title>a <!-- b</title>",
+        b'<a title="<!--">a</a>',
+        b'<a title="<!-- <!--">a</a>',
+    ],
+)
+def test_nothing_that_a_browser_shows_is_taken_for_a_comment(before: bytes) -> None:
+    """The end of a later comment must not hide the password field between them."""
+    page = b"<html><body>" + before + b'<input type="password"/><!-- a --></body></html>'
+    assert _classify(200, HTML, page) is FetchOutcome.BLOCKED
+    assert _classify(200, XHTML, page) is FetchOutcome.BLOCKED
+
+
+def test_a_comment_that_never_ends_hides_nothing() -> None:
+    page = b'<html><body><!-- a <input type="password"/></body></html>'
+    assert _classify(200, HTML, page) is FetchOutcome.BLOCKED
+
+
+def test_a_password_field_in_a_comment_closes_no_portal() -> None:
+    page = b"<html><script>a</script><!-- <input type=password> --><p>Back soon</p></html>"
+    assert _classify(200, HTML, page) is FetchOutcome.ERROR
+
+
+def test_only_the_reason_of_a_web_page_says_so() -> None:
+    """A title can hold our own words."""
+    words = "HTTP 200 with a web page (no title) in place of a document"
+    assert is_web_page(words)
+    assert not is_web_page(f"HTTP 200: bot challenge page (title 'Even geduld {words}')")
 
 
 def test_a_title_is_cut_short_and_cannot_end_a_sentence_of_ours() -> None:
@@ -194,14 +269,25 @@ def test_a_title_is_cut_short_and_cannot_end_a_sentence_of_ours() -> None:
 
 @pytest.mark.parametrize(
     "part",
-    [b"<input ", b"<input type ", b"<title ", b"<title>", b"<form ", b"<input type=" + b" " * 99],
+    [
+        *(b"<input ", b"<input type ", b"<title ", b"<title>", b"<form "),
+        *(
+            b"<input type=" + b" " * 99,
+            b"<!-- ",
+            b"<!-- -->",
+            b"<a <!-- ",
+            b"<script><!-- -->",
+            b"<? ",
+            b"<??>",
+        ),
+    ],
 )
 def test_a_page_made_to_be_slow_to_search_is_judged_at_once(part: bytes) -> None:
     """Tags that never close: a search from each of them to the end would take minutes."""
-    page = b"<html>" + part * (2 * 1024 * 1024 // len(part))
+    many = part * (2 * 1024 * 1024 // len(part))
     started = time.process_time()
-    outcome, _ = classify(200, httpx2.Headers(HTML), page, POLICY, conditional=False)
-    assert outcome is FetchOutcome.ERROR
+    assert _classify(200, HTML, b"<html>" + many) is FetchOutcome.ERROR
+    _classify(200, HTML, many)
     assert time.process_time() - started < 2
 
 

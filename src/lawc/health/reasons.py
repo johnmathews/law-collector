@@ -1,9 +1,9 @@
 """What a run's row says about downloads that brought no document (docs/health.md §3, W80).
 
-A run names its first 50 failed documents with the fetch layer's reason, and its `error` holds
-the answer that ended it. These can quote a portal, such as a page's title. So what is
+A run names its first 50 failed documents with the fetch layer's reason, and keeps the answer
+of a portal that refused it. These can quote a portal, such as a page's title. So what is
 quoted here goes only into the run's own reason, on one line, cut short, and without a `;`,
-which ends a sentence of ours (`lawc.health.causes`). A count is the only thing that leaves it.
+which ends a sentence of ours (`lawc.health.causes`). No text here counts anything: the run does.
 """
 
 import re
@@ -11,10 +11,7 @@ from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
-from lawc.fetch.classify import is_web_page
-
 _FETCH = re.compile(r"\bfetch \w+ for \S+: (?P<reason>.+)", re.DOTALL)
-_REFUSED = re.compile(r"\bfetch blocked for \S+: (?P<reason>.+)", re.DOTALL)
 _ADDRESS = re.compile(r":? https?://\S+$")
 MAX_QUOTED = 200
 
@@ -50,20 +47,11 @@ def most_frequent(stats: Mapping[str, Any], stages: Sequence[str]) -> str | None
     return next((reason for reason, _ in counts.most_common(1) if reason), None)
 
 
-def refusal(error: str | None) -> str | None:
-    """What the portal answered when it refused the request that ended the run; None when no
-    request went out, because the portal was closed already."""
-    found = _REFUSED.search(error or "")
-    return _quoted(found["reason"]) if found else None
+def quoted(reason: str | None) -> str | None:
+    return _quoted(reason) if reason else None
 
 
-def first_web_page(stats: Mapping[str, Any]) -> str | None:
-    """The reason of the first web page among the named failures."""
-    reasons = (_without_address(entry) for entry in _everywhere(stats))
-    return next((reason for reason in reasons if is_web_page(reason)), None)
-
-
-def web_pages(stats: Mapping[str, Any], error: str | None) -> int:
-    """How many web pages came in place of a document or a list, among the named failures."""
-    reasons = [str(entry.get("reason") or "") for entry in _everywhere(stats)]
-    return sum(is_web_page(reason) for reason in [*reasons, error or ""])
+def first_at(stats: Mapping[str, Any], stage: str) -> str | None:
+    """The reason of the first named failure at a stage, also of the look-back."""
+    named = (entry for entry in _everywhere(stats) if entry.get("stage") == stage)
+    return next((_without_address(entry) for entry in named), None)

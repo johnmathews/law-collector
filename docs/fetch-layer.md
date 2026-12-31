@@ -300,17 +300,22 @@ source sends its documents as `text/html`, so such a page is recognised and neve
 | a web page with a password field | `blocked` | `HTTP 200 with a login page` |
 | any other web page | `error` | `HTTP 200 with a web page (title '...') in place of a document` |
 
-- **What a web page is:** a body of type `text/html`, or one that starts as HTML, unless the request's
-  `Accept` header names `text/html` or `*/*`. XHTML (`application/xhtml+xml`) can be a document, so it is a
-  web page only with a `<form>` or an `<input>`. The first megabyte is searched. Of the 5,329 XHTML
-  pages stored by 2026-12-31, none has either.
-- **An XHTML page without a form** goes to the collector, which looks for a mark of its own source
-  ([EU, §5](sources/eu-cellar.md#5-from-a-formex-or-xhtml-file-to-a-document)).
+- **What a web page is:** a body whose first tag is one of HTML, or one of type `text/html`, unless the
+  request's `Accept` header names `text/html` or `*/*`. An XML declaration, comments and UTF-16 are read
+  past. XML that a portal calls `text/html` is no page. The first megabyte is searched, without its comments.
+- **When the request asked for XHTML,** an XHTML page can be the document. It is a web page only with a
+  `<form>` or an `<input>`: of the 5,329 stored by 2026-12-31, none has either. The others go to the
+  collector, which looks for a mark of its own source
+  ([EU, §5](sources/eu-cellar.md#5-from-a-formex-or-xhtml-file-to-a-document)) and says when a page has none
+  (`WebPageError`).
 - **A login page closes the portal,** as a 401 does, so a run does not ask for hundreds of them. After a
   mistake the owner opens it by hand: look at the page, then `lawc rates open`.
-- **Another web page is a passing error.** The document is asked for again in the next run, and no repair
-  session starts for it. An alert names the source from the first run
+- **Another web page is a passing error,** whoever recognised it. The run counts it at a failure stage of its
+  own (`web_page`), and no repair session starts for it. An alert names the source from the first run
   ([health §8](health.md#8-grafana-dashboard-and-alert-rules)).
+- **Not every document is asked for again.** The next run reads what changed in the `overlap_hours` (48)
+  before this one, and the EU's runs look back 14 days. An older change, and a document of a backfill, comes
+  only when a person collects those days again: `lawc run <key> --since` or `lawc backfill`.
 - **The title is the portal's text.** It stands in reasons only, on one line and at most 80 characters, never
   in a label or an alert.
 

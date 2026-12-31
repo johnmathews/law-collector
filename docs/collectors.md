@@ -337,7 +337,7 @@ succeeds.
 | `fetch_outcomes_by_host` | the same per host, by the host that gave the final answer. Triage reads the failing host from it ([health §6](health.md#6-triage)) |
 | `withdrawn`, `duplicates` | withdrawals seen; repeated `DocRef`s skipped |
 | `unverified` | documents fetched and kept as `unverified` (a stale declared size and hash); not failures. Health holds a run with too many ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
-| `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
+| `failures` | failed documents by stage: `fetch`, `web_page` (a page for people came in its place), `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
 | `unreadable_works` | how many works had a document that was fetched and could not be read ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
 | `listed` | not for a backfill: the ids of what the run listed, each by its `expression_native_id`, else its `native_id`. `again`: those that changed in the last `overlap_hours`, which the next run must list too; `other`: the rest; up to 5,000 of each, and `cut` when there were more |
 | `starts_late` | only for a run whose `--since` is later than its start would have been; never for a source's first run |
@@ -355,6 +355,9 @@ succeeds.
 | `corrects` | only for a correction with `--expressions`: how many documents and stored answers it read, and what it could not read (section 6.4) |
 | `required_fields` | per `health.required_fields` path: `{"blank": n, "total": n}` over parsed documents |
 | `schema_drift` | only when present: `{"undeclared": {version: count}, "declared": [...]}` |
+| `web_pages` | only when one came: the web pages in place of a document or a list, also in the look-back ([fetch layer §4.2](fetch-layer.md#42-a-web-page-in-place-of-a-document)) |
+| `outcomes_set_aside` | of `fetch_outcomes`, the failed requests for documents that came in another format, or that ended in a web page. Triage leaves them out ([health §6](health.md#6-triage)) |
+| `refused` | only when a portal refused a request: its answer |
 | `closed_host` | only when a host refused a request or was closed: that host. The run's staged documents stay until it is open again |
 | `stopped`, `stopped_host` | only for a run that ended early through no fault of its collector: `lock`, `database` or `pause`, and for a pause the host that asked for it. Triage counts it as passing and runs the source again, except for a backfill: that one waits for `--reuse-run` ([health §6](health.md#6-triage)) |
 | `cancelled` | only for a run cancelled by hand: `{"by": "operator", "reason", "at"}` (`lawc runs cancel`) |

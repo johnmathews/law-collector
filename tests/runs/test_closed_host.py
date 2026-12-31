@@ -14,9 +14,9 @@ import pytest
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import OperationalError
 
-from lawc.collectors.base import DocRef
+from lawc.collectors.base import DocRef, NormalizedDocument, RawSnapshot, WebPageError
 from lawc.collectors.registry import RegisteredSource
-from lawc.db.models import Run, RunKind, RunStatus, RunVerdict
+from lawc.db.models import Expression, Run, RunKind, RunStatus, RunVerdict
 from lawc.db.models.fetch import FetchHost, FetchHostEvent, FetchHostEventKind, FetchSlot
 from lawc.db.models.staging import StagedItem
 from lawc.fetch import ManualClock, shared
@@ -105,6 +105,7 @@ async def test_a_run_stops_at_the_first_login_page_and_its_reason_says_so(
     assert [request.url.path for request in toy_api.requests][-1] == "/docs/B.json"
     assert outcome.publish.verdict is RunVerdict.BLOCKED
     assert "refused 1 request (HTTP 200 with a login page)" in outcome.publish.reason
+    assert "`lawc rates show toy.example.test` gives the address" in outcome.publish.reason
     assert "`lawc rates open toy.example.test --rate N" in outcome.publish.reason
     async with run_env.session_factory() as session:
         assert (await session.scalars(select(StagedItem.id))).all() != []  # A is kept
@@ -123,6 +124,69 @@ async def test_a_web_page_in_place_of_a_document_fails_that_document_alone(
     assert (outcome.run.parsed, outcome.run.failed) == (2, 1)
     assert outcome.run.status == RunStatus.SUCCEEDED
     assert "most often: HTTP 200 with a web page (title 'Maintenance')" in outcome.publish.reason
+
+
+async def test_a_page_that_only_the_reader_knows_is_no_drift(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """The EU sends its documents as XHTML, so its reader knows a page that is none. Here it
+    comes after a 404 for the first format, and in place of a document that is published: that
+    one stays as it was."""
+    toy_class: Any = toy.collector_class
+    decisions: list[TriageDecision] = []
+
+    class TwoFormats(toy_class):  # type: ignore[misc]
+        async def fetch(self, ref: DocRef) -> RawSnapshot:
+            first = await self.http.get(f"{ref.url}.first")
+            assert not first.ok
+            return await super().fetch(ref)  # type: ignore[no-any-return]
+
+        def parse(self, raw: RawSnapshot) -> NormalizedDocument:
+            if raw.body == b"a page":
+                msg = "no mark (title 'Back soon')"
+                raise WebPageError(msg)
+            return super().parse(raw)  # type: ignore[no-any-return]
+
+    async def keep(decision: TriageDecision) -> None:
+        decisions.append(decision)
+
+    source = replace(toy, collector_class=TwoFormats)
+    env = replace(run_env, clock=ManualClock())
+    toy_api.add("A", version="A@2026-01-01")
+    toy_api.add("B", version="B@2026-01-01")
+    verdicts = HealthEvaluator(on_triage=keep)
+
+    async def run() -> tuple[PipelineOutcome, dict[str, Any]]:
+        outcome = await run_pipeline(env, source, verdicts=verdicts)
+        async with run_env.session_factory() as session:
+            run = await session.get_one(Run, outcome.run.run_id)
+        return outcome, run.stats
+
+    async def texts() -> list[str | None]:
+        async with run_env.session_factory() as session:
+            found = await session.scalars(
+                select(Expression.raw_sha256).order_by(Expression.native_id)
+            )
+            return list(found)
+
+    first, _ = await run()
+    assert first.publish.verdict is RunVerdict.PUBLISHABLE
+    before = await texts()
+    toy_api.documents["B"] = b"a page"
+    outcome, stats = await run()
+    assert outcome.publish.verdict is RunVerdict.QUARANTINED
+    assert "1 of 2 documents could not be fetched" in outcome.publish.reason
+    assert (stats["failures"], stats["web_pages"]) == ({"web_page": 1}, 1)
+    assert stats["outcomes_set_aside"] == {"not_found": 2}
+    assert stats["unreadable_works"] == 0
+    assert decisions[-1].transient
+    toy_api.add("C")
+    for name in "DEFGHIJKLMNO":
+        toy_api.add(name)
+    outcome, _ = await run()  # one of fifteen: published without it
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
+    assert "1 web page in place of a document" in outcome.publish.reason
+    assert (await texts())[:2] == before
 
 
 async def test_a_web_page_in_place_of_a_list_is_passing(
@@ -145,6 +209,9 @@ async def test_a_web_page_in_place_of_a_list_is_passing(
     )
     assert outcome.publish.verdict is RunVerdict.QUARANTINED
     assert "with a web page (title 'Maintenance')" in outcome.publish.reason
+    async with run_env.session_factory() as session:
+        stats = (await session.scalars(select(Run.stats))).one()
+    assert (stats["web_pages"], stats["failures"]) == (1, {})
     [decision] = decisions
     assert Action.OPEN_INCIDENT not in decision.actions
 

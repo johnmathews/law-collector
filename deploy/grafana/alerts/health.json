@@ -160,7 +160,7 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: the source refused law-collector's requests in its latest run (a bot check, a login page, or HTTP 401, 402 or 403), or its portal was closed already, so nothing was published. Never work around it: read the run's verdict_reason and look at the page that the portal sent. `lawc rates` shows its address. Only the owner opens the portal again, with `lawc rates open`",
+            "summary": "{{ $labels.source }}: the source refused law-collector's requests in its latest run (a bot check, a login page, or HTTP 401, 402 or 403), or its portal was closed already, so nothing was published. Never work around it: read the run's verdict_reason and look at the page that the portal sent. `lawc rates show HOST` gives its address. Only the owner opens the portal again, with `lawc rates open`",
             "description": "lawc_health_run_verdict is 1 for the verdict of the source's latest judged run. Fires while that verdict is blocked, and resolves when a later run is not. No process asks the portal until `lawc rates open`, so the next scheduled run does not clear this by itself. law-collector docs/operations.md section 2.1 and docs/health.md sections 3 and 6."
           },
           "notification_settings": {
@@ -1160,8 +1160,8 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: in its latest run {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} downloads brought a web page in place of a document or a list, such as a notice of maintenance or a page that asks for payment. None is taken as a document, and they are asked for again in the next run. Look at the page: its address and title are in the run's error and failed_documents",
-            "description": "lawc_health_run_web_pages counts the web pages among the failures that the source's latest judged run names (its first 50, and as many of its look-back). It resolves at the next run without one. A login page is a refusal: \"source blocked\" and \"portal closed\" speak then. law-collector docs/fetch-layer.md section 4.2 and docs/health.md section 8."
+            "summary": "{{ $labels.source }}: in its latest run {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} downloads brought a web page in place of a document or a list, such as a notice of maintenance or a page that asks for payment. None is taken as a document. The next runs ask again only for what changed in the days that they read. Look at the page: its address and title are in the run's error, failed_documents or look_back.failed_documents",
+            "description": "lawc_health_run_web_pages counts every web page that came in place of a document or a list in the source's latest judged run, also in its look-back. It resolves at the next run without one. A login page is a refusal: \"source blocked\" and \"portal closed\" speak then. law-collector docs/fetch-layer.md section 4.2 and docs/health.md section 8."
           },
           "notification_settings": {
             "receiver": "Pushover",

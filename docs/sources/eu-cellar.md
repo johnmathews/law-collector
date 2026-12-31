@@ -945,8 +945,9 @@ act's tree is still held while its annexes are read. The count comes from the ta
 | a document's container (class `eli-container`) | 0: these pages have the header too |
 
 The counts are of all 5,329 pages stored by 2026-12-31; none is without a mark. A page without one
-is a `ParseError` that gives its title: a web page in place of a document, or a format the
-EU has not used before. It is not published, and `stats.failures` counts it. Common class names
+is a `WebPageError` that gives its title: a web page in place of a document, or a format the
+EU has not used before. It is not published, `stats.failures` counts it at the stage `web_page`, and
+an alert names the source ([health §6](../health.md#6-triage)). Common class names
 (`normal`) and an act's number alone are no marks. The files of an XHTML ZIP need none: their names
 must be the EU's own, all of one OJ issue ("Order of the files", below).
 

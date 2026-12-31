@@ -24,7 +24,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.db.models import Run, RunVerdict, Source
 from lawc.health.checks import Assessment, Finding
-from lawc.health.reasons import web_pages
 from lawc.health.signals import VolumeBasis
 from lawc.health.triage import TriageDecision
 from lawc.pipeline.publish import FailedClosed, PublishOutcome
@@ -267,25 +266,15 @@ def _latest_judged() -> Subquery:
 
 
 async def latest_web_pages(session: AsyncSession, sources: Iterable[str]) -> dict[str, int]:
-    """How many web pages each named source's latest judged run met (`reasons.web_pages`)."""
+    """How many web pages each named source's latest judged run met, as its row counts them."""
     latest = _latest_judged()
     rows = await session.execute(
-        select(
-            Source.key,
-            Run.stats["failed_documents"],
-            Run.stats["look_back"]["failed_documents"],
-            Run.error,
-        )
+        select(Source.key, Run.stats["web_pages"].as_integer())
         .join(latest, latest.c.source_id == Source.id)
         .join(Run, Run.id == latest.c.run_id)
         .where(Source.key.in_(list(sources)))
     )
-    return {
-        key: web_pages(
-            {"failed_documents": named, "look_back": {"failed_documents": late_named}}, error
-        )
-        for key, named, late_named, error in rows
-    }
+    return {key: count or 0 for key, count in rows}
 
 
 async def latest_verdicts(

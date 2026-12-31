@@ -318,6 +318,31 @@ async def test_a_document_the_reader_refused_is_not_downloaded_again(
     assert (second["found"], second["failed"], second["refused_before"]) == (1, 0, 1)
 
 
+async def test_a_web_page_is_no_refusal_and_is_asked_for_again(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    toy_api.documents["A"] = b"<html><title>Maintenance</title></html>"
+    older.batches = [["A"]]
+    outcome = await collect()
+    first = await looked(env, outcome)
+    assert first["failures"] == {"web_page": 1}
+    run = await row(env, outcome)
+    assert (run.stats["web_pages"], run.stats["failures"]) == (1, {})
+    offer(toy_api, "A")
+    assert (await looked(env, await collect()))["collected"] == 1
+
+
+async def test_ten_web_pages_in_a_row_end_the_look_back(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    names = [f"W{number:02}" for number in range(12)]
+    for name in names:
+        toy_api.documents[name] = b"<html><title>Maintenance</title></html>"
+    older.batches = [names]
+    stats = await looked(env, await collect())
+    assert (stats["failed"], stats["documents_waiting"]) == (10, 2)
+
+
 async def test_a_failed_download_is_tried_again_the_next_day(
     env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
 ) -> None:

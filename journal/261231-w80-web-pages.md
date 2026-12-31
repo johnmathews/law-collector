@@ -13,6 +13,8 @@
 - **Common classes and a bare act number are no marks.** A web page can have both.
 - **A page without a mark is a failed document**, not a refusal by the portal. It can be a new format
   of the EU, which somebody must look at.
+- **The search for a mark is linear.** Elements inside one another were read once for each level: 60,000 of
+  them took 19 seconds.
 
 **In the fetch layer, for every source** ([fetch-layer.md §4.2](../docs/fetch-layer.md#42-a-web-page-in-place-of-a-document))
 
@@ -30,3 +32,19 @@
   did. A real bot check still closes the portal for everyone.
 - **The repair agent's pull request no longer quotes the verdict's reason.** It is public, and a reason can now
   hold a page's title. It names the failed checks and the runs.
+
+**After the review**
+
+- **A web page has a failure stage of its own** (`web_page`), whoever recognised it: the fetch layer, or the
+  EU's reader. The reader's pages counted as drift before, so a notice of maintenance would have opened an
+  incident and started a paid session with nothing to repair.
+- **What this costs:** a wholly new format of the EU sends an alert and starts no session by itself. None of the
+  5,329 stored pages is such a page.
+- **A 404 for one format is no loss when the document comes in another,** or when a web page comes after it.
+  The rule for passing failures no longer counts it.
+- **The run counts, words do not.** The gauge and the reason read a number in the run's row, so more than 50
+  failures hide nothing, and a title that holds our own words raises nothing.
+- **XHTML in answer to a request for another format is a web page,** and so is HTML after an XML declaration or
+  a comment, or in UTF-16. XML that is sent as `text/html` is none.
+- **A form in a comment is no form, but what may not be a comment stays visible.** A `<!--` in a script, a
+  title or a tag, or one that never ends, could else hide a real login page and leave the portal open.
