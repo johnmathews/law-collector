@@ -225,6 +225,48 @@ async def test_days_without_a_good_run_do_not_use_up_the_seven_days(
     assert await start(run_env, toy) == first.started_at - OVERLAP
 
 
+async def judged(env: RunEnvironment, run: Run, verdict: RunVerdict) -> None:
+    async with env.session_factory.begin() as session:
+        await session.execute(update(Run).where(Run.id == run.id).values(verdict=verdict))
+
+
+@pytest.mark.parametrize("verdict", [RunVerdict.QUARANTINED, RunVerdict.HELD])
+async def test_what_a_run_listed_that_was_not_published_is_due_too(
+    run_env: RunEnvironment, toy: RegisteredSource, collect: Collect, verdict: RunVerdict
+) -> None:
+    """Nothing of those days is published yet, so a list that lacks one of them must not move
+    the start past it."""
+    first = await collect(names(20), days=6)
+    for day in range(5, 0, -1):
+        await judged(run_env, await collect(names(20 * (7 - day)), days=day), verdict)
+    lacks_two_days = await collect(names(40) + names(40, start=80))
+    mark = lacks_two_days.stats["short"]
+    assert (mark["due"], mark["back"]) == (120, 80)
+    assert mark["missing"] == sorted(names(40, start=40))
+    assert await start(run_env, toy) == first.started_at - OVERLAP
+
+
+@pytest.mark.parametrize("since_days", [1, 5])
+async def test_after_a_first_run_that_found_nothing_the_next_reads_the_same_days(
+    run_env: RunEnvironment, toy: RegisteredSource, collect: Collect, since_days: int
+) -> None:
+    since = datetime.now(UTC) - timedelta(days=since_days)
+    empty = await collect([], kind=RunKind.MANUAL, since=since)
+    assert empty.stats["short"]["why"] == "empty"
+    assert await start(run_env, toy) == since
+
+
+async def test_a_list_is_compared_also_when_the_first_run_found_nothing(
+    run_env: RunEnvironment, toy: RegisteredSource, collect: Collect
+) -> None:
+    since = datetime.now(UTC) - timedelta(days=5)
+    await collect([], days=3, kind=RunKind.MANUAL, since=since)
+    held = await collect(names(40), days=2, since=since)
+    await judged(run_env, held, RunVerdict.HELD)
+    assert (await collect(names(20), days=1, since=since)).stats["short"]["due"] == 40
+    assert await start(run_env, toy) == since
+
+
 async def test_a_list_too_long_to_compare_does_not_move_a_start_that_stands_still(
     run_env: RunEnvironment,
     toy: RegisteredSource,

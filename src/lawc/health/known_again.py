@@ -6,9 +6,10 @@ listed (`run.stats["listed"]`, written by `lawc.runs.service`): under `again` th
 next run must list too, under `other` the rest. This does not depend on the size of the day,
 which a volume does: an ordinary quiet day has a third of the documents of the day before.
 
-The earlier runs are the last published run that moved the start of the next one, and the
-`short` runs after it, on the same route: another route lists less by design. A run that had to
-read all the days which an earlier one read must list all that it listed.
+The earlier runs are the last published run that moved the start of the next one, and every
+run after it on the same route: another route lists less by design. Their verdict does not
+matter: what a held or quarantined run listed is not published, so it is still to come. A run
+that had to read all the days which an earlier one read must list all that it listed.
 """
 
 from collections.abc import Mapping
@@ -17,7 +18,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc.collectors.source_config import SourceConfig
@@ -122,7 +123,8 @@ def described(marks: Mapping[str, Any]) -> str:
     return f"; {why}, {follows}"
 
 
-def _ids(listed: object, *names: str) -> set[str]:
+def listed_ids(listed: object, *names: str) -> set[str]:
+    """The ids in a run's `stats["listed"]`: those under `again`, under `other`, or both."""
     if not isinstance(listed, Mapping):
         return set()
     return {str(document) for name in names for document in listed.get(name) or ()}
@@ -150,17 +152,24 @@ async def load_known_again(
         Run.id != run.id,
         Run.started_at < begun,
         Run.status == RunStatus.SUCCEEDED,
-        Run.verdict == RunVerdict.PUBLISHABLE,
         Run.kind != RunKind.BACKFILL,
         Run.stats["route"].astext == run.stats.get("route"),
     )
-    anchor: datetime | None = await session.scalar(
-        select(func.max(Run.started_at)).where(*mine, Run.stats[SHORT].is_(None))
-    )
+    published = Run.verdict == RunVerdict.PUBLISHABLE
+    whole, first = (
+        await session.execute(
+            select(
+                func.max(Run.started_at).filter(Run.stats[SHORT].is_(None)),
+                func.min(Run.started_at),
+            ).where(*mine, published)
+        )
+    ).one()
+    # Without a run that moved the start, every run reads from the first one's own start.
+    anchor: datetime | None = whole or first
     if begun is None or anchor is None:
         return KnownAgain()
     start = datetime.fromisoformat(since)
-    if start > anchor - timedelta(hours=config.schedule.overlap_hours):
+    if whole is not None and start > whole - timedelta(hours=config.schedule.overlap_hours):
         return KnownAgain()
     earlier = (
         await session.execute(
@@ -169,19 +178,19 @@ async def load_known_again(
                 Run.discovered_count,
                 Run.stats["listed"],
                 Run.stats["since"].astext,
-                Run.stats[SHORT]["why"].astext,
+                and_(published, Run.stats[SHORT]["why"].astext == "missing"),
             )
             .where(*mine, Run.started_at >= anchor)
             .order_by(Run.started_at)
         )
     ).all()
     zone = ZoneInfo(config.schedule.timezone)
-    short = {_day(at, zone) for at, found, _, _, why in earlier if why == "missing" and found}
+    short = {_day(at, zone) for at, found, _, _, lacked in earlier if lacked and found}
     if listed.get("cut") and not short:
         return KnownAgain()
     due = set[str]()
     for _, _, row, its_since, _ in earlier:
         covered = its_since is not None and start <= datetime.fromisoformat(its_since)
-        due |= _ids(row, "again", "other") if covered else _ids(row, "again")
-    missing = tuple(sorted(due - _ids(listed, "again", "other")))
+        due |= listed_ids(row, "again", "other") if covered else listed_ids(row, "again")
+    missing = tuple(sorted(due - listed_ids(listed, "again", "other")))
     return KnownAgain(len(due), missing, short_for=len(short - {_day(begun, zone)}))

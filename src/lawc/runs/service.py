@@ -761,7 +761,7 @@ def _first_start(source: RegisteredSource) -> datetime:
 async def _after_earlier_runs(
     sessions: async_sessionmaker[AsyncSession], source: RegisteredSource, *, published: bool
 ) -> datetime | None:
-    """The last primary run's start minus the overlap; None without an earlier run.
+    """The time that the last primary run began, minus the overlap; None without an earlier run.
 
     Only a succeeded run through the collector's primary route counts (with `published`,
     only a publishable one), never a backfill. Another route can miss what only the
@@ -769,26 +769,25 @@ async def _after_earlier_runs(
     days again. A run without a recorded route went through the primary. Nor does a run move it
     that got too little, or that a person gave a later start (`lawc.health.known_again`).
 
-    Without a primary run, the anchor is the source's first run on any route.
+    Without such a run, the days that the source's first run read, on any route, are read again.
     """
-    query = (
-        select(
-            func.max(Run.started_at).filter(on_primary_route(source), Run.stats[SHORT].is_(None)),
-            func.min(Run.started_at),
-        )
-        .join(Source, Source.id == Run.source_id)
-        .where(
-            Source.key == source.key,
-            Run.status == RunStatus.SUCCEEDED,
-            Run.kind != RunKind.BACKFILL,
-        )
+    of_source = (
+        Source.key == source.key,
+        Run.status == RunStatus.SUCCEEDED,
+        Run.kind != RunKind.BACKFILL,
+        *((Run.verdict == RunVerdict.PUBLISHABLE,) if published else ()),
     )
-    if published:
-        query = query.where(Run.verdict == RunVerdict.PUBLISHABLE)
+    runs = select(Run.started_at, Run.stats["since"].astext).join(Source).where(*of_source)
+    whole = runs.where(on_primary_route(source), Run.stats[SHORT].is_(None))
     async with sessions() as session:
-        last_primary, first = (await session.execute(query)).one()
-    anchor: datetime | None = last_primary or first
-    return anchor and anchor - timedelta(hours=source.config.schedule.overlap_hours)
+        last = (await session.execute(whole.order_by(Run.started_at.desc()).limit(1))).first()
+        first = (await session.execute(runs.order_by(Run.started_at).limit(1))).first()
+    if last is None and first is not None and first[1] is not None:
+        return datetime.fromisoformat(first[1])
+    if (anchor := last or first) is None:
+        return None
+    began: datetime = anchor[0]
+    return began - timedelta(hours=source.config.schedule.overlap_hours)
 
 
 async def _start_run(env: RunEnvironment, source_id: int, kind: RunKind) -> int:

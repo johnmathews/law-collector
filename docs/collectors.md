@@ -323,9 +323,9 @@ too little does not move it either, until lists were short on seven days; a run 
 one with a later `--since` than its start would have been
 ([health §4](health.md#4-did-the-run-get-everything)). A backfill
 never moves the start, and a run without a recorded route counts as primary. Until a
-primary run has succeeded, the source's first run on any route is the anchor. Renaming
-the primary route, or putting another first, has the same effect: until a run on the new
-primary succeeds, the window starts at the source's first run ever.
+primary run has moved the start, a run reads again from the `since` of the source's first run, on any route.
+Renaming the primary route, or putting another first, has the same effect until a run on the new primary
+succeeds.
 
 `run.stats` holds:
 

@@ -43,7 +43,7 @@ from lawc.db.models.fetch import FetchHost, FetchSlot
 from lawc.db.models.staging import StagedItem
 from lawc.health import last_good_runs
 from lawc.health.causes import NONE, cause
-from lawc.health.known_again import START_MOVED
+from lawc.health.known_again import START_MOVED, listed_ids
 from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.rates import AMSTERDAM
@@ -400,7 +400,8 @@ class _Judged:
         `release_run` refuses to go behind). When the tables cannot tell, it did not.
 
         A re-parse has the route and window of its run and reads only what had failed there. A
-        run that got too little can lack just what the held one found."""
+        run that got too little can lack just what the held one found, and so can one that lacks
+        a few documents (`_came_back`)."""
         if self.id < held.id or self.verdict is not RunVerdict.PUBLISHABLE:
             return False
         if self.corrects or held.corrects:
@@ -414,6 +415,23 @@ class _Judged:
         if RunKind.BACKFILL in (self.kind, held.kind):
             return False
         return datetime.fromisoformat(self.since) <= datetime.fromisoformat(held.since)
+
+
+async def _came_back(session: AsyncSession, held: int, later: Collection[int]) -> bool:
+    """Whether one of the `later` runs listed every document that the held run had listed. A
+    row from before W77 and that of a backfill have no list, so there the days decide."""
+    lists = select(Run.stats["listed"])
+    listed = await session.scalar(lists.where(Run.id == held))
+    if listed is None:
+        return True
+    if listed["cut"]:
+        return False
+    due = listed_ids(listed, "again", "other")
+    for run_id in later:  # one at a time: a list can hold 10,000 ids
+        its = await session.scalar(lists.where(Run.id == run_id))
+        if due <= listed_ids(its, "again", "other"):
+            return True
+    return False
 
 
 async def _judged(session: AsyncSession, keys: Collection[str]) -> dict[str, _Judged]:
@@ -454,8 +472,10 @@ async def _judged(session: AsyncSession, keys: Collection[str]) -> dict[str, _Ju
     runs = [_Judged(*row) for row in found]
     shown = {run.source: run for run in runs}
     for run in runs:
-        later = (other for other in runs if other.source == run.source)
-        if run.verdict is RunVerdict.HELD and not any(other.overtakes(run) for other in later):
+        if run.verdict is not RunVerdict.HELD:
+            continue
+        later = [r.id for r in runs if r.source == run.source and r.overtakes(run)]
+        if not later or not await _came_back(session, run.id, later):
             shown[run.source] = run
     return shown
 

@@ -291,6 +291,35 @@ async def test_a_held_run_that_still_waits_is_shown_behind_a_later_run(
     assert seen(figures, "lawc_source_state_run_id") == {("daily",): shown}
 
 
+def _listed(*again: str, other: tuple[str, ...] = (), cut: bool = False) -> Any:
+    return _stats(listed={"again": list(again), "other": list(other), "cut": cut})
+
+
+@pytest.mark.parametrize(
+    ("later", "waits"),
+    [
+        (_listed("A", "C", other=("B",)), False),
+        (_listed("A", "C"), True),
+        (_listed("A", "C", cut=True), True),  # its row cannot say whether it listed B
+        (_stats(), True),
+    ],
+)
+async def test_a_held_run_waits_until_all_that_it_listed_came_back(
+    later: dict[str, Any],
+    waits: bool,
+    sessions: Sessions,
+    figures: SourceFigures,
+    toy: RegisteredSource,
+) -> None:
+    """A few documents that did not come back do not make the later run short."""
+    held = _listed("A", other=("B",))
+    held_id = await _run(sessions, verdict=RunVerdict.HELD, stats=held)
+    later_id = await _run(sessions, failed_count=0, stats=later)
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    shown = held_id if waits else later_id
+    assert seen(figures, "lawc_source_state_run_id") == {("daily",): shown}
+
+
 async def test_every_registered_source_shows_scheduled_or_not(
     sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
 ) -> None:

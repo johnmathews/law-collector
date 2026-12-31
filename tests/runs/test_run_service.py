@@ -335,17 +335,18 @@ async def test_a_backfill_does_not_move_since(
     assert after.since == now - timedelta(days=5) - timedelta(hours=48)
 
 
-async def test_without_a_primary_run_since_follows_the_first_run_on_any_route(
+async def test_without_a_primary_run_the_first_runs_days_are_read_again(
     run_env: RunEnvironment, toy: RegisteredSource
 ) -> None:
-    """W46: a source whose primary never succeeded reads from its earliest run, so days
-    that only another route has read are read again."""
+    """W46: a source whose primary never succeeded reads from the `since` of its earliest run,
+    so days that only another route has read are read again."""
     now = datetime.now(UTC)
     for days in (6, 1):
-        run = await run_source(run_env, toy, kind=RunKind.MANUAL, route="all")
+        since = now - timedelta(days=days + 3)
+        run = await run_source(run_env, toy, kind=RunKind.MANUAL, since=since, route="all")
         await _started(run_env, run.run_id, now - timedelta(days=days))
     first = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
-    assert first.since == now - timedelta(days=6) - timedelta(hours=48)
+    assert first.since == now - timedelta(days=9)
 
 
 async def test_the_run_counts_its_fetch_outcomes_per_host(

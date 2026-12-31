@@ -39,6 +39,11 @@ stop a whole quiet day.
 - **New failures are compared with the published runs back to the last whole one,** not with a quarantined
   or held one between. An empty or late run in between had repeated an old failure as new.
 - **A held run stays in view behind a run that got too little:** that run can lack what the held one found.
+- **What a held or quarantined run listed is due too.** Only published lists counted, so after five held days
+  a list without the third day looked whole, moved the start, and that day was never published. A held run
+  also stays in view until one later run listed all of its documents.
+- **After a first run that found nothing, the next reads from the same `since`.** It read 48 hours, while the
+  row said that the same days are read again.
 - **The agent's good files come from a whole run** that still has them: staged files go after 3 days.
 
 **What it cannot see.** With fewer than 20 documents due it says nothing, and new documents that a list

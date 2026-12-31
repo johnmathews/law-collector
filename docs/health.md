@@ -130,9 +130,9 @@ changed in those hours, and that the earlier run listed, must be listed again. S
 keeps the ids that it listed (`stats.listed`, [collectors §6](collectors.md#6-runs)), and the next
 run on the same route is compared with them (`lawc.health.known_again`):
 
-- **Due** are the documents of the last run that moved the start, and of the short runs after it,
-  that changed in the hours that both runs read. All that a short run listed is due, because the next run
-  reads all of its days again.
+- **Due** are the documents of the last run that moved the start that changed in the hours which both runs
+  read, and all that the runs after it listed, because the next run reads all of their days again. Those can be
+  short, held or quarantined: what a held or quarantined run listed is not published yet.
 - A document **came back** when the run listed it, also when its download failed or it is withdrawn.
 - **The run is short** when at least 20 documents are due and under 80% of them came back, or when it
   found nothing at all. With fewer than 20 due nothing can be said, and a run that found something
@@ -491,7 +491,7 @@ seconds, for every registered source, scheduled or not:
   `run.verdict_reason`. Names and types come from `source.toml`.
 - **A held run that still waits comes first,** also when a later run was judged. It waits until it
   is released, or until a later published run read at least the same days on the same route, without
-  a failure (for a correction: until a later correction is published). When the tables cannot tell,
+  a failure, and listed every document that it had listed (for a correction: until a later correction is published). When the tables cannot tell,
   it waits: a held backfill without a window stays until its release, and a re-parse
   (`lawc reparse --run`) never ends the wait. Meanwhile a later rejected or refused run does not
   show here; the alerts say so.
@@ -737,8 +737,12 @@ at 36 hours: never commit a shorter threshold.
 - **A document that is new since the run before** is never due, so a list that lacks only new
   documents looks whole. The next run reads those hours again, and collects them if they are there.
 - **A run that listed over 5,000 documents of one kind** (`listed.cut`) is not compared, unless a list
-  before it was short; the runs after it are, with the ids that it kept. So after days of quarantined or
-  held runs, when the window is long, such a list moves the start and nothing says that it was not checked.
+  before it was short; the runs after it are, with the ids that it kept. So after days of empty, quarantined or
+  held runs, when the window is long, such a list moves the start and nothing says that it was not checked. Lost
+  are the documents older than 48 hours that it lacked.
+- **After days without any list** (the portal refused, or the runs were stopped) nothing says what the first
+  list had to hold beyond the last run's own 48 hours. If it lacks documents of the days between, it moves the
+  start past them.
 - **A required field that is blank in a tiny run** (one of two documents) quarantines
   it: there is no minimum count.
 - **Triage acts only on runs the worker runs** (section 6): an inline `lawc run` is
