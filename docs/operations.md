@@ -174,6 +174,21 @@ break off the run in the few milliseconds in which the run's row is closed queue
 worker then collects it as a new run. Its staged items go with the staging retention (§10.5). To collect the
 window after all, start the backfill again.
 
+**A run that nobody needs any more.** A held, rejected or refused backfill or correction stays in
+[the daily email](daily-email.md) until its work is done and published. Close it when nobody wants that
+work, such as a trial or a wrong window:
+
+```bash
+docker compose -f compose.prod.yml exec worker lawc runs close <run id> --reason '<why>'
+```
+
+It writes `stats["closed"]` (`by`, `reason`, `at`) and changes nothing else: the run keeps its status, verdict
+and staged rows, and a held run that was closed can still be released. A run that ended as `failed` without a
+verdict can be closed too. It refuses a published run, and one that is `running`, or `succeeded` without a
+verdict: `lawc runs cancel` is for those two (exit 2). Like that command it takes the source's run lock (exit 1
+while another run goes on). The dashboard no longer shows a closed held run as the source's state. A phone alert
+about the run goes on until a later run of the source is judged.
+
 **A backfill that died.** When its container was killed (`docker inspect` says `OOMKilled`),
 the VM went down, or the run ended as `failed`, run it again with the files it stored
 ([collectors §6.3](collectors.md#63-running-a-dead-backfill-again-with-its-files---reuse-run)).

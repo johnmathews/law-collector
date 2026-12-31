@@ -73,6 +73,9 @@ Sources:
     lawc runs cancel <run_id> [--reason TEXT]
                                  mark a run stopped by hand `cancelled`, so nothing
                                  publishes it (docs/operations.md §2)
+    lawc runs close <run_id> --reason TEXT
+                                 say that nobody needs a run that was not published, so the
+                                 daily email leaves it out (docs/operations.md §2)
     lawc replay <source>         re-parse the golden fixtures and compare every field
     lawc new-source <name>       scaffold a source package from the template
 
@@ -82,11 +85,12 @@ published only if publishable (docs/pipeline.md).
 Exit codes: 0 success (for a run: published, or held for review); 1 a failed or quarantined
 run, a replay mismatch, a discovery or count that broke off, a comparison that is
 incomplete, a release that could not publish (or published, but whose source's incident
-could not be healed), an OpenAPI description that could not be built, or a `runs cancel`
-refused because the source's run lock is held (the run or its publish is still going); 2 a
-usage error (an unknown source, run id or key prefix, a bad argument, a route that cannot
-count or be compared or that is for backfill only in `lawc run`, a run that is not held, a
-run already judged for `runs cancel`, a run `reparse` or `backfill --reuse-run` refuses,
+could not be healed), an OpenAPI description that could not be built, or a `runs cancel` or
+`runs close` refused because the source's run lock is held (the run or its publish is still
+going); 2 a usage error (an unknown source, run id or key prefix, a bad argument, a route that
+cannot count or be compared or that is for backfill only in `lawc run`, a run that is not held,
+a run already judged for `runs cancel`, a published one for `runs close`, a run `reparse` or
+`backfill --reuse-run` refuses,
 `keys demo` without LAWC_ENV=local, an account command refused: a taken email, an unknown
 one, a password too short or typed differently twice, `accounts demo` without
 LAWC_ENV=local); 3 the source is busy (a run is in progress or already queued); 143 `run`,
@@ -171,11 +175,13 @@ from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_retention
 from lawc.roles import run_api
 from lawc.runs.cancel import (
+    Cancelled,
     CancelRefusedError,
     RunCancelledError,
     UnknownRunError,
     cancel_run,
 )
+from lawc.runs.close import Closed, CloseRefusedError, close_run
 from lawc.runs.compare import NothingCollectedError, Recording, compare_route
 from lawc.runs.compare import report as comparison_report
 from lawc.runs.correct import correct_expressions
@@ -414,6 +420,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     cancel.add_argument("run_id", type=int, help="the run's id (`lawc run` prints it)")
     cancel.add_argument("--reason", help="why it is cancelled, kept in run.stats")
+    close = run_commands.add_parser(
+        "close",
+        help="say that nobody needs a run that was not published, so the daily email leaves it "
+        "out; changes nothing else, and is refused while the source's run lock is held",
+    )
+    close.add_argument("run_id", type=int, help="the run's id (`lawc run` prints it)")
+    close.add_argument("--reason", required=True, help="why nobody needs it, kept in run.stats")
 
     replay = commands.add_parser("replay", help="re-parse golden fixtures and compare values")
     replay.add_argument("source")
@@ -974,38 +987,51 @@ async def _release(args: argparse.Namespace, settings: Settings) -> int:
 
 
 async def _runs(args: argparse.Namespace, settings: Settings) -> int:
-    """`lawc runs cancel`: the run's lock must be free (docs/operations.md §2)."""
+    """`lawc runs cancel` and `close`: the run's lock must be free (docs/operations.md §2)."""
     environment = open_environment(settings)
+    work = cancel_run if args.runs_command == "cancel" else close_run
+    done = "cancelled" if args.runs_command == "cancel" else "closed"
+    ended: Cancelled | Closed
     try:
-        cancelled = await cancel_run(
+        ended = await work(
             environment.engine, environment.session_factory, args.run_id, reason=args.reason
         )
     except UnknownRunError as error:
         _error(str(error))
         return EXIT_USAGE
-    except CancelRefusedError as error:
+    except (CancelRefusedError, CloseRefusedError) as error:
         _error(str(error))
         return EXIT_USAGE
     except SourceBusyError as error:
         _error(
-            f"run {args.run_id} is not cancelled: a run or publish of {error.source_key} holds "
-            "its lock, so it is still going; stop it first (docs/operations.md §2), then "
-            "cancel it"
+            f"run {args.run_id} is not {done}: a run or publish of {error.source_key} holds "
+            "its lock, so it is still going; "
+            + (
+                "stop it first (docs/operations.md §2), then cancel it"
+                if done == "cancelled"
+                else "close it when that has ended"
+            )
         )
         return EXIT_FAILED
     except (DBAPIError, OSError) as away:
         name = type(away.orig if isinstance(away, DBAPIError) else away).__name__
         if is_answer(away):
-            _error(f"the database refused it ({name}), so run {args.run_id} is not cancelled")
+            _error(f"the database refused it ({name}), so run {args.run_id} is not {done}")
             return EXIT_FAILED
         _error(
             f"no answer from the database ({name}); when it is back, run the command again: "
-            "it changes nothing when the run is cancelled already"
+            f"it changes nothing when the run is {done} already"
         )
         return EXIT_FAILED
     finally:
         await environment.aclose()
-    _print_json(cancelled.summary())
+    _print_json(ended.summary())
+    if isinstance(ended, Closed) and ended.judged:
+        print(
+            "A phone alert about this run goes on until a later run of "
+            f"{ended.source_key} is judged.",
+            file=sys.stderr,
+        )
     return EXIT_OK
 
 

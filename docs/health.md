@@ -423,7 +423,8 @@ shown.
 
 **Only the latest judged run is shown.** When a later run of the source is published, also from
 the command line, a held run disappears from the gauge and its alert resolves. The held run still
-waits for `lawc release`.
+waits for `lawc release`. Closing it (`lawc runs close`) does not end the alert:
+that takes a later run that is judged.
 
 **The web pages** are read from the latest judged run with the verdict gauge, at start and every 30
 seconds, and set nowhere else.
@@ -512,7 +513,7 @@ seconds, for every registered source, scheduled or not:
   private people. `check` is a word from a fixed list (`lawc.health.causes`); the reason stays in
   `run.verdict_reason`. Names and types come from `source.toml`.
 - **A held run that still waits comes first,** also when a later run was judged. It waits until it
-  is released, or until a later published run read at least the same days on the same route, without
+  is released or closed (`lawc runs close`), or until a later published run read at least the same days on the same route, without
   a failure, and listed every document that it had listed (for a correction: until a later correction is published). When the tables cannot tell,
   it waits: a held backfill without a window stays until its release, and a re-parse
   (`lawc reparse --run`) never ends the wait. Meanwhile a later rejected or refused run does not

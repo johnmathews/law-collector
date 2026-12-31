@@ -49,9 +49,10 @@ from lawc.digest.facts import (
 from lawc.digest.grafana import LIVE
 from lawc.health.known_again import START_MOVED, UNPUBLISHED
 from lawc.pipeline.verdicts import CORRECTS
+from lawc.runs.close import CLOSED
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.reparse import REPARSE_OF
-from lawc.runs.service import SHORT
+from lawc.runs.service import SHORT, STARTS_LATE
 
 # The dashboard's own rules: how long a run may be publishing, and which held run a later run made
 # needless. The email and the dashboard must not differ about them, so these are no copies.
@@ -112,6 +113,8 @@ async def _run_rows(
             Run.stats["window"].label("window"),
             Run.stats["works"].label("works"),
             Run.stats["reuse"].label("reuse"),
+            Run.stats.has_key(STARTS_LATE).label("late"),
+            Run.stats[CLOSED].label("closed"),
             or_(Run.stats.has_key(SHORT), Run.stats.has_key(START_MOVED)).label("lacks"),
             run_lock_held(Run.source_id).label("locked"),
         )
@@ -148,6 +151,9 @@ def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None
         reason = _RELEASED.sub("", reason, count=1)
         if published > at:
             verdict, published, released = RunVerdict.HELD, None, False
+    closed = datetime.fromisoformat(row.closed["at"]) if row.closed else None
+    if closed is not None and closed > at:
+        closed = None
     return RunFact(
         id=row.id,
         source=row.key,
@@ -162,6 +168,9 @@ def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None
         rereads=row.rereads,
         whole=row.whole,
         documents=row.parsed_count,
+        late=row.late,
+        closed=closed,
+        closed_why=str(row.closed["reason"] or "") if closed else "",
         unreachable=_UNREACHABLE.search(f"{reason or ''} {row.error or ''}") is not None,
     )
 
@@ -205,12 +214,28 @@ async def _overtaken(
     return found
 
 
-def _standing(source: RegisteredSource) -> frozenset[str]:
-    """The routes that list what the source holds now, whatever the days given."""
-    collector = source.create()
-    if isinstance(collector, ComparesWorks):
-        return frozenset(collector.comparable_routes())
-    return frozenset()
+@dataclass(frozen=True, slots=True)
+class _Routes:
+    """What a source's routes do in a backfill."""
+
+    standing: frozenset[str]
+    """Those that list what the source holds now, whatever the days given."""
+    backfill: frozenset[str]
+    """Those that `lawc backfill --route` takes."""
+
+    @classmethod
+    def of(cls, source: RegisteredSource) -> "_Routes":
+        collector = source.create()
+        standing = collector.comparable_routes() if isinstance(collector, ComparesWorks) else ()
+        backfill = frozenset(route.name for route in collector.routes() if route.backfill)
+        return cls(frozenset(standing), backfill)
+
+    def used(self, recorded: str | None) -> str | None:
+        """The route that a backfill read. One without `--route` records the source's daily route,
+        which may not backfill at all: it read the one that does, when there is only one."""
+        if recorded is not None and recorded not in self.backfill and len(self.backfill) == 1:
+            return next(iter(self.backfill))
+        return recorded
 
 
 def _met(
@@ -228,11 +253,9 @@ def _met(
     return found
 
 
-def redoes(
-    later: Row[*tuple[Any, ...]], run: Row[*tuple[Any, ...]], standing: Collection[str]
-) -> bool:
+def redoes(later: Row[*tuple[Any, ...]], run: Row[*tuple[Any, ...]], routes: _Routes) -> bool:
     """Whether backfill `later` did the work of backfill `run`, as far as the tables can tell: it
-    read all of the same works or days on the same route. The routes in `standing` read all that is
+    read all of the same works or days on the same route. The standing routes read all that is
     in force at that moment, whatever their days say. A run that was killed stores no route, so
     nothing shows that another did its work."""
     if (
@@ -243,9 +266,9 @@ def redoes(
         or later.corrects
     ):
         return False
-    if run.route is None or later.route != run.route:
+    if run.route is None or routes.used(later.route) != routes.used(run.route):
         return False
-    if run.route in standing:
+    if run.route in routes.standing:
         return True
     if run.works is not None:
         return later.works is not None and set(run.works) <= set(later.works)
@@ -254,36 +277,40 @@ def redoes(
     return bool(later.window[0] <= run.window[0] and later.window[-1] >= run.window[-1])
 
 
-def _again(row: Row[*tuple[Any, ...]], standing: Collection[str], at: datetime) -> str:
+def _again(row: Row[*tuple[Any, ...]], routes: _Routes, at: datetime) -> str:
     """What `lawc backfill` needs to do a backfill's work again."""
     if row.route is None or not (row.works or row.window):
         return ""
-    words = [row.key, "--route", row.route]
+    # Without a route it records one that `--route` may refuse.
+    words = [row.key, *(["--route", row.route] if row.route in routes.backfill else [])]
     if row.works is not None:
         named = row.works if len(row.works) <= SHOWN else [SOME]
         return shlex.join([*words, "--works", *named])
     today = at.astimezone(AMSTERDAM).date().isoformat()
-    first, last = (today, today) if row.route in standing else (row.window[0], row.window[-1])
+    first, last = (
+        (today, today) if row.route in routes.standing else (row.window[0], row.window[-1])
+    )
     return shlex.join([*words, "--from", first, "--to", last])
 
 
-def _work(row: Row[*tuple[Any, ...]], standing: Collection[str]) -> str:
+def _work(row: Row[*tuple[Any, ...]], routes: _Routes) -> str:
     """What a backfill collected, for the owner to compare with another."""
     if row.route is None:
         return ""
+    route = routes.used(row.route)
     if row.works is not None:
         count = len(row.works)
-        return f"{row.route}, {'1 named work' if count == 1 else f'{count:,} named works'}"
-    if row.route in standing or not row.window:
-        return str(row.route)
-    return f"{row.route}, {row.window[0]} to {row.window[-1]}"
+        return f"{route}, {'1 named work' if count == 1 else f'{count:,} named works'}"
+    if row.route in routes.standing or not row.window:
+        return str(route)
+    return f"{route}, {row.window[0]} to {row.window[-1]}"
 
 
 async def _runs(
     session: AsyncSession,
     keys: Collection[str],
     at: datetime,
-    standing: Mapping[str, Collection[str]],
+    routes: Mapping[str, _Routes],
     *,
     live: bool,
 ) -> tuple[tuple[RunFact, ...], tuple[GoingOn, ...], Sequence[Row[*tuple[Any, ...]]]]:
@@ -317,10 +344,10 @@ async def _runs(
         replace(
             fact,
             overtaken_by=overtaken.get(fact.id),
-            redone_by=tuple(r.id for r in backfills[row.key] if redoes(r, row, standing[row.key])),
+            redone_by=tuple(r.id for r in backfills[row.key] if redoes(r, row, routes[row.key])),
             met=_met(row.id, backfills[row.key], published) if row.route is None else None,
-            again=_again(row, standing[row.key], at),
-            work=_work(row, standing[row.key]),
+            again=_again(row, routes[row.key], at),
+            work=_work(row, routes[row.key]),
         )
         if fact.kind is RunKind.BACKFILL and not fact.corrects
         else replace(fact, overtaken_by=overtaken.get(fact.id))
@@ -386,11 +413,23 @@ async def _missed(
             continue
         schedule = source.config.schedule
         due = _due(schedule.cron, schedule.timezone, max(first, at - LOOK_BACK), at - GRACE)
-        daily = {r.started_at for r in rows if r.key == source.key and r.kind in DAILY}
+        # One that was started by hand says only when it ends whether it read all the days.
+        daily = {
+            r.started_at
+            for r in rows
+            if r.key == source.key
+            and (
+                r.kind is RunKind.SCHEDULED
+                or (r.kind in DAILY and r.finished_at is not None and not r.late)
+            )
+        }
         published = {
             run.published
             for run in runs
-            if run.source == source.key and run.kind in DAILY and run.published is not None
+            if run.source == source.key
+            and run.kind in DAILY
+            and run.published is not None
+            and not run.late
         }
         found += missed_runs(source.key, due, daily, published, at)
     return tuple(found), frozenset(firsts)
@@ -578,13 +617,13 @@ async def collect(
 ) -> Facts:
     """Read everything about the period from the tables."""
     by_key: Mapping[str, RegisteredSource] = {source.key: source for source in sources}
-    standing = {key: _standing(source) for key, source in by_key.items()}
+    routes = {key: _Routes.of(source) for key, source in by_key.items()}
     live = clock() - at < LIVE
     async with sessions() as session:
         await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
         # For this transaction only (`true`): the connection goes back to a pool of runs.
         await session.execute(select(func.set_config("statement_timeout", str(TIMEOUT_MS), True)))
-        runs, going_on, rows = await _runs(session, by_key, at, standing, live=live)
+        runs, going_on, rows = await _runs(session, by_key, at, routes, live=live)
         missed, scheduled = await _missed(session, by_key.values(), rows, runs, at)
         missing = await _missing(session, runs, at)
         incidents = await session.scalars(

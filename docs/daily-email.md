@@ -26,8 +26,9 @@ The owner picked this layout from two mockups on 2026-12-31. From top to bottom:
    daily yet, red needs the owner. Red lines are last.
 3. **Needs you:** at most three problems, each with what to do: a command or a link. The commands are typed on
    the server, in the app's folder, and are whole: short ones run in the worker, and long collections in a
-   container of their own, as in [operations §2](operations.md#2-deploying-and-upgrading). They are made in
-   `src/lawc/digest/commands.py`. Any others are in the list
+   container of their own, as in [operations §2](operations.md#2-deploying-and-upgrading). That container has no
+   name, so a second try works too. They are made in `src/lawc/digest/commands.py`. Where the work may not be
+   needed, a second command closes the run: "If nobody needs it:". Any others are in the list
    below, as "Unresolved, needs you".
 4. **Problems** (or "Also"): the rest, open ones first.
 
@@ -61,6 +62,7 @@ when it tells that one too.
 
 | Problem | Resolved when | Needs the owner |
 | --- | --- | --- |
+| Any run below that was not published | also when the owner closes it: "Closed by you", with the reason, in the next email only | no |
 | A held run | it is released, or a later run published the same days | yes |
 | A rejected or failed daily run, or run by hand | a later one is published | yes, unless another daily run is going on |
 | A daily run that was cancelled | one was published that day or later | no |
@@ -73,16 +75,22 @@ when it tells that one too.
 | An incident | it is healed | when the repair agent proposed a fix, gave up or is off |
 | Any other alert | it stops | as its rule says (`RULES` in `problems.py`) |
 
+- **A daily run that was started by hand from a later day** (`lawc run --since`) resolves nothing: it did not
+  read all the days.
 - **"The same work"** is what the tables can show: the later run took the same route over at least the same days or
-  documents. The routes that read everything in force always count, since
+  documents. A run without `--route` has the source's daily route in its row; it counts as the only route that
+  backfills, where a source has one. The routes that read everything in force always count, since
   they ignore the days.
 - **A one-time collection that was killed** stores nothing about its work, so it stays until the owner closes it.
   The email has the command and what there is to compare with. After a rerun with `--reuse-run` that is how many
   of its files the rerun met; else the three largest one-time collections published since. While another run of
   the source is going on, `lawc runs cancel` is refused, so the email says to wait.
-- **A correction** is not resolved by a later one: the tables do not keep which documents each was about.
-- **What no command closes** stays in: `lawc runs cancel` refuses a run that has a verdict. That is a rejected
-  one-time collection that nobody wants, and a correction that was held or rejected and then made again.
+- **A correction** is not resolved by a later one: the tables do not keep which documents each was about. Held
+  corrections of one source are one line, with the commands in the order in which they can be released.
+- **What nobody needs** the owner closes with `lawc runs close`. The email has that command, except while a run
+  of the source is going on, since the command is then refused. The alerts "run held for review",
+  "run quarantined" and "source blocked" do not see it: such an alert has a line that says so until a later run is
+  judged, and that line needs nobody.
 - **An incident** takes in the daily runs that it is about. A one-time collection keeps its own line and command.
 - **"Nothing published for 36 hours"** is told by another line only when that one is about a daily run since
   which nothing was published.
@@ -97,7 +105,9 @@ when it tells that one too.
   The board always looks at the last day only.
 - **The email is as of 11:00.** What happens later is in the next one, also when this one is sent late.
 - **A release has no time of its own** in the tables. The email uses the time that its changes carry, which is
-  when publishing started. So it can be earlier than the end of the alert.
+  when publishing started. So it can be earlier than the end of the alert. When a release may still have been
+  going on at the last email, the next one tells it. That is an estimate from its number of documents, so a large
+  release of the hours before 11:00 can be told twice.
 
 ## 5. How it is sent
 

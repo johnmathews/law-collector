@@ -56,6 +56,12 @@ class RunFact:
     """The run whose stored files it read again."""
     whole: bool = False
     """It read all of them again (`lawc reparse --all`), not only those that had failed."""
+    late: bool = False
+    """It was started by hand from a later moment than its own start, so it did not read all days
+    since the last run."""
+    closed: datetime | None = None
+    """When a person said that nobody needs its work (`lawc runs close`)."""
+    closed_why: str = ""
     unreachable: bool = False
     """It failed because the portal gave an error or no answer."""
     overtaken_by: int | None = None

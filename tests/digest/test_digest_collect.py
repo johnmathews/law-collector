@@ -1,7 +1,8 @@
 """What the email reads from the tables, as of one moment."""
 
+import shlex
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -9,6 +10,8 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from lawc import cli
+from lawc.collectors.base import CollectsNamedWorks
 from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.db.models import (
     ChangeEvent,
@@ -27,7 +30,7 @@ from lawc.db.models.healer import Incident, IncidentState
 from lawc.digest.collect import (
     NAMES,
     _again,
-    _standing,
+    _Routes,
     _work,
     collect,
     missed_runs,
@@ -37,9 +40,13 @@ from lawc.digest.collect import (
 from lawc.digest.commands import lawc
 from lawc.digest.facts import Alerts, Facts
 from lawc.digest.problems import problems
+from lawc.digest.view import build
+from lawc.pipeline.publish import release_run
 from lawc.pipeline.verdicts import CORRECTS
+from lawc.runs.close import CLOSED
 from lawc.runs.locking import source_lock
 from lawc.runs.reparse import REPARSE_OF
+from lawc.runs.service import STARTS_LATE, check_arguments
 
 if TYPE_CHECKING:
     from tests.digest.digest_helpers import AT, HOST, SINCE
@@ -212,6 +219,7 @@ async def test_a_rerun_counts_when_it_was_published(
     assert run.met == (good, 9, 9) and run.redone_by == ()
 
 
+ROUTES = _Routes(frozenset({"now"}), frozenset({"dates", "other", "now"}))
 KILLED = {"route": None, "window": None}
 
 
@@ -262,17 +270,17 @@ def _row(number: int, **more: Any) -> Any:
 def test_whether_a_later_backfill_did_the_same_work(
     run: dict[str, Any], later: dict[str, Any], same: bool
 ) -> None:
-    assert redoes(_row(2, **later), _row(1, **run), {"now"}) is same
-    assert not redoes(_row(1, **later), _row(2, **run), {"now"})
+    assert redoes(_row(2, **later), _row(1, **run), ROUTES) is same
+    assert not redoes(_row(1, **later), _row(2, **run), ROUTES)
 
 
 async def test_the_work_of_a_backfill_and_the_command_that_does_it_again(
     sessions: Sessions, source: RegisteredSource, source_id: int
 ) -> None:
-    january = {"route": "feed", "window": ["2026-01-01", "2026-01-31"]}
+    january = {"route": "all", "window": ["2026-01-01", "2026-01-31"]}
     bad = {"kind": RunKind.BACKFILL, "verdict": RunVerdict.QUARANTINED}
     first = await _run(sessions, source_id, 30, stats=january, **bad)
-    works = {"route": "feed", "window": None, "works": ["a", "b", "c d"]}
+    works = {"route": "all", "window": None, "works": ["a", "b", "c d"]}
     named = await _run(sessions, source_id, 28, stats=works, **bad)
     killed = await _run(sessions, source_id, 26, **bad | {"verdict": None})
     last = await _run(
@@ -287,24 +295,102 @@ async def test_the_work_of_a_backfill_and_the_command_that_does_it_again(
     }
     # It met 99 of the 100, and 4 that had changed since: of 103.
     assert found[killed].met == (last, 103, 103) and found[first].met is None
-    start = "daily --route feed"
+    start = "daily --route all"
     assert found[first].again == f"{start} --from 2026-01-01 --to 2026-01-31"
     assert found[named].again == f"{start} --works a b 'c d'"
     assert found[killed].again == ""
-    assert found[last].work == "feed, 2026-01-01 to 2026-01-31" and found[killed].work == ""
-    assert found[named].work == "feed, 3 named works"
+    assert found[last].work == "all, 2026-01-01 to 2026-01-31" and found[killed].work == ""
+    assert found[named].work == "all, 3 named works"
 
 
 def test_a_route_that_reads_what_is_in_force_is_asked_for_today() -> None:
     eu = next(source for source in Registry.discover() if source.key == "eu_cellar")
-    standing = _standing(eu)
-    assert "sparql-consolidated-in-force" in standing and "sparql-oj-by-date" not in standing
+    routes = _Routes.of(eu)
+    assert "sparql-consolidated-in-force" in routes.standing
+    assert "sparql-oj-by-date" in routes.backfill - routes.standing
     row = _row(1, key="eu_cellar", route="sparql-acts-in-force")
-    assert _again(row, standing, AT).endswith("--from 2026-12-29 --to 2026-12-29")
-    assert _work(row, standing) == "sparql-acts-in-force"
+    assert _again(row, routes, AT).endswith("--from 2026-12-29 --to 2026-12-29")
+    assert _work(row, routes) == "sparql-acts-in-force"
     many = _row(1, works=[str(n) for n in range(11)])
-    assert _again(many, standing, AT) == "eu --route dates --works ID"
-    assert _work(_row(1, works=["a"]), standing) == "dates, 1 named work"
+    assert _again(many, ROUTES, AT) == "eu --route dates --works ID"
+    assert _work(_row(1, works=["a"]), ROUTES) == "dates, 1 named work"
+
+
+REGISTRY = Registry.discover()
+WINDOW = (date(2025, 12, 16), date(2026, 6, 15))
+WORK = "073cdea4-7056-4a11-be6d-fdeea2993000"
+
+
+@pytest.mark.parametrize("source", list(REGISTRY), ids=lambda one: one.key)
+def test_lawc_takes_the_command_that_starts_a_backfill_again(source: RegisteredSource) -> None:
+    """Whatever route its row has: one started without `--route` has the source's daily route."""
+    routes = _Routes.of(source)
+    days = [day.isoformat() for day in WINDOW]
+    rows = [
+        _row(1, key=source.key, route=check_arguments(source, RunKind.BACKFILL, None, WINDOW, name))
+        for name in (None, *sorted(routes.backfill))
+    ]
+    if isinstance(source.create(), CollectsNamedWorks):
+        rows.append(_row(1, key=source.key, route="sparql", window=None, works=[WORK]))
+    for row in rows:
+        row.window = row.window and days
+        args = cli._parser().parse_args(["backfill", *shlex.split(_again(row, routes, AT))])
+        window = (args.start, args.end) if args.works is None else None
+        chosen = check_arguments(source, RunKind.BACKFILL, None, window, args.route, args.works)
+        assert chosen == row.route
+
+
+@pytest.mark.parametrize(("key", "route"), [("nl_op", "sru"), ("nl_bwb", "sru-all")])
+def test_a_backfill_without_a_route_reads_the_only_one_that_backfills(key: str, route: str) -> None:
+    routes = _Routes.of(REGISTRY.get(key))
+    without, named = _row(1, key=key, route="events"), _row(2, key=key, route=route)
+    assert redoes(named, without, routes) and _work(without, routes).startswith(f"{route}, ")
+    assert redoes(_row(3, key=key, route="events"), named, routes)
+    # The EU has four such routes, so the tables cannot tell.
+    eu = _Routes.of(REGISTRY.get("eu_cellar"))
+    assert not redoes(_row(2, route="sparql"), _row(1, route="feed"), eu)
+
+
+async def test_a_run_that_a_person_closed_and_one_that_starts_late(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    def closed(ago: float) -> dict[str, Any]:
+        at = (AT - ago * HOUR).isoformat()
+        return {CLOSED: {"by": "operator", "reason": "a trial", "at": at}}
+
+    held = {"verdict": RunVerdict.HELD}
+    await _run(sessions, source_id, 30, stats=closed(2), **held)
+    await _run(sessions, source_id, 28, stats=closed(-1), **held)  # after this email
+    await _run(sessions, source_id, 4, stats={STARTS_LATE: True})
+    facts = await _read(sessions, source)
+    assert [run.closed for run in facts.runs] == [AT - 2 * HOUR, None, None]
+    assert [run.closed_why for run in facts.runs] == ["a trial", "", ""]
+    assert [run.late for run in facts.runs] == [False, False, True]
+
+
+async def test_corrections_are_released_in_the_order_of_the_email(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    """With the real `release_run`, which refuses a correction once a newer one is published."""
+    stats = {CORRECTS: {"documents": 9}}
+    reason = "{} of 46900 published works changed or withdrawn (2%): a person looks first"
+    for ago in (6, 5, 4):
+        await _run(
+            sessions,
+            source_id,
+            ago,
+            kind=RunKind.BACKFILL,
+            verdict=RunVerdict.HELD,
+            verdict_reason=reason.format(int(ago * 100)),
+            stats=stats,
+        )
+    email = build(await _read(sessions, source))
+    (item,) = (item for item in email.needs if "correction" in item.title)
+    assert item.text.startswith(
+        "Run 1 changes 600 documents, run 2 changes 500 documents and run 3"
+    )
+    released = [await release_run(sessions, int(command.split()[-1])) for command in item.commands]
+    assert [outcome.verdict for outcome in released] == [RunVerdict.PUBLISHABLE] * 3
 
 
 # --- daily runs that never came ---------------------------------------------------- #
@@ -333,6 +419,11 @@ async def test_a_daily_run_that_did_not_start(
     assert facts.scheduled == {"daily"}
     (miss,) = facts.missed
     assert (miss.due, miss.ended) == (AT - 4.5 * HOUR, None)
+    await _run(sessions, source_id, 2, kind=RunKind.MANUAL, stats={STARTS_LATE: True})
+    (miss,) = (await _read(sessions, source)).missed
+    assert miss.ended is None  # that one read the last days only
+    await _run(sessions, source_id, 1, kind=RunKind.MANUAL)
+    assert (await _read(sessions, source)).missed == ()
     off = replace(source, config=source.config.model_copy(update={"enabled": False}))
     assert (await _read(sessions, off)).missed == ()
 

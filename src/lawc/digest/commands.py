@@ -15,17 +15,16 @@ def lawc(*words: str) -> str:
     return f"{COMPOSE} exec worker lawc {shlex.join(words)}"
 
 
-def backfill(run_id: int, arguments: str) -> str:
-    """A run of hours, in a container of its own: a deploy stops one in the worker. The name has the
-    number of the run that it makes up for, since a container that ended keeps its name."""
-    return f"{COMPOSE} run --detach --name lawc-backfill-{run_id} worker backfill {arguments}"
+def backfill(arguments: str) -> str:
+    """A run of hours, in a container of its own: a deploy stops one in the worker. It has no name,
+    since a container that ended keeps its name and a second try would be refused."""
+    return f"{COMPOSE} run --detach worker backfill {arguments}"
 
 
 def correct(source: str) -> str:
     """A correction of the documents that `documents.txt` names."""
     return (
-        f"{COMPOSE} run --rm --name lawc-correct "
-        '-v "$PWD/documents.txt:/documents.txt:ro" '
+        f'{COMPOSE} run --rm -v "$PWD/documents.txt:/documents.txt:ro" '
         f"worker reparse {shlex.quote(source)} --expressions /documents.txt"
     )
 
@@ -33,7 +32,12 @@ def correct(source: str) -> str:
 def reread(source: str, run_id: int, *, whole: bool) -> str:
     """Reads the stored files of a run again: all of them, or only those that could not be read."""
     words = ["reparse", source, "--run", str(run_id), *(["--all"] if whole else [])]
-    return f"{COMPOSE} run --rm --name lawc-reparse worker {shlex.join(words)}"
+    return f"{COMPOSE} run --rm worker {shlex.join(words)}"
+
+
+def close(run_id: int) -> str:
+    """Says that nobody needs the work of a run that was not published."""
+    return lawc("runs", "close", str(run_id), "--reason", "not needed")
 
 
 def on_the_server(command: str) -> bool:

@@ -62,6 +62,19 @@ RUNS: dict[str, tuple[RunFact, ...]] = {
         run(2, V.HELD, 4, kind=K.BACKFILL, rereads=1, whole=True),
     ),
     "released": (run(1, V.PUBLISHABLE, 4, released=True, published=AT - 2 * HOUR),),
+    "held, and closed": (run(1, V.HELD, 4, closed=AT - 2 * HOUR),),
+    "rejected, and closed": (run(1, V.QUARANTINED, 4, closed=AT - 2 * HOUR),),
+    "blocked, and closed long after": (
+        run(1, V.BLOCKED, 90, kind=K.BACKFILL, closed=AT - 2 * HOUR),
+        run(2, V.HELD, 4),
+    ),
+    "rejected, then one that started late": (
+        run(1, V.QUARANTINED, 4),
+        run(2, V.PUBLISHABLE, 2, kind=K.MANUAL, late=True),
+    ),
+    "corrections held": tuple(
+        run(n, V.HELD, 6 - n, kind=K.BACKFILL, corrects=True) for n in (1, 2)
+    ),
     "killed": (run(1, None, 4, status=RunStatus.FAILED),),
     "cancelled": (run(1, None, 4, status=RunStatus.CANCELLED),),
 }
@@ -95,6 +108,7 @@ SAID = {
         "daily run held for review",
         "run held for review",
         "read its files again and was held for review",
+        "correction of published documents held for review (2 times)",
     },
     "incident unhealed": {"The repair agent could not repair it.", RULES["incident unhealed"].what},
     "fix proposed": {"The repair agent proposes a fix.", RULES["fix proposed"].what},
@@ -124,6 +138,8 @@ def _tells(problem: Problem, rule: str, runs: tuple[RunFact, ...]) -> bool:
             if r.kind is not K.BACKFILL and r.ended > max(good, default=r.ended - HOUR)
         }
         return problem.needs and (problem.what == RULES[rule].what or bool(problem.runs & since))
+    if any(r.closed for r in runs) and problem.what == "alert about a run that you closed":
+        return True
     return problem.what in SAID[rule] or any(words in problem.text for words in SAID[rule])
 
 
@@ -165,7 +181,7 @@ def test_a_closed_portal_needs_the_owner_whatever_runs(kind: RunKind) -> None:
 def test_no_run_that_goes_on_is_known_to_do_the_work_of_a_backfill(kind: RunKind) -> None:
     bad = run(1, V.QUARANTINED, 20, kind=K.BACKFILL, again="x")
     (problem,) = problems(facts(bad, going_on=(GoingOn("daily", kind, AT - HOUR),)))
-    assert problem.needs and problem.command == backfill(1, "x")
+    assert problem.needs and problem.command == backfill("x")
     assert "going on now has ended" in problem.text
     assert ("unless that one does" in problem.text) is (kind is K.BACKFILL)
 
@@ -233,8 +249,8 @@ def test_work_that_is_not_done_is_never_hidden() -> None:
     }
     commands = {
         "daily held": lambda n: lawc("release", str(n)),
-        "backfill rejected": lambda n: backfill(n, f"x {n}"),
-        "backfill refused": lambda n: backfill(n, f"x {n}"),
+        "backfill rejected": lambda n: backfill(f"x {n}"),
+        "backfill refused": lambda n: backfill(f"x {n}"),
         "backfill killed": lambda n: lawc("runs", "cancel", str(n)),
     }
     states = [None, *((state, None) for state in S if state is not S.HEALED), (S.HEALED, AT - HOUR)]

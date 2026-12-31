@@ -46,6 +46,9 @@ class Item:
     text: str
     commands: tuple[str, ...]
     """What to type or to open, each to be copied on its own."""
+    other_text: str = ""
+    others: tuple[str, ...] = ()
+    """The same for when nobody needs the work."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,13 +108,18 @@ def _when(problem: Problem, at: datetime) -> str:
 def _item(problem: Problem, at: datetime, *, below: bool = False) -> Item:
     # At the top the heading says that it needs the owner. Below, colour alone would.
     low = below and problem.needs
+    status = "Unresolved, needs you" if low else "Unresolved"
+    if problem.resolved:
+        status = "Closed by you" if problem.closed else "Resolved"
     return Item(
         title=f"{problem.name}: {problem.what}",
-        status="Resolved" if problem.resolved else "Unresolved, needs you" if low else "Unresolved",
+        status=status,
         red=problem.needs,
         when=_when(problem, at),
         text=problem.text,
         commands=tuple(problem.command.splitlines()),
+        other_text=problem.other_text if problem.other else "",
+        others=tuple(problem.other.splitlines()),
     )
 
 

@@ -9,7 +9,7 @@ import pytest
 
 from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.db.models.healer import IncidentState
-from lawc.digest.commands import backfill, correct, lawc, reread
+from lawc.digest.commands import backfill, close, correct, lawc, reread
 from lawc.digest.facts import (
     SOME,
     AlertFact,
@@ -19,6 +19,7 @@ from lawc.digest.facts import (
     IncidentFact,
     MissedRun,
     MissingDocument,
+    RunFact,
     SourceInfo,
 )
 from lawc.digest.problems import RULES, SERVER_RULES, Problem, problems
@@ -96,7 +97,7 @@ def test_only_a_run_that_did_its_work_resolves_a_backfill() -> None:
     others = (run(2, V.PUBLISHABLE, 5, kind=K.BACKFILL), run(3, V.PUBLISHABLE, 4))
     problem = only(facts(bad, *others))
     assert problem.needs and not problem.daily
-    assert problem.command == backfill(1, again)
+    assert problem.command == backfill(again)
     redone = replace(bad, redone_by=(2,))
     resolved = only(facts(redone, *others))
     assert resolved.ended == AT - 5 * HOUR
@@ -111,7 +112,7 @@ def test_only_a_run_that_did_its_work_resolves_a_backfill() -> None:
 def test_a_rejected_run_is_resolved_when_all_its_files_are_read_again() -> None:
     first = run(1, V.QUARANTINED, 40, kind=K.BACKFILL, again="x")
     part = run(2, V.PUBLISHABLE, 30, kind=K.BACKFILL, rereads=1)
-    assert only(facts(first, part)).command == backfill(1, "x")  # the rest is still not there
+    assert only(facts(first, part)).command == backfill("x")  # the rest is still not there
     every = run(3, V.PUBLISHABLE, 5, kind=K.BACKFILL, rereads=1, whole=True)
     problem = only(facts(first, part, every))
     assert (problem.what, problem.ended) == ("one-time collection rejected", every.published)
@@ -128,7 +129,7 @@ def test_a_second_reading_is_in_the_line_of_the_run_that_it_reads() -> None:
     bad = run(2, V.QUARANTINED, 20, kind=K.BACKFILL, rereads=1, whole=True)
     fired = alert("run quarantined", 19.9, source="daily")
     problem = only(facts(first, bad, alerts=(fired,)))
-    assert problem.needs and problem.command == backfill(1, "x") and problem.began == first.ended
+    assert problem.needs and problem.command == backfill("x") and problem.began == first.ended
     assert "Run 2 read its files again and was not published either." in problem.text
     good = run(3, V.PUBLISHABLE, 5, kind=K.BACKFILL, rereads=1, whole=True)
     assert only(facts(first, bad, good)).ended == good.published
@@ -200,7 +201,7 @@ def test_only_a_run_without_a_verdict_is_closed_by_hand() -> None:
     # `lawc runs cancel` refuses a run that was judged.
     problem = only(facts(run(7, V.QUARANTINED, 4, kind=K.BACKFILL)))
     assert problem.needs and "what run 7 had to collect" in problem.text
-    assert problem.command == backfill(7, "daily --from DATE --to DATE")
+    assert problem.command == backfill("daily --from DATE --to DATE")
 
 
 def test_the_owner_sees_which_collections_came_after_one_that_was_killed() -> None:
@@ -240,12 +241,12 @@ def test_of_many_killed_runs_three_commands_are_there() -> None:
 def test_works_that_are_too_many_to_name_are_asked_for() -> None:
     again = f"daily --route sparql --works {SOME}"
     problem = only(facts(run(3, V.QUARANTINED, 4, kind=K.BACKFILL, again=again)))
-    assert problem.command == backfill(3, again) and "in place of ID" in problem.text
+    assert problem.command == backfill(again) and "in place of ID" in problem.text
 
 
 def test_backfills_with_other_work_are_not_one_line() -> None:
     both = [run(n, V.QUARANTINED, 9 - n, kind=K.BACKFILL, again=f"x {n}") for n in (1, 2)]
-    assert {p.command for p in problems(facts(*both))} == {backfill(1, "x 1"), backfill(2, "x 2")}
+    assert {p.command for p in problems(facts(*both))} == {backfill("x 1"), backfill("x 2")}
 
 
 def test_a_backfill_that_the_portal_refused_still_has_its_work_to_do() -> None:
@@ -256,7 +257,7 @@ def test_a_backfill_that_the_portal_refused_still_has_its_work_to_do() -> None:
     for known in (True, False):
         problem = only(facts(refused, good, closed_known=known))
         assert problem.what == "one-time collection refused by the portal"
-        assert problem.command == backfill(1, "x") and problem.needs and not problem.daily
+        assert problem.command == backfill("x") and problem.needs and not problem.daily
     assert only(facts(replace(refused, redone_by=(2,)), good)).resolved
 
 
@@ -300,6 +301,131 @@ def test_a_refusal_needs_the_owner_while_the_portal_is_closed() -> None:
     assert not opened.needs and "open again" in opened.text
     # For a day long ago nobody knows whether it was closed: say the worse.
     assert only(facts(refused, closed_known=False)).needs
+
+
+def test_what_nobody_needs_can_be_closed() -> None:
+    rejected = run(1, V.QUARANTINED, 40, kind=K.BACKFILL, again="x")
+    gone = run(2, V.HELD, 40, kind=K.BACKFILL, corrects=True, overtaken_by=9)
+    for bad in (rejected, replace(rejected, verdict=V.BLOCKED), run(3, V.HELD, 5), gone):
+        problem = only(facts(bad))
+        assert problem.other == close(bad.id) and problem.other_text == "If nobody needs it:"
+        # `lawc runs close` takes the lock that the run going on holds.
+        going = (GoingOn("daily", K.BACKFILL, AT - HOUR),)
+        assert only(facts(bad, going_on=going)).other == ""
+        closed = replace(bad, closed=AT - 2 * HOUR, closed_why="a trial")
+        problem = only(facts(closed))
+        assert problem.closed and problem.ended == AT - 2 * HOUR and not problem.needs
+        assert problem.text.endswith("Your reason: a trial") and problem.command == ""
+        assert problems(facts(replace(closed, closed=SINCE - HOUR))) == []
+    # A daily run needs no closing: the next one does its work.
+    assert only(facts(run(4, V.QUARANTINED, 5))).other == ""
+    # Its work was done before it was closed, and one that was closed is released after all.
+    done = replace(rejected, redone_by=(9,), closed=AT - HOUR), run(9, V.PUBLISHABLE, 5)
+    assert not only(facts(*done)).closed
+    released = run(5, V.PUBLISHABLE, 40, released=True, published=AT - HOUR, closed=AT - 3 * HOUR)
+    assert only(facts(released)).text.endswith("You released it.")
+
+
+@pytest.mark.parametrize(
+    ("rule", "verdict"),
+    [
+        ("run held for review", V.HELD),
+        ("run quarantined", V.QUARANTINED),
+        ("source blocked", V.BLOCKED),
+    ],
+)
+def test_the_alert_about_a_run_that_was_closed_is_explained(rule: str, verdict: RunVerdict) -> None:
+    shut = run(5, verdict, 40, kind=K.BACKFILL, closed=AT - 2 * HOUR, closed_why="a trial")
+    fires = (alert(rule, 39, source="daily"),)
+    for closed in (AT - 2 * HOUR, SINCE - HOUR):  # in this email, and in an earlier one
+        found = problems(facts(replace(shut, closed=closed), alerts=fires))
+        (line,) = (problem for problem in found if not problem.resolved)
+        assert line.text == "You closed run 5. The alert stops when a later run is judged."
+        assert line.what == "alert about a run that you closed"
+        assert not line.needs and line.command == ""
+    # A later run that failed too is what the alert is about.
+    found = problems(facts(shut, run(6, verdict, 3, kind=K.BACKFILL), alerts=fires))
+    assert [problem.runs for problem in found if not problem.resolved] == [{6}]
+
+
+def test_a_missed_run_waits_for_the_daily_run_that_is_going_on() -> None:
+    miss = (MissedRun("daily", AT - 4 * HOUR, None),)
+    for kind, needs in ((K.MANUAL, False), (K.BACKFILL, True)):
+        going = (GoingOn("daily", kind, AT - HOUR),)
+        problem = only(facts(missed=miss, going_on=going))
+        assert not problem.resolved and problem.needs is needs
+
+
+def test_closing_a_second_reading_or_the_run_that_it_reads() -> None:
+    first = run(1, V.QUARANTINED, 90, kind=K.BACKFILL, again="x")
+    held = run(2, V.HELD, 20, kind=K.BACKFILL, rereads=1, whole=True)
+    assert only(facts(first, held)).other.splitlines() == [close(2), close(1)]
+    shut = replace(held, closed=AT - HOUR)
+    problem = only(facts(first, shut))
+    assert problem.command == backfill("x") and "read its files again" not in problem.text
+    assert only(facts(replace(first, closed=AT - HOUR), held)).closed
+
+
+def test_a_backfill_whose_publish_died_has_its_work_in_its_row() -> None:
+    died = run(1, None, 40, kind=K.BACKFILL, again="x")
+    problem = only(facts(died))
+    assert problem.command == backfill("x") and "not recorded" not in problem.text
+    assert problem.other == lawc("runs", "cancel", "1")
+
+
+def test_held_corrections_are_released_the_oldest_first() -> None:
+    reason = "{} of 46900 published works changed or withdrawn (2%): a person looks first"
+    held = [
+        run(n, V.HELD, 10 - n, kind=K.BACKFILL, corrects=True, reason=reason.format(n * 1000))
+        for n in (1, 2, 3)
+    ]
+    problem = only(facts(*held))
+    assert problem.what == "correction of published documents held for review (3 times)"
+    assert problem.command.splitlines() == [lawc("release", n) for n in "123"]
+    assert problem.text == (
+        "Run 1 changes 1,000 documents, run 2 changes 2,000 documents and run 3 changes 3,000 "
+        "documents. Look at the changes of each, then release them in this order. After a newer "
+        "one, an older one is refused:"
+    )
+    assert problem.other == close(1) and "This closes the first" in problem.other_text
+    late = run(9, V.HELD, 5, kind=K.BACKFILL, corrects=True, overtaken_by=10)
+    assert len(problems(facts(*held, late))) == 2  # that one can no longer be released
+
+
+def test_a_release_that_went_on_during_the_last_email_is_told() -> None:
+    def released(documents: int) -> RunFact:
+        """It started ten minutes before the last email."""
+        out = SINCE - HOUR / 6
+        return run(1, V.PUBLISHABLE, 30, released=True, published=out, documents=documents)
+
+    problem = only(facts(released(14_666)))
+    assert problem.ended == SINCE - HOUR / 6 and problem.text.endswith("You released it.")
+    assert problems(facts(released(37))) == []  # done in seconds, so the last one had it
+
+
+@pytest.mark.parametrize("verdict", [V.HELD, V.QUARANTINED, V.BLOCKED])
+@pytest.mark.parametrize("kind", [K.SCHEDULED, K.BACKFILL])
+def test_an_alert_that_starts_again_later_is_about_the_same_run(
+    verdict: RunVerdict, kind: RunKind
+) -> None:
+    rule = {V.HELD: "run held for review", V.QUARANTINED: "run quarantined"}.get(
+        verdict, "source blocked"
+    )
+    fired = (alert(rule, 20, source="daily"),)
+    assert only(facts(run(1, verdict, 76, kind=kind, again="x"), alerts=fired)).runs == {1}
+    newer = run(2, V.PUBLISHABLE, 30, kind=K.BACKFILL)
+    # A held run still waits. Any other alert is then about something else.
+    found = problems(facts(run(1, verdict, 76, kind=kind, again="x"), newer, alerts=fired))
+    assert len(found) == (1 if verdict is V.HELD else 2)
+
+
+def test_a_run_that_did_not_read_all_days_resolves_no_other() -> None:
+    late = run(2, V.PUBLISHABLE, 3, kind=K.MANUAL, late=True)
+    for bad in (run(1, V.QUARANTINED, 4), run(1, V.BLOCKED, 4)):
+        assert not only(facts(bad, late)).resolved
+        assert only(facts(bad, late, run(3, V.PUBLISHABLE, 2))).ended == AT - 2 * HOUR
+    cancelled = run(1, None, 4, status=RunStatus.CANCELLED)
+    assert not only(facts(cancelled, late)).resolved
 
 
 def test_a_refused_daily_run_is_resolved_by_a_daily_run() -> None:

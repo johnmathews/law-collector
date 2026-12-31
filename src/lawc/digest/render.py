@@ -49,14 +49,18 @@ def _item(item: Item, *, last: bool) -> str:
         f"{escape(item.status)}</span></div>",
         f'<div style="font-size:13px;color:{GREY};">{escape(item.when)}</div>',
     ]
-    if item.text:
-        parts.append(f'<div style="font-size:14px;">{escape(item.text)}</div>')
-    for command in item.commands:
-        parts.append(
+    for words, commands, space in (
+        (item.text, item.commands, 0),
+        (item.other_text, item.others, 6),
+    ):
+        if words:
+            parts.append(f'<div style="font-size:14px;margin:{space}px 0 0;">{escape(words)}</div>')
+        parts += [
             f'<div style="margin:4px 0 0;"><code style="font-size:13px;background:{CODE};'
             "padding:2px 6px;border-radius:3px;overflow-wrap:anywhere;word-break:break-word;"
             f'">{escape(command)}</code></div>'
-        )
+            for command in commands
+        ]
     return f'<tr><td style="padding:0 0 {0 if last else 14}px;">{"".join(parts)}</td></tr>'
 
 
@@ -92,7 +96,8 @@ def html(email: Email) -> str:
 
 def _text_item(item: Item) -> str:
     lines = [f"{item.title} [{item.status}]", f"  {item.when}"]
-    lines += [f"  {line}" for line in (item.text, *item.commands) if line]
+    said = (item.text, *item.commands, item.other_text, *item.others)
+    lines += [f"  {line}" for line in said if line]
     return "\n".join(lines)
 
 

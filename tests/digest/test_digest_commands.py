@@ -8,7 +8,16 @@ from typing import TYPE_CHECKING
 from lawc import cli
 from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.db.models.healer import IncidentState
-from lawc.digest.commands import COMPOSE, WHERE, backfill, correct, lawc, on_the_server, reread
+from lawc.digest.commands import (
+    COMPOSE,
+    WHERE,
+    backfill,
+    close,
+    correct,
+    lawc,
+    on_the_server,
+    reread,
+)
 from lawc.digest.facts import SOME, AlertFact, ClosedPortal, Facts, IncidentFact, MissedRun
 from lawc.digest.problems import RULES, SERVER_RULES, problems
 from lawc.digest.render import html, text
@@ -28,14 +37,15 @@ def _runbook() -> str:
     """Section 2 of the runbook, with each command on one line."""
     whole = (REPO / "docs" / "operations.md").read_text(encoding="utf-8")
     section = whole[whole.index("\n## 2. ") : whole.index("\n## 3. ")]
-    return re.sub(r" \\\n\s+", " ", section)
+    section = re.sub(r" \\\n\s+", " ", section)
+    # The email's commands have no container name: a second try with the same one is refused.
+    return re.sub(r" --name \S+", "", section)
 
 
 def test_the_shapes_are_those_of_the_runbook() -> None:
     runbook = _runbook()
-    long = backfill(0, "<source> --from <DATE> --to <DATE>").replace("lawc-backfill-0", "NAME")
-    assert long.replace("NAME", "lawc-backfill") in runbook
-    assert lawc("runs", "cancel") in runbook
+    assert backfill("<source> --from <DATE> --to <DATE>") in runbook
+    assert lawc("runs", "cancel") in runbook and lawc("runs", "close") in runbook
     for whole in (True, False):
         assert (
             reread("SOURCE", 0, whole=whole)
@@ -81,7 +91,7 @@ def _all_commands() -> set[str]:
         command
         for day in _every_day()
         for problem in problems(day)
-        for command in problem.command.splitlines()
+        for command in (*problem.command.splitlines(), *problem.other.splitlines())
     }
 
 
@@ -127,3 +137,13 @@ def test_a_command_is_copied_in_one_piece() -> None:
         command = lawc("runs", "cancel", number)
         assert f"\n  {command}\n" in text(email)
         assert f">{command}</code>" in html(email)
+
+
+def test_both_choices_are_in_both_copies() -> None:
+    email = build(facts(run(1, V.HELD, 4)))
+    closing = close(1)
+    assert f"\n  If nobody needs it:\n  {closing}\n" in text(email)
+    assert ">If nobody needs it:</div>" in html(email) and "runs close 1" in html(email)
+    ended = build(facts(run(1, V.HELD, 40, closed=AT - HOUR, closed_why="a <trial>")))
+    assert ended.others[0].status == "Closed by you" and "runs close" not in text(ended)
+    assert "Your reason: a &lt;trial&gt;" in html(ended)

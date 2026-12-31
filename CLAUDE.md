@@ -41,6 +41,7 @@ to them.
 | `uv run lawc replay <key> [--update]` | re-parse a source's golden fixtures and compare every field |
 | `uv run lawc new-source <key>` | scaffold a source package from `collectors/_template` |
 | `uv run lawc accounts create\|set-password\|disable\|list\|demo\|prune` | subscriber accounts for the web app (`docs/web-app.md` §2) |
+| `uv run lawc digest preview [--at TIME] --out DIR` | write the daily email to files and send nothing (`docs/daily-email.md` §8) |
 | `uv run lawc keys create\|list\|revoke\|demo` | API keys from the command line (`docs/api.md` §9) |
 
 ## Layout

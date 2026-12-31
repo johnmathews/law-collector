@@ -363,6 +363,7 @@ succeeds.
 | `closed_host` | only when a host refused a request or was closed: that host. The run's staged documents stay until it is open again |
 | `stopped`, `stopped_host` | only for a run that ended early through no fault of its collector: `lock`, `database` or `pause`, and for a pause the host that asked for it. Triage counts it as passing and runs the source again, except for a backfill: that one waits for `--reuse-run` ([health §6](health.md#6-triage)) |
 | `cancelled` | only for a run cancelled by hand: `{"by": "operator", "reason", "at"}` (`lawc runs cancel`) |
+| `closed` | only for a run that was not published and that nobody needs any more: `{"by": "operator", "reason", "at"}` (`lawc runs close`) |
 
 **Progress.** `stats` is written when the run ends. Until then a run logs one INFO line
 every 1,000 discovered documents, with the failures by stage:
@@ -1031,6 +1032,7 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc reparse <key> --run N [--all]` | re-parses backfill N's parse failures from the stored raw files, with no request to the source, as a new backfill run through the pipeline, and prints its outcome as `backfill` does (section 6.1); with `--all`, every document of quarantined backfill N, its staged documents from their rows (section 6.2); exit `2` for a run it refuses, `3` while the source is busy |
 | `lawc reparse <key> --expressions FILE` | reads the published documents named in FILE again from storage, as a new run that is always held for `lawc release` (section 6.4); exit `2` for a list it refuses, `3` while the source is busy |
 | `lawc runs cancel <run_id> [--reason TEXT]` | marks a run stopped by hand `cancelled`, so the dead-publish sweep never publishes it (section 7); exit `1` while the source's run lock is held (nothing changes), `2` for an unknown run or one that already has a verdict; a run already cancelled is left as it is |
+| `lawc runs close <run_id> --reason TEXT` | says that nobody needs the work of a run that was not published, so [the daily email](daily-email.md#4-what-counts-and-when-it-is-resolved) leaves it out; writes `stats.closed` and changes nothing else ([operations §2](operations.md#2-deploying-and-upgrading)); exit `1` while the source's run lock is held, `2` for an unknown or published run or one to cancel instead; a run already closed keeps its first reason |
 | `lawc replay <key> [--case C] [--update]` | replays golden fixtures (section 4) |
 | `lawc new-source <key> [--dest DIR]` | scaffolds a source package |
 | `lawc keys create --owner O [--label L] [--quota N]` | issues an API key and prints it once; `lawc keys list` lists keys without their secrets, `lawc keys revoke <prefix>` revokes one at once ([keys from the command line](api.md#9-keys-from-the-command-line)) |
@@ -1046,8 +1048,8 @@ also prints, on stderr, why it is held and the `lawc release <run_id>` that publ
 it; a quarantined one why it is quarantined. Exit codes:
 `0` success (for `run`: the run was published or held); `1` a failed or quarantined
 run, a replay mismatch, a discovery or count that broke off, a release that could
-not publish, or a `runs cancel` while the source's run lock is held; `2` a usage error,
+not publish, or a `runs cancel` or `runs close` while the source's run lock is held; `2` a usage error,
 such as an unknown source or run id, a route that cannot count, a `lawc run` through a
-backfill-only route, a run that `release` cannot release, `runs cancel` cannot cancel
+backfill-only route, a run that `release` cannot release, `runs cancel` cannot cancel, `runs close` cannot close
 or `reparse` cannot re-parse, or that `--reuse-run` cannot reuse (the message says why and what to do); `3` the source is busy; `143` SIGTERM stopped `run`, `backfill` or `compare`. A run that a person cancelled while it ran ends with `1`. In the image the entry point is
 `python -m lawc`, so `docker compose run --rm worker run nl_bwb` works too.

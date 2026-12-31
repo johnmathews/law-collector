@@ -33,7 +33,12 @@ It follows the SRE agent's weekly email: the answer first, each problem once, an
 - **Resolved needs proof.** The second review found six ways in which a line said Resolved too early: a rerun of
   one year that closed ten, half a second reading, a correction of the old version. Each came from a rule that
   guessed. Now there is one rule, and the email says what it cannot know. The price is a line that can stay too
-  long: no command closes a run that has a verdict.
+  long.
+- **`lawc runs close` ends such a line.** It writes who closed the run and why, and nothing else, so a held run
+  can still be released. The phone alert about a run reads another figure and does not see it; the email
+  and the command say so. Changing that figure is a follow-up.
+- **The email's commands are tried, not only parsed.** The third review found two that failed: `--route` with a
+  route that cannot backfill, and corrections in an order that `lawc release` refuses.
 - **After a day without an email the next one covers it too,** up to seven days, and says so.
 - **A held run follows the dashboard's rule** (`lawc.runs.source_metrics`), so the two cannot disagree.
 
