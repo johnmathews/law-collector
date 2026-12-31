@@ -7,13 +7,13 @@ on 2026-12-31 (docs/daily-email.md section 2).
 
 from html import escape
 
-from lawc.digest.view import Email, Item, Line, State
+from lawc.digest.view import PRODUCT, Email, Item, Line, State
 
 INK, GREY, LINE = "#22211f", "#5d5a53", "#e8e4dc"
 RED, GREEN, CODE = "#b3261e", "#067647", "#f3f0e9"
 DOT = {State.OK: "#17b26a", State.NONE: "#a39a8a", State.ACT: "#d92d20"}
 FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
-FOOTER = "Sent by law-collector's daily summary."
+FOOTER = f"Sent by {PRODUCT}'s daily summary."
 MARK = {State.OK: "ok", State.NONE: "--", State.ACT: "!!"}
 
 

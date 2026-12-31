@@ -13,7 +13,7 @@
 Every day at 11:00 in Amsterdam the worker sends the owner one email about the time since the last one: every
 problem with a run, a document, an incident or an alert, once, as resolved or unresolved. A problem that is
 still open stays in until it is resolved. What needs the owner comes first. When nothing does, the subject
-says so: `[law-collector] Tue 29 Dec: Nothing needs you`. The alerts of
+says so: `[Constanto] Tue 29 Dec: Nothing needs you`. The alerts of
 [health §8](health.md#8-grafana-dashboard-and-alert-rules) still go to the phone at once.
 
 ## 2. What it looks like
@@ -158,7 +158,7 @@ The owner does this once:
    | Variable | Holds |
    | --- | --- |
    | `LAWC_DIGEST_RESEND_API_KEY` | the key |
-   | `LAWC_DIGEST_FROM` | the sender, such as `law-collector <daily@mail.example.org>`, in the verified domain |
+   | `LAWC_DIGEST_FROM` | the sender, such as `Constanto <daily@mail.example.org>`, in the verified domain |
    | `LAWC_DIGEST_TO` | one address |
    | `LAWC_DIGEST_GRAFANA_URL` | Grafana's address as the server reaches it, with its port and without a path: `http://grafana.example.lan:3000`. It must answer without a sign-in, and the server's firewall must let the request out ([operations §8](operations.md#8-owner-steps)) |
 

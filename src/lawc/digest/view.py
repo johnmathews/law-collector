@@ -15,7 +15,8 @@ from lawc.digest.problems import SERVER, Problem, problems
 
 MOST_NEEDS = 3
 """So many things that need the owner are at the top. The rest stay in the list below."""
-PREFIX = "[law-collector]"
+PRODUCT = "Constanto"
+"""The name the reader sees. The repository, the package and the alerts keep `law-collector`."""
 
 
 class State(StrEnum):
@@ -228,7 +229,7 @@ def build(facts: Facts) -> Email:
     at, since = facts.at.astimezone(AMSTERDAM), facts.since.astimezone(AMSTERDAM)
     order = list(State)
     return Email(
-        subject=f"{PREFIX} {day_name(at)}: {title}",
+        subject=f"[{PRODUCT}] {day_name(at)}: {title}",
         title=title,
         covers=_covers(since, at),
         note=_note(facts),

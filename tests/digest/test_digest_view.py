@@ -32,7 +32,7 @@ def _lines(found: Facts) -> dict[str, tuple[State, str]]:
 
 def test_a_day_with_nothing_to_do_says_so_in_its_subject() -> None:
     email = build(facts(run(1, V.PUBLISHABLE, 4.5)))
-    assert email.subject == "[law-collector] Tue 29 Dec: Nothing needs you"
+    assert email.subject == "[Constanto] Tue 29 Dec: Nothing needs you"
     assert email.covers == "Mon 28 Dec 11:00 to Tue 29 Dec 11:00 CET"
     assert (email.needs, email.others) == ((), ())
     assert [(line.state, line.name, line.text) for line in email.board] == [
@@ -40,6 +40,20 @@ def test_a_day_with_nothing_to_do_says_so_in_its_subject() -> None:
         (State.OK, "Server", "No alerts"),
         (State.NONE, "EU law", "No daily run yet"),
     ]
+
+
+def test_the_reader_sees_the_products_name_and_the_old_one_only_in_links() -> None:
+    email = build(
+        facts(
+            run(1, V.HELD, 4),
+            run(2, V.QUARANTINED, 5, source="eu"),
+            alerts=(alert("run held for review", 3), alert("source blocked", 2)),
+        )
+    )
+    assert email.subject.startswith("[Constanto] ")
+    for shown in (unescape(html(email)), text(email)):
+        assert "Sent by Constanto's daily summary." in shown
+        assert "law-collector" not in shown.replace("github.com/johnmathews/law-collector/", "")
 
 
 def test_what_needs_the_owner_is_counted_and_comes_first() -> None:

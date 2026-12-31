@@ -12,7 +12,7 @@ from lawc.digest.send import Mailbox, SendError, idempotency_key, send
 DAY = date(2026, 12, 29)
 KEY = "re_not_a_real_key"
 TO = "owner@example.test"
-MAILBOX = Mailbox(SecretStr(KEY), "law-collector <daily@example.test>", TO)
+MAILBOX = Mailbox(SecretStr(KEY), "Constanto <daily@example.test>", TO)
 
 
 async def _send(answer: httpx2.Response | Exception) -> list[httpx2.Request]:
