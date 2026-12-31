@@ -57,6 +57,12 @@ showed up that no invented example had:
   releases then. The email of that day shows both, and since W65 the gauge follows within a minute.
 - A document from a held run counted as arrived when it was downloaded, not when the run was released.
 
+## The name in the email
+
+The owner chose the product's name, Constanto, on the evening of 31 December. The subject, the footer and the
+example of a sender say it. The repository, the package, the Grafana folder and the alert titles keep
+`law-collector`, because the email finds its alerts by them.
+
 ## Still to do
 
 The Resend account, the settings on the server, the first real email and then the alert rule, each with the
