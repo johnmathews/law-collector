@@ -349,3 +349,7 @@ Verified on 2026-12-30 against Postgres 17.12 (pgvector 1.0.0) in the local stac
   argon2id hash, hex token hash, an end after the start), only the token's hash stored,
   and sign-in attempts counted for throttling (`tests/db/test_db_migrations.py`,
   `tests/accounts`)
+
+Each test process makes its own `lawc_test_<process id>_…` databases in the local Postgres and drops them when
+it ends. A run that is killed leaves them behind. The next test run drops those whose process has ended, once
+they are two hours old and not in use (`tests/db/conftest.py`, `tests/db/test_db_leftovers.py`).

@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§6: [short runs](../tests/health/test_health_short_runs.py); `parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§6: [short runs](../tests/health/test_health_short_runs.py); `parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -172,9 +172,10 @@ by page, what a run would collect of each work, and why a work is not in the lis
 eu_cellar's two in-force routes can be compared
 ([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)).
 
-A collector may implement `LooksBack`: `look_back(since)` yields the works changed since a day, in
+A collector may implement `LooksBack`: `look_back(since, may_go_on, listed)` yields the works changed since a day, in
 batches, without those its `discover` read already, and an alias that names each document's work also
-when the source moves it. The run then collects what is not stored yet
+when the source moves it. It asks `may_go_on` before each list of works, and tells `listed` how many works they
+named and which of them failed. The run then collects what is not stored yet
 (section 6.5). Only eu_cellar does.
 
 `version_of(ref)` gives a reference's start date and name from the reference alone, so the API can
@@ -816,7 +817,7 @@ all others, the one tried longest ago first.
 **It ends early** at the first of these, and the rest waits for the next run:
 
 - **1,000 documents**, about an hour at the EU's pace;
-- **90 minutes**, checked before each download;
+- **90 minutes**, checked before each download, and before each list of a source with several;
 - **10 failed downloads in a row**, an outage: each can take many seconds of retries, and the day's
   documents wait for the look-back. An answer that the file does not exist (404, 406 or 410) neither
   counts nor starts the count again.
@@ -826,7 +827,9 @@ fields and schema versions stay apart, so it can neither hide a quiet feed nor k
 the share of changed works counts, because its documents are published with the rest.
 
 **When it fails**, or the source asks for a long pause, the run goes on with what it has, says why in
-`look_back.error` and logs a warning. A document whose data the database refuses fails alone. Four things end the run as they always do: a refusal or bot check
+`look_back.error` and logs a warning. A source with several lists reads what the others name when one
+fails. The error names that list first, however the look-back or the run ends, and `works_waiting` counts what
+the lists had named by then (`Listed`). A document whose data the database refuses fails alone. Four things end the run as they always do: a refusal or bot check
 (nothing is published), a lost lock, an absent database and a stop by hand. It does not start when the
 normal part broke off.
 
@@ -847,7 +850,7 @@ are released, the second changes nothing: a document with the same text is not p
 | `fetch_outcomes` | its requests by outcome. A refusal (`blocked`) counts for the run too |
 | `failed_documents`, `failed_snapshots`, `failed_expressions`, `failed_versions` | as for the run itself |
 | `schema_drift` | only when it left out files for it: the undeclared versions, counted |
-| `error` | only when it ended early: why. Also there when it ended the run |
+| `error` | only when it ended early or could not read a list: why. Also there when it ended the run |
 
 ## 7. Scheduling, locking and the job queue
 
