@@ -23,16 +23,23 @@ It follows the SRE agent's weekly email: the answer first, each problem once, an
   later one. The review found that; on the server's rows its example was right by luck, since that route reads
   everything in force whatever the days. Runs that were killed store nothing about their work, so the owner
   closes those.
+- **An alert that fires is never hidden.** Each line names the alerts that it is about, and until when. At the
+  end one check joins an alert to such a line, or gives it its own. The first version had a rule per alert, and
+  the review found three of them that hid an open problem: behind a repair that was going on, behind a document
+  that had arrived long ago, and behind a refusal that had only seemed to end. A line too many is better.
+- **Only a run that would resolve a problem is waited for.** Any run that was going on used to do.
 - **After a day without an email the next one covers it too,** up to seven days, and says so.
 - **A held run follows the dashboard's rule** (`lawc.runs.source_metrics`), so the two cannot disagree.
 
 ## What real days showed
 
-The emails of six past days were made from the server's rows and compared with the mockups. Three mistakes
+The emails of nine past days were made from the server's rows and compared with the mockups. Four things
 showed up that no invented example had:
 
 - Backfills that were rejected, and whose files were read again later, stayed open for ever.
 - "Sat 13:01 to 20:43" had no day for its end when that was today.
+- On 29 December an alert fired until 12:26 for a run that was released at 08:36: the gauge did not see
+  releases then. The email of that day shows both, and since W65 the gauge follows within a minute.
 - A document from a held run counted as arrived when it was downloaded, not when the run was released.
 
 ## Still to do

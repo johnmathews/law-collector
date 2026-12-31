@@ -9,7 +9,9 @@ alerts. The gap holds no address and no text from the answer.
 import asyncio
 import json
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -36,9 +38,12 @@ LIVE = timedelta(hours=6)
 
 NO_ADDRESS = "no address of Grafana is set, so alerts are missing here"
 SILENT = "Grafana did not answer, so alerts are missing here"
+SIGN_IN = "Grafana's address has a user name in it, so it is not used and alerts are missing here"
 UNREADABLE = "Grafana's answer could not be read, so alerts are missing here"
 NO_RULES = "Grafana has none of our alert rules, so alerts are missing here"
 CUT = "Grafana's history was too long to read whole, so alerts can be missing here"
+
+_quieted: ContextVar[bool] = ContextVar("lawc_digest_quieted", default=False)
 
 Key = tuple[str, frozenset[tuple[str, str]]]
 
@@ -53,6 +58,23 @@ class _Firing:
 
     began: datetime
     ended: datetime | None = None
+
+
+def _said(record: logging.LogRecord) -> bool:
+    return not _quieted.get()
+
+
+@contextmanager
+def _quiet() -> Iterator[None]:
+    """httpx2 logs each address that it asks. Grafana's stays out of the log; a run that collects
+    at the same time is another task, and its lines stay."""
+    client = logging.getLogger("httpx2")
+    client.addFilter(_said)
+    token = _quieted.set(True)
+    try:
+        yield
+    finally:
+        _quieted.reset(token)
 
 
 def _moment(milliseconds: float) -> datetime:
@@ -163,6 +185,8 @@ async def _read(client: httpx2.AsyncClient, since: datetime, at: datetime, *, li
     )
     rules = await _get(client, "/api/prometheus/grafana/api/v1/rules", {})
     try:
+        if not isinstance(history, list):
+            raise _UnreadableError  # `{}` would read as a day without alerts
         found = _firings(history, at)
         ours = _our_rules(rules)
         if live:
@@ -195,24 +219,28 @@ async def read_alerts(
     It tries a few times: a Grafana that restarts is back in seconds."""
     if not url:
         return Alerts(gap=NO_ADDRESS)
+    if "@" in url:
+        return Alerts(gap=SIGN_IN)
     live = (now or datetime.now(UTC)) - at < LIVE
     gap = SILENT
-    async with httpx2.AsyncClient(
+    client = httpx2.AsyncClient(
         base_url=url.rstrip("/"),
         transport=transport,
         timeout=TIMEOUT_SECONDS,
         follow_redirects=False,
         headers={"User-Agent": PROJECT, "Accept": "application/json"},
-    ) as client:
-        for attempt in range(TRIES):
-            if attempt:
-                await asyncio.sleep(pause)
-            try:
-                return await _read(client, since, at, live=live)
-            except _UnreadableError:
-                gap = UNREADABLE
-            except (httpx2.HTTPError, httpx2.InvalidURL, TimeoutError, OSError) as error:
-                gap = SILENT
-                # The type only: the message can hold the address.
-                log.warning("Grafana did not answer the daily email: %s", type(error).__name__)
+    )
+    with _quiet():
+        async with client:
+            for attempt in range(TRIES):
+                if attempt:
+                    await asyncio.sleep(pause)
+                try:
+                    return await _read(client, since, at, live=live)
+                except _UnreadableError:
+                    gap = UNREADABLE
+                except (httpx2.HTTPError, httpx2.InvalidURL, TimeoutError, OSError) as error:
+                    gap = SILENT
+                    # The type only: the message can hold the address.
+                    log.warning("Grafana did not answer the daily email: %s", type(error).__name__)
     return Alerts(gap=gap)

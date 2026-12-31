@@ -147,8 +147,8 @@ async def test_a_run_that_goes_on_and_one_whose_process_died(
 async def test_a_run_that_is_being_published_goes_on(
     sessions: Sessions, source: RegisteredSource, source_id: int
 ) -> None:
-    await _run(sessions, source_id, 0.5, verdict=None)
-    await _run(sessions, source_id, 5, verdict=None)
+    await _run(sessions, source_id, 5, verdict=None)  # a large one takes hours to publish
+    await _run(sessions, source_id, 30, verdict=None)  # the dashboard's limit is a day
     facts = await _read(sessions, source)
     assert (len(facts.going_on), len(facts.runs)) == (1, 1)
 
@@ -361,11 +361,63 @@ async def test_the_documents_that_published_runs_could_not_collect(
     await _store(sessions, source_id, "v2", AT - 2 * HOUR, first)
     await _store(sessions, source_id, "v3", AT + HOUR, first)
     found = {document.document: document for document in (await _read(sessions, source)).missing}
-    assert found.keys() == {"v1", "v2", "v3", "v4", "w9"}
+    assert found.keys() == {"v1", "v2", "v3", "v4", "w9", "old"}
+    assert {name for name, document in found.items() if document.older} == {"old"}
     assert {name for name, document in found.items() if document.unread} == {"v1"}
     assert {document.since for document in found.values()} == {AT - 28.4 * HOUR}
     arrived = {name: document.arrived for name, document in found.items() if document.arrived}
     assert arrived == {"v2": AT - 2 * HOUR}
+
+
+async def test_a_newer_version_that_failed_is_missing_until_we_have_it(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    async def told(changed: datetime | None = None, seen: datetime | None = None) -> Any:
+        async with sessions.begin() as session:
+            stored = await session.get_one(Expression, version)
+            stored.retrieved_at = seen or stored.retrieved_at
+            if changed is not None:
+                session.add(
+                    ChangeEvent(
+                        kind=ChangeKind.MODIFIED,
+                        work_id=stored.work_id,
+                        expression_id=version,
+                        run_id=first,
+                        recorded_at=changed,
+                    )
+                )
+        (document,) = (await _read(sessions, source)).missing
+        assert document.older
+        return document.since, document.failed, document.arrived
+
+    first = await _run(sessions, source_id, 220)
+    version = await _store(sessions, source_id, "known", AT - 220 * HOUR, first)
+    failed = {"failed_expressions": [["known", "x"]]}
+    for ago in (52.5, 28.5, 4.5):
+        await _run(sessions, source_id, ago, stats=failed, failed_count=1)
+    began, last = AT - 52.4 * HOUR, AT - 4.4 * HOUR
+    assert await told(changed=AT - 219 * HOUR) == (began, last, None)
+    # Got between two failures: the second one is about a version that is newer still.
+    assert await told(seen=AT - 40 * HOUR) == (AT - 28.4 * HOUR, last, None)
+    # What came after the moment of the email says nothing about it.
+    assert await told(seen=AT + HOUR) == (began, last, None)
+    # It is known only when we last had it from the portal, so its change says it better.
+    assert await told(seen=AT - HOUR) == (began, last, AT - HOUR)
+    assert await told(changed=AT - 2 * HOUR) == (began, last, AT - 2 * HOUR)
+
+
+async def test_a_document_that_came_and_whose_newer_version_failed(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    failed = {"failed_expressions": [["late", "x"]]}
+    first = await _run(sessions, source_id, 220.5, stats=failed, failed_count=1)
+    await _store(sessions, source_id, "late", AT - 200 * HOUR, first)
+    (came,) = (await _read(sessions, source)).missing
+    assert (came.older, came.arrived) == (False, AT - 200 * HOUR)
+    await _run(sessions, source_id, 4.5, stats=failed, failed_count=1)
+    (document,) = (await _read(sessions, source)).missing
+    assert (document.older, document.arrived) == (True, None)
+    assert document.since == document.failed == AT - 4.4 * HOUR
 
 
 async def test_a_document_of_a_released_run_came_when_it_was_released(

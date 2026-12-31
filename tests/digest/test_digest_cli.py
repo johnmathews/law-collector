@@ -58,6 +58,15 @@ async def test_the_preview_writes_two_files_and_sends_nothing(
     assert "nothing is sent" in capsys.readouterr().out
 
 
+async def test_the_preview_writes_over_no_file(tmp_path: Path) -> None:
+    (tmp_path / "digest.txt").write_text("mine")
+    said: list[str] = []
+    args = _args("--at", "2025-12-29", "--out", str(tmp_path))
+    assert await run_digest(args, Settings(_env_file=None), [], said.append) == 2
+    assert "Name another folder" in said[0]
+    assert [file.read_text() for file in tmp_path.iterdir()] == ["mine"]
+
+
 async def test_a_time_still_to_come_is_refused(tmp_path: Path) -> None:
     said: list[str] = []
     args = _args("--at", "2999-01-01", "--out", str(tmp_path / "x"))

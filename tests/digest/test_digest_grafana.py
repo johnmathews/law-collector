@@ -1,6 +1,8 @@
 """The alerts of a day from Grafana, and every way in which they can be missing."""
 
+import contextvars
 import json
+import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -127,6 +129,43 @@ async def test_the_address_is_in_no_log(grafana: Grafana, caplog: pytest.LogCapt
     assert found.gap == module.SILENT
     ours = [record.getMessage() for record in caplog.records if record.name == "lawc.digest"]
     assert len(ours) == module.TRIES and not any("grafana.example" in line for line in ours)
+
+
+async def test_the_client_says_nothing_about_grafana_and_the_rest_as_before(
+    grafana: Grafana, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = logging.getLogger("httpx2")
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        contextvars.Context().run(client.info, "a run that collects at the same time")
+        return grafana.answer(request)
+
+    with caplog.at_level(logging.INFO, logger="httpx2"):
+        transport = httpx2.MockTransport(answer)
+        await read_alerts(GRAFANA, SINCE, AT, now=AT, transport=transport, pause=0)
+        client.info("later")
+    said = [record.getMessage() for record in caplog.records if record.name == "httpx2"]
+    assert said == ["a run that collects at the same time"] * 2 + ["later"]
+
+
+async def test_an_address_with_a_password_is_not_used(grafana: Grafana) -> None:
+    url = GRAFANA.replace("://", "://someone:secret@")
+    found = await read_alerts(url, SINCE, AT, now=AT, transport=grafana.transport(), pause=0)
+    assert found == Alerts(gap=module.SIGN_IN) and not grafana.requests
+
+
+@pytest.mark.parametrize("history", [{}, "", None, {"message": "no"}, [{}]])
+async def test_a_history_of_another_shape_is_not_a_quiet_day(
+    grafana: Grafana, history: object
+) -> None:
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/annotations":
+            return httpx2.Response(200, json=history)
+        return grafana.answer(request)
+
+    transport = httpx2.MockTransport(answer)
+    found = await read_alerts(GRAFANA, SINCE, AT, now=AT, transport=transport, pause=0)
+    assert found == Alerts(gap=module.UNREADABLE)
 
 
 @pytest.mark.parametrize("body", [b"<html>login</html>", b"[]", b'{"data": {}}', b"[1]", b"null"])

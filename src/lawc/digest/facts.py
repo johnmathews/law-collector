@@ -103,6 +103,10 @@ class MissingDocument:
     unread: bool
     """It was downloaded, and could not be read."""
     arrived: datetime | None = None
+    older: bool = False
+    """We have the document, and only a newer version of it failed."""
+    failed: datetime | None = None
+    """The last time that it failed."""
 
 
 @dataclass(frozen=True, slots=True)

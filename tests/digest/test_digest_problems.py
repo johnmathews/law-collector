@@ -309,6 +309,20 @@ def test_a_missing_document_stays_until_it_is_there() -> None:
     assert problems(facts(missing=(_document("stcrt-1", 400, 30),))) == []
 
 
+def test_a_newer_version_that_failed_has_a_line_of_its_own() -> None:
+    older = replace(_document("law-1", 4), older=True)
+    found = problems(facts(missing=(older, _document("law-2", 5))))
+    assert [(p.what, p.text) for p in found] == [
+        (
+            "1 document not up to date",
+            "The newest version of law-1 could not be read. We still have an older one.",
+        ),
+        ("1 document missing", "law-2 could not be read. The rest is published."),
+    ]
+    came = replace(older, arrived=AT - HOUR)
+    assert only(facts(missing=(came,))).text == "We have the newest version of law-1 now."
+
+
 def test_many_missing_documents_are_one_line() -> None:
     documents = tuple(_document(f"doc-{n}", 4) for n in range(1200))
     problem = only(facts(missing=documents))
@@ -332,7 +346,7 @@ def _incident(state: IncidentState, **more: Any) -> IncidentFact:
     ("state", "needs", "says"),
     [
         (IncidentState.OPEN, False, "has not started"),
-        (IncidentState.INVESTIGATING, False, "is working on it"),
+        (IncidentState.INVESTIGATING, False, "started on it"),
         (IncidentState.FIX_PROPOSED, True, "Review its pull request"),
         (IncidentState.PARTLY_HEALED, True, "Look at its pull request"),
         (IncidentState.UNHEALED, True, "could not repair it"),

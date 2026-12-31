@@ -39,10 +39,14 @@ is ours when its rule is in the folder `law-collector` or its `hostname` is `law
 when:
 
 - Grafana's address is not set, or Grafana does not answer three times;
+- its address has a user name in it: then it is not asked, since the password would be in the setting;
 - its answer has another shape, is over 8 MB, or was cut off;
 - it has none of our rules, or it could not check one of them (Prometheus is away).
 
-An alert about something that is already in the email, such as "run held for review", adds no second line.
+**An alert that fires now always has a line that is not resolved.** An alert about something that is already in
+the email, such as "run held for review", adds no second line. But it never joins a line that says Resolved, nor
+one about something else (`_about` in `problems.py`): then it has a line of its own. So the same thing can be
+there twice for a while, for example when a run was released minutes ago.
 
 ## 4. What counts, and when it is resolved
 
@@ -51,11 +55,12 @@ Everything else is read from Postgres in one read-only transaction.
 | Problem | Resolved when | Needs the owner |
 | --- | --- | --- |
 | A held run | it is released, or a later run read the same days | yes |
-| A rejected or failed daily run, or run by hand | a later one is published | yes, unless another is going on |
-| A one-time collection (a backfill) that was refused, rejected or cut off | a later one that did the same work is published, or its files are read again and published | yes, unless another is going on |
-| A portal that refused a daily run | any later run of the source is published | while the portal is closed |
+| A rejected or failed daily run, or run by hand | a later one is published | yes, unless another daily run is going on |
+| A daily run that was cancelled | one was published that day or later | no |
+| A one-time collection (a backfill) that was refused, rejected or cut off | a later one that did the same work is published, or its files are read again and published | yes |
+| A portal that refused a daily run | a later run that asks the portal is published: reading stored files again does not count | while the portal is closed |
 | A daily run that did not start within 30 minutes | a later one is published | yes |
-| A document that a published run could not collect | we have it | no |
+| A document, or a newer version of one, that a published run could not collect | we have it, downloaded after it failed | no |
 | An incident | it is healed | when the repair agent proposed a fix, gave up or is off |
 | Any other alert | it stops | as its rule says (`RULES` in `problems.py`) |
 
@@ -64,8 +69,12 @@ Everything else is read from Postgres in one read-only transaction.
   they ignore the days.
 - **A one-time collection that was killed** stores nothing about its work. Only a run that took over its files
   resolves it. Otherwise it stays until the owner closes it with `lawc runs cancel NUMBER`.
+- **A rejected correction** is resolved by the next correction that is published. The tables do not say which
+  documents it was about.
+- **A one-time collection that is going on** resolves nothing yet: what it collects is stored when it ends.
 - **A source that is not collected daily** never needs the owner for a run that failed.
-- **Every missing document stays in** until it arrives, in one line per source. There is no limit in days.
+- **Every missing document stays in** until it arrives, in one line per source. Those of which we have an older
+  version have a line of their own. There is no limit in days.
 - **The period starts where the last email that was sent ended,** at least a day ago and at most seven. So a
   problem that came and went on a day without an email is still told. When no sent email is known, it is a day.
   The board always looks at the last day only.
@@ -82,7 +91,8 @@ Two jobs on a queue of their own, `digest`, so a run never waits for the email a
 - `lawc.digest.send` makes the email and hands it to [Resend](https://resend.com/docs/api-reference/emails/send-email).
 
 **A failure** costs 15 minutes: the job fails and the next look queues another. After 14:45 the day has no
-email, and the next one covers that day too and says so.
+email, and the next one covers that day too and says so. There is one exception: when the worker dies while it
+sends, its job is started again when a worker is back, also after 14:45, and that day's email is sent then.
 
 **Twice is possible, but rare.** Each email carries a key made of its day and its content. When Resend took an
 email and its answer was lost, the next try has the same key, and Resend sends nothing new. When the content
@@ -95,7 +105,8 @@ changed in between, a second email comes.
 - **Metrics:** `lawc_digest_sends_total{result}` counts the tries. `lawc_digest_last_sent_timestamp_seconds` is
   the time of the last email. A worker that starts reads it from the job table; it is 0 when none is known.
 - **Alert "daily email not sent":** no email for 26 hours, or no worker for an hour. It goes to the phone, so it
-  does not depend on the email.
+  does not depend on the email. When the email is switched off (its settings are taken away), the rule fires
+  until somebody pauses it in Grafana.
 - **Deleting finished jobs** removes that memory. Nothing deletes them today. A worker that starts after such
   a clean-up shows 0, so the alert fires until the next email, and that email covers one day. A clean-up
   between 11:00 and 14:45 also makes the worker send the day's email again, under the same key. So keep the jobs
@@ -142,7 +153,8 @@ lawc digest preview --at 2026-12-29 --out /tmp/digest
 On the server, put `docker compose -f compose.prod.yml exec worker` before it, and then
 `... exec worker cat /tmp/digest/digest.txt` shows it.
 
-It writes `digest.html` and `digest.txt` and sends nothing. `--at` takes a day (its 11:00) or a time; without
+It writes `digest.html` and `digest.txt` and sends nothing. It never writes over a file, so name a new folder
+each time. `--at` takes a day (its 11:00) or a time; without
 it, now. For a time more than six hours ago it cannot know which portals were closed, so an old refusal says
 that it needs the owner. Grafana's part goes back as far as its history.
 
@@ -150,4 +162,5 @@ that it needs the owner. Grafana's part goes back as far as its history.
 
 - `uv run pytest tests/digest --no-cov -q` needs the local stack's Postgres (`make up`).
 - One test checks that everything that needs the owner says what to do.
+- One test lets each alert fire in thousands of made-up days and checks that it is never hidden.
 - One test compares `RULES` with the files in `deploy/grafana/alerts/`: a new alert rule needs words here.

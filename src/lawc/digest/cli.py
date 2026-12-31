@@ -55,11 +55,17 @@ async def run_digest(
     transport: httpx2.AsyncBaseTransport | None = None,
     pause: float = 2.0,
 ) -> int:
-    """Run `lawc digest preview`: 0 when the files are written, 2 for a time still to come."""
+    """Run `lawc digest preview`: 0 when the files are written, 2 when it cannot be done as asked.
+    It never writes over a file: the one that is there can be somebody's."""
     now = datetime.now(UTC)
     at: datetime = args.at or now
     if at > now:
         error("that time is still to come")
+        return 2
+    out: Path = args.out
+    files = (out / "digest.html", out / "digest.txt")
+    if there := [str(file) for file in files if file.exists()]:
+        error(f"{' and '.join(there)}: there already. Name another folder")
         return 2
     engine = create_engine(settings)
     try:
@@ -69,10 +75,10 @@ async def run_digest(
         email = await service.make(at)
     finally:
         await engine.dispose()
-    out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
-    (out / "digest.html").write_text(html(email), encoding="utf-8")
-    (out / "digest.txt").write_text(text(email), encoding="utf-8")
+    for file, content in zip(files, (html(email), text(email)), strict=True):
+        with file.open("x", encoding="utf-8") as new:
+            new.write(content)
     print(email.subject)
-    print(f"written to {out / 'digest.html'} and {out / 'digest.txt'}; nothing is sent")
+    print(f"written to {files[0]} and {files[1]}; nothing is sent")
     return 0

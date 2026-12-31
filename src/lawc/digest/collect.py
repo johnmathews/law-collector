@@ -8,7 +8,7 @@ nothing happened.
 import re
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import batched, pairwise
 from typing import Any
@@ -51,17 +51,15 @@ from lawc.runs.jobs import run_lock_held
 from lawc.runs.reparse import REPARSE_OF
 from lawc.runs.service import SHORT
 
-# The dashboard's own rule for a held run that a later run made needless. The email and the
-# dashboard must not differ about it, so it is that rule and not a copy.
-from lawc.runs.source_metrics import _came_back, _Judged
+# The dashboard's own rules: how long a run may be publishing, and which held run a later run made
+# needless. The email and the dashboard must not differ about them, so these are no copies.
+from lawc.runs.source_metrics import PUBLISHING, _came_back, _Judged
 
 LOOK_BACK = timedelta(days=90)
 """How far back a missed run is looked for. Runs and missing documents have no limit: one that
 is still open stays in the email."""
 GRACE = timedelta(minutes=30)
 """A daily run that was due less than this ago may still start."""
-PUBLISHING = timedelta(hours=1)
-"""A run that ended this short ago without a verdict is being published."""
 TIMEOUT_MS = 60_000
 _BATCH = 1_000
 SHOWN = 3
@@ -278,11 +276,15 @@ async def _runs(
         else:
             ended.append((row, _fact(row, at, releases.get(row.id))))
     overtaken = await _overtaken(session, ended)
+    backfills: defaultdict[str, list[Row[*tuple[Any, ...]]]] = defaultdict(list)
+    for row in rows:
+        if row.kind is RunKind.BACKFILL:
+            backfills[row.key].append(row)
     facts = tuple(
         replace(
             fact,
             overtaken_by=overtaken.get(fact.id),
-            redone_by=tuple(r.id for r in rows if redoes(r, row, standing[row.key])),
+            redone_by=tuple(r.id for r in backfills[row.key] if redoes(r, row, standing[row.key])),
             again=_again(row, standing[row.key], at),
         )
         if fact.kind is RunKind.BACKFILL and fact.published is None and not fact.corrects
@@ -372,34 +374,85 @@ def _not_collected(stats: Row[*tuple[Any, ...]]) -> dict[str, bool]:
     return found
 
 
-async def _arrivals(
-    session: AsyncSession, source: str, documents: Collection[str]
-) -> dict[str, datetime]:
-    """When we got each document that we have now, by the id of the document or of its work.
+@dataclass(frozen=True, slots=True)
+class _Held:
+    """What we have of a document."""
+
+    first: datetime
+    """When we got it."""
+    seen: datetime
+    """When the version that we have was last downloaded."""
+    changed: datetime | None
+    """When its text last changed here."""
+
+
+async def _held(session: AsyncSession, source: str, documents: Collection[str]) -> dict[str, _Held]:
+    """What we have of each document, by the id of the document or of its work.
 
     A version is `observed` when its run downloaded it, and a held run is released later: then the
     time of its first change says when it went live."""
-    found: dict[str, datetime] = {}
+    found: dict[str, _Held] = {}
     of_source = select(Source.id).where(Source.key == source).scalar_subquery()
+    changes = (func.min(ChangeEvent.recorded_at), func.max(ChangeEvent.recorded_at))
     for batch in batched(documents, _BATCH, strict=False):
         works = await session.execute(
-            select(Work.native_id, Work.created_at).where(
-                Work.source_id == of_source, Work.native_id.in_(batch)
-            )
+            select(Work.native_id, Work.created_at, func.max(Expression.retrieved_at), changes[1])
+            .outerjoin(Expression, Expression.work_id == Work.id)
+            .outerjoin(ChangeEvent, ChangeEvent.expression_id == Expression.id)
+            .where(Work.source_id == of_source, Work.native_id.in_(batch))
+            .group_by(Work.id)
         )
-        found |= {document: moment for document, moment in works}
+        for document, created, seen, changed in works:
+            found[document] = _Held(created, max(created, seen or created), changed)
         versions = await session.execute(
             select(
                 Expression.native_id,
-                func.greatest(func.min(Expression.observed_at), func.min(ChangeEvent.recorded_at)),
+                func.greatest(func.min(Expression.observed_at), changes[0]),
+                func.max(Expression.retrieved_at),
+                changes[1],
             )
             .join(Work, Work.id == Expression.work_id)
             .outerjoin(ChangeEvent, ChangeEvent.expression_id == Expression.id)
             .where(Work.source_id == of_source, Expression.native_id.in_(batch))
             .group_by(Expression.native_id)
         )
-        found |= {document: moment for document, moment in versions if document is not None}
+        for document, first, seen, changed in versions:
+            if document is not None:
+                found[document] = _Held(first, seen, changed)
     return found
+
+
+@dataclass(frozen=True, slots=True)
+class _Failure:
+    """One time that a published run could not collect a document."""
+
+    ended: datetime
+    since: datetime
+    unread: bool
+
+
+def _state(
+    source: str, document: str, failures: Sequence[_Failure], held: _Held | None, at: datetime
+) -> MissingDocument:
+    """A document that failed, as it was at `at`. `failures` are in the order of the runs."""
+    first, last = failures[0], failures[-1]
+    if held is None or held.first > at:
+        return MissingDocument(source, document, first.since, last.unread, failed=last.since)
+    newer = [failure for failure in failures if failure.ended > held.first]
+    if held.first > first.since and not (newer and newer[-1].since > held.first):
+        return MissingDocument(
+            source, document, first.since, first.unread, held.first, failed=last.since
+        )
+    # We had it, and a newer version of it failed.
+    since = next((f for f in newer if f.ended > held.seen), newer[0] if newer else last)
+    arrived = None
+    if held.changed is not None and last.ended < held.changed <= at:
+        arrived = held.changed
+    elif last.ended < held.seen <= at:
+        arrived = held.seen
+    return MissingDocument(
+        source, document, since.since, last.unread, arrived, older=True, failed=last.since
+    )
 
 
 async def _missing(
@@ -419,21 +472,21 @@ async def _missing(
         .where(Run.id.in_(daily), or_(Run.failed_count > 0, Run.stats.has_key(UNPUBLISHED)))
         .order_by(Run.id)
     )
-    first: defaultdict[str, dict[str, MissingDocument]] = defaultdict(dict)
+    failed: defaultdict[str, defaultdict[str, list[_Failure]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
     for row in stats:
         run = daily[row.id]
-        since = run.published or run.ended
         for document, unread in _not_collected(row).items():
-            fact = MissingDocument(run.source, document, since, unread)
-            first[run.source].setdefault(document, fact)
+            failure = _Failure(run.ended, run.published or run.ended, unread)
+            failed[run.source][document].append(failure)
     found: list[MissingDocument] = []
-    for source, documents in first.items():
-        arrivals = await _arrivals(session, source, documents)
-        for document, fact in documents.items():
-            arrived = arrivals.get(document)
-            if arrived is not None and arrived <= fact.since:
-                continue  # we had it already: only a newer copy of it failed
-            found.append(replace(fact, arrived=arrived if arrived and arrived <= at else None))
+    for source, documents in failed.items():
+        held = await _held(session, source, documents)
+        found += [
+            _state(source, document, failures, held.get(document), at)
+            for document, failures in documents.items()
+        ]
     return tuple(found)
 
 

@@ -1,0 +1,187 @@
+"""An alert that fires now is never hidden: over every mix of what a day can hold, it has a line
+that is not resolved and that is about the same thing."""
+
+import time
+from itertools import product
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from lawc.db.models import RunKind, RunStatus, RunVerdict
+from lawc.db.models.healer import IncidentState
+from lawc.digest.facts import (
+    ClosedPortal,
+    Facts,
+    GoingOn,
+    IncidentFact,
+    MissingDocument,
+    RunFact,
+    SourceInfo,
+)
+from lawc.digest.problems import RULES, Problem, problems
+
+if TYPE_CHECKING:
+    from tests.digest.digest_helpers import AT, HOST, HOUR, alert, facts, run
+else:  # pytest puts this folder on the path, not the repository
+    from digest_helpers import AT, HOST, HOUR, alert, facts, run
+
+V, K, S = RunVerdict, RunKind, IncidentState
+
+RUNS: dict[str, tuple[RunFact, ...]] = {
+    "none": (),
+    "blocked": (run(1, V.BLOCKED, 4),),
+    "blocked, then an old run was read again": (
+        run(1, V.BLOCKED, 4),
+        run(2, V.PUBLISHABLE, 2, kind=K.BACKFILL, rereads=0),
+    ),
+    "blocked, then a correction": (
+        run(1, V.BLOCKED, 4),
+        run(2, V.PUBLISHABLE, 2, kind=K.BACKFILL, corrects=True),
+    ),
+    "blocked, then published": (run(1, V.BLOCKED, 4), run(2, V.PUBLISHABLE, 2)),
+    "rejected": (run(1, V.QUARANTINED, 4),),
+    "rejected, then published": (run(1, V.QUARANTINED, 4), run(2, V.PUBLISHABLE, 2)),
+    "an old backfill rejected": (
+        run(1, V.QUARANTINED, 90, kind=K.BACKFILL),
+        run(2, V.PUBLISHABLE, 28),
+    ),
+    "held": (run(1, V.HELD, 4),),
+    "released": (run(1, V.PUBLISHABLE, 4, released=True, published=AT - 2 * HOUR),),
+    "killed": (run(1, None, 4, status=RunStatus.FAILED),),
+    "cancelled": (run(1, None, 4, status=RunStatus.CANCELLED),),
+}
+GOING = {
+    "none": (),
+    "daily": (GoingOn("daily", K.SCHEDULED, AT - HOUR),),
+    "backfill": (GoingOn("daily", K.BACKFILL, AT - HOUR),),
+}
+INCIDENTS = {
+    "none": (),
+    **{state.value: (IncidentFact("k", "daily", state, 1, 1, AT - 5 * HOUR),) for state in S},
+    "healed": (IncidentFact("k", "daily", S.HEALED, 1, 1, AT - 5 * HOUR, AT - HOUR),),
+}
+DOCUMENTS = {
+    "none": (),
+    "came long ago": (MissingDocument("daily", "a", AT - 300 * HOUR, True, AT - 200 * HOUR),),
+    "came today": (MissingDocument("daily", "a", AT - 30 * HOUR, True, AT - HOUR),),
+    "gone for long": (MissingDocument("daily", "a", AT - 300 * HOUR, True),),
+    "gone since today": (MissingDocument("daily", "a", AT - 4 * HOUR, True),),
+    "an older version": (MissingDocument("daily", "a", AT - 4 * HOUR, True, older=True),),
+}
+SAID = {
+    "source blocked": {"the portal refuses access", "one-time collection refused by the portal"},
+    "portal closed": {"the portal refuses access", "the portal is closed"},
+    "run quarantined": {"daily run rejected", "run rejected"},
+    "run held for review": {"daily run held for review", "run held for review"},
+    "incident unhealed": {"The repair agent could not repair it.", RULES["incident unhealed"].what},
+    "fix proposed": {"The repair agent proposes a fix.", RULES["fix proposed"].what},
+    "incident partly healed": {
+        "The repair agent has half a fix.",
+        RULES["incident partly healed"].what,
+    },
+    "repair session lost": {"a repair was cut off"},
+    "published without documents": {
+        "1 document missing",
+        "1 document not up to date",
+        "published without some documents",
+    },
+}
+"""The words that a line about the alert has. `source stale` is any line that needs the owner."""
+
+
+def _tells(problem: Problem, rule: str) -> bool:
+    if problem.resolved or problem.name != "Dutch laws":
+        return False
+    if rule == "source stale":
+        return problem.needs
+    return problem.what in SAID[rule] or any(words in problem.text for words in SAID[rule])
+
+
+@pytest.mark.parametrize("closed", [(), (ClosedPortal(HOST, AT - 4 * HOUR),)])
+@pytest.mark.parametrize("rule", [*SAID, "source stale"])
+def test_an_alert_that_fires_is_never_hidden(rule: str, closed: tuple[ClosedPortal, ...]) -> None:
+    label: dict[str, Any] = {"portal": HOST} if rule == "portal closed" else {"source": "daily"}
+    mixes = product(RUNS.items(), GOING.items(), INCIDENTS.items(), DOCUMENTS.items())
+    for (ran, runs), (goes, going_on), (repair, incidents), (lacks, missing) in mixes:
+        found = problems(
+            facts(
+                *runs,
+                going_on=going_on,
+                incidents=incidents,
+                missing=missing,
+                closed=closed,
+                alerts=(alert(rule, 3.9, **label),),
+            )
+        )
+        told = [problem for problem in found if _tells(problem, rule)]
+        assert told, (rule, ran, goes, repair, lacks, [p.what for p in found])
+        if closed:
+            assert any(p.needs and HOST in p.command for p in found), (ran, goes, repair, lacks)
+
+
+def _whats(found: Facts) -> list[tuple[str, bool, bool]]:
+    return [(p.what, p.needs, p.resolved) for p in problems(found)]
+
+
+@pytest.mark.parametrize("kind", [K.SCHEDULED, K.BACKFILL])
+def test_a_closed_portal_needs_the_owner_whatever_runs(kind: RunKind) -> None:
+    refused = run(1, V.BLOCKED, 4)
+    going = (GoingOn("daily", kind, AT - HOUR),)
+    found = facts(refused, going_on=going, closed=(ClosedPortal(HOST, AT - 4 * HOUR),))
+    assert _whats(found) == [("the portal refuses access", True, False)]
+
+
+@pytest.mark.parametrize("kind", [K.SCHEDULED, K.BACKFILL])
+def test_no_run_that_goes_on_is_known_to_do_the_work_of_a_backfill(kind: RunKind) -> None:
+    bad = run(1, V.QUARANTINED, 20, kind=K.BACKFILL, again="lawc backfill x")
+    (problem,) = problems(facts(bad, going_on=(GoingOn("daily", kind, AT - HOUR),)))
+    assert problem.needs and problem.command == "lawc backfill x"
+    assert ("is going on now" in problem.text) is (kind is K.BACKFILL)
+
+
+def test_a_repair_that_was_cut_off_is_told_beside_its_incident() -> None:
+    incident = IncidentFact("k", "daily", S.INVESTIGATING, 1, 1, AT - 5 * HOUR)
+    lost = (alert("repair session lost", 2, source="daily"),)
+    found = facts(run(1, V.QUARANTINED, 5), incidents=(incident,), alerts=lost)
+    assert _whats(found) == [
+        ("a repair was cut off", True, False),
+        ("daily run rejected", False, False),
+    ]
+
+
+@pytest.mark.parametrize("how", ["rereads", "corrects"])
+def test_reading_stored_files_does_not_show_that_the_portal_answers(how: str) -> None:
+    more = {"rereads": 1} if how == "rereads" else {"corrects": True}
+    stored = run(2, V.PUBLISHABLE, 2, kind=K.BACKFILL, **more)
+    (problem,) = problems(facts(run(1, V.BLOCKED, 4), stored))
+    assert problem.what == "the portal refuses access" and not problem.resolved
+
+
+def test_two_sources_of_one_closed_portal_name_it_once() -> None:
+    both = tuple(SourceInfo(key, key, (HOST,)) for key in ("daily", "eu"))
+    closed = (ClosedPortal(HOST, AT - 4 * HOUR),)
+    fired = (alert("portal closed", 4, portal=HOST.upper()),)
+    found = facts(run(1, V.BLOCKED, 4, source="eu"), sources=both, closed=closed, alerts=fired)
+    (problem,) = problems(found)
+    assert problem.source == "eu" and problem.command.endswith(HOST)
+
+
+def test_a_cancelled_daily_run_is_told_when_nothing_was_published_since() -> None:
+    cancelled = run(2, None, 4, status=RunStatus.CANCELLED)
+    alone = facts(run(1, V.PUBLISHABLE, 28), cancelled)
+    assert _whats(alone) == [("daily run cancelled", False, False)]
+    assert problems(facts(run(1, V.PUBLISHABLE, 5), cancelled)) == []
+    assert problems(facts(cancelled, run(3, V.PUBLISHABLE, 1))) == []
+    backfill = run(2, None, 4, status=RunStatus.CANCELLED, kind=K.BACKFILL)
+    assert problems(facts(backfill)) == []
+
+
+def test_thousands_of_failed_runs_take_no_time() -> None:
+    """The time once grew with the cube of them: eleven seconds for these."""
+    runs = [
+        run(n, V.QUARANTINED if n % 4 == 0 else V.PUBLISHABLE, (4000 - n) * 4 + 1)
+        for n in range(4000)
+    ]
+    began = time.perf_counter()
+    assert all(problem.resolved for problem in problems(facts(*runs)))
+    assert time.perf_counter() - began < 2
