@@ -76,6 +76,7 @@ from lawc.collectors.base import (
     NormalizedDocument,
     RawSnapshot,
     SourceHttp,
+    WebPageError,
     blank_counts,
     with_integrity,
 )
@@ -93,6 +94,7 @@ from lawc.fetch import (
     HostNotAllowedError,
     SystemClock,
 )
+from lawc.fetch.classify import is_web_page
 from lawc.fetch.errors import (
     CallerReplacedError,
     FetchStoppedError,
@@ -108,9 +110,11 @@ from lawc.runs.cancel import RunCancelledError
 from lawc.runs.failures import (
     BLANK_FIELD,
     PARSE_STAGES,
+    READ_STAGES,
     REFUSALS,
     TOO_LARGE,
     UNKNOWN_SCHEMA,
+    WEB_PAGE,
     made_from,
     storable,
     too_large,
@@ -351,8 +355,13 @@ class _Tally:
     """The failed documents that the source dates, as `lawc.db.missing` reads them."""
     collector: BaseCollector | None = None
     """Of the document at hand: it says which version a reference is."""
+    set_aside: Counter[str] = field(default_factory=Counter)
+    """The failed requests that were not a document's last one, and the last one too when that was
+    a web page: they say nothing about what the source lacks (`Signals.transient`)."""
     no_such_file: int = 0
     """The failed downloads that a working portal answered with `NO_SUCH_FILE`."""
+    not_acceptable: int = 0
+    """Of those, the 406s that the fetch layer counts as an `error`."""
     blanks: dict[str, list[int]] = field(default_factory=dict)
     progress_logged: int = 0
     still_ours: Callable[[], Awaitable[None]] | None = None
@@ -404,7 +413,7 @@ class _Tally:
                 }
             )
         if (
-            stage in PARSE_STAGES
+            stage in READ_STAGES
             and raw_sha256 is not None
             and len(self.failed_snapshots) < MAX_FAILED_SNAPSHOTS
         ):
@@ -420,6 +429,21 @@ class _Tally:
             and (missing := self._missing(stage, ref, reason)) is not None
         ):
             self.failed_versions.append(missing.as_json())
+
+    def _set_aside(
+        self, collector: BaseCollector, before: Counter[str], *, but: FetchOutcome | None = None
+    ) -> None:
+        """Set aside the document's failed requests since `before`, all `but` its last one."""
+        answers = collector.http.outcomes - before
+        if but is not None:
+            answers[but.value] -= 1
+        for name, count in (+answers).items():
+            if not FetchOutcome(name).is_success:
+                self.set_aside[name] += count
+
+    @property
+    def not_downloaded(self) -> int:
+        return self.failures["fetch"] + self.failures[WEB_PAGE]
 
     def _missing(self, stage: str, ref: DocRef, reason: str) -> Missing | None:
         """The version we now know of and do not have; None when the source does not date it,
@@ -535,6 +559,7 @@ class _Tally:
                 await self.sink.withdrawal(self.run_id, ref)
             return
 
+        before = Counter(collector.http.outcomes)
         try:
             raw = await collector.fetch(ref)
         except DocumentUnavailableError as error:
@@ -549,9 +574,15 @@ class _Tally:
         except FetchStoppedError:
             raise  # no request may go out, so every later document would fail the same way
         except FetchFailedError as error:
-            self.fail("fetch", error.ref or ref, str(error))
             result = error.result
+            if is_web_page(result.reason):
+                self._set_aside(collector, before)
+                self.fail(WEB_PAGE, error.ref or ref, str(error))
+                return
+            self._set_aside(collector, before, but=result.outcome)
+            self.fail("fetch", error.ref or ref, str(error))
             self.no_such_file += result.status in NO_SUCH_FILE
+            self.not_acceptable += result.status == 406 and result.outcome is FetchOutcome.ERROR
             if result.outcome is FetchOutcome.BLOCKED:  # the host is closed: stop at once
                 host = urlsplit(result.final_url).hostname or ""
                 raise HostClosedError(host, str(error)) from error
@@ -561,6 +592,7 @@ class _Tally:
                 raise  # the database (`fetch_state`): every later document would fail too
             self.fail("fetch", ref, _describe(error))
             return
+        self._set_aside(collector, before)
         self.fetched += 1
         if raw.integrity is Integrity.UNVERIFIED:
             self.unverified += 1
@@ -580,6 +612,11 @@ class _Tally:
         except ValidationError as error:
             self.note_version(declared)
             self.fail("invalid_document", raw.ref, str(error), raw.sha256)
+            return
+        except WebPageError as error:
+            self.fetched -= 1  # no document came
+            collector.http.web_pages += 1
+            self.fail(WEB_PAGE, raw.ref, str(error), raw.sha256)
             return
         except Exception as error:
             self.note_version(declared)
@@ -868,6 +905,14 @@ def _stats(
         closed = [host for host, counts in by_host if counts[FetchOutcome.BLOCKED.value]]
         if closed:
             stats["closed_host"] = closed[0]
+        if http.refusal is not None:
+            stats["refused"] = storable(http.refusal)
+        if http.web_pages:
+            stats["web_pages"] = http.web_pages
+    if tally.set_aside:
+        stats["outcomes_set_aside"] = dict(tally.set_aside)
+    if tally.not_acceptable:
+        stats["not_acceptable"] = tally.not_acceptable
     drift = tally.drift()
     if drift:
         stats["schema_drift"] = {
@@ -944,11 +989,11 @@ async def _look_back(
     looked = LookedBack(since.date())
 
     async def handle(ref: DocRef) -> bool | None:
-        failed, missing = back.failures["fetch"], back.no_such_file
+        failed, missing = back.not_downloaded, back.no_such_file
         await back.handle(collector, ref)
         if back.no_such_file > missing:
             return None
-        return back.failures["fetch"] == failed
+        return back.not_downloaded == failed
 
     try:
         with _counted_apart(collector.http) as outcomes:

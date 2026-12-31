@@ -1,6 +1,6 @@
 # Fetch layer and raw snapshot store
 
-**Status:** active. **Last updated:** 2026-12-29. **Last verified:** 2026-12-29 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py), [the shared pace](../tests/runs/test_shared_pace.py), [two processes](../tests/runs/test_two_processes.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py), [the shared pace](../tests/runs/test_shared_pace.py), [two processes](../tests/runs/test_two_processes.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -122,7 +122,7 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
 
 | Sign | What happens | How it ends |
 | --- | --- | --- |
-| a bot check, or a 403 | the host closes for every process, and an alert goes out | `lawc rates open` |
+| a bot check, a login page, or a 401, 402 or 403 | the host closes for every process, and an alert goes out | `lawc rates open` |
 | 429, or a `Retry-After` | every process pauses as long as the host asks, and the rate goes back | by itself |
 | at least 3 server errors or requests without an answer, and at least 1 in 5 requests, in this five-minute slot and the one before | the rate goes back | by itself |
 
@@ -134,8 +134,8 @@ The Fetcher asks a `Pace` before each request and tells it each answer.
 - **HTTP 300, 204, 404 and 410 are no signs.** They say something about a document.
 - **A redirect that is followed is no problem,** and not in `fetch_issue`. One that is not followed is
   there, with the reason: a portal may send its visitors to a check on another host.
-- **The repair agent chooses addresses itself,** and a page it reads can influence that. So a 403
-  ends its session only, and its server errors are recorded but are no sign. A bot check, a 429 and a
+- **The repair agent chooses addresses itself,** and a page it reads can influence that. So a 401, a 402,
+  a 403 or a login page ends its session only, and its server errors are recorded but are no sign. A bot check, a 429 and a
   `Retry-After` count for everyone.
 - **A trial holds** after 288 slots of five minutes, which is 24 hours of collecting, each with at
   least 75% of the possible requests. Quiet hours do not count.
@@ -228,11 +228,11 @@ accepted 200 MiB took 201 MiB (401 before), and an accepted 500 MiB no longer ki
 | --- | --- | --- |
 | `ok` | status 200, or a status listed in `accept_statuses` | yes |
 | `not_modified` | 304 to a conditional request | the prior blob is returned |
-| `blocked` | a WAF or bot challenge (`x-amzn-waf-action`, `cf-mitigated: challenge`, the "Even geduld" page), whatever its status; or a 403 | no |
+| `blocked` | a WAF or bot challenge (`x-amzn-waf-action`, `cf-mitigated: challenge`, the "Even geduld" page), whatever its status; a 401, 402 or 403; or a login page ([§4.2](#42-a-web-page-in-place-of-a-document)) | no |
 | `not_found`, `gone` | 404, 410 | no |
 | `throttled` | 429 once the retries are spent, or a retried status (a 503, say) whose `Retry-After` is longer than the caller waits ([§3.3](#33-pauses)) | no |
 | `no_content` | 204 from a host that does not list `204` in `accept_statuses`; not retried | no |
-| `error` | anything else: another status (such as a 406 the host does not declare), a network error, an oversize body, a redirect to a host without a policy, too many redirects | no |
+| `error` | anything else: another status (such as a 406 the host does not declare), a network error, an oversize body, a web page in place of a document ([§4.2](#42-a-web-page-in-place-of-a-document)), a redirect to a host without a policy, too many redirects | no |
 
 Only `ok` and `not_modified` are successes (`FetchOutcome.is_success`). Three rules come
 from the sources' behaviour:
@@ -289,6 +289,42 @@ the staged document and, once published, `expression.source_metadata["integrity"
 ([data model §5](data-model.md#5-provenance)); and the API's `provenance.integrity`
 ([API §6](api.md#6-provenance)). A run whose share of unverified documents is over its
 limit is held for review ([health §3](health.md#3-checks-and-the-order-of-the-rules)).
+
+### 4.2 A web page in place of a document
+
+A portal can answer 200 with a page for people: a login, a request to pay, a notice of maintenance. No
+source sends its documents as `text/html`, so such a page is recognised and never stored (W80).
+
+| Answer with a success status | Outcome | Reason |
+| --- | --- | --- |
+| a web page with a password field | `blocked` | `HTTP 200 with a login page` |
+| any other web page | `error` | `HTTP 200 with a web page (title '...') in place of a document` |
+
+- **What a web page is:** a body whose first tag is `<html>` or its DOCTYPE, unless the request's `Accept`
+  header names `text/html` or `*/*`. An XML declaration, comments and UTF-16 are read past. The first megabyte
+  is searched.
+- **A body of type `text/html`** is also a web page when it starts with another element of HTML (`<title>`,
+  `<h1>`) or with no tag. With any other root it is XML that the portal names wrongly: 16 of nl_op's stored files
+  came so.
+- **A password field** is an `<input>` whose first `type` is `password`. The tags are read as a browser reads them,
+  so a `>` in a quoted value hides none, and `data-type="password"` or a piece of a script is none. Where a quote, a
+  comment or a script never ends, the rest of the page is searched as it is. In a body of type `text/html` a
+  password field closes the portal whatever the root is.
+- **When the request asked for XHTML,** an XHTML page can be the document. It is a web page only with a
+  `<form>` or an `<input>`: of the 5,329 stored by 2026-12-31, none has either. The others go to the
+  collector, which looks for a mark of its own source
+  ([EU, §5](sources/eu-cellar.md#5-from-a-formex-or-xhtml-file-to-a-document)) and says when a page has none
+  (`WebPageError`).
+- **A login page closes the portal,** as a 401 does, so a run does not ask for hundreds of them. After a
+  mistake the owner opens it by hand: look at the page, then `lawc rates open`.
+- **Another web page is a passing error,** whoever recognised it. The run counts it at a failure stage of its
+  own (`web_page`), and no repair session starts for it. An alert names the source from the first run
+  ([health §8](health.md#8-grafana-dashboard-and-alert-rules)).
+- **Not every document is asked for again.** The next run reads what changed in the `overlap_hours` (48)
+  before this one, and the EU's runs look back 14 days. An older change, and a document of a backfill, comes
+  only when a person collects those days again: `lawc run <key> --since` or `lawc backfill`.
+- **The title is the portal's text.** It stands in reasons only, on one line and at most 80 characters, never
+  in a label or an alert.
 
 ## 5. Raw snapshot store
 

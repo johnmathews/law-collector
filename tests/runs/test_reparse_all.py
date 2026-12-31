@@ -21,7 +21,7 @@ import pytest
 from sqlalchemy import delete, func, insert, select, update
 
 from lawc.blobstore import InMemoryBlobStore
-from lawc.collectors.base import DocRef, ParseError, RawSnapshot
+from lawc.collectors.base import DocRef, ParseError, RawSnapshot, WebPageError
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, FetchState, Run, RunKind, RunStatus, RunVerdict
 from lawc.db.models import RawSnapshot as RawSnapshotRow
@@ -342,6 +342,40 @@ async def test_fetch_failures_are_carried_and_keep_the_run_quarantined(
     assert named["X"]["stage"] == "fetch"
     assert f"carried from run {first.run.run_id}" in named["X"]["reason"]
     assert await _published(run_env) == {}
+
+
+async def test_a_page_that_a_reader_refused_is_read_again_and_one_never_stored_is_carried(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    no_network: "NoNetwork",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reader took B's new format for a web page. Its file is stored; C's page is not."""
+    for name in ("A", "B", "C"):
+        toy_api.add(name, version=f"{name}@2026-01-01")
+    toy_api.documents["C"] = b"<html><title>Back soon</title></html>"
+    real = toy.collector_class.parse
+
+    def parse(self: Any, raw: RawSnapshot) -> Any:
+        if raw.ref.native_id == "B":
+            msg = "no mark of a document"
+            raise WebPageError(msg)
+        return real(self, raw)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(toy.collector_class, "parse", parse)
+        first = await run_pipeline(run_env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all")
+    assert (await _run(run_env, first.run.run_id)).stats["failures"] == {"web_page": 2}
+    run_env.transport = no_network
+
+    outcome = await reparse_run(run_env, toy, first.run.run_id, all_documents=True)
+    stats = (await _run(run_env, outcome.run.run_id)).stats
+    assert (outcome.run.parsed, stats["failures"]) == (2, {"web_page": 1})
+    assert stats["reparse"]["carried_failures"]["documents"] == ["C"]
+
+    alone = await reparse_run(run_env, toy, first.run.run_id)
+    assert (alone.run.parsed, alone.run.failed) == (1, 0)
 
 
 async def test_transient_fetch_failures_under_the_limit_are_carried_as_a_fresh_backfill_counts(
@@ -1347,6 +1381,20 @@ async def test_all_refuses_a_run_whose_failures_are_not_all_named(
     run = await _run(run_env, past)
     await _set(run_env, past, stats={**run.stats, "failed_snapshots": []})
     await _refused(run_env, toy, past, "names 0 of them")
+
+
+async def test_past_the_cap_the_refusal_does_not_claim_an_exact_number(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    broken: set[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Which web pages a reader refused is known by the names, and those stop at the cap."""
+    past = await _quarantined_run(run_env, toy, toy_api, broken)
+    named = len((await _run(run_env, past)).stats["failed_snapshots"])
+    monkeypatch.setattr("lawc.runs.reparse.MAX_FAILED_SNAPSHOTS", named)
+    await _refused(run_env, toy, past, f"has at least {named} parse failures")
 
 
 async def test_all_refuses_a_run_that_lost_staged_rows(

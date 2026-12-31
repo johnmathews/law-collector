@@ -14,8 +14,10 @@ from typing import Any
 
 from lawc.db.models import RunKind
 from lawc.health.known_again import KnownAgain
+from lawc.health.reasons import first_at, most_frequent, quoted
 from lawc.health.thresholds import HealthThresholds
 from lawc.pipeline.verdicts import RunScreening
+from lawc.runs.failures import WEB_PAGE
 
 MAD_TO_SIGMA = 1.4826
 """Scales a MAD to a standard deviation's size for normally distributed data."""
@@ -27,6 +29,7 @@ SCALE_FLOOR_DOCUMENTS = 1.0
 PARSE_STAGES = ("parse", "invalid_document")
 FETCH_STAGES = (
     "fetch",
+    WEB_PAGE,
     "hash_mismatch",
     "host_not_allowed",
     "snapshot_missing",  # a re-parse found no stored raw file (lawc reparse, W38)
@@ -116,6 +119,22 @@ class Signals:
     """Why a run ended early through no fault of its collector: `lock`, `database` or `pause`."""
     stopped_host: str | None = None
     """The host that asked for the pause; None for the other two."""
+    fetch_reason: str | None = None
+    """The most frequent reason of the named downloads that failed."""
+    web_pages: int = 0
+    """The web pages that came in place of a document or a list."""
+    web_page_documents: int = 0
+    """Of the run's normal part: the documents that ended in one."""
+    set_aside: Mapping[str, int] = field(default_factory=dict)
+    """Of `outcomes`, those of documents that came in another format or ended in a web page."""
+    not_acceptable: int = 0
+    """The documents whose last answer was a 406, which `outcomes` counts as an `error`: the
+    portal works and has no such file."""
+    web_page: str | None = None
+    """The reason of the first web page among the named failures."""
+    refusal: str | None = None
+    """What the portal answered to the request that it refused."""
+    closed_host: str | None = None
 
     @property
     def unverified_rate(self) -> float:
@@ -144,21 +163,31 @@ class Signals:
 
     @property
     def transient_outcomes(self) -> int:
-        return sum(self.outcomes.get(name, 0) for name in TRANSIENT_OUTCOMES)
+        return self._of_failed_documents(TRANSIENT_OUTCOMES) - self.not_acceptable
 
     @property
     def persistent_outcomes(self) -> int:
-        return sum(self.outcomes.get(name, 0) for name in PERSISTENT_OUTCOMES)
+        return self._of_failed_documents(PERSISTENT_OUTCOMES) + self.not_acceptable
+
+    def _of_failed_documents(self, names: tuple[str, ...]) -> int:
+        return sum(self.outcomes.get(n, 0) - self.set_aside.get(n, 0) for n in names)
 
     @property
     def transient(self) -> bool:
-        """The fetch failures look passing: network errors, 5xx and 429 outnumber 404/410,
-        and no document failed a hash or host check."""
-        return (
-            self.integrity_failures == 0
-            and self.transient_outcomes > 0
-            and self.transient_outcomes > self.persistent_outcomes
-        )
+        """The fetch failures look passing: network errors, 5xx, 429 and web pages outnumber
+        404/406/410, and no document failed a hash or host check. A document that ended in a web
+        page counts as that alone, also when its download went well and a reader knew the page.
+        A 404 for one format counts only when the document came in no other."""
+        return self._outnumber(self.transient_outcomes + self.web_page_documents)
+
+    @property
+    def failed_in_passing(self) -> bool:
+        """The same for a run that failed: a document that ended in a web page did not end the
+        run, so it does not count. An answer to a list does."""
+        return self._outnumber(self.transient_outcomes)
+
+    def _outnumber(self, passing: int) -> bool:
+        return self.integrity_failures == 0 and passing > max(0, self.persistent_outcomes)
 
     @property
     def stop_is_passing(self) -> bool:
@@ -291,4 +320,12 @@ def measure(review: RunScreening, baseline: Baseline, thresholds: HealthThreshol
         outcomes_by_host=_counts_by_host(stats.get("fetch_outcomes_by_host")),
         stopped=_name(stats.get("stopped")),
         stopped_host=_name(stats.get("stopped_host")),
+        fetch_reason=most_frequent(stats, FETCH_STAGES),
+        web_pages=_count(stats.get("web_pages")),
+        web_page_documents=failures.get(WEB_PAGE, 0),
+        set_aside=_counts(stats.get("outcomes_set_aside")),
+        not_acceptable=_count(stats.get("not_acceptable")),
+        web_page=first_at(stats, WEB_PAGE),
+        refusal=quoted(_name(stats.get("refused"))),
+        closed_host=_name(stats.get("closed_host")),
     )

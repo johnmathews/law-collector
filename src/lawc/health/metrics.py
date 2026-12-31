@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from prometheus_client import REGISTRY, CollectorRegistry, Counter, Gauge
-from sqlalchemy import func, select
+from sqlalchemy import Subquery, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.db.models import Run, RunVerdict, Source
@@ -86,6 +86,12 @@ class HealthMetrics:
         self.changes = Gauge(
             "lawc_health_run_changes",
             "Changed documents plus withdrawals in the source's latest judged run.",
+            source,
+            registry=registry,
+        )
+        self.web_pages = Gauge(
+            "lawc_health_run_web_pages",
+            "Web pages that came in place of a document or a list in the latest judged run.",
             source,
             registry=registry,
         )
@@ -173,6 +179,11 @@ class HealthMetrics:
         for source, (run_id, verdict) in verdicts.items():
             self._show_unless_older(source, run_id, verdict)
 
+    def set_web_pages(self, counts: Mapping[str, int]) -> None:
+        """Show how many web pages each source's latest judged run met."""
+        for source, count in counts.items():
+            self.web_pages.labels(source).set(count)
+
     def _show_unless_older(self, source: str, run_id: int, verdict: RunVerdict) -> None:
         if run_id >= self._shown.get(source, run_id):
             self._show(source, run_id, verdict)
@@ -245,6 +256,27 @@ async def restore_last_good(
     return found
 
 
+def _latest_judged() -> Subquery:
+    return (
+        select(Run.source_id, func.max(Run.id).label("run_id"))
+        .where(Run.verdict.is_not(None))
+        .group_by(Run.source_id)
+        .subquery()
+    )
+
+
+async def latest_web_pages(session: AsyncSession, sources: Iterable[str]) -> dict[str, int]:
+    """How many web pages each named source's latest judged run met, as its row counts them."""
+    latest = _latest_judged()
+    rows = await session.execute(
+        select(Source.key, Run.stats["web_pages"].as_integer())
+        .join(latest, latest.c.source_id == Source.id)
+        .join(Run, Run.id == latest.c.run_id)
+        .where(Source.key.in_(list(sources)))
+    )
+    return {key: count or 0 for key, count in rows}
+
+
 async def latest_verdicts(
     session: AsyncSession, sources: Iterable[str]
 ) -> dict[str, tuple[int, RunVerdict]]:
@@ -257,12 +289,7 @@ async def latest_verdicts(
     dead, older run. Then the newer run's verdict is shown, which is what the newest data
     says. A failed run counts: the pipeline stores it `quarantined`.
     """
-    latest = (
-        select(Run.source_id, func.max(Run.id).label("run_id"))
-        .where(Run.verdict.is_not(None))
-        .group_by(Run.source_id)
-        .subquery()
-    )
+    latest = _latest_judged()
     rows = await session.execute(
         select(Source.key, Run.id, Run.verdict)
         .join(latest, latest.c.source_id == Source.id)
@@ -277,7 +304,8 @@ async def restore_verdicts(
     sources: Iterable[str],
     metrics: HealthMetrics | None = None,
 ) -> dict[str, tuple[int, RunVerdict]]:
-    """Set the verdict gauge of each named source from the database; return what it set.
+    """Set the verdict gauge of each named source from the database; return what it set. The
+    gauge of its web pages, which is set nowhere else, goes with it.
 
     The quarantine, held and blocked alerts read this gauge. It lives in the process, so
     without this a restart (every deploy) drops a firing alert's series and Grafana
@@ -288,5 +316,8 @@ async def restore_verdicts(
     """
     async with session_factory() as session:
         found = await latest_verdicts(session, sources)
-    (metrics or HEALTH_METRICS).set_verdicts(found)
+        pages = await latest_web_pages(session, sources)
+    metrics = metrics or HEALTH_METRICS
+    metrics.set_verdicts(found)
+    metrics.set_web_pages(pages)
     return found

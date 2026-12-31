@@ -524,7 +524,8 @@ def host_tools(sessions: async_sessionmaker[AsyncSession]) -> ToolsFactory:
     """The production tools for a session: `fetch_page` and `propose_patch` (W11).
 
     `fetch_page` keeps the pace every process shares. The agent picks addresses itself, so a
-    403 ends its own session and closes the portal for nobody else; a bot check does."""
+    401, 402, 403 or login page ends its own session and closes the portal for nobody else; a
+    bot check does."""
 
     @asynccontextmanager
     async def make(source: RegisteredSource) -> AsyncIterator[HostTools]:
@@ -656,7 +657,8 @@ def pull_request_body(
     incident: IncidentRecord, proposal: PatchProposal, report: ReplayReport, state: IncidentState
 ) -> str:
     """The PR's description: warnings first, then the incident, the host's replay and the
-    agent's evidence report. Every piece of agent-written text is made inert."""
+    agent's evidence report. Every piece of agent-written text is made inert. The verdict's
+    reason stays out: it can quote a portal, such as a page's title, and this text is public."""
     verdict = (
         "every fixture passes"
         if state is IncidentState.FIX_PROPOSED
@@ -688,8 +690,8 @@ def pull_request_body(
 | Source | `{incident.source_key}` |
 | Incident | `{incident.key}` (attempt {incident.attempts}) |
 | Runs | opened by run {incident.run_id}; latest failure run {incident.last_run_id} |
-| Verdict reason | {_cell(incident.reason)} |
 | Failed checks | {checks} |
+| Reason | in the `verdict_reason` of these runs, on the server: it can quote the portal |
 | Agent session | `{incident.session_key or ""}` |
 
 ## Replay on the host

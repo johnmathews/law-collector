@@ -241,9 +241,9 @@ characters, that is not `http` or `https`, carries a user name or password, name
 other than the scheme's default, or names a host the source's `source.toml` does not list.
 Binary content comes back as a note, not the bytes. Redirects to other hosts are
 refused by the fetch layer. At most 40 fetches a session. Pages are not stored in Garage.
-The requests keep the portal's shared pace, together with the runs. A 403 ends the session's fetches
-only, and server errors slow nobody down, because the agent chooses the addresses. A bot check closes
-the portal for every process
+The requests keep the portal's shared pace, together with the runs. A 401, a 402, a 403
+or a login page ends the session's fetches only, and server errors slow nobody down, because the agent
+chooses the addresses. A bot check closes the portal for every process
 ([fetch layer §3.2](fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
 The text comes back between markers that carry a random value per call, so a page cannot
 forge the end of its own data:
@@ -706,7 +706,8 @@ The host, never the agent, opens it (`lawc.healer.github.GitHubApp`):
   starts the body with "Warning: this patch changes golden fixtures" and lists those
   files; one that changes the source's `source.toml` (its hosts, routes' endpoints,
   schedule) with "Warning: this patch changes source.toml".
-- **Body**: the incident (source, runs, verdict reason, checks, session), the host's
+- **Body**: the incident (source, runs, checks, session; not the verdict's reason, which can quote a
+  portal, because the repository is public), the host's
   replay (how many fixtures pass, each fixture's result and first mismatch), the agent's
   evidence report (summary, root cause, fields affected, confidence, each piece of
   evidence) and, folded away, the agent's own replay.

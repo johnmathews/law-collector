@@ -57,6 +57,7 @@ REQUIRED_RULES = {
     "law-collector: start stands still",
     "law-collector: moved on without documents",
     "law-collector: published without documents",
+    "law-collector: web page in place of a document",
     "law-collector: incident unhealed",
     "law-collector: agent budget exhausted",
     "law-collector: repair agent at half of its month's money",
@@ -480,6 +481,7 @@ def test_an_alert_reads_only_figures_of_sources_with_a_schedule() -> None:
         ("start stands still", "lawc_source_start_timestamp_seconds", 14),
         ("moved on without documents", "lawc_source_never_came_back", 0),
         ("published without documents", "lawc_source_new_failures", 0),
+        ("web page in place of a document", "lawc_health_run_web_pages", 0),
     ],
 )
 def test_the_alerts_about_a_sources_lists(title: str, metric: str, limit: int) -> None:
@@ -893,3 +895,9 @@ def test_the_alert_at_half_of_the_cap_comes_once() -> None:
     assert rule["notification_settings"]["repeat_interval"] == "1d"
     assert rule["notification_settings"]["group_by"] == ["grafana_folder", "alertname"]
     assert rule["noDataState"] == "OK"
+
+
+def test_the_web_page_alert_names_every_place_where_a_run_keeps_its_address() -> None:
+    [rule] = [r for r in _rules() if r["title"].endswith("web page in place of a document")]
+    for place in ("error", "failed_documents", "look_back.failed_documents", "look_back.error"):
+        assert place in rule["annotations"]["summary"]

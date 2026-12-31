@@ -160,7 +160,7 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: the source refused law-collector's requests in its latest run (a WAF, a bot challenge or HTTP 403), or its portal was closed already, so nothing was published. Never work around it: read the run's verdict_reason. `lawc rates` shows the closed portal, and only the owner opens it",
+            "summary": "{{ $labels.source }}: the source refused law-collector's requests in its latest run (a bot check, a login page, or HTTP 401, 402 or 403), or its portal was closed already, so nothing was published. Never work around it: read the run's verdict_reason and look at the page that the portal sent. `lawc rates show HOST` gives its address. Only the owner opens the portal again, with `lawc rates open`",
             "description": "lawc_health_run_verdict is 1 for the verdict of the source's latest judged run. Fires while that verdict is blocked, and resolves when a later run is not. No process asks the portal until `lawc rates open`, so the next scheduled run does not clear this by itself. law-collector docs/operations.md section 2.1 and docs/health.md sections 3 and 6."
           },
           "notification_settings": {
@@ -240,7 +240,7 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.portal }}: law-collector sends this portal no request any more, after a bot check, a 403 or `lawc rates close`. Never work around it. `lawc rates` says why; only the owner opens it again, with `lawc rates open`",
+            "summary": "{{ $labels.portal }}: law-collector sends this portal no request any more, after a bot check, a login page, HTTP 401, 402 or 403, or `lawc rates close`. Never work around it. `lawc rates` says why. A person looks at the page first; then only the owner opens the portal again, with `lawc rates open`",
             "description": "lawc_fetch_host_closed is 1 while the portal is closed in fetch_host. The worker reads it every 30 seconds, so a portal that a backfill container closed shows up too. The query looks ten minutes back, so a deploy does not end the alert; it resolves ten minutes after the portal is opened. Every process stops asking it, and a run that needs it stops as failed. Its collected files stay for --reuse-run. law-collector docs/fetch-layer.md section 3 and docs/operations.md section 2."
           },
           "notification_settings": {
@@ -1077,6 +1077,91 @@
           "annotations": {
             "summary": "{{ $labels.source }}: the latest run published without {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents: it could not collect or read them and they had not failed before, or a run that was not published had listed them and they did not come back. Which ones: failed_documents and unpublished in the run's stats",
             "description": "lawc_source_new_failures counts only documents that the source's published runs since the last whole one had not named, so a document that fails every day sends one message. An id under unpublished did not come back after a held, quarantined or failed run listed it: a document that nobody has, or a published one that may have changed again. The list of such a run can be wrong: look first whether the ids exist. It resolves at the next run without a new failure, which does not mean that the document came. law-collector docs/health.md section 8."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-health-web-pages",
+          "title": "law-collector: web page in place of a document",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (max_over_time(lawc_health_run_web_pages[10m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: in its latest run {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} downloads brought a web page in place of a document or a list, such as a notice of maintenance or a page that asks for payment. None is taken as a document. The next runs ask again only for what changed in the days that they read. Look at the page: its address and title are in the run's error, failed_documents, look_back.failed_documents or look_back.error",
+            "description": "lawc_health_run_web_pages counts every web page that came in place of a document or a list in the source's latest judged run, also in its look-back. It resolves at the next run without one. A login page is a refusal: \"source blocked\" and \"portal closed\" speak then. law-collector docs/fetch-layer.md section 4.2 and docs/health.md section 8."
           },
           "notification_settings": {
             "receiver": "Pushover",

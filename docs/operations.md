@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-30 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -201,8 +201,8 @@ docker logs lawc-backfill-again 2>&1 | grep '"progress: ' | tail -1
 - **A run that failed** (status `failed`): read its `error` first
   (`select verdict, error from run where id = <id>`). A rerun that meets the same fault stops
   at the same place.
-- **Verdict `blocked`:** the source refused a request (a 403 or a bot challenge), and the
-  portal is closed. A rerun stops at once until the owner opens it (§2.1). Never work around
+- **Verdict `blocked`:** the source refused a request (a bot check, a login page, or a 401, 402
+  or 403), and the portal is closed. A rerun stops at once until the owner opens it (§2.1). Never work around
   the block.
 - **Disk**: allow 8 GB for 100,000 EU documents, staged and published, on top of what the
   dead run holds. Check the database's disk first (§10.6). The dead run's rows need not go first
@@ -411,10 +411,11 @@ every change, newest first (`--last N`, 20 by default):
   30 or 60 seconds. A rate whose times are clearly longer than those of the rate below it is too fast.
 - **A rate that nobody set,** such as 24, is half speed.
 
-**The alert "portal closed"** means that a portal answered with a bot check or a 403, or that
-somebody closed it. Every process has stopped asking it.
+**The alert "portal closed"** means that a portal answered with a bot check, a login page, or
+a 401, 402 or 403, or that somebody closed it. Every process has stopped asking it.
 
-1. Read why: `lawc rates`, and the run's log.
+1. Read why: `lawc rates`, and the run's log. After a 401, a 402 or a login page, look at the address in a
+   browser: does the portal ask everybody for an account or for payment, or was it a mistake?
 2. Do not try again, and do not use another address or a VPN. That would work around the
    protection.
 3. The owner decides when to go on, if need be after asking the portal's owner.

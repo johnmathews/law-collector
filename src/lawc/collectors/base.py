@@ -35,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, m
 
 from lawc.blobstore import BlobStore
 from lawc.fetch import ExpectedDigests, Fetcher, FetchOutcome, FetchResult, PriorSnapshot
+from lawc.fetch.classify import is_web_page
 from lawc.fetch.fetcher import verify_body
 from lawc.fetch.result import Integrity, IntegrityMismatch
 
@@ -54,6 +55,11 @@ class CollectorError(Exception):
 
 class ParseError(CollectorError):
     """`parse` could not turn the raw bytes into a document (a broken or unexpected file)."""
+
+
+class WebPageError(ParseError):
+    """The file is a page for people in place of a document, such as a notice of maintenance.
+    No fault of the parser: a run counts it as a download that brought nothing."""
 
 
 class FetchFailedError(CollectorError):
@@ -525,8 +531,9 @@ class SourceHttp:
     outcome, and returns the bytes (loading them from the blob store after a 304).
     `outcomes` counts every fetch by outcome, for the run's statistics, and
     `outcomes_by_host` the same per host: the one that gave the final answer, after any
-    redirect. Built offline (`SourceHttp.offline()`), every request raises
-    NetworkDisabledError.
+    redirect. `web_pages` counts the web pages that came in place of a document or a list, and
+    `refusal` is what the portal answered when it last refused a request. Built offline
+    (`SourceHttp.offline()`), every request raises NetworkDisabledError.
     """
 
     def __init__(
@@ -540,6 +547,8 @@ class SourceHttp:
         self._state: FetchStateStore = state or NoFetchState()
         self.outcomes: Counter[str] = Counter()
         self.outcomes_by_host: defaultdict[str, Counter[str]] = defaultdict(Counter)
+        self.web_pages = 0
+        self.refusal: str | None = None
 
     @classmethod
     def offline(cls) -> Self:
@@ -572,6 +581,9 @@ class SourceHttp:
         self.outcomes[result.outcome.value] += 1
         host = urlsplit(result.final_url).hostname or ""
         self.outcomes_by_host[host][result.outcome.value] += 1
+        self.web_pages += is_web_page(result.reason)
+        if result.outcome is FetchOutcome.BLOCKED:
+            self.refusal = result.reason
         await self._state.record(result)
         body = result.body if result.outcome is FetchOutcome.OK else None
         if result.outcome is FetchOutcome.NOT_MODIFIED and result.blob is not None:

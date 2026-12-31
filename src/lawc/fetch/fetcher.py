@@ -28,7 +28,7 @@ import httpx2
 
 from lawc import __version__
 from lawc.blobstore import BlobStore, StoredBlob, sha256_hex
-from lawc.fetch.classify import FORBIDDEN, SNIFF_BYTES, classify, refuses
+from lawc.fetch.classify import SNIFF_BYTES, challenge, classify, refuses
 from lawc.fetch.clock import Clock, SystemClock
 from lawc.fetch.errors import (
     HashMismatchError,
@@ -79,6 +79,7 @@ class _Response:
     outcome: FetchOutcome = FetchOutcome.ERROR
     reason: str = ""
     retryable: bool = False
+    bot_check: bool = False
     first_byte: float | None = None
     following: httpx2.URL | None = None
     """Where to go on, for a redirect that is followed."""
@@ -333,6 +334,7 @@ class Fetcher:
         the body does not matter. `tell` is called here only when the fetch is cancelled
         meanwhile; the caller reports every answer that is returned."""
         started = self._clock.monotonic()
+        accept = httpx2.Headers(headers).get("accept")
         raw: httpx2.Response | None = None
         first_byte: float | None = None
         start = bytearray()
@@ -341,7 +343,12 @@ class Fetcher:
             if raw is None:
                 return None
             outcome, reason = classify(
-                raw.status_code, raw.headers, bytes(start), policy, conditional=conditional
+                raw.status_code,
+                raw.headers,
+                bytes(start),
+                policy,
+                conditional=conditional,
+                accept=accept,
             )
             if half := outcome.is_success:  # the host declares this status: not with half a body
                 outcome = FetchOutcome.ERROR
@@ -357,6 +364,7 @@ class Fetcher:
                 reason=reason,
                 retryable=outcome is not FetchOutcome.BLOCKED
                 and (half or raw.status_code in policy.retry.retry_statuses),
+                bot_check=challenge(raw.headers, bytes(start)) is not None,
             )
             if not (outcome is FetchOutcome.BLOCKED or _answer(said).asks_for_less):
                 return None
@@ -385,9 +393,11 @@ class Fetcher:
                 await tell(said)
             raise
         self._metrics.exchange(host, raw.status_code, self._clock.monotonic() - started)
+        page = body or bytes(start)
         outcome, reason = classify(
-            raw.status_code, raw.headers, body or bytes(start), policy, conditional=conditional
+            raw.status_code, raw.headers, page, policy, conditional=conditional, accept=accept
         )
+        bot_check = challenge(raw.headers, page) is not None
         if refusal is not None:
             blocked = outcome is FetchOutcome.BLOCKED  # its headers say so, whatever its size
             return _Response(
@@ -398,6 +408,7 @@ class Fetcher:
                 first_byte=first_byte,
                 outcome=outcome if blocked else FetchOutcome.ERROR,
                 reason=reason if blocked else refusal,
+                bot_check=bot_check,
             )
         marked = [
             f"{name}: {raw.headers[name]}" for name in sorted(incomplete) if name in raw.headers
@@ -426,6 +437,7 @@ class Fetcher:
             # Never retry a challenge: that is hammering a WAF.
             retryable=outcome is not FetchOutcome.BLOCKED
             and raw.status_code in policy.retry.retry_statuses,
+            bot_check=bot_check,
         )
 
     async def _finish(
@@ -516,7 +528,7 @@ def _answer(response: _Response) -> Answer:
         status=response.status,
         outcome=outcome,
         reason=reason,
-        bot_check=refused and response.reason != FORBIDDEN,
+        bot_check=response.bot_check,
         first_byte=response.first_byte,
         # A refusal closes the host. No other header may get in the way of that.
         retry_after=None if refused else _retry_after(response),
