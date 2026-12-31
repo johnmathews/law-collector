@@ -7,8 +7,8 @@ them through a paid API.
 Status: milestone M1 (Dutch and EU legislation and gazettes), an invite-only beta. The
 collectors, the API, webhooks, the health checks and the subscriber web app run on the
 owner's home server, where What's Up Docker deploys each new image
-([operations §11](docs/operations.md#11-verification)). The repair agent is built and
-runs on the local stack, but is switched off on the home server for now
+([operations §11](docs/operations.md#11-verification)). The repair agent
+runs there too, since 2026-12-30
 ([operations §7](docs/operations.md#7-the-repair-agent)). Design documents live in `docs/`, and
 the development log in `journal/`.
 
