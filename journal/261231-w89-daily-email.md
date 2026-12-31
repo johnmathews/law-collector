@@ -30,6 +30,10 @@ It follows the SRE agent's weekly email: the answer first, each problem once, an
 - **Only a run that would resolve a problem is waited for.** Any run that was going on used to do.
 - **Commands are whole.** The first version said `lawc release 52`, which works nowhere as it is. A long
   collection gets a container of its own: in the worker, the next deploy would stop it.
+- **Resolved needs proof.** The second review found six ways in which a line said Resolved too early: a rerun of
+  one year that closed ten, half a second reading, a correction of the old version. Each came from a rule that
+  guessed. Now there is one rule, and the email says what it cannot know. The price is a line that can stay too
+  long: no command closes a run that has a verdict.
 - **After a day without an email the next one covers it too,** up to seven days, and says so.
 - **A held run follows the dashboard's rule** (`lawc.runs.source_metrics`), so the two cannot disagree.
 

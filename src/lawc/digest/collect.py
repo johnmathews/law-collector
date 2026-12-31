@@ -64,8 +64,6 @@ GRACE = timedelta(minutes=30)
 """A daily run that was due less than this ago may still start."""
 TIMEOUT_MS = 60_000
 _BATCH = 1_000
-TAKEN_OVER = 0.95
-"""This share of a killed run's documents must be in its rerun. The two of December had 99.9%."""
 SHOWN = 10
 """So many of a backfill's works are in the command that starts it again. Of more, none is: a
 command that ends in "..." cannot be typed."""
@@ -108,6 +106,7 @@ async def _run_rows(
             Run.parsed_count,
             Run.stats.has_key(CORRECTS).label("corrects"),
             Run.stats[REPARSE_OF].as_integer().label("rereads"),
+            func.coalesce(Run.stats["reparse"].has_key("from_staged"), False).label("whole"),
             Run.stats["route"].astext.label("route"),
             Run.stats["since"].astext.label("since"),
             Run.stats["window"].label("window"),
@@ -161,6 +160,7 @@ def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None
         released=released,
         corrects=row.corrects,
         rereads=row.rereads,
+        whole=row.whole,
         documents=row.parsed_count,
         unreachable=_UNREACHABLE.search(f"{reason or ''} {row.error or ''}") is not None,
     )
@@ -213,15 +213,19 @@ def _standing(source: RegisteredSource) -> frozenset[str]:
     return frozenset()
 
 
-def _took_over(reuse: Mapping[str, Any] | None, run_id: int) -> bool:
-    """Whether a run's `stats["reuse"]` shows the same work as run `run_id`: it had nearly all of
-    that run's documents on its own list. A rerun of other days would share few of them."""
-    if not reuse or reuse.get("of_run") != run_id or not reuse.get("staged"):
-        return False
-    # `fetched` counts by reason what it asked the portal for: `not_staged` was new to it.
-    again = (n for why, n in (reuse.get("fetched") or {}).items() if why != "not_staged")
-    met = reuse.get("reused", 0) + sum(again)
-    return bool(met >= TAKEN_OVER * reuse["staged"])
+def _met(
+    run_id: int, later: Iterable[Row[*tuple[Any, ...]]], published: Collection[int]
+) -> tuple[int, int, int] | None:
+    """The last published run that was started again with the files of run `run_id`, how many of
+    them were on its own list, and how many there are."""
+    found = None
+    for row in later:
+        reuse = row.reuse or {}
+        if row.id in published and reuse.get("of_run") == run_id and reuse.get("staged"):
+            # `fetched` counts by reason what it asked the portal for: `not_staged` was new to it.
+            asked = (n for why, n in (reuse.get("fetched") or {}).items() if why != "not_staged")
+            found = (row.id, reuse.get("reused", 0) + sum(asked), reuse["staged"])
+    return found
 
 
 def redoes(
@@ -229,8 +233,8 @@ def redoes(
 ) -> bool:
     """Whether backfill `later` did the work of backfill `run`, as far as the tables can tell: it
     read all of the same works or days on the same route. The routes in `standing` read all that is
-    in force at that moment, whatever their days say. A run that was killed stores no route: then it
-    is one that was started as its rerun, and that met (nearly) all that it had stored."""
+    in force at that moment, whatever their days say. A run that was killed stores no route, so
+    nothing shows that another did its work."""
     if (
         later.id <= run.id
         or later.key != run.key
@@ -239,9 +243,7 @@ def redoes(
         or later.corrects
     ):
         return False
-    if run.route is None:
-        return _took_over(later.reuse, run.id)
-    if later.route != run.route:
+    if run.route is None or later.route != run.route:
         return False
     if run.route in standing:
         return True
@@ -310,11 +312,13 @@ async def _runs(
     for row in rows:
         if row.kind is RunKind.BACKFILL:
             backfills[row.key].append(row)
+    published = {fact.id for _, fact in ended if fact.published is not None}
     facts = tuple(
         replace(
             fact,
             overtaken_by=overtaken.get(fact.id),
             redone_by=tuple(r.id for r in backfills[row.key] if redoes(r, row, standing[row.key])),
+            met=_met(row.id, backfills[row.key], published) if row.route is None else None,
             again=_again(row, standing[row.key], at),
             work=_work(row, standing[row.key]),
         )
@@ -415,41 +419,56 @@ class _Held:
     """When the version that we have was last downloaded."""
     changed: datetime | None
     """When its text last changed here."""
+    reread: int | None
+    """The last run whose stored file of it was read again."""
 
 
 async def _held(session: AsyncSession, source: str, documents: Collection[str]) -> dict[str, _Held]:
     """What we have of each document, by the id of the document or of its work.
 
     A version is `observed` when its run downloaded it, and a held run is released later: then the
-    time of its first change says when it went live."""
+    time of its first change says when it went live. A correction reads the version that we had, so
+    its changes are left out: they say nothing about a newer one."""
     found: dict[str, _Held] = {}
     of_source = select(Source.id).where(Source.key == source).scalar_subquery()
-    changes = (func.min(ChangeEvent.recorded_at), func.max(ChangeEvent.recorded_at))
+    changes = (
+        select(
+            ChangeEvent.expression_id,
+            ChangeEvent.recorded_at,
+            Run.stats[REPARSE_OF].as_integer().label("reread"),
+        )
+        .outerjoin(Run, Run.id == ChangeEvent.run_id)
+        .where(~func.coalesce(Run.stats.has_key(CORRECTS), False))
+        .subquery()
+    )
+    first, last = func.min(changes.c.recorded_at), func.max(changes.c.recorded_at)
+    reread = func.max(changes.c.reread)
     for batch in batched(documents, _BATCH, strict=False):
         works = await session.execute(
-            select(Work.native_id, Work.created_at, func.max(Expression.retrieved_at), changes[1])
+            select(Work.native_id, Work.created_at, func.max(Expression.retrieved_at), last, reread)
             .outerjoin(Expression, Expression.work_id == Work.id)
-            .outerjoin(ChangeEvent, ChangeEvent.expression_id == Expression.id)
+            .outerjoin(changes, changes.c.expression_id == Expression.id)
             .where(Work.source_id == of_source, Work.native_id.in_(batch))
             .group_by(Work.id)
         )
-        for document, created, seen, changed in works:
-            found[document] = _Held(created, max(created, seen or created), changed)
+        for document, created, seen, changed, again in works:
+            found[document] = _Held(created, max(created, seen or created), changed, again)
         versions = await session.execute(
             select(
                 Expression.native_id,
-                func.greatest(func.min(Expression.observed_at), changes[0]),
+                func.greatest(func.min(Expression.observed_at), first),
                 func.max(Expression.retrieved_at),
-                changes[1],
+                last,
+                reread,
             )
             .join(Work, Work.id == Expression.work_id)
-            .outerjoin(ChangeEvent, ChangeEvent.expression_id == Expression.id)
+            .outerjoin(changes, changes.c.expression_id == Expression.id)
             .where(Work.source_id == of_source, Expression.native_id.in_(batch))
             .group_by(Expression.native_id)
         )
-        for document, first, seen, changed in versions:
+        for document, came, seen, changed, again in versions:
             if document is not None:
-                found[document] = _Held(first, seen, changed)
+                found[document] = _Held(came, seen, changed, again)
     return found
 
 
@@ -457,6 +476,7 @@ async def _held(session: AsyncSession, source: str, documents: Collection[str]) 
 class _Failure:
     """One time that a published run could not collect a document."""
 
+    run: int
     ended: datetime
     since: datetime
     unread: bool
@@ -476,11 +496,12 @@ def _state(
         )
     # We had it, and a newer version of it failed.
     since = next((f for f in newer if f.ended > held.seen), newer[0] if newer else last)
+    # It came when it was downloaded after it failed, or when the file that failed was read again.
+    downloaded = last.ended < held.seen
     arrived = None
-    if held.changed is not None and last.ended < held.changed <= at:
-        arrived = held.changed
-    elif last.ended < held.seen <= at:
-        arrived = held.seen
+    if downloaded or (held.reread is not None and held.reread >= last.run):
+        moments = (held.changed, held.seen if downloaded else None)
+        arrived = next((m for m in moments if m is not None and last.ended < m <= at), None)
     return MissingDocument(
         source, document, since.since, last.unread, arrived, older=True, failed=last.since
     )
@@ -509,7 +530,7 @@ async def _missing(
     for row in stats:
         run = daily[row.id]
         for document, unread in _not_collected(row).items():
-            failure = _Failure(run.ended, run.published or run.ended, unread)
+            failure = _Failure(run.id, run.ended, run.published or run.ended, unread)
             failed[run.source][document].append(failure)
     found: list[MissingDocument] = []
     for source, documents in failed.items():

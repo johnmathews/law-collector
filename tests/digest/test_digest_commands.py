@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from lawc import cli
 from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.db.models.healer import IncidentState
-from lawc.digest.commands import COMPOSE, WHERE, backfill, correct, lawc, on_the_server
+from lawc.digest.commands import COMPOSE, WHERE, backfill, correct, lawc, on_the_server, reread
 from lawc.digest.facts import SOME, AlertFact, ClosedPortal, Facts, IncidentFact, MissedRun
 from lawc.digest.problems import RULES, SERVER_RULES, problems
 from lawc.digest.render import html, text
@@ -36,6 +36,13 @@ def test_the_shapes_are_those_of_the_runbook() -> None:
     long = backfill(0, "<source> --from <DATE> --to <DATE>").replace("lawc-backfill-0", "NAME")
     assert long.replace("NAME", "lawc-backfill") in runbook
     assert lawc("runs", "cancel") in runbook
+    for whole in (True, False):
+        assert (
+            reread("SOURCE", 0, whole=whole)
+            .replace("SOURCE", "<source>")
+            .replace("--run 0", "--run <run id>")
+            in runbook
+        )
     assert correct("SOURCE").replace("SOURCE", "<source>") in runbook
 
 
@@ -57,6 +64,7 @@ def _every_day() -> list[Facts]:
         facts(run(1, V.QUARANTINED, 9, kind=K.BACKFILL, again=AGAIN)),
         facts(run(1, V.QUARANTINED, 9, kind=K.BACKFILL, again=f"daily --route x --works {SOME}")),
         facts(run(1, V.QUARANTINED, 9, kind=K.BACKFILL, corrects=True)),
+        facts(run(2, V.QUARANTINED, 9, kind=K.BACKFILL, rereads=1, whole=True)),
         facts(missed=(MissedRun("daily", AT - 9 * HOUR, None),)),
         *(
             facts(

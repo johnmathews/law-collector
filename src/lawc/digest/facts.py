@@ -54,6 +54,8 @@ class RunFact:
     corrects: bool = False
     rereads: int | None = None
     """The run whose stored files it read again."""
+    whole: bool = False
+    """It read all of them again (`lawc reparse --all`), not only those that had failed."""
     unreachable: bool = False
     """It failed because the portal gave an error or no answer."""
     overtaken_by: int | None = None
@@ -61,6 +63,10 @@ class RunFact:
     redone_by: tuple[int, ...] = ()
     """For a backfill that was not published: the later runs that did the same work. Empty also
     when the tables cannot tell."""
+    met: tuple[int, int, int] | None = None
+    """For a backfill that was killed: the last run that started again with its files and was
+    published, how many of them it met, and how many there are. No proof: nothing says what else the
+    killed run still had to collect."""
     again: str = ""
     """What `lawc backfill` needs to do a backfill's work again. Empty when it is not recorded: a
     run whose process was killed stores neither its route nor its days."""

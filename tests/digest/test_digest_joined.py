@@ -9,7 +9,7 @@ import pytest
 
 from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.db.models.healer import IncidentState
-from lawc.digest.commands import backfill
+from lawc.digest.commands import backfill, lawc
 from lawc.digest.facts import (
     ClosedPortal,
     Facts,
@@ -47,6 +47,20 @@ RUNS: dict[str, tuple[RunFact, ...]] = {
         run(2, V.PUBLISHABLE, 28),
     ),
     "held": (run(1, V.HELD, 4),),
+    "held long ago, then published": (run(1, V.HELD, 24 * 9), run(2, V.PUBLISHABLE, 52)),
+    "the same, then refused": (
+        run(1, V.HELD, 24 * 9),
+        run(2, V.PUBLISHABLE, 52),
+        run(3, V.BLOCKED, 4),
+    ),
+    "a second reading rejected": (
+        run(1, V.QUARANTINED, 90, kind=K.BACKFILL),
+        run(2, V.QUARANTINED, 4, kind=K.BACKFILL, rereads=1, whole=True),
+    ),
+    "a second reading held": (
+        run(1, V.QUARANTINED, 90, kind=K.BACKFILL),
+        run(2, V.HELD, 4, kind=K.BACKFILL, rereads=1, whole=True),
+    ),
     "released": (run(1, V.PUBLISHABLE, 4, released=True, published=AT - 2 * HOUR),),
     "killed": (run(1, None, 4, status=RunStatus.FAILED),),
     "cancelled": (run(1, None, 4, status=RunStatus.CANCELLED),),
@@ -72,8 +86,16 @@ DOCUMENTS = {
 SAID = {
     "source blocked": {"the portal refuses access", "one-time collection refused by the portal"},
     "portal closed": {"the portal refuses access", "the portal is closed"},
-    "run quarantined": {"daily run rejected", "run rejected"},
-    "run held for review": {"daily run held for review", "run held for review"},
+    "run quarantined": {
+        "daily run rejected",
+        "run rejected",
+        "read its files again and was not published either",
+    },
+    "run held for review": {
+        "daily run held for review",
+        "run held for review",
+        "read its files again and was held for review",
+    },
     "incident unhealed": {"The repair agent could not repair it.", RULES["incident unhealed"].what},
     "fix proposed": {"The repair agent proposes a fix.", RULES["fix proposed"].what},
     "incident partly healed": {
@@ -87,14 +109,21 @@ SAID = {
         "published without some documents",
     },
 }
-"""The words that a line about the alert has. `source stale` is any line that needs the owner."""
+"""The words that a line about the alert has. For `source stale` see `_tells`."""
 
 
-def _tells(problem: Problem, rule: str) -> bool:
+def _tells(problem: Problem, rule: str, runs: tuple[RunFact, ...]) -> bool:
     if problem.resolved or problem.name != "Dutch laws":
         return False
     if rule == "source stale":
-        return problem.needs
+        # Its own line, or one that needs the owner about a daily run after the last good one.
+        good = [r.published for r in runs if r.published and r.kind is not K.BACKFILL]
+        since = {
+            r.id
+            for r in runs
+            if r.kind is not K.BACKFILL and r.ended > max(good, default=r.ended - HOUR)
+        }
+        return problem.needs and (problem.what == RULES[rule].what or bool(problem.runs & since))
     return problem.what in SAID[rule] or any(words in problem.text for words in SAID[rule])
 
 
@@ -114,7 +143,7 @@ def test_an_alert_that_fires_is_never_hidden(rule: str, closed: tuple[ClosedPort
                 alerts=(alert(rule, 3.9, **label),),
             )
         )
-        told = [problem for problem in found if _tells(problem, rule)]
+        told = [problem for problem in found if _tells(problem, rule, runs)]
         assert told, (rule, ran, goes, repair, lacks, [p.what for p in found])
         if closed:
             assert any(p.needs and HOST in p.command for p in found), (ran, goes, repair, lacks)
@@ -187,3 +216,47 @@ def test_thousands_of_failed_runs_take_no_time() -> None:
     began = time.perf_counter()
     assert all(problem.resolved for problem in problems(facts(*runs)))
     assert time.perf_counter() - began < 2
+
+
+def test_work_that_is_not_done_is_never_hidden() -> None:
+    """Every mix of three runs and an incident: a backfill or a held run that is not published has
+    a line that is open, that needs the owner, and that has its own command."""
+    made: dict[str, Any] = {
+        "daily ok": lambda n, h: run(n, V.PUBLISHABLE, h),
+        "daily rejected": lambda n, h: run(n, V.QUARANTINED, h),
+        "daily refused": lambda n, h: run(n, V.BLOCKED, h),
+        "daily held": lambda n, h: run(n, V.HELD, h),
+        "backfill rejected": lambda n, h: run(n, V.QUARANTINED, h, kind=K.BACKFILL, again=f"x {n}"),
+        "backfill refused": lambda n, h: run(n, V.BLOCKED, h, kind=K.BACKFILL, again=f"x {n}"),
+        "backfill killed": lambda n, h: run(n, None, h, status=RunStatus.FAILED, kind=K.BACKFILL),
+        "read again in part": lambda n, h: run(n, V.PUBLISHABLE, h, kind=K.BACKFILL, rereads=n - 1),
+    }
+    commands = {
+        "daily held": lambda n: lawc("release", str(n)),
+        "backfill rejected": lambda n: backfill(n, f"x {n}"),
+        "backfill refused": lambda n: backfill(n, f"x {n}"),
+        "backfill killed": lambda n: lawc("runs", "cancel", str(n)),
+    }
+    states = [None, *((state, None) for state in S if state is not S.HEALED), (S.HEALED, AT - HOUR)]
+    for names, state, healer in product(product(made, repeat=3), states, (True, False)):
+        runs = [
+            made[name](n, h) for n, (name, h) in enumerate(zip(names, (28, 16, 4), strict=True), 1)
+        ]
+        incidents: tuple[IncidentFact, ...] = ()
+        if state is not None:
+            incidents = (IncidentFact("k", "daily", state[0], 1, 3, AT - 27 * HOUR, state[1]),)
+        found = problems(facts(*runs, incidents=incidents, healer_enabled=healer))
+        for n, name in enumerate(names, 1):
+            if name in commands:
+                want = commands[name](n)
+                told = [p for p in found if n in p.runs and want in p.command.splitlines()]
+                assert told and all(p.needs and not p.resolved for p in told), (names, state)
+        for problem in found:
+            assert problem.resolved or "later run was published" not in problem.text, (names, state)
+            assert (
+                problem.resolved
+                or state is None
+                or healer
+                or problem.needs
+                or (problem.what.startswith("the portal refuses"))
+            ), (names, state, problem)

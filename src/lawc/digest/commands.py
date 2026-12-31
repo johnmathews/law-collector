@@ -30,6 +30,12 @@ def correct(source: str) -> str:
     )
 
 
+def reread(source: str, run_id: int, *, whole: bool) -> str:
+    """Reads the stored files of a run again: all of them, or only those that could not be read."""
+    words = ["reparse", source, "--run", str(run_id), *(["--all"] if whole else [])]
+    return f"{COMPOSE} run --rm --name lawc-reparse worker {shlex.join(words)}"
+
+
 def on_the_server(command: str) -> bool:
     """False for a link."""
     return command.startswith(COMPOSE)

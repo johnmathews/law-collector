@@ -181,8 +181,35 @@ async def test_the_marks_of_a_run(
     )
     runs = (await _read(sessions, source)).runs
     assert [run.rereads for run in runs] == [None, first, None]
+    assert [run.whole for run in runs] == [False, False, False]
     assert [run.corrects for run in runs] == [False, True, False]
     assert [run.unreachable for run in runs] == [False, False, True]
+
+
+async def test_only_reading_all_files_again_is_the_work_of_the_run(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    bad = {"kind": RunKind.BACKFILL, "verdict": RunVerdict.QUARANTINED}
+    first = await _run(sessions, source_id, 30, **bad)
+    part = {REPARSE_OF: first, "reparse": {"selection": "recorded"}}
+    await _run(sessions, source_id, 20, kind=RunKind.BACKFILL, stats=part)
+    assert [run.whole for run in (await _read(sessions, source)).runs] == [False, False]
+    every = {REPARSE_OF: first, "reparse": {"selection": "all", "from_staged": 0}}
+    await _run(sessions, source_id, 10, kind=RunKind.BACKFILL, stats=every)
+    assert [run.whole for run in (await _read(sessions, source)).runs] == [False, False, True]
+
+
+async def test_a_rerun_counts_when_it_was_published(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    killed = await _run(sessions, source_id, 40, kind=RunKind.BACKFILL, verdict=None)
+    stats = {"route": "feed", "window": ["2010-01-01", "2010-12-31"], "reuse": _reuse(killed, 9, 5)}
+    again = {"kind": RunKind.BACKFILL, "stats": stats}
+    await _run(sessions, source_id, 20, verdict=RunVerdict.QUARANTINED, **again)
+    assert (await _read(sessions, source)).runs[0].met is None
+    good = await _run(sessions, source_id, 10, **again)
+    run = (await _read(sessions, source)).runs[0]
+    assert run.met == (good, 9, 9) and run.redone_by == ()
 
 
 KILLED = {"route": None, "window": None}
@@ -226,13 +253,8 @@ def _row(number: int, **more: Any) -> Any:
         ({"window": None, "works": ["a"]}, {}, False),
         # A run that was killed: only one that took over its files is known to be the same.
         ({"route": None, "window": None}, {}, False),
-        # The numbers of runs 16 and 40 on the server, and then too few, another run's, and none.
-        (KILLED, {"reuse": _reuse(1, 98_592, 98_552)}, True),
-        (KILLED, {"reuse": _reuse(1, 98_592, 34_695)}, False),
-        (KILLED, {"reuse": _reuse(1, 100, 91)}, True),  # and 4 that had changed
-        (KILLED, {"reuse": _reuse(1, 100, 90)}, False),
-        (KILLED, {"reuse": _reuse(7, 100, 100)}, False),
-        (KILLED, {"reuse": _reuse(1, 0, 0)}, False),
+        # Its rerun met all its files, but nothing shows that these were all its work.
+        (KILLED, {"reuse": _reuse(1, 100, 96)}, False),
         # The route is known, so it decides.
         ({}, {"route": "other", "reuse": _reuse(1, 100, 100)}, False),
     ],
@@ -254,15 +276,17 @@ async def test_the_work_of_a_backfill_and_the_command_that_does_it_again(
     named = await _run(sessions, source_id, 28, stats=works, **bad)
     killed = await _run(sessions, source_id, 26, **bad | {"verdict": None})
     last = await _run(
-        sessions, source_id, 4, stats=january | {"reuse": _reuse(killed, 100, 99)}, kind=bad["kind"]
+        sessions, source_id, 4, stats=january | {"reuse": _reuse(killed, 103, 99)}, kind=bad["kind"]
     )
     found = {run.id: run for run in (await _read(sessions, source)).runs}
     assert {number: run.redone_by for number, run in found.items()} == {
         first: (last,),
         named: (),
-        killed: (last,),
+        killed: (),
         last: (),
     }
+    # It met 99 of the 100, and 4 that had changed since: of 103.
+    assert found[killed].met == (last, 103, 103) and found[first].met is None
     start = "daily --route feed"
     assert found[first].again == f"{start} --from 2026-01-01 --to 2026-01-31"
     assert found[named].again == f"{start} --works a b 'c d'"
@@ -427,6 +451,47 @@ async def test_a_newer_version_that_failed_is_missing_until_we_have_it(
     # It is known only when we last had it from the portal, so its change says it better.
     assert await told(seen=AT - HOUR) == (began, last, AT - HOUR)
     assert await told(changed=AT - 2 * HOUR) == (began, last, AT - 2 * HOUR)
+
+
+@pytest.mark.parametrize(
+    ("reads", "came"),
+    [
+        ("what we had", False),  # a correction
+        ("an older run", False),
+        ("the run that failed", True),
+    ],
+)
+async def test_only_the_file_that_failed_brings_a_newer_version(
+    sessions: Sessions, source: RegisteredSource, source_id: int, reads: str, came: bool
+) -> None:
+    old = await _run(sessions, source_id, 220)
+    version = await _store(sessions, source_id, "known", AT - 220 * HOUR, old)
+
+    async def event(kind: ChangeKind, run_id: int, when: datetime) -> None:
+        async with sessions.begin() as session:
+            work_id = (await session.get_one(Expression, version)).work_id
+            session.add(
+                ChangeEvent(
+                    kind=kind,
+                    work_id=work_id,
+                    expression_id=version,
+                    run_id=run_id,
+                    recorded_at=when,
+                )
+            )
+
+    await event(ChangeKind.ADDED, old, AT - 220 * HOUR)
+    failed = {"failed_expressions": [["known", "parse", None]]}
+    bad = await _run(sessions, source_id, 28.5, stats=failed, failed_count=1)
+    stats: dict[str, dict[str, Any]] = {
+        "what we had": {CORRECTS: {"documents": 1}},
+        "an older run": {REPARSE_OF: old},
+        "the run that failed": {REPARSE_OF: bad},
+    }
+    fix = await _run(sessions, source_id, 10, kind=RunKind.BACKFILL, stats=stats[reads])
+    await event(ChangeKind.MODIFIED, fix, AT - 9 * HOUR)
+    (document,) = (await _read(sessions, source)).missing
+    assert document.older and document.arrived == (AT - 9 * HOUR if came else None)
 
 
 async def test_a_document_that_came_and_whose_newer_version_failed(

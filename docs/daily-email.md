@@ -55,30 +55,41 @@ there twice for a while, for example when a run was released minutes ago.
 
 Everything else is read from Postgres in one read-only transaction.
 
+**One rule holds for all: a problem is resolved only when the tables show that its own work is done and
+published.** Without that proof it stays in, sometimes longer than needed. A line takes in another problem only
+when it tells that one too.
+
 | Problem | Resolved when | Needs the owner |
 | --- | --- | --- |
-| A held run | it is released, or a later run read the same days | yes |
+| A held run | it is released, or a later run published the same days | yes |
 | A rejected or failed daily run, or run by hand | a later one is published | yes, unless another daily run is going on |
 | A daily run that was cancelled | one was published that day or later | no |
-| A one-time collection (a backfill) that was refused, rejected or cut off | a later one that did the same work is published, or its files are read again and published | yes |
-| A portal that refused a daily run | a later run that asks the portal is published: reading stored files again does not count | while the portal is closed |
+| A one-time collection (a backfill) that was refused, rejected or cut off | a later one that did the same work is published, or all its files are read again (`lawc reparse --all`) and published | yes |
+| A second reading of stored files (`lawc reparse --run`) that was not published | the run that it reads is resolved: both are one line. When that run was published itself: a later second reading of it is published | yes |
+| A correction that was held or rejected | it is released | yes |
+| A portal that refused a daily run | a later daily run is published | while the portal is closed |
 | A daily run that did not start within 30 minutes | a later one is published | yes |
-| A document, or a newer version of one, that a published run could not collect | we have it, downloaded after it failed | no |
+| A document, or a newer version of one, that a published run could not collect | we have it: downloaded after it failed, or its file read again. A correction reads the version we had, so it does not count | no |
 | An incident | it is healed | when the repair agent proposed a fix, gave up or is off |
 | Any other alert | it stops | as its rule says (`RULES` in `problems.py`) |
 
 - **"The same work"** is what the tables can show: the later run took the same route over at least the same days or
   documents. The routes that read everything in force always count, since
   they ignore the days.
-- **A one-time collection that was killed** stores nothing about its work. Only a rerun of it (`--reuse-run`) resolves
-  it, when at least 95% of the documents that it had stored were in the rerun too. Otherwise it stays until the owner closes it. The email has the command, and
-  names the three largest one-time collections that were published since, to compare with. While another run
-  of the source is going on, `lawc runs cancel` is refused, so the email says to wait.
-- **A rejected correction** is resolved by the next correction that is published. The tables do not say which
-  documents it was about.
+- **A one-time collection that was killed** stores nothing about its work, so it stays until the owner closes it.
+  The email has the command and what there is to compare with. After a rerun with `--reuse-run` that is how many
+  of its files the rerun met; else the three largest one-time collections published since. While another run of
+  the source is going on, `lawc runs cancel` is refused, so the email says to wait.
+- **A correction** is not resolved by a later one: the tables do not keep which documents each was about.
+- **What no command closes** stays in: `lawc runs cancel` refuses a run that has a verdict. That is a rejected
+  one-time collection that nobody wants, and a correction that was held or rejected and then made again.
+- **An incident** takes in the daily runs that it is about. A one-time collection keeps its own line and command.
+- **"Nothing published for 36 hours"** is told by another line only when that one is about a daily run since
+  which nothing was published.
 - **A one-time collection that is going on** resolves nothing yet: what it collects is stored when it ends. The
   command to start another is there, to use when that one has ended.
-- **A source that is not collected daily** never needs the owner for a run that failed.
+- **A source that is not collected daily** never needs the owner for a daily run that failed.
+- **A source that is switched off** has its open runs in the email of the next day only, also one that is held.
 - **Every missing document stays in** until it arrives, in one line per source. Those of which we have an older
   version have a line of their own. There is no limit in days.
 - **The period starts where the last email that was sent ended,** at least a day ago and at most seven. So a
