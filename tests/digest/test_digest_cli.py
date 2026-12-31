@@ -52,7 +52,7 @@ async def test_the_preview_writes_two_files_and_sends_nothing(
     # Grafana was asked, and the mail service was not, with every setting in place.
     assert {request.url.host for request in grafana.requests} == {"grafana.example.test"}
     assert (out / "digest.html").read_text(encoding="utf-8").startswith("<!DOCTYPE html>")
-    assert "Sun 28 Dec 11:00 to Mon 29 Dec 11:00" in (out / "digest.txt").read_text(
+    assert "Sun 28 Dec 11:00 to Mon 29 Dec 11:00 CET" in (out / "digest.txt").read_text(
         encoding="utf-8"
     )
     assert "nothing is sent" in capsys.readouterr().out

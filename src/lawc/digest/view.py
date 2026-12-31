@@ -5,11 +5,11 @@ The HTML and the text are both made from the one `Email`, so they cannot differ 
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 
 from lawc.db.models import RunKind
-from lawc.digest.facts import AMSTERDAM, Facts, SourceInfo
+from lawc.digest.facts import AMSTERDAM, Facts, SourceInfo, day_before
 from lawc.digest.problems import SERVER, Problem, problems
 
 MOST_NEEDS = 3
@@ -53,6 +53,8 @@ class Email:
     subject: str
     title: str
     covers: str
+    note: str
+    """That days without an email are in this one. Empty as a rule."""
     board: tuple[Line, ...]
     needs: tuple[Item, ...]
     others: tuple[Item, ...]
@@ -62,7 +64,7 @@ class Email:
         return "Also" if self.needs else "Problems"
 
 
-def _day(moment: datetime) -> str:
+def _day(moment: date) -> str:
     return f"{moment:%a} {moment.day} {moment:%b}"
 
 
@@ -73,7 +75,7 @@ def clock(moment: datetime, at: datetime) -> str:
         return f"{moment:%H:%M}"
     if moment.date() == at.date() - timedelta(days=1):
         return f"{moment:%a %H:%M}"
-    year = "" if moment.year == at.year else f" {moment.year}"
+    year = "" if at - moment < timedelta(days=180) else f" {moment.year}"
     return f"{_day(moment)}{year} {moment:%H:%M}"
 
 
@@ -96,10 +98,12 @@ def _when(problem: Problem, at: datetime) -> str:
     )
 
 
-def _item(problem: Problem, at: datetime) -> Item:
+def _item(problem: Problem, at: datetime, *, below: bool = False) -> Item:
+    # At the top the heading says that it needs the owner. Below, colour alone would.
+    low = below and problem.needs
     return Item(
         title=f"{problem.name}: {problem.what}",
-        status="Resolved" if problem.resolved else "Unresolved",
+        status="Resolved" if problem.resolved else "Unresolved, needs you" if low else "Unresolved",
         red=problem.needs,
         when=_when(problem, at),
         text=problem.text,
@@ -138,14 +142,17 @@ def _source(source: SourceInfo, facts: Facts, found: Iterable[Problem]) -> Line:
     }
     wrong = any(problem.daily and not problem.resolved for problem in about)
     last = max(ends[True], default=None)
-    if last is not None and last > facts.since and not wrong:
+    # Always a day: after days without an email the period is longer, and a run of days ago is
+    # not good news.
+    recent = day_before(facts.at)
+    if last is not None and last > recent and not wrong:
         published = f"Published {clock(last, facts.at)}"
         return Line(State.OK, source.name, f"{published}, next run {still}" if now else published)
     if now:
         return Line(State.NONE, source.name, _capital(still))
     if source.key not in facts.scheduled:
         backfill = max(ends[False], default=None)
-        if backfill is not None and backfill > facts.since and not wrong:
+        if backfill is not None and backfill > recent and not wrong:
             return Line(State.OK, source.name, f"Published {clock(backfill, facts.at)}")
         return Line(State.NONE, source.name, "No daily run yet")
     if last is None:
@@ -168,8 +175,32 @@ def _server(facts: Facts, found: Iterable[Problem]) -> Line:
 
 def _title(needs: int, gap: str | None) -> str:
     if needs:
-        return "1 thing" if needs == 1 else f"{needs} things"
+        return "1 thing needs you" if needs == 1 else f"{needs} things need you"
     return "Nothing needs you" if gap is None else "Could not check everything"
+
+
+def _covers(since: datetime, at: datetime) -> str:
+    """The period, with its time zone: once, or twice when the clock changed in between."""
+    first = f"{_day(since)} {since:%H:%M}"
+    if since.tzname() != at.tzname():
+        first = f"{first} {since:%Z}"
+    return f"{first} to {_day(at)} {at:%H:%M %Z}"
+
+
+def _note(facts: Facts) -> str:
+    """Which days had no email, and how far back this one goes for it."""
+    today = facts.at.astimezone(AMSTERDAM).date()
+    if facts.last_sent is None or (today - facts.last_sent).days < 2:
+        return ""
+    first, last = facts.last_sent + timedelta(days=1), today - timedelta(days=1)
+    days = (today - facts.since.astimezone(AMSTERDAM).date()).days
+    if days < (today - facts.last_sent).days:
+        return (
+            f"No email was sent since {_day(facts.last_sent)}. This one goes back {days} days: "
+            "what was resolved before that is not in it."
+        )
+    when = f"on {_day(first)}" if first == last else f"from {_day(first)} to {_day(last)}"
+    return f"No email was sent {when}, so this one covers {days} days."
 
 
 def build(facts: Facts) -> Email:
@@ -185,8 +216,9 @@ def build(facts: Facts) -> Email:
     return Email(
         subject=f"{PREFIX} {_day(at)}: {title}",
         title=title,
-        covers=f"{_day(since)} {since:%H:%M} to {_day(at)} {at:%H:%M}",
+        covers=_covers(since, at),
+        note=_note(facts),
         board=tuple(sorted(lines, key=lambda line: order.index(line.state))),
         needs=tuple(_item(problem, at) for problem in top),
-        others=tuple(_item(problem, at) for problem in found if problem not in top),
+        others=tuple(_item(problem, at, below=True) for problem in found if problem not in top),
     )

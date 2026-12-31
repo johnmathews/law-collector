@@ -162,8 +162,10 @@ def daily_email(
     """What sends the daily email, or None when its settings are not complete. Some without the
     others is a mistake, so the log names what is missing; the worker collects all the same."""
     if not settings.digest_configured:
-        if settings.digest_grafana_url or len(settings.digest_missing) < 3:
-            log.warning("no daily email is sent: %s not set", ", ".join(settings.digest_missing))
+        missing = settings.digest_missing
+        some = bool(settings.digest_grafana_url) or len(missing) < 3
+        level = logging.WARNING if some else logging.INFO  # none at all: it is switched off
+        log.log(level, "no daily email is sent: %s not set", ", ".join(missing))
         return None
     service = DigestService(settings, sessions, registry)
     return lambda: service

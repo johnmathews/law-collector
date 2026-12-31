@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -23,7 +24,15 @@ from lawc.db.models import (
 )
 from lawc.db.models.fetch import FetchHost
 from lawc.db.models.healer import Incident, IncidentState
-from lawc.digest.collect import NAMES, collect, missed_runs, source_infos
+from lawc.digest.collect import (
+    NAMES,
+    _again,
+    _standing,
+    collect,
+    missed_runs,
+    redoes,
+    source_infos,
+)
 from lawc.digest.facts import Alerts, Facts
 from lawc.digest.problems import problems
 from lawc.pipeline.verdicts import CORRECTS
@@ -172,6 +181,83 @@ async def test_the_marks_of_a_run(
     assert [run.rereads for run in runs] == [None, first, None]
     assert [run.corrects for run in runs] == [False, True, False]
     assert [run.unreachable for run in runs] == [False, False, True]
+
+
+def _row(number: int, **more: Any) -> Any:
+    values: dict[str, Any] = {
+        "key": "eu",
+        "kind": RunKind.BACKFILL,
+        "rereads": None,
+        "corrects": False,
+        "reuses": None,
+        "route": "dates",
+        "window": ["2026-01-01", "2026-01-31"],
+        "works": None,
+    }
+    return SimpleNamespace(id=number, **values | more)
+
+
+@pytest.mark.parametrize(
+    ("run", "later", "same"),
+    [
+        ({}, {}, True),
+        ({}, {"window": ["2025-01-01", "2026-12-31"]}, True),
+        ({}, {"window": ["2026-01-02", "2026-12-31"]}, False),
+        ({}, {"route": "other"}, False),
+        ({}, {"key": "nl"}, False),
+        ({}, {"kind": RunKind.SCHEDULED}, False),
+        ({}, {"rereads": 9}, False),
+        ({}, {"corrects": True}, False),
+        ({}, {"window": None, "works": ["a"]}, False),
+        # What is in force, whatever the days say.
+        ({"route": "now"}, {"route": "now", "window": ["2026-02-01", "2026-02-01"]}, True),
+        ({"window": None, "works": ["a", "b"]}, {"window": None, "works": ["b", "a", "c"]}, True),
+        ({"window": None, "works": ["a", "b"]}, {"window": None, "works": ["a"]}, False),
+        ({"window": None, "works": ["a"]}, {}, False),
+        # A run that was killed: only one that took over its files is known to be the same.
+        ({"route": None, "window": None}, {}, False),
+        ({"route": None, "window": None}, {"reuses": 1}, True),
+        ({"route": None, "window": None}, {"reuses": 7}, False),
+    ],
+)
+def test_whether_a_later_backfill_did_the_same_work(
+    run: dict[str, Any], later: dict[str, Any], same: bool
+) -> None:
+    assert redoes(_row(2, **later), _row(1, **run), {"now"}) is same
+    assert not redoes(_row(1, **later), _row(2, **run), {"now"})
+
+
+async def test_the_work_of_a_backfill_and_the_command_that_does_it_again(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    january = {"route": "feed", "window": ["2026-01-01", "2026-01-31"]}
+    bad = {"kind": RunKind.BACKFILL, "verdict": RunVerdict.QUARANTINED}
+    first = await _run(sessions, source_id, 30, stats=january, **bad)
+    works = {"route": "feed", "window": None, "works": ["a", "b", "c", "d"]}
+    named = await _run(sessions, source_id, 28, stats=works, **bad)
+    killed = await _run(sessions, source_id, 26, **bad | {"verdict": None})
+    last = await _run(
+        sessions, source_id, 4, stats=january | {"reuse": {"of_run": killed}}, kind=bad["kind"]
+    )
+    found = {run.id: run for run in (await _read(sessions, source)).runs}
+    assert {number: run.redone_by for number, run in found.items()} == {
+        first: (last,),
+        named: (),
+        killed: (last,),
+        last: (),
+    }
+    start = "lawc backfill daily --route feed"
+    assert found[first].again == f"{start} --from 2026-01-01 --to 2026-01-31"
+    assert found[named].again == f"{start} --works a b c ..."
+    assert found[killed].again == found[last].again == ""
+
+
+def test_a_route_that_reads_what_is_in_force_is_asked_for_today() -> None:
+    eu = next(source for source in Registry.discover() if source.key == "eu_cellar")
+    standing = _standing(eu)
+    assert "sparql-consolidated-in-force" in standing and "sparql-oj-by-date" not in standing
+    row = _row(1, key="eu_cellar", route="sparql-acts-in-force")
+    assert _again(row, standing, AT).endswith("--from 2026-12-29 --to 2026-12-29")
 
 
 # --- daily runs that never came ---------------------------------------------------- #

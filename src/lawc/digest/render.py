@@ -70,6 +70,7 @@ def _section(title: str, items: tuple[Item, ...]) -> str:
 
 def html(email: Email) -> str:
     """The whole document."""
+    note = f'<div style="font-size:14px;">{escape(email.note)}</div>' if email.note else ""
     return (
         '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -78,6 +79,7 @@ def html(email: Email) -> str:
         f'<body style="margin:0;padding:16px;background:#ffffff;font-family:{FONT};color:{INK};'
         'font-size:15px;line-height:1.5;"><div style="max-width:600px;margin:0 auto;">'
         f'<div style="font-size:13px;color:{GREY};">{escape(email.covers)}</div>'
+        f"{note}"
         f'<h1 style="font-size:22px;font-weight:700;margin:0 0 14px;">{escape(email.title)}</h1>'
         f"{_board(email.board)}{_section('Needs you', email.needs)}"
         f"{_section(email.others_title, email.others)}"
@@ -96,7 +98,8 @@ def text(email: Email) -> str:
     """The same as plain text."""
     width = max(len(line.name) for line in email.board)
     board = [f"{MARK[line.state]}  {line.name:<{width}}  {line.text}" for line in email.board]
-    parts = [f"{email.title}\n{email.covers}", "\n".join(board)]
+    head = [email.title, email.covers, *([email.note] if email.note else [])]
+    parts = ["\n".join(head), "\n".join(board)]
     for title, items in (("NEEDS YOU", email.needs), (email.others_title.upper(), email.others)):
         if items:
             parts.append("\n\n".join([title, *(_text_item(item) for item in items)]))

@@ -1,6 +1,7 @@
 """The daily email's jobs, against the real job table: once a day, and again after a failure."""
 
 import json
+import logging
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -24,6 +25,7 @@ from lawc.digest.jobs import (
     LAST_SENT,
     PERIODIC_ID,
     SEND_TASK,
+    last_sent_day,
     moment_of,
     restore_last_sent,
 )
@@ -180,6 +182,23 @@ async def test_a_worker_that_starts_knows_when_the_last_email_was_sent(
     assert datetime.now(UTC).timestamp() - LAST_SENT._value.get() < 60
 
 
+async def test_the_email_after_days_without_one_starts_at_the_last(
+    app: App, sessions: Sessions, mail: Mail
+) -> None:
+    assert await last_sent_day(sessions, DAY) is None
+    await _look(app, LOOK - 2 * 86_400)
+    mail.status = 500
+    await _look(app, LOOK - 86_400)  # Monday's was refused
+    mail.status = 200
+    assert await last_sent_day(sessions, DAY) == date(2026, 12, 27)
+    await _look(app)
+    content = json.loads(mail.sent[-1].content)
+    assert "Sun 27 Dec 11:00 to Tue 29 Dec 11:00 CET" in content["text"]
+    assert "No email was sent on Mon 28 Dec, so this one covers 2 days." in content["html"]
+    # The same day again would say the same: its own email does not count.
+    assert await last_sent_day(sessions, DAY) == date(2026, 12, 27)
+
+
 async def test_a_job_table_that_was_cleaned_reads_as_not_sent(app: App, sessions: Sessions) -> None:
     await _look(app)
     await app.connector.execute_query_async("DELETE FROM procrastinate_jobs")
@@ -223,7 +242,7 @@ async def test_an_app_without_the_email_can_only_queue_it() -> None:
 @pytest.mark.parametrize(
     ("given", "made", "said"),
     [
-        ([], False, ""),
+        ([], False, "no daily email is sent: LAWC_DIGEST_RESEND_API_KEY"),
         (list(MAIL), True, ""),
         (["digest_resend_api_key", "digest_from", "digest_to"], True, ""),
         (["digest_grafana_url"], False, "LAWC_DIGEST_RESEND_API_KEY, LAWC_DIGEST_FROM"),
@@ -234,7 +253,11 @@ def test_settings_that_are_not_complete_are_a_warning(
     given: list[str], made: bool, said: str, sessions: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
     settings = Settings(_env_file=None, **{name: MAIL[name] for name in given})
-    found = worker_module.daily_email(settings, sessions, Registry([]))
+    with caplog.at_level(logging.INFO, logger="lawc.worker"):
+        found = worker_module.daily_email(settings, sessions, Registry([]))
+    # Switched off is no fault; half set up is.
+    levels = {record.levelno for record in caplog.records}
+    assert levels == (set() if made else {logging.WARNING if given else logging.INFO})
     assert (found is not None) == made
     assert (said in caplog.text) if said else (caplog.text == "")
     assert KEY not in caplog.text and GRAFANA not in caplog.text

@@ -708,7 +708,7 @@ Only the owner can do these; nothing in this repository does them.
   ([health §8](health.md#8-grafana-dashboard-and-alert-rules)). To see the stale alert
   fire without waiting 36 hours, test it on a temporary copy of the rule, as health §8
   describes; never ship a shorter threshold.
-- **The daily email.** The Resend domain and key, the worker's four settings, and the alert
+- **The daily email.** The Resend domain and key, four variables in `.env` (the role writes it), and the alert
   rule after the first email ([daily email §7](daily-email.md#7-set-it-up)).
 - **Garage's blocks on the NAS.** The dataset and its share, the home server's mount and
   alert, and the one-time move (§10.4); the staging retention's `lawc.env` line, which

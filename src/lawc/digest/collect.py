@@ -9,7 +9,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import batched, pairwise
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -18,6 +18,7 @@ from croniter import croniter
 from sqlalchemy import Row, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from lawc.collectors.base import ComparesWorks
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import (
     ChangeEvent,
@@ -32,6 +33,7 @@ from lawc.db.models import (
 from lawc.db.models.fetch import FetchHost
 from lawc.db.models.healer import Incident, IncidentState
 from lawc.digest.facts import (
+    AMSTERDAM,
     Alerts,
     ClosedPortal,
     Facts,
@@ -62,6 +64,8 @@ PUBLISHING = timedelta(hours=1)
 """A run that ended this short ago without a verdict is being published."""
 TIMEOUT_MS = 60_000
 _BATCH = 1_000
+SHOWN = 3
+"""So many of a backfill's works are in the command that starts it again."""
 
 NAMES = {"nl_bwb": "Dutch laws", "nl_op": "Dutch publications", "eu_cellar": "EU law"}
 """The email's short names. A source without one has the name in its `source.toml`."""
@@ -103,6 +107,8 @@ async def _run_rows(
             Run.stats["route"].astext.label("route"),
             Run.stats["since"].astext.label("since"),
             Run.stats["window"].label("window"),
+            Run.stats["works"].label("works"),
+            Run.stats["reuse"]["of_run"].as_integer().label("reuses"),
             or_(Run.stats.has_key(SHORT), Run.stats.has_key(START_MOVED)).label("lacks"),
             run_lock_held(Run.source_id).label("locked"),
         )
@@ -194,8 +200,62 @@ async def _overtaken(
     return found
 
 
+def _standing(source: RegisteredSource) -> frozenset[str]:
+    """The routes that list what the source holds now, whatever the days given."""
+    collector = source.create()
+    if isinstance(collector, ComparesWorks):
+        return frozenset(collector.comparable_routes())
+    return frozenset()
+
+
+def redoes(
+    later: Row[*tuple[Any, ...]], run: Row[*tuple[Any, ...]], standing: Collection[str]
+) -> bool:
+    """Whether backfill `later` did the work of backfill `run`, as far as the tables can tell: it
+    took over its stored files, or it read all of the same works or days on the same route. The
+    routes in `standing` read all that is in force at that moment, whatever their days say."""
+    if (
+        later.id <= run.id
+        or later.key != run.key
+        or later.kind is not RunKind.BACKFILL
+        or later.rereads is not None
+        or later.corrects
+    ):
+        return False
+    if later.reuses == run.id:
+        return True
+    if run.route is None or later.route != run.route:
+        return False
+    if run.route in standing:
+        return True
+    if run.works is not None:
+        return later.works is not None and set(run.works) <= set(later.works)
+    if not run.window or not later.window:
+        return False
+    return bool(later.window[0] <= run.window[0] and later.window[-1] >= run.window[-1])
+
+
+def _again(row: Row[*tuple[Any, ...]], standing: Collection[str], at: datetime) -> str:
+    """The command that does a backfill's work again."""
+    if row.route is None or not (row.works or row.window):
+        return ""
+    start = f"lawc backfill {row.key} --route {row.route}"
+    if row.works is not None:
+        return f"{start} --works {' '.join(row.works[:SHOWN])}" + (
+            " ..." if len(row.works) > SHOWN else ""
+        )
+    today = at.astimezone(AMSTERDAM).date().isoformat()
+    first, last = (today, today) if row.route in standing else (row.window[0], row.window[-1])
+    return f"{start} --from {first} --to {last}"
+
+
 async def _runs(
-    session: AsyncSession, keys: Collection[str], at: datetime, *, live: bool
+    session: AsyncSession,
+    keys: Collection[str],
+    at: datetime,
+    standing: Mapping[str, Collection[str]],
+    *,
+    live: bool,
 ) -> tuple[tuple[RunFact, ...], tuple[GoingOn, ...], Sequence[Row[*tuple[Any, ...]]]]:
     rows = await _run_rows(session, keys, at)
     releases = await _releases(session, rows)
@@ -218,7 +278,17 @@ async def _runs(
         else:
             ended.append((row, _fact(row, at, releases.get(row.id))))
     overtaken = await _overtaken(session, ended)
-    facts = tuple(replace(fact, overtaken_by=overtaken.get(fact.id)) for _, fact in ended)
+    facts = tuple(
+        replace(
+            fact,
+            overtaken_by=overtaken.get(fact.id),
+            redone_by=tuple(r.id for r in rows if redoes(r, row, standing[row.key])),
+            again=_again(row, standing[row.key], at),
+        )
+        if fact.kind is RunKind.BACKFILL and fact.published is None and not fact.corrects
+        else replace(fact, overtaken_by=overtaken.get(fact.id))
+        for row, fact in ended
+    )
     return facts, tuple(going), rows
 
 
@@ -398,16 +468,18 @@ async def collect(
     at: datetime,
     *,
     healer_enabled: bool = False,
+    last_sent: date | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> Facts:
     """Read everything about the period from the tables."""
     by_key: Mapping[str, RegisteredSource] = {source.key: source for source in sources}
+    standing = {key: _standing(source) for key, source in by_key.items()}
     live = clock() - at < LIVE
     async with sessions() as session:
         await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
         # For this transaction only (`true`): the connection goes back to a pool of runs.
         await session.execute(select(func.set_config("statement_timeout", str(TIMEOUT_MS), True)))
-        runs, going_on, rows = await _runs(session, by_key, at, live=live)
+        runs, going_on, rows = await _runs(session, by_key, at, standing, live=live)
         missed, scheduled = await _missed(session, by_key.values(), rows, runs, at)
         missing = await _missing(session, runs, at)
         incidents = await session.scalars(
@@ -434,4 +506,5 @@ async def collect(
         closed_known=live,
         scheduled=scheduled,
         healer_enabled=healer_enabled,
+        last_sent=last_sent,
     )

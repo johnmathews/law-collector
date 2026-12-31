@@ -19,6 +19,11 @@ It follows the SRE agent's weekly email: the answer first, each problem once, an
   jobs, but nothing cleans them, and an empty table reads as "not sent", which alerts.
 - **A look every 15 minutes** in place of procrastinate's retries. It also covers a worker that was away at 11:00.
 - **Settings that are not complete are a warning.** An error would stop the worker, and then nothing is collected.
+- **A failed one-time collection is resolved only by a run that did the same work.** The first version took any
+  later one. The review found that; on the server's rows its example was right by luck, since that route reads
+  everything in force whatever the days. Runs that were killed store nothing about their work, so the owner
+  closes those.
+- **After a day without an email the next one covers it too,** up to seven days, and says so.
 - **A held run follows the dashboard's rule** (`lawc.runs.source_metrics`), so the two cannot disagree.
 
 ## What real days showed

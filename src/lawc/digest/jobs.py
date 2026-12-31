@@ -82,6 +82,19 @@ _LAST = text("""
 """)
 
 
+_LAST_DAY = text("""
+    SELECT max(args->>'day') FROM procrastinate_jobs
+    WHERE task_name = :task AND status = 'succeeded' AND args->>'day' < :day
+""")
+
+
+async def last_sent_day(sessions: async_sessionmaker[AsyncSession], day: date) -> date | None:
+    """The last day before `day` whose email was sent, from the job table; None when unknown."""
+    async with sessions() as session:
+        last = await session.scalar(_LAST_DAY, {"task": SEND_TASK, "day": day.isoformat()})
+    return None if last is None else date.fromisoformat(last)
+
+
 async def restore_last_sent(sessions: async_sessionmaker[AsyncSession]) -> None:
     """Show when the last email was sent, from the job table, for a worker that just started.
 

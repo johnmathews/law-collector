@@ -11,9 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from lawc.collectors.registry import RegisteredSource
 from lawc.config import Settings
 from lawc.digest.collect import collect
-from lawc.digest.facts import day_before
+from lawc.digest.facts import AMSTERDAM, day_before
 from lawc.digest.grafana import PAUSE_SECONDS, read_alerts
-from lawc.digest.jobs import moment_of
+from lawc.digest.jobs import last_sent_day, moment_of
 from lawc.digest.render import html, text
 from lawc.digest.send import Mailbox, send
 from lawc.digest.view import Email, build
@@ -23,6 +23,18 @@ log = logging.getLogger("lawc.digest")
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+MOST_DAYS = 7
+"""An email after days without one goes back to the last that was sent, but not further."""
+
+
+def start_of(at: datetime, last: date | None) -> datetime:
+    """Where the period of the email of `at` starts: where the last one that was sent ended, so
+    that a problem that came and went on a day without an email is still told."""
+    if last is None:
+        return day_before(at)
+    return min(day_before(at), max(moment_of(last), day_before(at, MOST_DAYS)))
 
 
 @dataclass
@@ -38,8 +50,9 @@ class DigestService:
     pause: float = PAUSE_SECONDS
 
     async def make(self, at: datetime) -> Email:
-        """The email about the day before `at`."""
-        since = day_before(at)
+        """The email of `at`: about the time since the last one, which is a day as a rule."""
+        last = await last_sent_day(self.sessions, at.astimezone(AMSTERDAM).date())
+        since = start_of(at, last)
         alerts = await read_alerts(
             self.settings.digest_grafana_url,
             since,
@@ -55,6 +68,7 @@ class DigestService:
             since,
             at,
             healer_enabled=self.settings.healer_enabled,
+            last_sent=last,
             clock=self.clock,
         )
         return build(facts)

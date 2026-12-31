@@ -13,6 +13,7 @@ from lawc.db.models import RunKind, RunVerdict
 from lawc.digest.facts import AMSTERDAM, Alerts, Facts, GoingOn, MissingDocument, day_before
 from lawc.digest.problems import RULES, problems
 from lawc.digest.render import html, text
+from lawc.digest.service import start_of
 from lawc.digest.view import State, build, clock
 
 if TYPE_CHECKING:
@@ -31,7 +32,7 @@ def _lines(found: Facts) -> dict[str, tuple[State, str]]:
 def test_a_day_with_nothing_to_do_says_so_in_its_subject() -> None:
     email = build(facts(run(1, V.PUBLISHABLE, 4.5)))
     assert email.subject == "[law-collector] Tue 29 Dec: Nothing needs you"
-    assert email.covers == "Mon 28 Dec 11:00 to Tue 29 Dec 11:00"
+    assert email.covers == "Mon 28 Dec 11:00 to Tue 29 Dec 11:00 CET"
     assert (email.needs, email.others) == ((), ())
     assert [(line.state, line.name, line.text) for line in email.board] == [
         (State.OK, "Dutch laws", "Published 06:30"),
@@ -43,12 +44,14 @@ def test_a_day_with_nothing_to_do_says_so_in_its_subject() -> None:
 def test_what_needs_the_owner_is_counted_and_comes_first() -> None:
     held = [run(number, V.HELD, number * 4) for number in range(1, 6)]
     email = build(facts(*held, run(9, V.QUARANTINED, 3, source="eu", kind=RunKind.MANUAL)))
-    assert email.title == "5 things"
+    assert email.title == "5 things need you"
     assert len(email.needs) == 3 and all(item.red for item in email.needs)
-    # The other two are in the list, still red.
+    # The other two are in the list: in red, and in words for who sees no colour.
     assert [item.red for item in email.others] == [True, True, False]
+    assert [item.status for item in email.others] == [*["Unresolved, needs you"] * 2, "Unresolved"]
+    assert text(email).count("[Unresolved, needs you]") == 2
     assert email.others_title == "Also"
-    assert build(facts(held[0])).title == "1 thing"
+    assert build(facts(held[0])).title == "1 thing needs you"
 
 
 def test_a_line_of_the_board_that_needs_the_owner_is_red_and_last() -> None:
@@ -66,14 +69,14 @@ def test_a_grafana_that_did_not_answer_never_reads_as_a_quiet_day() -> None:
     assert "Nothing needs you" not in html(email) + text(email)
     assert _lines(silent)["Server"] == (State.ACT, f"Not known: {SILENT}")
     both = replace(facts(run(1, V.HELD, 4)), alerts=Alerts(gap=SILENT))
-    assert build(both).title == "1 thing" and SILENT in text(build(both))
+    assert build(both).title == "1 thing needs you" and SILENT in text(build(both))
 
 
 def test_the_server_line_names_what_fires() -> None:
     fires = facts(alerts=(alert("portals not read", 2), alert("agent budget exhausted", 5)))
     state, said = _lines(fires)["Server"]
     assert state is State.ACT
-    assert said == "The repair agent's money is spent since 06:00, and 1 more"
+    assert said == "The repair agent's money for this month is spent since 06:00, and 1 more"
     grey = facts(alerts=(alert("repair agent at half of its month's money", 1),))
     assert _lines(grey)["Server"][0] is State.NONE
     assert _lines(facts(alerts=(alert("portals not read", 3, 2),)))["Server"] == (
@@ -120,6 +123,7 @@ def test_times_are_short_and_never_of_another_day() -> None:
     assert clock(AT - HOUR, AT) == "10:00"
     assert clock(AT - 24 * HOUR, AT) == "Mon 11:00"
     assert clock(AT - 48 * HOUR, AT) == "Sun 27 Dec 11:00"
+    assert clock(AT - 170 * 24 * HOUR, AT) == "Sun 12 Jul 11:00"
     assert clock(AT - 400 * 24 * HOUR, AT) == "Mon 24 Nov 2025 11:00"
     when = {
         (began, ended): build(facts(alerts=(alert("portals not read", began, ended),)))
@@ -133,6 +137,40 @@ def test_times_are_short_and_never_of_another_day() -> None:
         (26, 3): "Mon 09:00 to Tue 08:00",
         (50, 20): "Sun 27 Dec 09:00 to Mon 15:00",
     }
+
+
+def test_the_period_names_its_time_zone() -> None:
+    summer = datetime(2026, 3, 29, 11, tzinfo=AMSTERDAM)
+    changed = replace(facts(), at=summer, since=day_before(summer))
+    assert build(changed).covers == "Sat 28 Mar 11:00 CET to Sun 29 Mar 11:00 CEST"
+
+
+def test_days_without_an_email_are_named() -> None:
+    def note(days: int) -> str:
+        last = AT.date() - timedelta(days=days)
+        found = replace(facts(), since=start_of(AT, last), last_sent=last)
+        email = build(found)
+        assert (email.note in html(email)) and (email.note in text(email))
+        return email.note
+
+    assert build(facts()).note == note(1) == ""
+    assert note(2) == "No email was sent on Mon 28 Dec, so this one covers 2 days."
+    assert note(3) == "No email was sent from Sun 27 Dec to Mon 28 Dec, so this one covers 3 days."
+    assert note(7).endswith("so this one covers 7 days.")
+    assert note(20) == (
+        "No email was sent since Wed 9 Dec. This one goes back 7 days: what was resolved before "
+        "that is not in it."
+    )
+
+
+def test_a_problem_of_a_day_without_an_email_is_told() -> None:
+    fired = (alert("portals not read", 40, 39),)
+    assert build(facts(alerts=fired)).others == ()
+    since = start_of(AT, AT.date() - timedelta(days=2))
+    late = replace(facts(run(1, V.PUBLISHABLE, 30), alerts=fired), since=since)
+    assert [item.status for item in build(late).others] == ["Resolved"]
+    # A run of the day before yesterday is not today's good news.
+    assert _lines(late)["Dutch laws"] == (State.NONE, "Last published Mon 05:00")
 
 
 def test_the_day_before_is_the_same_time_when_the_clock_changes() -> None:
@@ -196,7 +234,9 @@ def test_both_copies_say_the_same() -> None:
 
 def test_the_text_marks_the_board_without_colours() -> None:
     plain = text(build(facts(run(1, V.HELD, 4))))
-    assert plain.startswith("1 thing\nMon 28 Dec 11:00 to Tue 29 Dec 11:00\n\nok  Server ")
+    assert plain.startswith(
+        "1 thing needs you\nMon 28 Dec 11:00 to Tue 29 Dec 11:00 CET\n\nok  Server "
+    )
     assert "\n--  EU law " in plain and "\n!!  Dutch laws " in plain
     assert (
         "\nNEEDS YOU\n\nDutch laws: daily run held for review [Unresolved]\n  since 07:00\n"
