@@ -10,9 +10,9 @@ The earlier runs are the last published run that moved the start of the next one
 `short` runs after it, on the same route: another route lists less by design. A run that had to
 read all the days which an earlier one read must list all that it listed.
 
-What only held or quarantined runs listed since then is not published, and their lists can be
-wrong. So those documents do not make a run `short`, but each one that does not come back is
-named (`UNPUBLISHED`).
+What a run listed that was not published (held, quarantined, or broken off) is still to come,
+unless a published run listed it later. But its list can be wrong. So those documents do not
+make a run `short`, and each one that does not come back is named (`UNPUBLISHED`).
 """
 
 from collections.abc import Mapping
@@ -33,7 +33,7 @@ from lawc.runs.service import SHORT, STARTS_LATE
 START_MOVED = "start_moved"
 """The `run.stats` key of a run that got too little and moved the start all the same."""
 UNPUBLISHED = "unpublished"
-"""The `run.stats` key for documents that only unpublished runs listed and that are not here."""
+"""The `run.stats` key for documents that an unpublished run listed and that did not come back."""
 MAX_NAMED = 1000
 """How many documents that did not come back a run's row names."""
 
@@ -49,7 +49,8 @@ class KnownAgain:
     moved the start. Days with only quarantined, held or empty runs do not count: they gave the
     source no chance to bring the documents back."""
     unpublished: tuple[str, ...] = ()
-    """What did not come back of the documents that only unpublished runs had listed."""
+    """What did not come back of the documents that unpublished runs listed, and no published
+    run after them."""
     late: bool = False
     """The run started later than the schedule would have, so nobody read the days between."""
 
@@ -136,7 +137,7 @@ def described(marks: Mapping[str, Any]) -> str:
         said = f"; {why}, {follows if SHORT in marks else 'and it moves on'}"
     if gone := marks.get(UNPUBLISHED):
         what = "document" if gone["count"] == 1 else "documents"
-        said += f"; {gone['count']} {what} that only unpublished runs had listed did not come back"
+        said += f"; {gone['count']} {what} that an unpublished run had listed did not come back"
     return said
 
 
@@ -168,11 +169,10 @@ async def load_known_again(
         Run.source_id == run.source_id,
         Run.id != run.id,
         Run.started_at < begun,
-        Run.status == RunStatus.SUCCEEDED,
         Run.kind != RunKind.BACKFILL,
         Run.stats["route"].astext == run.stats.get("route"),
     )
-    published = Run.verdict == RunVerdict.PUBLISHABLE
+    published = and_(Run.status == RunStatus.SUCCEEDED, Run.verdict == RunVerdict.PUBLISHABLE)
     whole, first = (
         await session.execute(
             select(
@@ -206,19 +206,19 @@ async def load_known_again(
     short = {_day(at, zone) for at, found, _, _, lacked, _ in earlier if lacked and found}
     if listed.get("cut") and not short:
         return KnownAgain()
-    due, had, only_listed = set[str](), set[str](), set[str]()
+    due, unpublished = set[str](), set[str]()
     for _, _, row, its_since, _, was_published in earlier:
         covered = its_since is not None and start <= datetime.fromisoformat(its_since)
         asked = listed_ids(row, "again", "other") if covered else listed_ids(row, "again")
         if was_published:
             due |= asked
-            had |= listed_ids(row, "again", "other")
+            unpublished -= listed_ids(row, "again", "other")
         else:
-            only_listed |= asked
+            unpublished |= asked
     here = listed_ids(listed, "again", "other")
     return KnownAgain(
         len(due),
         tuple(sorted(due - here)),
         short_for=len(short - {_day(begun, zone)}),
-        unpublished=tuple(sorted(only_listed - had - here)),
+        unpublished=tuple(sorted(unpublished - here)),
     )

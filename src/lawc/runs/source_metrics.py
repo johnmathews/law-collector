@@ -114,8 +114,8 @@ ALERTED: Metrics = {
         ("source", "days"),
     ),
     "lawc_source_new_failures": (
-        "Documents that the latest published run could not collect or read, or that only "
-        "unpublished runs had listed, and that no run since the last whole one had named.",
+        "Documents that the latest published run could not collect or read, or that an "
+        "unpublished run had listed, and that no run since the last whole one had named.",
         ("source",),
     ),
 }

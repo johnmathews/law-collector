@@ -39,11 +39,12 @@ stop a whole quiet day.
 - **New failures are compared with the published runs back to the last whole one,** not with a quarantined
   or held one between. An empty or late run in between had repeated an old failure as new.
 - **A held run stays in view behind a run that got too little:** that run can lack what the held one found.
-- **What only held or quarantined runs listed is always named when it does not come back.** After five held days a
+- **What an unpublished run listed is named when it does not come back.** After five held days a
   list without the third day looks whole and moves the start. It said nothing of that day; now its row, its
   reason and a message name the documents. They do not keep the start back: one wrong list of a quarantined run
   would have made every run short for a week. A held run also stays in view until one later run listed all of
-  its documents.
+  its documents. A run that broke off counts too, and so does a published document that such a run listed again:
+  it may have changed, and the old text would stand without a word.
 - **After a first run that found nothing, the next reads from the same `since`.** It read 48 hours, while the
   row said that the same days are read again.
 - **The agent's good files come from a whole run** that still has them: staged files go after 3 days.

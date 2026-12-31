@@ -144,10 +144,13 @@ run on the same route is compared with them (`lawc.health.known_again`):
   `delete` notification ([eu_cellar](sources/eu-cellar.md)). It counts as missing. That matters only
   when a fifth of the documents due go at once; the runs since W74 (2026-12-28 to 31) met no deletion.
 
-**What only held or quarantined runs listed** since the last whole run is not published, and such a list can be
-wrong. So it does not count as due and never keeps the start back. Instead each document that does not come back
-is named in the next published run: `stats.unpublished` holds the `count` and up to 1,000 ids under `missing`, the
-verdict's reason says how many, and "published without documents" (section 8) sends a message.
+**What a run listed that was not published** (held, quarantined, or broken off) since the last whole run is still
+to come, but such a list can be wrong. So it does not count as due and never keeps the start back. Instead each
+document that did not come back, and that no published run listed after it, is named in the next published run:
+`stats.unpublished` holds the `count` and up to 1,000 ids under `missing`, the verdict's reason says how many, and
+"published without documents" (section 8) sends a message. Such a document can be published already: it may have
+changed again, and then its old text stands, or it did not change at all. A run with a later start names
+nothing; the run after it does. Section 9 has the limits.
 
 **A run by hand with a later start** (`lawc run <key> --since <yesterday>`) is `short` too, with `late` as
 its `why`: nobody read the days before its `since`, so it never moves the start. What it listed is due in
@@ -438,7 +441,7 @@ seconds, for every registered source, scheduled or not:
 | `lawc_source_lacking` | `source` | known documents that the latest short run did not get; 0 when a whole run came after it |
 | `lawc_source_empty_weekdays` | `source` | weekdays in a row, up to the latest run, on which the source's runs found nothing, however many documents were due |
 | `lawc_source_never_came_back` | `source`, `days` | documents that did not come back in the lists of so many days, after which the latest whole run moved on; absent when it lacked none |
-| `lawc_source_new_failures` | `source` | documents that the latest published run could not collect or read, or that only held or quarantined runs had listed (section 4), and that the published runs before it had not named, back to the last whole one (20 at most) |
+| `lawc_source_new_failures` | `source` | documents that the latest published run could not collect or read, or that a run which was not published had listed (section 4), and that the published runs before it had not named, back to the last whole one (20 at most) |
 | `lawc_run_documents` | `source`, `kind` | what a run that is collecting or being published has staged so far |
 | `lawc_run_started_timestamp_seconds` | `source`, `kind` | when that run started |
 | `lawc_fetch_host_requests` | `portal`, `day` | requests to the portal, from every process |
@@ -698,7 +701,7 @@ these rules treat that as normal, except "portals not read".
 | law-collector: nothing found for three weekdays | `lawc_source_empty_weekdays` | above 2 | look whether the source still answers as it did. In 2026 no source had more than two (the EU at Easter) |
 | law-collector: start stands still | days since `lawc_source_start_timestamp_seconds` | more than 14 | look at the held, quarantined and short runs. After 29 days nl_bwb and nl_op lose withdrawals (section 4). A run by hand with a later `--since` does not move the start |
 | law-collector: moved on without documents | `lawc_source_never_came_back` | above 0 | after seven short days a run moved the start. Look whether the source still has the ids in its `stats.start_moved`. It resolves at the next whole run, which means nothing more |
-| law-collector: published without documents | `lawc_source_new_failures` | above 0 | look at `failed_documents` and `unpublished` in the run's stats. The list of a quarantined run can be wrong, so look first whether those ids exist. A document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came |
+| law-collector: published without documents | `lawc_source_new_failures` | above 0 | look at `failed_documents` and `unpublished` in the run's stats. An id under `unpublished` did not come back, or changed again, after a held, quarantined or failed run listed it. That list can be wrong, so look first whether those ids exist. A document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand |
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
 | law-collector: fix proposed | `lawc_healer_incidents{state="fix_proposed"}` | above 0 | review the agent's pull request; it never merges itself |
@@ -749,6 +752,9 @@ at 36 hours: never commit a shorter threshold.
 - **After days without any list** (the portal refused, or the runs were stopped) nothing says what the first
   list had to hold beyond the last run's own 48 hours. If it lacks documents of the days between, it moves the
   start past them.
+- **What an unpublished run listed is not always compared** (section 4): not when it took another route, and not
+  before the source's first whole run on its primary route. Of a run by hand with an earlier `--since` only the
+  last 48 hours are.
 - **A required field that is blank in a tiny run** (one of two documents) quarantines
   it: there is no minimum count.
 - **Triage acts only on runs the worker runs** (section 6): an inline `lawc run` is

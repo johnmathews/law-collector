@@ -6,7 +6,7 @@ finds nothing at all, the run is `short`: `discovery_start` leaves it out. The r
 through the whole pipeline with the real health rules.
 """
 
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -14,8 +14,9 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import select, update
 
+from lawc.collectors.base import DocRef
 from lawc.collectors.registry import RegisteredSource
-from lawc.db.models import Run, RunKind, RunVerdict
+from lawc.db.models import Run, RunKind, RunStatus, RunVerdict
 from lawc.health import HealthEvaluator
 from lawc.pipeline import release_run
 from lawc.pipeline.service import run_pipeline
@@ -243,12 +244,73 @@ async def test_what_only_unpublished_runs_listed_is_named_when_it_does_not_come_
     assert "short" not in lacks_some.stats
     gone = sorted(names(10, start=70))
     assert lacks_some.stats["unpublished"] == {"count": 10, "missing": gone}
-    assert "; 10 documents that only unpublished runs had listed did not come back" in (
+    assert "; 10 documents that an unpublished run had listed did not come back" in (
         lacks_some.verdict_reason or ""
     )
     assert await start(run_env, toy) == lacks_some.started_at - OVERLAP
     after = await collect(names(70))
     assert not {"short", "unpublished"} & set(after.stats)
+
+
+async def test_what_a_run_listed_before_it_broke_off_is_named_too(
+    collect: Collect, toy: RegisteredSource, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Discovery fails after the documents: the run is quarantined, and nothing of it published."""
+    toy_class: Any = toy.collector_class
+    whole = toy_class.discover
+
+    async def breaks_off(self: Any, *arguments: Any, **options: Any) -> AsyncIterator[DocRef]:
+        async for ref in whole(self, *arguments, **options):
+            yield ref
+        raise ConnectionError
+
+    await collect(names(20), days=3)
+    with monkeypatch.context() as patched:
+        patched.setattr(toy_class, "discover", breaks_off)
+        for day, count in ((2, 60), (1, 80)):
+            broken = await collect(names(count), days=day)
+            assert broken.status is RunStatus.FAILED
+            assert broken.verdict is not RunVerdict.PUBLISHABLE
+    last = await collect(names(70))
+    assert last.stats["unpublished"] == {"count": 10, "missing": sorted(names(10, start=70))}
+
+
+@pytest.mark.parametrize(
+    ("status", "listed", "named"),
+    [
+        (RunStatus.CANCELLED, True, 10),
+        (RunStatus.CANCELLED, False, 0),
+        (RunStatus.RUNNING, False, 0),  # its row says what it listed only when it ends
+    ],
+)
+async def test_a_cancelled_run_and_one_still_going_break_nothing(
+    run_env: RunEnvironment, collect: Collect, status: RunStatus, listed: bool, named: int
+) -> None:
+    await collect(names(20), days=2)
+    other = await collect(names(80), days=1)
+    async with run_env.session_factory.begin() as session:
+        run = await session.get_one(Run, other.id)
+        run.status, run.verdict = status, None
+        run.finished_at = None if status is RunStatus.RUNNING else run.finished_at
+        run.stats = run.stats if listed else {}
+    last = await collect(names(70))
+    assert last.verdict is RunVerdict.PUBLISHABLE and "short" not in last.stats
+    assert last.stats.get("unpublished", {}).get("count", 0) == named
+
+
+async def test_a_published_document_that_an_unpublished_run_listed_again_is_named(
+    run_env: RunEnvironment, collect: Collect
+) -> None:
+    """It may have changed again, and then the old text stands. A published run that lists it
+    has its text, whatever the runs before that listed."""
+    await collect(names(30), days=4)
+    await judged(run_env, await collect(names(30), days=3), RunVerdict.QUARANTINED)
+    lacks_three = await collect(names(27), days=2)
+    assert "short" not in lacks_three.stats
+    assert lacks_three.stats["unpublished"]["missing"] == ["W27", "W28", "W29"]
+    await judged(run_env, await collect(names(30), days=1.5), RunVerdict.QUARANTINED)
+    assert "unpublished" not in (await collect(names(30), days=1)).stats
+    assert "unpublished" not in (await collect(names(27))).stats
 
 
 async def test_what_a_published_run_listed_too_stays_due(
@@ -260,7 +322,7 @@ async def test_what_a_published_run_listed_too_stays_due(
     last = await collect(names(10))
     mark = last.stats["short"]
     assert (mark["due"], mark["back"], mark["missing"]) == (20, 10, sorted(names(10, start=10)))
-    assert last.stats["unpublished"]["count"] == 150
+    assert last.stats["unpublished"]["count"] == 160  # the ten may have changed again, too
     assert await start(run_env, toy) == first.started_at - OVERLAP
 
 
