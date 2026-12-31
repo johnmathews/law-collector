@@ -59,7 +59,7 @@ from urllib.parse import urlsplit
 import httpx2
 from prometheus_client import Counter as PromCounter
 from pydantic import ValidationError
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DataError, DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -133,7 +133,17 @@ UNVERIFIED = PromCounter(
     "file it serves (a stale declaration).",
     ["source"],
 )
+SHORT = "short"
+"""The `run.stats` key of a run that got too little (`lawc.health.known_again`): what it found
+is published, and the next run reads its days again."""
+STARTS_LATE = "starts_late"
+"""The `run.stats` key of a run whose given `since` is later than its start would have been. A
+source's first run is never late: there is no run to go on from."""
+AGAIN_AFTER = "again_after"
+"""The `run.stats` key of a daily run made once more: the id of the run that got too little."""
 MAX_FAILED_DOCUMENTS = 50
+MAX_LISTED = 5_000
+"""Ids that a run's row keeps of what it listed, of each of the two kinds (`_Tally.listed`)."""
 MAX_FAILED_SNAPSHOTS = 10_000
 """Parse failures whose `(expression_native_id, raw_sha256)` a run keeps for a re-parse."""
 NO_SUCH_FILE = frozenset({404, 406, 410})
@@ -319,6 +329,11 @@ class _Tally:
     run_id: int
     sink: DocumentSink | None
     seen: set[tuple[str, str, str | None, str | None, str | None]] = field(default_factory=set)
+    recent: datetime | None = None
+    """For a run that is no backfill: the next run reads what changed since then again."""
+    again: list[str] = field(default_factory=list)
+    other: list[str] = field(default_factory=list)
+    """What the run listed: the documents that changed since `recent`, and the others."""
     discovered: int = 0
     duplicates: int = 0
     fetched: int = 0
@@ -327,6 +342,8 @@ class _Tally:
     unverified: int = 0
     schema_versions: Counter[str] = field(default_factory=Counter)
     failures: Counter[str] = field(default_factory=Counter)
+    unreadable_works: set[str] = field(default_factory=set)
+    """The works with a document that was fetched and could not be read."""
     failed_documents: list[dict[str, Any]] = field(default_factory=list)
     failed_snapshots: list[list[str | None]] = field(default_factory=list)
     failed_expressions: list[list[str]] = field(default_factory=list)
@@ -344,6 +361,20 @@ class _Tally:
     """Only for a look-back: the highest share of blank values in a required field. A document
     over it, or with an unknown schema version, is left out: it would keep the run back."""
 
+    def _note_listed(self, ref: DocRef) -> None:
+        if self.recent is not None:
+            changed = ref.source_modified
+            due = changed is not None and changed >= self.recent
+            (self.again if due else self.other).append(ref.expression_native_id or ref.native_id)
+
+    def listed(self) -> dict[str, Any]:
+        """For the run's row: the health rules compare the next run's list with it."""
+        return {
+            "again": self.again[:MAX_LISTED],
+            "other": self.other[:MAX_LISTED],
+            "cut": max(len(self.again), len(self.other)) > MAX_LISTED,
+        }
+
     @property
     def failed(self) -> int:
         return sum(self.failures.values())
@@ -352,6 +383,8 @@ class _Tally:
         """Count and name a failed document. After a download `ref` is the file's own, which
         says the format that was read."""
         self.failures[stage] += 1
+        if stage in PARSE_STAGES:
+            self.unreadable_works.add(ref.native_id)
         reason = storable(reason)
         log.info(
             "document failed at %s: %s",
@@ -488,6 +521,7 @@ class _Tally:
             return
         self.seen.add(ref.dedup_key)
         self.discovered += 1
+        self._note_listed(ref)
         if ref.kind is DocRefKind.WITHDRAWN:
             self.withdrawn += 1
             if not self.source.collector_class.emits_withdrawals:
@@ -705,42 +739,55 @@ async def _close_abandoned(env: RunEnvironment, source_id: int) -> None:
         log.warning("closed abandoned runs", extra={"source_id": source_id, "run_ids": closed})
 
 
+def on_primary_route(source: RegisteredSource) -> ColumnElement[bool]:
+    """Whether a run went through the source's primary route, as one without a route did."""
+    route = Run.stats["route"].astext
+    return or_(route.is_(None), route == source.create().routes()[0].name)
+
+
 async def discovery_start(
     sessions: async_sessionmaker[AsyncSession], source: RegisteredSource, *, published: bool
 ) -> datetime:
-    """Where a run without a `since` starts: the last primary run's start minus the overlap.
+    """Where a run without a `since` starts (`_after_earlier_runs`), or `initial_lookback_days`
+    ago for a source without an earlier run. Reads only."""
+    start = await _after_earlier_runs(sessions, source, published=published)
+    return start or _first_start(source)
+
+
+def _first_start(source: RegisteredSource) -> datetime:
+    return datetime.now(UTC) - timedelta(days=source.config.schedule.initial_lookback_days)
+
+
+async def _after_earlier_runs(
+    sessions: async_sessionmaker[AsyncSession], source: RegisteredSource, *, published: bool
+) -> datetime | None:
+    """The time that the last primary run began, minus the overlap; None without an earlier run.
 
     Only a succeeded run through the collector's primary route counts (with `published`,
     only a publishable one), never a backfill. Another route can miss what only the
     primary lists, so its runs do not move the start: the next primary run reads those
-    days again. A run without a recorded route went through the primary.
+    days again. A run without a recorded route went through the primary. Nor does a run move it
+    that got too little, or that a person gave a later start (`lawc.health.known_again`).
 
-    Without a primary run, the source's first run on any route is the anchor; without any
-    run, the start is `initial_lookback_days` ago. Reads only.
+    Without such a run, the days that the source's first run read, on any route, are read again.
     """
-    schedule = source.config.schedule
-    primary = source.create().routes()[0].name
-    route = Run.stats["route"].astext
-    query = (
-        select(
-            func.max(Run.started_at).filter(or_(route.is_(None), route == primary)),
-            func.min(Run.started_at),
-        )
-        .join(Source, Source.id == Run.source_id)
-        .where(
-            Source.key == source.key,
-            Run.status == RunStatus.SUCCEEDED,
-            Run.kind != RunKind.BACKFILL,
-        )
+    of_source = (
+        Source.key == source.key,
+        Run.status == RunStatus.SUCCEEDED,
+        Run.kind != RunKind.BACKFILL,
+        *((Run.verdict == RunVerdict.PUBLISHABLE,) if published else ()),
     )
-    if published:
-        query = query.where(Run.verdict == RunVerdict.PUBLISHABLE)
+    runs = select(Run.started_at, Run.stats["since"].astext).join(Source).where(*of_source)
+    whole = runs.where(on_primary_route(source), Run.stats[SHORT].is_(None))
     async with sessions() as session:
-        last_primary, first = (await session.execute(query)).one()
-    anchor: datetime | None = last_primary or first
-    if anchor is None:
-        return datetime.now(UTC) - timedelta(days=schedule.initial_lookback_days)
-    return anchor - timedelta(hours=schedule.overlap_hours)
+        last = (await session.execute(whole.order_by(Run.started_at.desc()).limit(1))).first()
+        first = (await session.execute(runs.order_by(Run.started_at).limit(1))).first()
+    if last is None and first is not None and first[1] is not None:
+        return datetime.fromisoformat(first[1])
+    if (anchor := last or first) is None:
+        return None
+    began: datetime = anchor[0]
+    return began - timedelta(hours=source.config.schedule.overlap_hours)
 
 
 async def _start_run(env: RunEnvironment, source_id: int, kind: RunKind) -> int:
@@ -803,6 +850,7 @@ def _stats(
         "duplicates": tally.duplicates,
         "unverified": tally.unverified,
         "failures": dict(tally.failures),
+        "unreadable_works": len(tally.unreadable_works),
         "failed_documents": tally.failed_documents,
         "failed_snapshots": tally.failed_snapshots,
         "failed_expressions": tally.failed_expressions,
@@ -813,6 +861,8 @@ def _stats(
     }
     if works is not None:
         stats["works"] = list(works)
+    if tally.recent is not None:
+        stats["listed"] = storable(tally.listed())
     if http is not None:  # whichever request was refused, a document's or a list's
         by_host = http.outcomes_by_host.items()
         closed = [host for host, counts in by_host if counts[FetchOutcome.BLOCKED.value]]
@@ -1039,8 +1089,13 @@ async def run_source(
     )
     async with locked as lock:
         await _close_abandoned(env, source_id)
-        if kind is not RunKind.BACKFILL and since is None:
-            since = await discovery_start(env.session_factory, source, published=False)
+        late = False
+        if kind is not RunKind.BACKFILL:
+            due = await _after_earlier_runs(
+                env.session_factory, source, published=since is not None
+            )
+            since = since or due or _first_start(source)
+            late = due is not None and since > due
         run_id = await _start_run(env, source_id, kind)
         named = {} if works is None else {"works": works}  # a killed run stores no stats
         log.info(
@@ -1055,8 +1110,11 @@ async def run_source(
         )
         still_ours = partial(_still_ours, env, lock, run_id)
         tally = _Tally(source=source, run_id=run_id, sink=sink, still_ours=still_ours)
+        if kind is not RunKind.BACKFILL:
+            tally.recent = datetime.now(UTC) - timedelta(hours=source.config.schedule.overlap_hours)
         http: SourceHttp | None = None
-        looked: dict[str, Any] = {}
+        collector: BaseCollector | None = None
+        looked: dict[str, Any] = {STARTS_LATE: True} if late else {}
         status, error = RunStatus.SUCCEEDED, None
         stopped: dict[str, str] = {}
         ending: BaseException | None = None
@@ -1095,6 +1153,8 @@ async def run_source(
             if http is not None and isinstance(caught, FetchStoppedError):
                 _count_not_sent(http, caught)
 
+        if collector is not None and collector.skipped is not None:  # it ended in discovery
+            looked.setdefault("skipped", dict(collector.skipped))
         stats = _stats(env, tally, http, route_name, since, window, works) | looked | stopped
         try:
             await _finish_run(env, run_id, status, tally, stats, error)
@@ -1148,7 +1208,10 @@ async def run_source(
 
 
 __all__ = [
+    "AGAIN_AFTER",
     "PARSE_STAGES",
+    "SHORT",
+    "STARTS_LATE",
     "CollectingSink",
     "DocumentRefusedError",
     "DocumentSink",

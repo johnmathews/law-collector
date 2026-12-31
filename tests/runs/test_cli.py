@@ -330,6 +330,47 @@ async def test_release_leaves_open_an_incident_a_newer_run_opened(
     )
 
 
+@pytest.mark.parametrize(
+    ("marks", "why"),
+    [
+        (
+            {"short": {"why": "missing", "due": 30, "back": 20, "missing": ["W1"]}},
+            "10 of 30 documents that earlier runs listed did not come back",
+        ),
+        ({"short": {"why": "empty", "due": 0, "back": 0, "missing": []}}, "it found nothing"),
+        (
+            {"start_moved": {"days": 7, "count": 10, "missing": ["W1"]}},
+            "10 documents that earlier runs listed did not come back in the lists of 7 days",
+        ),
+    ],
+    ids=["missing", "empty", "moved"],
+)
+async def test_the_release_of_a_run_that_got_too_little_leaves_the_incident_open(
+    toy_registry: Registry,
+    cli_env: RunEnvironment,
+    toy_api: "ToyApi",
+    capsys: pytest.CaptureFixture[str],
+    marks: dict[str, Any],
+    why: str,
+) -> None:
+    """It publishes what was collected, and does not say that the fault is solved."""
+    run_id = await _hold_a_run(cli_env, toy_api)
+    async with cli_env.session_factory.begin() as session:
+        run = await session.get_one(Run, run_id)
+        run.stats = {**run.stats, **marks}
+    opened = await _open_incident(cli_env, run_id - 1)
+    capsys.readouterr()
+    assert await cli.main_async(["release", str(run_id)]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["published"] is True
+    assert printed["incident"] == {
+        "key": opened.key,
+        "state": "open",
+        "left_open": f"the released run got too little: {why}",
+    }
+    assert await _tracker(cli_env).store.active_for("toy_source") == opened
+
+
 async def test_release_leaves_an_investigating_incident_alone(
     toy_registry: Registry,
     cli_env: RunEnvironment,

@@ -1,6 +1,6 @@
 # Onboarding a new source
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([the eu_cellar source-config pins](../../tests/collectors/eu_cellar/test_cellar_source_config.py)); 2026-12-27 ([the window rule](../../tests/runs/test_run_service.py), [the scaffold test](../../tests/collectors/test_scaffold.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins); the M1 collectors (W7 to W9) are built and each passes the contract suite. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§5: [the start](../../tests/health/test_health_short_runs.py)); 2026-12-30 ([the eu_cellar source-config pins](../../tests/collectors/eu_cellar/test_cellar_source_config.py)); 2026-12-27 ([the window rule](../../tests/runs/test_run_service.py), [the scaffold test](../../tests/collectors/test_scaffold.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins). **Supersedes:** none.
 
 > Purpose
 >
@@ -131,9 +131,12 @@ The 28-day baseline takes over once the source has history.
      re-read finished and published: for nl_op, runs 26 to 29; for eu_cellar, run 43, which
      read the 415 failures of run 7's window again
      ([eu_cellar §4.6](eu-cellar.md#46-the-backfill-and-the-switch-on-w74)).
+   - Enable it only once that run is published. A held or quarantined first run leaves no start: the first
+     daily run then reads only `initial_lookback_days`, and nothing says what the hand run had listed.
    - After a backfill, give the hand run `--since` the backfill's last day. The first
      scheduled run reads from the last publishable run on the primary route, backfills
-     excluded, less `overlap_hours`; with none, from the first one on any other route. With
+     excluded, less `overlap_hours`; with none, or after a hand run that found nothing, from the
+     `since` of the source's first run. With
      no such run at all it reads only `initial_lookback_days`, and what changed in between
      is never collected. nl_op's catch-up run 32 (`event-files`) was that anchor
      ([nl_op §4.1](nl-op.md#41-the-backfill-and-the-switch-on)), and eu_cellar's was

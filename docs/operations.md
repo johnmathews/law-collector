@@ -212,7 +212,9 @@ docker logs lawc-backfill-again 2>&1 | grep '"progress: ' | tail -1
 incident, as a publishable worker run does, except while a heal session is investigating it
 (then the next publishable run closes it); it prints the incident's key and state, or null.
 A release does not heal an incident a newer run opened or joined: that incident stays open,
-and the output's `left_open` names the newer failing run.
+and the output's `left_open` names the newer failing run. Nor does the release of a run that got too
+little ([health §4](health.md#4-did-the-run-get-everything)): it publishes what was collected and does
+not show that the fault is solved. `left_open` then says what the run lacked.
 
 **Before `lawc release` of a re-parse run** (a run whose `stats.reparse_of` is set, held
 by the unverified or hold rule), check that no later run of the source withdrew

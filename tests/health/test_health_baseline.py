@@ -89,6 +89,18 @@ async def test_only_good_runs_on_the_same_weekday_within_28_days_count(
     assert baseline.run_finished_at == monday + timedelta(minutes=10)
 
 
+async def test_a_run_that_got_too_little_is_no_measure(
+    run_env: RunEnvironment, toy: RegisteredSource, add_run: "AddRun", monday: datetime
+) -> None:
+    short = {"short": {"why": "empty", "due": 0, "back": 0, "missing": []}}
+    await add_run(started_at=monday - timedelta(weeks=1), volume=0, stats=short)
+    await add_run(started_at=monday - timedelta(weeks=2), volume=90)
+    run_id = await add_run(started_at=monday, verdict=None)
+    async with run_env.session_factory() as session:
+        baseline = await load_baseline(session, await _facts(run_env, run_id), toy.config, days=28)
+    assert baseline.volumes == (90,)
+
+
 async def test_the_weekday_is_the_one_in_the_sources_timezone(
     run_env: RunEnvironment, toy: RegisteredSource, add_run: "AddRun", monday: datetime
 ) -> None:

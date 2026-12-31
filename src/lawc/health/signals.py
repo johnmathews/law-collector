@@ -13,6 +13,7 @@ from statistics import median as _median
 from typing import Any
 
 from lawc.db.models import RunKind
+from lawc.health.known_again import KnownAgain
 from lawc.health.thresholds import HealthThresholds
 from lawc.pipeline.verdicts import RunScreening
 
@@ -32,6 +33,8 @@ FETCH_STAGES = (
     "snapshot_ambiguous",  # ... or more than one
     "not_rediscovered",  # ... or a recorded parse failure its replayed discovery left out
 )
+MANY_WORKS, HALF = 3, 0.5
+"""From three unreadable works, or over half of the documents, the format may have changed."""
 INTEGRITY_STAGES = ("hash_mismatch", "host_not_allowed")
 TRANSIENT_OUTCOMES = ("error", "throttled")
 PERSISTENT_OUTCOMES = ("not_found", "gone")
@@ -44,7 +47,8 @@ class Baseline:
     `volumes` are those of the comparable earlier runs, one a day (section 4 of the doc);
     `weekday` is the run's weekday in the source's timezone (0 is Monday); `days` the
     window looked back over. `last_good_at` is when the source's latest publishable run
-    (other than this one) finished, and `run_finished_at` when this run finished.
+    (other than this one) finished, and `run_finished_at` when this run finished. `known`:
+    the documents of earlier runs that this run had to list again.
     """
 
     volumes: tuple[int, ...] = ()
@@ -52,6 +56,7 @@ class Baseline:
     days: int = 28
     last_good_at: datetime | None = None
     run_finished_at: datetime | None = None
+    known: KnownAgain = field(default_factory=KnownAgain)
 
 
 class VolumeBasis(StrEnum):
@@ -104,6 +109,8 @@ class Signals:
     outcomes: Mapping[str, int]
     schema_drift: Mapping[str, int]
     unverified: int = 0
+    unreadable_works: int | None = None
+    """How many works had a document that failed to parse; None for a run that did not count."""
     outcomes_by_host: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
     stopped: str | None = None
     """Why a run ended early through no fault of its collector: `lock`, `database` or `pause`."""
@@ -119,6 +126,13 @@ class Signals:
     @property
     def parse_failure_rate(self) -> float:
         return self.parse_failures / self.parse_attempts if self.parse_attempts else 0.0
+
+    @property
+    def few_unreadable(self) -> bool:
+        """The parse failures are of one or two works and of at most half of the documents: on
+        a quiet day one act in four languages is a large share, and says little about the rest."""
+        works = self.unreadable_works
+        return works is not None and works < MANY_WORKS and self.parse_failure_rate <= HALF
 
     @property
     def fetch_failure_rate(self) -> float:
@@ -273,6 +287,7 @@ def measure(review: RunScreening, baseline: Baseline, thresholds: HealthThreshol
         outcomes=_counts(stats.get("fetch_outcomes")),
         schema_drift=_drift(stats),
         unverified=_count(stats.get("unverified")),
+        unreadable_works=_count(stats["unreadable_works"]) if "unreadable_works" in stats else None,
         outcomes_by_host=_counts_by_host(stats.get("fetch_outcomes_by_host")),
         stopped=_name(stats.get("stopped")),
         stopped_host=_name(stats.get("stopped_host")),

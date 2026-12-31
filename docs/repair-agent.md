@@ -1,6 +1,6 @@
 # The repair agent: its sandbox, incidents and pull requests
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§2 to §4, §6: [the gate](../tests/healer/test_gate.py); §7: [the record](../tests/healer/test_record.py), [the budget](../tests/healer/test_budget.py)), 2026-12-28 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the tools](../tests/healer/test_tools.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§3.1: [the bundle](../tests/healer/test_bundle.py)); 2026-12-30 (§2 to §4, §6: [the gate](../tests/healer/test_gate.py); §7: [the record](../tests/healer/test_record.py), [the budget](../tests/healer/test_budget.py)), 2026-12-28 ([the sandbox tests](../tests/healer/test_sandbox.py), [the driver tests](../tests/healer/test_driver.py), [the triage and heal jobs](../tests/runs/test_run_jobs.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
 
 > Purpose
 >
@@ -93,8 +93,9 @@ bundle/
                        package whole, fixtures included
   evidence/failing/    up to 5 raw files of the failing run: its failed documents first
                        (`run.stats.failed_documents`), then what it staged
-  evidence/last_good/  up to 5 raw files of the source's latest publishable run before
-                       it, the failing documents' own earlier versions first
+  evidence/last_good/  up to 5 raw files of the source's latest whole published run
+                       before it that still has its staged files (3 days), else of a
+                       short one; the failing documents' own earlier versions first
   evidence/run.json    the failing run's row: status, verdict, reason, error, counts, stats
   evidence/logs.txt    log lines the caller passes, newest first kept, secrets redacted
 ```
@@ -475,7 +476,15 @@ An **incident** is one broken source being healed (`lawc.healer.incidents`, the
 `incident` table, migration `0007`). It opens when W10's triage asks for one
 (`open_incident`: drift that quarantined a run; [health checks §6](health.md)), and a
 source has at most one incident that is not `healed`: a later failure of the same source
-joins it (its `last_run_id` moves on). `IncidentTracker.on_triage` takes each
+joins it (its `last_run_id` moves on). The two can be different faults, also when they failed the same
+check. So the session's task names both (`driver.session_prompt`): the first run with its
+checks, and the latest joined one, which replaces the one before. It says that the files under
+`evidence/` belong to the latest. A verdict's reason can quote a document, so the task holds neither
+reason: it says where the agent finds each in the bundle, as untrusted data. A join changes neither the state nor the number of sessions
+spent. So a new fault that joins an incident with a proposed repair (`fix_proposed`, `partly_healed`)
+starts no session. The owner sees the quarantine alert and repairs it by hand: while the fault lasts, no
+whole run publishes, and a short one closes no incident, so the incident cannot heal.
+`IncidentTracker.on_triage` takes each
 `HealthEvaluator` decision whose verdict was stored, from the worker's triage job
 (section 9.1).
 
@@ -500,7 +509,12 @@ open ──> investigating ──> fix_proposed ──> healed
 `TRANSITIONS` in the code is the full table: `fix_proposed`, `partly_healed` and `unhealed`
 can also go back to `investigating` (a retry), and any state but `investigating` and
 `healed` can heal. A run that publishes while a live session is `investigating` leaves
-the incident to the session's outcome; the next publishable run closes it. Every
+the incident to the session's outcome; the next publishable run closes it. A run that got too
+little ([health §4](health.md#4-did-the-run-get-everything)) publishes and closes nothing, and
+neither does one that found nothing: it says nothing about the documents that failed, also when it is
+the first run after a repair. The incident's row does not change, so no session and no message
+follows, over an empty weekend for example. Releasing such a run by hand does not close the incident
+either; `lawc release` says why. Every
 move is a compare-and-set on the stored state, so two workers cannot both move one
 incident.
 
@@ -606,7 +620,7 @@ use) and passes it to `create_app(healer=...)`.
    - so a publish that rolled back or failed closed never heals, opens or joins an
      incident, and never queues a run or a heal.
 3. **It moves the incident** (`IncidentTracker.on_triage`): a `publishable` run heals
-   the active incident; drift (`open_incident`) opens or joins one.
+   the active incident, unless it got too little (section 9); drift (`open_incident`) opens or joins one.
 4. **It queues at most one automatic run.** `retry` re-runs the source on the run's
    route, or, from the second failure on, on a route that avoids the failing host if
    there is one and no run in the window was blocked ([health §6](health.md#6-triage)); `try_fallback_route` runs it on the
@@ -619,6 +633,8 @@ use) and passes it to `create_app(healer=...)`.
    - past `LAWC_HEALER_RETRY_LIMIT` (3) no run is queued ("automatic runs spent");
    - otherwise the run is due in `LAWC_HEALER_RETRY_DELAY_SECONDS` (300), doubled per
      counted failure, never later than the window;
+   - a published daily run that got too little has a bound of its own: once a day, after three hours
+     ([health §6](health.md#6-triage));
    - a run already waiting (`AlreadyEnqueued` on `lawc.run:<key>`) is logged and kept.
 5. **It queues a heal job** for an `open` or `unhealed` incident, only with the healer
    enabled, and only while the incident has had fewer than
@@ -667,7 +683,7 @@ incident has at most `LAWC_HEALER_MAX_ATTEMPTS_PER_INCIDENT` sessions:
 - later failures still join the incident, which stays `unhealed`, so the "incident
   unhealed" alert stays on until the owner fixes the source; the triage job logs each
   heal it does not queue at info;
-- a source that publishes again heals the incident, and its next failure opens a new
+- a source that publishes a whole run again heals the incident, and its next failure opens a new
   one with its own attempts.
 
 **Limits.** Only runs the worker runs are triaged: an inline `lawc run` has no hook.
@@ -805,6 +821,7 @@ real `GitHubApp`; nothing calls Anthropic or GitHub:
 | A stub agent with a patch opens exactly one pull request, on `heal/<source>/<incident>`, with the evidence report in its body | `test_driver.py::test_a_stub_agent_with_a_patch_opens_exactly_one_pr_with_the_evidence` |
 | A stub agent that gives up leaves the incident `unhealed` and sets the alert metric | `test_driver.py::test_a_stub_agent_that_gives_up_leaves_the_incident_unhealed_and_alerting` |
 | A patch that passes some fixtures only gives `partly_healed` | `test_driver.py::test_a_partial_fix_is_partly_healed` |
+| The session is told of the first fault and of the latest one, whose files it gets | `test_driver.py::test_the_session_is_told_of_the_run_whose_files_it_gets` |
 | The same from a failing run: triage job, heal job, one pull request | `tests/runs/test_run_jobs.py::test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr` |
 
 W12's gate (attempt 2) added a test per way a patch could fake its replay, and for the

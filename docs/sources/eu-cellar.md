@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py); §4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-30 (§3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py); §4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -215,7 +215,8 @@ expression is created without text. A work with none of the four languages is sk
 A run's row holds the same counts per reason (`stats.skipped`).
 
 **An act without a date is no failure (W78).** Before, the reader refused it, and a run in which more
-than 5% of the documents fail is quarantined: on a quiet day one act in four languages was enough. The
+than 5% of the documents failed was quarantined: on a quiet day one act in four languages was enough
+(since W77 a daily run needs three works for that, [health §3](../health.md#3-checks-and-the-order-of-the-rules)). The
 log names the acts, at most 50 a line. **More than 10 of them, and more than a quarter of the acts,
 end discovery with an error:** CELLAR's search is then not well, or names the date otherwise.
 
@@ -1204,8 +1205,8 @@ about 300,000 works in the three classes.
 | `required_fields` | `work.type`, `expression.title`, `provisions`, `provisions.text` | every expression has a class, a title (SPARQL gives one in every language) and text; `provisions.text` makes a parser that blanks the text quarantine |
 | `change_threshold` | 0.02 | see below |
 
-**The volume band.** It applies until the source has three publishable runs on the same
-weekday. Volume is the run's discovered references, one per work and language: 3.9 per
+**The volume band.** `volume_min` always applies; a volume above `volume_max` is noted until the
+source has three publishable runs on the same weekday. Volume is the run's discovered references, one per work and language: 3.9 per
 work on average (most works have all four languages). A daily run reads about three days
 (48 hours of overlap): the busiest three weekdays above, 8 to 10 December, hold 426 works,
 about 1,700 references. The live discovery from Friday 2026-12-11 to Monday evening found

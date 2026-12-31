@@ -26,6 +26,8 @@
   moves the incident, queues a bounded retry or fallback-route run, and, with the healer
   enabled, queues `lawc.healer.heal` (queue `healer`) for an `open` or `unhealed`
   incident. Neither healer task takes a run's lock.
+- `lawc.run_again` (W77, queue `healer-triage`) queues a daily run that got too little once
+  more, three hours later.
 - The worker's housekeeping (W18), on the `healer-triage` queue, scheduled when the app
   is given a `Maintenance`: `lawc.recover_stalled_jobs` every five minutes retries once,
   then fails, a job whose worker died with it `doing` (`recover_stalled_jobs`), so a run
@@ -46,7 +48,7 @@ procrastinate keeps its jobs in Postgres (ADR-0003); migration 0002 creates its 
 import asyncio
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple, Protocol
 
@@ -95,7 +97,7 @@ from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_cutoff, staging_retention
 from lawc.runs.cancel import RunCancelledError
 from lawc.runs.locking import RUN_LOCK_CLASS, SourceBusyError
-from lawc.runs.service import RunEnvironment, discovery_start
+from lawc.runs.service import AGAIN_AFTER, SHORT, RunEnvironment, discovery_start
 from lawc.webhooks.jobs import RuntimeFactory
 from lawc.webhooks.jobs import register as register_webhooks
 
@@ -113,6 +115,10 @@ DEAD_PUBLISHES = PromCounter(
     ["source"],
 )
 
+AGAIN_TASK = "lawc.run_again"
+"""Queues a run that got too little once more, when its wait is over. The wait is not the run
+job's: a waiting job holds the source's lock, and would hold up a publish of the source."""
+
 TRIAGE_QUEUE = "healer-triage"
 HEAL_QUEUE = "healer"
 TRIAGE_TASK = "lawc.healer.triage"
@@ -126,6 +132,9 @@ VERDICT_CHECKS = 20
 ESCALATE_AT = 2
 """Quarantined runs in the window at which a retry becomes a fallback: the first run's
 retry, on the same route, has failed too."""
+SHORT_RETRY_SECONDS = 3 * 60 * 60
+"""How long after a daily run that got too little the same run is made once more. On
+2026-12-30 the EU's list was short for hours."""
 HEALABLE = (IncidentState.OPEN, IncidentState.UNHEALED)
 
 # The worker's housekeeping (W18). Both run on the triage queue: short jobs, and a worker
@@ -158,6 +167,11 @@ def publish_lock(run_id: int) -> str:
 def triage_lock(run_id: int) -> str:
     """The queueing lock of a run's triage job: at most one waits per run."""
     return f"lawc.triage:{run_id}"
+
+
+def again_lock(source_key: str) -> str:
+    """The queueing lock of a source's `AGAIN_TASK`: at most one waits per source."""
+    return f"lawc.run-again:{source_key}"
 
 
 def heal_lock(source_key: str) -> str:
@@ -254,6 +268,7 @@ def decision_to_json(decision: TriageDecision) -> dict[str, Any]:
         "route": decision.route,
         "transient": decision.transient,
         "failing_host": decision.failing_host,
+        "short": decision.short,
     }
 
 
@@ -269,6 +284,7 @@ def decision_from_json(data: Mapping[str, Any]) -> TriageDecision:
         route=data["route"],
         transient=bool(data["transient"]),
         failing_host=data.get("failing_host"),  # absent from a job queued before W46
+        short=bool(data.get("short")),  # absent from a job queued before W77
     )
 
 
@@ -323,16 +339,22 @@ class _StoredRun(NamedTuple):
     verdict: RunVerdict | None
     reason: str | None
     kind: RunKind
+    again_after: int | None
 
 
 async def _stored_run(sessions: async_sessionmaker[AsyncSession], run_id: int) -> _StoredRun | None:
     async with sessions() as session:
         row = (
             await session.execute(
-                select(Run.verdict, Run.verdict_reason, Run.kind).where(Run.id == run_id)
+                select(
+                    Run.verdict,
+                    Run.verdict_reason,
+                    Run.kind,
+                    Run.stats[AGAIN_AFTER].as_integer(),
+                ).where(Run.id == run_id)
             )
         ).first()
-    return None if row is None else _StoredRun(row.verdict, row.verdict_reason, row.kind)
+    return None if row is None else _StoredRun(*row)
 
 
 class RecentFailures(NamedTuple):
@@ -345,7 +367,8 @@ class RecentFailures(NamedTuple):
 async def recent_failures(
     sessions: async_sessionmaker[AsyncSession], source_key: str, *, since: datetime
 ) -> RecentFailures:
-    """The source's failed runs started after `since` and after its last publishable.
+    """The source's failed runs started after `since` and after its last publishable, a run
+    that got too little (`SHORT`) aside: it does not show that the source works again.
 
     `blocked` is true when one was judged `blocked` or had a request refused."""
     refused = Run.stats["fetch_outcomes"]["blocked"].as_integer() > 0
@@ -353,7 +376,11 @@ async def recent_failures(
         last_good = await session.scalar(
             select(func.max(Run.started_at))
             .join(Source, Source.id == Run.source_id)
-            .where(Source.key == source_key, Run.verdict == RunVerdict.PUBLISHABLE)
+            .where(
+                Source.key == source_key,
+                Run.verdict == RunVerdict.PUBLISHABLE,
+                Run.stats[SHORT].is_(None),
+            )
         )
         cutoff = since if last_good is None else max(since, last_good)
         quarantined, blocked = (
@@ -721,15 +748,19 @@ def create_app(
         since: str | None = None,
         start: str | None = None,
         end: str | None = None,
+        again_after: int | None = None,
     ) -> dict[str, Any]:
         if environment is None:
             msg = "this app was built without a run environment; it can only defer jobs"
             raise RuntimeError(msg)
+        env = environment()
+        if again_after is not None:
+            env = replace(env, extra_stats=lambda: {AGAIN_AFTER: again_after})
         window = (date.fromisoformat(start), date.fromisoformat(end)) if start and end else None
         since_at = datetime.fromisoformat(since) if since else None
         try:
             outcome = await run_pipeline(
-                environment(),
+                env,
                 registry.get(source),
                 kind=kind,
                 route=route,
@@ -750,7 +781,15 @@ def create_app(
             # new job, so a deploy never counts as a stall. An abort someone asked for
             # stands.
             if context.abort_reason() is AbortReason.SHUTDOWN:
-                await _queue_again(app, source, kind, route=route, since=since_at, window=window)
+                await _queue_again(
+                    app,
+                    source,
+                    kind,
+                    route=route,
+                    since=since_at,
+                    window=window,
+                    again_after=again_after,
+                )
             raise
         return outcome.summary()
 
@@ -763,8 +802,23 @@ def create_app(
         since: str | None = None,
         start: str | None = None,
         end: str | None = None,
+        again_after: int | None = None,
     ) -> dict[str, Any]:
-        return await _run(context, source, RunKind(kind), route, since, start, end)
+        return await _run(context, source, RunKind(kind), route, since, start, end, again_after)
+
+    @app.task(name=AGAIN_TASK, queue=MAINTENANCE_QUEUE)
+    async def again_task(source: str, route: str | None, again_after: int) -> dict[str, Any]:
+        if not app.registry.get(source).config.enabled:
+            log.info("the source was switched off: no second run", extra={"source": source})
+            return {"source": source, "status": "switched_off"}
+        try:
+            job_id = await defer_run(
+                app, source, kind=RunKind.SCHEDULED, route=route, again_after=again_after
+            )
+        except AlreadyEnqueued:  # it reads the same days
+            log.info("a run of the source is already waiting", extra={"source": source})
+            return {"source": source, "status": "already_waiting"}
+        return {"source": source, "status": "queued", "job_id": job_id}
 
     @app.task(name=PUBLISH_TASK, queue=QUEUE)
     async def publish_task(source: str, run_id: int) -> dict[str, Any]:
@@ -873,8 +927,10 @@ async def defer_run(
     since: datetime | None = None,
     window: tuple[date, date] | None = None,
     delay: int = 0,
+    again_after: int | None = None,
 ) -> int:
     """Queue a run of a source for the worker, due in `delay` seconds; return the job id.
+    `again_after` is the run that got too little and that this one makes once more.
 
     Raises procrastinate's AlreadyEnqueued when a run of the source is already waiting,
     and KeyError (UnknownSourceError) for a source the registry does not know.
@@ -887,6 +943,8 @@ async def defer_run(
         task_kwargs["since"] = since.isoformat()
     if window is not None:
         task_kwargs["start"], task_kwargs["end"] = (day.isoformat() for day in window)
+    if again_after is not None:
+        task_kwargs["again_after"] = again_after
     task = app.tasks[RUN_TASK]
     job_id: int = await task.configure(
         lock=run_lock(source_key),
@@ -905,13 +963,22 @@ async def _queue_again(
     route: str | None,
     since: datetime | None,
     window: tuple[date, date] | None,
+    again_after: int | None,
 ) -> None:
     """Queue a run a stopping worker cut short again, as a new job (attempts 0)."""
     extra: dict[str, Any] = {"source": source, "kind": kind.value, "route": route}
     if window is not None:
         extra["window"] = [day.isoformat() for day in window]
     try:
-        job_id = await defer_run(app, source, kind=kind, route=route, since=since, window=window)
+        job_id = await defer_run(
+            app,
+            source,
+            kind=kind,
+            route=route,
+            since=since,
+            window=window,
+            again_after=again_after,
+        )
     except AlreadyEnqueued:
         # A waiting run of the source starts from the last published run too, so it
         # covers this one; a backfill's window is in the log, to ask for again.
@@ -1016,7 +1083,7 @@ async def carry_out_triage(
         )
         return {**summary, "status": "verdict_differs"}
     incident = await runtime.tracker.on_triage(decision)
-    rerun = await _automatic_run(app, runtime, decision, stored.kind)
+    rerun = await _automatic_run(app, runtime, decision, stored)
     heal = await _queue_heal(app, runtime, incident)
     return {
         **summary,
@@ -1040,16 +1107,62 @@ async def _fallback_route(
     )
 
 
+async def _once_more(
+    app: RunApp, runtime: HealerRuntime, decision: TriageDecision
+) -> dict[str, Any] | None:
+    """Queue a daily run that got too little again: on its own route, once (the triage asks for
+    no second one), after `SHORT_RETRY_SECONDS`. Another route reads less, and minutes later the
+    list is the same. Not after a block in the window, whichever run met it."""
+    if Action.RETRY not in decision.actions:
+        return None
+    settings, route = runtime.settings, decision.route
+    result: dict[str, Any] = {"action": Action.RETRY.value, "route": route}
+    extra = {"source": decision.source_key, "run_id": decision.run_id, "route": route}
+    since = runtime.clock() - timedelta(seconds=settings.healer_retry_window_seconds)
+    if (await recent_failures(runtime.sessions, decision.source_key, since=since)).blocked:
+        log.info("a run that got too little is not made again: a run was refused", extra=extra)
+        return {**result, "status": "blocked"}
+    if settings.healer_retry_limit == 0:
+        log.info("a run that got too little waits for the next daily run", extra=extra)
+        return {**result, "status": "spent"}
+    try:
+        job_id = (
+            await app.tasks[AGAIN_TASK]
+            .configure(
+                queueing_lock=again_lock(decision.source_key),
+                schedule_in={"seconds": SHORT_RETRY_SECONDS},
+                task_kwargs={
+                    "source": decision.source_key,
+                    "route": route,
+                    "again_after": decision.run_id,
+                },
+            )
+            .defer_async()
+        )
+    except AlreadyEnqueued:
+        log.info("a run of the source is already waiting", extra=extra)
+        return {**result, "status": "already_waiting"}
+    log.info(
+        "a run that got too little is made again in %s s",
+        SHORT_RETRY_SECONDS,
+        extra={**extra, "job_id": job_id},
+    )
+    return {**result, "status": "queued", "delay": SHORT_RETRY_SECONDS, "job_id": job_id}
+
+
 async def _automatic_run(
-    app: RunApp, runtime: HealerRuntime, decision: TriageDecision, kind: RunKind
+    app: RunApp, runtime: HealerRuntime, decision: TriageDecision, run: _StoredRun
 ) -> dict[str, Any] | None:
     """Queue the retry or fallback-route run a decision asks for, if any is left.
 
     A retry becomes a fallback once a retry has failed too (`ESCALATE_AT` quarantined
     runs in the window), if the decision names a failing host and a route avoids it. Not
     after a block in the window: the source then stays on its route, so a fallback never
-    looks like a way around a refusal.
+    looks like a way around a refusal. A published run that got too little is made again by
+    `_once_more` instead; when that second run is quarantined, its retry is still a second run.
     """
+    if decision.verdict is RunVerdict.PUBLISHABLE:
+        return await _once_more(app, runtime, decision)
     settings = runtime.settings
     window = timedelta(seconds=settings.healer_retry_window_seconds)
     failures, blocked = await recent_failures(
@@ -1080,7 +1193,7 @@ async def _automatic_run(
         return None
     result: dict[str, Any] = {"action": action.value, "route": route}
     extra = {"source": decision.source_key, "run_id": decision.run_id, "route": route}
-    if kind is RunKind.BACKFILL:
+    if run.kind is RunKind.BACKFILL:
         log.info("a backfill is not run again automatically", extra=extra)
         return {**result, "status": "backfill"}
     delay = rerun_delay(failures, settings)
@@ -1092,7 +1205,14 @@ async def _automatic_run(
         )
         return {**result, "status": "spent", "failures": failures}
     try:
-        job_id = await defer_run(app, decision.source_key, kind=kind, route=route, delay=delay)
+        job_id = await defer_run(
+            app,
+            decision.source_key,
+            kind=run.kind,
+            route=route,
+            delay=delay,
+            again_after=run.again_after,
+        )
     except AlreadyEnqueued:
         log.info("a run of the source is already waiting", extra=extra)
         return {**result, "status": "already_waiting"}

@@ -2,7 +2,8 @@
 
 `lawc release`, `lawc run` and a backfill container are processes that nothing scrapes, and a
 counter of a run a day does not survive a deploy. So the worker reads what the runs stored, for
-every registered source, scheduled or not (docs/health.md §7.2). No alert reads these metrics.
+every registered source, scheduled or not (docs/health.md §7.2). An alert reads only
+those in `ALERTED`.
 
 There are three readings, each with its own metrics: what `source.toml` says of a source
 (`FACTS`), the runs and requests, every 30 seconds (`READ`), and the documents, which take
@@ -17,6 +18,8 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
 
 from prometheus_client import REGISTRY, CollectorRegistry
 from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
@@ -40,13 +43,15 @@ from lawc.db.models.fetch import FetchHost, FetchSlot
 from lawc.db.models.staging import StagedItem
 from lawc.health import last_good_runs
 from lawc.health.causes import NONE, cause
+from lawc.health.known_again import START_MOVED, UNPUBLISHED, listed_ids
 from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.rates import AMSTERDAM
 from lawc.runs.reparse import REPARSE_OF
-from lawc.runs.service import ABANDONED
+from lawc.runs.service import ABANDONED, SHORT, on_primary_route
 
 DAYS = 14
+SATURDAY = 5
 RECOUNT = timedelta(minutes=10)
 """Rows of one run can commit out of order, so now and then all of them are counted again."""
 PUBLISHING = timedelta(days=1)
@@ -78,6 +83,8 @@ RESULT_CODES = {
 KIND_CODES = {"scheduled": 1, "manual": 2, "backfill": 3, CORRECTION: 4}
 UNKNOWN = 9
 """The code of a kind or result that has none, so that it never reads as another one."""
+MAX_COMPARED = 20
+"""How many published runs are read for the failures since the last whole one."""
 PUBLISHED_BEFORE = 10
 """Added to the code of a day whose last run was not published, when an earlier one was."""
 
@@ -86,7 +93,35 @@ COUNT_TIMEOUT_MS = 50_000
 
 READ_AT = "lawc_source_read_timestamp_seconds"
 Metrics = Mapping[str, tuple[str, tuple[str, ...]]]
+ALERTED: Metrics = {
+    "lawc_source_start_timestamp_seconds": (
+        "When the run started that the next daily run looks back from. A run that got too "
+        "little, or that was not published, does not move it.",
+        ("source",),
+    ),
+    "lawc_source_lacking": (
+        "Documents that earlier runs listed and that the latest short run did not. 0 when a "
+        "whole run came after it.",
+        ("source",),
+    ),
+    "lawc_source_empty_weekdays": (
+        "Weekdays in a row, up to the latest run, on which the source's runs found nothing.",
+        ("source",),
+    ),
+    "lawc_source_never_came_back": (
+        "Documents that did not come back in so many days, after which the latest whole run "
+        "moved on. Absent when it lacked none.",
+        ("source", "days"),
+    ),
+    "lawc_source_new_failures": (
+        "Documents that the latest published run could not collect or read, or that an "
+        "unpublished run had listed, and that no run since the last whole one had named.",
+        ("source",),
+    ),
+}
+"""What the alerts read, so only for a source with a schedule."""
 READ: Metrics = {
+    **ALERTED,
     READ_AT: (
         "When the worker last read the sources from the tables. 0 until its first reading.",
         (),
@@ -318,6 +353,10 @@ async def show_sources(
             *await _recent(session, by_key, figures, now),
             *await _requests(session, list(hosts), days),
         ]
+        for source in by_key.values():
+            if source.config.enabled:
+                samples += await _lists(session, source)
+                samples += await _new_failures(session, source)
     figures.show(samples, now.timestamp())
 
 
@@ -352,18 +391,22 @@ class _Judged:
     route: str | None
     since: str | None
     window: list[str] | None
+    lacks: bool
+    """Its list lacked documents that earlier runs had listed."""
 
     def overtakes(self, held: "_Judged") -> bool:
         """This run published what `held` waits with: it is a later one that read all of at
         least the same days on the same route, or for a correction, a later correction (which
         `release_run` refuses to go behind). When the tables cannot tell, it did not.
 
-        A re-parse has the route and window of its run and reads only what had failed there."""
+        A re-parse has the route and window of its run and reads only what had failed there. A
+        run that got too little can lack just what the held one found, and so can one that lacks
+        a few documents (`_came_back`)."""
         if self.id < held.id or self.verdict is not RunVerdict.PUBLISHABLE:
             return False
         if self.corrects or held.corrects:
             return self.corrects and held.corrects
-        if self.reparses or self.failed or self.route != held.route:
+        if self.reparses or self.failed or self.lacks or self.route != held.route:
             return False
         if self.window and held.window:
             return self.window[0] <= held.window[0] and self.window[-1] >= held.window[-1]
@@ -372,6 +415,23 @@ class _Judged:
         if RunKind.BACKFILL in (self.kind, held.kind):
             return False
         return datetime.fromisoformat(self.since) <= datetime.fromisoformat(held.since)
+
+
+async def _came_back(session: AsyncSession, held: int, later: Collection[int]) -> bool:
+    """Whether one of the `later` runs listed every document that the held run had listed. A
+    row from before W77 and that of a backfill have no list, so there the days decide."""
+    lists = select(Run.stats["listed"])
+    listed = await session.scalar(lists.where(Run.id == held))
+    if listed is None:
+        return True
+    if listed["cut"]:
+        return False
+    due = listed_ids(listed, "again", "other")
+    for run_id in later:  # one at a time: a list can hold 10,000 ids
+        its = await session.scalar(lists.where(Run.id == run_id))
+        if due <= listed_ids(its, "again", "other"):
+            return True
+    return False
 
 
 async def _judged(session: AsyncSession, keys: Collection[str]) -> dict[str, _Judged]:
@@ -403,6 +463,7 @@ async def _judged(session: AsyncSession, keys: Collection[str]) -> dict[str, _Ju
             Run.stats["route"].astext,
             Run.stats["since"].astext,
             Run.stats["window"],
+            or_(Run.stats.has_key(SHORT), Run.stats.has_key(START_MOVED)),
         )
         .join(Source, Source.id == Run.source_id)
         .where(Run.id.in_(union_all(latest, held, published_since)), Source.key.in_(keys))
@@ -411,8 +472,10 @@ async def _judged(session: AsyncSession, keys: Collection[str]) -> dict[str, _Ju
     runs = [_Judged(*row) for row in found]
     shown = {run.source: run for run in runs}
     for run in runs:
-        later = (other for other in runs if other.source == run.source)
-        if run.verdict is RunVerdict.HELD and not any(other.overtakes(run) for other in later):
+        if run.verdict is not RunVerdict.HELD:
+            continue
+        later = [r.id for r in runs if r.source == run.source and r.overtakes(run)]
+        if not later or not await _came_back(session, run.id, later):
             shown[run.source] = run
     return shown
 
@@ -446,6 +509,97 @@ async def _states(session: AsyncSession, sources: Mapping[str, RegisteredSource]
         if finished is not None
     ]
     return samples
+
+
+async def _lists(session: AsyncSession, source: RegisteredSource) -> list[Sample]:
+    """What the source's lists lacked since the run that last moved its start; without one, since
+    the source's first run, which the start then counts from."""
+    key = source.key
+    published = (
+        select(Run.started_at, Run.stats[SHORT], Run.stats[START_MOVED], Run.discovered_count)
+        .join(Source, Source.id == Run.source_id)
+        .where(
+            Source.key == key,
+            Run.status == RunStatus.SUCCEEDED,
+            Run.verdict == RunVerdict.PUBLISHABLE,
+            Run.kind != RunKind.BACKFILL,
+            on_primary_route(source),
+        )
+    )
+    whole = published.where(Run.stats[SHORT].is_(None)).order_by(Run.started_at.desc()).limit(1)
+    if (last := (await session.execute(whole)).first()) is not None:
+        begun, _, moved, _ = last
+        after = published.where(Run.started_at > begun)
+    else:
+        oldest = published.order_by(Run.started_at).limit(1)
+        if (first := await session.scalar(oldest)) is None:
+            return []
+        begun, moved, after = first, None, published
+    zone = ZoneInfo(source.config.schedule.timezone)
+    lacking, empty = 0, set[date]()
+    for started, short, _, found in await session.execute(after.order_by(Run.started_at)):
+        if short["why"] == "late":
+            continue
+        if short["why"] == "missing":
+            lacking = short["due"] - short["back"]
+        if found:
+            empty.clear()
+        elif (day := started.astimezone(zone).date()).weekday() < SATURDAY:
+            empty.add(day)
+    samples: list[Sample] = [
+        ("lawc_source_start_timestamp_seconds", (key,), begun.timestamp()),
+        ("lawc_source_lacking", (key,), lacking),
+        ("lawc_source_empty_weekdays", (key,), len(empty)),
+    ]
+    if moved is not None:
+        never = ("lawc_source_never_came_back", (key, str(moved["days"])), moved["count"])
+        samples.append(never)
+    return samples
+
+
+def _failed(*lists: list[Any] | None, named: list[Any] | None) -> set[str]:
+    """The documents that a run could not collect or read: `failed_expressions` of its normal
+    part and its look-back, and those without an expression id by the id of their work."""
+    found = {str(expression) for each in lists for expression, *_ in each or ()}
+    return found | {
+        str(document["native_id"])
+        for document in named or ()
+        if "native_id" in document and document.get("expression_native_id") is None
+    }
+
+
+async def _new_failures(session: AsyncSession, source: RegisteredSource) -> list[Sample]:
+    """A document that cannot be collected fails again each day that it is in the window, so
+    only one that did not fail in the published runs since the last whole one counts: a run that
+    got too little may not have met it. A run in between that was held or quarantined set off no
+    alert about its documents."""
+    published = (
+        select(
+            Run.stats["failed_expressions"],
+            Run.stats["look_back"]["failed_expressions"],
+            Run.stats["failed_documents"],
+            Run.stats[UNPUBLISHED]["missing"],
+            Run.stats.has_key(SHORT),
+        )
+        .join(Source, Source.id == Run.source_id)
+        .where(
+            Source.key == source.key,
+            Run.verdict == RunVerdict.PUBLISHABLE,
+            Run.kind != RunKind.BACKFILL,
+        )
+        .order_by(Run.started_at.desc())
+        .limit(MAX_COMPARED)
+    )
+    runs = (await session.execute(published)).all()
+    if not runs:
+        return []
+    normal, look_back, named, gone, _ = runs[0]
+    new = _failed(normal, look_back, named=named).union(gone or ())
+    for normal, look_back, named, gone, short in runs[1:]:
+        new -= _failed(normal, look_back, named=named).union(gone or ())
+        if not short:
+            break
+    return [("lawc_source_new_failures", (source.key,), len(new))]
 
 
 def _result(run: Row[tuple[object, ...]], now: datetime) -> str | None:
