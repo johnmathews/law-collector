@@ -64,11 +64,11 @@ Everything else is read from Postgres in one read-only transaction.
 | An incident | it is healed | when the repair agent proposed a fix, gave up or is off |
 | Any other alert | it stops | as its rule says (`RULES` in `problems.py`) |
 
-- **"The same work"** is what the tables can show: the later run took over the stored files, or it took the same
-  route over at least the same days or documents. The routes that read everything in force always count, since
+- **"The same work"** is what the tables can show: the later run took the same route over at least the same days or
+  documents. The routes that read everything in force always count, since
   they ignore the days.
-- **A one-time collection that was killed** stores nothing about its work. Only a run that took over its files
-  resolves it. Otherwise it stays until the owner closes it with `lawc runs cancel NUMBER`.
+- **A one-time collection that was killed** stores nothing about its work. Only a rerun of it (`--reuse-run`) resolves
+  it, when at least 95% of the documents that it had stored were in the rerun too. Otherwise it stays until the owner closes it with `lawc runs cancel NUMBER`.
 - **A rejected correction** is resolved by the next correction that is published. The tables do not say which
   documents it was about.
 - **A one-time collection that is going on** resolves nothing yet: what it collects is stored when it ends.

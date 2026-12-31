@@ -183,13 +183,21 @@ async def test_the_marks_of_a_run(
     assert [run.unreachable for run in runs] == [False, False, True]
 
 
+KILLED = {"route": None, "window": None}
+
+
+def _reuse(of_run: int, staged: int, reused: int) -> dict[str, Any]:
+    fetched = {"changed": 4, "not_staged": 9_268}
+    return {"of_run": of_run, "staged": staged, "reused": reused, "fetched": fetched}
+
+
 def _row(number: int, **more: Any) -> Any:
     values: dict[str, Any] = {
         "key": "eu",
         "kind": RunKind.BACKFILL,
         "rereads": None,
         "corrects": False,
-        "reuses": None,
+        "reuse": None,
         "route": "dates",
         "window": ["2026-01-01", "2026-01-31"],
         "works": None,
@@ -216,8 +224,15 @@ def _row(number: int, **more: Any) -> Any:
         ({"window": None, "works": ["a"]}, {}, False),
         # A run that was killed: only one that took over its files is known to be the same.
         ({"route": None, "window": None}, {}, False),
-        ({"route": None, "window": None}, {"reuses": 1}, True),
-        ({"route": None, "window": None}, {"reuses": 7}, False),
+        # The numbers of runs 16 and 40 on the server, and then too few, another run's, and none.
+        (KILLED, {"reuse": _reuse(1, 98_592, 98_552)}, True),
+        (KILLED, {"reuse": _reuse(1, 98_592, 34_695)}, False),
+        (KILLED, {"reuse": _reuse(1, 100, 91)}, True),  # and 4 that had changed
+        (KILLED, {"reuse": _reuse(1, 100, 90)}, False),
+        (KILLED, {"reuse": _reuse(7, 100, 100)}, False),
+        (KILLED, {"reuse": _reuse(1, 0, 0)}, False),
+        # The route is known, so it decides.
+        ({}, {"route": "other", "reuse": _reuse(1, 100, 100)}, False),
     ],
 )
 def test_whether_a_later_backfill_did_the_same_work(
@@ -237,7 +252,7 @@ async def test_the_work_of_a_backfill_and_the_command_that_does_it_again(
     named = await _run(sessions, source_id, 28, stats=works, **bad)
     killed = await _run(sessions, source_id, 26, **bad | {"verdict": None})
     last = await _run(
-        sessions, source_id, 4, stats=january | {"reuse": {"of_run": killed}}, kind=bad["kind"]
+        sessions, source_id, 4, stats=january | {"reuse": _reuse(killed, 100, 99)}, kind=bad["kind"]
     )
     found = {run.id: run for run in (await _read(sessions, source)).runs}
     assert {number: run.redone_by for number, run in found.items()} == {

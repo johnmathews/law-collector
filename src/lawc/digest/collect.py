@@ -62,6 +62,8 @@ GRACE = timedelta(minutes=30)
 """A daily run that was due less than this ago may still start."""
 TIMEOUT_MS = 60_000
 _BATCH = 1_000
+TAKEN_OVER = 0.95
+"""This share of a killed run's documents must be in its rerun. The two of December had 99.9%."""
 SHOWN = 3
 """So many of a backfill's works are in the command that starts it again."""
 
@@ -106,7 +108,7 @@ async def _run_rows(
             Run.stats["since"].astext.label("since"),
             Run.stats["window"].label("window"),
             Run.stats["works"].label("works"),
-            Run.stats["reuse"]["of_run"].as_integer().label("reuses"),
+            Run.stats["reuse"].label("reuse"),
             or_(Run.stats.has_key(SHORT), Run.stats.has_key(START_MOVED)).label("lacks"),
             run_lock_held(Run.source_id).label("locked"),
         )
@@ -206,12 +208,24 @@ def _standing(source: RegisteredSource) -> frozenset[str]:
     return frozenset()
 
 
+def _took_over(reuse: Mapping[str, Any] | None, run_id: int) -> bool:
+    """Whether a run's `stats["reuse"]` shows the same work as run `run_id`: it had nearly all of
+    that run's documents on its own list. A rerun of other days would share few of them."""
+    if not reuse or reuse.get("of_run") != run_id or not reuse.get("staged"):
+        return False
+    # `fetched` counts by reason what it asked the portal for: `not_staged` was new to it.
+    again = (n for why, n in (reuse.get("fetched") or {}).items() if why != "not_staged")
+    met = reuse.get("reused", 0) + sum(again)
+    return bool(met >= TAKEN_OVER * reuse["staged"])
+
+
 def redoes(
     later: Row[*tuple[Any, ...]], run: Row[*tuple[Any, ...]], standing: Collection[str]
 ) -> bool:
     """Whether backfill `later` did the work of backfill `run`, as far as the tables can tell: it
-    took over its stored files, or it read all of the same works or days on the same route. The
-    routes in `standing` read all that is in force at that moment, whatever their days say."""
+    read all of the same works or days on the same route. The routes in `standing` read all that is
+    in force at that moment, whatever their days say. A run that was killed stores no route: then it
+    is one that was started as its rerun, and that met (nearly) all that it had stored."""
     if (
         later.id <= run.id
         or later.key != run.key
@@ -220,9 +234,9 @@ def redoes(
         or later.corrects
     ):
         return False
-    if later.reuses == run.id:
-        return True
-    if run.route is None or later.route != run.route:
+    if run.route is None:
+        return _took_over(later.reuse, run.id)
+    if later.route != run.route:
         return False
     if run.route in standing:
         return True
