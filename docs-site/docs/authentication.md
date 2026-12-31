@@ -16,7 +16,7 @@ The API reads no other place. A key in an `X-API-Key` header or an `api_key` que
 parameter gets a `401` that says to use `Authorization`. A key in a URL ends up in
 access logs, so if you sent one that way, ask for a new key.
 
-**Keep the key secret.** law-collector stores only a hash of it and cannot show it again.
+**Keep the key secret.** Constanto stores only a hash of it and cannot show it again.
 If it leaks or you lose it, ask the operator to revoke it and issue another. A revoked
 key stops working at once.
 
@@ -93,7 +93,7 @@ Every error is an RFC 9457 problem, with `Content-Type: application/problem+json
   do, and its wording can change.
 - A `422` adds `errors`, one entry per invalid parameter. A `500` or `503` adds
   `request_id`: quote it when you report the problem.
-- A `503` of type `/problems/service-unavailable` means law-collector could not reach
+- A `503` of type `/problems/service-unavailable` means Constanto could not reach
   its database. It usually passes within minutes: retry after the `Retry-After` delay.
 
 The API reference lists each endpoint's problem types.

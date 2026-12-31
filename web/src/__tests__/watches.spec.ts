@@ -41,11 +41,14 @@ const WATCH = {
 
 // The reasons src/lawc/webhooks/delivery.py writes, as the API returns them.
 const GONE =
-  'Disabled on 2026-12-12: https://hooks.example.com/law answered 410 Gone, which asks law-collector to stop sending. Create a new watch to start again.'
+  'Disabled on 2026-12-12: https://hooks.example.com/law answered 410 Gone, which asks Constanto to stop sending. Create a new watch to start again.'
 const FAILING =
   'Disabled on 2026-12-12: every request to https://hooks.example.com/law failed for about three days (all 8 attempts of delivery 9; the last: timeout) Fix the receiver, then create a new watch and catch up from GET /v1/changes.'
 const CRASHED =
-  'Disabled on 2026-12-12: none of the 8 attempts of delivery 9 to https://hooks.example.com/law succeeded (the last did not finish: law-collector stopped while sending it). Fix the receiver, then create a new watch and catch up from GET /v1/changes.'
+  'Disabled on 2026-12-12: none of the 8 attempts of delivery 9 to https://hooks.example.com/law succeeded (the last did not finish: Constanto stopped while sending it). Fix the receiver, then create a new watch and catch up from GET /v1/changes.'
+
+// A watch that stopped before the product was renamed keeps the reason stored that day.
+const before = (reason: string) => reason.replace('Constanto', 'law-collector')
 
 async function mountWatches(path = '/watches') {
   const router = createRouter({
@@ -82,6 +85,14 @@ describe('stopReason', () => {
     expect(stopReason('Something new.')).toBe('other')
     expect(stopReason(null)).toBe('other')
   })
+
+  it('recognises a reason stored before the product was renamed', () => {
+    expect(before(GONE)).toContain('asks law-collector to stop sending')
+    expect(stopReason(before(GONE))).toBe('gone')
+    expect(stopReason(before(FAILING))).toBe('failing')
+    expect(before(CRASHED)).toContain('law-collector stopped while sending it')
+    expect(stopReason(before(CRASHED))).toBe('failing')
+  })
 })
 
 describe('WatchesView', () => {
@@ -91,12 +102,14 @@ describe('WatchesView', () => {
       { ...WATCH, id: 1, status: 'disabled', disabled_at: '2026-12-12T08:00:00Z', disabled_reason: GONE },
       { ...WATCH, id: 2, status: 'disabled', disabled_at: '2026-12-12T08:00:00Z', disabled_reason: FAILING },
       { ...WATCH, id: 3, status: 'disabled', disabled_at: '2026-12-12T08:00:00Z', disabled_reason: 'Unknown.' },
+      { ...WATCH, id: 4, status: 'disabled', disabled_at: '2026-12-12T08:00:00Z', disabled_reason: before(GONE) },
     ] as Watch[])
     const { wrapper } = await mountWatches()
     const rows = wrapper.findAll('[data-testid="watch-row"]').map((row) => row.text())
     expect(rows[0]).toContain('Je URL antwoordde 410 Gone')
     expect(rows[1]).toContain('Elk verzoek aan je URL mislukte ongeveer drie dagen lang.')
     expect(rows[2]).toContain('We sturen niet meer naar deze URL.')
+    expect(rows[3]).toContain('Je URL antwoordde 410 Gone')
     expect(wrapper.text()).not.toContain('Disabled on')
     expect(wrapper.text()).not.toContain('Unknown.')
   })

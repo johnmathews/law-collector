@@ -1,6 +1,6 @@
 # Subscriber web app
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([the account tests](../tests/accounts/) against Postgres 17 and the web app's checks); 2026-12-21 ([the landing pages' end-to-end tests](#12-verification)). **Covers:** `src/lawc/accounts/**`, `src/lawc/api/routes/account.py`, `src/lawc/db/models/accounts.py`, `web/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([the account tests](../tests/accounts/) against Postgres 17, the web app's checks and [all its browser tests](#12-verification)). **Covers:** `src/lawc/accounts/**`, `src/lawc/api/routes/account.py`, `src/lawc/db/models/accounts.py`, `web/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -378,6 +378,10 @@ demo seeded under `LAWC_ENV=local`, and `ci-ok` needs it
 | `LAWC_ACCOUNT_MAX_KEYS` | 10 | active keys an account may hold |
 
 ## 12. Verification
+
+On 2026-12-31, after the app took the name Constanto: `npx playwright test` passed 11 of
+11 against a running API with a freshly migrated database (the sign-in flow in §10.6 and
+the landing pages), and `make web-check` passed with 68 unit tests.
 
 On 2026-12-21, `npx playwright test e2e/landing.spec.ts` against a running API passed
 7 of 7: the landing page and the how-it-works page in English and Dutch, the links

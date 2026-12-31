@@ -1,4 +1,4 @@
-The how-it-works page at `/how-it-works`: a plain-language page for a business reader that says what law-collector does for them, how a day of collecting works, what happens when a source breaks, and what they can count on, in English or Dutch.
+The how-it-works page at `/how-it-works`: a plain-language page for a business reader that says what Constanto does for them, how a day of collecting works, what happens when a source breaks, and what they can count on, in English or Dutch.
 
 ## Use
 

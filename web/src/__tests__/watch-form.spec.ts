@@ -84,7 +84,7 @@ describe('WatchNewView', () => {
 
   it("puts the API's refusal on the field it names, in the reader's language", async () => {
     vi.mocked(api.createWatch).mockRejectedValue(
-      new ApiError(422, 'invalid-request', 'detail', [{ location: 'body.url', message: 'is not a URL law-collector sends webhooks to' }]),
+      new ApiError(422, 'invalid-request', 'detail', [{ location: 'body.url', message: 'is not a URL Constanto sends webhooks to' }]),
     )
     i18n.global.locale.value = 'nl'
     const { wrapper } = await mountForm()

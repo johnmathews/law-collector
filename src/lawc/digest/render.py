@@ -7,7 +7,8 @@ on 2026-12-31 (docs/daily-email.md section 2).
 
 from html import escape
 
-from lawc.digest.view import PRODUCT, Email, Item, Line, State
+from lawc.digest.view import Email, Item, Line, State
+from lawc.product import PRODUCT
 
 INK, GREY, LINE = "#22211f", "#5d5a53", "#e8e4dc"
 RED, GREEN, CODE = "#b3261e", "#067647", "#f3f0e9"

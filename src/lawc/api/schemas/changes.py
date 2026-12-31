@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from lawc.api.provenance import Provenance
 from lawc.api.schemas.common import VersionRef, WorkRef
 from lawc.db.models import ChangeKind, TombstoneReason
+from lawc.product import PRODUCT
 
 EventScope = Literal["work", "expression", "provision"]
 
@@ -54,7 +55,7 @@ class ChangeEvent(BaseModel):
     scope: EventScope = Field(
         description="What it is about: a work, a version (`expression`) or a provision."
     )
-    recorded_at: AwareDatetime = Field(description="When law-collector published it (UTC).")
+    recorded_at: AwareDatetime = Field(description=f"When {PRODUCT} published it (UTC).")
     work: WorkRef = Field(description="The work it is about.")
     version: VersionRef | None = Field(
         description="The version it is about: the new one, or the withdrawn one (whose "

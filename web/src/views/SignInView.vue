@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// SignIn: a headline of what law-collector is, and the card with email and password.
+// SignIn: a headline of what the product is, and the card with email and password.
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'

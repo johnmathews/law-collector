@@ -40,6 +40,7 @@ from lawc.api.errors import ProblemError, ProblemType, problem_type
 from lawc.collectors.registry import Registry
 from lawc.config import Settings
 from lawc.db.models.api import ApiKey, ApiUsage
+from lawc.product import PRODUCT
 
 log = logging.getLogger("lawc.api")
 
@@ -54,6 +55,7 @@ SECRET_ALPHABET = string.ascii_letters + string.digits
 KEY_PATTERN = re.compile(
     rf"^{KEY_START}([a-z0-9]{{{PREFIX_LENGTH}}})_([A-Za-z0-9]{{{SECRET_LENGTH}}})$"
 )
+# An identifier, not the product's name (lawc.product): clients may match on it.
 REALM = "law-collector"
 
 # The local demo key (docs/api.md §9): public on purpose, like the demo login, in the
@@ -74,14 +76,14 @@ MISSING_API_KEY = problem_type(
     401,
     "API key missing",
     "The request carries no API key in its Authorization header. Every /v1 endpoint needs "
-    "one, sent as `Authorization: Bearer <your key>`. law-collector is in an invite-only "
+    f"one, sent as `Authorization: Bearer <your key>`. {PRODUCT} is in an invite-only "
     "beta: keys are issued by its operator.",
 )
 INVALID_API_KEY = problem_type(
     "invalid-api-key",
     401,
     "API key not accepted",
-    "The Authorization header does not hold a law-collector key that exists: it is not a "
+    f"The Authorization header does not hold a {PRODUCT} key that exists: it is not a "
     "bearer token, not shaped like a key, or no such key exists. Keys are shown only once; "
     "a lost key is replaced, not recovered.",
 )
@@ -389,22 +391,22 @@ def _refuse_missing(request: Request, contact: str) -> NoReturn:
         _refuse(
             MISSING_API_KEY,
             f"This request carries a key in its URL (the {in_query} parameter), which "
-            "law-collector never reads: URLs are written to logs. Treat that key as exposed "
+            f"{PRODUCT} never reads: URLs are written to logs. Treat that key as exposed "
             f"and ask {contact} for a new key, then send keys only in the Authorization "
             "header: `Authorization: Bearer <your key>`.",
         )
     if "x-api-key" in request.headers:
         _refuse(
             MISSING_API_KEY,
-            "This request sends its key in an X-API-Key header, which law-collector does not "
+            f"This request sends its key in an X-API-Key header, which {PRODUCT} does not "
             "read. Send it in the Authorization header instead: "
             "`Authorization: Bearer <your key>`.",
         )
     _refuse(
         MISSING_API_KEY,
-        "This request has no API key, so law-collector cannot tell who is calling. Send "
+        f"This request has no API key, so {PRODUCT} cannot tell who is calling. Send "
         "your key in the Authorization header: `Authorization: Bearer <your key>`. "
-        f"law-collector is in an invite-only beta: to get a key, ask {contact}.",
+        f"{PRODUCT} is in an invite-only beta: to get a key, ask {contact}.",
     )
 
 
@@ -437,14 +439,14 @@ async def require_api_key(
     if parsed is None:
         _refuse(
             INVALID_API_KEY,
-            f"The bearer token is not a law-collector API key: a key starts with "
+            f"The bearer token is not a {PRODUCT} API key: a key starts with "
             f"`{KEY_START}` and is {KEY_LENGTH} characters long, letters, digits and "
             "underscores only. Check that you copied the whole key, with nothing before or "
             "after it.",
         )
 
     unknown = (
-        "law-collector does not recognise this API key. Check that you sent the whole key "
+        f"{PRODUCT} does not recognise this API key. Check that you sent the whole key "
         "exactly as you received it. Keys are shown only once, so if yours is lost, ask "
         f"{contact} for a new key."
     )

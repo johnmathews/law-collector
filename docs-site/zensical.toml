@@ -3,8 +3,8 @@
 # the result; `zensical build` here alone lacks the coverage pages.
 
 [project]
-site_name = "law-collector API guides"
-site_description = "How to use the law-collector API: keys, versions, changes, webhooks, provenance and coverage."
+site_name = "Constanto API guides"
+site_description = "How to use the Constanto API: keys, versions, changes, webhooks, provenance and coverage."
 docs_dir = "docs"
 site_dir = "site"
 # Pages are served as /guides/<page>.html: links between pages stay relative, so the

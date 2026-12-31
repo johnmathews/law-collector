@@ -51,10 +51,10 @@ describe('errorMessage and errorNotice', () => {
 describe('fieldProblems', () => {
   it('maps each refused field to our own rule, never the API English', () => {
     const error = new ApiError(422, 'invalid-request', '', [
-      { location: 'body.url', message: 'is not a URL law-collector sends webhooks to' },
+      { location: 'body.url', message: 'is not a URL Constanto sends webhooks to' },
       { location: 'body.url', message: 'second' },
       { location: 'body.key_prefix', message: 'is a revoked key' },
-      { location: 'body.source', message: 'is not a source law-collector has' },
+      { location: 'body.source', message: 'is not a source Constanto has' },
       { location: 'body.work_ids', message: 'names withdrawn works' },
     ])
     expect(fieldProblems(error)).toEqual({

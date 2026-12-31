@@ -11,15 +11,17 @@ English-only guides and reference. The values are trusted, fixed HTML: a few car
 
 from typing import Final, Literal
 
+from lawc.product import PRODUCT
+
 type Language = Literal["en", "nl"]
 
 LANGUAGES: Final[tuple[Language, ...]] = ("en", "nl")
 
 COPY: Final[dict[Language, dict[str, str]]] = {
     "en": {
-        "title": "law-collector: Dutch and EU law, as data",
+        "title": f"{PRODUCT}: Dutch and EU law, as data",
         "description": (
-            "law-collector collects Dutch and EU legislation and gazettes from the official "
+            f"{PRODUCT} collects Dutch and EU legislation and gazettes from the official "
             "sources every day and serves them through an API."
         ),
         "skip": "Skip to content",
@@ -64,10 +66,10 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         "cover_eu": "European Union",
         "cover_eu_text": "Legislation and the Official Journal",
         "nav_how": "How it works",
-        "how_more": "How law-collector works",
-        "how_title": "How law-collector works",
+        "how_more": f"How {PRODUCT} works",
+        "how_title": f"How {PRODUCT} works",
         "how_description": (
-            "How law-collector collects Dutch and EU law from the official sources every day, "
+            f"How {PRODUCT} collects Dutch and EU law from the official sources every day, "
             "checks it before it goes live and keeps it current."
         ),
         "how_kicker": "How it works",
@@ -169,16 +171,16 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         "how_who_research_text": (
             "Study how the law changes over time, with every version and its source."
         ),
-        "foot_beta": "law-collector is in an invite-only beta. Accounts are by invitation.",
+        "foot_beta": f"{PRODUCT} is in an invite-only beta. Accounts are by invitation.",
         "foot_provenance": (
             'Our copy of a text is never the authentic version. <a href="/guides/provenance.html">'
             "Read about provenance</a>."
         ),
     },
     "nl": {
-        "title": "law-collector: Nederlands en Europees recht, als data",
+        "title": f"{PRODUCT}: Nederlands en Europees recht, als data",
         "description": (
-            "law-collector haalt elke dag Nederlandse en Europese wetgeving en officiële "
+            f"{PRODUCT} haalt elke dag Nederlandse en Europese wetgeving en officiële "
             "bekendmakingen op bij de bronnen zelf en levert ze via een API."
         ),
         "skip": "Naar de inhoud",
@@ -229,10 +231,10 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         "cover_eu": "Europese Unie",
         "cover_eu_text": "Wetgeving en het Publicatieblad",
         "nav_how": "Zo werkt het",
-        "how_more": "Zo werkt law-collector",
-        "how_title": "Zo werkt law-collector",
+        "how_more": f"Zo werkt {PRODUCT}",
+        "how_title": f"Zo werkt {PRODUCT}",
         "how_description": (
-            "Hoe law-collector elke dag Nederlands en Europees recht ophaalt bij de officiële "
+            f"Hoe {PRODUCT} elke dag Nederlands en Europees recht ophaalt bij de officiële "
             "bronnen, het controleert voordat het live gaat en het actueel houdt."
         ),
         "how_kicker": "Zo werkt het",
