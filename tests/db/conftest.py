@@ -16,13 +16,16 @@ migrates a template database to head. Tests then get one of:
   (concurrency, append-only rows that cannot be deleted afterwards);
 - `empty_database_url`: an empty database, for the migration up/down/up test.
 
-Every database a fixture creates is dropped when the fixture ends.
+Every database a fixture creates is dropped when the fixture ends. A run that is killed
+never gets there, so each run first drops what earlier runs left behind
+(`_drop_leftover_databases`).
 """
 
 import os
+import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -52,6 +55,11 @@ from lawc.db.models import (
 REQUIRE_STACK = os.environ.get("LAWC_REQUIRE_STACK") == "1"
 ROOT = Path(__file__).resolve().parents[2]
 _RUN_TOKEN = f"{os.getpid()}_{uuid.uuid4().hex[:8]}"
+# Every name the fixtures below make; the first number is the test process's id.
+_TEST_DATABASE = re.compile(r"lawc_test_(\d{1,9})_[0-9a-f]{8}(_[0-9a-f]{8})?(_tpl|_empty)?")
+# Far longer than a test run. A run in a container uses this Postgres too, and its process
+# ids mean nothing here, so an ended process alone does not make a database a leftover.
+_LEFTOVER_AGE = timedelta(hours=2)
 
 # Callables the seeding fixtures return. Keyword arguments only; see each fixture.
 MakeWork = Callable[..., Awaitable[Work]]
@@ -96,6 +104,52 @@ def _drop_database(name: str) -> None:
         conn.execute(query)
 
 
+def _is_running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _is_leftover_database(name: str, created: datetime, *, now: datetime) -> bool:
+    """Whether a test run that has ended made this database and never dropped it."""
+    match = _TEST_DATABASE.fullmatch(name)
+    if match is None or now - created < _LEFTOVER_AGE:
+        return False
+    return not _is_running(int(match[1]))
+
+
+def _drop_leftover_databases(*, containing: str = "", now: datetime | None = None) -> list[str]:
+    """Drop the databases of killed test runs, and return their names.
+
+    Never forced: Postgres refuses to drop a database that is in use. Several test processes
+    may do this at the same time, so a drop that fails is left for the next run.
+    """
+    now = now or datetime.now(UTC)
+    dropped: list[str] = []
+    with psycopg.connect(_libpq_url(), autocommit=True) as conn:
+        # Postgres keeps no creation time; this file is written once, when a database is made.
+        # `true`: no row fails when another process drops the database meanwhile.
+        rows = conn.execute(
+            "SELECT datname, (pg_stat_file('base/' || oid || '/PG_VERSION', true)).modification"
+            " FROM pg_database WHERE starts_with(datname, 'lawc_test_') ORDER BY datname"
+        ).fetchall()
+        for name, created in rows:
+            if created is None or containing not in name:
+                continue
+            if not _is_leftover_database(name, created, now=now):
+                continue
+            try:
+                conn.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
+            except psycopg.Error:
+                continue
+            dropped.append(name)
+    return dropped
+
+
 def alembic_config(database_url: str) -> Config:
     """An Alembic config for `alembic.ini`, aimed at `database_url`, without log setup."""
     config = Config(str(ROOT / "alembic.ini"))
@@ -116,6 +170,7 @@ def postgres_available() -> None:
 @pytest.fixture(scope="session")
 def template_database(postgres_available: None) -> Iterator[str]:
     """A database migrated to head with Alembic, used only as a template."""
+    _drop_leftover_databases()
     name = f"lawc_test_{_RUN_TOKEN}_tpl"
     _create_database(name)
     try:
@@ -156,6 +211,16 @@ def empty_database_url(postgres_available: None) -> Iterator[str]:
         yield _async_url(name)
     finally:
         _drop_database(name)
+
+
+@pytest.fixture
+def is_leftover_database() -> Callable[..., bool]:
+    return _is_leftover_database
+
+
+@pytest.fixture
+def drop_leftover_databases() -> Callable[..., list[str]]:
+    return _drop_leftover_databases
 
 
 @pytest.fixture
