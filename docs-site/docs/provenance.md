@@ -1,6 +1,6 @@
 # Provenance
 
-law-collector's copy of a law is never the authentic text. Every response that carries
+Constanto's copy of a law is never the authentic text. Every response that carries
 a document's data says where it came from, under which licence, and where the authentic
 version is, so you can pass that on and check what matters.
 
@@ -13,13 +13,13 @@ version is, so you can pass that on and check what matters.
   consolidated legislation combine a law with its amendments. The EU publishes its
   consolidated texts for information only, and both publishers exclude liability for
   their accuracy.
-- **A copy can be wrong or late.** law-collector converts each source's files into
+- **A copy can be wrong or late.** Constanto converts each source's files into
   provisions, and a source can lag the official publication. Some amendments may not be
   applied yet (`unapplied_effects`), or a newer version may be missing here
   (`missing_versions`, [versions](versions.md#7-laws-not-yet-up-to-date)).
 
 Before anyone relies on a text for a legal decision, check it against the authentic
-version. If you show law-collector's data to others, tell them it is a copy.
+version. If you show Constanto's data to others, tell them it is a copy.
 
 ## 2. The `provenance` object
 
@@ -44,25 +44,25 @@ search hit and change event has it:
 | Field | Holds |
 | --- | --- |
 | `source` | the source's key ([coverage](coverage/index.md)) |
-| `source_url` | where law-collector fetched the original file |
+| `source_url` | where Constanto fetched the original file |
 | `retrieved_at` | when it fetched it, in UTC |
-| `sha256` | the SHA-256 of the original file's bytes. law-collector keeps that file, so the text can be traced to exactly what the source served |
+| `sha256` | the SHA-256 of the original file's bytes. Constanto keeps that file, so the text can be traced to exactly what the source served |
 | `licence` | the licence the source publishes under: `name` and `url` |
 | `attribution` | the text you must show with the data |
-| `authoritative` | whether the source says this text has legal force. The Official Journal does, and consolidations do not. Even when it is true, law-collector's copy is not the authentic version |
+| `authoritative` | whether the source says this text has legal force. The Official Journal does, and consolidations do not. Even when it is true, Constanto's copy is not the authentic version |
 | `authentic_url` | a link to the authentic publication, such as the Official Journal's PDF, when there is one |
 | `integrity` | whether the file matched the hash its source declared for it: `verified`, `unverified` or `none` (below) |
 
 **`integrity`.** Some sources publish a hash of each file, so a copy can be checked
 against it. The Basiswettenbestand does, in each law's manifest.
 
-- `verified`: the file law-collector fetched matches the hash the source declared.
+- `verified`: the file Constanto fetched matches the hash the source declared.
 - `unverified`: the source's record is out of date. Its declared hash and size both
   differ from the file it serves, usually because the source re-rendered the file later
-  and never updated the record. law-collector keeps the file the source serves now, but
+  and never updated the record. Constanto keeps the file the source serves now, but
   cannot check it against an independent hash. Treat the text as you would any copy, and
   check the authentic version where it matters.
-- `none`: the source declares no hash, or law-collector collected this copy before it
+- `none`: the source declares no hash, or Constanto collected this copy before it
   recorded the check. Nothing was compared.
 
 A `withdrawn` change event carries no provenance, because its text is no longer served.

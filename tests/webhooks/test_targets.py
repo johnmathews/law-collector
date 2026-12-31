@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from lawc.config import Settings, get_settings
+from lawc.product import PRODUCT
 from lawc.webhooks.targets import (
     MAX_URL_LENGTH,
     RefusedHosts,
@@ -256,7 +257,7 @@ def test_the_setting_defaults_to_no_refused_host() -> None:
     ],
 )
 def test_a_url_naming_the_servers_own_host_is_refused(url: str) -> None:
-    with pytest.raises(TargetRefusedError, match="law-collector's own"):
+    with pytest.raises(TargetRefusedError, match=f"{PRODUCT}'s own"):
         check_url(url, allow_http=False, refused=OWN)
 
 
@@ -273,16 +274,16 @@ async def test_a_name_resolving_to_the_servers_own_address_is_refused(
     # A client's own name pointed at the home's public address: it passes check_url.
     resolver.answers["loop.example.com"] = ["93.184.215.14", "8.8.4.4"]
     assert check_url("https://loop.example.com/x", allow_http=False, refused=OWN)
-    with pytest.raises(TargetRefusedError, match=r"8\.8\.4\.4.*law-collector's own"):
+    with pytest.raises(TargetRefusedError, match=rf"8\.8\.4\.4.*{PRODUCT}'s own"):
         await pin("https://loop.example.com/x", resolver=resolver, allow_private=False, refused=OWN)
     resolver.answers["loop6.example.com"] = ["2001:4860:4860::8844"]
-    with pytest.raises(TargetRefusedError, match="law-collector's own"):
+    with pytest.raises(TargetRefusedError, match=f"{PRODUCT}'s own"):
         await pin("https://loop6.example.com/x", resolver=resolver, allow_private=True, refused=OWN)
 
 
 async def test_pin_refuses_the_servers_own_name_before_resolving(resolver: "FakeResolver") -> None:
     resolver.answers["laws.example.org"] = ["93.184.215.14"]
-    with pytest.raises(TargetRefusedError, match="law-collector's own"):
+    with pytest.raises(TargetRefusedError, match=f"{PRODUCT}'s own"):
         await pin("https://laws.example.org/x", resolver=resolver, allow_private=False, refused=OWN)
     assert resolver.asked == []
 
@@ -296,8 +297,8 @@ async def test_without_a_list_the_guard_reads_the_process_settings(
     assert check_url("https://laws.example.org/x", allow_http=False)
     monkeypatch.setenv("LAWC_WEBHOOK_REFUSED_HOSTS", "laws.example.org,93.184.215.14")
     get_settings.cache_clear()
-    with pytest.raises(TargetRefusedError, match="law-collector's own"):
+    with pytest.raises(TargetRefusedError, match=f"{PRODUCT}'s own"):
         check_url("https://laws.example.org/x", allow_http=False)
     resolver.answers["other.example.com"] = ["93.184.215.14"]
-    with pytest.raises(TargetRefusedError, match="law-collector's own"):
+    with pytest.raises(TargetRefusedError, match=f"{PRODUCT}'s own"):
         await pin("https://other.example.com/x", resolver=resolver, allow_private=False)

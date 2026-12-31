@@ -40,9 +40,9 @@ describe('the English and Dutch copy', () => {
     expect(untranslated).toEqual([])
   })
 
-  it("never use the characters vue-i18n reads as syntax, outside placeholders and literals like {'@'}", () => {
+  it("never use the characters vue-i18n reads as syntax, outside placeholders, the product's name and literals like {'@'}", () => {
     const syntax = [...Object.entries(EN), ...Object.entries(NL)]
-      .filter(([, text]) => /[{}@$|]/.test(text.replace(/\{\w+\}|\{'[^']*'\}/g, '').replace(/ \| /g, '')))
+      .filter(([, text]) => /[{}@$|]/.test(text.replace(/@:\{'app\.name'\}|\{\w+\}|\{'[^']*'\}/g, '').replace(/ \| /g, '')))
       .map(([key]) => key)
     expect(syntax).toEqual([])
   })

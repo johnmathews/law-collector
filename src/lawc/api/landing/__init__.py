@@ -13,6 +13,7 @@ from string import Template
 from typing import Final
 
 from lawc.api.landing.copy import COPY, LANGUAGES, Language
+from lawc.product import PRODUCT
 
 __all__ = [
     "COPY",
@@ -104,7 +105,13 @@ def render(language: Language, path: str = "/") -> str:
     from `copy.py`, never from the request."""
     words = COPY[language]
     current = ' aria-current="page"' if path == HOW_IT_WORKS_PATH else ""
-    top = _TOP.substitute(words, lang=language, switch=_switch(language, path), how_current=current)
+    top = _TOP.substitute(
+        words,
+        name=PRODUCT,
+        lang=language,
+        switch=_switch(language, path),
+        how_current=current,
+    )
     template = _HOW_IT_WORKS if path == HOW_IT_WORKS_PATH else _LANDING
     return template.substitute(
         words, lang=language, arrow=_ARROW, top=top, foot=_FOOT.substitute(words)

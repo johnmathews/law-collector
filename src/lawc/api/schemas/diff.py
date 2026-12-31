@@ -12,6 +12,7 @@ from lawc.api.schemas.common import (
     Version,
     Work,
 )
+from lawc.product import PRODUCT
 
 
 class DiffSide(BaseModel):
@@ -87,7 +88,7 @@ class WorkDiff(BaseModel):
     )
     unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
     missing_versions: list[MissingVersion] = Field(
-        description="Versions in the same language that law-collector knows of and does not "
+        description=f"Versions in the same language that {PRODUCT} knows of and does not "
         "have, and that were valid on `from` or on `to` instead of the text compared, or came "
         "between that text and the date: the diff may then miss or misdate a change. Empty "
         "means that none is known, not that there is none."

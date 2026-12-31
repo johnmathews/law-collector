@@ -12,11 +12,10 @@ from lawc.db.models import RunKind
 from lawc.digest.commands import WHERE, on_the_server
 from lawc.digest.facts import AMSTERDAM, Facts, SourceInfo, day_before, day_name
 from lawc.digest.problems import SERVER, Problem, problems
+from lawc.product import PRODUCT
 
 MOST_NEEDS = 3
 """So many things that need the owner are at the top. The rest stay in the list below."""
-PRODUCT = "Constanto"
-"""The name the reader sees. The repository, the package and the alerts keep `law-collector`."""
 
 
 class State(StrEnum):

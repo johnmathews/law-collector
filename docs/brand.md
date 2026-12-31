@@ -1,10 +1,10 @@
 # Brand and design system
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 ([the gate, renders at 375px and 1,000px, and axe on the landing and how-it-works pages](#5-verification)). **Covers:** `brand/**`, `scripts/check_design_system.py`, `scripts/design_preview.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([the gate, renders at 375px and 1,000px, and axe on the landing and how-it-works pages](#5-verification)). **Covers:** `brand/**`, `scripts/check_design_system.py`, `scripts/design_preview.py`. **Supersedes:** none.
 
 > Purpose
 >
-> Where law-collector's brand lives, how its design system is kept and published, how
+> Where Constanto's brand lives, how its design system is kept and published, how
 > the web app uses it, and how to change it. Read it before designing any page, screen
 > or email.
 
@@ -20,17 +20,52 @@ the template look. The owner picked it on 2026-12-15 from three directions; the 
 the options and the decision are in the
 [mockup's record](../brand/design-system/mockups/261215-brand-direction/README.md).
 
-The product's name, law-collector, is a working name. It lives in one place in the
-system (`tokens.json` `meta.productName`) and in one i18n string in the web app, so a
-rename stays cheap.
+### 1.1 The name and the taglines
+
+The owner chose the name **Constanto** on 2026-12-31. It says what customers pay for,
+reliability, and it isn't tied to law or to one region, because the scope will grow.
+
+| Use | Copy |
+| --- | --- |
+| Main tagline | We handle upstream. |
+| Headline for legal and compliance readers | Sources change. Constanto doesn't. |
+| Description, while the product covers Dutch and EU law | Constanto gives you Dutch and EU legislation through one reliable API, with every version kept and every change tracked, down to the article. |
+| Description, once it covers other public documents | Constanto gives you public documents from official sources through one reliable API, with every version kept and every change tracked. |
+
+How to use them is in the [voice](../brand/design-system/project/voice.md#name-and-taglines).
+
+What each address does (the `www.` name of each `constanto` domain redirects too):
+
+| Address | What it does |
+| --- | --- |
+| `constanto.eu` | The main address: serves the site, the web app and the API over HTTPS |
+| `constanto.dev` | Redirects to `constanto.eu`. Developer pages of its own may come later |
+| `constanto.nl`, `constanto.co.uk`, `constanto.uk` | Redirect to `constanto.eu` |
+| `law.itsa-pizza.com` (the old address) | Redirects its pages to `constanto.eu` and still serves the API, with no end date |
+
+The redirects are temporary ones (302). API requests to the old address aren't redirected,
+because many clients drop their `Authorization` header when a redirect changes the host.
+
+The product shows the name Constanto. The name lives in these places, and
+[`test_product_name.py`](../tests/api/test_product_name.py) fails when they differ:
+
+- [`src/lawc/product.py`](../src/lawc/product.py), for the API and its pages;
+- `app.name` in [`web/src/i18n/en.ts`](../web/src/i18n/en.ts), which the Dutch texts link
+  to, and the page title in `web/index.html`;
+- `name` and `meta.productName` in `tokens.json`, and the title in `design-system.json`;
+- the guides' prose and `docs-site/zensical.toml`.
+
+The project keeps the name law-collector, and so do the identifiers that machines and other
+people's configurations depend on: the `lawc` package, the authentication realm, the
+User-Agents, the metrics, the image and the repository.
 
 ## 2. The design system
 
 The design system is a private claude.ai artifact:
 <https://claude.ai/artifact/FsVp9s4jZ9Xm49Lpnu482E>. It holds the brand book (README
 and Voice), the tokens in a light and a dark theme, 17 components with live previews in
-English and Dutch, and the three font families. Agents designing for law-collector read
-its README first.
+English and Dutch, and the three font families. Agents designing for Constanto read its
+README first.
 
 Its source lives in this repository, at the same paths the artifact uses:
 
@@ -110,6 +145,14 @@ copy is behind. Fixes go to the skill, then are copied here.
   stale ([landing page §5](landing-page.md#5-headers-and-files)).
 
 ## 5. Verification
+
+On 2026-12-31, after the cards took the name Constanto:
+
+- The gate with `--complete` passes, and so does `test_product_name.py`.
+- `render_previews.mjs` at 375px and 1,000px, in light and dark: only the cover scrolls
+  sideways. The AppShell, SignIn, Landing and HowItWorks images were looked at.
+- All 11 browser tests pass, with axe on the landing and how-it-works pages in both
+  languages and themes.
 
 On 2026-12-21, for the HowItWorks card
 ([mockup record](../brand/design-system/mockups/261221-how-it-works-page/README.md)):

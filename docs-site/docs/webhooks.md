@@ -1,7 +1,7 @@
 # Webhooks
 
-A **watch** asks law-collector to POST each change that matches its filters to your URL,
-signed so you can prove the request came from law-collector. Each request carries one
+A **watch** asks Constanto to POST each change that matches its filters to your URL,
+signed so you can prove the request came from Constanto. Each request carries one
 event of the [change feed](changes.md), in the same shape.
 
 ## 1. Create a watch
@@ -58,7 +58,7 @@ webhook-signature: v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5...
 
 ## 3. Verify the signature
 
-law-collector signs each request with its ed25519 private key, and you verify with the
+Constanto signs each request with its ed25519 private key, and you verify with the
 public key from your watch. Use the official Standard Webhooks library (Python:
 `pip install 'standardwebhooks[asymmetric]'`, version 1.4.2 or later):
 
@@ -85,7 +85,7 @@ public key from your watch. Use the official Standard Webhooks library (Python:
 ## 4. Check your verifier against a known delivery
 
 The Standard Webhooks spec publishes a worked example of a `v2a` signature, and
-law-collector's signer is tested against it. Your verifier should accept it:
+Constanto's signer is tested against it. Your verifier should accept it:
 
 | Value | |
 | --- | --- |

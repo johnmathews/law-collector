@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from lawc.db.models import ChangeKind
 from lawc.db.models.webhooks import DeliveryStatus, WatchStatus
+from lawc.product import PRODUCT
 
 WorkId = Annotated[int, Field(ge=1, le=2**63 - 1)]
 
@@ -86,7 +87,7 @@ class Watch(BaseModel):
     )
     paused_until: AwareDatetime | None = Field(
         description="While set, nothing is sent to it before this time (UTC): its last "
-        "requests all failed, so law-collector waits before trying again. The deliveries' "
+        f"requests all failed, so {PRODUCT} waits before trying again. The deliveries' "
         "attempts say what went wrong."
     )
     created_at: AwareDatetime = Field(description="When it was created (UTC).")
@@ -101,7 +102,7 @@ class Watch(BaseModel):
         description="The endpoint id to verify signatures with; fixed for the watch's life."
     )
     public_key: str = Field(
-        description="law-collector's public key (`whpk_...`) to verify signatures with."
+        description=f"{PRODUCT}'s public key (`whpk_...`) to verify signatures with."
     )
     signature_scheme: Literal["v2a"] = Field(
         description="Standard Webhooks `v2a`: ed25519 over the SHA-256 of "

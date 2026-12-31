@@ -45,8 +45,8 @@ for (const lang of ['en', 'nl'] as const) {
 for (const lang of ['en', 'nl'] as const) {
   const words =
     lang === 'en'
-      ? { nav: 'How it works', more: 'How law-collector works', headline: 'Official law, checked and kept current for you' }
-      : { nav: 'Zo werkt het', more: 'Zo werkt law-collector', headline: 'Officieel recht, gecontroleerd en actueel voor je' }
+      ? { nav: 'How it works', more: 'How Constanto works', headline: 'Official law, checked and kept current for you' }
+      : { nav: 'Zo werkt het', more: 'Zo werkt Constanto', headline: 'Officieel recht, gecontroleerd en actueel voor je' }
 
   test(`the ${lang} how-it-works page opens from the landing page and passes the audit`, async ({ page, baseURL }) => {
     const problems = watchConsole(page)

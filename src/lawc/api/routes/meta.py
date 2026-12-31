@@ -30,12 +30,13 @@ from lawc.api.metering import (
 from lawc.api.provenance import Licence
 from lawc.collectors.registry import RegisteredSource, UnknownSourceError
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
+from lawc.product import PRODUCT
 
 UNKNOWN_SOURCE = problem_type(
     "unknown-source",
     404,
     "Unknown source",
-    "No source has this key. GET /v1/sources lists every source law-collector collects.",
+    f"No source has this key. GET /v1/sources lists every source {PRODUCT} collects.",
 )
 
 # Names for the jurisdiction codes law-collector has sources for, or is planning them.
@@ -55,28 +56,28 @@ routers = (coverage, account)
 
 
 class Jurisdiction(BaseModel):
-    """A jurisdiction and the sources law-collector collects for it."""
+    """A jurisdiction and the sources collected for it."""
 
     code: str = Field(description="The jurisdiction's code: ISO 3166-1 alpha-2, or `EU`.")
-    name: str | None = Field(description="Its English name, when law-collector knows it.")
+    name: str | None = Field(description=f"Its English name, when {PRODUCT} knows it.")
     sources: list[str] = Field(description="The keys of its sources (see `GET /v1/sources`).")
 
 
 class JurisdictionList(BaseModel):
-    """Every jurisdiction law-collector has at least one source for."""
+    """Every jurisdiction with at least one source."""
 
     data: list[Jurisdiction]
 
 
 class SourceInfo(BaseModel):
-    """A source law-collector collects, and the terms its data is published under."""
+    """A source, and the terms its data is published under."""
 
     key: str = Field(description="The source's key, such as `nl_bwb`.")
     name: str = Field(description="The source's name.")
     jurisdiction: str = Field(description="The code of the jurisdiction the source covers.")
     description: str | None = Field(description="What the source publishes.")
     enabled: bool = Field(
-        description="Whether law-collector collects from it on a schedule. A disabled source "
+        description=f"Whether {PRODUCT} collects from it on a schedule. A disabled source "
         "keeps the data collected before."
     )
     licence: Licence = Field(description="The licence the source publishes under.")
@@ -101,7 +102,7 @@ class SourceInfo(BaseModel):
 
 
 class SourceList(BaseModel):
-    """Every source law-collector collects."""
+    """Every source the API's data is collected from."""
 
     data: list[SourceInfo]
 
@@ -111,7 +112,7 @@ Context = Annotated[ApiContext, Depends(api_context)]
 
 @coverage.get("/jurisdictions", summary="List jurisdictions")
 async def list_jurisdictions(context: Context) -> JurisdictionList:
-    """Each jurisdiction law-collector has a source for, with the keys of its sources."""
+    """Each jurisdiction that has a source, with the keys of its sources."""
     by_code: dict[str, list[str]] = {}
     for source in context.registry:
         by_code.setdefault(source.config.jurisdiction, []).append(source.key)
@@ -156,8 +157,8 @@ def run_reason(status: RunStatus, verdict: RunVerdict | None) -> str:
         )
     if verdict is RunVerdict.BLOCKED:
         return (
-            "The source refused law-collector's requests, so nothing new was collected. "
-            "law-collector backs off and retries."
+            f"The source refused {PRODUCT}'s requests, so nothing new was collected. "
+            f"{PRODUCT} backs off and retries."
         )
     if status is RunStatus.CANCELLED:
         return "The run was cancelled before it finished; nothing from it was published."
@@ -178,7 +179,7 @@ class RunSummary(BaseModel):
     verdict: RunVerdict | None = Field(
         description="The health verdict: `publishable` (published), `quarantined` (failed "
         "its checks, nothing published), `held` (waits for review), `blocked` (the source "
-        "refused law-collector). Null until the run is judged."
+        f"refused {PRODUCT}). Null until the run is judged."
     )
     reason: str = Field(description="What the run's outcome means for a client.")
 
@@ -198,7 +199,7 @@ class SourceStatus(BaseModel):
     """How fresh a source's data is, from its runs."""
 
     source: str = Field(description="The source's key.")
-    enabled: bool = Field(description="Whether law-collector collects from it on a schedule.")
+    enabled: bool = Field(description=f"Whether {PRODUCT} collects from it on a schedule.")
     checked_at: AwareDatetime = Field(description="When this status was read (UTC).")
     last_run: RunSummary | None = Field(
         description="The latest run, in any state; null if the source never ran."

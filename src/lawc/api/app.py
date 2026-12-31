@@ -72,8 +72,9 @@ from lawc.collectors.registry import Registry
 from lawc.config import Settings, get_settings
 from lawc.db.session import create_engine, create_session_factory
 from lawc.metrics import render_metrics
+from lawc.product import PRODUCT
 
-TITLE = "law-collector API"
+TITLE = f"{PRODUCT} API"
 OPENAPI_URL = "/v1/openapi.json"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 # The built API guides (docs-site/build.py writes them here; ADR-0016).
@@ -97,16 +98,16 @@ WEBAPP_NOT_BUILT = (
 SCALAR_VERSION = "1.88.0"
 MAX_BODY_BYTES = 1024 * 1024
 TOO_LARGE = (
-    "The request body is larger than law-collector accepts (1 MiB). Send a smaller body; "
+    f"The request body is larger than {PRODUCT} accepts (1 MiB). Send a smaller body; "
     "no endpoint needs a large one."
 )
 
-DESCRIPTION = """\
+DESCRIPTION = f"""\
 Dutch and EU legislation, collected from the official sources, with the provenance of
 every document.
 
 **Keys.** Every `/v1` endpoint needs an API key, sent as `Authorization: Bearer <key>`.
-law-collector is in an invite-only beta; keys are issued by its operator.
+{PRODUCT} is in an invite-only beta; keys are issued by its operator.
 
 **Quotas.** Each key may make a fixed number of requests per UTC day. Every response
 to a keyed request carries `RateLimit-Limit`, `RateLimit-Remaining` and
@@ -116,7 +117,7 @@ to a keyed request carries `RateLimit-Limit`, `RateLimit-Remaining` and
 **Errors** are RFC 9457 problem details (`application/problem+json`). Match on `type`;
 `detail` says what went wrong and what to do.
 
-**Provenance.** law-collector's text is a copy, never the authentic one. Responses that
+**Provenance.** {PRODUCT}'s text is a copy, never the authentic one. Responses that
 carry law text say where it came from, under which licence, and where the authentic
 version is.
 """
@@ -354,7 +355,7 @@ def _openapi_schema(app: FastAPI) -> dict[str, Any]:
         description=app.description,
         routes=app.routes,
         tags=[
-            {"name": "Coverage", "description": "What law-collector covers, and how fresh it is."},
+            {"name": "Coverage", "description": f"What {PRODUCT} covers, and how fresh it is."},
             {"name": "Usage", "description": "Your key's quota and usage."},
         ],
     )

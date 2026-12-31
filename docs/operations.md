@@ -688,6 +688,10 @@ Only the owner can do these; nothing in this repository does them.
   the address check lets it through, and a webhook to it would come back in through the
   tunnel ([webhooks §6](webhooks.md#6-requests-only-to-the-public-internet)). The apex
   also refuses receivers anywhere else under it.
+- **Several public names.** `LAWC_PUBLIC_HOSTNAME` is the main address. List every other
+  name that reaches this deployment in `LAWC_EXTRA_REFUSED_HOSTS`, such as an old address
+  that still serves or a domain that only redirects. A zone apex covers `www.` and the
+  other names under it. After a move, keep the old address in the list.
 - **Traefik and the tunnel.** Route the hostname through the Cloudflare Tunnel to
   `http://<VM LAN address>:8000`, with a rate-limit middleware (the API has no burst
   limit of its own). The API answers 404 at `/metrics` there (§1); never route a

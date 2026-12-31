@@ -252,7 +252,7 @@ never holds a stack trace, SQL or a secret.
   "type": "/problems/missing-api-key",
   "title": "API key missing",
   "status": 401,
-  "detail": "This request has no API key, so law-collector cannot tell who is calling. Send your key in the Authorization header: `Authorization: Bearer <your key>`. law-collector is in an invite-only beta: to get a key, ask the person who invited you to the beta.",
+  "detail": "This request has no API key, so Constanto cannot tell who is calling. Send your key in the Authorization header: `Authorization: Bearer <your key>`. Constanto is in an invite-only beta: to get a key, ask the person who invited you to the beta.",
   "instance": "/v1/sources"
 }
 ```

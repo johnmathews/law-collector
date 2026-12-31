@@ -1,7 +1,8 @@
-# law-collector (working name)
+# law-collector
 
-A service that collects law documents from official public portals in several
-countries, monitors them for changes, and serves them through a paid API.
+The code behind [Constanto](https://constanto.eu), a service that collects law documents
+from official public portals in several countries, monitors them for changes, and serves
+them through a paid API.
 
 Status: milestone M1 (Dutch and EU legislation and gazettes), an invite-only beta. The
 collectors, the API, webhooks, the health checks and the subscriber web app run on the

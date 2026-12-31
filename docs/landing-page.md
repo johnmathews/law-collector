@@ -1,6 +1,6 @@
 # Landing page
 
-**Status:** active. **Last updated:** 2026-12-21. **Last verified:** 2026-12-21 ([the API tests, and the browser spec against the local stack](#6-checks)). **Covers:** `src/lawc/api/landing/**`, `src/lawc/api/static/landing/**`, `web/e2e/landing.spec.ts`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([the API tests, and the browser spec against the local stack](#6-checks)). **Covers:** `src/lawc/api/landing/**`, `src/lawc/api/static/landing/**`, `web/e2e/landing.spec.ts`. **Supersedes:** none.
 
 > Purpose
 >
@@ -11,7 +11,7 @@
 
 ## 1. In one paragraph
 
-`GET /` answers with a static page that says what law-collector is and links to the API
+`GET /` answers with a static page that says what Constanto is and links to the API
 reference (`/docs`), the guides (`/guides/`) and the web app (`/app/`). No path moved
 when it arrived: the guides stay at `/guides`. The top-right action goes to `/app/` and
 reads "Sign in", or "Open your account" once the page has asked the web app's existing
@@ -33,7 +33,7 @@ approved its English and, on the live page, its Dutch on 2026-12-21
 | --- | --- | --- |
 | Top row | the name, "How it works", "API reference", "Guides", the action | the name, "Zo werkt het", "API-referentie (Engels)", "Handleidingen (Engels)", the action |
 | Headline | Dutch and EU law, as data | Nederlands en Europees recht, als data |
-| Under the headline | a link, "How law-collector works" | "Zo werkt law-collector" |
+| Under the headline | a link, "How Constanto works" | "Zo werkt Constanto" |
 | Start here | three cards: API reference, Guides, Your account | three cards: API-referentie (Engels), Handleidingen (Engels), Je account |
 | Then | What you get (three facts), What we cover (the two jurisdictions) | Wat je krijgt, Wat we verzamelen |
 | Footer | the invite-only beta, and a link to provenance in the guides | the same |

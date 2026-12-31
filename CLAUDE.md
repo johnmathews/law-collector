@@ -1,9 +1,9 @@
 # law-collector: project rules
 
-law-collector (working name; package `lawc`) collects law documents daily from official
-portals (M1: Dutch and EU legislation and gazettes), tracks changes at article level, and
-serves them through a paid API. The global rules in `~/.claude/CLAUDE.md` apply; these add
-to them.
+law-collector (package `lawc`; the product is called Constanto) collects law documents
+daily from official portals (M1: Dutch and EU legislation and gazettes), tracks changes at
+article level, and serves them through a paid API. The global rules in
+`~/.claude/CLAUDE.md` apply; these add to them.
 
 ## Stack
 
@@ -128,7 +128,8 @@ to them.
     (`latest` and `sha-<short sha>`) through `.github/workflows/release.yml`.
     Check: `gh run list --workflow release.yml --branch main --limit 1`
   - home server: `deploy/compose.prod.yml` on the home server's `law_collector_vm`
-    (VM 122), running since 2026-12-16 and public at `https://law.itsa-pizza.com`. What's Up Docker
+    (VM 122), running since 2026-12-16 and public at `https://constanto.eu`. The old
+    `https://law.itsa-pizza.com` still serves the API. What's Up Docker
     deploys each new `latest` on its own, a minute or so after the release build
     (2026-12-21: release done 21:11 CET, the new policy live 21:11 CET).
     Check: `uv run pytest tests/deploy --no-cov -q` checks the file anywhere; on the VM,

@@ -1,12 +1,12 @@
 # Changes and cursors
 
-`GET /v1/changes` is the change feed: every change law-collector published, in the
+`GET /v1/changes` is the change feed: every change Constanto published, in the
 order it published them. Read it with a cursor and you get each event exactly once,
 even while new ones are being published.
 
 ## 1. What an event is
 
-law-collector compares each new version of a law with the one before, provision by
+Constanto compares each new version of a law with the one before, provision by
 provision, and records each difference as an event:
 
 | `kind` | Means |
@@ -15,7 +15,7 @@ provision, and records each difference as an event:
 | `modified` | a provision's text changed |
 | `renumbered` | a provision moved to another number or path. `similarity` is 1.0 when only its place changed, and lower when its text changed too |
 | `removed` | a provision is gone from the new version |
-| `withdrawn` | the source withdrew a work or a version, or law-collector took it down |
+| `withdrawn` | the source withdrew a work or a version, or Constanto took it down |
 
 An event a source caused by correcting a version's text in place has `correction: true`,
 and its `previous_version_id` equals its `version.id`.
@@ -37,7 +37,7 @@ and its `previous_version_id` equals its `version.id`.
 }
 ```
 
-**Only healthy runs publish.** law-collector checks each day's collection before it
+**Only healthy runs publish.** Constanto checks each day's collection before it
 publishes anything. A run that looks broken, such as one with blank texts or half the
 usual documents, is quarantined, and one that would change an unusual share of a
 source's documents is held for review. Neither reaches the feed, so a parser fault does
@@ -68,7 +68,7 @@ not show up as a false change.
 
 ## 3. What a cursor promises
 
-- **Never a repeat, never a gap.** law-collector makes event ids visible in increasing
+- **Never a repeat, never a gap.** Constanto makes event ids visible in increasing
   order and reads each page in one snapshot, so an event published while you read a
   page appears on a later page.
 - **Opaque.** Send a cursor back unchanged. Never build or parse one: what it holds may
@@ -87,7 +87,7 @@ is false.
 ## 4. Withdrawals
 
 A `withdrawn` event tells you to delete your copy, or stop showing it. A source can
-withdraw a document, where it signals withdrawals, and law-collector can take one down. The event's `withdrawal.reason` is `source_withdrawn` or
+withdraw a document, where it signals withdrawals, and Constanto can take one down. The event's `withdrawal.reason` is `source_withdrawn` or
 `takedown`, and its `provenance` is null because the text is no longer served.
 
 Once a work is withdrawn, the feed keeps only its `withdrawn` events: one for the work,
