@@ -1061,8 +1061,8 @@ async def _look_back(
             "failed_expressions": back.failed_expressions,
             "failed_versions": storable(back.failed_versions),
         }
-        if looked.error is not None:
-            stats["look_back"]["error"] = looked.error[:500]
+        if looked.not_whole is not None:
+            stats["look_back"]["error"] = looked.not_whole[:500]
         if drift := back.drift():
             stats["look_back"]["schema_drift"] = drift
             log.warning(

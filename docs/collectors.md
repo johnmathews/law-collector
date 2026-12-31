@@ -172,9 +172,10 @@ by page, what a run would collect of each work, and why a work is not in the lis
 eu_cellar's two in-force routes can be compared
 ([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)).
 
-A collector may implement `LooksBack`: `look_back(since)` yields the works changed since a day, in
+A collector may implement `LooksBack`: `look_back(since, may_go_on, listed)` yields the works changed since a day, in
 batches, without those its `discover` read already, and an alias that names each document's work also
-when the source moves it. The run then collects what is not stored yet
+when the source moves it. It asks `may_go_on` before each list of works, and tells `listed` how many works they
+named and which of them failed. The run then collects what is not stored yet
 (section 6.5). Only eu_cellar does.
 
 `version_of(ref)` gives a reference's start date and name from the reference alone, so the API can
@@ -827,7 +828,8 @@ the share of changed works counts, because its documents are published with the 
 
 **When it fails**, or the source asks for a long pause, the run goes on with what it has, says why in
 `look_back.error` and logs a warning. A source with several lists reads what the others name when one
-fails, and the error names that list first, however the look-back ends (`LookBackBatch.unlisted`). A document whose data the database refuses fails alone. Four things end the run as they always do: a refusal or bot check
+fails. The error names that list first, however the look-back or the run ends, and `works_waiting` counts what
+the lists had named by then (`Listed`). A document whose data the database refuses fails alone. Four things end the run as they always do: a refusal or bot check
 (nothing is published), a lost lock, an absent database and a stop by hand. It does not start when the
 normal part broke off.
 

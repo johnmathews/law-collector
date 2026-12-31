@@ -51,6 +51,7 @@ from lawc.collectors.base import (
     Fetched,
     FetchFailedError,
     KnownVersion,
+    Listed,
     ListedWork,
     LookBackBatch,
     NormalizedDocument,
@@ -233,16 +234,14 @@ class EuCellarCollector(BaseCollector):
             yield ref
 
     async def look_back(
-        self, since: datetime, may_go_on: Callable[[], bool]
+        self, since: datetime, may_go_on: Callable[[], bool], listed: Listed
     ) -> AsyncIterator[LookBackBatch]:
         """The works of the three classes changed since `since`, by the sweep's query, a
         metadata batch at a time (docs/sources/eu-cellar.md §3.1). The feed is not read: it
         names the same works by the day of a notice, and a work that is complete again may
         get none."""
-        changed, unlisted = await self._changed_since(since, may_go_on)
-        works = sorted(changed.keys() - self._read, key=lambda work: (changed[work], work))
-        if unlisted is not None:  # before the first request that can fail, or a limit is reached
-            yield LookBackBatch(0, len(works), [], unlisted=unlisted)
+        changed = await self._changed_since(since, may_go_on, listed)
+        works = sorted(changed, key=lambda work: (changed[work], work))
         for start in range(0, len(works), METADATA_BATCH):
             batch = works[start : start + METADATA_BATCH]
             skipped: Counter[tuple[str, str]] = Counter()
@@ -257,12 +256,13 @@ class EuCellarCollector(BaseCollector):
             yield LookBackBatch(len(batch), left, refs, aliases, no_formex)
 
     async def _changed_since(
-        self, since: datetime, may_go_on: Callable[[], bool]
-    ) -> tuple[dict[str, datetime], str | None]:
-        """The works changed since the day `since` and when, from one list for all days and one
-        for each day, and what to say when a list was not read. Each list lacks works that
-        another has (docs/sources/eu-cellar.md §3.1). The one list comes first, because it
-        names most: `LISTS_FAILED_IN_A_ROW` end the asking, an outage with three tries each."""
+        self, since: datetime, may_go_on: Callable[[], bool], listed: Listed
+    ) -> dict[str, datetime]:
+        """The works changed since the day `since` that `discover` did not read, and when, from
+        one list for all days and one for each day. Each list lacks works that another has
+        (docs/sources/eu-cellar.md §3.1). The one list comes first, because it names most:
+        `LISTS_FAILED_IN_A_ROW` end the asking, an outage with three tries each. `listed` hears
+        what came of them however they end: a refusal or a long pause leaves in the middle."""
         days = [since + timedelta(days=n) for n in range((self.now() - since).days + 1)]
         lists: list[tuple[str, datetime, datetime | None]] = [
             (f"since {since:%Y-%m-%d}", since, None),
@@ -271,32 +271,32 @@ class EuCellarCollector(BaseCollector):
         changed: dict[str, datetime] = {}
         failed: list[str] = []
         why = ""
-        asked = in_a_row = 0
-        for name, start, end in lists:
-            if in_a_row == LISTS_FAILED_IN_A_ROW or not may_go_on():
-                break
-            asked += 1
-            try:
-                async for work, modified in self._sweep(start, end):
-                    changed.setdefault(work, modified or start)
-                in_a_row = 0
-            except CollectorError as error:
-                if self.http.outcomes[FetchOutcome.BLOCKED.value]:
-                    raise  # a refusal, also a plain 403: the look-back ends the run for it
-                log.warning(
-                    "the look-back's list %s: %s", name, error, extra={"source": self.config.key}
-                )
-                failed.append(name)
-                why = str(error)
-                in_a_row += 1
-        if not failed and asked == len(lists):
-            return changed, None
-        said = f"{len(failed)} of {len(lists)} lists failed"
-        if left := len(lists) - asked:
-            said += f", {left} not asked for"
-        if failed:
-            said += f": {', '.join(failed)}; {why[:LIST_ERROR_LENGTH]}"
-        return changed, said
+        read = in_a_row = 0
+        try:
+            for name, start, end in lists:
+                if in_a_row == LISTS_FAILED_IN_A_ROW or not may_go_on():
+                    break
+                try:
+                    async for work, modified in self._sweep(start, end):
+                        if work not in self._read:
+                            changed.setdefault(work, modified or start)
+                    read += 1
+                    in_a_row = 0
+                except CollectorError as error:
+                    if self.http.outcomes[FetchOutcome.BLOCKED.value]:
+                        raise  # a refusal, also a plain 403: the look-back ends the run for it
+                    failed.append(name)
+                    why = _in_short(error)
+                    in_a_row += 1
+                    extra = {"source": self.config.key}
+                    log.warning("the look-back's list %s: %s", name, error, extra=extra)
+        finally:
+            left = len(lists) - read - len(failed)
+            said = f"{len(failed)} of {len(lists)} lists failed"
+            said += f", {left} not read" if left else ""
+            said += f": {', '.join(failed)}; {why}" if failed else ""
+            listed(len(changed), said if failed or left else None)
+        return changed
 
     async def backfill(
         self, start: date, end: date, *, route: str | None = None
@@ -936,6 +936,17 @@ def _oj_references(ref: DocRef) -> list[str]:
         else:
             normalised.add(f"{given}/{found.group(2)}/{int(found.group(3))}")
     return sorted(normalised)
+
+
+def _in_short(error: CollectorError) -> str:
+    """The error for the run's row, cut: what happened first, then where, then the rest. A search
+    has an address of two thousand letters."""
+    if isinstance(error, FetchFailedError):
+        result = error.result
+        status = f" (HTTP {result.status})" if result.status else ""
+        where = result.url.partition("?")[0]
+        return f"{result.outcome.value}{status} for {where}: {result.reason}"[:LIST_ERROR_LENGTH]
+    return str(error)[:LIST_ERROR_LENGTH]
 
 
 def _check_dates(refs: Sequence[DocRef], skipped: Mapping[tuple[str, str], int]) -> None:
