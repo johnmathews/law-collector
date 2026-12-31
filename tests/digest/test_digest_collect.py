@@ -1,0 +1,360 @@
+"""What the email reads from the tables, as of one moment."""
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from lawc.collectors.registry import RegisteredSource, Registry
+from lawc.db.models import (
+    ChangeEvent,
+    ChangeKind,
+    Expression,
+    RawSnapshot,
+    Run,
+    RunKind,
+    RunStatus,
+    RunVerdict,
+    Source,
+    Work,
+)
+from lawc.db.models.fetch import FetchHost
+from lawc.db.models.healer import Incident, IncidentState
+from lawc.digest.collect import NAMES, collect, missed_runs, source_infos
+from lawc.digest.facts import Alerts, Facts
+from lawc.digest.problems import problems
+from lawc.pipeline.verdicts import CORRECTS
+from lawc.runs.locking import source_lock
+from lawc.runs.reparse import REPARSE_OF
+
+if TYPE_CHECKING:
+    from tests.digest.digest_helpers import AT, HOST, SINCE
+else:  # pytest puts this folder on the path, not the repository
+    from digest_helpers import AT, HOST, SINCE
+
+Sessions = async_sessionmaker[AsyncSession]
+HOUR = timedelta(hours=1)
+HELD = "3 of 37 fetched documents (8%, limit 5%) are unverified: the rest"
+
+
+@pytest.fixture
+async def source_id(sessions: Sessions) -> int:
+    async with sessions.begin() as session:
+        row = Source(key="daily", name="daily", jurisdiction="nl")
+        session.add(row)
+        await session.flush()
+        return row.id
+
+
+async def _run(sessions: Sessions, source_id: int, ago: float, **values: Any) -> int:
+    """A published daily run that started `ago` hours before the email and took six minutes."""
+    started = AT - ago * HOUR
+    async with sessions.begin() as session:
+        run = Run(
+            **{
+                "source_id": source_id,
+                "kind": RunKind.SCHEDULED,
+                "status": RunStatus.SUCCEEDED,
+                "verdict": RunVerdict.PUBLISHABLE,
+                "started_at": started,
+                "finished_at": started + HOUR / 10,
+                "stats": {},
+            }
+            | values
+        )
+        session.add(run)
+        await session.flush()
+        return run.id
+
+
+async def _read(sessions: Sessions, source: RegisteredSource, *, now: datetime = AT) -> Facts:
+    return await collect(sessions, [source], Alerts(), SINCE, AT, clock=lambda: now)
+
+
+async def _event(sessions: Sessions, source_id: int, run_id: int, when: datetime) -> None:
+    async with sessions.begin() as session:
+        count = await session.scalar(select(func.count()).select_from(Work))
+        work = Work(source_id=source_id, jurisdiction="nl", native_id=f"w{count}", type="wet")
+        session.add(work)
+        await session.flush()
+        session.add(
+            ChangeEvent(kind=ChangeKind.ADDED, work_id=work.id, run_id=run_id, recorded_at=when)
+        )
+
+
+async def test_a_released_run_was_held_until_its_release(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    reason = f"released by hand: fine; it was held: {HELD}"
+    early = await _run(sessions, source_id, 4.5, verdict_reason=reason)
+    late = await _run(sessions, source_id, 3.5, verdict_reason=reason)
+    await _event(sessions, source_id, early, AT - HOUR)
+    await _event(sessions, source_id, late, AT + HOUR)
+    found = {run.id: run for run in (await _read(sessions, source)).runs}
+    assert (found[early].published, found[early].released) == (AT - HOUR, True)
+    assert found[early].reason == HELD
+    assert (found[late].verdict, found[late].published) == (RunVerdict.HELD, None)
+
+
+async def test_a_release_that_changed_nothing_counts_from_the_end_of_the_run(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    await _run(sessions, source_id, 4.5, verdict_reason=f"released by hand; it was held: {HELD}")
+    (run,) = (await _read(sessions, source)).runs
+    assert run.released and run.published == run.ended
+
+
+async def test_a_held_run_that_a_later_one_overtook(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    def stats(days: int) -> dict[str, Any]:
+        return {"route": "feed", "since": (AT - timedelta(days=days)).isoformat()}
+
+    held = {"verdict": RunVerdict.HELD, "verdict_reason": HELD}
+    first = await _run(sessions, source_id, 52, stats=stats(5), **held)
+    second = await _run(sessions, source_id, 28, stats=stats(4), **held)
+    later = await _run(sessions, source_id, 4, stats=stats(4))
+    found = {run.id: run.overtaken_by for run in (await _read(sessions, source)).runs}
+    assert found == {first: None, second: later, later: None}
+
+
+async def test_a_run_that_goes_on_and_one_whose_process_died(
+    sessions: Sessions, source: RegisteredSource, source_id: int, fresh_database_url: str
+) -> None:
+    running = {"status": RunStatus.RUNNING, "verdict": None, "finished_at": None}
+    await _run(sessions, source_id, 1, **running)
+    engine = sessions.kw["bind"]
+    async with source_lock(engine, source_id, "daily"):
+        facts = await _read(sessions, source)
+    assert [run.started for run in facts.going_on] == [AT - HOUR] and facts.runs == ()
+    facts = await _read(sessions, source)
+    assert facts.going_on == ()
+    assert [(run.status, run.ended) for run in facts.runs] == [(RunStatus.FAILED, AT - HOUR)]
+
+
+async def test_a_run_that_is_being_published_goes_on(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    await _run(sessions, source_id, 0.5, verdict=None)
+    await _run(sessions, source_id, 5, verdict=None)
+    facts = await _read(sessions, source)
+    assert (len(facts.going_on), len(facts.runs)) == (1, 1)
+
+
+async def test_what_came_after_the_moment_is_left_out(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    await _run(sessions, source_id, -1)
+    ending = await _run(sessions, source_id, 1, finished_at=AT + HOUR)
+    assert ending
+    facts = await _read(sessions, source, now=AT + 2 * HOUR)
+    assert facts.runs == () and len(facts.going_on) == 1
+
+
+async def test_the_marks_of_a_run(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    first = await _run(sessions, source_id, 5, verdict=RunVerdict.QUARANTINED)
+    await _run(sessions, source_id, 4, stats={REPARSE_OF: first, CORRECTS: {"x": 1}})
+    await _run(
+        sessions,
+        source_id,
+        3,
+        status=RunStatus.FAILED,
+        verdict=RunVerdict.QUARANTINED,
+        verdict_reason="the run failed before discovery finished (CollectorError: the SPARQL "
+        "request failed: error)",
+    )
+    runs = (await _read(sessions, source)).runs
+    assert [run.rereads for run in runs] == [None, first, None]
+    assert [run.corrects for run in runs] == [False, True, False]
+    assert [run.unreachable for run in runs] == [False, False, True]
+
+
+# --- daily runs that never came ---------------------------------------------------- #
+
+
+def test_the_times_at_which_no_run_came() -> None:
+    due = [datetime(2026, 12, day, 5, 30, tzinfo=UTC) for day in range(20, 26)]
+    until = datetime(2026, 12, 25, 10, 0, tzinfo=UTC)
+    came = [due[0] - timedelta(seconds=1), due[3] + 5 * HOUR]
+    published = [due[0] + HOUR, due[3] + 6 * HOUR]
+    found = missed_runs("daily", due, came, published, until)
+    assert [(miss.due, miss.ended, miss.times) for miss in found] == [
+        (due[1], due[3] + 6 * HOUR, 2),
+        (due[4], None, 2),
+    ]
+    assert missed_runs("daily", due, due, due, until) == []
+    assert missed_runs("daily", [], [], [], until) == []
+
+
+async def test_a_daily_run_that_did_not_start(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    await _run(sessions, source_id, 28.5)
+    await _run(sessions, source_id, 3, kind=RunKind.BACKFILL)
+    facts = await _read(sessions, source)
+    assert facts.scheduled == {"daily"}
+    (miss,) = facts.missed
+    assert (miss.due, miss.ended) == (AT - 4.5 * HOUR, None)
+    off = replace(source, config=source.config.model_copy(update={"enabled": False}))
+    assert (await _read(sessions, off)).missed == ()
+
+
+async def test_a_run_that_is_only_just_due_is_not_missed(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    await _run(sessions, source_id, 24.25)
+    schedule = source.config.schedule.model_copy(update={"cron": "45 10 * * *"})
+    late = replace(source, config=source.config.model_copy(update={"schedule": schedule}))
+    assert (await _read(sessions, late)).missed == ()
+
+
+async def test_a_source_that_never_ran_has_missed_nothing(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    await _run(sessions, source_id, 30, kind=RunKind.MANUAL)
+    facts = await _read(sessions, source)
+    assert (facts.missed, facts.scheduled) == ((), frozenset())
+
+
+# --- documents, incidents and portals ---------------------------------------------- #
+
+
+async def _store(
+    sessions: Sessions, source_id: int, document: str, observed: datetime, run_id: int
+) -> int:
+    async with sessions.begin() as session:
+        await session.merge(RawSnapshot(sha256="a" * 64, blob_key="a", size_bytes=1))
+        work = Work(source_id=source_id, jurisdiction="nl", native_id=f"w-{document}", type="wet")
+        session.add(work)
+        await session.flush()
+        version = Expression(
+            work_id=work.id,
+            native_id=document,
+            language="nl",
+            valid_from=AT.date(),
+            source_declared=True,
+            authoritative=True,
+            observed_at=observed,
+            source_url="https://x.test",
+            retrieved_at=observed,
+            raw_sha256="a" * 64,
+            source_format="x",
+            run_id=run_id,
+        )
+        session.add(version)
+        await session.flush()
+        return version.id
+
+
+async def test_the_documents_that_published_runs_could_not_collect(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    stats = {
+        "failed_expressions": [["v1", "x"], ["v2", "x"], ["old", "x"]],
+        "look_back": {"failed_expressions": [["v3", "x"]]},
+        "failed_documents": [
+            {"native_id": "w1", "expression_native_id": "v1", "stage": "parse"},
+            {"native_id": "w9", "stage": "fetch"},
+            {"stage": "fetch"},
+        ],
+        "unpublished": {"missing": ["v4"]},
+    }
+    first = await _run(sessions, source_id, 28.5, stats=stats, failed_count=5)
+    await _run(sessions, source_id, 4.5, stats=stats, failed_count=5)
+    rejected = {"failed_documents": [{"native_id": "no"}]}
+    held = {"verdict": RunVerdict.QUARANTINED, "failed_count": 1}
+    await _run(sessions, source_id, 4, stats=rejected, **held)
+    backfill = {"kind": RunKind.BACKFILL, "failed_count": 1}
+    await _run(sessions, source_id, 4, stats=rejected, **backfill)
+    await _store(sessions, source_id, "old", AT - 100 * HOUR, first)
+    await _store(sessions, source_id, "v2", AT - 2 * HOUR, first)
+    await _store(sessions, source_id, "v3", AT + HOUR, first)
+    found = {document.document: document for document in (await _read(sessions, source)).missing}
+    assert found.keys() == {"v1", "v2", "v3", "v4", "w9"}
+    assert {name for name, document in found.items() if document.unread} == {"v1"}
+    assert {document.since for document in found.values()} == {AT - 28.4 * HOUR}
+    arrived = {name: document.arrived for name, document in found.items() if document.arrived}
+    assert arrived == {"v2": AT - 2 * HOUR}
+
+
+async def test_a_document_of_a_released_run_came_when_it_was_released(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    failed = {"failed_expressions": [["v1", "x"]]}
+    run_id = await _run(sessions, source_id, 28.5, stats=failed, failed_count=1)
+    version = await _store(sessions, source_id, "v1", AT - 30 * HOUR, run_id)
+    async with sessions.begin() as session:
+        stored = await session.get_one(Expression, version)
+        session.add(
+            ChangeEvent(
+                kind=ChangeKind.ADDED,
+                work_id=stored.work_id,
+                expression_id=version,
+                run_id=run_id,
+                recorded_at=AT - HOUR,
+            )
+        )
+    (document,) = (await _read(sessions, source)).missing
+    assert document.arrived == AT - HOUR
+
+
+async def _incident(sessions: Sessions, run_id: int, key: str, **values: Any) -> None:
+    async with sessions.begin() as session:
+        session.add(
+            Incident(
+                **{
+                    "key": key,
+                    "source_key": "daily",
+                    "state": IncidentState.HEALED,
+                    "run_id": run_id,
+                    "last_run_id": run_id,
+                    "reason": "x",
+                    "opened_at": AT - 40 * HOUR,
+                    "updated_at": AT + 3 * HOUR,
+                }
+                | values
+            )
+        )
+
+
+async def test_the_incidents_of_the_period(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    run_id = await _run(sessions, source_id, 41)
+    await _incident(sessions, run_id, "before", closed_at=AT - 30 * HOUR)
+    await _incident(sessions, run_id, "today", closed_at=AT - HOUR)
+    await _incident(sessions, run_id, "after", closed_at=AT + HOUR)
+    await _incident(sessions, run_id, "new", opened_at=AT + HOUR, closed_at=AT + 2 * HOUR)
+    await _incident(sessions, run_id, "open", state=IncidentState.UNHEALED)
+    found = {i.key: (i.state, i.closed) for i in (await _read(sessions, source)).incidents}
+    assert found == {
+        "today": (IncidentState.HEALED, AT - HOUR),
+        "after": (IncidentState.OPEN, None),
+        "open": (IncidentState.UNHEALED, None),
+    }
+
+
+async def test_the_portals_that_are_closed_now(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    async with sessions.begin() as session:
+        for host, closed in ((HOST, AT - HOUR), ("later.example.test", AT + HOUR)):
+            session.add(FetchHost(host=host, closed_at=closed, closed_by="x", closed_reason="x"))
+    facts = await _read(sessions, source)
+    assert [portal.host for portal in facts.closed] == [HOST] and facts.closed_known
+    (problem,) = problems(facts)
+    assert problem.command == f"lawc rates show {HOST}"
+    past = await _read(sessions, source, now=AT + timedelta(days=2))
+    assert (past.closed, past.closed_known) == ((), False)
+
+
+def test_every_source_we_collect_has_a_short_name() -> None:
+    enabled = {source.key for source in Registry.discover().enabled()}
+    assert enabled == NAMES.keys()
+    names = [info.name for info in source_infos(Registry.discover())]
+    assert "Dutch laws" in names and len(set(names)) == len(names)

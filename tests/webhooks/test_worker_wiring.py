@@ -16,6 +16,7 @@ import pytest
 
 from lawc.collectors.registry import Registry
 from lawc.config import Settings
+from lawc.digest.jobs import DIGEST_QUEUE
 from lawc.runs import worker as worker_module
 from lawc.runs.jobs import HEAL_QUEUE, QUEUE, TRIAGE_QUEUE, conninfo_from_url
 from lawc.webhooks import jobs as webhook_jobs
@@ -99,8 +100,9 @@ async def test_the_worker_runs_one_procrastinate_worker_per_queue(
     dispatch_queue = webhook_jobs.DISPATCH_QUEUE
     by_queue = {tuple(call["queues"]): call for call in app.calls}
     healer_queues = {(TRIAGE_QUEUE,), (HEAL_QUEUE,)}  # W12's, one job at a time each
-    assert set(by_queue) == {(QUEUE,), (WEBHOOK_QUEUE,), (dispatch_queue,)} | healer_queues
-    assert all(by_queue[queue]["concurrency"] == 1 for queue in healer_queues)
+    others = healer_queues | {(DIGEST_QUEUE,)}  # the daily email
+    assert set(by_queue) == {(QUEUE,), (WEBHOOK_QUEUE,), (dispatch_queue,)} | others
+    assert all(by_queue[queue]["concurrency"] == 1 for queue in others)
     assert len({call["name"] for call in app.calls}) == len(app.calls)
     runs, webhooks = by_queue[(QUEUE,)], by_queue[(WEBHOOK_QUEUE,)]
     dispatcher = by_queue[(dispatch_queue,)]

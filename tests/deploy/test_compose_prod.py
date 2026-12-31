@@ -315,3 +315,17 @@ def test_a_file_breaking_a_promise_fails_these_checks() -> None:
         test_no_secret_value_is_written_in_the_file(broken)
     with pytest.raises(AssertionError):
         test_ports_are_published_on_the_lan_address_only(broken)
+
+
+def test_only_the_worker_gets_the_daily_emails_settings(compose: dict[str, Any]) -> None:
+    # The API answers the internet, so the mail key is not in its container (W89).
+    names = {f"LAWC_{name.upper()}" for name in Settings.model_fields if name.startswith("digest_")}
+    for service in APP:
+        environment = _services(compose)[service]["environment"]
+        given = {name for name in environment if name.startswith("LAWC_DIGEST_")}
+        assert given == (names if service == "worker" else set()), service
+    worker = _services(compose)["worker"]["environment"]
+    # Optional: a deployment without them has no email, and still starts.
+    assert {name: worker[name] for name in names} == {name: f"${{{name}:-}}" for name in names}
+    shared = _services(compose)["api"]["environment"]
+    assert shared.items() <= worker.items()

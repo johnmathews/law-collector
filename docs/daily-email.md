@@ -1,0 +1,123 @@
+# The daily email
+
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([its tests](../tests/digest/), against Postgres 17; the emails of six past days, made from the home server's own rows). No email was sent yet. **Covers:** `src/lawc/digest/**`. **Supersedes:** none.
+
+> Purpose
+>
+> What the daily email to the owner says, where each line comes from, when a problem counts
+> as resolved, how the email is sent and what happens when that fails. Read it to set the
+> email up, to find out why it did not come, or before changing what it says.
+
+## 1. In one paragraph
+
+Every day at 11:00 in Amsterdam the worker sends the owner one email about the 24 hours before: every
+problem with a run, a document, an incident or an alert, once, as resolved or unresolved. A problem that is
+still open stays in until it is resolved. What needs the owner comes first. When nothing does, the subject
+says so: `[law-collector] Tue 29 Dec: Nothing needs you`. The alerts of
+[health §8](health.md#8-grafana-dashboard-and-alert-rules) still go to the phone at once.
+
+## 2. What it looks like
+
+The owner picked this layout from two mockups on 2026-12-31. From top to bottom:
+
+1. **The answer:** "Nothing needs you", "2 things", or "Could not check everything".
+2. **A board** with a line for each source and one for the server. Green is good, grey is waiting or not
+   daily yet, red needs the owner. Red lines are last.
+3. **Needs you:** at most three problems, each with the command or link to use. Any others are in the list
+   below, marked red.
+4. **Problems** (or "Also"): the rest, open ones first.
+
+The email has a plain text copy that says the same. It loads no pictures, fonts or links.
+
+## 3. The alerts, from Grafana
+
+The worker asks Grafana for two things: the changes of state of the last 14 days, and what fires now. An alert
+is ours when its rule is in the folder `law-collector` or its `hostname` is `law-collector`.
+
+**A quiet answer must be a real one.** The email says "Could not check everything", and names the reason,
+when:
+
+- Grafana's address is not set, or Grafana does not answer three times;
+- its answer has another shape, is over 8 MB, or was cut off;
+- it has none of our rules, or it could not check one of them (Prometheus is away).
+
+An alert about something that is already in the email, such as "run held for review", adds no second line.
+
+## 4. What counts, and when it is resolved
+
+Everything else is read from Postgres in one read-only transaction.
+
+| Problem | Resolved when | Needs the owner |
+| --- | --- | --- |
+| A held run | it is released, or a later run read the same days | yes |
+| A rejected or failed daily run, or run by hand | a later one is published | yes, unless another is going on |
+| A rejected, failed or stopped backfill | a later backfill is published, or its files are read again and published | yes, unless another is going on |
+| A portal that refused | any later run of the source is published | while the portal is closed |
+| A daily run that did not start within 30 minutes | a later one is published | yes |
+| A document that a published run could not collect | we have it | no |
+| An incident | it is healed | when the repair agent proposed a fix, gave up or is off |
+| Any other alert | it stops | as its rule says (`RULES` in `problems.py`) |
+
+- **A source that is not collected daily** never needs the owner for a run that failed.
+- **Every missing document stays in** until it arrives, in one line per source. There is no limit in days.
+- **The email is as of 11:00.** What happens later is in the next one, also when this one is sent late.
+- **A release has no time of its own** in the tables. The email uses the time that its changes carry, which is
+  when publishing started. So it can be earlier than the end of the alert.
+
+## 5. How it is sent
+
+Two jobs on a queue of their own, `digest`, so a run never waits for the email and the email never for a run:
+
+- `lawc.digest.due` looks every 15 minutes from 11:00 to 14:45. It queues the email of the day unless one was
+  sent, is being sent or waits.
+- `lawc.digest.send` makes the email and hands it to [Resend](https://resend.com/docs/api-reference/emails/send-email).
+
+**A failure** costs 15 minutes: the job fails and the next look queues another. After 14:45 the day has no
+email, and the next one covers its own 24 hours only. Open problems are in that one too.
+
+**Twice is possible, but rare.** Each email carries a key made of its day and its content. When Resend took an
+email and its answer was lost, the next try has the same key, and Resend sends nothing new. When the content
+changed in between, a second email comes.
+
+**The log** has the status and the name of an error, never its message: that can hold an address.
+
+## 6. When it does not come
+
+- **Metrics:** `lawc_digest_sends_total{result}` counts the tries. `lawc_digest_last_sent_timestamp_seconds` is
+  the time of the last email. A worker that starts reads it from the job table; it is 0 when none is known.
+- **Alert "daily email not sent":** no email for 26 hours, or no worker for an hour. It goes to the phone, so it
+  does not depend on the email.
+- **Deleting finished jobs** removes that memory. Nothing deletes them today. A worker that starts after such
+  a clean-up shows 0, so the alert fires until the next email. A clean-up between 11:00 and 14:45 also makes the
+  worker send the day's email again, under the same key. So keep the jobs of `lawc.digest.send` for two days.
+
+To find the cause: the worker's log has `no daily email is sent: … not set` at its start when a setting is
+missing, and `the mail service refused the email: HTTP …` for each failed try.
+
+## 7. Set it up
+
+The owner does this once:
+
+1. **Resend:** verify a domain to send from, and make a key with sending access for that domain only.
+2. **The secret store:** put the key there by hand. It passes through no chat, log or commit.
+3. **The worker's settings** ([all variables](../deploy/README.md)): `LAWC_DIGEST_RESEND_API_KEY`,
+   `LAWC_DIGEST_FROM`, `LAWC_DIGEST_TO` and `LAWC_DIGEST_GRAFANA_URL`. Only the worker gets them.
+4. **After the first email:** load the alert rule. Before it, the rule fires.
+
+The first email goes out at the next look between 11:00 and 14:45. With a setting missing there is no email
+and a warning in the log; the worker collects all the same.
+
+## 8. See one without sending it
+
+```bash
+lawc digest preview --at 2026-12-29 --out /tmp/digest
+```
+
+It writes `digest.html` and `digest.txt` and sends nothing. `--at` takes a day (its 11:00) or a time; without
+it, now. For a time more than six hours ago it cannot know which portals were closed, so an old refusal says
+that it needs the owner. Grafana's part goes back as far as its history.
+
+## 9. Verification
+
+- `uv run pytest tests/digest --no-cov -q` needs the local stack's Postgres (`make up`).
+- One test compares `RULES` with the files in `deploy/grafana/alerts/`: a new alert rule needs words here.

@@ -21,7 +21,7 @@ x-app: &app
   env_file:
     - path: lawc.env
       required: false
-  environment:
+  environment: &app-environment
     # Never defaulted: production refuses the local stack's credentials.
     LAWC_ENV: production
     LAWC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
@@ -133,6 +133,14 @@ services:
   worker:
     <<: *app
     command: ["worker"]
+    environment:
+      <<: *app-environment
+      # The daily email to the owner (docs/daily-email.md). The worker's only: the API answers
+      # the internet and needs no mail key. Off while one of the first three is empty.
+      LAWC_DIGEST_RESEND_API_KEY: ${LAWC_DIGEST_RESEND_API_KEY:-}
+      LAWC_DIGEST_FROM: ${LAWC_DIGEST_FROM:-}
+      LAWC_DIGEST_TO: ${LAWC_DIGEST_TO:-}
+      LAWC_DIGEST_GRAFANA_URL: ${LAWC_DIGEST_GRAFANA_URL:-}
     ports:
       # /metrics for Prometheus, on the VM's LAN address only; nothing routes it publicly.
       - name: metrics

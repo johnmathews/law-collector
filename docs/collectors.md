@@ -891,7 +891,7 @@ The same app also holds the webhook tasks, on two queues of their own: the dispa
 `lawc.webhooks.dispatch` (a periodic job, every minute) on `webhook-dispatch`, and
 `lawc.webhooks.deliver` (one attempt of one delivery; first attempts at priority 10,
 retries at 0) on `webhooks`. `run_worker` passes `create_app` a `webhooks` factory and
-runs five procrastinate workers in one process on that app (`queue_workers`):
+runs six procrastinate workers in one process on that app (`queue_workers`):
 
 | Queue | Jobs at a time | Holds |
 | --- | --- | --- |
@@ -900,6 +900,7 @@ runs five procrastinate workers in one process on that app (`queue_workers`):
 | `webhook-dispatch` | 1 | the webhook dispatcher |
 | `healer-triage` | 1 | W12's triage jobs, the wait before a short run is made once more (`lawc.run_again`), and the worker's housekeeping (all short) |
 | `healer` | 1 | heal sessions (up to 30 minutes each) |
+| `digest` | 1 | [the daily email](daily-email.md#5-how-it-is-sent) and the look whether it was sent (both short) |
 
 So a slow webhook receiver never holds up a run or the dispatcher, nor a long run the
 webhooks ([webhooks §3](webhooks.md#3-from-a-published-event-to-a-delivery)), and

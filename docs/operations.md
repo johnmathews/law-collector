@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-30 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -26,7 +26,7 @@ command below runs in that directory.
 | `garage` | Garage, the raw snapshot store; volumes `garage-meta`, `garage-data` (the blocks, on a NAS share, §10) | 512 MiB |
 | `garage-init` | once per `up`: node layout, S3 key, bucket ([`init.py`](../deploy/garage/init.py)) | none |
 | `migrate` | once per `up`: `alembic upgrade head` from the new image | none |
-| `worker` | `lawc worker`: schedules, runs, webhooks, triage, housekeeping | 1 GiB |
+| `worker` | `lawc worker`: schedules, runs, webhooks, triage, housekeeping, [the daily email](daily-email.md) | 1 GiB |
 | `api` | `lawc api`: the API, `/guides`, `/healthz`, `/readyz`; its `/metrics` on a port of its own | 512 MiB |
 
 Three ports are published, all on the VM's LAN address (`LAWC_BIND_ADDRESS`): the API
@@ -579,6 +579,8 @@ Change the value there, let it write the file, then `up --detach --wait api work
 - **Garage's tokens** (`GARAGE_ADMIN_TOKEN`, `GARAGE_METRICS_TOKEN`, `GARAGE_RPC_SECRET`):
   change them in `.env`; `up` restarts Garage.
 - **The repair agent's keys** are files, never variables (§7).
+- **Resend's key** (`LAWC_DIGEST_RESEND_API_KEY`): make a new one in Resend, put it in the secret store,
+  recreate the worker, then delete the old one. Only the worker has it ([daily email §7](daily-email.md#7-set-it-up)).
 
 ## 6. Disabling a source
 
@@ -706,6 +708,8 @@ Only the owner can do these; nothing in this repository does them.
   ([health §8](health.md#8-grafana-dashboard-and-alert-rules)). To see the stale alert
   fire without waiting 36 hours, test it on a temporary copy of the rule, as health §8
   describes; never ship a shorter threshold.
+- **The daily email.** The Resend domain and key, the worker's four settings, and the alert
+  rule after the first email ([daily email §7](daily-email.md#7-set-it-up)).
 - **Garage's blocks on the NAS.** The dataset and its share, the home server's mount and
   alert, and the one-time move (§10.4); the staging retention's `lawc.env` line, which
   now repeats the default (§10.5); growing either of the VM's disks when it runs short (§10.6).

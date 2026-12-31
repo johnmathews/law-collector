@@ -20,6 +20,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.db.models.fetch import FetchSlot
+from lawc.digest.jobs import DIGEST_QUEUE
 from lawc.runs.jobs import HEAL_QUEUE, QUEUE, TRIAGE_QUEUE
 from lawc.runs.source_metrics import Metrics, Sample, SourceFigures
 from lawc.webhooks.jobs import DISPATCH_QUEUE, WEBHOOK_QUEUE
@@ -41,6 +42,7 @@ QUEUES = {
     DISPATCH_QUEUE: "finding new webhooks",
     TRIAGE_QUEUE: "triage and upkeep",
     HEAL_QUEUE: "repair",
+    DIGEST_QUEUE: "daily email",
 }
 """What each queue is called on the dashboard. A test compares them with the worker's."""
 

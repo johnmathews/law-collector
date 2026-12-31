@@ -936,7 +936,7 @@ def test_each_queue_worker_cuts_its_jobs_short_after_the_shutdown_grace() -> Non
         options["name"]: options["shutdown_graceful_timeout"] for options in queue_workers(settings)
     }
     assert grace == dict.fromkeys(
-        ("runs", "webhooks", "webhook-dispatch", "healer-triage", "healer"), 12
+        ("runs", "webhooks", "webhook-dispatch", "healer-triage", "healer", "digest"), 12
     )
     assert Settings(_env_file=None).worker_shutdown_grace_seconds == 30
 

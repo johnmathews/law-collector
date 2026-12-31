@@ -44,6 +44,8 @@ Optional:
 | `LAWC_WORKER_METRICS_HOST_PORT` | `9100` | the worker's `/metrics` port on `LAWC_BIND_ADDRESS` |
 | `LAWC_S3_BUCKET` | `lawc-raw` | the bucket |
 | `LAWC_HOME_PUBLIC_IP` | empty | the home's public address, refused as a webhook target too |
+| `LAWC_DIGEST_RESEND_API_KEY`, `LAWC_DIGEST_FROM`, `LAWC_DIGEST_TO` | empty | the daily email: Resend's key (sending access for one domain only), the sender and the recipient. Only the worker gets them; without all three there is no email ([daily email §7](../docs/daily-email.md#7-set-it-up)) |
+| `LAWC_DIGEST_GRAFANA_URL` | empty | Grafana's address on the home network, where the worker reads the day's alerts; without it the email says that they are missing |
 | `LAWC_EXTRA_REFUSED_HOSTS` | empty | every other hostname the tunnel and Traefik serve (Grafana's and the rest), comma-separated, or the zone apex, which covers every name under it: refused as webhook targets too, since a Cloudflare-proxied name resolves to a public address ([webhooks §6](../docs/webhooks.md#6-requests-only-to-the-public-internet)) |
 
 Only for `compose.agent-gate.yml`:
