@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§5: [the mark](../../tests/collectors/eu_cellar/test_cellar_xhtml.py), [deletions](../../tests/collectors/eu_cellar/test_cellar_deleted.py)); on 2026-12-30 (§3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py); §4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py)); before that §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§5: [the mark](../../tests/collectors/eu_cellar/test_cellar_xhtml.py), [deletions](../../tests/collectors/eu_cellar/test_cellar_deleted.py); §3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py)); on 2026-12-30 (§4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py)); before that §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -252,7 +252,9 @@ were incomplete when run 51 read them and complete a day later. The longest gap 
 
 **A list lacks works for a time too.** On 2026-12-30 the lists per day named 850 works changed since
 16 December; the look-back's one list, an hour later, lacked 204 of them, all of 22 and 23 December. The
-list for 22 December gave 173 works at 13:49 CET and 60 at 15:14.
+list for 22 December gave 173 works at 13:49 CET and 60 at 15:14. Asked together, for 22 to 24 December,
+the lists per day named 198 works and the one list 107, 2 of which the lists per day lacked. So the
+look-back asks for both.
 
 **What an answer leaves out never replaces what is published (W78).** On that day answers in part took
 titles from 5 published laws (24 titles became 8 for 32023D0740). So the reader names the fields that
@@ -289,7 +291,9 @@ A run skips such a work, and 48 hours after its date neither the feed nor the sw
 each daily run, after its normal documents:
 
 1. lists the works of the three classes changed in the last 14 days (`look_back_days`), with the
-   sweep's query;
+   sweep's query: a list for each day (UTC) and one for all of them, 16 requests. A work counts once.
+   When a list fails, the works of the others are read, and `look_back.error` names it. After three
+   failures in a row, an outage, no more lists are asked for. A refusal ends the run, as everywhere;
 2. reads the metadata of those it did not read a moment ago, 40 at a time, the oldest change first;
 3. collects each document that is not stored yet: of a skipped work, a language that came later, or a
    download that failed. And each whose text stayed for want of its Formex, when that is listed now.

@@ -103,6 +103,7 @@ from lawc.collectors.eu_cellar.sparql import cellar_id as cellar_id_of
 from lawc.collectors.eu_cellar.xhtml import is_xhtml_zip
 from lawc.collectors.metrics import SKIPPED
 from lawc.collectors.source_config import SourceConfig
+from lawc.fetch import FetchOutcome
 
 log = logging.getLogger("lawc.collectors.eu_cellar")
 
@@ -124,6 +125,7 @@ a run measures it: 4.1 s at 2 seconds a request (production run 15, 517 s for 12
 less half a second for each of its two requests (docs/sources/eu-cellar.md §4.1)."""
 COUNT_SHORTFALL = 0.005
 """A scoped part that found more than this share fewer works than its count fails."""
+LISTS_FAILED_IN_A_ROW = 3  # the look-back's lists: then the portal is away
 MAX_NAMED_UNDATED = 50
 UNDATED_ACTS, UNDATED_SHARE = 10, 0.25
 """Discovery fails with more acts without a date than this number and this share of them. The
@@ -233,13 +235,9 @@ class EuCellarCollector(BaseCollector):
         """The works of the three classes changed since `since`, by the sweep's query, a
         metadata batch at a time (docs/sources/eu-cellar.md §3.1). The feed is not read: it
         names the same works by the day of a notice, and a work that is complete again may
-        get none."""
-        changed = [
-            (modified or since, work)
-            async for work, modified in self._sweep(since, None)
-            if work not in self._read
-        ]
-        works = [work for _, work in sorted(changed)]
+        get none. When a list failed, the error comes after the last batch."""
+        changed, failed = await self._changed_since(since)
+        works = sorted(changed.keys() - self._read, key=lambda work: (changed[work], work))
         for start in range(0, len(works), METADATA_BATCH):
             batch = works[start : start + METADATA_BATCH]
             skipped: Counter[tuple[str, str]] = Counter()
@@ -252,6 +250,45 @@ class EuCellarCollector(BaseCollector):
             left = len(works) - start - len(batch)
             no_formex = {str(r.expression_native_id) for r in refs if r.hints["format"] != "fmx4"}
             yield LookBackBatch(len(batch), left, refs, aliases, no_formex)
+        if failed is not None:
+            raise CollectorError(failed)
+
+    async def _changed_since(self, since: datetime) -> tuple[dict[str, datetime], str | None]:
+        """The works changed since the day `since` and when, from a list for each day and one
+        for all of them, and what to say when a list failed. Each list lacks works that another
+        has (docs/sources/eu-cellar.md §3.1). `LISTS_FAILED_IN_A_ROW` end the asking: an outage,
+        with three tries each."""
+        days = [since + timedelta(days=n) for n in range((self.now() - since).days + 1)]
+        lists: list[tuple[str, datetime, datetime | None]] = [
+            (f"{day:%Y-%m-%d}", day, day + timedelta(days=1)) for day in days
+        ]
+        lists.append((f"since {since:%Y-%m-%d}", since, None))
+        changed: dict[str, datetime] = {}
+        failed: list[str] = []
+        why = ""
+        asked = in_a_row = 0
+        for name, start, end in lists:
+            asked += 1
+            try:
+                async for work, modified in self._sweep(start, end):
+                    changed.setdefault(work, modified or start)
+                in_a_row = 0
+            except CollectorError as error:
+                if isinstance(error, FetchFailedError) and (
+                    error.result.outcome is FetchOutcome.BLOCKED
+                ):
+                    raise
+                failed.append(name)
+                why = str(error)
+                in_a_row += 1
+            if in_a_row == LISTS_FAILED_IN_A_ROW:
+                break
+        if not failed:
+            return changed, None
+        left = f", {len(lists) - asked} not asked for" if asked < len(lists) else ""
+        said = f"{len(failed)} of {len(lists)} lists failed{left}: {', '.join(failed)}; {why}"
+        log.warning("the look-back: %s", said, extra={"source": self.config.key})
+        return changed, said
 
     async def backfill(
         self, start: date, end: date, *, route: str | None = None

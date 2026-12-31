@@ -16,7 +16,7 @@ import httpx2
 import pytest
 from sqlalchemy import func, select, update
 
-from lawc.collectors.base import DocRef, LookBackBatch
+from lawc.collectors.base import CollectorError, DocRef, LookBackBatch
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import ChangeEvent, Expression, Run, RunKind, RunStatus, RunVerdict, Work
 from lawc.fetch import ManualClock
@@ -45,6 +45,8 @@ class Older:
     since: list[datetime] = field(default_factory=list)
     skipped: dict[str, int] = field(default_factory=dict)
     broken: Exception | None = None
+    incomplete: Exception | None = None
+    """Raised after the last batch: some of the source's lists failed."""
     paused: str | None = None
     """The document whose download is answered with 503 and `headers`."""
     seconds: float = 0
@@ -90,6 +92,8 @@ def source(toy: RegisteredSource, older: Older) -> RegisteredSource:
                 ]
                 aliases = {f"{name}@2026-01-01": ("toy", name) for name in batch}
                 yield LookBackBatch(works=len(batch), left=left, refs=refs, aliases=aliases)
+            if older.incomplete is not None:
+                raise older.incomplete
 
     schedule = toy.config.schedule.model_copy(update={"look_back_days": DAYS})
     config = toy.config.model_copy(update={"schedule": schedule})
@@ -752,6 +756,25 @@ async def test_a_mistake_in_a_collectors_look_back_does_not_lose_the_day(
     outcome = await collect()
     assert await published(env) == ["NEW"]
     assert "KeyError" in (await looked(env, outcome))["error"]
+
+
+async def test_a_list_that_failed_does_not_lose_a_download_that_is_tried_again(
+    env: RunEnvironment, toy_api: "ToyApi", older: Older, collect: Collect
+) -> None:
+    """W79: such a download comes after all batches, and the error comes after them too."""
+    toy_api.add("NEW")
+    offer(toy_api, "A")
+    older.batches = [["A"]]
+    toy_api.statuses["A"] = 500
+    await collect()
+    assert await published(env) == ["NEW"]
+    del toy_api.statuses["A"]
+    older.incomplete = CollectorError("1 of 16 lists failed")
+    outcome = await collect()
+    assert await published(env) == ["A", "NEW"]
+    stats = await looked(env, outcome)
+    assert stats["collected"] == 1
+    assert "1 of 16 lists failed" in stats["error"]
 
 
 @pytest.mark.parametrize("where", ["list", "document"])

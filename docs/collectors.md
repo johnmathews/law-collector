@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§6: [short runs](../tests/health/test_health_short_runs.py); `parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§6: [short runs](../tests/health/test_health_short_runs.py); `parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -826,7 +826,8 @@ fields and schema versions stay apart, so it can neither hide a quiet feed nor k
 the share of changed works counts, because its documents are published with the rest.
 
 **When it fails**, or the source asks for a long pause, the run goes on with what it has, says why in
-`look_back.error` and logs a warning. A document whose data the database refuses fails alone. Four things end the run as they always do: a refusal or bot check
+`look_back.error` and logs a warning. A source with several lists reads what the others name when one
+fails, and then says so there. A document whose data the database refuses fails alone. Four things end the run as they always do: a refusal or bot check
 (nothing is published), a lost lock, an absent database and a stop by hand. It does not start when the
 normal part broke off.
 

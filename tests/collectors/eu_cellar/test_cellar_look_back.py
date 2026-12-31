@@ -8,6 +8,7 @@ by that date leads back to it. The answers are trimmed to this work's rows.
 
 import io
 import json
+import re
 import zipfile
 from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
@@ -74,9 +75,21 @@ async def look(collector: Any, since: datetime = SINCE) -> list[LookBackBatch]:
     return [batch async for batch in collector.look_back(since)]
 
 
+def day(number: int) -> str:
+    """The start of a day of December, as a search has it."""
+    return f"2026-12-{number:02}T00:00:00+00:00"
+
+
+@pytest.fixture
+def three_days(pin_now: Callable[[datetime], None]) -> None:
+    """The look-back since 15 December is made on the 17th."""
+    pin_now(datetime(2026, 12, 17, 6, 0, tzinfo=UTC))
+
+
 # --- the collector ------------------------------------------------------------------------ #
 
 
+@pytest.mark.usefixtures("three_days")
 async def test_every_work_changed_since_then_is_read_the_oldest_change_first(
     kit: "type[Kit]", online: "MakeCollector"
 ) -> None:
@@ -100,6 +113,7 @@ async def test_every_work_changed_since_then_is_read_the_oldest_change_first(
     assert set(api.paths()) == {"/webapi/rdf/sparql"}  # not the feed
 
 
+@pytest.mark.usefixtures("three_days")
 async def test_the_oldest_changes_come_in_the_first_batch(
     kit: "type[Kit]", online: "MakeCollector"
 ) -> None:
@@ -148,6 +162,121 @@ async def test_discovery_says_how_many_works_it_skipped_and_why(
         _ = [ref async for ref in collector.discover(datetime(2026, 12, 11, tzinfo=UTC))]
         assert collector.skipped["no_celex"] == 2  # one from the page, one from the sweep
         assert collector.skipped["out_of_scope_class"] > 1
+
+
+# --- a list for each day (W79) ---------------------------------------------------------------- #
+
+
+async def gather(collector: Any) -> tuple[list[LookBackBatch], str]:
+    """The batches, and the error after them."""
+    batches: list[LookBackBatch] = []
+    try:
+        async for batch in collector.look_back(SINCE):
+            batches.append(batch)
+    except Exception as error:
+        return batches, f"{type(error).__name__}: {error}"
+    return batches, ""
+
+
+@pytest.mark.usefixtures("three_days")
+async def test_the_look_back_reads_a_list_for_each_day_and_one_for_all(
+    kit: "type[Kit]", online: "MakeCollector"
+) -> None:
+    """On 30 December the one list lacked 204 works that the lists per day had, and these
+    lacked 2 that it had."""
+    api = kit.Api(
+        day_sweeps={
+            (day(15), kit.first): changed(kit, {uuid(1): "2026-12-15"}),
+            (day(16), kit.first): changed(kit, {uuid(2): "2026-12-16"}),
+            (day(17), kit.first): changed(kit, {uuid(3): "2026-12-17"}),
+        },
+        sweeps={(SWEEP, kit.first): changed(kit, {uuid(2): "2026-12-16", uuid(4): "2026-12-15"})},
+    )
+    async with online(api) as collector:
+        [batch] = await look(collector)
+    assert (batch.works, batch.left) == (4, 0)  # each work once
+    windows = [
+        re.findall(r'\?modified (>=|<) "([^"]+)"', query)
+        for query in api.queries("lastModificationDate ?modified")
+    ]
+    assert windows == [
+        [(">=", day(15)), ("<", day(16))],
+        [(">=", day(16)), ("<", day(17))],
+        [(">=", day(17)), ("<", day(18))],
+        [(">=", day(15))],
+    ]
+
+
+@pytest.mark.usefixtures("three_days")
+@pytest.mark.parametrize("a_day", [True, False], ids=["a day", "all days"])
+async def test_a_list_that_fails_does_not_lose_the_others(
+    a_day: bool, kit: "type[Kit]", online: "MakeCollector"
+) -> None:
+    api = kit.Api(
+        day_sweeps={
+            (day(15), kit.first): changed(kit, {uuid(1): "2026-12-15"}),
+            (day(16), kit.first): changed(kit, {uuid(2): "2026-12-16"}),
+            (day(17), kit.first): changed(kit, {uuid(3): "2026-12-17"}),
+        },
+        sweeps={(SWEEP, kit.first): changed(kit, {uuid(4): "2026-12-15"})},
+        sweep_statuses={(day(16) if a_day else SWEEP, a_day): 500},
+    )
+    async with online(api) as collector:
+        [batch], error = await gather(collector)
+    assert batch.works == 3
+    assert "1 of 4 lists failed" in error
+    assert ("2026-12-16" if a_day else "since 2026-12-15") in error
+    assert "500" in error
+
+
+@pytest.mark.usefixtures("three_days")
+async def test_the_pages_that_came_before_a_list_failed_are_read(
+    kit: "type[Kit]", online: "MakeCollector", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("lawc.collectors.eu_cellar.collector.PAGE_SIZE", 1)
+    page = changed(kit, {uuid(1): "2026-12-15"})
+    stuck = {(day(15), kit.first): page, (day(15), f"{kit.cellar}{uuid(1)}"): page}
+    async with online(kit.Api(day_sweeps=stuck)) as collector:
+        [batch], error = await gather(collector)
+    assert batch.works == 1
+    assert "1 of 4 lists failed" in error
+    assert "did not move past" in error
+
+
+async def test_an_outage_ends_the_lists_after_three_failures_in_a_row(
+    kit: "type[Kit]", online: "MakeCollector", pin_now: Callable[[datetime], None]
+) -> None:
+    """Each takes three tries. What came before is still read."""
+    pin_now(datetime(2026, 12, 29, tzinfo=UTC))
+    api = kit.Api(
+        day_sweeps={(day(15), kit.first): changed(kit, {uuid(1): "2026-12-15"})},
+        sweep_statuses={(day(number), True): 503 for number in range(16, 30)},
+    )
+    async with online(api) as collector:
+        [batch], error = await gather(collector)
+    assert batch.works == 1
+    assert "3 of 16 lists failed" in error
+    assert "12 not asked for" in error
+    # A run's row keeps 500 characters, and an error holds the whole address of the search.
+    assert "2026-12-16, 2026-12-17, 2026-12-18" in error[:200]
+    assert "503" in error[:300]
+    asked = api.queries("lastModificationDate ?modified")
+    assert not any(day(19) in query and f'>= "{day(19)}"' in query for query in asked)
+
+
+@pytest.mark.usefixtures("three_days")
+async def test_a_refusal_ends_the_look_back_at_once(
+    kit: "type[Kit]", online: "MakeCollector"
+) -> None:
+    api = kit.Api(
+        day_sweeps={(day(15), kit.first): changed(kit, {uuid(1): "2026-12-15"})},
+        sweep_statuses={(day(16), True): 403},
+    )
+    async with online(api) as collector:
+        batches, error = await gather(collector)
+    assert batches == []
+    assert "403" in error
+    assert len(api.requests) == 2
 
 
 # --- the real case, in whole runs ------------------------------------------------------------ #

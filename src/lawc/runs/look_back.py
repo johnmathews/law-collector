@@ -43,7 +43,14 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lawc.collectors.base import BaseCollector, DocRef, LookBackBatch, LooksBack
+from lawc.collectors.base import (
+    BaseCollector,
+    CollectorError,
+    DocRef,
+    FetchFailedError,
+    LookBackBatch,
+    LooksBack,
+)
 from lawc.db.models import Expression, IdentifierAlias, Run, Work
 from lawc.db.repository import expression_not_tombstoned, work_is_visible
 from lawc.fetch import Clock, FetchOutcome
@@ -174,22 +181,30 @@ async def _look(
         before = await tried_before(session, source_id, since - REMEMBER_LONGER)
         texts = await _texts_to_read_again(session, source_id, since - REMEMBER_LONGER)
     last: list[tuple[int, DocRef]] = []
-    async for batch in collector.look_back(since):
-        looked.works += batch.works
-        looked.works_waiting = batch.left
-        async with sessions() as session:
-            new, elsewhere = await _to_collect(session, source_id, batch, tried, texts)
-        wanted = [ref for ref in new if made_from(ref) not in before.refused.get(_id(ref), ())]
-        looked.found += len(new) + len(elsewhere)
-        looked.texts_again += sum(_id(ref) in texts for ref in new)
-        looked.other_work += elsewhere
-        looked.refused_before += len(new) - len(wanted)
-        looked.documents_waiting += len(wanted)
-        last += [(run, ref) for ref in wanted if (run := before.not_downloaded.get(_id(ref)))]
-        await trying.documents(ref for ref in wanted if _id(ref) not in before.not_downloaded)
-        if batch.left and not trying.may_go_on():
-            return
+    incomplete: CollectorError | None = None
+    try:
+        async for batch in collector.look_back(since):
+            looked.works += batch.works
+            looked.works_waiting = batch.left
+            async with sessions() as session:
+                new, elsewhere = await _to_collect(session, source_id, batch, tried, texts)
+            wanted = [ref for ref in new if made_from(ref) not in before.refused.get(_id(ref), ())]
+            looked.found += len(new) + len(elsewhere)
+            looked.texts_again += sum(_id(ref) in texts for ref in new)
+            looked.other_work += elsewhere
+            looked.refused_before += len(new) - len(wanted)
+            looked.documents_waiting += len(wanted)
+            last += [(run, ref) for ref in wanted if (run := before.not_downloaded.get(_id(ref)))]
+            await trying.documents(ref for ref in wanted if _id(ref) not in before.not_downloaded)
+            if batch.left and not trying.may_go_on():
+                return
+    except FetchFailedError:
+        raise
+    except CollectorError as error:  # some works are not listed: `last` can still be tried
+        incomplete = error
     await trying.documents(ref for _, ref in sorted(last, key=lambda item: item[0]))
+    if incomplete is not None and looked.error is None:
+        raise incomplete
 
 
 def _id(ref: DocRef) -> str:
