@@ -21,3 +21,10 @@ So a killed run's databases stay for two hours at least, until the next test run
 
 A real test run was killed with `kill -9` and left its databases. The next run kept them, because they were
 young. With their files set to three hours old, the run after that dropped them.
+
+## A test that failed on a slow machine
+
+The pull request's first run on GitHub failed two tests with a time limit, on a slow machine. Neither has to do
+with the databases. The daily email's test of thousands of failed runs had a limit of 2 seconds and took 2.6.
+It now counts processor time and allows 5, and the fault it guards against took 11. The other one,
+`test_an_attempt_has_its_timeout_in_all_resolving_the_name_included`, was left as it is.
