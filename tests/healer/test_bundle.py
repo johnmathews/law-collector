@@ -307,8 +307,14 @@ def test_failing_refs_come_from_the_runs_failed_documents() -> None:
         ]
     }
     (ref,) = failing_refs_from_stats(stats)
+    url = "https://toy.example.test/a"
     assert ref == EvidenceRef(
-        "a" * 64, None, "https://toy.example.test/a", "A", "failed at parse: KeyError: 'titel'"
+        "a" * 64,
+        None,
+        url,
+        "A",
+        "failed at parse: KeyError: 'titel'",
+        {"ref": {"native_id": "A", "url": url}, "source_url": url},
     )
     assert failing_refs_from_stats({}) == []
 
@@ -491,6 +497,72 @@ async def test_a_staged_file_is_a_failing_one_only_when_it_shows_the_fault(
     if notes is not None:
         assert [ref.note for ref in refs.failing] == notes
     assert {ref.native_id for ref in refs.staged} == {"C", "blank", "new"} - set(shows)
+
+
+async def test_every_fault_that_stopped_the_run_has_a_file_before_the_rest(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """Five files that could not be read left no room for the one with the blank title."""
+    blobs = InMemoryBlobStore()
+    bad_run = await _seed(sessions, blobs)
+    unread = [
+        {"native_id": f"U{n}", "stage": "parse", "reason": "x", "raw_sha256": str(n) * 64}
+        for n in range(1, 8)
+    ]
+    reason = f"health checks failed: 7 of 8 fetched documents failed to parse (88%); {NO_TITLE}"
+    whole = {"native_id": "C", "url": "https://toy.example.test/C", "hints": {"label": "1"}}
+    async with sessions() as session, session.begin():
+        run = await session.get_one(Run, bad_run)
+        run.verdict_reason = reason
+        run.stats = {
+            "failed_documents": unread,
+            "required_fields": {"expression.title": {"blank": 1, "total": 3}},
+        }
+        item = (await session.scalars(select(StagedItem).where(StagedItem.run_id == bad_run))).one()
+        item.document, item.ref = _document(" ", "toy-1"), whole | {"language": None}
+    async with sessions() as session:
+        refs = await find_evidence(session, incident(bad_run))
+    assert [ref.native_id for ref in refs.failing] == ["U1", "C", "U2", "U3", "U4"]
+    meta = refs.failing[1].meta
+    assert meta is not None and meta["ref"] == whole  # what the run knew, for the fixture
+    assert meta["source_url"] == _document(" ", "toy-1")["expression"]["source_url"]
+
+    async with sessions() as session, session.begin():
+        run = await session.get_one(Run, bad_run)
+        run.verdict_reason = f"health checks failed: {NO_TITLE}"
+    async with sessions() as session:  # the unread files did not stop this one
+        refs = await find_evidence(session, incident(bad_run))
+    assert [ref.native_id for ref in refs.failing][:2] == ["C", "U1"]
+
+
+@pytest.mark.parametrize(
+    ("reason", "known", "staged"),
+    [
+        (NO_TITLE, True, []),
+        # The row does not say which versions, so nobody can say that these files are good.
+        (NEW_SCHEMA, False, [("A", "staged by the run")]),
+    ],
+)
+async def test_a_file_with_the_fault_is_never_said_to_be_read_well(
+    sessions: async_sessionmaker[AsyncSession],
+    reason: str,
+    known: bool,
+    staged: list[tuple[str, str]],
+) -> None:
+    """Of ten blank titles five went to failing/, and the rest to staged/ as good files."""
+    bad_run = await _seed(sessions, InMemoryBlobStore())
+    async with sessions() as session, session.begin():
+        run = await session.get_one(Run, bad_run)
+        run.verdict_reason = f"health checks failed: {reason}"
+        run.stats = {"required_fields": {"expression.title": {"blank": 3, "total": 4}}}
+        items = (await session.scalars(select(StagedItem).order_by(StagedItem.id))).all()
+        for item, native in zip(items, ("A", "B", "good"), strict=True):
+            item.run_id, item.native_id = bad_run, native
+            item.document = _document("a title" if native == "good" else " ", "toy-1")
+    async with sessions() as session:
+        refs = await find_evidence(session, incident(bad_run), limit=1)
+    assert [ref.native_id for ref in refs.failing] == (["A"] if known else [])
+    assert [(ref.native_id, ref.note) for ref in refs.staged] == staged
 
 
 @pytest.mark.parametrize("later", ["short", "no-files", "none-whole"])

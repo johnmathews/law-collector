@@ -65,12 +65,47 @@ def test_the_fault_names_what_its_files_have() -> None:
     }
     blank = "expression.title is blank in 9 of 9 values (100%, limit 20%)"
     found = fault(blank, FAILING, stats=stats)
-    assert (found.blank, found.versions) == (("expression.title",), ())
-    drift = "documents declare schema versions that toy_source's source.toml does not list: toy-9"
+    assert (found.blank, found.versions, found.unreadable) == (("expression.title",), (), False)
+    assert found.what == ""
+    drift = "documents declare schema versions that toy's source.toml does not list: toy-9 (9)"
     found = fault(drift, FAILING, stats=stats)
     assert (found.blank, found.versions) == ((), ("toy-9",))
     found = fault(NOT_READ, FAILING, stats=stats)
-    assert (found.blank, found.versions) == ((), ())
+    assert (found.blank, found.versions, found.unreadable) == ((), (), True)
+    found = fault(f"{NOT_READ}; {blank}", FAILING, stats=stats)
+    assert (found.blank, found.unreadable) == (("expression.title",), True)
+
+
+def test_a_check_that_no_file_can_show_is_named_beside_the_files() -> None:
+    """A patch for the files says nothing about the downloads, so it stays a draft."""
+    found = fault(f"{NOT_READ}; {NOT_FETCHED}", FAILING, **GONE)
+    assert found.in_files and found.unreadable
+    assert "212 of 230 documents could not be fetched" in found.what
+    # The row does not say which versions, so no fixture can show that they are read now.
+    drift = "documents declare schema versions that toy's source.toml does not list: "
+    assert "schema versions" in fault(drift, FAILING).what
+
+
+def test_what_stopped_the_run_goes_before_a_side_issue() -> None:
+    stats = {"failures": {"parse": 40, "fetch": 1}, "fetch_outcomes": {"not_found": 1}}
+    found = fault(NOT_READ, LEFT_OUT, counts={"fetched": 99}, stats=stats)
+    assert not found.in_files
+    assert found.what.startswith("40 of 99 files could not be read")
+    assert "could not be loaded into the bundle" in found.what
+    assert found.lost and not fault(NOT_FETCHED, LEFT_OUT, **GONE).lost
+    side = found.what.index("did not stop the run")
+    assert side < found.what.index("1 of 100 documents could not be fetched")
+
+
+def test_a_schema_version_that_imitates_our_words_names_no_check() -> None:
+    name = "x (1); the run failed before discovery finished; expression.title is blank in 1 of 1"
+    stats = {
+        "schema_drift": {"undeclared": {name: 9}},
+        "required_fields": {"expression.title": {"blank": 0, "total": 9}},
+    }
+    drift = f"documents declare schema versions that toy's source.toml does not list: {name} (9)"
+    found = fault(drift, FAILING, stats=stats)
+    assert (found.in_files, found.versions, found.blank) == (True, (name,), ())
 
 
 @pytest.mark.parametrize("evidence", [[], [STAGED], [LEFT_OUT]])
@@ -82,7 +117,7 @@ def test_documents_that_were_not_found_are_named_with_our_own_counts() -> None:
     found = fault(NOT_FETCHED, STAGED, **GONE)
     assert not found.in_files
     assert "212 of 230 documents could not be fetched" in found.what
-    assert "212 requests were answered with HTTP 404 or 410" in found.what
+    assert "212 requests were answered with HTTP 404, 406 or 410" in found.what
     assert HOSTILE not in found.what
 
 
@@ -126,11 +161,12 @@ def test_a_404_for_a_format_that_a_document_lacks_is_no_loss() -> None:
         "failures": {"fetch": 5, "web_page": 3},
         "fetch_outcomes": {"ok": 40, "not_found": 45},
         "outcomes_set_aside": {"not_found": 40},
+        "not_acceptable": 2,
     }
     found = fault(NOT_FETCHED, counts={"fetched": 40}, stats=stats)
     assert "8 of 48 documents could not be fetched" in found.what
-    assert "5 requests were answered with HTTP 404 or 410" in found.what
-    assert "3 times a web page came in place of the document" in found.what
+    assert "7 requests were answered with HTTP 404, 406 or 410" in found.what
+    assert "A web page came in place of 3 documents" in found.what
 
 
 def test_files_that_differ_and_other_hosts_are_counted() -> None:
@@ -140,9 +176,38 @@ def test_files_that_differ_and_other_hosts_are_counted() -> None:
         stats={"failures": {"hash_mismatch": 3, "host_not_allowed": 2, "parse": 9}},
     )
     assert "5 of 6 documents could not be fetched" in found.what
-    assert "3 files were not the ones that the source declared" in found.what
+    assert "3 files were not what the source declared" in found.what
     assert "2 addresses are on a host that source.toml does not list" in found.what
     assert "404" not in found.what
+
+
+def test_every_failed_download_is_named_by_its_kind() -> None:
+    """Six 404s hid four time-outs, and a run of nothing but 406 said no kind at all."""
+    outcomes = {"ok": 9, "not_found": 6, "error": 5, "throttled": 1, "blocked": 2, "no_content": 3}
+    stats = {"failures": {"fetch": 17}, "fetch_outcomes": outcomes, "not_acceptable": 2}
+    found = fault(NOT_FETCHED, counts={"fetched": 9}, stats=stats)
+    assert "8 requests were answered with HTTP 404, 406 or 410 (not found)" in found.what
+    assert "4 requests got no usable answer (network error, time-out, 429 or 5xx)" in found.what
+    assert "2 requests were refused (such as HTTP 403 or a bot check)" in found.what
+    assert "3 requests were answered with an empty page (HTTP 204)" in found.what
+
+
+def test_one_is_written_as_one() -> None:
+    stats = {
+        "failures": {"fetch": 2, "web_page": 1, "hash_mismatch": 1, "host_not_allowed": 1},
+        "fetch_outcomes": {"not_found": 1, "error": 1},
+    }
+    found = fault(NOT_FETCHED, counts={"fetched": 0}, stats=stats)
+    assert found.what == (
+        "5 of 5 documents could not be fetched. "
+        "1 request was answered with HTTP 404, 406 or 410 (not found). "
+        "1 request got no usable answer (network error, time-out, 429 or 5xx). "
+        "A web page came in place of 1 document. "
+        "1 file was not what the source declared (its size or hash). "
+        "1 address is on a host that source.toml does not list."
+    )
+    stats = {"failures": {"parse": 1}}
+    assert fault(NOT_READ, counts={"fetched": 1}, stats=stats).what.startswith("1 of 1 file could")
 
 
 @pytest.mark.parametrize(
@@ -157,7 +222,7 @@ def test_files_that_differ_and_other_hosts_are_counted() -> None:
 def test_a_row_without_figures_gives_a_task_all_the_same(run: dict[str, Any]) -> None:
     found = fault(NOT_FETCHED, **run)
     assert not found.in_files
-    assert found.what == "No file of the run shows what went wrong."
+    assert found.what == "Documents could not be fetched."
 
 
 def test_another_runs_row_says_nothing_about_the_latest_one() -> None:

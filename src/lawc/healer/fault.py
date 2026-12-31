@@ -8,7 +8,7 @@ patch for it is never called proven (docs/repair-agent.md §9).
 No text of a portal gets into the task from here, only numbers and our own words.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,31 +16,73 @@ from lawc.collectors.base import REQUIRED_FIELD_PATHS
 from lawc.healer.incidents import IncidentRecord
 from lawc.health.causes import failed_checks
 from lawc.health.checks import Check
-from lawc.health.signals import FETCH_STAGES, PERSISTENT_OUTCOMES
+from lawc.health.signals import (
+    FETCH_STAGES,
+    INTEGRITY_STAGES,
+    PARSE_STAGES,
+    PERSISTENT_OUTCOMES,
+    TRANSIENT_OUTCOMES,
+)
 from lawc.runs.failures import WEB_PAGE
 
 FILE_CHECKS = frozenset({Check.PARSE_FAILURES, Check.SCHEMA_DRIFT, Check.NULL_RATE})
 """The checks that a file of the run fails, so that a file shows the fault."""
 
-_COUNTED = (
-    (WEB_PAGE, "{} times a web page came in place of the document"),
-    ("hash_mismatch", "{} files were not the ones that the source declared (their size or hash)"),
-    ("host_not_allowed", "{} addresses are on a host that source.toml does not list"),
+
+_KINDS = (
+    (
+        "not_found",
+        "{} request was answered with HTTP 404, 406 or 410 (not found)",
+        "{} requests were answered with HTTP 404, 406 or 410 (not found)",
+    ),
+    (
+        "no_answer",
+        "{} request got no usable answer (network error, time-out, 429 or 5xx)",
+        "{} requests got no usable answer (network error, time-out, 429 or 5xx)",
+    ),
+    (
+        "refused",
+        "{} request was refused (such as HTTP 403 or a bot check)",
+        "{} requests were refused (such as HTTP 403 or a bot check)",
+    ),
+    (
+        "empty",
+        "{} request was answered with an empty page (HTTP 204)",
+        "{} requests were answered with an empty page (HTTP 204)",
+    ),
+    (
+        WEB_PAGE,
+        "A web page came in place of {} document",
+        "A web page came in place of {} documents",
+    ),
+    (
+        "hash_mismatch",
+        "{} file was not what the source declared (its size or hash)",
+        "{} files were not what the source declared (their size or hash)",
+    ),
+    (
+        "host_not_allowed",
+        "{} address is on a host that source.toml does not list",
+        "{} addresses are on a host that source.toml does not list",
+    ),
 )
+"""How a download can fail: the kind, then what the task says of one and of more."""
 
 
 @dataclass(frozen=True)
 class Fault:
-    """`files`: the sha256 of each failing file that shows the fault, so that a fixture made from
-    one can prove a repair. Without any, `what` says in sentences what is known.
-
-    A file that was read shows a fault too, when the run stopped on one of the undeclared schema
-    `versions`, or on required fields that were `blank` too often."""
+    """What stopped the run. `files`: the sha256 of each failing file that shows some of it, so
+    that a fixture made from one can prove a repair: files that were `unreadable`, undeclared
+    schema `versions`, and required fields that were `blank` too often. `what` says in
+    sentences what no file shows, and a repair of that is never proven."""
 
     files: frozenset[str] = frozenset()
     what: str = ""
+    unreadable: bool = False
     versions: tuple[str, ...] = ()
     blank: tuple[str, ...] = ()
+    lost: bool = False
+    """Files show it, and none of them could be loaded into the bundle."""
 
     @property
     def in_files(self) -> bool:
@@ -57,74 +99,141 @@ def fault_of(
         for entry in manifest["evidence"]
         if entry.get("role") == "failing" and "path" in entry
     )
+    versions, blank = faults_of_read_files(run.get("verdict_reason"), run.get("stats"))
+    unreadable = Check.PARSE_FAILURES in checks or not checks
     if failing and (not checks or FILE_CHECKS.intersection(checks)):
-        versions, blank = faults_of_read_files(run.get("verdict_reason"), run.get("stats"))
-        return Fault(failing, versions=versions, blank=blank)
-    known = [*_completion(checks), *_downloads(run)]
+        shown = {
+            Check.PARSE_FAILURES: unreadable,
+            Check.SCHEMA_DRIFT: bool(versions),
+            Check.NULL_RATE: bool(blank),
+        }
+        rest = [check for check in checks if not shown.get(Check(check))]
+        return Fault(failing, _sentences(_stopped(rest, run)), unreadable, versions, blank)
+    known = _stopped(checks, run)
+    lost = bool(FILE_CHECKS.intersection(checks))
+    if lost:
+        known.append(
+            "The files that show it could not be loaded into the bundle: they are no longer "
+            "stored, or too large"
+        )
     if failing:
         known.append(
             "The files in /bundle/evidence/failing/ could not be read either, but they are "
             "another, smaller fault: it did not stop the run"
         )
-    known = known or ["No file of the run shows what went wrong"]
-    return Fault(what=". ".join(known) + ".")
+    beside = [] if Check.FETCH_FAILURES in checks else _downloads(run)
+    if beside and known:
+        known.append("Smaller, and it did not stop the run: " + "; ".join(beside))
+    what = _sentences(known or beside or ["No file of the run shows what went wrong"])
+    return Fault(what=what, lost=lost)
+
+
+def _sentences(known: list[str]) -> str:
+    return " ".join(f"{sentence}." for sentence in known)
 
 
 def faults_of_read_files(reason: str | None, stats: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """What stopped a run although its files were read: the undeclared schema versions, and the
     required fields that were blank too often."""
-    checks, stats = checks_named(reason), _mapping(stats)
-    versions = _mapping(_mapping(stats.get("schema_drift")).get("undeclared"))
-    fields = _mapping(stats.get("required_fields"))
+    checks, stats = checks_named(reason, stats), _mapping(stats)
+    text, fields = _our_words(reason, stats), _mapping(stats.get("required_fields"))
     return (
-        tuple(versions) if Check.SCHEMA_DRIFT in checks else (),
+        tuple(_undeclared(stats)) if Check.SCHEMA_DRIFT in checks else (),
         tuple(
             path
             for path in fields
             if Check.NULL_RATE in checks
             and path in REQUIRED_FIELD_PATHS
-            and f"{path} is blank in " in (reason or "")
+            and f"{path} is blank in " in text
         ),
     )
 
 
-def checks_named(reason: str | None) -> tuple[str, ...]:
+def checks_named(reason: str | None, stats: Any) -> tuple[str, ...]:
     """`failed_checks`, where a run that ended early has that check alone: its reason quotes the
     run's error, whose text can come from a portal and can imitate our other sentences."""
-    named = failed_checks(reason)
+    named = failed_checks(_our_words(reason, stats))
     return (Check.COMPLETION.value,) if Check.COMPLETION in named else named
+
+
+def _our_words(reason: str | None, stats: Any) -> str:
+    """The reason without the schema versions that it quotes, which are a portal's text too."""
+    text = reason or ""
+    for name, count in _undeclared(stats).items():
+        text = text.replace(f"{name} ({count})", "")
+    return text
+
+
+def _undeclared(stats: Any) -> Mapping[str, Any]:
+    return _mapping(_mapping(_mapping(stats).get("schema_drift")).get("undeclared"))
 
 
 def checks_of_latest(incident: IncidentRecord, run: Mapping[str, Any]) -> tuple[str, ...]:
     """The checks that the incident's latest failing run failed; none when they are unknown."""
     if run.get("id") == incident.last_run_id:
-        named = checks_named(run.get("verdict_reason"))
+        named = checks_named(run.get("verdict_reason"), run.get("stats"))
         if named:
             return named
     return incident.checks if incident.last_run_id == incident.run_id else ()
 
 
-def _completion(checks: tuple[str, ...]) -> list[str]:
-    if Check.COMPLETION not in checks:
-        return []
-    return [
-        "The run ended before its list was complete, so documents can be missing from it. How it "
-        "ended is `error` in /bundle/evidence/run.json"
-    ]
+def _stopped(checks: Iterable[str], run: Mapping[str, Any]) -> list[str]:
+    """What stopped the run, check by check, in our own counts and words."""
+    stats = _mapping(run.get("stats"))
+    failures, fetched = _mapping(stats.get("failures")), _fetched(run)
+    lost = sum(_count(failures.get(stage)) for stage in PARSE_STAGES)
+    blank = faults_of_read_files(run.get("verdict_reason"), stats)[1]
+    said: dict[str, list[str]] = {
+        Check.COMPLETION: [
+            "The run ended before its list was complete, so documents can be missing from it. "
+            "How it ended is `error` in /bundle/evidence/run.json"
+        ],
+        Check.PARSE_FAILURES: [
+            f"{lost} of {_many(fetched, 'file')} could not be read"
+            if lost
+            else "Files could not be read"
+        ],
+        Check.SCHEMA_DRIFT: ["Files have schema versions that source.toml does not list"],
+        Check.NULL_RATE: ["Required fields were blank too often: " + ", ".join(blank)]
+        if blank
+        else ["Required fields were blank too often"],
+        Check.FETCH_FAILURES: _downloads(run) or ["Documents could not be fetched"],
+    }
+    return [sentence for check in checks for sentence in said.get(check, [f"Check: {check}"])]
 
 
 def _downloads(run: Mapping[str, Any]) -> list[str]:
+    """The failed downloads, each kind with its count."""
     stats = _mapping(run.get("stats"))
     failures, outcomes = _mapping(stats.get("failures")), _mapping(stats.get("fetch_outcomes"))
-    lost = sum(_count(failures.get(stage)) for stage in FETCH_STAGES)
     aside = _mapping(stats.get("outcomes_set_aside"))  # a document without this format
-    gone = sum(_count(outcomes.get(n)) - _count(aside.get(n)) for n in PERSISTENT_OUTCOMES)
-    fetched = _count(_mapping(run.get("counts")).get("fetched"))
-    known = [f"{lost} of {fetched + lost} documents could not be fetched"] if lost else []
-    if gone > 0:
-        known.append(f"{gone} requests were answered with HTTP 404 or 410 (not found)")
-    known += [text.format(n) for stage, text in _COUNTED if (n := _count(failures.get(stage)))]
-    return known
+
+    def ended(*names: str) -> int:
+        return sum(_count(outcomes.get(name)) - _count(aside.get(name)) for name in names)
+
+    lost = sum(_count(failures.get(stage)) for stage in FETCH_STAGES)
+    no_format = _count(stats.get("not_acceptable"))  # HTTP 406: an `error` in the outcomes
+    counted = {
+        "not_found": ended(*PERSISTENT_OUTCOMES) + no_format,
+        "no_answer": ended(*TRANSIENT_OUTCOMES) - no_format,
+        "refused": ended("blocked"),
+        "empty": ended("no_content"),
+        **{stage: _count(failures.get(stage)) for stage in (WEB_PAGE, *INTEGRITY_STAGES)},
+    }
+    total = _many(_fetched(run) + lost, "document")
+    return ([f"{lost} of {total} could not be fetched"] if lost else []) + [
+        (one if counted[kind] == 1 else more).format(counted[kind])
+        for kind, one, more in _KINDS
+        if counted[kind] > 0
+    ]
+
+
+def _many(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def _fetched(run: Mapping[str, Any]) -> int:
+    return _count(_mapping(run.get("counts")).get("fetched"))
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:

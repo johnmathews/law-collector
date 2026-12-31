@@ -152,7 +152,7 @@ it, and tells the owner what it could not fix.
 | `open` | Waiting for a repair session | none |
 | `investigating` | A repair session is running | only if it lasts over an hour (the session was lost) |
 | `fix_proposed` | A fix pull request waits for review | yes |
-| `partly_healed` | The fix passes for some fixtures only, or nothing proves it | yes |
+| `partly_healed` | The fix passes for some fixtures only, or is not proven | yes |
 | `unhealed` | The agent gave up, often with a report for the owner, or its budget is spent | yes |
 | `healed` | The source published again, whoever fixed it (final) | none |
 

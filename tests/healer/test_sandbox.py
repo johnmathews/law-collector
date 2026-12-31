@@ -328,7 +328,9 @@ def bundle_dir(tmp_path: Path) -> Path:
     )
     (bundle / "evidence").mkdir()
     (bundle / "evidence" / "run.log").write_text("fetch failed: field `titel` missing\n")
-    (bundle / "incident.json").write_text(json.dumps({"source": "toy_source", "kind": "test"}))
+    (bundle / "incident.json").write_text(
+        json.dumps({"source": "toy_source", "kind": "test", "evidence": []})
+    )
     return bundle
 
 
@@ -836,13 +838,14 @@ async def test_session_end_to_end_and_no_key_in_the_runner(
     assert set(init["tools"]) == {
         "Read", "Glob", "Grep", "Edit", "Write",
         "mcp__lawc__replay", "mcp__lawc__fetch_page", "mcp__lawc__propose_patch",
-        "mcp__lawc__report_findings",
+        "mcp__lawc__report_findings", "mcp__lawc__add_fixture",
     }  # fmt: skip
     assert init["permission_mode"] == "dontAsk"
     results = {e["tool_use_id"]: e for e in events if e.get("kind") == "tool_result"}
-    fetched, refused_host, passwd, _read, edited, planted, replayed, found, proposed = (
-        results[f"toolu_{n}"] for n in range(9)
+    fetched, refused_host, passwd, _read, edited, planted, added, replayed, found, proposed = (
+        results[f"toolu_{n}"] for n in range(10)
     )
+    assert added["is_error"] and "no such failing file; there are: none" in added["content"]
     assert not fetched["is_error"] and "<<<UNTRUSTED-DATA" in fetched["content"]
     assert refused_host["is_error"] and "not one of the source's hosts" in refused_host["content"]
     assert passwd["is_error"] and "only under /bundle and /workspace" in passwd["content"]
@@ -1416,6 +1419,71 @@ def test_the_runner_s_diff_is_one_the_host_accepts(tmp_path: Path) -> None:
         "src/lawc/collectors/toy_source/fixtures/new.raw.json",
     )
     assert workspace.make_diff("toy_source", base, base) == ""
+
+
+FAILED_FILE = "\ufeff<a>\r\n<b>één\u2028\x85\x0c</b>\r</a>".encode()
+"""What the file tools cannot copy: a byte order mark, and line ends of every kind."""
+
+
+def _bundle_with(tmp_path: Path, data: bytes) -> tuple[Path, Path]:
+    bundle = tmp_path / "bundle"
+    code: dict[str, str | bytes] = {COLLECTOR_PATH: "a\n"}
+    _repo(bundle / "repo", code)
+    (bundle / "evidence" / "failing").mkdir(parents=True)
+    (bundle / "evidence" / "failing" / "01-aa.xml").write_bytes(data)
+    meta = {"ref": {"native_id": "A", "url": "https://toy.example.test/a"}}
+    evidence = [
+        {"role": "failing", "path": "evidence/failing/01-aa.xml", "fixture_meta": meta},
+        {"role": "staged", "path": "evidence/staged/01-bb.xml"},
+    ]
+    (bundle / "incident.json").write_text(json.dumps({"evidence": evidence}))
+    return bundle, _repo(tmp_path / "work", code)
+
+
+def test_a_failing_file_becomes_a_fixture_byte_for_byte(tmp_path: Path) -> None:
+    from lawc.healer.driver import apply_patches
+    from lawc.healer.tools import parse_patch
+
+    bundle, work = _bundle_with(tmp_path, FAILED_FILE)
+    said = workspace.add_fixture(
+        "toy_source", "/bundle/evidence/failing/01-aa.xml", "new", bundle, work
+    )
+    assert "new.expected.json" in said
+    fixtures = "src/lawc/collectors/toy_source/fixtures"
+    assert (work / fixtures / "new.raw.xml").read_bytes() == FAILED_FILE
+    meta = json.loads((work / fixtures / "new.meta.json").read_text())
+    assert meta["ref"]["native_id"] == "A"
+    # ... and it is still the same file after the patch, on the host.
+    diff = workspace.make_diff("toy_source", bundle / "repo", work)
+    apply_patches(bundle / "repo", parse_patch(diff, "toy_source"))
+    assert (bundle / "repo" / fixtures / "new.raw.xml").read_bytes() == FAILED_FILE
+
+
+@pytest.mark.parametrize(
+    ("file", "case", "data", "reason"),
+    [
+        ("01-bb.xml", "new", b"<a/>", "01-aa.xml"),  # no failing file: it names those
+        ("../staged/01-bb.xml", "new", b"<a/>", "01-aa.xml"),
+        ("01-aa.xml", "../new", b"<a/>", "letters"),
+        ("01-aa.xml", "", b"<a/>", "letters"),
+        ("01-aa.xml", "new", b"PK\x00", "binary"),
+        ("01-aa.xml", "new", b"a" * 600_000, "too large"),
+    ],
+)
+def test_a_fixture_that_no_patch_can_hold_is_refused_at_once(
+    tmp_path: Path, file: str, case: str, data: bytes, reason: str
+) -> None:
+    bundle, work = _bundle_with(tmp_path, data)
+    with pytest.raises(workspace.PatchError, match=reason):
+        workspace.add_fixture("toy_source", file, case, bundle, work)
+    assert not (work / "src/lawc/collectors/toy_source/fixtures").exists()
+
+
+def test_a_new_fixture_replaces_none(tmp_path: Path) -> None:
+    bundle, work = _bundle_with(tmp_path, b"<a/>")
+    workspace.add_fixture("toy_source", "01-aa.xml", "new", bundle, work)
+    with pytest.raises(workspace.PatchError, match="exists"):
+        workspace.add_fixture("toy_source", "01-aa.xml", "new", bundle, work)
 
 
 @pytest.mark.parametrize(

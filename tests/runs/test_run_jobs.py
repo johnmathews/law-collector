@@ -1444,8 +1444,12 @@ async def test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr(
             github=app,
             tools=doubles.offline_tools([]),
         )
-        failed = await stored_run(run_env, enabled_toy, stats={"failed_documents": [unread]})
-        assert await defer_triage(healer_app, drift(failed)) is not None
+        reason = "health checks failed: 1 of 1 fetched documents failed to parse (100%, limit 5%)"
+        failed = await stored_run(
+            run_env, enabled_toy, reason=reason, stats={"failed_documents": [unread]}
+        )
+        decision = replace(drift(failed), reason=reason, checks=(Check.PARSE_FAILURES,))
+        assert await defer_triage(healer_app, decision) is not None
 
         await healer_app.run_worker_async(
             queues=[TRIAGE_QUEUE], wait=False, install_signal_handlers=False, listen_notify=False

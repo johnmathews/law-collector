@@ -72,7 +72,7 @@ tool results, every string cut to 2,000 characters). The accepted proposal or re
 | Lives | one session; removed at the end, and ends by itself 5 minutes after the session's limit | the same |
 
 Inside the runner the agent has Claude Code's `Read`, `Glob`, `Grep`, `Edit` and `Write`,
-plus law-collector's four tools. A hook allows reads under `/bundle` and `/workspace`
+plus law-collector's five tools. A hook allows reads under `/bundle` and `/workspace`
 only, and writes under `/workspace` only. It has no shell, no web tools, no sub-agents and
 no MCP servers but law-collector's own, and it loads no settings files. The program's
 background traffic (telemetry, updates, error reports, feature flags) is switched off, and
@@ -91,10 +91,10 @@ bundle/
                        a list of the evidence (with a note for anything left out)
   repo/src/lawc/       the package as the worker runs it; the incident source's own
                        package whole, fixtures included
-  evidence/failing/    up to 5 raw files of the failing run that show its fault: its
-                       failed documents (`run.stats.failed_documents`), then staged ones
-                       with the blank field or the unknown schema version that stopped it
-  evidence/staged/     up to 5 other files that the same run read well
+  evidence/failing/    up to 5 raw files that failed in the run: its failed documents
+                       (`run.stats.failed_documents`) and staged ones with the blank field or
+                       the unknown schema version that stopped it; one for each fault first
+  evidence/staged/     up to 5 other files of the same run, never one known to have the fault
   evidence/last_good/  up to 5 raw files of the source's latest whole published run
                        before it that still has its staged files (3 days), else of a
                        short one; the failing documents' own earlier versions first
@@ -235,10 +235,16 @@ session. Past 2,000 events the rest are only counted (section 7.1). An unknown t
 | --- | --- | --- |
 | `Read`, `Glob`, `Grep` | runner | read the bundle and the workspace |
 | `Edit`, `Write` | runner | change the workspace copy |
+| `mcp__lawc__add_fixture` | runner | copies a file of `evidence/failing/` byte for byte to a new golden fixture of the source, with a `.meta.json` of what the bundle knows; the agent writes the expected file |
 | `mcp__lawc__replay` | runner | `lawc replay <source>` on the bundle's code with the workspace's copy of the source's package laid over it; prints each fixture's result |
 | `mcp__lawc__fetch_page` | host | one GET through the fetch layer, with the incident source's host policies only |
 | `mcp__lawc__propose_patch` | runner, then host | diffs the workspace against the bundle, runs the replay, and sends both with the agent's evidence report for the host to check |
 | `mcp__lawc__report_findings` | host | keeps the same report without a patch, for the owner |
+
+**`add_fixture`** exists because `Read` shows no byte order mark and no carriage return, so a copy made with
+`Read` and `Write` is another file. More than half of the `nl_op` fixtures have one of the two. It reads only
+`evidence/failing/`, writes only the source's fixtures, and never replaces a file. A binary file, or one over
+500,000 bytes, fits in no patch, and the tool says so.
 
 **Replay** runs inside the runner because it executes the agent's code. It overlays only
 `src/lawc/collectors/<source>/`, so an edit to the replay harness cannot make a fixture
@@ -286,7 +292,8 @@ is the session's. W12 opens the pull request from it.
 **`report_findings`** takes the same report, checked in the same way, for a session that found no fix. It
 gives the agent no new access. At most five a session, and the last one counts. A patch that is accepted
 later takes its place, and after an accepted patch it is refused. The report can quote a portal, so it
-goes into no pull request, alert or metric: `lawc agent show` prints it (section 7.1).
+goes into no pull request, alert or metric: `lawc agent list` gives the session's number, and
+`lawc agent show <number>` prints it (section 7.1).
 
 **The runner's image and the gate must be of the same release as the worker.** An older runner does not
 have the tool, and an older worker refuses it.
@@ -508,8 +515,8 @@ whole run publishes, and a short one closes no incident, so the incident cannot 
 | --- | --- | --- |
 | `open` | a run failed the way the healer should look at; nothing tried yet | the run's quarantine alert |
 | `investigating` | an agent session is running on it | nothing; past twice the session timeout, "law-collector: repair session lost" |
-| `fix_proposed` | with the agent's patch, every golden fixture passes on the host, and a new one shows that a file which failed is read now; a pull request waits for review | "law-collector: fix proposed" |
-| `partly_healed` | some fixtures pass and some still fail, or all pass and nothing proves the repair; a draft pull request holds the patch | "law-collector: incident partly healed" |
+| `fix_proposed` | with the agent's patch, every golden fixture passes on the host, and new ones made from failing files prove the repair of each fault; a pull request waits for review | "law-collector: fix proposed" |
+| `partly_healed` | some fixtures pass and some still fail, or all pass and the patch changes existing fixture files, or not every fault is proven repaired; a draft pull request holds the patch | "law-collector: incident partly healed" |
 | `unhealed` | the agent proposed nothing (it can have reported what it found), or its patch passes no fixture, or no session could run (budget, an error), or the pull request could not be opened, or the session was lost with its worker | "law-collector: incident unhealed" |
 | `healed` | the source published again, whoever fixed it; final | the alert resolves |
 
@@ -568,7 +575,7 @@ incident):
    never runs in the worker.
 4. Every fixture passes, no existing fixture file changed, and the repair is proven (below):
    `fix_proposed`. Some pass, or all pass but the patch changes or deletes an existing fixture
-   file, or nothing proves it: `partly_healed`. None, or no proposal, or the replay failed: `unhealed`.
+   file, or it is not proven: `partly_healed`. None, or no proposal, or the replay failed: `unhealed`.
 5. For `fix_proposed`, and for `partly_healed` as a draft, it opens the pull request
    (section 10). Without a GitHub App the proposal stays on the incident.
 
@@ -576,25 +583,36 @@ incident):
 latest run failed, and the evidence:
 
 - **A file shows the fault:** the run failed on unreadable files, an unknown schema version or blank fields, and
-  such a file is in the bundle. The task is to repair the parser, with a golden fixture from that file.
-- **No file shows it:** the run stopped on downloads, before its list was complete, or on files that are gone.
-  The task says what is known, in our own counts and words ("212 of 230 documents could not be
-  fetched"). The agent compares the addresses with what the source answers now, and stops when the source
-  refuses. It makes no fixture. A run that stopped on downloads and also has an unreadable file is of
-  this kind: a repair of that file says nothing about the downloads.
+  such a file is in the bundle. The task is to repair the parser, with a golden fixture for each kind of
+  failure. When the run also stopped on something that no file shows, such as downloads, the task names that too.
+- **No file shows it:** the run stopped on downloads or before its list was complete. The task says what is
+  known, in our own counts and words: how many downloads failed, and of which kind (not found, no usable answer,
+  refused, a web page, another file). The agent compares the addresses with what the source answers now. It makes
+  no fixture. An unreadable file in such a run is named as another, smaller fault.
+- **The files are gone** (no longer stored, or too large): the task says so, and the agent fetches one or two of
+  those documents again.
 
-**A repair is proven by a new fixture made from a failing file, and by nothing else.** The old fixtures pass
-with every patch that leaves the parser alone, such as a new address. So a patch is a draft, "not proven",
-unless one of its new fixtures:
+In each case it stops when the source refuses.
 
-- has a raw file with the same sha256 as a file in `evidence/failing/`: that file failed in the run
-- expects a document (one that expects a refusal shows no repair)
-- expects it without the fault: no blank value in a field that stopped the run for its blanks, and no schema
-  version that stopped it unless the patched `source.toml` lists it. Such files were read, so they pass a replay
-  as they were
+**A repair is proven by new fixtures made from failing files, before and after.** The old fixtures pass with
+every patch that leaves the parser alone, and a new one can pass with the old parser too. So when every fixture
+passes, the host also replays the new ones with the code as it was. A new fixture is proof of a fault when:
 
-**What is left:** the agent writes the expected file, so the reviewer checks its values. A patch cannot hold a
-binary file, so a repair for the EU's Formex files (ZIP) is always a draft.
+- its raw file has the same sha256 as a file in `evidence/failing/`: that file failed in the run
+- the old code shows the fault on it: it cannot read the file, or gives a blank value in the field that
+  stopped the run, or the schema version is not in the old `source.toml`
+- the patched code gives the expected document, and the fault is not in it
+
+**Each fault that stopped the run needs its own proof:** the unreadable files, each schema version and each blank
+field. Otherwise the patch is a draft, "not proven", and the pull request names what is left. Downloads have no
+proof, because the replay has no network. So a patch for a run that stopped on downloads is a draft, also when it
+repairs the parser as well.
+
+**What is left:**
+
+- The agent writes the expected file, so the reviewer checks its values.
+- A patch cannot hold a binary file, so a repair for the EU's Formex files (ZIP) is always a draft.
+- A patch over 512 KiB is refused, so a large file, such as a whole code of `nl_bwb`, can never be proof.
 
 **The host's replay.** The patched code runs only in the runner image, with no network,
 a read-only root and code, no capabilities (the agent gate starts it: `GateReplayer`), and there it reports
@@ -610,12 +628,13 @@ parsed documents, never a verdict. The host decides what passes:
   the copy it mounts, so the patched code cannot read or echo the values it is judged
   by. It runs `python -m lawc.healer.driver parse-fixtures <source> <nonce>` (the
   bundle's own, unpatched copy of that module), which parses each raw file as `lawc
-  replay` does (guarded, twice, the schema version checked) and prints one JSON line
+  replay` does (guarded, twice) and prints one JSON line
   per run, `{"fixtures": [{"fixture", "document" | "parse_error" | "error"}]}`, between
   markers that carry a nonce the host chose.
 - **The host compares.** `read_parse_output` takes exactly one well-formed result block
   (none, two, or a malformed one is an error), and `judge_replay` compares each document
-  field by field with the host's expected file (`lawc.runs.replay.compare`). Every
+  field by field with the host's expected file (`lawc.runs.replay.compare`), and its schema
+  version with the patched `source.toml`. Every
   expected fixture needs exactly one result: a missing, repeated or unknown one fails.
 - **What is left.** The patched code runs in the same process as the parse step, so it
   can print a block of its own, even with the right nonce. That block is judged the same
@@ -743,7 +762,7 @@ The host, never the agent, opens it (`lawc.healer.github.GitHubApp`):
   change that, so it goes through GitHub's GraphQL mutations `convertPullRequestToDraft`
   and `markPullRequestReadyForReview`, the only GraphQL the App sends.
 - **Title** `Heal <source>: incident <key>`, plus `(partial)` or `(not proven)` for a draft.
-- **Warnings first.** A repair that nothing proves starts the body with "Not proven" and says why. A patch that changes or deletes an existing golden fixture file
+- **Warnings first.** A repair that is not proven starts the body with "Not proven" and says which fault is left. A patch that changes or deletes an existing golden fixture file
   starts the body with "Warning: this patch changes golden fixtures" and lists those
   files; one that changes the source's `source.toml` (its hosts, routes' endpoints,
   schedule) with "Warning: this patch changes source.toml".
@@ -866,6 +885,8 @@ real `GitHubApp`; nothing calls Anthropic or GitHub:
 | The session is told of the first fault and of the latest one, whose files it gets | `test_driver.py::test_the_session_is_told_of_the_run_whose_files_it_gets` |
 | An agent without a fix leaves its report for the owner, and nothing of it on GitHub | `test_driver.py::test_a_report_without_a_patch_is_kept_for_the_owner` |
 | A patch that passes every fixture and is not proven is a draft that says so | `test_driver.py::test_a_patch_that_nothing_proves_is_a_draft` |
+| A repair is proven when the old code shows each fault and the patched code none | `test_driver.py::test_a_repair_is_proven_when_the_old_code_shows_each_fault_and_the_new_code_none` |
+| A failing file becomes a fixture without a changed byte | `test_sandbox.py::test_a_failing_file_becomes_a_fixture_byte_for_byte` |
 | The same from a failing run: triage job, heal job, one pull request | `tests/runs/test_run_jobs.py::test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr` |
 
 W12's gate (attempt 2) added a test per way a patch could fake its replay, and for the

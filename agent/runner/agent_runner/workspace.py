@@ -2,6 +2,8 @@
 
 - `prepare` copies /bundle/repo to /workspace/repo (an in-memory filesystem), which the
   agent edits.
+- `add_fixture` copies a failing file of the bundle into a new golden fixture. The file
+  tools cannot: they show no byte order mark and change line ends.
 - `make_diff` compares the two copies and returns a unified diff of changed text files.
 - `run_replay` runs `lawc replay <source>` on a fresh tree: the bundle's code with only the
   workspace's copy of the source's package laid over it, so an edit to the replay harness
@@ -10,16 +12,22 @@
 
 import asyncio
 import difflib
+import json
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
 
-BUNDLE_REPO = Path("/bundle/repo")
+BUNDLE = Path("/bundle")
+BUNDLE_REPO = BUNDLE / "repo"
 WORK_REPO = Path("/workspace/repo")
 LAWC_PYTHON = os.environ.get("LAWC_PYTHON", "/opt/lawc/bin/python")
 REPLAY_TIMEOUT = 300.0
 MAX_OUTPUT = 50_000
+MAX_FIXTURE = 500_000
+"""Bytes: the host takes a diff of at most 512 KiB (`lawc.healer.tools`)."""
+CASE = re.compile(r"[A-Za-z0-9_-]{1,80}")
 SKIP_DIRS = frozenset({"__pycache__", ".git", ".mypy_cache", ".pytest_cache", ".ruff_cache"})
 
 
@@ -36,6 +44,44 @@ def prepare(bundle_repo: Path = BUNDLE_REPO, work_repo: Path = WORK_REPO) -> Pat
         shutil.rmtree(work_repo)
     shutil.copytree(bundle_repo, work_repo, symlinks=True)
     return work_repo
+
+
+def add_fixture(
+    source_key: str, file: str, case: str, bundle: Path = BUNDLE, work_repo: Path = WORK_REPO
+) -> str:
+    """Copy a file of evidence/failing/, byte for byte, to `<case>.raw.<ext>` of the source's
+    fixtures, with a `.meta.json` of what the bundle knows. Returns what is left to do."""
+    evidence = json.loads((bundle / "incident.json").read_text("utf-8"))["evidence"]
+    failing = {
+        Path(entry["path"]).name: entry
+        for entry in evidence
+        if entry.get("role") == "failing" and "path" in entry
+    }
+    entry = failing.get(file.removeprefix("/bundle/").removeprefix("evidence/failing/"))
+    if entry is None:
+        raise PatchError(f"no such failing file; there are: {', '.join(failing) or 'none'}")
+    if not CASE.fullmatch(case):
+        raise PatchError("a case name is 1 to 80 letters, digits, '_' and '-'")
+    data = (bundle / entry["path"]).read_bytes()
+    if b"\x00" in data or len(data) > MAX_FIXTURE:
+        why = "binary" if b"\x00" in data else "too large"
+        raise PatchError(
+            f"the file is {why}, so no patch can hold it. Propose the patch without this "
+            "fixture and say so in the report: a person adds it"
+        )
+    folder = work_repo / source_dir(source_key) / "fixtures"
+    if any(folder.glob(f"{case}.*")):
+        raise PatchError(f"the case {case} exists; choose another name")
+    folder.mkdir(parents=True, exist_ok=True)
+    meta = json.dumps(entry.get("fixture_meta") or {}, indent=2, ensure_ascii=False)
+    (folder / f"{case}.raw{Path(entry['path']).suffix}").write_bytes(data)
+    (folder / f"{case}.meta.json").write_text(meta + "\n", encoding="utf-8")
+    return (
+        f"Added {case}.raw{Path(entry['path']).suffix} and {case}.meta.json in {folder}. Do not "
+        f"change the raw file. Write {case}.expected.json. Compare the meta file with those of "
+        "the other fixtures: of a file that could not be read, the bundle knows only its ids "
+        "and its address, so add what is missing under `ref`."
+    )
 
 
 def _files(root: Path) -> set[str]:
@@ -65,7 +111,8 @@ def _lines(path: Path, relative: str) -> list[str] | None:
     if b"\x00" in data:
         raise PatchError(f"{relative} is a binary file; binary files cannot be part of a patch")
     try:
-        return data.decode("utf-8").splitlines(keepends=True)
+        # Not splitlines(): it splits on "\r", "\f" and more, and a diff has only "\n".
+        return re.findall(r"[^\n]*\n|[^\n]+$", data.decode("utf-8"))
     except UnicodeDecodeError as error:
         raise PatchError(f"{relative} is not UTF-8 text") from error
 
