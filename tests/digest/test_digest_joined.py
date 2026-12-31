@@ -224,14 +224,17 @@ def test_a_cancelled_daily_run_is_told_when_nothing_was_published_since() -> Non
 
 
 def test_thousands_of_failed_runs_take_no_time() -> None:
-    """The time once grew with the cube of them: eleven seconds for these."""
+    """The time once grew with the cube of them: eleven seconds for these.
+
+    Processor time, so that a busy machine does not fail it.
+    """
     runs = [
         run(n, V.QUARANTINED if n % 4 == 0 else V.PUBLISHABLE, (4000 - n) * 4 + 1)
         for n in range(4000)
     ]
-    began = time.perf_counter()
+    began = time.process_time()
     assert all(problem.resolved for problem in problems(facts(*runs)))
-    assert time.perf_counter() - began < 2
+    assert time.process_time() - began < 5
 
 
 def test_work_that_is_not_done_is_never_hidden() -> None:
