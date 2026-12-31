@@ -28,3 +28,5 @@
   characters, never in a label or an alert.
 - **An address that the repair agent chose** ends only its own session on a 401, a 402 or a login page, as a 403
   did. A real bot check still closes the portal for everyone.
+- **The repair agent's pull request no longer quotes the verdict's reason.** It is public, and a reason can now
+  hold a page's title. It names the failed checks and the runs.

@@ -1093,6 +1093,25 @@ def test_the_pr_body_makes_agent_text_inert() -> None:
     assert "every fixture passes" in body
 
 
+def test_the_pull_request_quotes_no_verdict() -> None:
+    """The repository is public, and a reason can hold the title of a portal's page. The pull
+    request names the checks, and where the owner reads the reason."""
+    page = "HTTP 200 with a web page (title 'Subscribe now') in place of a document"
+    reason = f"health checks failed: 9 documents could not be fetched, most often: {page}"
+    checks = ("fetch_failures", "parse_failures")
+    incident = IncidentRecord("k", TOY, S.INVESTIGATING, 41, 42, reason, NOW, NOW, checks)
+    report = EvidenceReport.model_validate(REPORT)
+    proposal = PatchProposal("--- a/x", ("x",), report, "ok")
+    for state in (S.FIX_PROPOSED, S.PARTLY_HEALED):
+        body = pull_request_body(
+            incident, proposal, ReplayReport((FixtureResult("basic", True),)), state
+        )
+        assert "Subscribe now" not in body
+        assert "could not be fetched" not in body
+        assert "| Failed checks | `fetch_failures`, `parse_failures` |" in body
+        assert "`verdict_reason` of these runs" in body
+
+
 NONCE = "0123456789abcdef0123456789abcdef"
 
 
