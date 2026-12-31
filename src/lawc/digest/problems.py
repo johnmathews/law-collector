@@ -254,6 +254,9 @@ def _advice(run: RunFact, facts: Facts, host: str | None) -> tuple[bool, str, st
         return True, text, run.again
     if run.again:
         return True, "Nothing starts it again by itself. To start it again:", run.again
+    if run.verdict is not None:  # `lawc runs cancel` takes only a run without a verdict
+        text = f"It is not recorded what run {run.id} had to collect. To start it again:"
+        return True, text, f"lawc backfill {run.source} --from DATE --to DATE"
     return True, _unrecorded([run.id]), f"{_CLOSE} {run.id}"
 
 

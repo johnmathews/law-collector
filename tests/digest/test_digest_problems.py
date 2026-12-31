@@ -137,6 +137,13 @@ def test_a_backfill_that_was_killed_is_closed_by_the_owner() -> None:
     assert problems(facts(closed, good)) == []
 
 
+def test_only_a_run_without_a_verdict_is_closed_by_hand() -> None:
+    # `lawc runs cancel` refuses a run that was judged.
+    problem = only(facts(run(7, V.QUARANTINED, 4, kind=K.BACKFILL)))
+    assert problem.needs and "what run 7 had to collect" in problem.text
+    assert problem.command == "lawc backfill daily --from DATE --to DATE"
+
+
 def test_backfills_with_other_work_are_not_one_line() -> None:
     both = [run(n, V.QUARANTINED, 9 - n, kind=K.BACKFILL, again=f"lawc {n}") for n in (1, 2)]
     assert {p.command for p in problems(facts(*both))} == {"lawc 1", "lawc 2"}
