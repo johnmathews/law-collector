@@ -1075,8 +1075,8 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: the latest run published without {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents that it could not collect or read, and that had not failed before. Which ones, and why: failed_documents in the run's stats",
-            "description": "lawc_source_new_failures counts only documents that did not fail in the source's published runs since the last whole one, so a document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came. law-collector docs/health.md section 8."
+            "summary": "{{ $labels.source }}: the latest run published without {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents: it could not collect or read them and they had not failed before, or only held or quarantined runs had listed them and this one did not. Which ones: failed_documents and unpublished in the run's stats",
+            "description": "lawc_source_new_failures counts only documents that the source's published runs since the last whole one had not named, so a document that fails every day sends one message. The list of a quarantined run can be wrong: look first whether the ids under unpublished exist. It resolves at the next run without a new failure, which does not mean that the document came. law-collector docs/health.md section 8."
           },
           "notification_settings": {
             "receiver": "Pushover",

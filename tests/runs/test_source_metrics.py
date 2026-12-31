@@ -1051,6 +1051,19 @@ async def test_only_documents_that_did_not_fail_the_day_before_are_new_failures(
     assert seen(figures, NEW_FAILURES) == {("daily",): 0}
 
 
+async def test_a_document_that_only_unpublished_runs_listed_is_a_new_failure_once(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    source, gone = _source(toy), {"unpublished": {"count": 2, "missing": ["X", "Y"]}}
+    await _days_ago(sessions, 3)
+    await _days_ago(sessions, 2, stats=gone | {"short": {"why": "missing", "due": 0, "back": 0}})
+    await show_sources(sessions, [source], [], figures, NOW)
+    assert seen(figures, NEW_FAILURES) == {("daily",): 2}
+    await _days_ago(sessions, 1, stats=gone)  # it read the same days, and moves on
+    await show_sources(sessions, [source], [], figures, NOW)
+    assert seen(figures, NEW_FAILURES) == {("daily",): 0}
+
+
 async def test_a_failure_after_a_run_that_was_not_published_is_new(
     sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
 ) -> None:

@@ -1145,7 +1145,7 @@
       "id": 25,
       "type": "table",
       "title": "Did the lists hold all?",
-      "description": "A run reads two days that the run before read too, so documents of those days must be listed again. A run that lacks too many of them, or finds nothing, publishes what it found, and the next run reads the same days again: its start stays. Looks back from: the run that last moved the start; more than a week ago needs a look. Lacking: known documents that the latest short run did not get. Empty weekdays: in a row. Never came back: after seven days the source moved on without them. New failures: documents that the latest published run could not collect or read, and that had not failed the run before. A source without a schedule is not shown.",
+      "description": "A run reads two days that the run before read too, so documents of those days must be listed again. A run that lacks too many of them, or finds nothing, publishes what it found, and the next run reads the same days again: its start stays. Looks back from: the run that last moved the start; more than a week ago needs a look. Lacking: known documents that the latest short run did not get. Empty weekdays: in a row. Never came back: after seven days the source moved on without them. New failures: documents that the latest published run could not collect or read, or that only held or quarantined runs had listed, and that the runs before had not named. A source without a schedule is not shown.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

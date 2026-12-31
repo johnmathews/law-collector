@@ -98,6 +98,16 @@ def test_a_run_that_moves_the_start_after_a_week_is_still_short(make_review: "Ma
     assert not triage(assess(review, BASELINE), review).short
 
 
+def test_a_whole_run_that_only_names_what_unpublished_runs_listed_is_not_short(
+    make_review: "MakeReview",
+) -> None:
+    """The list of a wrong run would keep its own incident open."""
+    review = make_review()
+    assessment = assess(review, replace(BASELINE, known=KnownAgain(unpublished=("X",))))
+    assert assessment.verdict.marks == {"unpublished": {"count": 1, "missing": ["X"]}}
+    assert not triage(assessment, review).short
+
+
 @pytest.mark.parametrize(
     ("weekday", "actions"),
     [(4, (Action.RETRY,)), (5, ()), (6, ())],

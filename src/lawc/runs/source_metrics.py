@@ -43,7 +43,7 @@ from lawc.db.models.fetch import FetchHost, FetchSlot
 from lawc.db.models.staging import StagedItem
 from lawc.health import last_good_runs
 from lawc.health.causes import NONE, cause
-from lawc.health.known_again import START_MOVED, listed_ids
+from lawc.health.known_again import START_MOVED, UNPUBLISHED, listed_ids
 from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.rates import AMSTERDAM
@@ -114,8 +114,8 @@ ALERTED: Metrics = {
         ("source", "days"),
     ),
     "lawc_source_new_failures": (
-        "Documents that the latest published run could not collect or read, and that had not "
-        "failed since the last whole run before it.",
+        "Documents that the latest published run could not collect or read, or that only "
+        "unpublished runs had listed, and that no run since the last whole one had named.",
         ("source",),
     ),
 }
@@ -578,6 +578,7 @@ async def _new_failures(session: AsyncSession, source: RegisteredSource) -> list
             Run.stats["failed_expressions"],
             Run.stats["look_back"]["failed_expressions"],
             Run.stats["failed_documents"],
+            Run.stats[UNPUBLISHED]["missing"],
             Run.stats.has_key(SHORT),
         )
         .join(Source, Source.id == Run.source_id)
@@ -592,10 +593,10 @@ async def _new_failures(session: AsyncSession, source: RegisteredSource) -> list
     runs = (await session.execute(published)).all()
     if not runs:
         return []
-    normal, look_back, named, _ = runs[0]
-    new = _failed(normal, look_back, named=named)
-    for normal, look_back, named, short in runs[1:]:
-        new -= _failed(normal, look_back, named=named)
+    normal, look_back, named, gone, _ = runs[0]
+    new = _failed(normal, look_back, named=named).union(gone or ())
+    for normal, look_back, named, gone, short in runs[1:]:
+        new -= _failed(normal, look_back, named=named).union(gone or ())
         if not short:
             break
     return [("lawc_source_new_failures", (source.key,), len(new))]

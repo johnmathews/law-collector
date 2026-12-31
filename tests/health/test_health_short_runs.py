@@ -231,18 +231,36 @@ async def judged(env: RunEnvironment, run: Run, verdict: RunVerdict) -> None:
 
 
 @pytest.mark.parametrize("verdict", [RunVerdict.QUARANTINED, RunVerdict.HELD])
-async def test_what_a_run_listed_that_was_not_published_is_due_too(
+async def test_what_only_unpublished_runs_listed_is_named_when_it_does_not_come_back(
     run_env: RunEnvironment, toy: RegisteredSource, collect: Collect, verdict: RunVerdict
 ) -> None:
-    """Nothing of those days is published yet, so a list that lacks one of them must not move
-    the start past it."""
-    first = await collect(names(20), days=6)
-    for day in range(5, 0, -1):
-        await judged(run_env, await collect(names(20 * (7 - day)), days=day), verdict)
-    lacks_two_days = await collect(names(40) + names(40, start=80))
-    mark = lacks_two_days.stats["short"]
-    assert (mark["due"], mark["back"]) == (120, 80)
-    assert mark["missing"] == sorted(names(40, start=40))
+    """Nobody has it, so not one of them is lost without a word. But the lists of those runs can
+    be wrong, so they do not keep the start where it is."""
+    await collect(names(20), days=3)
+    for day, count in ((2, 50), (1, 80)):
+        await judged(run_env, await collect(names(count), days=day), verdict)
+    lacks_some = await collect(names(70), days=0.5)
+    assert "short" not in lacks_some.stats
+    gone = sorted(names(10, start=70))
+    assert lacks_some.stats["unpublished"] == {"count": 10, "missing": gone}
+    assert "; 10 documents that only unpublished runs had listed did not come back" in (
+        lacks_some.verdict_reason or ""
+    )
+    assert await start(run_env, toy) == lacks_some.started_at - OVERLAP
+    after = await collect(names(70))
+    assert not {"short", "unpublished"} & set(after.stats)
+
+
+async def test_what_a_published_run_listed_too_stays_due(
+    run_env: RunEnvironment, toy: RegisteredSource, collect: Collect
+) -> None:
+    first = await collect(names(20), days=2)
+    wrong = await collect(names(20) + names(150, start=500), days=1)
+    await judged(run_env, wrong, RunVerdict.QUARANTINED)
+    last = await collect(names(10))
+    mark = last.stats["short"]
+    assert (mark["due"], mark["back"], mark["missing"]) == (20, 10, sorted(names(10, start=10)))
+    assert last.stats["unpublished"]["count"] == 150
     assert await start(run_env, toy) == first.started_at - OVERLAP
 
 
@@ -263,8 +281,8 @@ async def test_a_list_is_compared_also_when_the_first_run_found_nothing(
     await collect([], days=3, kind=RunKind.MANUAL, since=since)
     held = await collect(names(40), days=2, since=since)
     await judged(run_env, held, RunVerdict.HELD)
-    assert (await collect(names(20), days=1, since=since)).stats["short"]["due"] == 40
-    assert await start(run_env, toy) == since
+    last = await collect(names(20), days=1, since=since)
+    assert last.stats["unpublished"]["count"] == 20
 
 
 async def test_a_list_too_long_to_compare_does_not_move_a_start_that_stands_still(

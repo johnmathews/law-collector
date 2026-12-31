@@ -130,9 +130,9 @@ changed in those hours, and that the earlier run listed, must be listed again. S
 keeps the ids that it listed (`stats.listed`, [collectors §6](collectors.md#6-runs)), and the next
 run on the same route is compared with them (`lawc.health.known_again`):
 
-- **Due** are the documents of the last run that moved the start that changed in the hours which both runs
-  read, and all that the runs after it listed, because the next run reads all of their days again. Those can be
-  short, held or quarantined: what a held or quarantined run listed is not published yet.
+- **Due** are the documents of the last run that moved the start, and of the short runs after it,
+  that changed in the hours that both runs read. All that a short run listed is due, because the next run
+  reads all of its days again. Of a run by hand with an earlier `--since` only the last 48 hours are due.
 - A document **came back** when the run listed it, also when its download failed or it is withdrawn.
 - **The run is short** when at least 20 documents are due and under 80% of them came back, or when it
   found nothing at all. With fewer than 20 due nothing can be said, and a run that found something
@@ -143,6 +143,11 @@ run on the same route is compared with them (`lawc.health.known_again`):
 - **A document that the EU deletes** after a run listed it does not come back: the collector skips a
   `delete` notification ([eu_cellar](sources/eu-cellar.md)). It counts as missing. That matters only
   when a fifth of the documents due go at once; the runs since W74 (2026-12-28 to 31) met no deletion.
+
+**What only held or quarantined runs listed** since the last whole run is not published, and such a list can be
+wrong. So it does not count as due and never keeps the start back. Instead each document that does not come back
+is named in the next published run: `stats.unpublished` holds the `count` and up to 1,000 ids under `missing`, the
+verdict's reason says how many, and "published without documents" (section 8) sends a message.
 
 **A run by hand with a later start** (`lawc run <key> --since <yesterday>`) is `short` too, with `late` as
 its `why`: nobody read the days before its `since`, so it never moves the start. What it listed is due in
@@ -433,7 +438,7 @@ seconds, for every registered source, scheduled or not:
 | `lawc_source_lacking` | `source` | known documents that the latest short run did not get; 0 when a whole run came after it |
 | `lawc_source_empty_weekdays` | `source` | weekdays in a row, up to the latest run, on which the source's runs found nothing, however many documents were due |
 | `lawc_source_never_came_back` | `source`, `days` | documents that did not come back in the lists of so many days, after which the latest whole run moved on; absent when it lacked none |
-| `lawc_source_new_failures` | `source` | documents that the latest published run could not collect or read, and that had not failed in the published runs before it, back to the last whole one (20 at most) |
+| `lawc_source_new_failures` | `source` | documents that the latest published run could not collect or read, or that only held or quarantined runs had listed (section 4), and that the published runs before it had not named, back to the last whole one (20 at most) |
 | `lawc_run_documents` | `source`, `kind` | what a run that is collecting or being published has staged so far |
 | `lawc_run_started_timestamp_seconds` | `source`, `kind` | when that run started |
 | `lawc_fetch_host_requests` | `portal`, `day` | requests to the portal, from every process |
@@ -693,7 +698,7 @@ these rules treat that as normal, except "portals not read".
 | law-collector: nothing found for three weekdays | `lawc_source_empty_weekdays` | above 2 | look whether the source still answers as it did. In 2026 no source had more than two (the EU at Easter) |
 | law-collector: start stands still | days since `lawc_source_start_timestamp_seconds` | more than 14 | look at the held, quarantined and short runs. After 29 days nl_bwb and nl_op lose withdrawals (section 4). A run by hand with a later `--since` does not move the start |
 | law-collector: moved on without documents | `lawc_source_never_came_back` | above 0 | after seven short days a run moved the start. Look whether the source still has the ids in its `stats.start_moved`. It resolves at the next whole run, which means nothing more |
-| law-collector: published without documents | `lawc_source_new_failures` | above 0 | look at `failed_documents` in the run's stats. A document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came |
+| law-collector: published without documents | `lawc_source_new_failures` | above 0 | look at `failed_documents` and `unpublished` in the run's stats. The list of a quarantined run can be wrong, so look first whether those ids exist. A document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand |
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
 | law-collector: fix proposed | `lawc_healer_incidents{state="fix_proposed"}` | above 0 | review the agent's pull request; it never merges itself |
@@ -735,7 +740,8 @@ at 36 hours: never commit a shorter threshold.
   only when each of their lists lacks it. The EU's runs also look back 14 days
   ([collectors §6.5](collectors.md#65-the-look-back)).
 - **A document that is new since the run before** is never due, so a list that lacks only new
-  documents looks whole. The next run reads those hours again, and collects them if they are there.
+  documents looks whole. The next run reads its last 48 hours again, and collects them if they are there. After
+  a gap the older ones are lost.
 - **A run that listed over 5,000 documents of one kind** (`listed.cut`) is not compared, unless a list
   before it was short; the runs after it are, with the ids that it kept. So after days of empty, quarantined or
   held runs, when the window is long, such a list moves the start and nothing says that it was not checked. Lost

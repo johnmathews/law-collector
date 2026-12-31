@@ -10,6 +10,7 @@ from enum import StrEnum
 
 from lawc.db.models import RunKind, RunVerdict
 from lawc.health.checks import Assessment, Check
+from lawc.health.known_again import shortfall
 from lawc.pipeline.verdicts import RunScreening
 from lawc.runs.service import AGAIN_AFTER, SHORT
 
@@ -96,5 +97,5 @@ def triage(assessment: Assessment, review: RunScreening) -> TriageDecision:
         route=route if isinstance(route, str) else None,
         transient=transient,
         failing_host=assessment.signals.failing_host if transient else None,
-        short=bool(assessment.verdict.marks),
+        short=shortfall(assessment.verdict.marks) is not None,
     )

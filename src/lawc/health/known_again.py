@@ -6,10 +6,13 @@ listed (`run.stats["listed"]`, written by `lawc.runs.service`): under `again` th
 next run must list too, under `other` the rest. This does not depend on the size of the day,
 which a volume does: an ordinary quiet day has a third of the documents of the day before.
 
-The earlier runs are the last published run that moved the start of the next one, and every
-run after it on the same route: another route lists less by design. Their verdict does not
-matter: what a held or quarantined run listed is not published, so it is still to come. A run
-that had to read all the days which an earlier one read must list all that it listed.
+The earlier runs are the last published run that moved the start of the next one, and the
+`short` runs after it, on the same route: another route lists less by design. A run that had to
+read all the days which an earlier one read must list all that it listed.
+
+What only held or quarantined runs listed since then is not published, and their lists can be
+wrong. So those documents do not make a run `short`, but each one that does not come back is
+named (`UNPUBLISHED`).
 """
 
 from collections.abc import Mapping
@@ -29,6 +32,8 @@ from lawc.runs.service import SHORT, STARTS_LATE
 
 START_MOVED = "start_moved"
 """The `run.stats` key of a run that got too little and moved the start all the same."""
+UNPUBLISHED = "unpublished"
+"""The `run.stats` key for documents that only unpublished runs listed and that are not here."""
 MAX_NAMED = 1000
 """How many documents that did not come back a run's row names."""
 
@@ -43,6 +48,8 @@ class KnownAgain:
     """On how many earlier days a run read documents and got too little, since the last run that
     moved the start. Days with only quarantined, held or empty runs do not count: they gave the
     source no chance to bring the documents back."""
+    unpublished: tuple[str, ...] = ()
+    """What did not come back of the documents that only unpublished runs had listed."""
     late: bool = False
     """The run started later than the schedule would have, so nobody read the days between."""
 
@@ -61,7 +68,8 @@ class KnownAgain:
 
 
 def marks(run: RunFacts, known: KnownAgain, thresholds: HealthThresholds) -> dict[str, Any]:
-    """What the run's row must say about a run that got too little, empty for any other.
+    """What the run's row must say about a run that got too little, and which documents of
+    unpublished runs it lacks (`UNPUBLISHED`); empty for any other.
 
     `SHORT` keeps the start where it is; its `why` is `missing` when too few of the documents
     due came back, `empty` for a run that found nothing where little was due, and `late` for a
@@ -74,6 +82,12 @@ def marks(run: RunFacts, known: KnownAgain, thresholds: HealthThresholds) -> dic
         return {}
     if known.late:
         return {SHORT: {"why": "late", "due": 0, "back": 0, "missing": []}}
+    gone = known.unpublished
+    unpublished = {UNPUBLISHED: {"count": len(gone), "missing": list(gone[:MAX_NAMED])}}
+    return _too_little(run, known, thresholds) | (unpublished if gone else {})
+
+
+def _too_little(run: RunFacts, known: KnownAgain, thresholds: HealthThresholds) -> dict[str, Any]:
     few, empty = known.too_few(thresholds), run.discovered_count == 0
     if not few and not empty:
         return {}
@@ -116,11 +130,14 @@ def shortfall(marks: Mapping[str, Any]) -> str | None:
 
 def described(marks: Mapping[str, Any]) -> str:
     """The end of the verdict's reason: what the run did not get, and what follows."""
-    why = shortfall(marks)
-    if why is None:
-        return ""
-    follows = "so the next run reads the same days again" if SHORT in marks else "and it moves on"
-    return f"; {why}, {follows}"
+    said = ""
+    if (why := shortfall(marks)) is not None:
+        follows = "so the next run reads the same days again"
+        said = f"; {why}, {follows if SHORT in marks else 'and it moves on'}"
+    if gone := marks.get(UNPUBLISHED):
+        what = "document" if gone["count"] == 1 else "documents"
+        said += f"; {gone['count']} {what} that only unpublished runs had listed did not come back"
+    return said
 
 
 def listed_ids(listed: object, *names: str) -> set[str]:
@@ -179,18 +196,29 @@ async def load_known_again(
                 Run.stats["listed"],
                 Run.stats["since"].astext,
                 and_(published, Run.stats[SHORT]["why"].astext == "missing"),
+                published,
             )
             .where(*mine, Run.started_at >= anchor)
             .order_by(Run.started_at)
         )
     ).all()
     zone = ZoneInfo(config.schedule.timezone)
-    short = {_day(at, zone) for at, found, _, _, lacked in earlier if lacked and found}
+    short = {_day(at, zone) for at, found, _, _, lacked, _ in earlier if lacked and found}
     if listed.get("cut") and not short:
         return KnownAgain()
-    due = set[str]()
-    for _, _, row, its_since, _ in earlier:
+    due, had, only_listed = set[str](), set[str](), set[str]()
+    for _, _, row, its_since, _, was_published in earlier:
         covered = its_since is not None and start <= datetime.fromisoformat(its_since)
-        due |= listed_ids(row, "again", "other") if covered else listed_ids(row, "again")
-    missing = tuple(sorted(due - listed_ids(listed, "again", "other")))
-    return KnownAgain(len(due), missing, short_for=len(short - {_day(begun, zone)}))
+        asked = listed_ids(row, "again", "other") if covered else listed_ids(row, "again")
+        if was_published:
+            due |= asked
+            had |= listed_ids(row, "again", "other")
+        else:
+            only_listed |= asked
+    here = listed_ids(listed, "again", "other")
+    return KnownAgain(
+        len(due),
+        tuple(sorted(due - here)),
+        short_for=len(short - {_day(begun, zone)}),
+        unpublished=tuple(sorted(only_listed - had - here)),
+    )
