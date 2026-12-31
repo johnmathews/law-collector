@@ -23,11 +23,13 @@ from typing import Any, cast
 from pydantic import JsonValue
 
 from lawc.collectors.base import (
+    DELETED_KEY,
     Alias,
     DocRef,
     KnownVersion,
     NormalizedDocument,
     NormalizedExpression,
+    NormalizedProvision,
     NormalizedWork,
     ParseError,
     RawSnapshot,
@@ -54,7 +56,7 @@ LEGAL_VALUE = (
     "none: a consolidated text is a documentation tool with no legal effect; the authentic "
     "acts are those published in the Official Journal"
 )
-_OF_THE_FILE = ("format", "schema_file", "consolidation_period")
+_OF_THE_FILE = ("format", "schema_file", "consolidation_period", DELETED_KEY)
 """What an expression's metadata says about the file that its text was read from."""
 _XHTML_STARTS = (b"<?xml", b"<!DOCTYPE html", b"<html")
 
@@ -307,6 +309,15 @@ def _unstated(
     return tuple(names)
 
 
+def stored_provisions(body: bytes) -> Sequence[NormalizedProvision]:
+    """The provisions of a stored file, as `parse_document` reads them."""
+    if body.startswith(ZIP_MAGIC) and not is_xhtml_zip(body):
+        return read_formex(body).units.provisions()
+    if body.startswith(ZIP_MAGIC):
+        return read_xhtml_zip(body).units.provisions()
+    return read_xhtml(body).units.provisions()
+
+
 def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> NormalizedDocument:
     """Parse one expression. ParseError for a file or reference it cannot read."""
     uuid, cls, code, fmt, metadata = _hints(raw)
@@ -319,6 +330,7 @@ def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> Norma
         msg = f"{raw.ref.native_id}: the reference's language {language!r} is not collected"
         raise ParseError(msg)
     consolidation: dict[str, str] = {}
+    remarks: list[str] = []
     expression_metadata: dict[str, JsonValue] = {"format": fmt}
     if cls == ACT_CONSOLIDATED:
         expression_metadata.update(_version_metadata(uuid, metadata))
@@ -329,8 +341,11 @@ def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> Norma
         declared, title, units = formex.family, formex.title, formex.units
         source_format, file_language = "formex", formex.language
         consolidation = formex.consolidation
+        remarks = formex.remarks
         if formex.schema_file:
             expression_metadata["schema_file"] = formex.schema_file
+        if cls == ACT_CONSOLIDATED:
+            expression_metadata[DELETED_KEY] = dict(formex.deleted)
         if consolidation:
             expression_metadata["consolidation_period"] = dict(consolidation)
     elif zipped_xhtml or _is_xhtml(raw.body):
@@ -390,4 +405,5 @@ def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> Norma
         expression=expression,
         provisions=tuple(provisions),
         unstated=_unstated(cls, metadata, code, work, expression),
+        remarks=tuple(remarks),
     )

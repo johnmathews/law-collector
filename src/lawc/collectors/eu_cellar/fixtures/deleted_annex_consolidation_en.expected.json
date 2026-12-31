@@ -1,0 +1,241 @@
+{
+  "work": {
+    "jurisdiction": "EU",
+    "native_id": "consolidated:32003R1216",
+    "type": "act_consolidated",
+    "aliases": [
+      {
+        "scheme": "cellar",
+        "value": "21a671ae-4f77-476c-8d14-2a945e70510e"
+      },
+      {
+        "scheme": "celex",
+        "value": "02003R1216-20070305"
+      },
+      {
+        "scheme": "eli",
+        "value": "http://data.europa.eu/eli/reg/2003/1216/2007-03-05"
+      },
+      {
+        "scheme": "consolidation",
+        "value": "2003R1216/20070305"
+      }
+    ],
+    "metadata": {
+      "class": "act_consolidated",
+      "cdm_types": [
+        "act_consolidated",
+        "resource_legal"
+      ],
+      "titles": {
+        "BUL": "Регламент (ЕО) 1216/2003 на Комисията от 7 юли 2003 година, за прилагането на Регламент (ЕО) № 450/2003 на Европейския парламент и на Съвета, относно индекса на разходите за труд (текст от значение за ЕИО)",
+        "CES": "Nařízení Komise (ES) č. 1216/2003 ze dne 7. července 2003, kterým se provádí nařízení Evropského parlamentu a Rady (ES) č. 450/2003 o indexu nákladů práce (Text s významem pro EHP)",
+        "DAN": "Kommissionens forordning (EF) nr. 1216/2003 af 7. juli 2003 om gennemførelse af Europa-Parlamentets og Rådets forordning (EF) nr. 450/2003 om lønomkostningsindekset (EØS-relevant tekst)",
+        "DEU": "Verordnung (EG) Nr. 1216/2003 der Kommission vom 7. Juli 2003 zur Durchführung der Verordnung (EG) Nr. 450/2003 des Europäischen Parlaments und des Rates über den Arbeitskostenindex (Text von Bedeutung für den EWR)",
+        "ELL": "Κανονισμός (ΕΚ) αριθ. 1216/2003 της Επιτροπής της 7ης Ιουλίου 2003 για την εφαρμογή του κανονισμού (ΕΚ) αριθ. 450/2003 του Ευρωπαϊκού Κοινοβουλίου και του Συμβουλίου όσον αφορά το δείκτη κόστους εργασίας (Κείμενο που παρουσιάζει ενδιαφέρον για τον ΕΟΧ)",
+        "ENG": "Commission Regulation (EC) No 1216/2003 of 7 July 2003 implementing Regulation (EC) No 450/2003 of the European Parliament and of the Council concerning the labour cost index (Text with EEA relevance)",
+        "EST": "Komisjoni määrus (EÜ) nr 1216/2003, 7. juuli 2003, millega rakendatakse Euroopa Parlamendi ja nõukogu määrust (EÜ) nr 450/2003 tööjõukuluindeksi kohta (EMPs kohaldatav tekst)",
+        "FIN": "Komission asetus (EY) N:o 1216/2003, annettu 7 päivänä heinäkuuta 2003, työvoimakustannusindeksistä annetun Euroopan parlamentin ja neuvoston asetuksen (EY) N:o 450/2003 täytäntöönpanosta (ETA:n kannalta merkityksellinen teksti)",
+        "FRA": "Règlement (CE) n° 1216/2003 de la Commission du 7 juillet 2003 portant application du règlement (CE) n° 450/2003 du Parlement européen et du Conseil relatif à l'indice du coût de la main-d'œuvre (Texte présentant de l'intérêt pour l'EEE)",
+        "HRV": "Uredba Komisije (EZ) br. 1216/2003 od 7. srpnja 2003. o provedbi Uredbe (EZ) br. 450/2003 Europskog parlamenta i Vijeća o indeksu troškova rada (Tekst značajan za EGP)",
+        "HUN": "A Bizottság 1216/2003/EK rendelete (2003. július 7.) a munkaerőköltség-indexről szóló 450/2003/EK európai parlamenti és tanácsi rendelet végrehajtásáról (EGT vonatkozású szöveg)",
+        "ITA": "Regolamento (CE) n. 1216/2003 della Commissione del 7 luglio 2003 recante applicazione del regolamento (CE) n. 450/2003 del Parlamento europeo e del Consiglio relativo all'indice del costo del lavoro (Testo rilevante ai fini del SEE)",
+        "LAV": "Komisijas Regula (EK) Nr. 1216/2003 (2003. gada 7. jūlijs), ar ko ievieš Eiropas Parlamenta un Padomes Regulu (EK) Nr. 450/2003 par darbaspēka izmaksu indeksu (Dokuments attiecas uz EEZ)",
+        "LIT": "Komisijos reglamentas (EB) Nr. 1216/2003 2003 m. liepos 7 d. įgyvendinantis Europos Parlamento ir Tarybos reglamentą (EB) Nr. 450/2003 dėl darbo kaštų indekso (tekstas svarbus EEE)",
+        "MLT": "Ir-Regolament tal-Kummissjoni (KE) Nru 1216/2003 tas-7 ta' Lulju 2003 li jimplimenta r-Regolament (KE) Nru 450/2003 tal-Parlament Ewropew u tal-Kunsill dwar l-indiċi tal-ispiża tax-xogħol (Test b'relevanza għall-Ftehim EE)",
+        "NLD": "Verordening (EG) nr. 1216/2003 van de Commissie van 7 juli 2003 tot uitvoering van Verordening (EG) nr. 450/2003 van het Europees Parlement en de Raad betreffende de loonkostenindex (Voor de EER relevante tekst)",
+        "POL": "Rozporządzenie Komisji (WE) nr 1216/2003 z dnia 7 lipca 2003 r. w sprawie wykonania rozporządzenia (WE) nr 450/2003 Parlamentu Europejskiego i Rady dotyczącego wskaźnika kosztów pracy (Tekst mający znaczenie dla EOG)",
+        "POR": "Regulamento (CE) n.° 1216/2003 da Comissão de 7 de Julho de 2003 que aplica o Regulamento (CE) n.° 450/2003 do Parlamento Europeu e do Conselho relativo ao índice de custos da mão-de-obra (Texto relevante para efeitos do EEE)",
+        "RON": "Regulamentul (CE) nr. 1216/2003 al Comisiei din 7 iulie 2003 de aplicare a Regulamentului (CE) nr. 450/2003 al Parlamentului European și al Consiliului privind indicele costului forței de muncă (Text cu relevanță pentru SEE)",
+        "SLK": "Nariadenie Komisie (ES) č. 1216/2003 zo 7. júla 2003, ktorým sa vykonáva nariadenie Európskeho parlamentu a Rady (ES) č. 450/2003 o indexe nákladov práce (Text s významom pre EHP)",
+        "SLV": "Uredba Komisije (ES) št. 1216/2003 z dne 7. julija 2003 o izvajanju Uredbe (ES) št. 450/2003 Evropskega parlamenta in Sveta o indeksu stroškov dela (Besedilo velja za EGP)",
+        "SPA": "Reglamento (CE) n° 1216/2003 de la Comisión de 7 de julio de 2003 por el que se aplica el Reglamento (CE) n° 450/2003 del Parlamento Europeo y del Consejo sobre el índice de costes laborales (Texto pertinente a efectos del EEE)",
+        "SWE": "Kommissionens förordning (EG) nr 1216/2003 av den 7 juli 2003 om genomförande av Europaparlamentets och rådets förordning (EG) nr 450/2003 om arbetskostnadsindex (Text av betydelse för EES)"
+      },
+      "languages": [
+        "BUL",
+        "CES",
+        "DAN",
+        "DEU",
+        "ELL",
+        "ENG",
+        "EST",
+        "FIN",
+        "FRA",
+        "HRV",
+        "HUN",
+        "ITA",
+        "LAV",
+        "LIT",
+        "MLT",
+        "NLD",
+        "POL",
+        "POR",
+        "RON",
+        "SLK",
+        "SLV",
+        "SPA",
+        "SWE"
+      ],
+      "sector": "0",
+      "base_act": {
+        "cellar": "8d2000ad-4373-4f4c-8625-c9940e314568",
+        "celex": "32003R1216",
+        "eli": "http://data.europa.eu/eli/reg/2003/1216/oj"
+      },
+      "legal_value": "none: a consolidated text is a documentation tool with no legal effect; the authentic acts are those published in the Official Journal"
+    }
+  },
+  "expression": {
+    "native_id": "21a671ae-4f77-476c-8d14-2a945e70510e.en",
+    "language": "en",
+    "title": "Commission Regulation (EC) No 1216/2003 of 7 July 2003 implementing Regulation (EC) No 450/2003 of the European Parliament and of the Council concerning the labour cost index (Text with EEA relevance)",
+    "valid_from": "2007-03-05",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": null,
+    "gazette_ref": null,
+    "source_declared": true,
+    "authoritative": false,
+    "authentic_url": "http://data.europa.eu/eli/reg/2003/1216/oj/eng/pdf",
+    "source_url": "http://publications.europa.eu/resource/cellar/21a671ae-4f77-476c-8d14-2a945e70510e.0006.02/zip",
+    "retrieved_at": "2026-12-28T02:42:59.638463Z",
+    "raw_sha256": "0c6cd87b00e38fb0566f21a40800532ef11697c0b329d832c22576626d59a62c",
+    "source_format": "formex",
+    "schema_version": "formex-04",
+    "metadata": {
+      "format": "fmx4",
+      "cellar": "21a671ae-4f77-476c-8d14-2a945e70510e",
+      "celex": "02003R1216-20070305",
+      "date_document": "2007-03-05",
+      "dates_entry_into_force": [
+        "2007-03-05"
+      ],
+      "eli": "http://data.europa.eu/eli/reg/2003/1216/2007-03-05",
+      "consolidation_number": "2003R1216/20070305",
+      "consolidation_date": "2007-03-05",
+      "amending_acts": [
+        "02003R1216-20030728",
+        "32007R0224"
+      ],
+      "schema_file": "formex-04.00-20061031",
+      "deleted": {
+        "anx_III": "32007R0224"
+      },
+      "consolidation_period": {
+        "start": "20070305",
+        "end": "99999999"
+      }
+    }
+  },
+  "provisions": [
+    {
+      "path": "txt",
+      "number": null,
+      "heading": null,
+      "text": "Commission Regulation (EC) No 1216/2003\nof 7 July 2003\nimplementing Regulation (EC) No 450/2003 of the European Parliament and of the Council concerning the labour cost index\n(Text with EEA relevance)\nTHE COMMISSION OF THE EUROPEAN COMMUNITIES,\nHaving regard to the Treaty establishing the European Community,\nHaving regard to Regulation (EC) No 450/2003 of the European Parliament and of the Council of 27 February 2003 concerning the labour cost index, and in particular Article 11 thereof,\nWhereas:\nHAS ADOPTED THIS REGULATION:\nThis Regulation shall be binding in its entirety and directly applicable in all Member States.\nnote 1: OJ L 69, 13.3.2003, p. 1."
+    },
+    {
+      "path": "rct_1",
+      "number": "1",
+      "heading": null,
+      "text": "(1) Seasonal and working-day adjustment of the labour cost index is an essential part of the compilation of the index. Adjusted series make it possible to compare results and to interpret the index in a comprehensible manner."
+    },
+    {
+      "path": "rct_2",
+      "number": "2",
+      "heading": null,
+      "text": "(2) Predetermined transmission formats minimise the problems arising from the data transmission and, together with standardised quality reports, improve the interpretation and fast usage of the labour cost index."
+    },
+    {
+      "path": "rct_3",
+      "number": "3",
+      "heading": null,
+      "text": "(3) The measures provided for in this Regulation are in accordance with the opinion of the Statistical Programme Committee."
+    },
+    {
+      "path": "rct_4",
+      "number": "4",
+      "heading": null,
+      "text": "(4) Pursuant to Article 9 of Regulation (EC) No 450/2003, certain derogations from Regulation (EC) No 450/2003 should be granted,"
+    },
+    {
+      "path": "art_1",
+      "number": "1",
+      "heading": "Transmission and adjustment procedures",
+      "text": "1. The transmitted indices and metadata shall be sent in electronic form by the Member States to the Commission (Eurostat). Transmission shall conform to appropriate interchange standards approved by the Statistical Programme Committee. Eurostat shall make available detailed documentation in relation to approved standards and shall supply guidelines on how to implement these standards.\n2. The transmitted indices and metadata shall be prepared in such a way as to allow a thorough interpretation of the results and the efficient application of the Commission's (Eurostat) seasonal adjustment procedures for the European aggregates.\nThe index series shall be delivered in the following forms:\n(a) unadjusted;\n(b) working-day adjusted;\n(c) seasonally and working-day adjusted."
+    },
+    {
+      "path": "art_2",
+      "number": "2",
+      "heading": "Quality",
+      "text": "1. The quality criteria referred to in Article 8(1) of Regulation (EC) No 450/2003 shall comprise the following:\n(a) relevance;\n(b) accuracy;\n(c) timeliness and punctuality;\n(d) accessibility and clarity;\n(e) comparability;\n(f) coherence;\n(g) completeness.\nThe national authorities shall ensure that the results reflect the true situation regarding the economic activities with a sufficient degree of representativity.\n2. The quality reports provided for by Article 8(2) of Regulation (EC) No 450/2003 shall be transmitted to the Commission by 31 August each year at the latest and shall relate to data ending in the fourth quarter of the previous calendar year. The first quality report shall be transmitted by 31 August 2004 at the latest.\n3. The content of the annual quality reports for the labour cost index shall be as set out in Annex I to this Regulation."
+    },
+    {
+      "path": "art_3",
+      "number": "3",
+      "heading": "Transition periods",
+      "text": "Details relating to the transition periods provided for in Article 9(1) of Regulation (EC) No 450/2003 are set out in Annex II to this Regulation."
+    },
+    {
+      "path": "art_4",
+      "number": "4",
+      "heading": "Coverage of NACE Rev. 1 sections L, M, N, and O",
+      "text": "1. As regards Member States other than those referred to in paragraph 2, labour cost index data for NACE Rev. 1 sections L, M, N and O shall be produced and transmitted for the first quarter of 2007 and thereafter for each quarter.\n2. As regards the following Member States, the data shall be produced and transmitted for the first quarter of 2009 and thereafter for each quarter: Belgium, Denmark, Greece, Spain, France, Ireland, Italy, Cyprus, Luxembourg, Malta, Austria, Poland and Sweden.\n3. By way of exception to paragraphs 1 and 2, seasonally and working-day adjusted series as referred to in Article 1(2)(c) shall be produced and transmitted as soon as series covering four years of data are available."
+    },
+    {
+      "path": "art_5",
+      "number": "5",
+      "heading": "Chaining of the index",
+      "text": "The Laspeyres chain index formula to be used for calculating the labour cost index for combinations of NACE Rev. 1 sections referred to in the Annex to Regulation (EC) No 450/2003 is set out in Annex IV to this Regulation."
+    },
+    {
+      "path": "art_6",
+      "number": "6",
+      "heading": "Derogations",
+      "text": "Derogations from the provisions of Article 1(2) accepted pursuant to Article 9(2) of Regulation (EC) No 450/2003 are set out in Annex V to this Regulation."
+    },
+    {
+      "path": "art_7",
+      "number": "7",
+      "heading": "Entry into force",
+      "text": "This Regulation shall enter into force on the 20th day following that of its publication in the Official Journal of the European Union."
+    },
+    {
+      "path": "anx_I",
+      "number": "I",
+      "heading": "ANNEX I",
+      "text": "The annual reports on quality for the labour cost index include the following items:\n(a) evidence of relevance to user needs:\n— a summary including description of the users, origin and satisfaction of users' needs, and relevance of statistics for the users;\n(b) evidence of accuracy (information broken down by NACE Rev. 1 sections):\n— revision history: a table showing the revisions in the published year-on-year growth rates for total labour costs using the unadjusted series, for the last 12 quarters; a summary of the reasons for the revisions,\n— coverage: a table showing the percentage of the employees represented in the sample(s)/register(s) based on the number of employees according to ESA 95; if labour cost items are collected from different sources, a table broken down by labour cost items according to Article 4(2) of Regulation (EC) No 450/2003,\n— frequency: a table showing the frequency of collecting/updating the different cost item information,\n— estimation: a description of the methods used to estimate/model the missing information (missing groups of employees, enterprises, economic activities and cost items); an evaluation, as quantitative as possible, of the impact on the final figures of completely missing information (missing groups of employees, enterprises, economic activities and cost items),\n— hours worked: a description of the methods for compiling the hours worked; or a description of the proxy measure of the hours worked and an evaluation, as quantitative as possible of the impact of the proxy measure on the final figures,\n— administrative data: where administrative data are used, comments on the correspondence and differences between the administrative concepts and the theoretical statistical concepts;\n(c) timeliness and punctuality:\n— a table showing the delays in days in transmitting the data for the last 12 quarters covered by the report and the correspondence between planned and actual date of transmission;\n(d) accessibility and clarity:\n— a description of the publication media for the data and metadata in Member States;\n(e) comparability:\n— a description of any differences in concepts and methods in any pair of consecutive quarters from the first quarter of 1996 onwards. In addition, a description of the differences and an assessment, as quantitative as possible, of the effect of the change in the estimates. Any differences in comparability between the NACE Rev. 1 sections should also be identified;\n(f) coherence:\n— a graph and a table showing annual unadjusted growth rates of the total labour cost index (NACE Rev. 1 sections) and of the ESA 95 compensation of employees per hours worked (A6 breakdown) with explanations for the differences in the growth rates for the last 12 quarters;\n(g) completeness:\n— a progress report of the implementation of Regulation (EC) No 450/2003 together with a detailed plan and timetable for completing the implementation; a summary of the remaining deviations from EU concepts.\nThe first quality report due by 31 August 2004 includes also the following items for the back data:\n— a description of the sources used for the back data and the methodology employed,\n— a description of the correspondence between the coverage (economic activities, employees, cost items) of the back data and that of the current data,\n— a description of the comparability of the back data and the current data."
+    },
+    {
+      "path": "anx_II",
+      "number": "II",
+      "heading": "ANNEX II",
+      "text": "THE TRANSITION PERIODS RELATING TO THE IMPLEMENTATION OF THE REGULATION\nMember State | Provision concerns | Article | Transition period\nBelgium | 70 day transmission delay | 6 | 2 years\n| Labour costs per hour worked | 2 | 2 years\nGermany | NACE sections H, I and K | 3 | 2 years\nGreece | All provisions | | 2 years\nSpain | 70 day transmission delay | 6 | 2 years\nFrance | All provisions | | 2 years\nIreland | All provisions | | 2 years\nItaly | Labour costs per hour worked | 2 | 1 year\n| Back data based on hours worked | 2, 5 | 1 year\n| 70 day transmission delay | 6 | 1 year\n| Employers' social contributions plus taxes paid by the employer less subsidies received — without treatment of taxes and subsidies (D4 and D5) | 4 | 2 years\nLuxembourg | All provisions | | 2 years\nNetherlands | Back data 1996-2002 | 5 | 2 years\n| Employers' social contributions plus taxes paid by the employer less subsidies received — without treatment of taxes and subsidies (D4 and D5) | 4 | 2 years\nAustria | NACE sections C, D, E and F | 3 | 1 year\n| NACE sections G, H, I, J and K | 3 | 2 years\nPortugal | 70 day transmission delay | 6 | 1 year\nFinland | All provisions | | 2 years\nSweden | All provisions | | 2 years\nUnited Kingdom | Representation of Northern Ireland | 3 | 2 years\n| Representation of units with less than 20 employees | 3 | 2 years\n| Back data | 5 | 1 year\n| Working-day adjustment | 11 | 2 years"
+    },
+    {
+      "path": "anx_III",
+      "number": "III",
+      "heading": null,
+      "text": "Deleted by Commission Regulation (EC) No 224/2007"
+    },
+    {
+      "path": "anx_IV",
+      "number": "IV",
+      "heading": "ANNEX IV",
+      "text": "The Laspeyres chain index formula to be used for the calculation of the labour cost index (LCI) for combinations of NACE Rev. 1 sections:\n1. Define:\nw_i^tj\nlabour costs per hour worked of employees in NACE Rev. 1 section i in quarter t in year j\nω_i^k\nlabour costs per hour worked of employees in NACE Rev. 1 section i in year k\nh_i^k\nhours worked by employees in NACE Rev. 1 section i in year k\nW_i^k\nω_i^k * h_i^k = labour costs of employees in NACE Rev. 1 section i in year k.\n2. The basic Laspeyres formula to be used to calculate the LCI for quarter t in year j, with base year k is defined as:\nLCI_(tj(k)) = (_i w_i^tj h_i^k) / (_i ω_i^k h_i^k) = (_i(w_i^tj / ω_i^k)ω_i^k h_i^k) / (_i W_i^k) = (_i(w_i^tj / ω_i^k)W_i^k) / (_i W_i^k)\nwhere 1 ≤ t ≤ 4.\n3. The weights used to calculate the index are defined as:\nW_i^k / (_i W_i^k)\nwhere\nW_i^k, i and k are defined in paragraph 1 of this Annex.\n4. The annual link for year l to year l + 1, where 0 ≤ l < l + 1 < j is defined by:\nL_(l,l+1) = (_i ω_i^(l+1) h_i^l) / (_i ω_i^l h_i^l)\n5. The Laspeyres chain index formula for quarter t in year j with reference year k = 0 and m the interval required to process and apply the necessary annual weights, where 1 ≤ m ≤ 2, is defined as:\nLCItj(0) = 100. (L0,1). (L1,2) ….. (Lj-m-1,j-m ). LCItj(j-m).\n6. The first index reference year shall be the year 2000, when the annual labour cost index equals 100. If indices for NACE sections L, M, N and O are not available for the year 2000, the first available indices shall be set at a level close to the annual average of NACE sections C to K."
+    },
+    {
+      "path": "anx_V",
+      "number": "V",
+      "heading": "ANNEX V",
+      "text": "Derogations\nDenmark, Germany, France and Sweden: the index series shall be delivered only (b) working-day adjusted and (c) seasonally and working-day adjusted. The working-day and seasonal adjustment methods shall be fully documented and made available for the Commission (Eurostat)."
+    }
+  ],
+  "unstated": [
+    "work.metadata.titles",
+    "work.metadata.languages",
+    "expression.metadata.amending_acts"
+  ]
+}

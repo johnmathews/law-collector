@@ -80,6 +80,7 @@ from lawc.api.schemas.diff import (
     WorkDiff,
 )
 from lawc.api.schemas.works import Provision, ProvisionDocument, VersionList, WorkDocument
+from lawc.collectors.base import DELETED_KEY
 from lawc.collectors.source_config import SourceConfig
 from lawc.db import models as db
 from lawc.db.models import missing as db_missing
@@ -651,13 +652,15 @@ async def version_on(
     return expression
 
 
-def provision_out(provision: ProvisionText) -> Provision:
+def provision_out(provision: ProvisionText, expression: db.Expression) -> Provision:
     return Provision(
         path=provision.path,
         number=provision.number,
         heading=provision.heading,
         text=provision.text,
         sha256=provision.text_sha256,
+        # An act without a number is None here, as in the events.
+        deleted_by=(expression.source_metadata.get(DELETED_KEY) or {}).get(provision.path) or None,
     )
 
 
@@ -862,7 +865,7 @@ async def get_work(
             as_of=on,
             language=expression.language,
             version=Version.of(expression, config_of(context, out.source)),
-            provisions=[provision_out(provision) for provision in provisions],
+            provisions=[provision_out(provision, expression) for provision in provisions],
             unapplied_effects=effects[work.id],
             missing_versions=newer_than(missing, expression, on),
         )
@@ -958,7 +961,7 @@ async def get_provision(
             as_of=on,
             language=expression.language,
             version=Version.of(expression, config_of(context, out.source)),
-            provision=provision_out(found),
+            provision=provision_out(found, expression),
             unapplied_effects=effects[work.id],
             missing_versions=newer_than(missing, expression, on),
         )

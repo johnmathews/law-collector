@@ -95,6 +95,8 @@ async def test_the_feed_lists_published_events_in_order_with_provenance(
             "previous_number": "1",
             "text_changed": None,
             "similarity": None,
+            "deleted_by": None,
+            "deleted_since": None,
         },
         "correction": False,
         "withdrawal": None,
@@ -128,6 +130,8 @@ async def test_a_removed_provision_has_only_its_previous_path(
         "previous_number": "2",
         "text_changed": None,
         "similarity": None,
+        "deleted_by": None,
+        "deleted_since": None,
     }
 
 

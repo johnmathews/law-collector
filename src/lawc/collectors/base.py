@@ -370,6 +370,31 @@ KEEPABLE = frozenset(
 """The fields of an expression that `NormalizedDocument.unstated` may name, beside `TEXT`."""
 
 
+class ReadAgain(BaseModel):
+    """What the law changed since the published version before, when an older reader read that.
+
+    Publishing compares a new version with the published text, and then a part of the
+    differences is the reader's (`lawc.pipeline.read_again`)."""
+
+    model_config = _FROZEN
+
+    expression_id: int
+    text: str
+    """A hash of the published text that this was worked out with."""
+    unchanged: tuple[str, ...]
+    """The paths of the new version that the version before has already."""
+    gone: tuple[str, ...]
+    """The paths of the published text whose provision the law changed or took away, or may
+    have."""
+    removed: tuple[str, ...] = ()
+    """Those of `gone` whose removal tells what the law did: it took the provision away, or
+    no other event says what became of it."""
+    already_shown: int = 0
+    """How many provisions of the new version the law changed to what was published there."""
+    unclear: int = 0
+    """How many of `gone` only may have."""
+
+
 class NormalizedDocument(BaseModel):
     """What `parse` returns: one expression of one work, with its provisions in order.
 
@@ -384,6 +409,12 @@ class NormalizedDocument(BaseModel):
     value is the first of a list that may be short, so the earlier date stays.
     `expression.valid_from` (with `source_declared`) follows it. `expression.text` keeps a
     published text that was read from a file of another format.
+
+    `remarks` say what the reader decided and a person should look at, each a kind, a colon and
+    the place: the run's stats count each kind and the log names the document. They are not
+    published.
+
+    `before` is set in staging, never by `parse` (`lawc.pipeline.read_again`).
     """
 
     model_config = _FROZEN
@@ -392,6 +423,8 @@ class NormalizedDocument(BaseModel):
     expression: NormalizedExpression
     provisions: tuple[NormalizedProvision, ...]
     unstated: tuple[str, ...] = Field(default=(), exclude_if=lambda names: not names)
+    remarks: tuple[str, ...] = Field(default=(), exclude_if=lambda remarks: not remarks)
+    before: ReadAgain | None = Field(default=None, exclude_if=lambda before: before is None)
 
     @field_validator("unstated")
     @classmethod
@@ -420,6 +453,13 @@ class NormalizedDocument(BaseModel):
 
 INTEGRITY_KEY = "integrity"
 """The key of `NormalizedExpression.metadata` the run sets from the raw snapshot's integrity."""
+
+
+DELETED_KEY = "deleted"
+"""The key of `NormalizedExpression.metadata` for the provisions that a later act deleted, in
+a source that says so (eu_cellar): the act's number in the source by the provision's path. The
+text of such a provision is a line that says so. Empty when the file has none; without the key
+nobody has looked."""
 
 
 def with_integrity(document: NormalizedDocument, raw: RawSnapshot) -> NormalizedDocument:
@@ -802,6 +842,18 @@ class DescribesFromStorage(Protocol):
 
     def stored_snapshot_ref(self, ref: DocRef, body: bytes) -> DocRef:
         """The reference as a fetch of this stored file would have left it."""
+        ...
+
+
+@runtime_checkable
+class ReadsStoredText(Protocol):
+    """Optional: a collector whose reader gives the provisions of a stored file without its
+    reference. Then a new version is not announced with changes that only the reader made
+    (`lawc.pipeline.read_again`)."""
+
+    def stored_provisions(self, body: bytes) -> Sequence[NormalizedProvision]:
+        """The provisions as `parse` gives them. Pure, as `parse` is; ParseError for a file
+        that it refuses."""
         ...
 
 

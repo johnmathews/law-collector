@@ -175,7 +175,7 @@ async def test_a_works_document_carries_the_work_version_provisions_and_provenan
         *(f"/Artikel{n}" for n in range(1, 8)),
     ]
     first = body["provisions"][0]
-    assert set(first) == {"path", "number", "heading", "text", "sha256"}
+    assert set(first) == {"path", "number", "heading", "text", "sha256", "deleted_by"}
     assert first["number"] is None and first["heading"] is None
     assert len(first["sha256"]) == 64
     assert body["unapplied_effects"] == []

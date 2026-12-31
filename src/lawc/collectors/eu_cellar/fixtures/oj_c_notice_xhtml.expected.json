@@ -127,6 +127,7 @@
     "expression.metadata.format",
     "expression.metadata.schema_file",
     "expression.metadata.consolidation_period",
+    "expression.metadata.deleted",
     "expression.valid_to"
   ]
 }

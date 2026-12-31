@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§5: [the mark](../../tests/collectors/eu_cellar/test_cellar_xhtml.py)); on 2026-12-30 (§3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py); §4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py)); before that §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§5: [the mark](../../tests/collectors/eu_cellar/test_cellar_xhtml.py), [deletions](../../tests/collectors/eu_cellar/test_cellar_deleted.py)); on 2026-12-30 (§3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py); §4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py)); before that §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -667,6 +667,9 @@ is `<CELLAR work id>.<language>`.
   Its URL holds the whole query, so the works it describes are read from there. An answer is used
   only while today's query for the same works is the same text: after a change of
   `metadata_query`, older documents cannot be corrected this way and are refused by name.
+- **All versions of a law go in one correction,** those that read the same too: they get the list of
+  what is deleted (`deleted`, §5), and without the list of the version before, the API cannot
+  say since when an article is deleted.
 - **The format** is the one of the stored file, as for a re-parse (§4.2): a document that fell back
   to XHTML stays XHTML.
 
@@ -793,7 +796,7 @@ grouped into series (below).
 | `authoritative` | **true** for an OJ act and a sector-3 act: the Official Journal is the publication with legal force, and since 1 July 2013 its electronic edition is the authentic one (Regulation (EU) No 216/2013 on the electronic publication of the Official Journal). **False** for a consolidation, which has no legal value (F17). True or not, the text served is the Formex or XHTML rendering; the authentic edition is the OJ's signed PDF, which `authentic_url` names |
 | `authentic_url` | the OJ PDF through ELI, `<ELI of the act as published>/<language>/pdf` (for a consolidation, its base act's); a link, never requested |
 | `source_format`, `schema_version` | `formex` and `formex-01` to `formex-06` (the family of the schema file the main XML declares), or `xhtml` and `xhtml` |
-| `metadata` | `schema_file` (the full Formex schema name); for a consolidation also which one it is: `cellar`, `celex` (`02016R0679-20160504`), `eli`, `consolidation_number`, `consolidation_date`, `date_document`, `dates_entry_into_force`, `amending_acts` (the CELEX of every act it merges, besides the base act) and the `consolidation_period` Formex states |
+| `metadata` | `schema_file` (the full Formex schema name); for a consolidation also `deleted` (what a later act deleted, below) and which one it is: `cellar`, `celex` (`02016R0679-20160504`), `eli`, `consolidation_number`, `consolidation_date`, `date_document`, `dates_entry_into_force`, `amending_acts` (the CELEX of every act it merges, besides the base act) and the `consolidation_period` Formex states |
 
 **Consolidation series.** CELLAR makes every consolidated version a work of its own,
 with its own UUID. law-collector groups them by base act: all consolidations of
@@ -864,9 +867,11 @@ Text is one line per paragraph, list item, table row and title line. Inline mark
 continues the line; numbers of paragraphs and points stay in front, also when a point of
 its own or a dash comes first (`2. (a) ...`). A number has a line of its own before a table,
 and when its point or paragraph ends without text (a picture) before the next number (W57);
-table cells are joined with ` | `; quotation marks are restored from `QUOT.START`/`QUOT.END`. A mark whose
+table cells are joined with ` | `, each at the place of its column, so an empty cell stays empty
+(`a | | b`) and only those behind the last text go; quotation marks are restored from `QUOT.START`/`QUOT.END`. A mark whose
 `CODE` names no character XML allows becomes `"`: the French Directive 2005/36/EC has one
-closing mark with code `00` (seen 2026-12-27). Footnotes
+closing mark with code `00` (seen 2026-12-27). The data that a file holds about
+itself (`BIB.INSTANCE`, `FAM.COMP`, `INFO.CONSLEG` and their like) is never text. Footnotes
 are taken out of the running text and follow the provision's text as `note <n>: <text>`:
 first those of its heading, then those of its text, its table cells and its notes (W57).
 In XHTML the consolidation markers (`►B`, `►M1`, `◄`) and the page furniture (the OJ
@@ -893,6 +898,49 @@ and `^` get this meaning inside formulas only.
 What the reader does not know keeps its text and shows its name in square brackets (`[IE]`),
 with a line in the log. So does a fraction of another form, and a root or bar whose reach is
 not clear: 79 places in some 35,000 formulas of the stored files.
+
+**What a later act deleted (W86).** A consolidated Formex file keeps a deleted passage with its
+text, between two processing instructions that name the act:
+`<?CLG.MDFO ID="O028001M006000" ACTION="DELETED" ACTIVE.DOC="32025D1096" ...?>` and
+`<?CLG.MDFC IDREF="O028001M006000"?>` (`changes.py`).
+
+| What is deleted | What the text has |
+| --- | --- |
+| an article, recital or annex | its number, and one line in the text's language: "Deleted by Council Decision (CFSP) 2025/1096", "Geschrapt bij ...", "Gestrichen durch ...", "Supprimé par ...". Its title only when that is still in force |
+| one whose number is in use again | only the new one, on the path of the old one |
+| a paragraph, point, row, value or word | nothing: the numbers around it show the gap |
+| a note | nothing, unless text in force refers to it |
+
+- **The act's name** is the start of its title in the same file, up to its number. The act's own
+  number can also stand in brackets at the end: "Decision of the EEA Joint Committee No 225/2025
+  ... [2026/41]". Where the title has the act's own number in neither place (a decision without
+  one, most corrigenda and agreements), the line has the CELEX number.
+- **As data:** the expression's metadata has `deleted`, the CELEX number of the act by the
+  provision's path. It is empty when nothing is deleted. A file that says nothing of changes
+  (XHTML, and every text that is no consolidation) has no such key.
+- **A deletion that begins in one element and ends in another** takes only what is between the marks.
+- **A change inside a deletion** is in force only when a later act filled the place: its mark
+  stands in the same element as the deletion, and it is later. The mark's id begins with the step of
+  the consolidation (`028`); within a step the file's list of acts decides. A deeper mark
+  changed a word of what is gone.
+- **A corrigendum counts from the act that it corrects,** by the first step of that act, also one
+  that deletes. Only when
+  that is later than the deletion can it fill the place. When the file does not say where the act
+  stands, the text stays deleted. Each corrigendum in a deletion is a remark of the document: the run
+  counts them (`stats.remarks`) and the log names the place, for a person to look at. Those of an
+  unknown act, and of an act with several steps, are counted apart.
+- **The act of a unit deleted in pieces** is that of the last piece to go. A piece deleted twice
+  went with its first deletion.
+- **Paths.** Articles of one number that followed each other in time share one path, so deleting
+  one, or using its number again, moves no other. Two that were in force together keep two paths
+  (`art_5`, `art_5@2`). A unit came with the mark around it, or later with the mark that gave it its
+  number: Annex 6 that became Annex 5 follows the deleted Annex 5.
+- **Refused, because nobody can tell:** a deletion that never ends, a mark of an unknown kind or
+  without a step where the order matters, a later act that changed all of a deleted passage
+  from inside, and an act that fills a place in the step of a deletion whose act the file's list
+  does not name. Several later acts that together changed all of a passage are a remark.
+- The other marks (`REPLACED`, `INSERTED`, `RENUMBERED`, `REPEALED`) hold the text in force, and
+  change nothing.
 
 **Schema versions.** `source.toml` lists `formex-01` to `formex-06` and `xhtml`. The Formex schema file changes with each minor release
 (`formex-05.55-20141201`, `formex-06.02.3-20250123`, `formex-06.02.4-20260721` were all
@@ -1112,9 +1160,12 @@ refused both consolidations.
 - In a formula, a bar above two letters is shown as `AB^—`, as its reach is not clear. A document
   with more than about 140 roots inside each other is refused; the deepest stored formula has 13
   levels.
+- An article whose label was changed can keep the old and the new number in one label; the first
+  one counts.
+- The cells of a table row are shown in the order of the file, also where their column numbers go
+  back.
 - Documents published before W60 keep their text until they are read again: signs of formulas
   and quotation marks in front of a point's number are missing there.
-- A consolidated agreement (`CONS.OTH`) starts with some of its metadata as text (13 files).
 - Images are not text. A formula, a character the OJ typesets as an image (the
   consolidation of Regulation (EU) No 36/2012 has 696 such inline references) or a
   figure is an `INCL.ELEMENT` pointing at a TIFF in the ZIP; the text has nothing in its
@@ -1143,6 +1194,10 @@ reference's `hints`, as discovery builds it):
 | `xhtml_decision_with_agreement_en` | Decision 2006/914/EC, `32006D0914`, English XHTML of three documents: the decision, the agreement with Norway (`doc_1`) and its annex (`anx_1`) |
 | `xhtml_zip_decision_with_agreement_nl` | Decision 2010/652/EU, `32010D0652`, Dutch XHTML in a ZIP of two files: the decision (`txt`) and the agreement with Norway (`doc_1`) |
 | `swapped_names_consolidation_en` | `02009R0403-20150730`, a consolidation (`formex-05`) in a ZIP whose description sheet and act carry each other's names: 6 recitals, 2 articles and an annex |
+| `deleted_annex_consolidation_en` | `02003R1216-20070305`, a consolidation (`formex-04`) in which a later act deleted Annex III, and a table with empty cells in its first column |
+
+`deleted_annex_consolidation_en` was added on 2026-12-31 (W86) from a copy of the stored file without its
+pictures. Its reference is rebuilt from the published document.
 
 `swapped_names_consolidation_en` was added on 2026-12-28 (W56) from the file and the
 reference that the consolidated backfill stored that night. Two more real ZIPs with wrong

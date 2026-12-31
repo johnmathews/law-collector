@@ -9,6 +9,8 @@ test also proves that nothing is asked from the EU.
 
 import io
 import json
+import re
+import zipfile
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -25,6 +27,7 @@ from sqlalchemy.pool import NullPool
 from lawc import cli
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.base import (
+    DELETED_KEY,
     NormalizedDocument,
     NormalizedExpression,
     ParseError,
@@ -619,6 +622,97 @@ async def test_one_version_of_a_series_is_corrected_with_its_own_fields(
     assert await library.texts(first) == library.today(first)
     assert await library.texts(second) == untouched
     assert await library.fields() == fields
+
+
+DELETED = ("Deleted by 32026R0001", "32026R0001")
+
+
+def without_article_97(kit: "type[Kit]") -> bytes:
+    """The GDPR as if a later act had deleted its Article 97 (invented)."""
+    source = zipfile.ZipFile(
+        io.BytesIO((kit.fixtures / "gdpr_consolidated_en.raw.zip").read_bytes())
+    )
+    begin = b'<?CLG.MDFO ID="O1" IDREF="C1" ACTION="DELETED" ACTIVE.DOC="32026R0001"?>'
+    end = b'<?CLG.MDFC ID="C1" IDREF="O1"?>'
+    article = re.compile(rb'<ARTICLE IDENTIFIER="097">.*?</ARTICLE>', re.DOTALL)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name in source.namelist():
+            data = article.sub(lambda found: begin + found[0] + end, source.read(name))
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def from_before(document: NormalizedDocument) -> NormalizedDocument:
+    """Another reading of the same file, without a list of deleted articles."""
+    metadata = {k: v for k, v in document.expression.metadata.items() if k != DELETED_KEY}
+    return document.model_copy(
+        update={
+            "expression": document.expression.model_copy(update={"metadata": metadata}),
+            "provisions": tuple(
+                p.model_copy(update={"text": "The Commission shall report."})
+                if p.path == "art_97"
+                else p
+                for p in document.provisions
+            ),
+        }
+    )
+
+
+@pytest.fixture
+async def two_versions(
+    library: Library, kit: "type[Kit]", monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, str]:
+    """Two versions of the GDPR with the deletion: the first in another reading, the second in
+    today's."""
+    monkeypatch.setitem(globals(), "misread", from_before)
+    uuids = ["5f2552c2-cc45-11e6-ad7c-01aa75ed71a1", "d0d0d0d0-0000-4000-8000-000000000679"]
+    second = {
+        "celex": ["02016R0679-20261201"],
+        "date_consolidated": ["2026-12-01"],
+        "id_document": ["celex:02016R0679-20261201", "consolidation:2016R0679/20261201"],
+    }
+    first_name, second_name = (f"{uuid}.en" for uuid in uuids)
+    day = DAY + timedelta(days=1)
+    for uuid, changed in zip(uuids, ({}, second), strict=True):
+        metadata: dict[str, list[str]] = {"format": ["ENG|fmx4"], **changed}
+        library.api.rows = rows(kit, uuid, "gdpr_consolidated_en", **metadata)
+        library.api.sweeps[(f"{day}T00:00:00+00:00", kit.first)] = kit.sweep_rows([uuid])
+        library.api.files[(uuid, "ENG", "fmx4")] = without_article_97(kit)
+        library.run_id = await library.collect(
+            day=day, broken=frozenset({first_name}), verdicts=Published()
+        )
+        day += timedelta(days=1)
+    return first_name, second_name
+
+
+async def test_the_next_version_does_not_announce_an_old_deletion_as_new(
+    library: Library, two_versions: tuple[str, str]
+) -> None:
+    found = [
+        (e.kind.value, e.details["path"], e.details["correction"], e.details["deleted_by"])
+        for e in await library.events(library.run_id)
+    ]
+
+    assert found == [("modified", "art_97", True, DELETED[1])]
+
+
+async def test_a_correction_brings_the_list_of_deletions(
+    library: Library, two_versions: tuple[str, str]
+) -> None:
+    first = f"Expression {two_versions[0]}"
+    before = await library.fields()
+    assert DELETED_KEY not in before[first]["source_metadata"]
+
+    outcome = await library.correct_and_release(two_versions[0])
+
+    after = await library.fields()
+    assert (await library.stats(outcome.run.run_id))[CORRECTS]["kept"] == {}
+    assert after[first]["source_metadata"].pop(DELETED_KEY) == {"art_97": DELETED[1]}
+    assert after == before
+    assert dict(await library.texts(two_versions[0]))["art_97"] == DELETED[0]
+    [event] = await library.events(outcome.run.run_id)
+    assert (event.details["correction"], event.details["deleted_by"]) == (True, DELETED[1])
 
 
 async def test_a_document_with_only_a_newer_answer_is_refused(

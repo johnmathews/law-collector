@@ -31,12 +31,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import lawc.collectors
 from lawc.collectors.base import (
+    DELETED_KEY,
     INTEGRITY_KEY,
     KEEPABLE,
     TEXT,
     Alias,
     NormalizedDocument,
     NormalizedExpression,
+    ReadAgain,
 )
 from lawc.collectors.source_config import load_source_config
 from lawc.db.models import (
@@ -54,6 +56,7 @@ from lawc.db.models import (
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.db.repository import expression_not_tombstoned
 from lawc.pipeline.align import AlignedProvision, ChangeOp, ProvisionItem, align, provision_items
+from lawc.pipeline.read_again import only_the_reader, text_of
 from lawc.pipeline.staging import StagedDocument, StagedEntry, StagedWithdrawal
 from lawc.pipeline.verdicts import CORRECTS, ChangeSummary, RunFacts
 
@@ -563,7 +566,14 @@ class Applier:
             following = self._fresh[follower.id]
             self._retract(follower, following)
             new_work = new_work or (following.base_id is None and following.new_work)
-        self._announce(expression, predecessor, ops, old, new_ids, new_work=new_work)
+        again = entry.document.before
+        if again is not None and (
+            predecessor is None
+            or again.expression_id != predecessor.id
+            or again.text != text_of(linked.item for linked in old)
+        ):
+            again = None  # it follows another version by now, or that one was corrected
+        self._announce(expression, predecessor, ops, old, new_ids, new_work=new_work, again=again)
         if follower is not None:
             linked = await self._linked(follower.id)
             base = await self._linked(expression.id)
@@ -589,9 +599,11 @@ class Applier:
         new_ids: dict[str, tuple[int, int]],
         *,
         new_work: bool,
+        again: ReadAgain | None = None,
     ) -> None:
         """Count `expression` as current text and emit its events: `added` without a
-        predecessor, else one per provision that differs from it."""
+        predecessor, else one per provision that differs from it. A difference that
+        is not the law's, as `again` tells, is a correction."""
         work_id = expression.work_id
         if predecessor is None:
             if not new_work:
@@ -618,7 +630,11 @@ class Applier:
         if changed:
             self.changes.changed += 1
             self.changes.mark_changed(work_id)
-            self._provision_events(ops, old, new_ids, expression, predecessor.id, correction=False)
+
+            def correction(op: AlignedProvision) -> bool:
+                return again is not None and only_the_reader(op, again)
+
+            self._provision_events(ops, old, new_ids, expression, predecessor.id, correction)
 
     async def _demote(self, current: Expression, fresh: _Fresh) -> Expression | None:
         """Make `current`, which this run made current, history: drop its pending events
@@ -708,7 +724,7 @@ class Applier:
         self.changes.corrections += 1
         self.changes.changed += 1
         self.changes.mark_changed(existing.work_id)
-        self._provision_events(ops, old, new_ids, existing, existing.id, correction=True)
+        self._provision_events(ops, old, new_ids, existing, existing.id, lambda _: True)
         return True
 
     def _keep_unstated(
@@ -865,20 +881,22 @@ class Applier:
         new_ids: dict[str, tuple[int, int]],
         expression: Expression,
         previous_expression_id: int,
-        *,
-        correction: bool,
+        correction: Callable[[AlignedProvision], bool],
     ) -> None:
         old_by_path = {linked.item.path: linked for linked in old}
-        common = {
+        deleted = expression.source_metadata.get(DELETED_KEY) or {}
+        about = {
             "scope": "provision",
             "language": expression.language,
             "valid_from": expression.valid_from.isoformat(),
             "expression_native_id": expression.native_id,
-            "correction": correction,
         }
-        for op in ops:
+        # What goes is told first: a provision that takes the path of a removed one is then not
+        # lost by a client that keeps the text by path.
+        for op in sorted(ops, key=lambda op: op.new is not None):
             if op.op is ChangeOp.UNCHANGED:
                 continue
+            common = {**about, "correction": correction(op)}
             previous = old_by_path[op.old.path] if op.old is not None else None
             if op.new is None:  # removed
                 if previous is None or op.old is None:  # pragma: no cover - align sets old
@@ -898,6 +916,8 @@ class Applier:
                 continue
             provision_id, version_id = new_ids[op.new.path]
             details: dict[str, Any] = {**common, "path": op.new.path, "number": op.new.number}
+            if act := deleted.get(op.new.path):
+                details["deleted_by"] = act
             if op.old is not None:
                 details["previous_path"] = op.old.path
                 details["previous_number"] = op.old.number

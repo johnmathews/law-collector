@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([marks](../tests/health/test_health_triage.py)); 2026-12-30 ([left out](../tests/pipeline/test_apply_unstated.py)); 2026-12-29 ([holds](../tests/pipeline/test_verdicts.py), [refusals](../tests/runs/test_refused_documents.py), [e2e](../tests/e2e/test_no_false_changes.py), [restores](../tests/pipeline/test_apply_restore.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([marks](../tests/health/test_health_triage.py), [reader](../tests/pipeline/test_read_again.py)); 2026-12-30 ([left out](../tests/pipeline/test_apply_unstated.py)); before ([holds](../tests/pipeline/test_verdicts.py), [refusals](../tests/runs/test_refused_documents.py), [e2e](../tests/e2e/test_no_false_changes.py), [restores](../tests/pipeline/test_apply_restore.py), [memory](../tests/pipeline/test_publish_memory.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -100,12 +100,12 @@ one list first. Now:
   and an item that cannot be applied still quarantines the run.
 
 What still grows with the run is that small per-change state, and the pending events
-above all. Each holds ids and a `details` dict, never provision text: about 0.8 kB per
-provision event (measured), one `added` per new work, and one event per changed
+above all. Each holds ids and a `details` dict, never provision text: up to 2.3 kB per
+provision event (measured on 2026-12-31), one `added` per new work, and one event per changed
 provision of a new version. A daily run's few thousand events are a few MB. A backfill
 whose window holds many versions of each work emits one event per changed provision of
-every version, so collect a large history in windows: a million events would take about
-800 MB. `tests/pipeline/test_publish_memory.py` publishes runs of 8 and 80 documents,
+every version, so collect a large history in windows: a million events would take
+about 2.3 GB. `tests/pipeline/test_publish_memory.py` publishes runs of 8 and 80 documents,
 each with 40 provisions of 1.5 kB, and compares the heap's peaks (tracemalloc): before
 W26 they were 1.41 MB and 8.26 MB; now they are 0.78 MB and 0.87 MB.
 
@@ -305,6 +305,18 @@ jurisdiction, metadata) alone: they follow the current text, not an old version'
   nothing precedes it; otherwise the earlier one takes it). The pending events of the
   run's later versions in the language move after the earlier one's, so the feed lists
   them by start date.
+- **A reader that changed** (W86). A new version is read by today's reader, the published one
+  before it perhaps by an older one. Not every difference is then a change of the law. So
+  staging reads the file of the version before again and keeps what it found with the staged
+  document (`before`; `lawc.pipeline.read_again`): one hash of the whole published text, and the
+  paths that did not change, those that did and those that the law took away. A difference that the
+  second reading has already gets `correction: true`. One that it does not have, or has only in
+  part, stays a change. So does one where nobody can say whether the law or the reader made it, and
+  every difference when the file cannot be read again, for whatever reason. A removal is a change
+  only when the law took the provision away or no other event tells what it did.
+  `stats.read_again` counts what is unclear or unread, and what the law changed to words that were
+  published already (`already_shown`), which has no event. When the published text changed after staging, the second reading is not used. It works for
+  a source whose collector has `stored_provisions` (`eu_cellar`), in every kind of run.
 - **Two versions of one date in one run** (BWB's `_0` and its correction `_1`): the
   newer, retrieved later (on a tie, staged later), is the current one and is diffed
   against the version current before the run; the older is history. Staged order does
@@ -418,12 +430,13 @@ holds what the columns do not:
 | `path`, `number` | provision events | the provision's path and number (the old ones for `removed`) |
 | `previous_path`, `previous_number` | `modified`, `renumbered` | the old path and number (`previous_path` equals `path` for a renumbering in place) |
 | `text_changed`, `similarity` | `renumbered` | whether heading or text changed too; the content ratio (1.0 for an exact move) |
-| `correction` | provision events | true when an expression's own text was corrected in place, by the source or by reading its file again, else false |
+| `correction` | provision events | true when an expression's own text was corrected in place, by the source or by reading its file again, and for a difference with the version before that only the reader made (section 3); else false |
+| `deleted_by` | `added`, `modified`, `renumbered` | the act that deleted the provision, when the expression's metadata names one for its path (`deleted`); absent otherwise |
 | `reason`, `note` | `withdrawn` | `source_withdrawn` or `takedown`, and the source's remark |
 | `restored` | `added` of a restored work | true; absent from every other event |
 
-Events are written in staged order: per document, the new text's provisions in document
-order, then the removed ones in old order. `lawc_pipeline_change_events_total{source,
+Events are written in staged order: per document, the removed provisions in their old order,
+then the new text's in document order. `lawc_pipeline_change_events_total{source,
 kind}` counts them and `lawc_pipeline_verdicts_total{source, verdict}` counts judged runs.
 
 ## 7. Withdrawals and tombstones
