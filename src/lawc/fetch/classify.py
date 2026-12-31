@@ -30,11 +30,20 @@ REFUSALS = {
 REFUSED_BY = "a bot check, a login page, or HTTP 401, 402 or 403"
 """Every kind of `blocked` answer, for a message."""
 _WEB_PAGE_BYTES = 1024 * 1024  # how much of a page is searched for a form
-# Each pattern stops at the next `<`: a page of tags that never close would take minutes else.
-_PASSWORD = re.compile(rb"<input\b[^<>]*\btype\s*=\s*[\"']?password\b", re.IGNORECASE)
-_FORM = re.compile(rb"<(?:form|input)\b", re.IGNORECASE)
+_INPUT = re.compile(rb"<input(?=[\s/>])", re.IGNORECASE)
+_FORM = re.compile(rb"<(?:form|input)(?=[\s/>])", re.IGNORECASE)
+_ATTRIBUTE = re.compile(
+    rb"""[\s/]*+(?P<name>[^\s/>][^\s/>=]*+)
+    (?:\s*+=\s*+(?:"(?P<double>[^"]*+)"|'(?P<single>[^']*+)'|(?P<open>["'])|(?P<bare>[^\s>]++))?+)?+""",
+    re.VERBOSE,
+)
 _DECLARATION = re.compile(rb"\s*+<\?[^>]*+>")
-_HTML = re.compile(rb"\s*+<(?:!doctype\s+html|html)\b", re.IGNORECASE)
+_ROOT = re.compile(rb"\s*+<(?:!doctype\s++)?([a-z_][^\s<>/]*+)", re.IGNORECASE)
+_OPENS_A_PAGE = frozenset(
+    b"html head title base link meta style script noscript body header main div center p span br "
+    b"hr h1 h2 h3 h4 h5 h6 font b strong pre img iframe table form".split()
+)
+"""The elements that a page starts with when it leaves out `<html>`; no XML of a source does."""
 _MARKUP = re.compile(rb"<!--|<(?P<end>/?)(?P<name>script|style|title|textarea)\b", re.IGNORECASE)
 _COMMENT_END = re.compile(rb"--!?>")  # `<!-->` is a whole comment: its end can share the dashes
 _IN_PLACE = "in place of a document"
@@ -92,18 +101,38 @@ def _uncommented(page: bytes) -> bytes:
     return b"".join([*kept, page[copied:]])
 
 
-def _starts_as_html(page: bytes) -> bool:
-    """Whether its first tag is one of a web page, after any declaration (`<?xml ...?>`)."""
+def _root(page: bytes) -> bytes | None:
+    """The name in its first tag or its DOCTYPE, after any declaration (`<?xml ...?>`); None
+    for a body that starts with anything else."""
     at = 0
     while (found := _DECLARATION.match(page, at)) is not None:
         at = found.end()
-    return _HTML.match(page, at) is not None
+    first = _ROOT.match(page, at)
+    return None if first is None else first[1].lower()
+
+
+def _asks_for_a_password(page: bytes) -> bool:
+    """Whether it has an `<input type="password">`, read as a browser reads a tag: a quoted value
+    can hold a `>` or name a password, and the first `type` counts. Each byte is read once."""
+    at = 0
+    while (tag := _INPUT.search(page, at)) is not None:
+        at, kind = tag.end(), None
+        while (found := _ATTRIBUTE.match(page, at)) is not None:
+            if found["open"]:
+                return False  # a quote that never ends: a browser shows nothing from here on
+            at = found.end()
+            if kind is None and found["name"].lower() == b"type":
+                kind = found["double"] or found["single"] or (found["bare"] or b"").rstrip(b"/")
+        if kind is not None and kind.lower() == b"password":
+            return True
+    return False
 
 
 def _challenge_page(headers: httpx2.Headers, body: bytes) -> str | None:
     head = _readable(headers, body[:SNIFF_BYTES])
-    if "html" not in headers.get("content-type", "").lower() and not _starts_as_html(
-        _uncommented(head)
+    if (
+        "html" not in headers.get("content-type", "").lower()
+        and _root(_uncommented(head)) != b"html"
     ):
         return None
     match = _TITLE.search(head)
@@ -128,17 +157,18 @@ def _web_page(
 
     HTML is a web page unless the request asked for it. XHTML can be the document that a request
     asked for, so it is a web page then only with a form; the collector looks at the rest. XML
-    that a portal calls `text/html` is no page."""
+    that a portal calls `text/html` is no page: its root says so."""
     accept = accept.lower()
     if "text/html" in accept or "*/*" in accept:
         return None
     as_html = headers.get("content-type", "").partition(";")[0].strip().lower() == "text/html"
     page = _uncommented(_readable(headers, body[:_WEB_PAGE_BYTES]))
-    if not _starts_as_html(page) and not (as_html and _DECLARATION.match(page) is None):
+    root = _root(page)
+    if root != b"html" and not (as_html and (root is None or root in _OPENS_A_PAGE)):
         return None
     if "xhtml" in accept and not as_html and not _FORM.search(page):
         return None
-    if _PASSWORD.search(page):
+    if _asks_for_a_password(page):
         return FetchOutcome.BLOCKED, f"HTTP {status} with a login page"
     found = _TITLE.search(page)
     title = _shown(found.group(1)) if found is not None else ""

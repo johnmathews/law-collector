@@ -110,6 +110,7 @@ from lawc.runs.cancel import RunCancelledError
 from lawc.runs.failures import (
     BLANK_FIELD,
     PARSE_STAGES,
+    READ_STAGES,
     REFUSALS,
     TOO_LARGE,
     UNKNOWN_SCHEMA,
@@ -355,8 +356,8 @@ class _Tally:
     collector: BaseCollector | None = None
     """Of the document at hand: it says which version a reference is."""
     set_aside: Counter[str] = field(default_factory=Counter)
-    """The failed requests for documents that came all the same, in another format, or that ended
-    in a web page: they say nothing about what the source lacks (`Signals.transient`)."""
+    """The failed requests that were not a document's last one, and the last one too when that was
+    a web page: they say nothing about what the source lacks (`Signals.transient`)."""
     no_such_file: int = 0
     """The failed downloads that a working portal answered with `NO_SUCH_FILE`."""
     blanks: dict[str, list[int]] = field(default_factory=dict)
@@ -410,7 +411,7 @@ class _Tally:
                 }
             )
         if (
-            stage in PARSE_STAGES
+            stage in READ_STAGES
             and raw_sha256 is not None
             and len(self.failed_snapshots) < MAX_FAILED_SNAPSHOTS
         ):
@@ -427,8 +428,14 @@ class _Tally:
         ):
             self.failed_versions.append(missing.as_json())
 
-    def _set_aside(self, collector: BaseCollector, before: Counter[str]) -> None:
-        for name, count in (collector.http.outcomes - before).items():
+    def _set_aside(
+        self, collector: BaseCollector, before: Counter[str], *, but: FetchOutcome | None = None
+    ) -> None:
+        """Set aside the document's failed requests since `before`, all `but` its last one."""
+        answers = collector.http.outcomes - before
+        if but is not None:
+            answers[but.value] -= 1
+        for name, count in (+answers).items():
             if not FetchOutcome(name).is_success:
                 self.set_aside[name] += count
 
@@ -570,6 +577,7 @@ class _Tally:
                 self._set_aside(collector, before)
                 self.fail(WEB_PAGE, error.ref or ref, str(error))
                 return
+            self._set_aside(collector, before, but=result.outcome)
             self.fail("fetch", error.ref or ref, str(error))
             self.no_such_file += result.status in NO_SUCH_FILE
             if result.outcome is FetchOutcome.BLOCKED:  # the host is closed: stop at once

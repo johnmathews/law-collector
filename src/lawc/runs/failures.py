@@ -26,6 +26,9 @@ TOO_LARGE = "too_large"
 counts, and a refusal here."""
 WEB_PAGE = "web_page"
 """A page for people came in place of the document. No refusal: the next answer can be good."""
+READ_STAGES = PARSE_STAGES | {WEB_PAGE}
+"""Where a reader can refuse a stored file, which `lawc reparse` then reads again. A web page that
+the fetch layer knew has no stored file."""
 BLANK_FIELD, UNKNOWN_SCHEMA = "blank_field", "schema_drift"
 """What only a look-back refuses: a document that would keep the whole run back."""
 REFUSALS = PARSE_STAGES | {TOO_LARGE, BLANK_FIELD, UNKNOWN_SCHEMA}

@@ -193,10 +193,28 @@ def test_an_xhtml_page_without_a_form_is_for_the_collector_to_judge(
     assert _classify(200, headers, page) is FetchOutcome.ERROR
 
 
-@pytest.mark.parametrize("start", [b'<?xml version="1.0"?>', b'\n<?xml version="1.0"?><!-- a -->'])
+@pytest.mark.parametrize(
+    "start",
+    [
+        b'<?xml version="1.0"?>',
+        b'\n<?xml version="1.0"?><!-- a -->',
+        b"",
+        b"<!-- a -->\n",
+        b"\xef\xbb\xbf",
+        b'<!DOCTYPE toestand SYSTEM "a.dtd">\n',
+    ],
+)
 def test_xml_that_is_sent_as_html_is_no_web_page(start: bytes) -> None:
     body = start + b"<toestand><form>Formulier</form></toestand>"
     assert _classify(200, HTML, body) is FetchOutcome.OK
+
+
+@pytest.mark.parametrize(
+    "body", [b"<title>Error</title>", b"<body>Back soon", b"\n<H1>Error</H1>", b"Back soon", b""]
+)
+def test_html_without_its_first_tag_is_a_web_page_too(body: bytes) -> None:
+    """The tag `<html>` can be left out. No law starts with these, or has no tag at all."""
+    assert _classify(200, HTML, body) is FetchOutcome.ERROR
 
 
 @pytest.mark.parametrize(
@@ -247,6 +265,40 @@ def test_a_comment_that_never_ends_hides_nothing() -> None:
     assert _classify(200, HTML, page) is FetchOutcome.BLOCKED
 
 
+@pytest.mark.parametrize(
+    "tag",
+    [
+        b'<input onkeyup="if (a > b) go()" type="password">',
+        b"<input title='a > b' value=x/y type=password>",
+        b'<input value="<" type="password">',
+        b"<input/type=password/>",
+        b"<input required\n type\n=\n'PassWord'>",
+        b'<input a="1"type="password">',
+        b'<input type="text"><input value=\'"\' type=password>',
+    ],
+)
+def test_a_password_field_is_found_as_a_browser_finds_it(tag: bytes) -> None:
+    page = b"<html><body>" + tag + b"</body></html>"
+    assert _classify(200, HTML, page) is FetchOutcome.BLOCKED
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        b'<input type="text" data-type="password">',
+        b'<input placeholder="type=password">',
+        b"<input type=text title=' type=\"password\" '>",
+        b"<input type=text type=password>",  # the first one counts
+        b'<input type="text" name="password">',
+        b"<input-field type=password>",
+        b"<input type=>password",
+    ],
+)
+def test_a_field_that_only_mentions_a_password_closes_no_portal(tag: bytes) -> None:
+    page = b"<html><body>" + tag + b"</body></html>"
+    assert _classify(200, HTML, page) is FetchOutcome.ERROR
+
+
 def test_a_password_field_in_a_comment_closes_no_portal() -> None:
     page = b"<html><script>a</script><!-- <input type=password> --><p>Back soon</p></html>"
     assert _classify(200, HTML, page) is FetchOutcome.ERROR
@@ -273,6 +325,12 @@ def test_a_title_is_cut_short_and_cannot_end_a_sentence_of_ours() -> None:
         *(b"<input ", b"<input type ", b"<title ", b"<title>", b"<form "),
         *(
             b"<input type=" + b" " * 99,
+            b'<input a="',
+            b"<input a='",
+            b"<input a=\"' ",
+            b"<input a=b ",
+            b"<input a ",
+            b"<input//",
             b"<!-- ",
             b"<!-- -->",
             b"<a <!-- ",

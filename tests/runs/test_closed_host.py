@@ -189,6 +189,35 @@ async def test_a_page_that_only_the_reader_knows_is_no_drift(
     assert (await texts())[:2] == before
 
 
+@pytest.mark.parametrize(("last", "passing"), [(503, True), (404, False)])
+async def test_a_documents_last_answer_is_the_one_that_counts(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi", last: int, passing: bool
+) -> None:
+    """A 404 for its first format says nothing about a document whose second one gets a 503."""
+    toy_class: Any = toy.collector_class
+    decisions: list[TriageDecision] = []
+
+    class TwoFormats(toy_class):  # type: ignore[misc]
+        async def fetch(self, ref: DocRef) -> RawSnapshot:
+            await self.http.get(f"{ref.url}.first")
+            return await super().fetch(ref)  # type: ignore[no-any-return]
+
+    async def keep(decision: TriageDecision) -> None:
+        decisions.append(decision)
+
+    toy_api.add("A")
+    toy_api.statuses["A"] = last
+    outcome = await run_pipeline(
+        replace(run_env, clock=ManualClock()),
+        replace(toy, collector_class=TwoFormats),
+        verdicts=HealthEvaluator(on_triage=keep),
+    )
+    async with run_env.session_factory() as session:
+        stats = (await session.get_one(Run, outcome.run.run_id)).stats
+    assert stats["outcomes_set_aside"] == {"not_found": 1}
+    assert decisions[-1].transient is passing
+
+
 async def test_a_web_page_in_place_of_a_list_is_passing(
     run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
 ) -> None:

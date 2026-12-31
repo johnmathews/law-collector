@@ -11,7 +11,7 @@ from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
-_FETCH = re.compile(r"\bfetch \w+ for \S+: (?P<reason>.+)", re.DOTALL)
+_FETCH = re.compile(r"fetch \w+ for \S+: (?P<reason>.+)", re.DOTALL)
 _ADDRESS = re.compile(r":? https?://\S+$")
 MAX_QUOTED = 200
 
@@ -28,7 +28,7 @@ def _quoted(reason: str) -> str:
 
 def _without_address(entry: Mapping[str, Any]) -> str:
     text = str(entry.get("reason") or "")
-    found = _FETCH.search(text)
+    found = _FETCH.match(text)  # further on, a page's title can hold the same words
     return _quoted(_ADDRESS.sub("", found["reason"] if found else text))
 
 

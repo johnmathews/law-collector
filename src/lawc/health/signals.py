@@ -175,7 +175,15 @@ class Signals:
         404/410, and no document failed a hash or host check. A document that ended in a web
         page counts as that alone, also when its download went well and a reader knew the page.
         A 404 for one format counts only when the document came in no other."""
-        passing = self.transient_outcomes + self.web_page_documents
+        return self._outnumber(self.transient_outcomes + self.web_page_documents)
+
+    @property
+    def failed_in_passing(self) -> bool:
+        """The same for a run that failed: a document that ended in a web page did not end the
+        run, so it does not count. An answer to a list does."""
+        return self._outnumber(self.transient_outcomes)
+
+    def _outnumber(self, passing: int) -> bool:
         return self.integrity_failures == 0 and passing > max(0, self.persistent_outcomes)
 
     @property

@@ -59,6 +59,36 @@ def test_web_pages_are_passing_whoever_knows_them(
     assert triage(assessment, review).transient
 
 
+@pytest.mark.parametrize("listed", ["a bug", "a web page"])
+def test_a_web_page_hides_no_crash_of_the_collector(
+    make_review: "MakeReview", make_stats: "MakeStats", listed: str
+) -> None:
+    """The list has a new layout, and one of ten documents ended in a page. Only an answer to
+    the list itself makes the failed run a passing one."""
+    outcomes = {"ok": 10, "error": 1} if listed == "a bug" else {"ok": 9, "error": 2}
+    stats = make_stats(documents=9, failures={"web_page": 1}, outcomes=outcomes)
+    stats |= {"web_pages": 1, "outcomes_set_aside": {"error": 1}}
+    review = make_review(
+        parsed=9,
+        failed=1,
+        status=RunStatus.FAILED,
+        error="CollectorError: the list has a new layout",
+        stats=stats,
+    )
+    decision = triage(assess(review, Baseline()), review)
+    assert (Action.OPEN_INCIDENT in decision.actions) is (listed == "a bug")
+
+
+def test_words_further_on_in_a_reason_are_not_taken_for_ours(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    title = f"no mark of an EU document (title 'fetch error for {URL}: HTTP 403 Forbidden')"
+    stats = make_stats(documents=97, failures={"web_page": 1}, outcomes={"ok": 98})
+    stats |= {"web_pages": 1, "failed_documents": [{"stage": "web_page", "reason": title}]}
+    reason = assess(make_review(parsed=97, stats=stats), Baseline()).verdict.reason
+    assert "such as: no mark of an EU document (title 'fetch error" in reason
+
+
 def test_a_404_for_one_format_is_no_loss_when_the_document_came_in_another(
     make_review: "MakeReview", make_stats: "MakeStats"
 ) -> None:

@@ -17,7 +17,8 @@ staged, judged by the usual rules and published only if publishable.
   in a private registry, so `lawc_fetch_*` on `/metrics` never shows them as requests to
   the source. Pacing runs on a `VirtualClock`: there is no source to be polite to, so
   the replay takes seconds, not the host's pace.
-- **Only run N's parse failures** (`ReparsePlan.wanted`). When `stats.failed_snapshots`
+- **Only run N's parse failures** (`ReparsePlan.wanted`), and with them the stored files that
+  a reader took for a web page: they can be a new format. When `stats.failed_snapshots`
   names every one, exactly those expressions (`selection` `recorded`). Otherwise (a run
   from before W38, or past the cap) by elimination (`key`): every reference except
   those run N staged, those published by run N (`expression.run_id` is N) or with a
@@ -125,6 +126,7 @@ from lawc.fetch.result import Integrity, IntegrityMismatch
 from lawc.pipeline.publish import PublishOutcome
 from lawc.pipeline.service import PipelineOutcome, run_pipeline
 from lawc.pipeline.verdicts import CORRECTS, VerdictProvider
+from lawc.runs.failures import WEB_PAGE
 from lawc.runs.service import (
     MAX_FAILED_SNAPSHOTS,
     PARSE_STAGES,
@@ -260,12 +262,27 @@ def _complete(stats: dict[str, Any], parse_failures: int) -> bool:
     )
 
 
+def _refused_pages(stats: dict[str, Any], parse_failures: int) -> int:
+    """How many files a reader took for a web page: `failed_snapshots` names them too. The web
+    pages that the fetch layer knew were never stored."""
+    snapshots = stats.get("failed_snapshots")
+    named = len(snapshots) if isinstance(snapshots, list) else 0
+    pages = int((stats.get("failures") or {}).get(WEB_PAGE, 0))
+    return min(max(0, named - parse_failures), pages)
+
+
+def _of_a_reader(item: dict[str, Any]) -> bool:
+    """Whether a named failure is a stored file that a reader refused."""
+    stage = item.get("stage")
+    return stage in PARSE_STAGES or (stage == WEB_PAGE and item.get("raw_sha256") is not None)
+
+
 def _other_failures(stats: dict[str, Any]) -> frozenset[str]:
     return frozenset(
         item["expression_native_id"]
         for item in stats.get("failed_documents") or ()
         if isinstance(item, dict)
-        and item.get("stage") not in PARSE_STAGES
+        and not _of_a_reader(item)
         and isinstance(item.get("expression_native_id"), str)
     )
 
@@ -276,7 +293,7 @@ def _recorded(stats: dict[str, Any]) -> dict[str, frozenset[str]]:
         if isinstance(item, list) and len(item) == 2:
             pairs.append((item[0], item[1]))
     for item in stats.get("failed_documents") or ():
-        if isinstance(item, dict) and item.get("stage") in PARSE_STAGES:
+        if isinstance(item, dict) and _of_a_reader(item):
             pairs.append((item.get("expression_native_id"), item.get("raw_sha256")))
     recorded: dict[str, set[str]] = {}
     for expression, sha in pairs:
@@ -288,7 +305,7 @@ def _recorded(stats: dict[str, Any]) -> dict[str, frozenset[str]]:
 def _named(stats: dict[str, Any]) -> dict[str, tuple[str, str | None]]:
     named: dict[str, tuple[str, str | None]] = {}
     for item in stats.get("failed_documents") or ():
-        if not (isinstance(item, dict) and item.get("stage") in PARSE_STAGES):
+        if not (isinstance(item, dict) and _of_a_reader(item)):
             continue
         expression, native_id, url = (
             item.get("expression_native_id"),
@@ -332,10 +349,12 @@ async def _staged_documents(env: RunEnvironment, run_id: int) -> int:
     return (await _staged_counts(env, run_id)).get(StagedItemKind.DOCUMENT, 0)
 
 
-def _carried(stats: dict[str, Any]) -> dict[str, int]:
+def _carried(stats: dict[str, Any], refused_pages: int) -> dict[str, int]:
     """Run N's failure counts at every stage other than parsing (fetch, integrity, ...),
-    from `stats.failures`, as the health rules read them."""
-    failures = stats.get("failures") or {}
+    from `stats.failures`, as the health rules read them, without the pages read again."""
+    failures = dict(stats.get("failures") or {})
+    if refused_pages:
+        failures[WEB_PAGE] -= refused_pages
     return {
         stage: int(count)
         for stage, count in sorted(failures.items())
@@ -348,9 +367,7 @@ def _carried_named(stats: dict[str, Any]) -> tuple[dict[str, Any], ...]:
     return tuple(
         item
         for item in stats.get("failed_documents") or ()
-        if isinstance(item, dict)
-        and isinstance(item.get("stage"), str)
-        and item["stage"] not in PARSE_STAGES
+        if isinstance(item, dict) and isinstance(item.get("stage"), str) and not _of_a_reader(item)
     )
 
 
@@ -596,6 +613,8 @@ async def load_past_run(
         raise ReparseRefusedError(msg)
     failures = stats.get("failures") or {}
     parse_failures = sum(int(failures.get(stage, 0)) for stage in PARSE_STAGES)
+    refused_pages = _refused_pages(stats, parse_failures)
+    parse_failures += refused_pages
     complete = _complete(stats, parse_failures)
     if all_documents:
         _refuse_blocked_for_all(run_id, stats)
@@ -671,7 +690,7 @@ async def load_past_run(
         other_failures=_other_failures(stats),
         named=_named(stats),
         all_documents=all_documents,
-        carried=_carried(stats) if all_documents else {},
+        carried=_carried(stats, refused_pages) if all_documents else {},
         carried_named=_carried_named(stats) if all_documents else (),
         staged_rows=run.parsed_count if all_documents else 0,
         versions=tuple(

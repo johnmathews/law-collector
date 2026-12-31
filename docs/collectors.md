@@ -345,7 +345,7 @@ succeeds.
 | `short`, `start_moved` | only for a run that got too little: what it lacked, or what the source moved on without ([health §4](health.md#4-did-the-run-get-everything)) |
 | `unpublished` | only when some did not come back: the documents that a held, quarantined or failed run had listed, as `count` and up to 1,000 ids under `missing` ([health §4](health.md#4-did-the-run-get-everything)) |
 | `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256`. A character Postgres cannot store is written as `\ufffd` |
-| `failed_snapshots` | every `parse` and `invalid_document` failure, up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
+| `failed_snapshots` | every `parse` and `invalid_document` failure, and each stored file that a reader took for a web page (`web_page`), up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
 | `failed_expressions` | every failure of a document with an `expression_native_id`, up to 10,000: `[expression_native_id, stage, digest]`. The stage is `too_large` for a file over the download limit. The digest is of what was read: the format and the source's description (section 6.5) |
 | `failed_versions` | the same failures, up to 10,000, when the collector can say which version it is (`version_of`): `[expression_native_id, native_id, language, valid_from, name, reason]`. Publishing writes them to `missing_version` ([data model §6](data-model.md#6-change-withdrawal-and-quarantine)) |
 | `skipped` | works that discovery left out, per reason. Also for a run that failed in discovery, whose count can be the reason. Only for a collector that counts them (`BaseCollector.skipped`; eu_cellar), so a missing key does not mean none |
@@ -356,7 +356,7 @@ succeeds.
 | `required_fields` | per `health.required_fields` path: `{"blank": n, "total": n}` over parsed documents |
 | `schema_drift` | only when present: `{"undeclared": {version: count}, "declared": [...]}` |
 | `web_pages` | only when one came: the web pages in place of a document or a list, also in the look-back ([fetch layer §4.2](fetch-layer.md#42-a-web-page-in-place-of-a-document)) |
-| `outcomes_set_aside` | of `fetch_outcomes`, the failed requests for documents that came in another format, or that ended in a web page. Triage leaves them out ([health §6](health.md#6-triage)) |
+| `outcomes_set_aside` | of `fetch_outcomes`, the failed requests that were not a document's last one, and the last one too when it brought a web page. Triage leaves them out ([health §6](health.md#6-triage)) |
 | `refused` | only when a portal refused a request: its answer |
 | `closed_host` | only when a host refused a request or was closed: that host. The run's staged documents stay until it is open again |
 | `stopped`, `stopped_host` | only for a run that ended early through no fault of its collector: `lock`, `database` or `pause`, and for a pause the host that asked for it. Triage counts it as passing and runs the source again, except for a backfill: that one waits for `--reuse-run` ([health §6](health.md#6-triage)) |
@@ -393,7 +393,7 @@ checks and the hold) and published only if publishable.
    an unknown run, a run of another source, a run that has not finished or did not
    succeed (its discovery broke off, so it cannot be replayed), a run with no
    window (a daily run: its discovery depends on the day it ran), a run with no `parse`
-   or `invalid_document` failure (without `--all`, section 6.2), and a re-parse
+   or `invalid_document` failure and no stored `web_page` (without `--all`, section 6.2), and a re-parse
    (`stats.reparse_of` set; re-parse the original run instead). Both modes also refuse
    on withdrawals (below). A backfill started without `--route` records the source's
    primary route; when that route cannot backfill, the re-parse uses the collector's
@@ -434,7 +434,8 @@ checks and the hold) and published only if publishable.
    requests takes seconds. Real runs keep their pacing.
 3. **Only run N's parse failures.** The source's collector is wrapped
    (`StoredDocuments`), and its backfill skips withdrawals and yields only run N's
-   `parse` and `invalid_document` failures (`stats.reparse.selection`):
+   `parse` and `invalid_document` failures, and the stored files that a reader took for a
+   web page, so a new format is read once the reader knows it (`stats.reparse.selection`):
    - `recorded`: when `stats.failed_snapshots` names every one (one entry per parse
      failure, under the 10,000 cap), exactly those expressions; the rest count as
      `skipped_not_failed`.
@@ -582,7 +583,7 @@ itself is not touched and stays quarantined (`lawc release` still refuses it).
   replay no longer lists it. A run with no parse failure does **no replay** at all.
 - **Run N's other failures are carried.** A document run N could not fetch, or that
   failed an integrity check (`fetch`, `hash_mismatch`, `host_not_allowed`: every stage
-  of `stats.failures` other than `parse` and `invalid_document`), has nothing staged to
+  of `stats.failures` other than `parse`, `invalid_document` and a stored `web_page`), has nothing staged to
   re-read. Each one comes back as a reference whose fetch fails at its original stage,
   so the new run counts it in `failures`, names it in `failed_documents` (with the work
   and expression ids, URL and reason run N named, for its first 50; a placeholder id

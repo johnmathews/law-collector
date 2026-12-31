@@ -48,3 +48,16 @@
   a comment, or in UTF-16. XML that is sent as `text/html` is none.
 - **A form in a comment is no form, but what may not be a comment stays visible.** A `<!--` in a script, a
   title or a tag, or one that never ends, could else hide a real login page and leave the portal open.
+
+**After the second review**
+
+- **A page beside a crash hides nothing.** A failed run was passing when one document had ended in a page, so a
+  list with a new layout would have been tried again day after day without an incident.
+- **A tag is read as a browser reads it.** A `>` in a quoted value hid a password field, and `data-type="password"`
+  closed a portal without cause. Compared with html5lib on 120,000 random pages: no field that a browser shows
+  was missed. In broken tags it finds some that a browser does not show.
+- **XML sent as `text/html` is known by its root,** not by its declaration: 16 of nl_op's files have none.
+- **`lawc reparse` reads a stored file again that a reader took for a web page.** After the reader learns a new
+  format, nothing is downloaded twice.
+- **Of a document only the last answer counts,** so a 404 for one format and a 503 for the other is a passing
+  failure.

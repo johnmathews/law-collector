@@ -242,8 +242,10 @@ outnumber its `not_found` and `gone` ones and no document failed a hash or host 
 **A document that ended in a web page counts as one passing failure,** whatever was answered before it, also
 when its download went well and the reader recognised the page: the source is collected again, and no incident
 opens. So a new format of the EU, which its reader cannot tell from a web page, sends an alert and starts no
-repair session. **A 404 for one format counts only when the document came in no other**
-(`stats.outcomes_set_aside`).
+repair session. **Of a document only the last answer counts:** a 404 for one format says nothing when the document came in
+another, or when that one got a 503 (`stats.outcomes_set_aside`).
+**A page in place of a document does not excuse a run that failed.** Only the answers to its lists, and passing
+errors of its documents, do: a list with a new layout opens an incident, whatever pages came beside it.
 A run that did not complete because it was stopped (section 2) is transient whatever its
 counts are, unless a document failed a hash or host check: the 404s it met before that say
 nothing about why it stopped (W61).
@@ -713,7 +715,7 @@ these rules treat that as normal, except "portals not read".
 | law-collector: start stands still | days since `lawc_source_start_timestamp_seconds` | more than 14 | look at the held, quarantined and short runs. After 29 days nl_bwb and nl_op lose withdrawals (section 4). A run by hand with a later `--since` does not move the start |
 | law-collector: moved on without documents | `lawc_source_never_came_back` | above 0 | after seven short days a run moved the start. Look whether the source still has the ids in its `stats.start_moved`. It resolves at the next whole run, which means nothing more |
 | law-collector: published without documents | `lawc_source_new_failures` | above 0 | look at `failed_documents` and `unpublished` in the run's stats. An id under `unpublished` did not come back, or changed again, after a held, quarantined or failed run listed it. That list can be wrong, so look first whether those ids exist. A document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came |
-| law-collector: web page in place of a document | `lawc_health_run_web_pages` | above 0 | look at the page: its address and title are in the run's `error` (for a list), `failed_documents` or `look_back.failed_documents`. A notice of maintenance passes by itself; a page that asks for payment does not ([fetch layer §4.2](fetch-layer.md#42-a-web-page-in-place-of-a-document)). It resolves at the next run without one |
+| law-collector: web page in place of a document | `lawc_health_run_web_pages` | above 0 | look at the page: its address and title are in the run's `error` (for a list), `failed_documents`, `look_back.failed_documents` or `look_back.error`. A notice of maintenance passes by itself; a page that asks for payment does not ([fetch layer §4.2](fetch-layer.md#42-a-web-page-in-place-of-a-document)). It resolves at the next run without one |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand |
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
 | law-collector: fix proposed | `lawc_healer_incidents{state="fix_proposed"}` | above 0 | review the agent's pull request; it never merges itself |

@@ -895,3 +895,9 @@ def test_the_alert_at_half_of_the_cap_comes_once() -> None:
     assert rule["notification_settings"]["repeat_interval"] == "1d"
     assert rule["notification_settings"]["group_by"] == ["grafana_folder", "alertname"]
     assert rule["noDataState"] == "OK"
+
+
+def test_the_web_page_alert_names_every_place_where_a_run_keeps_its_address() -> None:
+    [rule] = [r for r in _rules() if r["title"].endswith("web page in place of a document")]
+    for place in ("error", "failed_documents", "look_back.failed_documents", "look_back.error"):
+        assert place in rule["annotations"]["summary"]
