@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-30 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -26,7 +26,7 @@ command below runs in that directory.
 | `garage` | Garage, the raw snapshot store; volumes `garage-meta`, `garage-data` (the blocks, on a NAS share, §10) | 512 MiB |
 | `garage-init` | once per `up`: node layout, S3 key, bucket ([`init.py`](../deploy/garage/init.py)) | none |
 | `migrate` | once per `up`: `alembic upgrade head` from the new image | none |
-| `worker` | `lawc worker`: schedules, runs, webhooks, triage, housekeeping | 1 GiB |
+| `worker` | `lawc worker`: schedules, runs, webhooks, triage, housekeeping, [the daily email](daily-email.md) | 1 GiB |
 | `api` | `lawc api`: the API, `/guides`, `/healthz`, `/readyz`; its `/metrics` on a port of its own | 512 MiB |
 
 Three ports are published, all on the VM's LAN address (`LAWC_BIND_ADDRESS`): the API
@@ -173,6 +173,21 @@ starts it again, and a stopping worker does not queue it. One moment is not cove
 break off the run in the few milliseconds in which the run's row is closed queues it once more, and the next
 worker then collects it as a new run. Its staged items go with the staging retention (§10.5). To collect the
 window after all, start the backfill again.
+
+**A run that nobody needs any more.** A held, rejected or refused backfill or correction stays in
+[the daily email](daily-email.md) until its work is done and published. Close it when nobody wants that
+work, such as a trial or a wrong window:
+
+```bash
+docker compose -f compose.prod.yml exec worker lawc runs close <run id> --reason '<why>'
+```
+
+It writes `stats["closed"]` (`by`, `reason`, `at`) and changes nothing else: the run keeps its status, verdict
+and staged rows, and a held run that was closed can still be released. A run that ended as `failed` without a
+verdict can be closed too. It refuses a published run, and one that is `running`, or `succeeded` without a
+verdict: `lawc runs cancel` is for those two (exit 2). Like that command it takes the source's run lock (exit 1
+while another run goes on). The dashboard no longer shows a closed held run as the source's state. A phone alert
+about the run goes on until a later run of the source is judged.
 
 **A backfill that died.** When its container was killed (`docker inspect` says `OOMKilled`),
 the VM went down, or the run ended as `failed`, run it again with the files it stored
@@ -579,6 +594,8 @@ Change the value there, let it write the file, then `up --detach --wait api work
 - **Garage's tokens** (`GARAGE_ADMIN_TOKEN`, `GARAGE_METRICS_TOKEN`, `GARAGE_RPC_SECRET`):
   change them in `.env`; `up` restarts Garage.
 - **The repair agent's keys** are files, never variables (§7).
+- **Resend's key** (`LAWC_DIGEST_RESEND_API_KEY`): make a new one in Resend, put it in the secret store,
+  recreate the worker, then delete the old one. Only the worker has it ([daily email §7](daily-email.md#7-set-it-up)).
 
 ## 6. Disabling a source
 
@@ -698,7 +715,9 @@ Only the owner can do these; nothing in this repository does them.
   for the signing key.
 - **The firewall.** The VM may reach the internet and its gateway's DNS, not the home
   network; Traefik may reach port 8000 and Prometheus the two metrics ports
-  ([webhooks §6](webhooks.md#6-requests-only-to-the-public-internet)).
+  ([webhooks §6](webhooks.md#6-requests-only-to-the-public-internet)). There is one exception, for the daily
+  email: the VM may reach Grafana's address and port, and nothing else there
+  ([daily email §3](daily-email.md#3-the-alerts-from-grafana)). Without it the email says that alerts are missing.
 - **Prometheus** scrapes two targets: `<VM LAN address>:9102/metrics` (the API) and
   `<VM LAN address>:9100/metrics` (the worker). Port 8000 answers 404 there.
 - **Grafana.** Load `deploy/grafana/dashboards/` and `deploy/grafana/alerts/` through
@@ -706,6 +725,8 @@ Only the owner can do these; nothing in this repository does them.
   ([health §8](health.md#8-grafana-dashboard-and-alert-rules)). To see the stale alert
   fire without waiting 36 hours, test it on a temporary copy of the rule, as health §8
   describes; never ship a shorter threshold.
+- **The daily email.** The Resend domain and key, four variables in `.env` (the role writes it), and the alert
+  rule after the first email ([daily email §7](daily-email.md#7-set-it-up)).
 - **Garage's blocks on the NAS.** The dataset and its share, the home server's mount and
   alert, and the one-time move (§10.4); the staging retention's `lawc.env` line, which
   now repeats the default (§10.5); growing either of the VM's disks when it runs short (§10.6).

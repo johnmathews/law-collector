@@ -85,13 +85,14 @@ class Cancelled:
         }
 
 
-def _utc_now() -> datetime:
+def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-async def _source_of(
+async def source_of(
     session_factory: async_sessionmaker[AsyncSession], run_id: int
 ) -> tuple[int, str]:
+    """The id and the key of a run's source; UnknownRunError when there is no such run."""
     async with session_factory() as session:
         row = (
             await session.execute(
@@ -112,7 +113,7 @@ async def cancel_run(
     run_id: int,
     *,
     reason: str | None = None,
-    now: Callable[[], datetime] = _utc_now,
+    now: Callable[[], datetime] = utc_now,
 ) -> Cancelled:
     """Mark a run stopped by hand `cancelled`, under its source's run lock.
 
@@ -122,7 +123,7 @@ async def cancel_run(
     id, SourceBusyError when another session holds the source's run lock (nothing is
     changed), and CancelRefusedError for a run that already has a verdict.
     """
-    source_id, key = await _source_of(session_factory, run_id)
+    source_id, key = await source_of(session_factory, run_id)
     async with source_lock(engine, source_id, key), session_factory.begin() as session:
         run = await session.get(Run, run_id, with_for_update=True)
         if run is None:  # pragma: no cover - runs are never deleted
@@ -158,4 +159,6 @@ __all__ = [
     "RunCancelledError",
     "UnknownRunError",
     "cancel_run",
+    "source_of",
+    "utc_now",
 ]

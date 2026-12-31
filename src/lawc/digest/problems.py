@@ -1,0 +1,1095 @@
+"""One list of problems from the facts: each once, and resolved or not (docs/daily-email.md §4).
+
+Resolved means that it works again:
+
+- a run that waits for review: it was released, or a later run published the same days;
+- a daily run that was not published: a later one was. After a portal's refusal any later
+  published run that asked the portal counts, since the portal answers again;
+- a daily run that was cancelled: one was published that day or later;
+- a backfill that was not published: its stored files were read again and published, or a later
+  run that did the same work was (`collect.redoes`). When the tables cannot tell, it is not
+  resolved, and the owner closes it with `lawc runs cancel`;
+- a daily run that never came: a later daily run was published;
+- a document that could not be collected: we have it now, in a version that we got after it
+  failed. Grafana's alert about it ends at the
+  next run without a new failure, which says nothing about the document;
+- an incident: it is healed;
+- any other alert: it stopped firing.
+
+An alert about a run, an incident, a document or a portal that is here already adds nothing. One
+that still fires has a line that is not resolved, its own or that one (`_about`).
+
+No text from outside is in a problem, except the id of a document: a run's reason can quote a
+document, so only its numbers are used (`lawc.health.causes`).
+"""
+
+import re
+from bisect import bisect_left
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+
+from lawc.db.models import RunKind, RunStatus, RunVerdict
+from lawc.db.models.healer import IncidentState
+from lawc.digest.commands import COMPOSE, backfill, close, correct, lawc, reread
+from lawc.digest.facts import (
+    AMSTERDAM,
+    SOME,
+    AlertFact,
+    ClosedPortal,
+    Facts,
+    IncidentFact,
+    MissedRun,
+    MissingDocument,
+    RunFact,
+    SourceInfo,
+    day_before,
+    day_name,
+)
+from lawc.health.causes import (
+    APPLY,
+    CORRECTION,
+    PROVIDER_ERROR,
+    PUBLISH_DIED,
+    TOO_MANY_CHANGES,
+    cause,
+)
+from lawc.health.checks import Check
+
+SERVER = "Server"
+SLACK = timedelta(minutes=30)
+"""An alert fires, and ends, some minutes after what it is about."""
+RELEASING = timedelta(seconds=0.15)
+"""How long a release takes per document: the four large ones of December 2026 took 0.07 to 0.13 s.
+Its time is that of its start, and an email made before its end still says that the run is held. So
+the next one tells it when it may have been going on then, which can be twice. A slower release is
+told in neither, nor is one that changed nothing: the tables have no time for that one."""
+NAMED = 3
+"""So many missing documents are named; the others are counted."""
+MAX_ID = 80
+_ALWAYS = datetime(9000, 1, 1, tzinfo=UTC)
+_NEVER = datetime(1000, 1, 1, tzinfo=UTC)
+
+_NUMBERS = re.compile(r"(?:health checks failed: )?(\d+) of (\d+) ")
+
+
+@dataclass(frozen=True, slots=True)
+class Problem:
+    """One thing that went wrong."""
+
+    name: str
+    """What it is about: a source's name, or `SERVER`."""
+    what: str
+    began: datetime
+    ended: datetime | None = None
+    needs: bool = False
+    """The owner has to do something. Never when it is resolved."""
+    text: str = ""
+    command: str = ""
+    """What to type or to open. Of some commands each is a line."""
+    source: str | None = None
+    runs: frozenset[int] = field(default_factory=frozenset)
+    verdict: RunVerdict | None = None
+    daily: bool = True
+    """False for a backfill, which says nothing about the daily collection."""
+    why: str = ""
+    """What went wrong, without what to do about it."""
+    says: Mapping[str, datetime] = field(default_factory=dict)
+    """The alerts that this line is about, by rule. An alert that began (much) later than the time
+    here is about something else."""
+    hosts: frozenset[str] = field(default_factory=frozenset)
+    """The closed portals that this line names."""
+    unrecorded: bool = False
+    """A backfill that was killed, so nothing says what it had to collect."""
+    in_order: bool = False
+    """A held correction. Once a newer one is released, `lawc release` refuses it."""
+    other: str = ""
+    """The commands for when nobody needs the work, as `command`."""
+    other_text: str = "If nobody needs it:"
+    closed: bool = False
+    """A person closed it: nobody needs the work, which was not done."""
+    known: datetime | None = None
+    """When an email can first have shown that it had ended, if that is later than `ended`."""
+
+    @property
+    def resolved(self) -> bool:
+        return self.ended is not None
+
+
+def _family(run: RunFact) -> str:
+    """Runs that do each other's work."""
+    if run.corrects:
+        return "correction"
+    if run.rereads is not None:
+        return "reread"
+    return "backfill" if run.kind is RunKind.BACKFILL else "daily"
+
+
+def _called(run: RunFact) -> str:
+    match _family(run):
+        case "correction":
+            return "correction of published documents"
+        case "reread":
+            return "second reading of stored files"
+        case "backfill":
+            return "one-time collection"
+    return "daily run" if run.kind is RunKind.SCHEDULED else "run started by hand"
+
+
+@dataclass(frozen=True, slots=True)
+class _History:
+    """When the work of each run was done, read once from the last run to the first: a year has
+    thousands of runs, and looking through all of them for each one takes seconds.
+
+    One rule holds for all: a run is settled only when the tables show that its own work was
+    published."""
+
+    by_id: dict[int, RunFact]
+    live: dict[int, datetime | None]
+    """When all of a run's documents went live: its own, or those of the run that read all of its
+    files again."""
+    daily: dict[str, list[RunFact]]
+    """The published daily runs of each source, the newest first. One that started late is out."""
+    answered: dict[int, datetime | None]
+    """When a later run that asked the portal was published. One that reads stored files, or that
+    corrects published documents, asks nothing."""
+    read_again: dict[int, list[RunFact]]
+    """The runs that read a run's files again, the newest first."""
+    dailies: dict[str, list[datetime]]
+    """When the daily runs of each source were published, in that order."""
+    last_judged: dict[str, int]
+    """The newest run of each source that has a verdict: what the alerts are about."""
+    known: dict[tuple[str, datetime], datetime]
+    """For each release, by its source and time: when an email can first have shown it."""
+
+    @classmethod
+    def of(cls, runs: Iterable[RunFact]) -> "_History":
+        found = cls({}, {}, defaultdict(list), {}, defaultdict(list), defaultdict(list), {}, {})
+        portal: dict[str, datetime] = {}
+        for run in sorted(runs, key=lambda run: run.id, reverse=True):
+            source, family = run.source, _family(run)
+            found.by_id[run.id] = run
+            if run.verdict is not None:
+                found.last_judged.setdefault(source, run.id)
+            if run.released and run.published is not None:
+                shown = run.published + run.documents * RELEASING
+                found.known[source, run.published] = shown
+            found.answered[run.id] = portal.get(source)
+            again = [r.published for r in found.read_again.get(run.id, ()) if r.whole]
+            live = run.published or min((moment for moment in again if moment), default=None)
+            found.live[run.id] = live
+            if run.rereads is not None:
+                found.read_again[run.rereads].append(run)
+            if live is None or family in ("reread", "correction"):
+                continue
+            portal[source] = min(live, portal.get(source, live))
+            if family == "daily":
+                if not run.late:
+                    found.daily[source].append(run)
+                found.dailies[source].append(live)
+        for moments in found.dailies.values():
+            moments.sort()
+        return found
+
+    def origin(self, run: RunFact) -> RunFact | None:
+        """The run whose work `run` was to finish by reading its files again."""
+        first = self.by_id.get(run.rereads) if run.rereads is not None else None
+        if first is None or first.published is not None or first.status is RunStatus.CANCELLED:
+            return None
+        return first
+
+    def settled(self, run: RunFact) -> datetime | None:
+        """When `run` stopped being a problem, or None: its work was done, or a person closed it."""
+        done = self.done(run)
+        if run.published is None and run.closed is not None and (done is None or run.closed < done):
+            return run.closed
+        return done
+
+    def _followed(self, run: RunFact) -> datetime | None:
+        """When a later daily run that read this one's days too was published."""
+        moments = (
+            self.live[later.id]
+            for later in self.daily.get(run.source, ())
+            if later.id > run.id
+            and (later.since is None or run.since is None or later.since <= run.since)
+        )
+        return min((moment for moment in moments if moment), default=None)
+
+    def left(self, run: RunFact) -> bool:
+        """Whether a later daily run was published and did not read all the days of this one. Then
+        the next one will not either."""
+        return any(later.id > run.id for later in self.daily.get(run.source, ()))
+
+    def done(self, run: RunFact) -> datetime | None:
+        """When the work of `run` was published, by itself or by another run."""
+        if run.published is not None:
+            return run.published
+        match _family(run):
+            case "daily" if run.verdict is not RunVerdict.HELD:
+                if run.verdict is not RunVerdict.BLOCKED and (live := self.live[run.id]):
+                    return live
+                return self._followed(run)
+            case "reread":
+                if (first := self.origin(run)) is not None:
+                    done = self.done(first)
+                    if done is not None or first.closed is None:
+                        return done
+                later = (
+                    other.published
+                    for other in self.read_again.get(run.rereads or 0, ())
+                    if other.id > run.id and other.whole >= run.whole
+                )
+                return min((moment for moment in later if moment), default=None)
+        if (live := self.live[run.id]) is not None:
+            return live
+        if run.corrects:
+            return None  # the tables do not say which documents a later correction was about
+        if run.verdict is RunVerdict.HELD:
+            return self.live.get(run.overtaken_by) if run.overtaken_by is not None else None
+        redone = (self.live.get(number) for number in run.redone_by)
+        return min((moment for moment in redone if moment), default=None)
+
+    def next_daily(self, run: RunFact) -> datetime | None:
+        """When a daily run of the source was first published after `run` had ended."""
+        moments = self.dailies.get(run.source, [])
+        after = bisect_left(moments, run.ended)
+        return moments[after] if after < len(moments) else None
+
+
+def _share(reason: str | None, sentence: str) -> str:
+    """`sentence` with the two numbers that the reason starts with; empty without them."""
+    found = _NUMBERS.match(reason or "")
+    if found is None:
+        return ""
+    some, whole = (f"{int(number):,}" for number in found.groups())
+    return sentence.format(some=some, whole=whole)
+
+
+def _story(run: RunFact) -> tuple[str, str]:
+    """What went wrong with a run, and one sentence about it."""
+    called = _called(run)
+    if run.verdict is None:
+        return (
+            f"{called} stopped halfway",
+            "It was cut off before it was done, for example by a restart.",
+        )
+    why = cause(run.verdict, run.reason, corrects=run.corrects)
+    match why:
+        case Check.BLOCKED:
+            return "the portal refuses access", ""
+        case Check.UNVERIFIED:
+            text = "{some} of {whole} documents did not match the size and checksum that the "
+            text += "portal states."
+            return f"{called} held for review", _share(run.reason, text)
+        case _ if why in (CORRECTION, TOO_MANY_CHANGES):
+            text = "It changes {some} of {whole} published documents."
+            return f"{called} held for review", _share(run.reason, text)
+        case _ if run.verdict is RunVerdict.HELD:
+            return f"{called} held for review", ""
+        case Check.FETCH_FAILURES:
+            text = "{some} of {whole} documents could not be downloaded."
+            return f"{called} rejected", _share(run.reason, text)
+        case Check.PARSE_FAILURES:
+            text = "{some} of {whole} documents could not be read."
+            return f"{called} rejected", _share(run.reason, text)
+        case Check.SCHEMA_DRIFT:
+            text = "The portal used a new version of its file format, which we could not read yet."
+            return f"{called} rejected", text
+        case Check.NULL_RATE:
+            return f"{called} rejected", "A field that every document has was often empty."
+        case Check.VOLUME:
+            return f"{called} rejected", "It found too few documents."
+        case Check.COMPLETION if run.unreachable:
+            return f"{called} failed", "The portal gave an error or did not answer."
+        case Check.COMPLETION:
+            return f"{called} failed", "It stopped on an error before its list was complete."
+        case _ if why in (APPLY, PROVIDER_ERROR, PUBLISH_DIED):
+            return f"{called} not published", "Publishing it failed on an error of our own."
+        case _:
+            return f"{called} rejected", "Its health checks failed."
+
+
+def _closed(run: RunFact, facts: Facts, history: _History) -> str | None:
+    """The portal that refused `run` and is still closed, or None. For a day long ago nobody
+    knows which portals were closed: then it was, unless a later run got through."""
+    hosts = next((s.hosts for s in facts.sources if s.key == run.source), ())
+    if closed := [portal.host for portal in facts.closed if portal.host in hosts]:
+        return closed[0]
+    if facts.closed_known or history.answered[run.id] is not None:
+        return None
+    return (hosts or ("HOST",))[0]
+
+
+def _advice(run: RunFact, facts: Facts, host: str | None) -> tuple[bool, str, str]:
+    """For a run that is not resolved: whether it needs the owner, what to do, and the command.
+    `host` is the closed portal that refused it. Only a run that would resolve this one is waited
+    for: nothing tells which work a backfill does before it ends."""
+    family = _family(run)
+    going = {g.kind is RunKind.BACKFILL for g in facts.going_on if g.source == run.source}
+    gone = run.corrects and run.overtaken_by is not None  # `lawc release` refuses it now
+    if run.verdict is RunVerdict.HELD and not gone:
+        return True, "Look at its changes, then release it:", lawc("release", str(run.id))
+    if host is not None:
+        return True, _PORTAL, lawc("rates", "show", host)
+    if family == "daily" and False in going:
+        return False, "Another run is going on now.", ""
+    if family == "daily" and run.verdict is RunVerdict.BLOCKED:
+        return False, "The portal is open again. The next daily run tries again.", ""
+    if family == "daily" and run.source not in facts.scheduled:
+        return False, "", ""  # somebody tried a source that is not collected daily yet
+    if family == "daily":
+        again = "The next daily run tries again. To try now:"
+        return True, again, lawc("run", run.source, "--defer")
+    if run.verdict is None and not run.again:
+        return True, *(_unrecorded([run], facts) if run.met is None else _met(run, facts))
+    if family == "correction":
+        what = f"Run {run.overtaken_by} corrected documents since, so this one can no longer be "
+        what = f"{what}released. " if gone else ""
+        what += "Nothing shows whether another correction did its work. To make it again, put the "
+        what += "ids of its documents in documents.txt, one a line"
+        command = correct(run.source)
+    elif run.rereads is not None:
+        what = f"It read the files of run {run.rereads}. To read them once more"
+        command = reread(run.source, run.rereads, whole=run.whole)
+    elif not run.again:
+        what = f"It is not recorded what run {run.id} had to collect. If you know, put its days in "
+        what += "place of DATE"
+        command = backfill(f"{run.source} --from DATE --to DATE")
+    elif run.again.endswith(f" {SOME}"):
+        what = f"Nothing starts it again by itself. Its works are in the row of run {run.id}, in "
+        what += f"stats.works: put them in place of {SOME}"
+        command = backfill(run.again)
+    else:
+        what = "Nothing starts it again by itself. Start it again"
+        command = backfill(run.again)
+    # One run at a time: a second one of the same source is refused.
+    if True in going:
+        wait = " when the one-time collection that is going on now has ended, unless that one does "
+        return True, f"{what}{wait}this work:", command
+    if going:
+        return True, f"{what} when the run that is going on now has ended:", command
+    return True, f"{what}:", command
+
+
+def _met(run: RunFact, facts: Facts) -> tuple[str, str]:
+    """What to do about a killed backfill that was started again with its files, and the command."""
+    number, met, stored = run.met or (0, 0, 0)
+    text = f"It is not recorded what run {run.id} had to collect. Run {number} met {met:,} of its "
+    text += f"{stored:,} files. "
+    if any(going.source == run.source for going in facts.going_on):
+        return f"{text}{_BUSY} this one cannot be closed.", ""
+    text += "If that was all its work, close it:"
+    return text, lawc("runs", "cancel", str(run.id))
+
+
+# `lawc runs cancel` takes the source's lock.
+_BUSY = "Another run of this source is going on now. Wait until it ends: before that,"
+
+
+def _unrecorded(runs: Sequence[RunFact], facts: Facts) -> tuple[str, str]:
+    """What to do about backfills of one source that were killed, and the commands. They store
+    nothing about their work, so the owner compares them with those that came later."""
+    source, numbers = runs[0].source, sorted(run.id for run in runs)
+    one = len(numbers) == 1
+    said = f"run {numbers[0]}" if one else f"runs {_and([str(number) for number in numbers])}"
+    text = f"It is not recorded what {said} had to collect."
+    if any(going.source == source for going in facts.going_on):
+        return f"{text} {_BUSY} {'this one' if one else 'these'} cannot be closed.", ""
+    since = [
+        (run.documents, run.id, run.published, run.work or "route not recorded")
+        for run in facts.runs
+        if run.source == source
+        and run.id > numbers[0]
+        and _family(run) == "backfill"
+        and run.published is not None
+    ]
+    # The largest first: a killed run is one of days, and later ones are often of a few documents.
+    later = [
+        f"run {number} on {day_name(when.astimezone(AMSTERDAM))} ({work}; {count:,} documents)"
+        for count, number, when, work in sorted(since, reverse=True)
+    ]
+    close = "close it" if one else "close each of them"
+    their = "its" if one else "their"
+    if later:
+        listed = _and(
+            [*later[:NAMED], *([f"{len(later) - NAMED} smaller"] if later[NAMED:] else [])]
+        )
+        text = f"{text} Published since: {listed}. If they did {their} work, or nobody needs it, "
+    else:
+        text = f"{text} No other one-time collection was published since. If nobody needs it, "
+    commands = [lawc("runs", "cancel", str(number)) for number in numbers[:NAMED]]
+    if numbers[NAMED:]:
+        close += f" (here are {NAMED}, and {len(numbers) - NAMED} more go the same way)"
+    return f"{text}{close}:", "\n".join(commands)
+
+
+def _and(names: Sequence[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+_PORTAL = (
+    "We stopped asking this portal for documents after it refused. This shows why, and how to "
+    "start again:"
+)
+
+
+_VERDICT_ALERTS = {
+    RunVerdict.BLOCKED: "source blocked",
+    RunVerdict.QUARANTINED: "run quarantined",
+    RunVerdict.HELD: "run held for review",
+}
+
+
+def _cancelled(run: RunFact, facts: Facts, names: Mapping[str, str]) -> Problem | None:
+    """A daily run that was cancelled, when no other was published that day or since. A cancelled
+    backfill is work that nobody waits for."""
+    if _family(run) != "daily" or run.source not in facts.scheduled:
+        return None
+    day = run.ended.astimezone(AMSTERDAM).date()
+    if any(
+        other.published is not None
+        and not other.late
+        and other.source == run.source
+        and _family(other) == "daily"
+        and other.published.astimezone(AMSTERDAM).date() >= day
+        for other in facts.runs
+    ):
+        return None
+    return Problem(
+        name=names[run.source],
+        what=f"{_called(run)} cancelled",
+        began=run.ended,
+        text="Nothing was published that day. The next daily run tries again.",
+        source=run.source,
+        runs=frozenset({run.id}),
+        says={"source stale": _ALWAYS},
+    )
+
+
+def _runs(facts: Facts, names: dict[str, str]) -> list[Problem]:
+    found: list[Problem] = []
+    history = _History.of(facts.runs)
+    enabled = {source.key for source in facts.sources if source.enabled}
+    for run in facts.runs:
+        if run.published and not run.released:
+            continue
+        if run.status is RunStatus.CANCELLED:
+            if (cancelled := _cancelled(run, facts, names)) is not None:
+                found.append(cancelled)
+            continue
+        if (first := history.origin(run)) is not None and first.closed is None:
+            continue  # its work is that of the run whose files it read, and so is its line
+        again = [
+            r
+            for r in history.read_again.get(run.id, ())
+            if r.published is None and r.status is not RunStatus.CANCELLED and r.closed is None
+        ]
+        if run.published is not None or run.closed is not None:
+            again = []  # each has a line of its own: closing this run says nothing about them
+        ended = history.settled(run)
+        last = max([run.ended, *(r.ended for r in again)])
+        if ended is None and run.source not in enabled and last <= facts.since:
+            continue  # nobody waits for a source that is switched off
+        found.append(_run(run, again, ended, facts, history, names))
+    return found
+
+
+def _run(
+    run: RunFact,
+    again: Sequence[RunFact],
+    ended: datetime | None,
+    facts: Facts,
+    history: _History,
+    names: Mapping[str, str],
+) -> Problem:
+    """The line of a run that was not published, or that was released. `again` are the runs that
+    read its files again and were not published either: they are in this line."""
+    verdict = RunVerdict.HELD if run.released else run.verdict
+    what, why = _story(replace(run, verdict=verdict))
+    daily = _family(run) == "daily"
+    needs, command, other, host = False, "", "", None
+    if ended is None:
+        if run.verdict is RunVerdict.BLOCKED:
+            host = _closed(run, facts, history)
+        waiting = next((r for r in again if r.verdict is RunVerdict.HELD), None)
+        needs, advice, command = _advice(waiting or run, facts, None if waiting else host)
+        unread = (
+            daily
+            and run.verdict is not RunVerdict.HELD
+            and host is None
+            and run.source in facts.scheduled
+            and history.left(run)
+        )
+        if unread:
+            needs, advice, command = True, _UNREAD, _its_days(run)
+        if waiting is not None:
+            advice = f"Run {waiting.id} read its files again and was held for review. {advice}"
+        elif again:
+            number = again[0].id
+            advice = f"Run {number} read its files again and was not published either. {advice}"
+        if host is None:
+            lines = _other([*again, run], facts, daily=history.left(run))
+            other = "\n".join(line for line in lines if line not in command.splitlines())
+    elif ended == run.closed:
+        advice = f"Your reason: {run.closed_why}"
+    elif run.released:
+        advice = "You released it."
+    elif run.verdict is RunVerdict.BLOCKED and daily:
+        what, why, advice = "the portal refused access", "", _how(run, history)
+    else:
+        advice = _how(run, history)
+    if run.verdict is RunVerdict.BLOCKED and not daily and host is None:
+        what = f"{_called(run)} refused by the portal"  # it answers again
+    says: dict[str, datetime] = {}
+    for one in (run, *again):
+        its = RunVerdict.HELD if one.released else one.verdict
+        if its in _VERDICT_ALERTS:
+            rule = _VERDICT_ALERTS[its]
+            # Its alert can start again at any time, such as after a deploy, while the run waits or
+            # is the source's newest: it is still about this one.
+            about = its is RunVerdict.HELD or history.last_judged.get(run.source) == one.id
+            until = _ALWAYS if ended is None and about else one.ended
+            says[rule] = max(until, says.get(rule, until))
+    if daily:
+        # An alert that began later is about what stopped publishing after that.
+        says["source stale"] = history.next_daily(run) or _ALWAYS
+    known = None if ended is None else history.known.get((run.source, ended))
+    closed = ended is not None and ended == run.closed
+    if ended is not None and again:
+        ended = max(ended, *(r.ended for r in again))
+    return Problem(
+        name=names[run.source],
+        what=what,
+        began=run.ended,
+        ended=ended,
+        needs=needs,
+        text=f"{why} {advice}".strip(),
+        command=command,
+        source=run.source,
+        runs=frozenset({run.id}),
+        verdict=verdict,
+        daily=daily or host is not None,
+        why=why,
+        says=says,
+        hosts=frozenset() if host is None else frozenset({host}),
+        unrecorded=ended is None
+        and run.verdict is None
+        and run.met is None
+        and not daily
+        and not run.again,
+        in_order=ended is None
+        and run.corrects
+        and run.verdict is RunVerdict.HELD
+        and run.overtaken_by is None,
+        other=other,
+        closed=closed,
+        known=known if known is None or ended is None else max(known, ended),
+    )
+
+
+_UNREAD = "The runs since then did not read all of its days. To read them now:"
+
+
+def _its_days(run: RunFact) -> str:
+    since = [] if run.since is None else ["--since", run.since.isoformat()]
+    return lawc("run", run.source, *since, "--defer")
+
+
+def _other(runs: Sequence[RunFact], facts: Facts, *, daily: bool = False) -> list[str]:
+    """The commands for when nobody needs the work of these runs. None for a run that was
+    killed, when nothing says what it had to do: the advice is about that. Nor for a daily run,
+    whose work the next one does, unless `daily` says that it does not. Each takes the source's
+    lock, so there are none while another run is going on."""
+    if any(going.source == runs[0].source for going in facts.going_on):
+        return []
+    return [
+        close(run.id) if run.verdict is not None else lawc("runs", "cancel", str(run.id))
+        for run in runs
+        if run.verdict is RunVerdict.HELD
+        or (
+            (daily or _family(run) != "daily")
+            and (run.verdict is not None or bool(run.again) or run.rereads is not None)
+        )
+    ]
+
+
+def _in_order(runs: Sequence[RunFact]) -> tuple[str, str]:
+    """What to do about some held corrections of one source, and the commands."""
+    changes = [
+        f"run {run.id} changes {_share(run.reason, '{some}') or 'some'} documents" for run in runs
+    ]
+    listed = _and(changes)
+    text = f"{listed[:1].upper()}{listed[1:]}. Look at the changes of each, then release them in "
+    text += "this order. After a newer one, an older one is refused:"
+    return text, "\n".join(lawc("release", str(run.id)) for run in runs)
+
+
+def _how(run: RunFact, history: _History) -> str:
+    """How a run that was not published itself was resolved."""
+    refused = run.verdict is RunVerdict.BLOCKED and _family(run) == "daily"
+    if not refused and history.live[run.id] is not None:
+        return "Its files were all read again and published."
+    if _family(run) == "daily":
+        return "A later run was published."
+    return "A later run did the same work."
+
+
+_INCIDENT_ALERTS = {
+    "incident unhealed": IncidentState.UNHEALED,
+    "fix proposed": IncidentState.FIX_PROPOSED,
+    "incident partly healed": IncidentState.PARTLY_HEALED,
+}
+"""The alerts that an incident's own line tells, while it is in that state. The one about a session
+that was lost is not here: the incident still says that the repair agent has it."""
+
+
+def _with_incident(incident: IncidentFact, runs: list[Problem], facts: Facts) -> Problem:
+    """An incident and the daily runs that it is about, as one problem."""
+    names = {source.key: source.name for source in facts.sources}
+    healed = incident.closed is not None
+    newest = max(runs, key=lambda problem: max(problem.runs), default=None)
+    if newest is not None:
+        what, why = newest.what, newest.why
+    else:
+        was = next((run for run in facts.runs if run.id == incident.run_id), None)
+        why = "" if was is None or was.published is not None else _story(was)[1]
+        kind = "one-time" if was is not None and _family(was) != "daily" else "daily"
+        what = f"the {kind} collection {'needed' if healed else 'needs'} a repair"
+    if healed:
+        needs, advice, command = False, "It works again: a later run was published.", ""
+    else:
+        needs, advice, command = _repair(incident, facts)
+    says = _merged(runs) | {
+        rule: _ALWAYS if not healed and state is incident.state else _NEVER
+        for rule, state in _INCIDENT_ALERTS.items()
+    }
+    return Problem(
+        name=names.get(incident.source, incident.source),
+        what=what,
+        began=min([run.began for run in runs], default=incident.opened),
+        ended=max([incident.closed, *(run.ended for run in runs if run.ended)])
+        if incident.closed is not None
+        else None,
+        needs=needs,
+        text=f"{why} {advice}".strip(),
+        command=command,
+        source=incident.source,
+        runs=frozenset().union(*(run.runs for run in runs)),
+        verdict=RunVerdict.QUARANTINED,
+        says=says,
+    )
+
+
+def _merged(same: Iterable[Problem]) -> dict[str, datetime]:
+    """The alerts of some lines that become one, each with its latest time."""
+    says: dict[str, datetime] = {}
+    for problem in same:
+        for rule, until in problem.says.items():
+            says[rule] = max(until, says.get(rule, until))
+    return says
+
+
+_SESSIONS = lawc("agent", "list")
+
+
+def _repair(incident: IncidentFact, facts: Facts) -> tuple[bool, str, str]:
+    request = incident.pull_request or _SESSIONS
+    match incident.state:
+        case IncidentState.FIX_PROPOSED:
+            return True, "The repair agent proposes a fix. Review its pull request:", request
+        case IncidentState.PARTLY_HEALED:
+            return True, "The repair agent has half a fix. Look at its pull request:", request
+        case IncidentState.UNHEALED:
+            text = "The repair agent could not repair it. Its sessions:"
+            return True, text, _SESSIONS
+        case _ if not facts.healer_enabled:
+            text = (
+                "The repair agent is off, so nothing repairs it. The next daily run tries again. "
+            )
+            return True, f"{text}To try now:", lawc("run", incident.source, "--defer")
+        case IncidentState.INVESTIGATING:
+            return False, "The repair agent started on it.", ""
+        case _:
+            return False, "The repair agent has not started on it yet.", ""
+
+
+def _incidents(facts: Facts, runs: list[Problem]) -> list[Problem]:
+    """The runs, with the daily ones of an incident taken together. A backfill keeps its own line,
+    which says how to do its work, and so does a run that is still open when the incident is not."""
+    rest = list(runs)
+    found: list[Problem] = []
+    for incident in facts.incidents:
+        about = [
+            problem
+            for problem in rest
+            if problem.source == incident.source
+            and problem.daily
+            and problem.verdict is RunVerdict.QUARANTINED
+            and (incident.closed is None or problem.resolved)
+            and any(incident.run_id <= run <= incident.last_run_id for run in problem.runs)
+            and (problem.ended is None or problem.ended > incident.opened)
+        ]
+        taken = {id(problem) for problem in about}
+        rest = [problem for problem in rest if id(problem) not in taken]
+        found.append(_with_incident(incident, about, facts))
+    return found + rest
+
+
+def _together(problems: Iterable[Problem], facts: Facts) -> list[Problem]:
+    """Runs that failed the same way and ended with the same later run, as one problem."""
+    groups: defaultdict[tuple[object, ...], list[Problem]] = defaultdict(list)
+    for problem in problems:
+        # Each run with work or a command of its own keeps its line.
+        own = problem.ended is None and not problem.daily and not problem.unrecorded
+        own = (own or problem.verdict is RunVerdict.HELD) and not problem.in_order
+        same_way = problem.unrecorded or problem.in_order
+        alone = (() if same_way else problem.command, problem.runs if own else ())
+        groups[problem.name, problem.what, problem.ended, problem.needs, alone].append(problem)
+    found = []
+    for same in groups.values():
+        newest = max(same, key=lambda problem: problem.began)
+        runs = frozenset().union(*(problem.runs for problem in same))
+        what = newest.what if len(runs) < 2 else f"{newest.what} ({len(runs)} times)"
+        began = min(problem.began for problem in same)
+        together = replace(newest, what=what, began=began, runs=runs, says=_merged(same))
+        if len(runs) > 1 and newest.unrecorded:
+            text, command = _unrecorded([run for run in facts.runs if run.id in runs], facts)
+            text = f"They were cut off before they were done. {text}"
+            together = replace(together, text=text, command=command)
+        if len(runs) > 1 and newest.in_order:
+            waiting = sorted((run for run in facts.runs if run.id in runs), key=lambda run: run.id)
+            text, command = _in_order(waiting)
+            first = "If nobody needs one of them, close that one. This closes the first:"
+            other = "\n".join(_other(waiting[:1], facts))
+            together = replace(together, text=text, command=command, other=other, other_text=first)
+        found.append(together)
+    return found
+
+
+def _missed(missed: MissedRun, names: dict[str, str], *, going: bool) -> Problem:
+    times = "" if missed.times == 1 else f" ({missed.times} times)"
+    problem = Problem(
+        name=names[missed.source],
+        what=f"daily run did not start{times}",
+        began=missed.due,
+        ended=missed.ended,
+        source=missed.source,
+        says={"source stale": _ALWAYS},
+    )
+    if problem.resolved:
+        return replace(problem, text="A later run was published.")
+    if going:
+        return replace(problem, text="A run of this source is going on now.")
+    text, command = "Is the worker running? To run it now:", lawc("run", missed.source, "--defer")
+    return replace(problem, needs=True, text=text, command=command)
+
+
+def _documents(facts: Facts, names: dict[str, str]) -> list[Problem]:
+    """The missing documents of a source are one problem, those of which we have an older version
+    another, and those that came a third."""
+    groups: defaultdict[tuple[str, bool, bool], list[MissingDocument]] = defaultdict(list)
+    for document in facts.missing:
+        if document.arrived is None or document.arrived > facts.since:
+            groups[document.source, document.arrived is None, document.older].append(document)
+    found: list[Problem] = []
+    for (source, gone, older), documents in groups.items():
+        count = len(documents)
+        some = "1 document" if count == 1 else f"{count:,} documents"
+        arrivals = [document.arrived for document in documents if document.arrived]
+        failed = max(document.failed or document.since for document in documents)
+        found.append(
+            Problem(
+                name=names[source],
+                what=f"{some} not up to date" if older else f"{some} missing",
+                began=min(document.since for document in documents),
+                ended=None if gone else max(arrivals),
+                text=_which(documents, gone=gone, older=older),
+                source=source,
+                daily=False,
+                says={"published without documents": failed},
+            )
+        )
+    return found
+
+
+def _which(documents: list[MissingDocument], *, gone: bool, older: bool) -> str:
+    """The documents by name, the newest first."""
+    newest = sorted(documents, key=lambda document: document.since, reverse=True)
+    ids = [_short(document.document) for document in newest[:NAMED]]
+    if len(newest) > NAMED:
+        ids.append(f"{len(newest) - NAMED:,} more")
+    said = _and(ids)
+    version = "the newest version of " if older else ""
+    if not gone:
+        return f"We have {version}{said} now."
+    verb = "read" if all(document.unread for document in documents) else "collected"
+    if older:
+        return f"The newest version of {said} could not be {verb}. We still have an older one."
+    return f"{said} could not be {verb}. The rest is published."
+
+
+def _short(document: str) -> str:
+    plain = "".join(char if char.isprintable() else " " for char in document)
+    return plain if len(plain) <= MAX_ID else f"{plain[: MAX_ID - 1]}…"
+
+
+@dataclass(frozen=True, slots=True)
+class _Rule:
+    """What an alert means for the owner while it fires."""
+
+    what: str
+    text: str = ""
+    needs: bool = True
+    command: str | tuple[str, ...] = ""
+    """A link or a whole command, or the words after `lawc`."""
+
+
+GUIDE = (
+    "https://github.com/johnmathews/law-collector/blob/main/docs/health.md"
+    "#8-grafana-dashboard-and-alert-rules"
+)
+"""What to do about each alert, for those that no command answers."""
+PULLS = "https://github.com/johnmathews/law-collector/pulls"
+_NOW = ("run", "{source}", "--defer")
+_RATES = ("rates",)
+
+RULES = {
+    "source stale": _Rule("nothing published for 36 hours", "To try now:", command=_NOW),
+    "source blocked": _Rule("the portal refuses access", _PORTAL, command=_RATES),
+    "portal closed": _Rule("the portal is closed", _PORTAL, command=_RATES),
+    "portal asked for a long pause": _Rule(
+        "the portal asked for a long pause", "Runs that need it wait until then.", needs=False
+    ),
+    "trial of a rate finished": _Rule(
+        "the trial of a faster pace ended",
+        "This shows how it went. You decide about the next step:",
+        command=_RATES,
+    ),
+    "portals not read": _Rule(
+        "the worker does not say which portals are closed",
+        "Is it running? Its log says more:",
+        command=f"{COMPOSE} logs --tail 100 worker",
+    ),
+    "run quarantined": _Rule("run rejected", "To try again now:", command=_NOW),
+    "run held for review": _Rule(
+        "run held for review",
+        "No run that waits was found for this email. The dashboard shows the newest run:",
+        command=GUIDE,
+    ),
+    "known documents missing": _Rule(
+        "the portal's list was not complete", "The next runs read the same days again.", needs=False
+    ),
+    "nothing found for three weekdays": _Rule(
+        "nothing found for three weekdays",
+        "Does the portal still work as it did? This shows what it lists for yesterday:",
+        command=("discover", "{source}", "--date", "{yesterday}"),
+    ),
+    "start stands still": _Rule(
+        "no complete run for 14 days", "Every run since was held, rejected or short:", command=GUIDE
+    ),
+    "moved on without documents": _Rule(
+        "went on without some documents",
+        "Does the portal still have them? Where their names are:",
+        command=GUIDE,
+    ),
+    "published without documents": _Rule(
+        "published without some documents", "The dashboard names the run.", needs=False
+    ),
+    "web page in place of a document": _Rule(
+        "the portal sent web pages in place of documents",
+        "Look at the page that it sent. Where its address is:",
+        command=GUIDE,
+    ),
+    "incident unhealed": _Rule(
+        "the repair agent could not repair it",
+        "This shows what it tried:",
+        command=_SESSIONS,
+    ),
+    "agent budget exhausted": _Rule(
+        "the repair agent's money for this month is spent",
+        "It starts again next month. To give it more now:",
+        command=GUIDE,
+    ),
+    "fix proposed": _Rule(
+        "a repair waits for your review", "Review its pull request:", command=PULLS
+    ),
+    "incident partly healed": _Rule(
+        "half a repair is ready", "Look at its pull request:", command=PULLS
+    ),
+    "repair session lost": _Rule(
+        "a repair was cut off",
+        "Is the worker running? This shows its last sessions:",
+        command=_SESSIONS,
+    ),
+    "repair agent at half of its month's money": _Rule(
+        "the repair agent spent half of its month's money", needs=False
+    ),
+    "daily email not sent": _Rule(
+        "a daily email was not sent",
+        "The worker's log says why:",
+        command=f"{COMPOSE} logs --since 26h worker",
+    ),
+}
+"""What the alerts of deploy/grafana/alerts/ are called here. A test compares the two."""
+
+_HOW = "https://github.com/johnmathews/law-collector/blob/main/docs/operations.md"
+SERVER_RULES = {
+    "Garage blocks unreachable": _Rule(
+        "the stored files cannot be reached",
+        "Nothing can be collected until the NAS is back:",
+        command=f"{_HOW}#103-when-the-share-is-gone",
+    ),
+    "TrueNAS share not served": _Rule(
+        "the NAS does not share its folder",
+        "Nothing can be collected until it does:",
+        command=f"{_HOW}#103-when-the-share-is-gone",
+    ),
+    "Scrape target down": _Rule(
+        "no answer from the {role}",
+        "Is it running? On the server:",
+        command=f"{COMPOSE} ps --all",
+    ),
+    "Disk Utilization (VM/host)": _Rule(
+        "a disk is almost full",
+        "What to clear:",
+        command=f"{_HOW}#108-housekeeping-reclaiming-disk",
+    ),
+}
+"""The home server's own rules that can be about law-collector. It has more: one that is not here
+has the name that it has in Grafana."""
+_ROLES = {"api": "website and the API", "worker": "worker"}
+
+
+def _about(alert: AlertFact, rule: str, sources: Iterable[SourceInfo], problem: Problem) -> bool:
+    """Whether `problem` tells what this alert is about.
+
+    An alert that fires now never disappears behind a line that says Resolved, nor behind one about
+    something else. When it is not certain, the alert has a line of its own."""
+    portal = _portal_of(alert)
+    if alert.ended is None:
+        if problem.resolved:
+            return False
+        if rule == "portal closed":
+            return portal in problem.hosts
+        if rule == "source stale" and not (problem.needs and problem.says.get(rule) == _ALWAYS):
+            return False  # it is for the owner, and about a run since which nothing was published
+    of_portal = {source.key for source in sources if portal in source.hosts}
+    if problem.source is None or problem.source not in {alert.labels.get("source"), *of_portal}:
+        return False
+    if rule == "portal closed":  # and open again since
+        return problem.verdict is RunVerdict.BLOCKED and _during(alert, problem)
+    if (until := problem.says.get(rule)) is None:
+        return False
+    if (alert.ended is None or rule == "source stale") and alert.began > until + SLACK:
+        return False
+    return alert.ended is None or _during(alert, problem)
+
+
+def _during(alert: AlertFact, problem: Problem) -> bool:
+    """Whether the two are of about the same time."""
+    starts = problem.ended is None or alert.began <= problem.ended + SLACK
+    return starts and (alert.ended is None or problem.began <= alert.ended + SLACK)
+
+
+def _portal_of(alert: AlertFact) -> str | None:
+    portal = alert.labels.get("portal") or alert.labels.get("exported_host")
+    return None if portal is None else portal.lower()
+
+
+def _alert(alert: AlertFact, facts: Facts, problems: Iterable[Problem]) -> Problem | None:
+    """An alert as a problem of its own, or None when the email has it already."""
+    names = {source.key: source.name for source in facts.sources}
+    rule = alert.rule.removeprefix("law-collector:").strip()
+    if any(_about(alert, rule, facts.sources, problem) for problem in problems):
+        return None
+    portal = _portal_of(alert)
+    source = alert.labels.get("source") or _of_portal(portal, facts.sources)
+    known = RULES.get(rule) or SERVER_RULES.get(rule)
+    role = alert.labels.get("role") or alert.labels.get("job") or "server"
+    what = known.what.format(role=_ROLES.get(role, role)) if known else f"alert “{rule}”"
+    if alert.times > 1:
+        what = f"{what} ({alert.times} times)"
+    problem = Problem(
+        name=names.get(source or "", source or SERVER),
+        what=what,
+        began=alert.began,
+        ended=alert.ended,
+        source=source,
+        daily=False,
+    )
+    if problem.resolved:
+        return problem
+    if known is None:
+        return replace(problem, needs=True, text=_UNKNOWN)
+    if (shut := _closed_newest(source, rule, facts)) is not None:
+        # The alert reads the source's newest judged run, and knows nothing of closing one.
+        text = f"You closed run {shut}. The alert stops when a later run is judged."
+        return replace(problem, what="alert about a run that you closed", text=text)
+    command = known.command
+    if isinstance(command, tuple):
+        if portal and command == _RATES:
+            command = ("rates", "show", portal)
+        yesterday = day_before(facts.at).date().isoformat()
+        filled = {"source": source or "SOURCE", "yesterday": yesterday}
+        command = lawc(*(word.format_map(filled) for word in command))
+    return replace(problem, needs=known.needs, text=known.text, command=command)
+
+
+def _closed_newest(source: str | None, rule: str, facts: Facts) -> int | None:
+    """The source's newest judged run, when this alert is about its verdict and a person closed
+    it."""
+    judged = [run for run in facts.runs if run.source == source and run.verdict is not None]
+    newest = max(judged, key=lambda run: run.id, default=None)
+    if newest is None or newest.verdict is None or newest.closed is None:
+        return None
+    return newest.id if _VERDICT_ALERTS.get(newest.verdict) == rule else None
+
+
+_UNKNOWN = "Open Grafana, then Alerting, and look for it by this name."
+
+
+def _of_portal(portal: str | None, sources: Iterable[SourceInfo]) -> str | None:
+    if portal is None:
+        return None
+    return next((source.key for source in sources if portal in source.hosts), None)
+
+
+def _portal(portal: ClosedPortal, facts: Facts, names: dict[str, str]) -> Problem:
+    source = _of_portal(portal.host, facts.sources)
+    return Problem(
+        name=names.get(source or "", portal.host),
+        what="the portal is closed",
+        began=portal.since,
+        needs=True,
+        text=_PORTAL,
+        command=lawc("rates", "show", portal.host),
+        source=source,
+        verdict=RunVerdict.BLOCKED,
+        hosts=frozenset({portal.host}),
+    )
+
+
+def problems(facts: Facts) -> list[Problem]:
+    """Every problem of the period, and every older one that is still open, each once: first what
+    needs the owner, then what is not resolved, then the rest, each part with the newest first."""
+    names = {source.key: source.name for source in facts.sources}
+    found = _together(_incidents(facts, _runs(facts, names)), facts)
+    # A backfill that is going on does not do the work of a daily run.
+    daily = {going.source for going in facts.going_on if going.kind is not RunKind.BACKFILL}
+    found += [
+        _missed(missed, names, going=missed.source in daily)
+        for missed in facts.missed
+        if missed.source in names
+    ]
+    found += _documents(facts, names)
+    for closed in facts.closed:
+        named = any(closed.host in p.hosts for p in found if not p.resolved)
+        if not named and _of_portal(closed.host, facts.sources) is not None:
+            found.append(_portal(closed, facts, names))
+    # Only what is in this email can tell what an alert was about.
+    found = [p for p in found if p.ended is None or (p.known or p.ended) > facts.since]
+    about = [alert for fact in facts.alerts.found if (alert := _alert(fact, facts, found))]
+    recent = found + [p for p in about if p.ended is None or p.ended > facts.since]
+    recent.sort(key=lambda p: p.began, reverse=True)
+    return sorted(recent, key=lambda p: (not p.needs, p.resolved))

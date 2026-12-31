@@ -81,6 +81,8 @@ from lawc.config import Settings, get_settings
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.db.models.fetch import FetchHost
 from lawc.db.models.staging import StagedItem
+from lawc.digest.jobs import DigestFactory
+from lawc.digest.jobs import register as register_digest
 from lawc.healer.incidents import (
     IncidentRecord,
     IncidentState,
@@ -715,6 +717,7 @@ def create_app(
     webhooks: RuntimeFactory | None = None,
     healer: HealerFactory | None = None,
     maintenance: Maintenance | None = None,
+    digest: DigestFactory | None = None,
     schedule_sources: bool = True,
 ) -> RunApp:
     """The app with its tasks and one periodic job per enabled source.
@@ -727,7 +730,8 @@ def create_app(
     tasks their runtime, and gives a `HealthEvaluator` without a hook the one that queues
     the triage job; without it the healer's tasks are registered but nothing queues them.
     `maintenance` gives the housekeeping tasks what they use and schedules them; without
-    it they are registered but nothing schedules them. Without `schedule_sources` (a local
+    it they are registered but nothing schedules them. `digest` makes the daily email, and
+    schedules it (`lawc.digest.jobs`). Without `schedule_sources` (a local
     stack) no source gets its periodic job; a run that is asked for still works.
     """
     app = RunApp(connector=PsycopgConnector(conninfo=conninfo), registry=registry)
@@ -853,6 +857,7 @@ def create_app(
     register_webhooks(app, webhooks)
     _register_healer(app, healer)
     _register_maintenance(app, maintenance)
+    register_digest(app, digest)
     return app
 
 

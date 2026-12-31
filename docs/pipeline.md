@@ -542,7 +542,8 @@ consumer that validates kinds.
 - **Held** (too much changed): nothing is published until the owner looks.
   `lawc release <run_id> [--reason TEXT]` applies the staged items against the state
   current at release, sets the verdict to `publishable` with the reason, and appends
-  the events, in one transaction. The hold rule is not applied again. If an item
+  the events, in one transaction. One that nobody needs can be closed with `lawc runs close
+  <run_id> --reason TEXT`: that publishes nothing, and it can still be released. The hold rule is not applied again. If an item
   cannot be applied, nothing is published, the run stays held, and the error names the
   staged item. Release refuses, and says why, a run that is unknown, still running,
   already published, quarantined, blocked, or never judged, and a correction older than a

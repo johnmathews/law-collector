@@ -51,7 +51,7 @@ worker or API.
 | Guides site | Built: the API guides, a static site built by Zensical from `docs-site/` with a coverage page per source generated from its `source.toml`, shipped in the image and served by the API under `/guides` with nothing loaded from another host ([API §8.1](api.md#81-the-guides-at-guides), [ADR-0016](adr/0016-guides-site.md)). | W16 |
 | Landing page | Built: a static page at `/`, in English and Dutch, that says what law-collector is and links to `/docs`, `/guides` and `/app`; its action reads "Sign in" or "Open your account" from the web app's session endpoint ([landing page](landing-page.md)). | W33 |
 | Subscriber web app | Vue app for sign-in, API keys, usage and watches, served by the API at `/app`. Built: accounts created by the operator, argon2id passwords, server-side sessions in an `HttpOnly` cookie with CSRF checks, sign-in throttling, and the app's own endpoints under `/app/api`, outside the `/v1` contract; the Vue app in `web/` (English and Dutch, on the design system's tokens), built into the image by its own Node stage ([web app](web-app.md), [ADR-0017](adr/0017-web-sign-in-server-side-sessions.md)). | W17 |
-| Observability | Prometheus metrics, JSON logs to Loki, Grafana dashboards and alert rules to Pushover ([health checks §7–8](health.md#7-metrics)). | W10, W18 |
+| Observability | Prometheus metrics, JSON logs to Loki, Grafana dashboards and alert rules to Pushover ([health checks §7–8](health.md#7-metrics)), and a daily email to the owner through Resend ([daily email](daily-email.md)). | W10, W18, W89 |
 
 ## 3. The newer tools, in plain words
 

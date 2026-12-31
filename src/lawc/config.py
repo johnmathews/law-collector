@@ -247,6 +247,15 @@ class Settings(GateSettings):
     # covers the names under it) and IP addresses or CIDR networks; empty: none.
     webhook_refused_hosts: str = ""
 
+    # The daily email to the owner (W89): docs/daily-email.md. Off while the key, the sender or
+    # the recipient is empty. An incomplete set is a warning in the worker's log and never an
+    # error: a worker that does not start collects nothing. Without Grafana's address the email
+    # says that alerts are missing.
+    digest_resend_api_key: SecretStr = SecretStr("")
+    digest_from: str = ""
+    digest_to: str = ""
+    digest_grafana_url: str = ""
+
     @field_validator("database_url")
     @classmethod
     def _must_be_postgres(cls, value: str) -> str:
@@ -369,6 +378,21 @@ class Settings(GateSettings):
     def github_app_configured(self) -> bool:
         """Whether the healer's GitHub App is set up (`_github_app_complete` checks all three)."""
         return bool(self.healer_github_app_id)
+
+    @property
+    def digest_missing(self) -> list[str]:
+        """The settings that the daily email still needs, by their names."""
+        needed = {
+            "LAWC_DIGEST_RESEND_API_KEY": self.digest_resend_api_key.get_secret_value(),
+            "LAWC_DIGEST_FROM": self.digest_from,
+            "LAWC_DIGEST_TO": self.digest_to,
+        }
+        return [name for name, value in needed.items() if not value.strip()]
+
+    @property
+    def digest_configured(self) -> bool:
+        """Whether the daily email is sent."""
+        return not self.digest_missing
 
     @property
     def web_allowed_origin_set(self) -> frozenset[str]:

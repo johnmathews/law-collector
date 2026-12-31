@@ -291,6 +291,43 @@ async def test_a_held_run_that_still_waits_is_shown_behind_a_later_run(
     assert seen(figures, "lawc_source_state_run_id") == {("daily",): shown}
 
 
+CLOSING = {"closed": {"by": "operator", "reason": "not needed", "at": NOW.isoformat()}}
+
+
+async def test_a_held_run_that_a_person_closed_waits_no_more(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    async def shown() -> tuple[str, float | None]:
+        await show_sources(sessions, [_source(toy)], [], figures, NOW)
+        [state] = {state for _, _, state, _ in seen(figures, STATE)}
+        return state, seen(figures, "lawc_source_state_run_id").get(("daily",))
+
+    closed = await _run(sessions, verdict=RunVerdict.HELD, stats=CLOSING)
+    assert await shown() == ("none", None)  # the only one that was judged
+    good = await _run(sessions)
+    last = await _run(sessions, verdict=RunVerdict.HELD, stats=CLOSING)
+    assert await shown() == ("published", good)
+    waits = await _run(sessions, verdict=RunVerdict.HELD)
+    assert await shown() == ("held", waits)
+    async with sessions.begin() as session:
+        await session.execute(update(Run).where(Run.id == waits).values(stats=CLOSING))
+        # Released after all: as any run that was released.
+        released = {"verdict": RunVerdict.PUBLISHABLE}
+        await session.execute(update(Run).where(Run.id == last).values(**released))
+    assert await shown() == ("published", last)
+    assert closed < good
+
+
+@pytest.mark.parametrize("verdict", [RunVerdict.QUARANTINED, RunVerdict.BLOCKED])
+async def test_a_failed_run_that_a_person_closed_is_still_the_state(
+    verdict: RunVerdict, sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    await _run(sessions)
+    bad = await _run(sessions, verdict=verdict, stats=CLOSING)
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    assert seen(figures, "lawc_source_state_run_id") == {("daily",): bad}
+
+
 def _listed(*again: str, other: tuple[str, ...] = (), cut: bool = False) -> Any:
     return _stats(listed={"again": list(again), "other": list(other), "cut": cut})
 

@@ -1,0 +1,655 @@
+"""What the daily email needs from the database, as of one moment (docs/daily-email.md section 4).
+
+Everything is read in one transaction, so all of it is about one state of the tables. When a
+query fails the whole reading fails, and the email is tried again: half a reading would say that
+nothing happened.
+"""
+
+import re
+import shlex
+from collections import defaultdict
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
+from itertools import batched, pairwise
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from croniter import croniter
+from sqlalchemy import Row, func, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from lawc.collectors.base import ComparesWorks
+from lawc.collectors.registry import RegisteredSource
+from lawc.db.models import (
+    ChangeEvent,
+    Expression,
+    Run,
+    RunKind,
+    RunStatus,
+    RunVerdict,
+    Source,
+    Work,
+)
+from lawc.db.models.fetch import FetchHost
+from lawc.db.models.healer import Incident, IncidentState
+from lawc.digest.facts import (
+    AMSTERDAM,
+    SOME,
+    Alerts,
+    ClosedPortal,
+    Facts,
+    GoingOn,
+    IncidentFact,
+    MissedRun,
+    MissingDocument,
+    RunFact,
+    SourceInfo,
+)
+from lawc.digest.grafana import LIVE
+from lawc.health.known_again import START_MOVED, UNPUBLISHED
+from lawc.pipeline.verdicts import CORRECTS
+from lawc.runs.close import CLOSED
+from lawc.runs.jobs import run_lock_held
+from lawc.runs.reparse import REPARSE_OF
+from lawc.runs.service import SHORT, STARTS_LATE
+
+# The dashboard's own rules: how long a run may be publishing, and which held run a later run made
+# needless. The email and the dashboard must not differ about them, so these are no copies.
+from lawc.runs.source_metrics import PUBLISHING, _came_back, _Judged
+
+LOOK_BACK = timedelta(days=90)
+"""How far back a missed run is looked for. Runs and missing documents have no limit: one that
+is still open stays in the email."""
+GRACE = timedelta(minutes=30)
+"""A daily run that was due less than this ago may still start."""
+TIMEOUT_MS = 60_000
+_BATCH = 1_000
+SHOWN = 10
+"""So many of a backfill's works are in the command that starts it again. Of more, none is: a
+command that ends in "..." cannot be typed."""
+
+NAMES = {"nl_bwb": "Dutch laws", "nl_op": "Dutch publications", "eu_cellar": "EU law"}
+"""The email's short names. A source without one has the name in its `source.toml`."""
+
+_RELEASED = re.compile(r"released by hand.*?; it was held: ", re.DOTALL)
+_UNREACHABLE = re.compile(r"FetchFailedError|the \w+ request failed")
+DAILY = (RunKind.SCHEDULED, RunKind.MANUAL)
+
+
+def source_infos(sources: Iterable[RegisteredSource]) -> tuple[SourceInfo, ...]:
+    return tuple(
+        SourceInfo(
+            source.key,
+            NAMES.get(source.key, source.config.about.name),
+            tuple(host.lower() for host in source.config.hosts),
+            source.config.enabled,
+        )
+        for source in sources
+    )
+
+
+async def _run_rows(
+    session: AsyncSession, keys: Collection[str], at: datetime
+) -> Sequence[Row[*tuple[Any, ...]]]:
+    found = await session.execute(
+        select(
+            Run.id,
+            Source.key,
+            Run.kind,
+            Run.status,
+            Run.verdict,
+            Run.verdict_reason,
+            Run.error,
+            Run.started_at,
+            Run.finished_at,
+            Run.failed_count,
+            Run.parsed_count,
+            Run.stats.has_key(CORRECTS).label("corrects"),
+            Run.stats[REPARSE_OF].as_integer().label("rereads"),
+            func.coalesce(Run.stats["reparse"].has_key("from_staged"), False).label("whole"),
+            Run.stats["route"].astext.label("route"),
+            Run.stats["since"].astext.label("since"),
+            Run.stats["window"].label("window"),
+            Run.stats["works"].label("works"),
+            Run.stats["reuse"].label("reuse"),
+            Run.stats.has_key(STARTS_LATE).label("late"),
+            Run.stats[CLOSED].label("closed"),
+            or_(Run.stats.has_key(SHORT), Run.stats.has_key(START_MOVED)).label("lacks"),
+            run_lock_held(Run.source_id).label("locked"),
+        )
+        .join(Source, Source.id == Run.source_id)
+        .where(Source.key.in_(keys), Run.started_at <= at)
+        .order_by(Run.id)
+    )
+    return found.all()
+
+
+async def _releases(
+    session: AsyncSession, rows: Iterable[Row[*tuple[Any, ...]]]
+) -> dict[int, datetime]:
+    """When each released run went live: its row keeps the end of the run, so this is the time that
+    its changes carry (the start of the publish). A run that changed nothing is not in here."""
+    ids = [row.id for row in rows if _RELEASED.match(row.verdict_reason or "")]
+    if not ids:
+        return {}
+    found = await session.execute(
+        select(ChangeEvent.run_id, func.max(ChangeEvent.recorded_at))
+        .where(ChangeEvent.run_id.in_(ids))
+        .group_by(ChangeEvent.run_id)
+    )
+    return {run_id: moment for run_id, moment in found if run_id is not None}
+
+
+def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None) -> RunFact:
+    """One run that ended before `at`, as it was then."""
+    verdict, reason = row.verdict, row.verdict_reason
+    released = _RELEASED.match(reason or "") is not None
+    published = row.finished_at if verdict is RunVerdict.PUBLISHABLE else None
+    if released:
+        published = released_at or row.finished_at
+        reason = _RELEASED.sub("", reason, count=1)
+        if published > at:
+            verdict, published, released = RunVerdict.HELD, None, False
+    closed = datetime.fromisoformat(row.closed["at"]) if row.closed else None
+    if closed is not None and closed > at:
+        closed = None
+    return RunFact(
+        id=row.id,
+        source=row.key,
+        kind=row.kind,
+        status=row.status,
+        verdict=verdict,
+        reason=reason,
+        ended=row.finished_at,
+        published=published,
+        released=released,
+        corrects=row.corrects,
+        rereads=row.rereads,
+        whole=row.whole,
+        documents=row.parsed_count,
+        since=datetime.fromisoformat(row.since) if row.since and row.kind in DAILY else None,
+        late=row.late,
+        closed=closed,
+        closed_why=str(row.closed["reason"] or "") if closed else "",
+        unreachable=_UNREACHABLE.search(f"{reason or ''} {row.error or ''}") is not None,
+    )
+
+
+def _judged(row: Row[*tuple[Any, ...]], fact: RunFact) -> _Judged:
+    verdict = fact.verdict or RunVerdict.QUARANTINED
+    return _Judged(
+        id=row.id,
+        source=row.key,
+        kind=row.kind,
+        verdict=verdict,
+        reason=fact.reason,
+        corrects=row.corrects,
+        reparses=row.rereads is not None,
+        failed=row.failed_count,
+        route=row.route,
+        since=row.since,
+        window=row.window,
+        lacks=row.lacks,
+    )
+
+
+async def _overtaken(
+    session: AsyncSession, runs: Sequence[tuple[Row[*tuple[Any, ...]], RunFact]]
+) -> dict[int, int]:
+    """For each run that is held, the first later run that published what it waits with."""
+    found: dict[int, int] = {}
+    for row, fact in runs:
+        if fact.verdict is not RunVerdict.HELD:
+            continue
+        held = _judged(row, fact)
+        for later_row, later in runs:
+            if (
+                later.source == fact.source
+                and later.published is not None
+                and _judged(later_row, later).overtakes(held)
+                and await _came_back(session, held.id, [later.id])
+            ):
+                found[fact.id] = later.id
+                break
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class _Routes:
+    """What a source's routes do in a backfill."""
+
+    standing: frozenset[str]
+    """Those that list what the source holds now, whatever the days given."""
+    backfill: frozenset[str]
+    """Those that `lawc backfill --route` takes."""
+
+    @classmethod
+    def of(cls, source: RegisteredSource) -> "_Routes":
+        collector = source.create()
+        standing = collector.comparable_routes() if isinstance(collector, ComparesWorks) else ()
+        backfill = frozenset(route.name for route in collector.routes() if route.backfill)
+        return cls(frozenset(standing), backfill)
+
+    def used(self, recorded: str | None) -> str | None:
+        """The route that a backfill read. One without `--route` records the source's daily route,
+        which may not backfill at all: it read the one that does, when there is only one."""
+        if recorded is not None and recorded not in self.backfill and len(self.backfill) == 1:
+            return next(iter(self.backfill))
+        return recorded
+
+
+def _met(
+    run_id: int, later: Iterable[Row[*tuple[Any, ...]]], published: Collection[int]
+) -> tuple[int, int, int] | None:
+    """The last published run that was started again with the files of run `run_id`, how many of
+    them were on its own list, and how many there are."""
+    found = None
+    for row in later:
+        reuse = row.reuse or {}
+        if row.id in published and reuse.get("of_run") == run_id and reuse.get("staged"):
+            # `fetched` counts by reason what it asked the portal for: `not_staged` was new to it.
+            asked = (n for why, n in (reuse.get("fetched") or {}).items() if why != "not_staged")
+            found = (row.id, reuse.get("reused", 0) + sum(asked), reuse["staged"])
+    return found
+
+
+def redoes(later: Row[*tuple[Any, ...]], run: Row[*tuple[Any, ...]], routes: _Routes) -> bool:
+    """Whether backfill `later` did the work of backfill `run`, as far as the tables can tell: it
+    read all of the same works or days on the same route. The standing routes read all that is
+    in force at that moment, whatever their days say. A run that was killed stores no route, so
+    nothing shows that another did its work."""
+    if (
+        later.id <= run.id
+        or later.key != run.key
+        or later.kind is not RunKind.BACKFILL
+        or later.rereads is not None
+        or later.corrects
+    ):
+        return False
+    if run.route is None or routes.used(later.route) != routes.used(run.route):
+        return False
+    if run.route in routes.standing:
+        return True
+    if run.works is not None:
+        return later.works is not None and set(run.works) <= set(later.works)
+    if not run.window or not later.window:
+        return False
+    return bool(later.window[0] <= run.window[0] and later.window[-1] >= run.window[-1])
+
+
+def _again(row: Row[*tuple[Any, ...]], routes: _Routes, at: datetime) -> str:
+    """What `lawc backfill` needs to do a backfill's work again."""
+    if row.route is None or not (row.works or row.window):
+        return ""
+    # Without a route it records one that `--route` may refuse.
+    words = [row.key, *(["--route", row.route] if row.route in routes.backfill else [])]
+    if row.works is not None:
+        named = row.works if len(row.works) <= SHOWN else [SOME]
+        return shlex.join([*words, "--works", *named])
+    today = at.astimezone(AMSTERDAM).date().isoformat()
+    first, last = (
+        (today, today) if row.route in routes.standing else (row.window[0], row.window[-1])
+    )
+    return shlex.join([*words, "--from", first, "--to", last])
+
+
+def _work(row: Row[*tuple[Any, ...]], routes: _Routes) -> str:
+    """What a backfill collected, for the owner to compare with another."""
+    if row.route is None:
+        return ""
+    route = routes.used(row.route)
+    if row.works is not None:
+        count = len(row.works)
+        return f"{route}, {'1 named work' if count == 1 else f'{count:,} named works'}"
+    if row.route in routes.standing or not row.window:
+        return str(route)
+    return f"{route}, {row.window[0]} to {row.window[-1]}"
+
+
+async def _runs(
+    session: AsyncSession,
+    keys: Collection[str],
+    at: datetime,
+    routes: Mapping[str, _Routes],
+    *,
+    live: bool,
+) -> tuple[tuple[RunFact, ...], tuple[GoingOn, ...], Sequence[Row[*tuple[Any, ...]]]]:
+    rows = await _run_rows(session, keys, at)
+    releases = await _releases(session, rows)
+    ended: list[tuple[Row[*tuple[Any, ...]], RunFact]] = []
+    going: list[GoingOn] = []
+    for row in rows:
+        goes_on = row.finished_at is None or row.finished_at > at
+        if goes_on and row.finished_at is None and live and not row.locked:
+            # Its process was killed: the row says `running` until the source's next run.
+            stopped = RunFact(
+                row.id, row.key, row.kind, RunStatus.FAILED, None, None, row.started_at
+            )
+            ended.append((row, stopped))
+        elif goes_on or (
+            row.verdict is None
+            and row.status is RunStatus.SUCCEEDED
+            and at - row.finished_at < PUBLISHING
+        ):
+            going.append(GoingOn(row.key, row.kind, row.started_at))
+        else:
+            ended.append((row, _fact(row, at, releases.get(row.id))))
+    overtaken = await _overtaken(session, ended)
+    backfills: defaultdict[str, list[Row[*tuple[Any, ...]]]] = defaultdict(list)
+    for row in rows:
+        if row.kind is RunKind.BACKFILL:
+            backfills[row.key].append(row)
+    published = {fact.id for _, fact in ended if fact.published is not None}
+    facts = tuple(
+        replace(
+            fact,
+            overtaken_by=overtaken.get(fact.id),
+            redone_by=tuple(r.id for r in backfills[row.key] if redoes(r, row, routes[row.key])),
+            met=_met(row.id, backfills[row.key], published) if row.route is None else None,
+            again=_again(row, routes[row.key], at),
+            work=_work(row, routes[row.key]),
+        )
+        if fact.kind is RunKind.BACKFILL and not fact.corrects
+        else replace(fact, overtaken_by=overtaken.get(fact.id))
+        for row, fact in ended
+    )
+    return facts, tuple(going), rows
+
+
+def missed_runs(
+    source: str,
+    due: Sequence[datetime],
+    started: Collection[datetime],
+    published: Collection[datetime],
+    until: datetime,
+) -> list[MissedRun]:
+    """The times in `due` at which no daily run came before the next was due. Those in a row are
+    one, which ends when a later daily run is published."""
+    found: list[MissedRun] = []
+    in_a_row = False
+    for moment, following in pairwise([*due, until]):
+        # procrastinate starts a job on the minute; a clock can be a second behind.
+        came = any(moment - timedelta(minutes=1) <= start < following for start in started)
+        if came:
+            in_a_row = False
+        elif in_a_row:
+            found[-1] = replace(found[-1], times=found[-1].times + 1)
+        else:
+            ended = min((end for end in published if end > moment), default=None)
+            found.append(MissedRun(source, moment, ended))
+            in_a_row = True
+    return found
+
+
+def _due(cron: str, zone: str, first: datetime, last: datetime) -> list[datetime]:
+    """Every time that the schedule names between `first` and `last`."""
+    times = croniter(cron, first.astimezone(ZoneInfo(zone)))
+    due: list[datetime] = []
+    while (moment := times.get_next(datetime)) <= last:
+        due.append(moment.astimezone(UTC))
+    return due
+
+
+async def _missed(
+    session: AsyncSession,
+    sources: Iterable[RegisteredSource],
+    rows: Sequence[Row[*tuple[Any, ...]]],
+    runs: Sequence[RunFact],
+    at: datetime,
+) -> tuple[tuple[MissedRun, ...], frozenset[str]]:
+    """The daily runs that never came, and the sources that ever had one: before its first, a
+    source was not switched on."""
+    first_ever = await session.execute(
+        select(Source.key, func.min(Run.started_at))
+        .join(Run, Run.source_id == Source.id)
+        .where(Run.kind == RunKind.SCHEDULED, Run.started_at <= at)
+        .group_by(Source.key)
+    )
+    firsts: dict[str, datetime] = {key: first for key, first in first_ever}
+    found: list[MissedRun] = []
+    for source in sources:
+        first = firsts.get(source.key)
+        if first is None or not source.config.enabled:
+            continue
+        schedule = source.config.schedule
+        due = _due(schedule.cron, schedule.timezone, max(first, at - LOOK_BACK), at - GRACE)
+        # One that was started by hand says only when it ends whether it read all the days.
+        daily = {
+            r.started_at
+            for r in rows
+            if r.key == source.key
+            and (
+                r.kind is RunKind.SCHEDULED
+                or (r.kind in DAILY and r.finished_at is not None and not r.late)
+            )
+        }
+        published = {
+            run.published
+            for run in runs
+            if run.source == source.key
+            and run.kind in DAILY
+            and run.published is not None
+            and not run.late
+        }
+        found += missed_runs(source.key, due, daily, published, at)
+    return tuple(found), frozenset(firsts)
+
+
+def _not_collected(stats: Row[*tuple[Any, ...]]) -> dict[str, bool]:
+    """The documents a run could not collect, and whether each was downloaded but not read."""
+    found: dict[str, bool] = {}
+    for part in (stats.expressions, stats.look_back):
+        found |= {str(document): False for document, *_ in part or ()}
+    found |= {str(document): False for document in stats.gone or ()}
+    for named in stats.documents or ():
+        document = named.get("expression_native_id") or named.get("native_id")
+        if document:
+            found[str(document)] = named.get("stage") == "parse"
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class _Held:
+    """What we have of a document."""
+
+    first: datetime
+    """When we got it."""
+    seen: datetime
+    """When the version that we have was last downloaded."""
+    changed: datetime | None
+    """When its text last changed here."""
+    reread: int | None
+    """The last run whose stored file of it was read again."""
+
+
+async def _held(session: AsyncSession, source: str, documents: Collection[str]) -> dict[str, _Held]:
+    """What we have of each document, by the id of the document or of its work.
+
+    A version is `observed` when its run downloaded it, and a held run is released later: then the
+    time of its first change says when it went live. A correction reads the version that we had, so
+    its changes are left out: they say nothing about a newer one."""
+    found: dict[str, _Held] = {}
+    of_source = select(Source.id).where(Source.key == source).scalar_subquery()
+    changes = (
+        select(
+            ChangeEvent.expression_id,
+            ChangeEvent.recorded_at,
+            Run.stats[REPARSE_OF].as_integer().label("reread"),
+        )
+        .outerjoin(Run, Run.id == ChangeEvent.run_id)
+        .where(~func.coalesce(Run.stats.has_key(CORRECTS), False))
+        .subquery()
+    )
+    first, last = func.min(changes.c.recorded_at), func.max(changes.c.recorded_at)
+    reread = func.max(changes.c.reread)
+    for batch in batched(documents, _BATCH, strict=False):
+        works = await session.execute(
+            select(Work.native_id, Work.created_at, func.max(Expression.retrieved_at), last, reread)
+            .outerjoin(Expression, Expression.work_id == Work.id)
+            .outerjoin(changes, changes.c.expression_id == Expression.id)
+            .where(Work.source_id == of_source, Work.native_id.in_(batch))
+            .group_by(Work.id)
+        )
+        for document, created, seen, changed, again in works:
+            found[document] = _Held(created, max(created, seen or created), changed, again)
+        versions = await session.execute(
+            select(
+                Expression.native_id,
+                func.greatest(func.min(Expression.observed_at), first),
+                func.max(Expression.retrieved_at),
+                last,
+                reread,
+            )
+            .join(Work, Work.id == Expression.work_id)
+            .outerjoin(changes, changes.c.expression_id == Expression.id)
+            .where(Work.source_id == of_source, Expression.native_id.in_(batch))
+            .group_by(Expression.native_id)
+        )
+        for document, came, seen, changed, again in versions:
+            if document is not None:
+                found[document] = _Held(came, seen, changed, again)
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class _Failure:
+    """One time that a published run could not collect a document."""
+
+    run: int
+    ended: datetime
+    since: datetime
+    unread: bool
+
+
+def _state(
+    source: str, document: str, failures: Sequence[_Failure], held: _Held | None, at: datetime
+) -> MissingDocument:
+    """A document that failed, as it was at `at`. `failures` are in the order of the runs."""
+    first, last = failures[0], failures[-1]
+    if held is None or held.first > at:
+        return MissingDocument(source, document, first.since, last.unread, failed=last.since)
+    newer = [failure for failure in failures if failure.ended > held.first]
+    if held.first > first.since and not (newer and newer[-1].since > held.first):
+        return MissingDocument(
+            source, document, first.since, first.unread, held.first, failed=last.since
+        )
+    # We had it, and a newer version of it failed.
+    since = next((f for f in newer if f.ended > held.seen), newer[0] if newer else last)
+    # It came when it was downloaded after it failed, or when the file that failed was read again.
+    downloaded = last.ended < held.seen
+    arrived = None
+    if downloaded or (held.reread is not None and held.reread >= last.run):
+        moments = (held.changed, held.seen if downloaded else None)
+        arrived = next((m for m in moments if m is not None and last.ended < m <= at), None)
+    return MissingDocument(
+        source, document, since.since, last.unread, arrived, older=True, failed=last.since
+    )
+
+
+async def _missing(
+    session: AsyncSession, runs: Iterable[RunFact], at: datetime
+) -> tuple[MissingDocument, ...]:
+    """What published daily runs could not collect. A backfill's are not here: it reads years at
+    once, and `missing_version` keeps them (docs/data-model.md)."""
+    daily = {run.id: run for run in runs if run.kind in DAILY and run.published is not None}
+    stats = await session.execute(
+        select(
+            Run.id,
+            Run.stats["failed_expressions"].label("expressions"),
+            Run.stats["look_back"]["failed_expressions"].label("look_back"),
+            Run.stats["failed_documents"].label("documents"),
+            Run.stats[UNPUBLISHED]["missing"].label("gone"),
+        )
+        .where(Run.id.in_(daily), or_(Run.failed_count > 0, Run.stats.has_key(UNPUBLISHED)))
+        .order_by(Run.id)
+    )
+    failed: defaultdict[str, defaultdict[str, list[_Failure]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for row in stats:
+        run = daily[row.id]
+        for document, unread in _not_collected(row).items():
+            failure = _Failure(run.id, run.ended, run.published or run.ended, unread)
+            failed[run.source][document].append(failure)
+    found: list[MissingDocument] = []
+    for source, documents in failed.items():
+        held = await _held(session, source, documents)
+        found += [
+            _state(source, document, failures, held.get(document), at)
+            for document, failures in documents.items()
+        ]
+    return tuple(found)
+
+
+def _incident(row: Incident, at: datetime) -> IncidentFact:
+    """The table keeps only the state of now. One that was closed later was still open."""
+    closed = row.closed_at if row.closed_at and row.closed_at <= at else None
+    state = IncidentState.OPEN if row.closed_at and closed is None else row.state
+    return IncidentFact(
+        row.key,
+        row.source_key,
+        state,
+        row.run_id,
+        row.last_run_id,
+        row.opened_at,
+        closed,
+        row.pr_url,
+    )
+
+
+async def _closed(session: AsyncSession, at: datetime) -> tuple[ClosedPortal, ...]:
+    found = await session.execute(
+        select(FetchHost.host, FetchHost.closed_at).where(FetchHost.closed_at <= at)
+    )
+    return tuple(ClosedPortal(host, closed) for host, closed in found if closed is not None)
+
+
+async def collect(
+    sessions: async_sessionmaker[AsyncSession],
+    sources: Iterable[RegisteredSource],
+    alerts: Alerts,
+    since: datetime,
+    at: datetime,
+    *,
+    healer_enabled: bool = False,
+    last_sent: date | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> Facts:
+    """Read everything about the period from the tables."""
+    by_key: Mapping[str, RegisteredSource] = {source.key: source for source in sources}
+    routes = {key: _Routes.of(source) for key, source in by_key.items()}
+    live = clock() - at < LIVE
+    async with sessions() as session:
+        await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+        # For this transaction only (`true`): the connection goes back to a pool of runs.
+        await session.execute(select(func.set_config("statement_timeout", str(TIMEOUT_MS), True)))
+        runs, going_on, rows = await _runs(session, by_key, at, routes, live=live)
+        missed, scheduled = await _missed(session, by_key.values(), rows, runs, at)
+        missing = await _missing(session, runs, at)
+        incidents = await session.scalars(
+            select(Incident)
+            .where(
+                Incident.opened_at <= at,
+                or_(Incident.closed_at.is_(None), Incident.closed_at > since),
+            )
+            .order_by(Incident.id)
+        )
+        records = tuple(_incident(row, at) for row in incidents)
+        closed = await _closed(session, at) if live else ()
+    return Facts(
+        since=since,
+        at=at,
+        sources=source_infos(by_key.values()),
+        alerts=alerts,
+        runs=runs,
+        going_on=going_on,
+        incidents=records,
+        missed=missed,
+        missing=missing,
+        closed=closed,
+        closed_known=live,
+        scheduled=scheduled,
+        healer_enabled=healer_enabled,
+        last_sent=last_sent,
+    )

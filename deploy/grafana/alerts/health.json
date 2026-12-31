@@ -1331,6 +1331,86 @@
           "notification_settings": {
             "receiver": "Pushover"
           }
+        },
+        {
+          "uid": "lawc-digest-not-sent",
+          "title": "law-collector: daily email not sent",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 3600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "(time() - max(max_over_time(lawc_digest_last_sent_timestamp_seconds[1h]))) / 3600",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        26
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "no daily email was sent for more than 26 hours, or no worker answers. The worker tries every 15 minutes from 11:00 to 14:45. Its log says why a try failed: a line of lawc.digest.send",
+            "description": "lawc_digest_last_sent_timestamp_seconds is when the worker last sent the daily email. It is read from the job table when a worker starts, and is 0 when no email is known, so the alert fires then too. The query takes the last hour, so a deploy sends nothing. Without any data for an hour it fires as well: a worker that is gone sends no email. Load this rule only after the first email was sent. law-collector docs/daily-email.md section 6."
+          },
+          "notification_settings": {
+            "receiver": "Pushover"
+          }
         }
       ]
     }

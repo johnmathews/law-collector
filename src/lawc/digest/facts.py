@@ -1,0 +1,184 @@
+"""What the daily email is made from, as of one moment: `at`.
+
+Whatever came after `at` is left out, so an email that is made again later the same day says the
+same, and what came later is in the next one.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from lawc.db.models import RunKind, RunStatus, RunVerdict
+from lawc.db.models.healer import IncidentState
+
+AMSTERDAM = ZoneInfo("Europe/Amsterdam")
+SOME = "ID"
+"""In `RunFact.again`, in place of works that are too many to name."""
+
+
+def day_before(at: datetime, days: int = 1) -> datetime:
+    """The same time of the day before, in Amsterdam: 23 or 25 hours when the clock changes."""
+    return at.astimezone(AMSTERDAM) - timedelta(days=days)
+
+
+def day_name(day: date) -> str:
+    """Such as "Tue 29 Dec"."""
+    return f"{day:%a} {day.day} {day:%b}"
+
+
+@dataclass(frozen=True, slots=True)
+class SourceInfo:
+    """A source, as the email names it."""
+
+    key: str
+    name: str
+    hosts: tuple[str, ...] = ()
+    enabled: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class RunFact:
+    """A run that ended, with what it was at `at`: one released later is still held."""
+
+    id: int
+    source: str
+    kind: RunKind
+    status: RunStatus
+    verdict: RunVerdict | None
+    reason: str | None
+    ended: datetime
+    published: datetime | None = None
+    """When its documents went live: its end, or for a held run its release."""
+    released: bool = False
+    corrects: bool = False
+    rereads: int | None = None
+    """The run whose stored files it read again."""
+    whole: bool = False
+    """It read all of them again (`lawc reparse --all`), not only those that had failed."""
+    since: datetime | None = None
+    """From when a daily run read, when its row says so."""
+    late: bool = False
+    """It was started by hand from a later moment than its own start, so it did not read all days
+    since the last run."""
+    closed: datetime | None = None
+    """When a person said that nobody needs its work (`lawc runs close`)."""
+    closed_why: str = ""
+    unreachable: bool = False
+    """It failed because the portal gave an error or no answer."""
+    overtaken_by: int | None = None
+    """For a held run that was never released: the later run that published the same days."""
+    redone_by: tuple[int, ...] = ()
+    """For a backfill that was not published: the later runs that did the same work. Empty also
+    when the tables cannot tell."""
+    met: tuple[int, int, int] | None = None
+    """For a backfill that was killed: the last run that started again with its files and was
+    published, how many of them it met, and how many there are. No proof: nothing says what else the
+    killed run still had to collect."""
+    again: str = ""
+    """What `lawc backfill` needs to do a backfill's work again. Empty when it is not recorded: a
+    run whose process was killed stores neither its route nor its days."""
+    work: str = ""
+    """What a backfill collected, in a few words: its route, and its days or its number of works."""
+    documents: int = 0
+    """How many documents it read."""
+
+
+@dataclass(frozen=True, slots=True)
+class GoingOn:
+    """A run that had not ended at `at`."""
+
+    source: str
+    kind: RunKind
+    started: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class IncidentFact:
+    """A source that the repair agent looks after, from the run that failed until it is healed."""
+
+    key: str
+    source: str
+    state: IncidentState
+    run_id: int
+    last_run_id: int
+    opened: datetime
+    closed: datetime | None = None
+    pull_request: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MissedRun:
+    """A daily run that did not start when it was due, nor before the next one was."""
+
+    source: str
+    due: datetime
+    ended: datetime | None
+    """When a later daily run was published."""
+    times: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class MissingDocument:
+    """A document that a published run could not collect."""
+
+    source: str
+    document: str
+    since: datetime
+    unread: bool
+    """It was downloaded, and could not be read."""
+    arrived: datetime | None = None
+    older: bool = False
+    """We have the document, and only a newer version of it failed."""
+    failed: datetime | None = None
+    """The last time that it failed."""
+
+
+@dataclass(frozen=True, slots=True)
+class ClosedPortal:
+    """A portal that nothing is asked of, since `since`."""
+
+    host: str
+    since: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class AlertFact:
+    """One alert: a rule and its labels, with every time it fired in the period as one."""
+
+    rule: str
+    labels: Mapping[str, str]
+    began: datetime
+    ended: datetime | None
+    times: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class Alerts:
+    """What Grafana said. `gap` says what is not known, and nothing may hide it."""
+
+    found: tuple[AlertFact, ...] = ()
+    gap: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Facts:
+    """Everything one email is made from."""
+
+    since: datetime
+    at: datetime
+    sources: tuple[SourceInfo, ...]
+    alerts: Alerts
+    runs: tuple[RunFact, ...] = ()
+    going_on: tuple[GoingOn, ...] = ()
+    incidents: tuple[IncidentFact, ...] = ()
+    missed: tuple[MissedRun, ...] = ()
+    missing: tuple[MissingDocument, ...] = ()
+    closed: tuple[ClosedPortal, ...] = ()
+    closed_known: bool = True
+    """False for a day long ago: the table knows only which portals are closed now."""
+    scheduled: frozenset[str] = field(default_factory=frozenset)
+    """The sources that ever had a daily run."""
+    healer_enabled: bool = False
+    last_sent: date | None = None
+    """The day of the last email that was sent before this one, when one is known."""

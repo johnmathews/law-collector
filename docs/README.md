@@ -40,6 +40,8 @@
   the 28-day baseline, the order of the rules), triage, the metrics, the Grafana alert
   rules that page the owner, and the dashboards, with that of
   [the machine, the database and the job queue](health.md#74-the-machine-the-database-and-the-job-queue).
+- [The daily email](daily-email.md): what it says, when a problem counts as resolved, how it
+  is sent and tried again, its settings, and `lawc digest preview`.
 - [API](api.md): API keys and how they are checked, daily quotas, `api_usage` and the
   rate-limit headers, the problem-details errors, provenance, the data endpoints
   (coverage, works as of a date, versions, provisions, diffs with a redline, the change

@@ -45,6 +45,7 @@ from lawc.health import last_good_runs
 from lawc.health.causes import NONE, cause
 from lawc.health.known_again import START_MOVED, UNPUBLISHED, listed_ids
 from lawc.pipeline.verdicts import CORRECTS
+from lawc.runs.close import CLOSED
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.rates import AMSTERDAM
 from lawc.runs.reparse import REPARSE_OF
@@ -436,12 +437,15 @@ async def _came_back(session: AsyncSession, held: int, later: Collection[int]) -
 
 async def _judged(session: AsyncSession, keys: Collection[str]) -> dict[str, _Judged]:
     """The run that each source's state is about: the newest held run that still waits, else
-    the latest judged run. A held run waits until it is released, also behind a later run."""
-    latest = select(func.max(Run.id)).where(Run.verdict.is_not(None)).group_by(Run.source_id)
-    held = select(Run.id).where(Run.verdict == RunVerdict.HELD)
+    the latest judged run. A held run waits until it is released, also behind a later run, or
+    until a person closed it (`lawc runs close`): then it counts no more."""
+    waits = and_(Run.verdict == RunVerdict.HELD, ~Run.stats.has_key(CLOSED))
+    judged = or_(Run.verdict != RunVerdict.HELD, waits)
+    latest = select(func.max(Run.id)).where(judged).group_by(Run.source_id)
+    held = select(Run.id).where(waits)
     first_held = (
         select(Run.source_id, func.min(Run.id).label("id"))
-        .where(Run.verdict == RunVerdict.HELD)
+        .where(waits)
         .group_by(Run.source_id)
         .subquery()
     )

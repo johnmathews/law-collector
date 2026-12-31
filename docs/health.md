@@ -423,7 +423,8 @@ shown.
 
 **Only the latest judged run is shown.** When a later run of the source is published, also from
 the command line, a held run disappears from the gauge and its alert resolves. The held run still
-waits for `lawc release`.
+waits for `lawc release`. Closing it (`lawc runs close`) does not end the alert:
+that takes a later run that is judged.
 
 **The web pages** are read from the latest judged run with the verdict gauge, at start and every 30
 seconds, and set nowhere else.
@@ -512,7 +513,7 @@ seconds, for every registered source, scheduled or not:
   private people. `check` is a word from a fixed list (`lawc.health.causes`); the reason stays in
   `run.verdict_reason`. Names and types come from `source.toml`.
 - **A held run that still waits comes first,** also when a later run was judged. It waits until it
-  is released, or until a later published run read at least the same days on the same route, without
+  is released or closed (`lawc runs close`), or until a later published run read at least the same days on the same route, without
   a failure, and listed every document that it had listed (for a correction: until a later correction is published). When the tables cannot tell,
   it waits: a held backfill without a window stays until its release, and a re-parse
   (`lawc reparse --run`) never ends the wait. Meanwhile a later rejected or refused run does not
@@ -632,7 +633,7 @@ seconds. All are gauges, but for the two in `_total`, which Postgres counts:
   uptime probe asks every 30 seconds. A request that Traefik answered itself, as during a deploy, is
   not counted.
 - **Queues** have the names of the page: `collecting` (`runs`), `webhooks`, `finding new webhooks`
-  (`webhook-dispatch`), `triage and upkeep` (`healer-triage`), `repair` (`healer`).
+  (`webhook-dispatch`), `triage and upkeep` (`healer-triage`), `repair` (`healer`), `daily email` (`digest`).
 - **No exporter for Postgres:** the worker reads what the page needs, so there is no container or
   password to look after. While the worker is down these figures are missing, and the page says so.
 - **The jobs of a day** are found by the id of the last event before it, in a query of its own: with that
@@ -640,6 +641,13 @@ seconds. All are gauges, but for the two in `_total`, which Postgres counts:
 - **A reading that fails** changes nothing, and the log says so once. The database gives up each query
   after 8 seconds.
 - **No label holds a query, a path, a key or an account.**
+
+### 7.5 The daily email
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `lawc_digest_sends_total` | counter | `result` | tries to send [the daily email](daily-email.md): `sent` or `failed` |
+| `lawc_digest_last_sent_timestamp_seconds` | gauge | none | when the last one was sent, from the job table when a worker starts; 0 when none is known |
 
 ## 8. Grafana: dashboard and alert rules
 
@@ -699,7 +707,7 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
 series (here: each source) that passes it. Firing sends a Pushover notification whose
 text is the rule's `summary` annotation; when the series no longer passes, Grafana sends
 a "resolved" one. "No data" means the query returned nothing (no source judged yet);
-these rules treat that as normal, except "portals not read".
+these rules treat that as normal, except "portals not read" and "daily email not sent".
 
 | Rule | Query `A` | Fires when | What to do |
 | --- | --- | --- | --- |
@@ -709,6 +717,7 @@ these rules treat that as normal, except "portals not read".
 | law-collector: portal asked for a long pause | `lawc_fetch_host_pause_seconds` | more than 3600 | a run waits at most an hour, so runs that need the portal stop. Collect again after the time in the message, or end the pause with `lawc rates resume` when the portal is known to be back. It resolves in the last hour of the pause |
 | law-collector: trial of a rate finished | `lawc_fetch_trial_result` | 1 | the message says whether the rate held, the answer times before and during the trial, and the command for the next step or the cause. The owner decides about a next step. It comes about six minutes after the trial, when the last answers are counted. A trial that ends because its portal closes has no message: "portal closed" speaks. It resolves by itself after three hours or at the next `lawc rates set`; that second message means nothing more |
 | law-collector: portals not read | `lawc_fetch_portals_read_timestamp_seconds` | more than 900 s ago, or no data for an hour | the worker could not read the state of the portals for 15 minutes, or no worker answers. The metrics above keep their old values then, so a portal that closes sends no message. Look at Postgres and at the worker's log; `lawc rates` shows the portals. The query takes the last hour, so it also fires for a worker that starts again and again, and not at a deploy |
+| law-collector: daily email not sent | `lawc_digest_last_sent_timestamp_seconds` | more than 26 h ago, or no data for an hour | the worker's log says why a try failed ([daily email §6](daily-email.md#6-when-it-does-not-come)). Load this rule only after the first email was sent: before it, the rule fires |
 | law-collector: run quarantined | `lawc_health_run_verdict{verdict="quarantined"}` | 1 | read the run's `verdict_reason`; the incident (W12) tracks the fix |
 | law-collector: run held for review | `lawc_health_run_verdict{verdict="held"}` | 1 | check the run's change summary, then `lawc release <run_id>` |
 | law-collector: known documents missing | `lawc_source_lacking` | above 0 | nothing at once: what the run found is published, a daily run is made once more after three hours, and the next run reads the same days again. It resolves when a run is whole. When it stays for days, compare the source's list with the ids in the run's `stats.short` |
