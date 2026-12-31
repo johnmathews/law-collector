@@ -7,7 +7,6 @@ through the whole pipeline with the real health rules.
 """
 
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -155,11 +154,16 @@ async def test_an_empty_run_never_moves_the_start(
     assert await start(run_env, toy) == first.started_at - OVERLAP
 
 
-async def test_after_seven_days_a_run_that_read_documents_moves_the_start(
+async def short_runs(collect: Collect, *days: int, at: time = time(12)) -> None:
+    for day in days:
+        await collect(names(12), begun=_local(day, at))
+
+
+async def test_after_seven_short_days_a_run_that_read_documents_moves_the_start(
     run_env: RunEnvironment, toy: RegisteredSource, collect: Collect
 ) -> None:
     await collect(names(20), days=9)
-    await collect(names(12), begun=_local(7, time(23, 59)))
+    await short_runs(collect, 7, 6, 5, 4, 3, 2, 1, at=time(23, 59))
     last = await collect(names(10))
     assert "short" not in last.stats
     moved = last.stats["start_moved"]
@@ -171,9 +175,34 @@ async def test_after_seven_days_a_run_that_read_documents_moves_the_start(
 async def test_the_seven_days_are_calendar_days_in_the_sources_timezone(
     run_env: RunEnvironment, toy: RegisteredSource, collect: Collect
 ) -> None:
+    """Two runs of one day count once, and those of the day itself not at all."""
     first = await collect(names(20), days=9)
-    await collect(names(12), begun=_local(6, time(0, 0)))
+    await short_runs(collect, 6, 6, 5, 4, 3, 2, 1, 0, at=time(0, 0))
     assert "short" in (await collect(names(10))).stats
+    assert await start(run_env, toy) == first.started_at - OVERLAP
+
+
+@pytest.mark.parametrize("between", ["quarantined", "empty", "nothing", "released"])
+async def test_two_short_lists_a_week_apart_do_not_move_the_start(
+    run_env: RunEnvironment, toy: RegisteredSource, collect: Collect, between: str
+) -> None:
+    """The source had two chances to bring the documents back, not seven. `released`: the
+    first one was held, and a person released it only now."""
+    first = await collect(names(20), days=11)
+    text = "Nieuwe tekst." if between == "released" else "Tekst."
+    earlier = await collect(names(12), days=10, text=text)
+    if between == "released":
+        assert earlier.verdict is RunVerdict.HELD
+        await release_run(run_env.session_factory, earlier.id)
+    for day in range(9, 0, -1) if between in ("quarantined", "empty") else ():
+        run = await collect([] if between == "empty" else names(12), days=day)
+        if between == "quarantined":
+            async with run_env.session_factory.begin() as session:
+                await session.execute(
+                    update(Run).where(Run.id == run.id).values(verdict=RunVerdict.QUARANTINED)
+                )
+    last = await collect(names(10))
+    assert last.stats["short"]["back"] == 10
     assert await start(run_env, toy) == first.started_at - OVERLAP
 
 
@@ -212,6 +241,21 @@ async def test_a_list_too_long_to_compare_does_not_move_a_start_that_stands_stil
     assert await start(run_env, toy) == ordinary.started_at - OVERLAP != first.started_at
 
 
+async def test_a_long_list_after_an_empty_run_is_not_called_short(
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    collect: Collect,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its row does not hold all that it listed, so what lacks there says nothing."""
+    monkeypatch.setattr("lawc.runs.service.MAX_LISTED", 20)
+    await collect(names(20), days=3)
+    assert (await collect([], days=1)).stats["short"]["why"] == "missing"
+    long = await collect([*names(20, start=200), *names(20)])
+    assert "short" not in long.stats
+    assert await start(run_env, toy) == long.started_at - OVERLAP
+
+
 async def test_all_that_a_short_run_listed_is_due_in_the_next_run(collect: Collect) -> None:
     """Both read from the same start, so also what changed before the last two days."""
     await collect(names(20), days=3)
@@ -241,14 +285,18 @@ async def test_a_run_with_a_later_start_never_moves_the_start(
     assert (await collect(names(20))).stats["short"]["due"] == 29
 
 
-async def test_a_first_run_with_a_later_start_does_not_set_it(
+async def test_a_sources_first_run_is_never_late(
     run_env: RunEnvironment, toy: RegisteredSource, collect: Collect
 ) -> None:
-    schedule = toy.config.schedule.model_copy(update={"initial_lookback_days": 30})
-    month = replace(toy, config=toy.config.model_copy(update={"schedule": schedule}))
-    before = await start(run_env, month)
-    await collect(["NEW"], kind=RunKind.MANUAL, since=datetime.now(UTC) - timedelta(hours=2))
-    assert timedelta() <= await start(run_env, month) - before < timedelta(minutes=1)
+    """After a backfill the first run gets the backfill's last day as its `since`
+    (docs/sources/README.md §5), and the first daily run goes on from there."""
+    window = (datetime.now(UTC).date(),) * 2
+    await collect(["OLD"], days=7, kind=RunKind.BACKFILL, window=window, route="all")
+    since = datetime.now(UTC) - timedelta(hours=1)
+    assert since > await start(run_env, toy)  # later than `initial_lookback_days` ago
+    by_hand = await collect(["NEW"], days=6, kind=RunKind.MANUAL, since=since)
+    assert not {"short", "starts_late"} & set(by_hand.stats)
+    assert await start(run_env, toy) == by_hand.started_at - OVERLAP
 
 
 async def test_a_run_with_an_earlier_start_is_an_ordinary_run(

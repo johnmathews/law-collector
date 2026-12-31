@@ -339,16 +339,22 @@ class _StoredRun(NamedTuple):
     verdict: RunVerdict | None
     reason: str | None
     kind: RunKind
+    again_after: int | None
 
 
 async def _stored_run(sessions: async_sessionmaker[AsyncSession], run_id: int) -> _StoredRun | None:
     async with sessions() as session:
         row = (
             await session.execute(
-                select(Run.verdict, Run.verdict_reason, Run.kind).where(Run.id == run_id)
+                select(
+                    Run.verdict,
+                    Run.verdict_reason,
+                    Run.kind,
+                    Run.stats[AGAIN_AFTER].as_integer(),
+                ).where(Run.id == run_id)
             )
         ).first()
-    return None if row is None else _StoredRun(row.verdict, row.verdict_reason, row.kind)
+    return None if row is None else _StoredRun(*row)
 
 
 class RecentFailures(NamedTuple):
@@ -802,6 +808,9 @@ def create_app(
 
     @app.task(name=AGAIN_TASK, queue=MAINTENANCE_QUEUE)
     async def again_task(source: str, route: str | None, again_after: int) -> dict[str, Any]:
+        if not app.registry.get(source).config.enabled:
+            log.info("the source was switched off: no second run", extra={"source": source})
+            return {"source": source, "status": "switched_off"}
         try:
             job_id = await defer_run(
                 app, source, kind=RunKind.SCHEDULED, route=route, again_after=again_after
@@ -1074,7 +1083,7 @@ async def carry_out_triage(
         )
         return {**summary, "status": "verdict_differs"}
     incident = await runtime.tracker.on_triage(decision)
-    rerun = await _automatic_run(app, runtime, decision, stored.kind)
+    rerun = await _automatic_run(app, runtime, decision, stored)
     heal = await _queue_heal(app, runtime, incident)
     return {
         **summary,
@@ -1142,7 +1151,7 @@ async def _once_more(
 
 
 async def _automatic_run(
-    app: RunApp, runtime: HealerRuntime, decision: TriageDecision, kind: RunKind
+    app: RunApp, runtime: HealerRuntime, decision: TriageDecision, run: _StoredRun
 ) -> dict[str, Any] | None:
     """Queue the retry or fallback-route run a decision asks for, if any is left.
 
@@ -1150,7 +1159,7 @@ async def _automatic_run(
     runs in the window), if the decision names a failing host and a route avoids it. Not
     after a block in the window: the source then stays on its route, so a fallback never
     looks like a way around a refusal. A published run that got too little is made again by
-    `_once_more` instead.
+    `_once_more` instead; when that second run is quarantined, its retry is still a second run.
     """
     if decision.verdict is RunVerdict.PUBLISHABLE:
         return await _once_more(app, runtime, decision)
@@ -1184,7 +1193,7 @@ async def _automatic_run(
         return None
     result: dict[str, Any] = {"action": action.value, "route": route}
     extra = {"source": decision.source_key, "run_id": decision.run_id, "route": route}
-    if kind is RunKind.BACKFILL:
+    if run.kind is RunKind.BACKFILL:
         log.info("a backfill is not run again automatically", extra=extra)
         return {**result, "status": "backfill"}
     delay = rerun_delay(failures, settings)
@@ -1196,7 +1205,14 @@ async def _automatic_run(
         )
         return {**result, "status": "spent", "failures": failures}
     try:
-        job_id = await defer_run(app, decision.source_key, kind=kind, route=route, delay=delay)
+        job_id = await defer_run(
+            app,
+            decision.source_key,
+            kind=run.kind,
+            route=route,
+            delay=delay,
+            again_after=run.again_after,
+        )
     except AlreadyEnqueued:
         log.info("a run of the source is already waiting", extra=extra)
         return {**result, "status": "already_waiting"}

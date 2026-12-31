@@ -39,9 +39,9 @@ class KnownAgain:
     due: int = 0
     missing: tuple[str, ...] = ()
     short_for: int = 0
-    """Calendar days since the first run that read documents and got too little, after the last
-    run that moved the start. Days of quarantined or empty runs before it do not count: in
-    them nobody saw what the list lacks."""
+    """On how many earlier days a run read documents and got too little, since the last run that
+    moved the start. Days with only quarantined, held or empty runs do not count: they gave the
+    source no chance to bring the documents back."""
     late: bool = False
     """The run started later than the schedule would have, so nobody read the days between."""
 
@@ -66,8 +66,8 @@ def marks(run: RunFacts, known: KnownAgain, thresholds: HealthThresholds) -> dic
     due came back, `empty` for a run that found nothing where little was due, and `late` for a
     run that a person gave a later start. A run that found nothing never moves it: an empty
     window costs nothing to read again, and moving on after a week of silence would hide what
-    was missed. A run that read documents moves it once lists have been short for
-    `start_days_max` days, or its window grows for ever, and names what never came back
+    was missed. A run that read documents moves it once lists were short on `start_days_max`
+    days, or its window grows for ever, and names what never came back
     (`START_MOVED`)."""
     if run.kind is RunKind.BACKFILL:
         return {}
@@ -107,8 +107,8 @@ def shortfall(marks: Mapping[str, Any]) -> str | None:
         )
     if moved := marks.get(START_MOVED):
         return (
-            f"{moved['count']} documents that earlier runs listed did not come back in "
-            f"{moved['days']} days"
+            f"{moved['count']} documents that earlier runs listed did not come back in the "
+            f"lists of {moved['days']} days"
         )
     return None
 
@@ -137,8 +137,8 @@ async def load_known_again(
 ) -> KnownAgain:
     """What earlier runs say that this run had to list. Nothing for a backfill and for a run
     that began later than those runs ask for. Nor for one that listed more than a row holds,
-    unless the start stands still: then what is not in its row counts as missing, because a run
-    that nobody can judge must not move it."""
+    unless a list was short already: then what is not in its row counts as missing, because a
+    run that nobody can judge must not move the start past what that list lacked."""
     listed, since = run.stats.get("listed"), run.stats.get("since")
     if run.kind is RunKind.BACKFILL or not isinstance(listed, Mapping) or since is None:
         return KnownAgain()
@@ -175,14 +175,13 @@ async def load_known_again(
             .order_by(Run.started_at)
         )
     ).all()
-    if listed.get("cut") and len(earlier) == 1:
+    zone = ZoneInfo(config.schedule.timezone)
+    short = {_day(at, zone) for at, found, _, _, why in earlier if why == "missing" and found}
+    if listed.get("cut") and not short:
         return KnownAgain()
     due = set[str]()
     for _, _, row, its_since, _ in earlier:
         covered = its_since is not None and start <= datetime.fromisoformat(its_since)
         due |= _ids(row, "again", "other") if covered else _ids(row, "again")
-    zone = ZoneInfo(config.schedule.timezone)
-    short = [at for at, found, _, _, why in earlier if why == "missing" and found]
-    days = (_day(begun, zone) - _day(short[0], zone)).days if short else 0
     missing = tuple(sorted(due - _ids(listed, "again", "other")))
-    return KnownAgain(len(due), missing, short_for=days)
+    return KnownAgain(len(due), missing, short_for=len(short - {_day(begun, zone)}))

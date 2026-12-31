@@ -48,7 +48,7 @@ from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.rates import AMSTERDAM
 from lawc.runs.reparse import REPARSE_OF
-from lawc.runs.service import ABANDONED, SHORT, not_late, on_primary_route
+from lawc.runs.service import ABANDONED, SHORT, on_primary_route
 
 DAYS = 14
 SATURDAY = 5
@@ -83,6 +83,8 @@ RESULT_CODES = {
 KIND_CODES = {"scheduled": 1, "manual": 2, "backfill": 3, CORRECTION: 4}
 UNKNOWN = 9
 """The code of a kind or result that has none, so that it never reads as another one."""
+MAX_COMPARED = 20
+"""How many published runs are read for the failures since the last whole one."""
 PUBLISHED_BEFORE = 10
 """Added to the code of a day whose last run was not published, when an earlier one was."""
 
@@ -113,7 +115,7 @@ ALERTED: Metrics = {
     ),
     "lawc_source_new_failures": (
         "Documents that the latest published run could not collect or read, and that had not "
-        "failed in the run before it.",
+        "failed since the last whole run before it.",
         ("source",),
     ),
 }
@@ -389,18 +391,21 @@ class _Judged:
     route: str | None
     since: str | None
     window: list[str] | None
+    lacks: bool
+    """Its list lacked documents that earlier runs had listed."""
 
     def overtakes(self, held: "_Judged") -> bool:
         """This run published what `held` waits with: it is a later one that read all of at
         least the same days on the same route, or for a correction, a later correction (which
         `release_run` refuses to go behind). When the tables cannot tell, it did not.
 
-        A re-parse has the route and window of its run and reads only what had failed there."""
+        A re-parse has the route and window of its run and reads only what had failed there. A
+        run that got too little can lack just what the held one found."""
         if self.id < held.id or self.verdict is not RunVerdict.PUBLISHABLE:
             return False
         if self.corrects or held.corrects:
             return self.corrects and held.corrects
-        if self.reparses or self.failed or self.route != held.route:
+        if self.reparses or self.failed or self.lacks or self.route != held.route:
             return False
         if self.window and held.window:
             return self.window[0] <= held.window[0] and self.window[-1] >= held.window[-1]
@@ -440,6 +445,7 @@ async def _judged(session: AsyncSession, keys: Collection[str]) -> dict[str, _Ju
             Run.stats["route"].astext,
             Run.stats["since"].astext,
             Run.stats["window"],
+            or_(Run.stats.has_key(SHORT), Run.stats.has_key(START_MOVED)),
         )
         .join(Source, Source.id == Run.source_id)
         .where(Run.id.in_(union_all(latest, held, published_since)), Source.key.in_(keys))
@@ -490,7 +496,7 @@ async def _lists(session: AsyncSession, source: RegisteredSource) -> list[Sample
     the source's first run, which the start then counts from."""
     key = source.key
     published = (
-        select(Run.started_at, Run.stats[SHORT], Run.stats[START_MOVED])
+        select(Run.started_at, Run.stats[SHORT], Run.stats[START_MOVED], Run.discovered_count)
         .join(Source, Source.id == Run.source_id)
         .where(
             Source.key == key,
@@ -502,20 +508,21 @@ async def _lists(session: AsyncSession, source: RegisteredSource) -> list[Sample
     )
     whole = published.where(Run.stats[SHORT].is_(None)).order_by(Run.started_at.desc()).limit(1)
     if (last := (await session.execute(whole)).first()) is not None:
-        begun, _, moved = last
+        begun, _, moved, _ = last
         after = published.where(Run.started_at > begun)
     else:
-        oldest = published.where(not_late()).order_by(Run.started_at).limit(1)
+        oldest = published.order_by(Run.started_at).limit(1)
         if (first := await session.scalar(oldest)) is None:
             return []
         begun, moved, after = first, None, published
     zone = ZoneInfo(source.config.schedule.timezone)
     lacking, empty = 0, set[date]()
-    for started, short, _ in await session.execute(after.order_by(Run.started_at)):
+    for started, short, _, found in await session.execute(after.order_by(Run.started_at)):
         if short["why"] == "late":
             continue
         if short["why"] == "missing":
             lacking = short["due"] - short["back"]
+        if found:
             empty.clear()
         elif (day := started.astimezone(zone).date()).weekday() < SATURDAY:
             empty.add(day)
@@ -543,13 +550,15 @@ def _failed(*lists: list[Any] | None, named: list[Any] | None) -> set[str]:
 
 async def _new_failures(session: AsyncSession, source: RegisteredSource) -> list[Sample]:
     """A document that cannot be collected fails again each day that it is in the window, so
-    only one that did not fail in the published run before counts. A run in between that was
-    held or quarantined set off no alert about its documents."""
-    failures = (
+    only one that did not fail in the published runs since the last whole one counts: a run that
+    got too little may not have met it. A run in between that was held or quarantined set off no
+    alert about its documents."""
+    published = (
         select(
             Run.stats["failed_expressions"],
             Run.stats["look_back"]["failed_expressions"],
             Run.stats["failed_documents"],
+            Run.stats.has_key(SHORT),
         )
         .join(Source, Source.id == Run.source_id)
         .where(
@@ -558,24 +567,17 @@ async def _new_failures(session: AsyncSession, source: RegisteredSource) -> list
             Run.kind != RunKind.BACKFILL,
         )
         .order_by(Run.started_at.desc())
-        .limit(1)
+        .limit(MAX_COMPARED)
     )
-    latest = await session.scalar(
-        select(func.max(Run.started_at))
-        .join(Source, Source.id == Run.source_id)
-        .where(
-            Source.key == source.key,
-            Run.verdict == RunVerdict.PUBLISHABLE,
-            Run.kind != RunKind.BACKFILL,
-        )
-    )
-    if latest is None:
+    runs = (await session.execute(published)).all()
+    if not runs:
         return []
-    now = (await session.execute(failures.where(Run.started_at == latest))).one()
-    before = (await session.execute(failures.where(Run.started_at < latest))).first()
-    new = _failed(now[0], now[1], named=now[2])
-    if before is not None:
-        new -= _failed(before[0], before[1], named=before[2])
+    normal, look_back, named, _ = runs[0]
+    new = _failed(normal, look_back, named=named)
+    for normal, look_back, named, short in runs[1:]:
+        new -= _failed(normal, look_back, named=named)
+        if not short:
+            break
     return [("lawc_source_new_failures", (source.key,), len(new))]
 
 

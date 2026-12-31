@@ -10,7 +10,7 @@ import importlib.util
 import json
 import logging
 import shutil
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -71,6 +71,7 @@ from lawc.runs.jobs import (
     Maintenance,
     RunApp,
     _automatic_run,
+    _StoredRun,
     carry_out_triage,
     conninfo_from_url,
     create_app,
@@ -735,6 +736,33 @@ async def test_a_short_daily_run_is_made_again_once_after_three_hours(
     assert len(await jobs_of(healer_app, RUN_TASK)) == 1
 
 
+async def test_a_source_switched_off_meanwhile_is_not_made_again(
+    healer_app: RunApp, enabled_toy: RegisteredSource
+) -> None:
+    config = enabled_toy.config.model_copy(update={"enabled": False})
+    healer_app.registry = Registry([replace(enabled_toy, config=config)])
+    result = await healer_app.tasks[AGAIN_TASK](source="toy_source", route=None, again_after=1)
+    assert result["status"] == "switched_off"
+    assert await jobs_of(healer_app, RUN_TASK) == []
+
+
+@pytest.mark.parametrize("decide", [transient, drift])
+async def test_the_retry_of_a_run_made_once_more_is_not_made_again_either(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+    decide: Callable[[int], TriageDecision],
+) -> None:
+    """A quarantined second run is retried as any other, and its retry still names the first run.
+    Without that a retry that is short would start another one."""
+    second = await stored_run(run_env, enabled_toy, stats={"again_after": 41})
+    result = await carry_out_triage(healer_app, healer, decide(second))
+    assert result["rerun"]["status"] == "queued"
+    [rerun] = await jobs_of(healer_app, RUN_TASK)
+    assert rerun.task_kwargs["again_after"] == 41
+
+
 async def test_a_run_made_once_more_says_so_in_its_row(
     app: RunApp, run_env: RunEnvironment, toy_api: "ToyApi"
 ) -> None:
@@ -1244,7 +1272,8 @@ async def test_the_edges_of_triage_and_heal(
     assert await defer_triage(healer_app, drift(run_id)) is None
     # A fallback for a source the registry no longer knows queues nothing.
     gone = replace(drift(run_id), source_key="gone_source")
-    assert (await _automatic_run(healer_app, healer, gone, RunKind.SCHEDULED)) == {
+    stored = _StoredRun(RunVerdict.QUARANTINED, None, RunKind.SCHEDULED, None)
+    assert (await _automatic_run(healer_app, healer, gone, stored)) == {
         "action": "try_fallback_route",
         "status": "unknown_source",
     }

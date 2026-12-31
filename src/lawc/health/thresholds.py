@@ -16,7 +16,8 @@ class HealthThresholds:
     - `volume_z`: from this robust score on, a verdict's reason calls the day busy.
     - `known_again_due_min`, `known_again_ratio_min`: a run is short when at least so many
       documents of earlier runs are due in it and less than this share comes back.
-    - `start_days_max`: after so many days a short run that read documents moves the start.
+    - `start_days_max`: after lists were short on so many days, a short run that read
+      documents moves the start.
     - `null_rate_max`, `parse_failure_rate_max`, `fetch_failure_rate_max`: the highest
       rates that still pass (a rate equal to the limit passes).
     """

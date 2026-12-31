@@ -319,11 +319,11 @@ Another route can miss what only the primary lists: `nl_op`'s `event-files` miss
 change to the metadata alone. So a fallback run, or a hand run with another `--route`,
 publishes what it finds, and the next primary run still reads from the last primary run.
 After a long outage that window is long, and most of it comes back unchanged. A run that got
-too little does not move it either, for at most seven days; a run that found nothing never does, nor
+too little does not move it either, until lists were short on seven days; a run that found nothing never does, nor
 one with a later `--since` than its start would have been
 ([health §4](health.md#4-did-the-run-get-everything)). A backfill
 never moves the start, and a run without a recorded route counts as primary. Until a
-primary run has succeeded, the source's first run on any route is the anchor (not one with a later `--since`). Renaming
+primary run has succeeded, the source's first run on any route is the anchor. Renaming
 the primary route, or putting another first, has the same effect: until a run on the new
 primary succeeds, the window starts at the source's first run ever.
 
@@ -340,7 +340,7 @@ primary succeeds, the window starts at the source's first run ever.
 | `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
 | `unreadable_works` | how many works had a document that was fetched and could not be read ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
 | `listed` | not for a backfill: the ids of what the run listed, each by its `expression_native_id`, else its `native_id`. `again`: those that changed in the last `overlap_hours`, which the next run must list too; `other`: the rest; up to 5,000 of each, and `cut` when there were more |
-| `starts_late` | only for a run whose `--since` is later than its start would have been |
+| `starts_late` | only for a run whose `--since` is later than its start would have been; never for a source's first run |
 | `again_after` | only for a daily run made once more: the id of the run that got too little |
 | `short`, `start_moved` | only for a run that got too little: what it lacked, or what the source moved on without ([health §4](health.md#4-did-the-run-get-everything)) |
 | `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256`. A character Postgres cannot store is written as `\ufffd` |

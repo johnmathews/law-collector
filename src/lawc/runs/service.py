@@ -137,7 +137,8 @@ SHORT = "short"
 """The `run.stats` key of a run that got too little (`lawc.health.known_again`): what it found
 is published, and the next run reads its days again."""
 STARTS_LATE = "starts_late"
-"""The `run.stats` key of a run whose given `since` is later than its start would have been."""
+"""The `run.stats` key of a run whose given `since` is later than its start would have been. A
+source's first run is never late: there is no run to go on from."""
 AGAIN_AFTER = "again_after"
 """The `run.stats` key of a daily run made once more: the id of the run that got too little."""
 MAX_FAILED_DOCUMENTS = 50
@@ -738,11 +739,6 @@ async def _close_abandoned(env: RunEnvironment, source_id: int) -> None:
         log.warning("closed abandoned runs", extra={"source_id": source_id, "run_ids": closed})
 
 
-def not_late() -> ColumnElement[bool]:
-    """Whether a run started where the schedule would have, or earlier."""
-    return func.coalesce(Run.stats[SHORT]["why"].astext != "late", True)
-
-
 def on_primary_route(source: RegisteredSource) -> ColumnElement[bool]:
     """Whether a run went through the source's primary route, as one without a route did."""
     route = Run.stats["route"].astext
@@ -752,7 +748,20 @@ def on_primary_route(source: RegisteredSource) -> ColumnElement[bool]:
 async def discovery_start(
     sessions: async_sessionmaker[AsyncSession], source: RegisteredSource, *, published: bool
 ) -> datetime:
-    """Where a run without a `since` starts: the last primary run's start minus the overlap.
+    """Where a run without a `since` starts (`_after_earlier_runs`), or `initial_lookback_days`
+    ago for a source without an earlier run. Reads only."""
+    start = await _after_earlier_runs(sessions, source, published=published)
+    return start or _first_start(source)
+
+
+def _first_start(source: RegisteredSource) -> datetime:
+    return datetime.now(UTC) - timedelta(days=source.config.schedule.initial_lookback_days)
+
+
+async def _after_earlier_runs(
+    sessions: async_sessionmaker[AsyncSession], source: RegisteredSource, *, published: bool
+) -> datetime | None:
+    """The last primary run's start minus the overlap; None without an earlier run.
 
     Only a succeeded run through the collector's primary route counts (with `published`,
     only a publishable one), never a backfill. Another route can miss what only the
@@ -760,14 +769,12 @@ async def discovery_start(
     days again. A run without a recorded route went through the primary. Nor does a run move it
     that got too little, or that a person gave a later start (`lawc.health.known_again`).
 
-    Without a primary run, the anchor is the source's first run on any route that did not
-    start later; without any, the start is `initial_lookback_days` ago. Reads only.
+    Without a primary run, the anchor is the source's first run on any route.
     """
-    schedule = source.config.schedule
     query = (
         select(
             func.max(Run.started_at).filter(on_primary_route(source), Run.stats[SHORT].is_(None)),
-            func.min(Run.started_at).filter(not_late()),
+            func.min(Run.started_at),
         )
         .join(Source, Source.id == Run.source_id)
         .where(
@@ -781,9 +788,7 @@ async def discovery_start(
     async with sessions() as session:
         last_primary, first = (await session.execute(query)).one()
     anchor: datetime | None = last_primary or first
-    if anchor is None:
-        return datetime.now(UTC) - timedelta(days=schedule.initial_lookback_days)
-    return anchor - timedelta(hours=schedule.overlap_hours)
+    return anchor and anchor - timedelta(hours=source.config.schedule.overlap_hours)
 
 
 async def _start_run(env: RunEnvironment, source_id: int, kind: RunKind) -> int:
@@ -1087,9 +1092,11 @@ async def run_source(
         await _close_abandoned(env, source_id)
         late = False
         if kind is not RunKind.BACKFILL:
-            due = await discovery_start(env.session_factory, source, published=since is not None)
-            since = since or due
-            late = since > due
+            due = await _after_earlier_runs(
+                env.session_factory, source, published=since is not None
+            )
+            since = since or due or _first_start(source)
+            late = due is not None and since > due
         run_id = await _start_run(env, source_id, kind)
         named = {} if works is None else {"works": works}  # a killed run stores no stats
         log.info(
@@ -1216,7 +1223,6 @@ __all__ = [
     "database_message",
     "ensure_source",
     "holding_source",
-    "not_late",
     "pace_for",
     "refusal",
     "run_source",

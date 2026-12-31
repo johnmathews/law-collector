@@ -261,6 +261,9 @@ def _stats(since: str | None = EARLY, window: list[str] | None = None, **more: A
             True,
         ),
         ({"stats": _stats(corrects={})}, {"stats": _stats()}, True),
+        # A run that got too little can lack what the held one found.
+        ({"stats": _stats()}, {"stats": _stats(short={"why": "empty"})}, True),
+        ({"stats": _stats()}, {"stats": _stats(start_moved={"count": 3})}, True),
         ({"stats": _stats(corrects={})}, {"stats": _stats(corrects={})}, False),
         # `lawc release` refuses a correction older than a published one, failures or not.
         (
@@ -919,6 +922,7 @@ async def _days_ago(sessions: Sessions, days: float, **values: Any) -> datetime:
     begun = NOW - timedelta(days=days)
     finished = begun + timedelta(minutes=10)
     values = {"started_at": begun, "finished_at": finished, "stats": {}} | values
+    values = {"discovered_count": 0 if values["stats"] is EMPTY else 20} | values
     await _run(sessions, "daily", **values)
     return begun
 
@@ -965,6 +969,18 @@ async def test_empty_weekdays_in_a_row_are_counted_and_weekends_are_not(
     await _days_ago(sessions, 0.5, stats=TOO_FEW)  # it found something, so the row is broken
     await show_sources(sessions, [source], [], figures, NOW)
     assert seen(figures, EMPTY_DAYS) == {("daily",): 0}
+
+
+async def test_an_empty_weekday_counts_also_when_documents_were_due(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    nothing = {"short": {"why": "missing", "due": 30, "back": 0, "missing": ["W1"]}}
+    await _days_ago(sessions, 6)  # Wednesday
+    for days in (5, 4, 1):  # Thursday, Friday and Monday
+        await _days_ago(sessions, days, stats=nothing, discovered_count=0)
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    assert seen(figures, EMPTY_DAYS) == {("daily",): 3}
+    assert seen(figures, LACKING) == {("daily",): 30}
 
 
 async def test_documents_that_never_came_back_show_until_the_next_whole_run(
@@ -1018,6 +1034,18 @@ async def test_a_failure_after_a_run_that_was_not_published_is_new(
     await _days_ago(sessions, 1, stats=failed)
     await show_sources(sessions, [_source(toy)], [], figures, NOW)
     assert seen(figures, NEW_FAILURES) == {("daily",): 1}
+
+
+@pytest.mark.parametrize("why", ["late", "empty", "missing"])
+async def test_a_failure_before_a_run_that_got_too_little_is_not_new_again(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource, why: str
+) -> None:
+    failed = {"failed_expressions": [["B", "parse", "x"]]}
+    await _days_ago(sessions, 3, stats=failed)
+    await _days_ago(sessions, 2, stats={"short": {"why": why, "due": 0, "back": 0}})
+    await _days_ago(sessions, 1, stats=failed)
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    assert seen(figures, NEW_FAILURES) == {("daily",): 0}
 
 
 async def test_a_source_that_never_had_a_whole_run_has_figures_too(

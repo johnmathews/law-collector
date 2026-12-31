@@ -28,16 +28,21 @@ stop a whole quiet day.
 
 **After the review (2026-12-31)**
 
-- **The seven days count from the first short run that read documents,** in calendar days. They counted
-  from the last whole run, so a week of quarantined runs used them up, and the first cut list after it
-  would have moved the start past documents that nobody read.
-- **A run with a later `--since` never moves the start.** It did so before W77 too.
+- **The seven days are the days on which a short run read documents.** They counted from the last whole
+  run, then from the first short run. Both let days without a published list use them up, so two cut lists
+  a week apart moved the start past documents that nobody read.
+- **A run with a later `--since` never moves the start.** It did so before W77 too. A source's first run is
+  the exception: after a backfill its `--since` is the backfill's last day, and the daily runs go on from it.
 - **An empty answer on a weekday also gets the retry,** and a retry is marked in its row, so it never
-  starts another. It waits in a job without the source's lock.
-- **New failures are compared with the last published run,** not with a quarantined or held one between.
+  starts another; the retry of a quarantined second run is marked too. It waits in a job without the
+  source's lock, and does nothing for a source that was switched off meanwhile.
+- **New failures are compared with the published runs back to the last whole one,** not with a quarantined
+  or held one between. An empty or late run in between had repeated an old failure as new.
+- **A held run stays in view behind a run that got too little:** that run can lack what the held one found.
 - **The agent's good files come from a whole run** that still has them: staged files go after 3 days.
 
 **What it cannot see.** With fewer than 20 documents due it says nothing, and new documents that a list
-lacks are never due. Two or three runs read each document, which covers most of that.
+lacks are never due. Two or three runs read each document, which covers most of that. A list of over 5,000
+documents is not compared.
 
 **Next.** The Grafana rules and the table are in the repository and are loaded only with the owner's go.

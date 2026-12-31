@@ -340,7 +340,7 @@ async def test_release_leaves_open_an_incident_a_newer_run_opened(
         ({"short": {"why": "empty", "due": 0, "back": 0, "missing": []}}, "it found nothing"),
         (
             {"start_moved": {"days": 7, "count": 10, "missing": ["W1"]}},
-            "10 documents that earlier runs listed did not come back in 7 days",
+            "10 documents that earlier runs listed did not come back in the lists of 7 days",
         ),
     ],
     ids=["missing", "empty", "moved"],

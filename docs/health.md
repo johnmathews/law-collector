@@ -139,14 +139,15 @@ run on the same route is compared with them (`lawc.health.known_again`):
   counts as whole.
 - A backfill, and a run on another route than the one before, are not compared.
 - A run that listed over 5,000 ids of one kind is not compared either, because its row does not hold them all.
-  While the start stands still it is: an id that its row lacks then counts as missing.
+  After an earlier list that was short it is: an id that its row lacks then counts as missing.
 - **A document that the EU deletes** after a run listed it does not come back: the collector skips a
   `delete` notification ([eu_cellar](sources/eu-cellar.md)). It counts as missing. That matters only
   when a fifth of the documents due go at once; the runs since W74 (2026-12-28 to 31) met no deletion.
 
 **A run by hand with a later start** (`lawc run <key> --since <yesterday>`) is `short` too, with `late` as
 its `why`: nobody read the days before its `since`, so it never moves the start. What it listed is due in
-the next run.
+the next run. A source's first run is never late: it goes on from a backfill, and its `--since` is the
+backfill's last day ([sources §5](sources/README.md#5-launch)).
 
 **A short run is published.** What it found is right. It carries a mark, `stats.short`: `why`
 (`missing`, `empty` for a run that found nothing where little was due, or `late`), `due`, `back`, and up to
@@ -159,12 +160,12 @@ the next run.
 | incidents ([repair agent §9](repair-agent.md#9-incidents)) | stay as they are, also when the run is released by hand |
 | the baseline below | leaves the run out |
 
-**An end after seven days.** A start that stands still makes every run longer, and the event files of
+**An end after seven short days.** A start that stands still makes every run longer, and the event files of
 nl_bwb and nl_op reach 31 days back: past 29 days older withdrawals are lost. So a run that read documents moves the
-start, although it is short, when the first such run was `health_start_days_max` (7) calendar days
-before, in the source's timezone. Days with only quarantined, held or empty runs do not count before that
-first run: the source had no chance to bring the documents back. Its row says so in `stats.start_moved`: the `days` since that first run, the `count` of documents that never came
-back, and their ids. **A run that found nothing never moves the start**, however long it lasts:
+start, although it is short, when short runs read documents on `health_start_days_max` (7) earlier days
+since the start last moved. Two runs of one day, in the source's timezone, count once. Days with only quarantined, held or empty runs do
+not count: the source had no chance to bring the documents back. Its row says so in `stats.start_moved`:
+the number of those `days`, the `count` of documents that never came back, and their ids. **A run that found nothing never moves the start**, however long it lasts:
 reading an empty window again costs nothing, and moving on would hide what was missed. A start can
 also stand still because runs are held or quarantined. The alert "start stands still" (section 8)
 comes after 14 days in every case.
@@ -193,7 +194,7 @@ process when `default_verdict_provider()` builds the evaluator.
 | `LAWC_HEALTH_VOLUME_Z` | 3.5 | from this robust score on, a reason calls the day busy |
 | `LAWC_HEALTH_KNOWN_AGAIN_DUE_MIN` | 20 | so many known documents must be due before a run can be short |
 | `LAWC_HEALTH_KNOWN_AGAIN_RATIO_MIN` | 0.8 | and at least this share of them must come back |
-| `LAWC_HEALTH_START_DAYS_MAX` | 7 | after so many days a short run that read documents moves the start |
+| `LAWC_HEALTH_START_DAYS_MAX` | 7 | after lists were short on so many days, a run that read documents moves the start |
 | `LAWC_HEALTH_NULL_RATE_MAX` | 0.2 | the highest blank rate a required field may have |
 | `LAWC_HEALTH_PARSE_FAILURE_RATE_MAX` | 0.05 | the highest share of fetched documents that may fail to parse; a daily or manual run over it is still published when the failures are of one or two works and of at most half of the documents (section 3) |
 | `LAWC_HEALTH_FETCH_FAILURE_RATE_MAX` | 0.2 | the highest share of documents that may fail to fetch |
@@ -259,12 +260,14 @@ daily run like the first, behind the source's lock, and at the portal's own pace
 - Once: the second run's row names the first (`stats.again_after`), and such a run is never made again. When
   it is short too, the next daily run goes on.
 - Not when the run, or another run in the window, had a request refused; nor when one of its requests
-  ended with a 429. A 429 that a later try made good does not count, nor one of the look-back: the
+  ended with a 429, or with another answer (a 503, say) that asked for a longer wait than the run makes. A 429 that a later try made good does not count, nor one of the look-back: the
   portal's pace is slower by then ([fetch layer §3.2](fetch-layer.md#32-what-slows-a-host-down-or-closes-it)),
   and the second run keeps to it.
 - `LAWC_HEALER_RETRY_LIMIT=0` switches it off with the other retries.
 - The wait is a job of its own (`lawc.run_again`), without the source's lock, so other runs and publishes of
-  the source go on. When a run of the source waits already, that one is enough.
+  the source go on. When a run of the source waits already, that one is enough. A source that was
+  switched off meanwhile gets no second run.
+- When the second run is quarantined, its own retry names the first run too, so it starts no other one.
 
 A short run does not reset the count of quarantined runs either: it does not show that the source works
 again.
@@ -428,9 +431,9 @@ seconds, for every registered source, scheduled or not:
 | `lawc_source_day_runs` | `source`, `result`, `day` | runs that ended that day: a state above, or `stopped` (cancelled, or its process died) |
 | `lawc_source_start_timestamp_seconds` | `source` | when the run started that the next daily run looks back from (section 4); for a source without a whole run, its first run |
 | `lawc_source_lacking` | `source` | known documents that the latest short run did not get; 0 when a whole run came after it |
-| `lawc_source_empty_weekdays` | `source` | weekdays in a row, up to the latest run, on which the source's runs found nothing |
-| `lawc_source_never_came_back` | `source`, `days` | documents that did not come back in so many days, after which the latest whole run moved on; absent when it lacked none |
-| `lawc_source_new_failures` | `source` | documents that the latest published run could not collect or read, and that had not failed in the published run before it |
+| `lawc_source_empty_weekdays` | `source` | weekdays in a row, up to the latest run, on which the source's runs found nothing, however many documents were due |
+| `lawc_source_never_came_back` | `source`, `days` | documents that did not come back in the lists of so many days, after which the latest whole run moved on; absent when it lacked none |
+| `lawc_source_new_failures` | `source` | documents that the latest published run could not collect or read, and that had not failed in the published runs before it, back to the last whole one (20 at most) |
 | `lawc_run_documents` | `source`, `kind` | what a run that is collecting or being published has staged so far |
 | `lawc_run_started_timestamp_seconds` | `source`, `kind` | when that run started |
 | `lawc_fetch_host_requests` | `portal`, `day` | requests to the portal, from every process |
@@ -688,8 +691,8 @@ these rules treat that as normal, except "portals not read".
 | law-collector: run held for review | `lawc_health_run_verdict{verdict="held"}` | 1 | check the run's change summary, then `lawc release <run_id>` |
 | law-collector: known documents missing | `lawc_source_lacking` | above 0 | nothing at once: what the run found is published, a daily run is made once more after three hours, and the next run reads the same days again. It resolves when a run is whole. When it stays for days, compare the source's list with the ids in the run's `stats.short` |
 | law-collector: nothing found for three weekdays | `lawc_source_empty_weekdays` | above 2 | look whether the source still answers as it did. In 2026 no source had more than two (the EU at Easter) |
-| law-collector: start stands still | days since `lawc_source_start_timestamp_seconds` | more than 14 | look at the held, quarantined and short runs. After 29 days nl_bwb and nl_op lose withdrawals (section 4) |
-| law-collector: moved on without documents | `lawc_source_never_came_back` | above 0 | after seven days a short run moved the start. Look whether the source still has the ids in its `stats.start_moved`. It resolves at the next whole run, which means nothing more |
+| law-collector: start stands still | days since `lawc_source_start_timestamp_seconds` | more than 14 | look at the held, quarantined and short runs. After 29 days nl_bwb and nl_op lose withdrawals (section 4). A run by hand with a later `--since` does not move the start |
+| law-collector: moved on without documents | `lawc_source_never_came_back` | above 0 | after seven short days a run moved the start. Look whether the source still has the ids in its `stats.start_moved`. It resolves at the next whole run, which means nothing more |
 | law-collector: published without documents | `lawc_source_new_failures` | above 0 | look at `failed_documents` in the run's stats. A document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand |
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
@@ -733,8 +736,9 @@ at 36 hours: never commit a shorter threshold.
   ([collectors §6.5](collectors.md#65-the-look-back)).
 - **A document that is new since the run before** is never due, so a list that lacks only new
   documents looks whole. The next run reads those hours again, and collects them if they are there.
-- **A run that listed over 5,000 documents of one kind** (`listed.cut`) is not compared; the runs after
-  it are, with the ids that it kept.
+- **A run that listed over 5,000 documents of one kind** (`listed.cut`) is not compared, unless a list
+  before it was short; the runs after it are, with the ids that it kept. So after days of quarantined or
+  held runs, when the window is long, such a list moves the start and nothing says that it was not checked.
 - **A required field that is blank in a tiny run** (one of two documents) quarantines
   it: there is no minimum count.
 - **Triage acts only on runs the worker runs** (section 6): an inline `lawc run` is
@@ -760,7 +764,7 @@ Verified on 2026-12-14 against Postgres 17 in the local stack with
   3, `screen` gives the same verdict, reason, causes and triage as `assess`, whatever the
   changed share; it says nothing about a publishable or held run
 - 2026-12-30 (W77), `test_health_short_runs.py`, through the whole pipeline: the limits of 20 documents
-  and 80%, the start that stays, the end after seven days, an empty run and one with a later
+  and 80%, the start that stays, the end after seven short days, an empty run and one with a later
   start that never move the start; the retry and an incident over an empty weekend (`tests/runs/test_run_jobs.py`); the figures
   that the alerts read (`tests/runs/test_source_metrics.py`)
 - each signal and check (`test_health_signals.py`, `test_health_checks.py`), the

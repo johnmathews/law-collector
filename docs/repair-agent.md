@@ -483,7 +483,7 @@ checks, and the latest joined one, which replaces the one before. It says that t
 reason: it says where the agent finds each in the bundle, as untrusted data. A join changes neither the state nor the number of sessions
 spent. So a new fault that joins an incident with a proposed repair (`fix_proposed`, `partly_healed`)
 starts no session. The owner sees the quarantine alert and repairs it by hand: while the fault lasts, no
-run publishes, so the incident cannot heal.
+whole run publishes, and a short one closes no incident, so the incident cannot heal.
 `IncidentTracker.on_triage` takes each
 `HealthEvaluator` decision whose verdict was stored, from the worker's triage job
 (section 9.1).

@@ -735,7 +735,7 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: the source's list lacked {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents that it had listed a day earlier, so the run got too little. What it found is published, and nothing is lost: the next run reads the same days again, and a daily run is made once more after three hours",
+            "summary": "{{ $labels.source }}: the source's list lacked {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents that earlier runs had listed, so the run got too little. What it found is published, and nothing is lost: the next run reads the same days again, and a daily run is made once more after three hours",
             "description": "lawc_source_lacking counts the documents that earlier runs listed in the hours that two runs read and that the latest short run did not. Fires when 20 or more were due and under 80% came back; resolves when a run is whole again. law-collector docs/health.md section 4."
           },
           "notification_settings": {
@@ -905,8 +905,8 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: for {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} days no run was whole and published, so every run reads all those days again. For nl_bwb and nl_op withdrawals are lost after 29 days: their event files reach 31 days back. Look at the held, quarantined and short runs",
-            "description": "lawc_source_start_timestamp_seconds is when the run started that the next daily run looks back from. A run that is held, quarantined, empty or short leaves it where it is. law-collector docs/health.md section 4."
+            "summary": "{{ $labels.source }}: for {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} days no run was whole and published, so every run reads all those days again. For nl_bwb and nl_op withdrawals are lost after 29 days: their event files reach 31 days back. Look at the held, quarantined and short runs. A run by hand with a later --since does not move the start",
+            "description": "lawc_source_start_timestamp_seconds is when the run started that the next daily run looks back from. A run that is held, quarantined, empty or short leaves it where it is, and so does a run by hand whose --since is later. law-collector docs/health.md section 4."
           },
           "notification_settings": {
             "receiver": "Pushover",
@@ -990,8 +990,8 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents that earlier runs listed did not come back in {{ $labels.days }} days, so the next run moves on without them. Their ids are in the run's stats, under start_moved. Look whether the source still has them",
-            "description": "lawc_source_never_came_back exists while the run that last moved the source's start did so because its lists had been short for seven days. It resolves at the next whole run, which means nothing more. law-collector docs/health.md section 4."
+            "summary": "{{ $labels.source }}: {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents that earlier runs listed did not come back in the lists of {{ $labels.days }} days, so the next run moves on without them. Their ids are in the run's stats, under start_moved. Look whether the source still has them",
+            "description": "lawc_source_never_came_back exists while the run that last moved the source's start did so because its lists had been short on seven days. It resolves at the next whole run, which means nothing more. law-collector docs/health.md section 4."
           },
           "notification_settings": {
             "receiver": "Pushover",
@@ -1075,8 +1075,8 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: the latest run published without {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents that it could not collect or read, and that had not failed in the published run before. Which ones, and why: failed_documents in the run's stats",
-            "description": "lawc_source_new_failures counts only documents that did not fail in the source's previous run, so a document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came. law-collector docs/health.md section 8."
+            "summary": "{{ $labels.source }}: the latest run published without {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents that it could not collect or read, and that had not failed before. Which ones, and why: failed_documents in the run's stats",
+            "description": "lawc_source_new_failures counts only documents that did not fail in the source's published runs since the last whole one, so a document that fails every day sends one message. It resolves at the next run without a new failure, which does not mean that the document came. law-collector docs/health.md section 8."
           },
           "notification_settings": {
             "receiver": "Pushover",
