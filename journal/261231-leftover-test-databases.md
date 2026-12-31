@@ -27,4 +27,6 @@ young. With their files set to three hours old, the run after that dropped them.
 The pull request's first run on GitHub failed two tests with a time limit, on a slow machine. Neither has to do
 with the databases. The daily email's test of thousands of failed runs had a limit of 2 seconds and took 2.6.
 It now counts processor time and allows 5, and the fault it guards against took 11. The other one,
-`test_an_attempt_has_its_timeout_in_all_resolving_the_name_included`, was left as it is.
+`test_an_attempt_has_its_timeout_in_all_resolving_the_name_included`, allowed 1.3 seconds and took 1.7; another
+session saw it fail that evening too. It now checks that the attempt ended before the receiver answered, and no
+longer reads the clock. With the deadline taken out of the code, it fails.
