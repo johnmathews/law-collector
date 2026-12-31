@@ -28,6 +28,8 @@ It follows the SRE agent's weekly email: the answer first, each problem once, an
   the review found three of them that hid an open problem: behind a repair that was going on, behind a document
   that had arrived long ago, and behind a refusal that had only seemed to end. A line too many is better.
 - **Only a run that would resolve a problem is waited for.** Any run that was going on used to do.
+- **Commands are whole.** The first version said `lawc release 52`, which works nowhere as it is. A long
+  collection gets a container of its own: in the worker, the next deploy would stop it.
 - **After a day without an email the next one covers it too,** up to seven days, and says so.
 - **A held run follows the dashboard's rule** (`lawc.runs.source_metrics`), so the two cannot disagree.
 

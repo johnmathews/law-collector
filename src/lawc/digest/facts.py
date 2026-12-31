@@ -13,11 +13,18 @@ from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.db.models.healer import IncidentState
 
 AMSTERDAM = ZoneInfo("Europe/Amsterdam")
+SOME = "ID"
+"""In `RunFact.again`, in place of works that are too many to name."""
 
 
 def day_before(at: datetime, days: int = 1) -> datetime:
     """The same time of the day before, in Amsterdam: 23 or 25 hours when the clock changes."""
     return at.astimezone(AMSTERDAM) - timedelta(days=days)
+
+
+def day_name(day: date) -> str:
+    """Such as "Tue 29 Dec"."""
+    return f"{day:%a} {day.day} {day:%b}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,8 +62,12 @@ class RunFact:
     """For a backfill that was not published: the later runs that did the same work. Empty also
     when the tables cannot tell."""
     again: str = ""
-    """The command that does a backfill's work again. Empty when it is not recorded: a run whose
-    process was killed stores neither its route nor its days."""
+    """What `lawc backfill` needs to do a backfill's work again. Empty when it is not recorded: a
+    run whose process was killed stores neither its route nor its days."""
+    work: str = ""
+    """What a backfill collected, in a few words: its route, and its days or its number of works."""
+    documents: int = 0
+    """How many documents it read."""
 
 
 @dataclass(frozen=True, slots=True)

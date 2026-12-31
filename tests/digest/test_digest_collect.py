@@ -28,11 +28,13 @@ from lawc.digest.collect import (
     NAMES,
     _again,
     _standing,
+    _work,
     collect,
     missed_runs,
     redoes,
     source_infos,
 )
+from lawc.digest.commands import lawc
 from lawc.digest.facts import Alerts, Facts
 from lawc.digest.problems import problems
 from lawc.pipeline.verdicts import CORRECTS
@@ -248,7 +250,7 @@ async def test_the_work_of_a_backfill_and_the_command_that_does_it_again(
     january = {"route": "feed", "window": ["2026-01-01", "2026-01-31"]}
     bad = {"kind": RunKind.BACKFILL, "verdict": RunVerdict.QUARANTINED}
     first = await _run(sessions, source_id, 30, stats=january, **bad)
-    works = {"route": "feed", "window": None, "works": ["a", "b", "c", "d"]}
+    works = {"route": "feed", "window": None, "works": ["a", "b", "c d"]}
     named = await _run(sessions, source_id, 28, stats=works, **bad)
     killed = await _run(sessions, source_id, 26, **bad | {"verdict": None})
     last = await _run(
@@ -261,10 +263,12 @@ async def test_the_work_of_a_backfill_and_the_command_that_does_it_again(
         killed: (last,),
         last: (),
     }
-    start = "lawc backfill daily --route feed"
+    start = "daily --route feed"
     assert found[first].again == f"{start} --from 2026-01-01 --to 2026-01-31"
-    assert found[named].again == f"{start} --works a b c ..."
-    assert found[killed].again == found[last].again == ""
+    assert found[named].again == f"{start} --works a b 'c d'"
+    assert found[killed].again == ""
+    assert found[last].work == "feed, 2026-01-01 to 2026-01-31" and found[killed].work == ""
+    assert found[named].work == "feed, 3 named works"
 
 
 def test_a_route_that_reads_what_is_in_force_is_asked_for_today() -> None:
@@ -273,6 +277,10 @@ def test_a_route_that_reads_what_is_in_force_is_asked_for_today() -> None:
     assert "sparql-consolidated-in-force" in standing and "sparql-oj-by-date" not in standing
     row = _row(1, key="eu_cellar", route="sparql-acts-in-force")
     assert _again(row, standing, AT).endswith("--from 2026-12-29 --to 2026-12-29")
+    assert _work(row, standing) == "sparql-acts-in-force"
+    many = _row(1, works=[str(n) for n in range(11)])
+    assert _again(many, standing, AT) == "eu --route dates --works ID"
+    assert _work(_row(1, works=["a"]), standing) == "dates, 1 named work"
 
 
 # --- daily runs that never came ---------------------------------------------------- #
@@ -501,7 +509,7 @@ async def test_the_portals_that_are_closed_now(
     facts = await _read(sessions, source)
     assert [portal.host for portal in facts.closed] == [HOST] and facts.closed_known
     (problem,) = problems(facts)
-    assert problem.command == f"lawc rates show {HOST}"
+    assert problem.command == lawc("rates", "show", HOST)
     past = await _read(sessions, source, now=AT + timedelta(days=2))
     assert (past.closed, past.closed_known) == ((), False)
 

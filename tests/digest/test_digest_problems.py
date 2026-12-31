@@ -9,7 +9,9 @@ import pytest
 
 from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.db.models.healer import IncidentState
+from lawc.digest.commands import backfill, correct, lawc
 from lawc.digest.facts import (
+    SOME,
     AlertFact,
     ClosedPortal,
     Facts,
@@ -50,7 +52,7 @@ def test_a_held_run_waits_for_the_owner() -> None:
     problem = only(facts(run(52, V.HELD, 4, reason=UNVERIFIED)))
     assert (problem.name, problem.what) == ("Dutch laws", "daily run held for review")
     assert problem.needs and not problem.resolved
-    assert problem.command == "lawc release 52"
+    assert problem.command == lawc("release", "52")
     assert problem.text.startswith("3 of 37 documents did not match the size and checksum")
 
 
@@ -89,12 +91,13 @@ def test_a_rejected_run_is_resolved_by_a_later_one_of_its_kind(verdict: RunVerdi
 
 
 def test_only_a_run_that_did_its_work_resolves_a_backfill() -> None:
-    again = "lawc backfill daily --route events --from 2020-01-01 --to 2020-12-31"
-    backfill = run(1, V.QUARANTINED, 40, kind=K.BACKFILL, reason=NOT_FETCHED, again=again)
+    again = "daily --route events --from 2020-01-01 --to 2020-12-31"
+    bad = run(1, V.QUARANTINED, 40, kind=K.BACKFILL, reason=NOT_FETCHED, again=again)
     others = (run(2, V.PUBLISHABLE, 5, kind=K.BACKFILL), run(3, V.PUBLISHABLE, 4))
-    problem = only(facts(backfill, *others))
-    assert problem.needs and not problem.daily and problem.command == again
-    redone = replace(backfill, redone_by=(2,))
+    problem = only(facts(bad, *others))
+    assert problem.needs and not problem.daily
+    assert problem.command == backfill(1, again)
+    redone = replace(bad, redone_by=(2,))
     resolved = only(facts(redone, *others))
     assert resolved.ended == AT - 5 * HOUR
     assert resolved.text.endswith("A later run did the same work.")
@@ -128,11 +131,14 @@ def test_a_backfill_that_was_killed_is_closed_by_the_owner() -> None:
     killed = [run(n, None, 40 - n, kind=K.BACKFILL, status=RunStatus.FAILED) for n in (45, 46, 47)]
     good = run(51, V.PUBLISHABLE, 4, kind=K.BACKFILL)
     one = only(facts(killed[0], good))
-    assert one.needs and one.command == "lawc runs cancel 45"
+    assert one.needs and one.command == lawc("runs", "cancel", "45")
     assert "not recorded what run 45 had to collect" in one.text
     every = only(facts(*killed, good))
     assert every.what == "one-time collection stopped halfway (3 times)"
-    assert "runs 45, 46 and 47" in every.text and every.command == "lawc runs cancel NUMBER"
+    assert "runs 45, 46 and 47" in every.text
+    assert every.command.splitlines() == [
+        lawc("runs", "cancel", str(number)) for number in (45, 46, 47)
+    ]
     closed = replace(killed[0], status=RunStatus.CANCELLED)
     assert problems(facts(closed, good)) == []
 
@@ -141,29 +147,69 @@ def test_only_a_run_without_a_verdict_is_closed_by_hand() -> None:
     # `lawc runs cancel` refuses a run that was judged.
     problem = only(facts(run(7, V.QUARANTINED, 4, kind=K.BACKFILL)))
     assert problem.needs and "what run 7 had to collect" in problem.text
-    assert problem.command == "lawc backfill daily --from DATE --to DATE"
+    assert problem.command == backfill(7, "daily --from DATE --to DATE")
+
+
+def test_the_owner_sees_which_collections_came_after_one_that_was_killed() -> None:
+    killed = run(5, None, 90, kind=K.BACKFILL, status=RunStatus.FAILED)
+    assert "No other one-time collection was published since." in only(facts(killed)).text
+    later = [
+        run(n, V.PUBLISHABLE, 80 - n, kind=K.BACKFILL, work=f"events, {n}", documents=documents)
+        for n, documents in ((9, 20_000), (11, 3), (12, 50_000), (14, 4), (15, 5))
+    ]
+    others = [run(16, V.PUBLISHABLE, 5), run(17, V.PUBLISHABLE, 4, kind=K.BACKFILL, rereads=9)]
+    assert (
+        "Published since: run 12 on Sat 26 Dec (events, 12; 50,000 documents), "
+        "run 9 on Sat 26 Dec (events, 9; 20,000 documents), "
+        "run 15 on Sat 26 Dec (events, 15; 5 documents) and 2 smaller. "
+        "If they did its work, or nobody needs it, close it:"
+    ) in only(facts(killed, *later, *others)).text
+
+
+@pytest.mark.parametrize("kind", [K.SCHEDULED, K.BACKFILL])
+def test_a_killed_run_cannot_be_closed_while_its_source_is_busy(kind: RunKind) -> None:
+    killed = [run(n, None, 40 - n, kind=K.BACKFILL, status=RunStatus.FAILED) for n in (5, 6)]
+    going = (GoingOn("daily", kind, AT - HOUR),)
+    for runs in (killed[:1], killed):
+        problem = only(facts(*runs, going_on=going))
+        assert problem.needs and problem.command == ""
+        assert "Wait until it ends" in problem.text
+    elsewhere = (GoingOn("eu", kind, AT - HOUR),)
+    assert only(facts(killed[0], going_on=elsewhere)).command
+
+
+def test_of_many_killed_runs_three_commands_are_there() -> None:
+    killed = [run(n, None, 40 - n, kind=K.BACKFILL, status=RunStatus.FAILED) for n in range(1, 6)]
+    problem = only(facts(*killed))
+    assert len(problem.command.splitlines()) == 3 and "2 more go the same way" in problem.text
+
+
+def test_works_that_are_too_many_to_name_are_asked_for() -> None:
+    again = f"daily --route sparql --works {SOME}"
+    problem = only(facts(run(3, V.QUARANTINED, 4, kind=K.BACKFILL, again=again)))
+    assert problem.command == backfill(3, again) and "in place of ID" in problem.text
 
 
 def test_backfills_with_other_work_are_not_one_line() -> None:
-    both = [run(n, V.QUARANTINED, 9 - n, kind=K.BACKFILL, again=f"lawc {n}") for n in (1, 2)]
-    assert {p.command for p in problems(facts(*both))} == {"lawc 1", "lawc 2"}
+    both = [run(n, V.QUARANTINED, 9 - n, kind=K.BACKFILL, again=f"x {n}") for n in (1, 2)]
+    assert {p.command for p in problems(facts(*both))} == {backfill(1, "x 1"), backfill(2, "x 2")}
 
 
 def test_a_backfill_that_the_portal_refused_still_has_its_work_to_do() -> None:
-    refused = run(1, V.BLOCKED, 30, kind=K.BACKFILL, again="lawc backfill x")
+    refused = run(1, V.BLOCKED, 30, kind=K.BACKFILL, again="x")
     closed = only(facts(refused, closed=(ClosedPortal(HOST, AT - 30 * HOUR),)))
-    assert closed.command == f"lawc rates show {HOST}" and closed.daily
+    assert closed.command == lawc("rates", "show", HOST) and closed.daily
     good = run(2, V.PUBLISHABLE, 4)
     for known in (True, False):
         problem = only(facts(refused, good, closed_known=known))
         assert problem.what == "one-time collection refused by the portal"
-        assert problem.command == "lawc backfill x" and problem.needs and not problem.daily
+        assert problem.command == backfill(1, "x") and problem.needs and not problem.daily
     assert only(facts(replace(refused, redone_by=(2,)), good)).resolved
 
 
 def test_a_rejected_correction_says_how_to_make_it_again() -> None:
     correction = run(1, V.QUARANTINED, 4, kind=K.BACKFILL, corrects=True)
-    assert only(facts(correction)).command == "lawc reparse daily --expressions FILE"
+    assert only(facts(correction)).command == correct("daily")
 
 
 def test_a_backfill_that_goes_on_says_nothing_about_a_daily_run() -> None:
@@ -192,7 +238,7 @@ def test_a_correction_is_resolved_by_its_release_only() -> None:
 def test_a_refusal_needs_the_owner_while_the_portal_is_closed() -> None:
     refused = run(1, V.BLOCKED, 24.5)
     closed = only(facts(refused, closed=(ClosedPortal(HOST, AT - 25 * HOUR),)))
-    assert closed.needs and closed.command == f"lawc rates show {HOST}"
+    assert closed.needs and closed.command == lawc("rates", "show", HOST)
     opened = only(facts(refused))
     assert not opened.needs and "open again" in opened.text
     # For a day long ago nobody knows whether it was closed: say the worse.
@@ -235,7 +281,7 @@ def test_a_source_that_is_switched_off_is_not_waited_for() -> None:
             "health checks failed: documents declare schema versions that x's source.toml",
             False,
             "daily run rejected",
-            "The portal uses a new version of its file format, which we cannot read yet.",
+            "The portal used a new version of its file format, which we could not read yet.",
         ),
         (
             "health checks failed: title is blank in 9 of 10 values (90%)",
@@ -286,7 +332,7 @@ def test_a_reason_without_numbers_leaves_the_sentence_out() -> None:
 
 def test_two_held_runs_are_two_problems() -> None:
     found = problems(facts(run(1, V.HELD, 30), run(2, V.HELD, 4)))
-    assert {problem.command for problem in found} == {"lawc release 1", "lawc release 2"}
+    assert {problem.command for problem in found} == {lawc("release", n) for n in "12"}
 
 
 # --- daily runs that never came, and documents ------------------------------------ #
@@ -296,7 +342,7 @@ def test_a_daily_run_that_never_came_needs_the_owner() -> None:
     missed = MissedRun("daily", AT - 4 * HOUR, None, 2)
     problem = only(facts(missed=(missed, MissedRun("gone", AT, None))))
     assert problem.what == "daily run did not start (2 times)" and problem.needs
-    assert problem.command == "lawc run daily --defer"
+    assert problem.command == lawc("run", "daily", "--defer")
     assert not only(facts(missed=(MissedRun("daily", AT - 30 * HOUR, AT - HOUR),))).needs
 
 
@@ -388,6 +434,18 @@ def test_a_healed_incident_is_resolved_with_its_runs() -> None:
     assert (problem.ended, problem.needs) == (AT - 2 * HOUR, False)
 
 
+def test_a_healed_incident_without_a_run_of_its_time_says_what_was_wrong() -> None:
+    healed = (_incident(IncidentState.HEALED, closed=AT - 2 * HOUR),)
+    long_ago = run(1, V.QUARANTINED, 90, reason=NOT_FETCHED), run(2, V.PUBLISHABLE, 80)
+    problem = only(facts(*long_ago, incidents=healed))
+    assert problem.what == "the daily collection needed a repair" and problem.resolved
+    assert problem.text == (
+        "18,447 of 56,803 documents could not be downloaded. "
+        "It works again: a later run was published."
+    )
+    assert only(facts(incidents=healed)).text.startswith("It works again")
+
+
 # --- alerts ------------------------------------------------------------------------ #
 
 
@@ -418,7 +476,7 @@ def test_the_alert_of_another_time_is_a_problem_of_its_own() -> None:
 def test_a_closed_portal_is_there_once() -> None:
     closed = (ClosedPortal(HOST, AT - 4 * HOUR),)
     fired = (alert("portal closed", 4, portal=HOST),)
-    assert only(facts(closed=closed, alerts=fired)).command == f"lawc rates show {HOST}"
+    assert only(facts(closed=closed, alerts=fired)).command == lawc("rates", "show", HOST)
     assert only(facts(run(1, V.BLOCKED, 4), closed=closed, alerts=fired)).runs == {1}
     ended = only(facts(alerts=(alert("portal closed", 4, 2, exported_host=HOST),)))
     assert (ended.name, ended.resolved) == ("Dutch laws", True)
@@ -426,7 +484,7 @@ def test_a_closed_portal_is_there_once() -> None:
 
 def test_a_trial_that_ended_shows_the_page_of_its_portal() -> None:
     problem = only(facts(alerts=(alert("trial of a rate finished", 4, portal=HOST),)))
-    assert problem.command == f"lawc rates show {HOST}"
+    assert problem.command == lawc("rates", "show", HOST)
 
 
 def test_the_alerts_about_an_incident_or_a_document_add_nothing() -> None:

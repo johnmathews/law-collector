@@ -51,20 +51,22 @@ def _item(item: Item, *, last: bool) -> str:
     ]
     if item.text:
         parts.append(f'<div style="font-size:14px;">{escape(item.text)}</div>')
-    if item.command:
+    for command in item.commands:
         parts.append(
             f'<div style="margin:4px 0 0;"><code style="font-size:13px;background:{CODE};'
             "padding:2px 6px;border-radius:3px;overflow-wrap:anywhere;word-break:break-word;"
-            f'">{escape(item.command)}</code></div>'
+            f'">{escape(command)}</code></div>'
         )
     return f'<tr><td style="padding:0 0 {0 if last else 14}px;">{"".join(parts)}</td></tr>'
 
 
-def _section(title: str, items: tuple[Item, ...]) -> str:
+def _section(title: str, items: tuple[Item, ...], where: str = "") -> str:
     if not items:
         return ""
     rows = [_item(item, last=item is items[-1]) for item in items]
     head = f'<div style="font-size:17px;font-weight:700;margin:0 0 8px;">{escape(title)}</div>'
+    if where:
+        head += f'<div style="font-size:14px;margin:0 0 10px;">{escape(where)}</div>'
     return head + _table(rows)
 
 
@@ -81,7 +83,7 @@ def html(email: Email) -> str:
         f'<div style="font-size:13px;color:{GREY};">{escape(email.covers)}</div>'
         f"{note}"
         f'<h1 style="font-size:22px;font-weight:700;margin:0 0 14px;">{escape(email.title)}</h1>'
-        f"{_board(email.board)}{_section('Needs you', email.needs)}"
+        f"{_board(email.board)}{_section('Needs you', email.needs, email.where)}"
         f"{_section(email.others_title, email.others)}"
         f'<div style="border-top:1px solid {LINE};padding-top:10px;font-size:12px;color:{GREY};">'
         f"{escape(FOOTER)}</div></div></body></html>\n"
@@ -90,7 +92,7 @@ def html(email: Email) -> str:
 
 def _text_item(item: Item) -> str:
     lines = [f"{item.title} [{item.status}]", f"  {item.when}"]
-    lines += [f"  {line}" for line in (item.text, item.command) if line]
+    lines += [f"  {line}" for line in (item.text, *item.commands) if line]
     return "\n".join(lines)
 
 
@@ -102,6 +104,7 @@ def text(email: Email) -> str:
     parts = ["\n".join(head), "\n".join(board)]
     for title, items in (("NEEDS YOU", email.needs), (email.others_title.upper(), email.others)):
         if items:
-            parts.append("\n\n".join([title, *(_text_item(item) for item in items)]))
+            first = [f"{title}\n{email.where}"] if items is email.needs and email.where else [title]
+            parts.append("\n\n".join([*first, *(_text_item(item) for item in items)]))
     parts.append(FOOTER)
     return "\n\n".join(parts) + "\n"

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from lawc.db.models import RunKind, RunVerdict
+from lawc.digest.commands import lawc
 from lawc.digest.facts import AMSTERDAM, Alerts, Facts, GoingOn, MissingDocument, day_before
 from lawc.digest.problems import RULES, problems
 from lawc.digest.render import html, text
@@ -225,7 +226,7 @@ def test_both_copies_say_the_same() -> None:
     said = [email.title, email.covers]
     said += [part for line in email.board for part in (line.name, line.text)]
     for item in (*email.needs, *email.others):
-        said += [item.title, item.status, item.when, item.text, item.command]
+        said += [item.title, item.status, item.when, item.text, *item.commands]
     assert len(email.needs) + len(email.others) == len(problems(found))
     for part in said:
         assert part in words and part in plain, part
@@ -238,11 +239,8 @@ def test_the_text_marks_the_board_without_colours() -> None:
         "1 thing needs you\nMon 28 Dec 11:00 to Tue 29 Dec 11:00 CET\n\nok  Server "
     )
     assert "\n--  EU law " in plain and "\n!!  Dutch laws " in plain
-    assert (
-        "\nNEEDS YOU\n\nDutch laws: daily run held for review [Unresolved]\n  since 07:00\n"
-        in plain
-    )
-    assert "\n  lawc release 1\n" in plain
+    assert "\n\nDutch laws: daily run held for review [Unresolved]\n  since 07:00\n" in plain
+    assert f"\n  {lawc('release', '1')}\n" in plain
 
 
 def test_the_period_is_a_day() -> None:

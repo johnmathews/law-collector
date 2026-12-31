@@ -700,7 +700,9 @@ Only the owner can do these; nothing in this repository does them.
   for the signing key.
 - **The firewall.** The VM may reach the internet and its gateway's DNS, not the home
   network; Traefik may reach port 8000 and Prometheus the two metrics ports
-  ([webhooks §6](webhooks.md#6-requests-only-to-the-public-internet)).
+  ([webhooks §6](webhooks.md#6-requests-only-to-the-public-internet)). There is one exception, for the daily
+  email: the VM may reach Grafana's address and port, and nothing else there
+  ([daily email §3](daily-email.md#3-the-alerts-from-grafana)). Without it the email says that alerts are missing.
 - **Prometheus** scrapes two targets: `<VM LAN address>:9102/metrics` (the API) and
   `<VM LAN address>:9100/metrics` (the worker). Port 8000 answers 404 there.
 - **Grafana.** Load `deploy/grafana/dashboards/` and `deploy/grafana/alerts/` through

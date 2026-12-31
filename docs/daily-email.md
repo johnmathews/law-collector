@@ -24,7 +24,10 @@ The owner picked this layout from two mockups on 2026-12-31. From top to bottom:
    period, with its time zone, and which days had no email.
 2. **A board** with a line for each source and one for the server. Green is good, grey is waiting or not
    daily yet, red needs the owner. Red lines are last.
-3. **Needs you:** at most three problems, each with the command or link to use. Any others are in the list
+3. **Needs you:** at most three problems, each with what to do: a command or a link. The commands are typed on
+   the server, in the app's folder, and are whole: short ones run in the worker, and long collections in a
+   container of their own, as in [operations §2](operations.md#2-deploying-and-upgrading). They are made in
+   `src/lawc/digest/commands.py`. Any others are in the list
    below, as "Unresolved, needs you".
 4. **Problems** (or "Also"): the rest, open ones first.
 
@@ -68,10 +71,13 @@ Everything else is read from Postgres in one read-only transaction.
   documents. The routes that read everything in force always count, since
   they ignore the days.
 - **A one-time collection that was killed** stores nothing about its work. Only a rerun of it (`--reuse-run`) resolves
-  it, when at least 95% of the documents that it had stored were in the rerun too. Otherwise it stays until the owner closes it with `lawc runs cancel NUMBER`.
+  it, when at least 95% of the documents that it had stored were in the rerun too. Otherwise it stays until the owner closes it. The email has the command, and
+  names the three largest one-time collections that were published since, to compare with. While another run
+  of the source is going on, `lawc runs cancel` is refused, so the email says to wait.
 - **A rejected correction** is resolved by the next correction that is published. The tables do not say which
   documents it was about.
-- **A one-time collection that is going on** resolves nothing yet: what it collects is stored when it ends.
+- **A one-time collection that is going on** resolves nothing yet: what it collects is stored when it ends. The
+  command to start another is there, to use when that one has ended.
 - **A source that is not collected daily** never needs the owner for a run that failed.
 - **Every missing document stays in** until it arrives, in one line per source. Those of which we have an older
   version have a line of their own. There is no limit in days.
@@ -120,7 +126,8 @@ missing (a warning when only some are set), and `the mail service refused the em
 The owner does this once:
 
 1. **Resend:** verify a domain to send from, and make a key with sending access for that domain only.
-2. **The secret store:** put the key there by hand. It passes through no chat, log or commit.
+2. **The vault:** put the key there yourself, by hand, as the value for `LAWC_DIGEST_RESEND_API_KEY`. It passes
+   through no chat, log or commit, and nobody else types it.
 3. **Four variables in `.env`**, beside the Compose file. Not in `lawc.env`: the Compose file sets all four for
    the worker, and an empty value there wins.
 
@@ -129,15 +136,16 @@ The owner does this once:
    | `LAWC_DIGEST_RESEND_API_KEY` | the key |
    | `LAWC_DIGEST_FROM` | the sender, such as `law-collector <daily@mail.example.org>`, in the verified domain |
    | `LAWC_DIGEST_TO` | one address |
-   | `LAWC_DIGEST_GRAFANA_URL` | Grafana's address as the server reaches it, with its port and without a path: `http://grafana.example.lan:3000`. It must answer without a sign-in |
+   | `LAWC_DIGEST_GRAFANA_URL` | Grafana's address as the server reaches it, with its port and without a path: `http://grafana.example.lan:3000`. It must answer without a sign-in, and the server's firewall must let the request out ([operations §8](operations.md#8-owner-steps)) |
 
    **On the home server the `law_collector_vm` role writes `.env`,** and writes it again each time it runs. So
-   the role's template needs these four lines, the first from the secret store, and its copy of
+   the role's template needs these four lines, the first from the vault, and its copy of
    `compose.prod.yml` must be of this version or later.
 4. **Deploy:** run the role. By hand it is `docker compose -f compose.prod.yml up --detach --wait worker`, with
    `-f compose.agent-gate.yml` too where that file is used. A restart alone does not read `.env` again.
 5. **Check:** `docker compose -f compose.prod.yml logs worker` has no line `no daily email is sent`, and
-   [the preview](#8-see-one-without-sending-it) shows the server's alerts.
+   in [the preview](#8-see-one-without-sending-it) the line "Server" says "No alerts" on a quiet day. When it
+   says "Not known", Grafana was not read: the reason is behind it.
 6. **After the first email, the alert rule:** load `deploy/grafana/alerts/health.json` into Grafana again, as
    for any rule ([operations §8](operations.md#8-owner-steps)). Before the first email the rule fires.
 
@@ -163,4 +171,5 @@ that it needs the owner. Grafana's part goes back as far as its history.
 - `uv run pytest tests/digest --no-cov -q` needs the local stack's Postgres (`make up`).
 - One test checks that everything that needs the owner says what to do.
 - One test lets each alert fire in thousands of made-up days and checks that it is never hidden.
+- One test gives every command to the parser of `lawc`, and compares their shapes with operations §2.
 - One test compares `RULES` with the files in `deploy/grafana/alerts/`: a new alert rule needs words here.

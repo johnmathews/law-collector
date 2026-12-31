@@ -6,6 +6,7 @@ nothing happened.
 """
 
 import re
+import shlex
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -34,6 +35,7 @@ from lawc.db.models.fetch import FetchHost
 from lawc.db.models.healer import Incident, IncidentState
 from lawc.digest.facts import (
     AMSTERDAM,
+    SOME,
     Alerts,
     ClosedPortal,
     Facts,
@@ -64,8 +66,9 @@ TIMEOUT_MS = 60_000
 _BATCH = 1_000
 TAKEN_OVER = 0.95
 """This share of a killed run's documents must be in its rerun. The two of December had 99.9%."""
-SHOWN = 3
-"""So many of a backfill's works are in the command that starts it again."""
+SHOWN = 10
+"""So many of a backfill's works are in the command that starts it again. Of more, none is: a
+command that ends in "..." cannot be typed."""
 
 NAMES = {"nl_bwb": "Dutch laws", "nl_op": "Dutch publications", "eu_cellar": "EU law"}
 """The email's short names. A source without one has the name in its `source.toml`."""
@@ -102,6 +105,7 @@ async def _run_rows(
             Run.started_at,
             Run.finished_at,
             Run.failed_count,
+            Run.parsed_count,
             Run.stats.has_key(CORRECTS).label("corrects"),
             Run.stats[REPARSE_OF].as_integer().label("rereads"),
             Run.stats["route"].astext.label("route"),
@@ -157,6 +161,7 @@ def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None
         released=released,
         corrects=row.corrects,
         rereads=row.rereads,
+        documents=row.parsed_count,
         unreachable=_UNREACHABLE.search(f"{reason or ''} {row.error or ''}") is not None,
     )
 
@@ -248,17 +253,28 @@ def redoes(
 
 
 def _again(row: Row[*tuple[Any, ...]], standing: Collection[str], at: datetime) -> str:
-    """The command that does a backfill's work again."""
+    """What `lawc backfill` needs to do a backfill's work again."""
     if row.route is None or not (row.works or row.window):
         return ""
-    start = f"lawc backfill {row.key} --route {row.route}"
+    words = [row.key, "--route", row.route]
     if row.works is not None:
-        return f"{start} --works {' '.join(row.works[:SHOWN])}" + (
-            " ..." if len(row.works) > SHOWN else ""
-        )
+        named = row.works if len(row.works) <= SHOWN else [SOME]
+        return shlex.join([*words, "--works", *named])
     today = at.astimezone(AMSTERDAM).date().isoformat()
     first, last = (today, today) if row.route in standing else (row.window[0], row.window[-1])
-    return f"{start} --from {first} --to {last}"
+    return shlex.join([*words, "--from", first, "--to", last])
+
+
+def _work(row: Row[*tuple[Any, ...]], standing: Collection[str]) -> str:
+    """What a backfill collected, for the owner to compare with another."""
+    if row.route is None:
+        return ""
+    if row.works is not None:
+        count = len(row.works)
+        return f"{row.route}, {'1 named work' if count == 1 else f'{count:,} named works'}"
+    if row.route in standing or not row.window:
+        return str(row.route)
+    return f"{row.route}, {row.window[0]} to {row.window[-1]}"
 
 
 async def _runs(
@@ -300,8 +316,9 @@ async def _runs(
             overtaken_by=overtaken.get(fact.id),
             redone_by=tuple(r.id for r in backfills[row.key] if redoes(r, row, standing[row.key])),
             again=_again(row, standing[row.key], at),
+            work=_work(row, standing[row.key]),
         )
-        if fact.kind is RunKind.BACKFILL and fact.published is None and not fact.corrects
+        if fact.kind is RunKind.BACKFILL and not fact.corrects
         else replace(fact, overtaken_by=overtaken.get(fact.id))
         for row, fact in ended
     )

@@ -1,0 +1,35 @@
+"""The commands in the daily email, as they are typed on the server (docs/operations.md section 2).
+
+They are made here and nowhere else. The email says where to type them; no host and no path is in
+it. A test compares these shapes with the runbook, and every command with the parser of `lawc`.
+"""
+
+import shlex
+
+COMPOSE = "docker compose -f compose.prod.yml"
+WHERE = "Type the commands on the server, in the app's folder."
+
+
+def lawc(*words: str) -> str:
+    """A command that ends in seconds, in the worker that runs."""
+    return f"{COMPOSE} exec worker lawc {shlex.join(words)}"
+
+
+def backfill(run_id: int, arguments: str) -> str:
+    """A run of hours, in a container of its own: a deploy stops one in the worker. The name has the
+    number of the run that it makes up for, since a container that ended keeps its name."""
+    return f"{COMPOSE} run --detach --name lawc-backfill-{run_id} worker backfill {arguments}"
+
+
+def correct(source: str) -> str:
+    """A correction of the documents that `documents.txt` names."""
+    return (
+        f"{COMPOSE} run --rm --name lawc-correct "
+        '-v "$PWD/documents.txt:/documents.txt:ro" '
+        f"worker reparse {shlex.quote(source)} --expressions /documents.txt"
+    )
+
+
+def on_the_server(command: str) -> bool:
+    """False for a link."""
+    return command.startswith(COMPOSE)

@@ -5,11 +5,12 @@ The HTML and the text are both made from the one `Email`, so they cannot differ 
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from enum import StrEnum
 
 from lawc.db.models import RunKind
-from lawc.digest.facts import AMSTERDAM, Facts, SourceInfo, day_before
+from lawc.digest.commands import WHERE, on_the_server
+from lawc.digest.facts import AMSTERDAM, Facts, SourceInfo, day_before, day_name
 from lawc.digest.problems import SERVER, Problem, problems
 
 MOST_NEEDS = 3
@@ -43,7 +44,8 @@ class Item:
     red: bool
     when: str
     text: str
-    command: str
+    commands: tuple[str, ...]
+    """What to type or to open, each to be copied on its own."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,12 +62,14 @@ class Email:
     others: tuple[Item, ...]
 
     @property
+    def where(self) -> str:
+        """Where the commands are typed. Empty when there are none, only links."""
+        commands = (command for item in self.needs + self.others for command in item.commands)
+        return WHERE if any(on_the_server(command) for command in commands) else ""
+
+    @property
     def others_title(self) -> str:
         return "Also" if self.needs else "Problems"
-
-
-def _day(moment: date) -> str:
-    return f"{moment:%a} {moment.day} {moment:%b}"
 
 
 def clock(moment: datetime, at: datetime) -> str:
@@ -76,7 +80,7 @@ def clock(moment: datetime, at: datetime) -> str:
     if moment.date() == at.date() - timedelta(days=1):
         return f"{moment:%a %H:%M}"
     year = "" if at - moment < timedelta(days=180) else f" {moment.year}"
-    return f"{_day(moment)}{year} {moment:%H:%M}"
+    return f"{day_name(moment)}{year} {moment:%H:%M}"
 
 
 def _when(problem: Problem, at: datetime) -> str:
@@ -107,7 +111,7 @@ def _item(problem: Problem, at: datetime, *, below: bool = False) -> Item:
         red=problem.needs,
         when=_when(problem, at),
         text=problem.text,
-        command=problem.command,
+        commands=tuple(problem.command.splitlines()),
     )
 
 
@@ -181,10 +185,10 @@ def _title(needs: int, gap: str | None) -> str:
 
 def _covers(since: datetime, at: datetime) -> str:
     """The period, with its time zone: once, or twice when the clock changed in between."""
-    first = f"{_day(since)} {since:%H:%M}"
+    first = f"{day_name(since)} {since:%H:%M}"
     if since.tzname() != at.tzname():
         first = f"{first} {since:%Z}"
-    return f"{first} to {_day(at)} {at:%H:%M %Z}"
+    return f"{first} to {day_name(at)} {at:%H:%M %Z}"
 
 
 def _note(facts: Facts) -> str:
@@ -196,10 +200,12 @@ def _note(facts: Facts) -> str:
     days = (today - facts.since.astimezone(AMSTERDAM).date()).days
     if days < (today - facts.last_sent).days:
         return (
-            f"No email was sent since {_day(facts.last_sent)}. This one goes back {days} days: "
+            f"No email was sent since {day_name(facts.last_sent)}. This one goes back {days} days: "
             "what was resolved before that is not in it."
         )
-    when = f"on {_day(first)}" if first == last else f"from {_day(first)} to {_day(last)}"
+    when = (
+        f"on {day_name(first)}" if first == last else f"from {day_name(first)} to {day_name(last)}"
+    )
     return f"No email was sent {when}, so this one covers {days} days."
 
 
@@ -214,7 +220,7 @@ def build(facts: Facts) -> Email:
     at, since = facts.at.astimezone(AMSTERDAM), facts.since.astimezone(AMSTERDAM)
     order = list(State)
     return Email(
-        subject=f"{PREFIX} {_day(at)}: {title}",
+        subject=f"{PREFIX} {day_name(at)}: {title}",
         title=title,
         covers=_covers(since, at),
         note=_note(facts),

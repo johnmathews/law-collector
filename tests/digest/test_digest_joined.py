@@ -9,6 +9,7 @@ import pytest
 
 from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.db.models.healer import IncidentState
+from lawc.digest.commands import backfill
 from lawc.digest.facts import (
     ClosedPortal,
     Facts,
@@ -133,10 +134,11 @@ def test_a_closed_portal_needs_the_owner_whatever_runs(kind: RunKind) -> None:
 
 @pytest.mark.parametrize("kind", [K.SCHEDULED, K.BACKFILL])
 def test_no_run_that_goes_on_is_known_to_do_the_work_of_a_backfill(kind: RunKind) -> None:
-    bad = run(1, V.QUARANTINED, 20, kind=K.BACKFILL, again="lawc backfill x")
+    bad = run(1, V.QUARANTINED, 20, kind=K.BACKFILL, again="x")
     (problem,) = problems(facts(bad, going_on=(GoingOn("daily", kind, AT - HOUR),)))
-    assert problem.needs and problem.command == "lawc backfill x"
-    assert ("is going on now" in problem.text) is (kind is K.BACKFILL)
+    assert problem.needs and problem.command == backfill(1, "x")
+    assert "going on now has ended" in problem.text
+    assert ("unless that one does" in problem.text) is (kind is K.BACKFILL)
 
 
 def test_a_repair_that_was_cut_off_is_told_beside_its_incident() -> None:
