@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([the API tests](../tests/api/) against Postgres 17, with `missing_versions`; §10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies re-read against `app.py`; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 ([the API tests](../tests/api/) against Postgres 17, with `missing_versions`; §10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies re-read against `app.py`; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -533,7 +533,8 @@ work with no version left to serve.
   "version": {"id": 3, "valid_from": "2026-12-05", "valid_to": null, "provenance": {...}},
   "provisions": [
     {"path": "/Artikel1", "number": "1", "heading": "Begripsomschrijving",
-     "text": "In deze regeling wordt verstaan onder: ...", "sha256": "5c0e..."}
+     "text": "In deze regeling wordt verstaan onder: ...", "sha256": "5c0e...",
+     "deleted_by": null}
   ],
   "unapplied_effects": [],
   "missing_versions": []
@@ -643,6 +644,7 @@ inserted behind it. Only runs that passed their health checks publish events
 | `cursor` | where to continue: a `next_cursor`, or an event's `cursor` |
 | `start` | without `cursor`: `earliest` (default), the first event; or `latest`, the end of the feed (an empty page whose `next_cursor` follows only new events) |
 | `jurisdiction`, `source`, `type`, `work` | only events of works that match; `work` is a work's `id` |
+| `corrections` | `false` leaves out the events with `correction: true`; default `true` |
 | `limit` | events per page, 1 to 1,000, default 100 |
 
 **The cursor never repeats or skips an event, even while runs publish.** The database
@@ -664,6 +666,9 @@ filters.)
   each event's own `cursor` resumes the feed right after it (for example, after the
   last event a webhook delivered, W15). A cursor ahead of the feed (not issued by this
   deployment) gets a 422.
+- **Apply the events of one version together, removals first.** A path can go and be in use again in
+  one version, as when Article 5 becomes Article 4: the events come with the removals first, and a
+  `renumbered` one takes its text from `previous_path` in the version before.
 - **A withdrawn work** keeps only its `withdrawn` events in the feed, which tell
   clients to delete their copies: one for the work, and one for each version withdrawn
   before it. Its earlier events are no longer served
@@ -685,7 +690,8 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
               "valid_from": "2027-01-01"},
   "previous_version_id": 12,
   "provision": {"path": "/Artikel4", "number": "4", "previous_path": "/Artikel3",
-                "previous_number": "3", "text_changed": false, "similarity": 1.0},
+                "previous_number": "3", "text_changed": false, "similarity": 1.0,
+                "deleted_by": null, "deleted_since": null},
   "correction": false,
   "withdrawal": null,
   "provenance": {...}
@@ -697,10 +703,21 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
 | `kind`, `scope` | what happened, and to what: `work` (a new or withdrawn work), `expression` (a new or withdrawn language or version), `provision` |
 | `version` | the version the event is about: the new one, or the withdrawn one (its ids stay in the event; its text is no longer served) |
 | `previous_version_id` | the version it was compared with; equal to `version.id` for an in-place correction |
-| `provision` | provision events: `path`/`number` after the change (null for `removed`), `previous_path`/`previous_number` before it (null for `added`); `text_changed` and `similarity` for `renumbered` |
-| `correction` | a version's own text was corrected in place: the source changed it without a new version, or we read the same file better. The second says nothing new about the law |
+| `provision` | provision events: `path`/`number` after the change (null for `removed`), `previous_path`/`previous_number` before it (null for `added`); `text_changed` and `similarity` for `renumbered`; `deleted_by` and `deleted_since` for a deletion (below) |
+| `correction` | the text was corrected and the law did not change: the source changed a version in place, or we read the same file better. The second can also come with a new version, for what was in the version before already |
 | `withdrawal` | for `withdrawn`: `reason`, `source_withdrawn` or `takedown` |
 | `provenance` | the version's provenance; null for `withdrawn` |
+
+**A deleted article** (`eu_cellar`, [§5](sources/eu-cellar.md#5-from-a-formex-or-xhtml-file-to-a-document))
+keeps its path and number, and its text says which act deleted it. So its event is `modified`, with:
+
+- `deleted_by`: the act's number in the source, such as the CELEX number `32025D1096`; null
+  when the source does not name the act. The
+  provision itself has it too, in every version from then on (§7.2).
+- `deleted_since`: the start of the first version with the deletion. It is null when that cannot
+  be told: we do not have the version just before it, one between the two is known to be missing or
+  was withdrawn, or the one before was not read for deletions. It is worked out for each request, so it can
+  appear later.
 
 ### 7.7 Publications: `GET /v1/publications?date=`
 

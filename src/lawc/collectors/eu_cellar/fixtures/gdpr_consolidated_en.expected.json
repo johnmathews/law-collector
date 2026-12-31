@@ -123,6 +123,7 @@
         "32016R0679R(03)"
       ],
       "schema_file": "formex-05.56-20160701",
+      "deleted": {},
       "consolidation_period": {
         "start": "20160504",
         "end": "99999999"

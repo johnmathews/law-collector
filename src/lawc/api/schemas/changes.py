@@ -1,5 +1,6 @@
 """The change feed's event (docs/api.md §7.6), also the payload of webhooks (W15)."""
 
+from datetime import date
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
@@ -23,6 +24,14 @@ class ProvisionChange(BaseModel):
     )
     similarity: float | None = Field(
         description="For `renumbered`: 1.0 for an exact move, lower when the text changed."
+    )
+    deleted_by: str | None = Field(
+        description="The act that deleted it, by its number in the source (`32025D1096`), when "
+        "the source says so. Its text is now a line that names the act."
+    )
+    deleted_since: date | None = Field(
+        description="With `deleted_by`: the start of the first version that has it deleted. "
+        "Null when that cannot be told, for example because the version before is not here."
     )
 
 
@@ -58,7 +67,10 @@ class ChangeEvent(BaseModel):
     provision: ProvisionChange | None = Field(
         description="For provision events: the provision before and after."
     )
-    correction: bool = Field(description="Whether the source corrected a version in place.")
+    correction: bool = Field(
+        description="Whether the text we showed was corrected and the law did not change: the "
+        "source corrected a version in place, or we read its file better."
+    )
     withdrawal: Withdrawal | None = Field(description="For `withdrawn`: why.")
     provenance: Provenance | None = Field(
         description="The version's provenance; null for `withdrawn`."

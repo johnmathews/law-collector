@@ -24,8 +24,8 @@ safe (docs/pipeline.md §8).
 
 import asyncio
 import logging
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, NamedTuple
 
@@ -96,6 +96,12 @@ async def published_since(env: RunEnvironment, source: RegisteredSource) -> date
     return await discovery_start(env.session_factory, source, published=True)
 
 
+def _with(
+    stats: Callable[[], dict[str, Any]], others: Callable[[], dict[str, Any]] | None
+) -> Callable[[], dict[str, Any]]:
+    return lambda: {**stats(), **(others() if others is not None else {})}
+
+
 async def run_pipeline(
     env: RunEnvironment,
     source: RegisteredSource,
@@ -116,6 +122,8 @@ async def run_pipeline(
     for a dead one (`republish_run`).
     """
     check_arguments(source, kind, since, window, route, works)  # before anything is written
+    sink = StagingSink(env.session_factory, blobstore=env.blobstore, reader=source.reader())
+    env = replace(env, extra_stats=_with(sink.stats, env.extra_stats))
     async with holding_source(env, source) as lock:  # until the run is published (§8)
         if since is None and window is None and kind is not RunKind.BACKFILL:
             since = await published_since(env, source)
@@ -127,7 +135,7 @@ async def run_pipeline(
             window=window,
             route=route,
             works=works,
-            sink=StagingSink(env.session_factory),
+            sink=sink,
             held=lock,
         )
         publish = await publish_run(

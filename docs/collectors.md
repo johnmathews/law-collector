@@ -354,6 +354,8 @@ succeeds.
 | `reparse_of`, `reparse` | only for a re-parse: the run it re-parsed, and its pairing and `--all` counts (section 6.1) |
 | `reuse` | only for a rerun with `--reuse-run`: the run whose files it took, and how many (section 6.3) |
 | `corrects` | only for a correction with `--expressions`: how many documents and stored answers it read, and what it could not read (section 6.4) |
+| `read_again` | the versions whose file was read a second time ([pipeline §3](pipeline.md#3-publishing-a-staged-document)): `versions`; `differ`, those that read differently; `unclear`, the provisions of which nobody can say whether the law or the reader changed them; `unread`, the versions that could not be read, with up to 100 `names` |
+| `remarks` | what a reader decided and a person should look at: how many of each of the `kinds`, and the `first` 50 with the document's id and the place |
 | `required_fields` | per `health.required_fields` path: `{"blank": n, "total": n}` over parsed documents |
 | `schema_drift` | only when present: `{"undeclared": {version: count}, "declared": [...]}` |
 | `web_pages` | only when one came: the web pages in place of a document or a list, also in the look-back ([fetch layer §4.2](fetch-layer.md#42-a-web-page-in-place-of-a-document)) |
@@ -742,7 +744,8 @@ the pipeline's own rule, so a publish that the worker takes up after a crash is 
 - **Checked first.** Each document must be published, in one work and not withdrawn, and have
   stored metadata of its time (below). Otherwise the command exits `2`, names the documents and
   writes nothing.
-- **Only the text changes.** The provisions come from the parser. Every other field of the
+- **Only the text changes.** The provisions come from the parser, with the list of those that a
+  later act deleted (`deleted` in the expression's metadata, `eu_cellar`). Every other field of the
   document and its work keeps its published value, and no alias is added. Where the parser reads
   such a field differently, the difference is counted and named (`kept`, `kept_in`): a title
   that a parser fix would change needs another way. Aliases are not compared.
@@ -763,7 +766,8 @@ the pipeline's own rule, so a publish that the worker takes up after a crash is 
 
 A corrected document gets events with `correction: true` and carries the correction's `run_id`,
 so `lawc compare` calls it `not listed` when it leaves the list, not `gone`: compare before
-correcting. A document that reads the same gets no event and keeps its `run_id`.
+correcting. A document that reads the same gets no event. It keeps its `run_id`, unless the reader now
+records more about it, as the list of deleted provisions of a consolidated Formex text.
 
 The hold's reason says how many documents could not be read and how many read differently in
 another field. `stats.corrects` holds `documents`, `answers` (the stored answers read),

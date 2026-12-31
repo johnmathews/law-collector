@@ -5,22 +5,26 @@ line. Inline markup (emphasis, dates, references, links) continues the line; a
 paragraph's or point's number (`NO.PARAG`, `NO.P`) goes in front of its text, also when a
 point of its own comes first (`2. (a) ...`). It has its own line before a table, and when
 its paragraph or point ends without text before the next number. Table
-cells are joined with ` | ` and empty ones are left out; `QUOT.START` and `QUOT.END`
+cells are joined with ` | `, each at the place of its column (W86); `QUOT.START` and `QUOT.END`
 become the quotation marks their `CODE` names (`quotation_mark`). Footnotes (`NOTE`) are
 taken out of the running text and returned separately, so a provision lists them after its
 text. That goes for a note in a table cell, and for one inside another note, too (W57).
 
 `Units` collects provisions in document order: numbered units (`art_1`, `rct_1`,
 `anx_II`) and one `txt` provision for all text outside them, placed where that text
-first appears. Units of the act itself get their paths before those of a file it includes.
+first appears. Units of the act itself get their paths before those of a file it includes. A
+second unit of one number is `art_2@2`, also when the first was deleted: a deletion never moves
+the path of a unit in force (W86).
 """
 
+import itertools
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from lawc.collectors.base import NormalizedProvision
+from lawc.collectors.base import NormalizedProvision, ParseError
 from lawc.collectors.eu_cellar.formulas import FORMULAS, Line, formula
 
 INLINE = frozenset(
@@ -46,6 +50,19 @@ INLINE = frozenset(
         "INF",
     }
 )
+METADATA = frozenset(
+    {
+        "BIB.INSTANCE",
+        "BIB.DATA",
+        "BIB.DOC",
+        "FAM.COMP",
+        "INFO.CONSLEG",
+        "INFO.PROD",
+        "PUBLICATION.REF",
+        "DOCUMENT.REF",
+    }
+)
+"""The blocks of data that a file holds about itself: never text of the law."""
 _PREFIXES = frozenset({"NO.P", "NO.PARAG"})
 _QUOTATION_MARKS = frozenset({"QUOT.START", "QUOT.END"})
 _INCLUDE = "INCL.ELEMENT"
@@ -53,6 +70,8 @@ _LIST_MARKS = {"DASH": "—", "NDASH": "\u2013", "BULLET": "•"}
 _NOT_XML = re.compile("[\0-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 TXT = "txt"
 WORDS = 100_000
+MAX_COLUMNS = 200
+"""The widest table of 179,387 stored files has 97. A wider one refuses the file."""
 
 
 def collapse(text: str) -> str:
@@ -75,6 +94,17 @@ def quotation_mark(code: str | None) -> str:
     except (ValueError, OverflowError):
         return '"'
     return '"' if _NOT_XML.match(mark) else mark
+
+
+def _column(cell: ET.Element) -> int:
+    """The number of the column a cell says it is in, or 0. ParseError beyond any real table."""
+    given = cell.get("COL", "")
+    if not re.fullmatch(r"[0-9]+", given):
+        return 0
+    if len(given) > len(str(MAX_COLUMNS)) or int(given) > MAX_COLUMNS:
+        msg = f"a table of the Formex file has a cell in column {given[:20]}"
+        raise ParseError(msg)
+    return int(given)
 
 
 def has_loose_text(element: ET.Element) -> bool:
@@ -235,8 +265,26 @@ class _Renderer:
             else:
                 self.walk(child)
 
+    def _row(self, element: ET.Element) -> str:
+        """The row's cells, each at the place of its column: a value without its column says
+        nothing (W86). An empty cell, or one that a cell from above or beside covers, stays
+        empty; those behind the last text go."""
+        cells: list[str] = []
+        for cell in element:
+            if cell.tag in ("CELL", _INCLUDE):
+                lines, notes = render_notes(cell)
+                cells += [""] * (_column(cell) - 1 - len(cells))
+                cells.append(" ".join(lines))
+                self.notes += notes
+        while cells and not cells[-1]:
+            cells.pop()
+        return collapse(" | ".join(cells))
+
     def walk(self, element: ET.Element) -> None:
         tag = element.tag
+        if tag in METADATA:
+            self.write(element.tail)
+            return
         if tag == "NOTE":
             self._note(element)
             self.write(element.tail)
@@ -251,13 +299,7 @@ class _Renderer:
             return
         if tag == "ROW":
             self.finish()
-            cells: list[str] = []
-            for cell in element:
-                if cell.tag in ("CELL", _INCLUDE):
-                    lines, notes = render_notes(cell)
-                    cells.append(" ".join(lines))
-                    self.notes += notes
-            row = " | ".join(cell for cell in cells if cell)
+            row = self._row(element)
             if row:
                 self.lines.append(row)
             self.write(element.tail)
@@ -294,6 +336,23 @@ def render_notes(element: ET.Element | None) -> tuple[list[str], list[str]]:
     return renderer.lines, renderer.notes
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class Life:
+    """Where a unit stands, the act, annex or protocol that numbers it, and the steps of the
+    consolidation in which it came (0: it was there from the start) and went."""
+
+    place: ET.Element
+    came: int = 0
+    went: int | None = None
+
+    def ends_before(self, other: "Life") -> bool:
+        return self.went is not None and self.went <= other.came
+
+
+MAX_OF_ONE_NUMBER = 100
+"""Units of one number in one place, when one was deleted. More of them refuse the file."""
+
+
 @dataclass(slots=True)
 class _Unit:
     kind: str
@@ -303,12 +362,16 @@ class _Unit:
     included: bool = False
     lines: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    deleted_by: str | None = None
+    life: Life | None = None
 
 
 class Units:
     """Provisions in document order; all loose text gathers in one `txt` provision."""
 
-    def __init__(self) -> None:
+    def __init__(self, line_for: Callable[[str], str] = str) -> None:
+        """`line_for` gives the words that stand in the place of a unit that an act deleted."""
+        self._line_for = line_for
         self._units: list[_Unit] = []
         self._txt: _Unit | None = None
         self._counts: Counter[tuple[str, bool]] = Counter()
@@ -323,12 +386,36 @@ class Units:
         *,
         path: str | None = None,
         included: bool = False,
+        life: Life | None = None,
     ) -> None:
         """`number` is the one the text shows; `path` is for a unit that shows none but
         still has a fixed place; `included` says it comes from a file that the act's own
         text includes."""
-        self._units.append(_Unit(kind, number, heading, path, included, list(lines), list(notes)))
+        unit = _Unit(kind, number, heading, path, included, list(lines), list(notes), life=life)
+        self._units.append(unit)
         self._counts[kind, included] += 1
+
+    def delete(
+        self,
+        kind: str,
+        number: str | None,
+        act: str,
+        *,
+        heading: str | None = None,
+        included: bool = False,
+        life: Life | None = None,
+    ) -> None:
+        """A unit that `act` deleted: a line says so in its place, under the heading if that is
+        still in force. It counts as a unit, so the ones behind it keep their paths."""
+        line = self._line_for(act)
+        self._units.append(_Unit(kind, number, heading, None, included, [line], [], act, life))
+        self._counts[kind, included] += 1
+
+    def deleted(self) -> dict[str, str]:
+        """The act that deleted a unit, by the unit's path."""
+        return {
+            path: unit.deleted_by for path, unit, _ in self._placed() if unit.deleted_by is not None
+        }
 
     def text(self, lines: list[str], notes: list[str]) -> None:
         if not lines and not notes:
@@ -345,6 +432,13 @@ class Units:
 
     def provisions(self) -> list[NormalizedProvision]:
         """The units with a text, in document order."""
+        return [
+            NormalizedProvision(path=path, number=unit.number, heading=unit.heading, text=text)
+            for path, unit, text in self._placed()
+        ]
+
+    def _placed(self) -> list[tuple[str, _Unit, str]]:
+        """The units with a text, each with its path and that text."""
         units = [
             (position, unit, text)
             for position, unit in enumerate(self._units, start=1)
@@ -352,8 +446,9 @@ class Units:
         ]
         paths: dict[int, str] = {}
         seen: dict[str, int] = {}
+        followed = _followed([(position, unit) for position, unit, _ in units])
         # The act's own units take their paths first, so an included one never moves them.
-        for position, unit, _ in sorted(units, key=lambda each: each[1].included):
+        for position, unit, _ in sorted(units, key=lambda placed: placed[1].included):
             if unit.kind == TXT:
                 base = TXT
             elif unit.path:
@@ -362,14 +457,69 @@ class Units:
                 base = f"{unit.kind}_{unit.number}"
             else:
                 base = f"{unit.kind}@{position}"
+            shown = followed.get(position, position)
+            if shown is None or (unit.deleted_by is not None and not unit.number):
+                continue  # its path is taken, or nobody can say which one is gone
             seen[base] = seen.get(base, 0) + 1
-            paths[position] = base if seen[base] == 1 else f"{base}@{seen[base]}"
-        return [
-            NormalizedProvision(
-                path=paths[position], number=unit.number, heading=unit.heading, text=text
-            )
-            for position, unit, text in units
-        ]
+            paths[shown] = base if seen[base] == 1 else f"{base}@{seen[base]}"
+        return [(paths[at], unit, text) for at, unit, text in units if at in paths]
+
+
+def _followed(units: list[tuple[int, _Unit]]) -> dict[int, int | None]:
+    """Which units had one number after each other, as when an act deletes Article 5 and a later
+    one puts in another. Together they have one path, so what happens to an article never moves
+    another. By position: for the first of them the one that is shown, the one in force or else
+    the last that went, and None for the others.
+
+    They stand in one act, annex or protocol, and one went before the next came. Where a number
+    stands twice at one time, the place holds more than one numbering, as when a file does not
+    say where a protocol ends: then only neighbours can follow each other."""
+    same: dict[tuple[int, str, bool, str], list[tuple[int, int, Life]]] = {}
+    counts: Counter[tuple[int, str, bool]] = Counter()
+    for position, unit in units:
+        if unit.life is None or unit.kind == TXT or unit.path:
+            continue
+        place = id(unit.life.place), unit.kind, unit.included
+        counts[place] += 1
+        if unit.number:
+            one = position, counts[place], unit.life
+            same.setdefault((*place, unit.number), []).append(one)
+    twice = {key[:3] for key, group in same.items() if _at_one_time([life for *_, life in group])}
+    found: dict[int, int | None] = {}
+    for key, group in same.items():
+        if len(group) == 1 or all(life.went is None for *_, life in group):
+            continue
+        if len(group) > MAX_OF_ONE_NUMBER:
+            msg = f"the Formex file has {len(group)} units {key[1]} {key[3][:20]} in one place"
+            raise ParseError(msg)
+        for slot in _slots(group, neighbours=key[:3] in twice):
+            shown = max(slot, key=lambda one: float("inf") if one[2].went is None else one[2].went)
+            found |= {position: None for position, *_ in slot}
+            found[slot[0][0]] = shown[0]
+    return found
+
+
+def _at_one_time(lives: list[Life]) -> bool:
+    """Whether two of them overlap."""
+    ordered = sorted(lives, key=lambda life: life.came)
+    return any(not one.ends_before(then) for one, then in itertools.pairwise(ordered))
+
+
+def _slots(
+    group: list[tuple[int, int, Life]], *, neighbours: bool
+) -> list[list[tuple[int, int, Life]]]:
+    slots: list[list[tuple[int, int, Life]]] = []
+    for one in group:
+        _, at, life = one
+        for slot in reversed(slots):
+            if neighbours and slot[-1][1] != at - 1:
+                continue
+            if all(life.ends_before(other) or other.ends_before(life) for *_, other in slot):
+                slot.append(one)
+                break
+        else:
+            slots.append([one])
+    return slots
 
 
 def _text(unit: _Unit) -> str:

@@ -15,9 +15,9 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Self
+from typing import Self, final
 
-from lawc.collectors.base import BaseCollector, SourceHttp
+from lawc.collectors.base import BaseCollector, ReadsStoredText, SourceHttp
 from lawc.collectors.source_config import SourceConfig, SourceConfigError, load_source_config
 
 COLLECTORS_PACKAGE = "lawc.collectors"
@@ -49,6 +49,13 @@ class RegisteredSource:
     def create(self, http: SourceHttp | None = None) -> BaseCollector:
         """A collector for one run. Without `http` it is offline: any fetch raises."""
         return self.collector_class(self.config, http or SourceHttp.offline())
+
+    @final
+    def reader(self) -> ReadsStoredText | None:
+        """The source's own collector, offline, when it can read a stored file again. A run that
+        wraps the source (`create` then gives another collector) has the same reader."""
+        collector = self.collector_class(self.config, SourceHttp.offline())
+        return collector if isinstance(collector, ReadsStoredText) else None
 
 
 def _import_package(path: Path) -> ModuleType:

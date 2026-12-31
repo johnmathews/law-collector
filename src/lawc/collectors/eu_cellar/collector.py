@@ -54,6 +54,7 @@ from lawc.collectors.base import (
     ListedWork,
     LookBackBatch,
     NormalizedDocument,
+    NormalizedProvision,
     ParseError,
     RawSnapshot,
     Route,
@@ -77,6 +78,7 @@ from lawc.collectors.eu_cellar.document import (
     declared_schema,
     known_version,
     parse_document,
+    stored_provisions,
     version_from,
 )
 from lawc.collectors.eu_cellar.feed import FeedEntry, latest_by_work, parse_feed_page
@@ -851,6 +853,9 @@ class EuCellarCollector(BaseCollector):
 
     def version_of(self, ref: DocRef) -> KnownVersion | None:
         return known_version(ref)
+
+    def stored_provisions(self, body: bytes) -> Sequence[NormalizedProvision]:
+        return stored_provisions(body)
 
     def parse(self, raw: RawSnapshot) -> NormalizedDocument:
         return parse_document(raw, schema_versions=self.config.schema_versions)

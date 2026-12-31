@@ -46,8 +46,27 @@ from typing import ClassVar
 
 from lawc.collectors.base import ParseError
 from lawc.collectors.eu_cellar._xml import check_elements, count_elements, local, read_xml
+from lawc.collectors.eu_cellar.changes import (
+    CAME,
+    CUT,
+    DELETED,
+    MAX_REMARKS,
+    WENT,
+    Acts,
+    full_celex,
+    has_deletions,
+    read_in_force,
+)
 from lawc.collectors.eu_cellar.formulas import FORMULAS
-from lawc.collectors.eu_cellar.text import INLINE, Units, has_loose_text, render, render_notes
+from lawc.collectors.eu_cellar.text import (
+    INLINE,
+    METADATA,
+    Life,
+    Units,
+    has_loose_text,
+    render,
+    render_notes,
+)
 
 log = logging.getLogger("lawc.collectors.eu_cellar")
 
@@ -86,18 +105,6 @@ _READ_ERRORS = (
 _SCHEMA_ATTR = "{http://www.w3.org/2001/XMLSchema-instance}noNamespaceSchemaLocation"
 _SCHEMA_FILE = re.compile(r"(formex-(\d+)[0-9.]*(?:-\d+)?)")
 _ROMAN_OR_NUMBER = re.compile(r"^(?:[IVXLCDM]+|\d+[a-z]?)$")
-_METADATA = frozenset(
-    {
-        "BIB.INSTANCE",
-        "BIB.DATA",
-        "BIB.DOC",
-        "FAM.COMP",
-        "INFO.CONSLEG",
-        "INFO.PROD",
-        "PUBLICATION.REF",
-        "DOCUMENT.REF",
-    }
-)
 _DESCRIPTOR_SUFFIXES = (".doc.xml", ".doc.fmx.xml")
 _CONTENTS_SUFFIXES = (".toc.fmx.xml", ".toc.xml")
 _SKIPPED_SUFFIXES = (*_DESCRIPTOR_SUFFIXES, *_CONTENTS_SUFFIXES)
@@ -138,6 +145,14 @@ class FormexText:
     title: str | None
     units: Units
     consolidation: dict[str, str] = field(default_factory=dict)
+    remarks: list[str] = field(default_factory=list)
+    """What the reader decided and a person should look at."""
+
+    @property
+    def deleted(self) -> dict[str, str]:
+        """The articles, recitals and annexes that are gone, by path, and the act that
+        deleted each: its CELEX number."""
+        return {path: full_celex(act) for path, act in self.units.deleted().items()}
 
 
 class BoundedZip:
@@ -238,7 +253,10 @@ class BoundedZip:
         body = self.read(name)
         self._elements += count_elements(body)
         check_elements(self._elements, f"{self.what} ZIP")
-        return read_xml(body, f"{self.what} file {name}", allow_doctype=self.allow_doctype)
+        return self._tree(body, f"{self.what} file {name}")
+
+    def _tree(self, body: bytes, what: str) -> ET.Element:
+        return read_xml(body, what, allow_doctype=self.allow_doctype)
 
     def _is_read(self, name: str) -> bool:
         return name.lower().endswith(self.suffix)
@@ -299,7 +317,22 @@ class FormexZip(BoundedZip):
         self._read: set[str] = set()  # the texts read so far
         self.missing: list[str] = []
         """The files the ZIP's own files name but that it does not hold."""
+        self.remarks: list[str] = []
+        """What a person should look at in the changes of the text (`changes.py`)."""
+        self.remarked = 0  # how many there are; `remarks` has the first
         super().__init__(body)
+
+    def _tree(self, body: bytes, what: str) -> ET.Element:
+        """Without what a later act deleted (`changes.py`)."""
+        if has_deletions(body):
+            return read_xml(body, what, build=self._in_force)
+        return super()._tree(body, what)
+
+    def _in_force(self, body: bytes) -> ET.Element:
+        root, remarks, remarked = read_in_force(body)
+        self.remarks += remarks[: MAX_REMARKS - len(self.remarks)]
+        self.remarked += remarked
+        return root
 
     def _look(self) -> None:
         names = [name for name in self.names() if super(FormexZip, self)._is_read(name)]
@@ -369,7 +402,7 @@ class FormexZip(BoundedZip):
                 self.missing.append(given)
                 continue
             tree = self.text(included, depth + 1)
-            for block in [child for child in tree if child.tag in _METADATA]:
+            for block in [child for child in tree if child.tag in METADATA]:
                 tree.remove(block)
             element.append(tree)
         return root
@@ -433,7 +466,7 @@ def _includes(element: ET.Element) -> Iterator[ET.Element]:
     for child in element:
         if child.tag == _INCLUDE:
             yield child
-        elif child.tag not in _METADATA:
+        elif child.tag not in METADATA:
             yield from _includes(child)
 
 
@@ -574,7 +607,7 @@ def read_formex(body: bytes) -> FormexText:
     main, files = _open(archive)
     schema_file, family = schema_of(main)
     language = _first_text(main, "LG.DOC")
-    units = Units()
+    units = Units(Acts(main, language).line)
     title_element = next((e for e in _own_titles(main) if not _inside_metadata(main, e)), None)
     title = " ".join(render(title_element)) if title_element is not None else None
     _walk(main, units, _Inside())
@@ -596,7 +629,10 @@ def read_formex(body: bytes) -> FormexText:
         for attribute, key in (("START.DATE", "start"), ("END.DATE", "end")):
             if value := info.get(attribute):
                 consolidation[key] = value
-    return FormexText(language, schema_file, family, title or None, units, consolidation)
+    remarks = list(archive.remarks)
+    if more := archive.remarked - len(remarks):
+        remarks.append(f"a corrigendum in a deletion: {more} more")
+    return FormexText(language, schema_file, family, title or None, units, consolidation, remarks)
 
 
 def _own_titles(root: ET.Element) -> Iterator[ET.Element]:
@@ -618,13 +654,24 @@ def _first_text(root: ET.Element, tag: str) -> str | None:
 
 def _inside_metadata(root: ET.Element, target: ET.Element) -> bool:
     for block in root.iter():
-        if block.tag in _METADATA and any(e is target for e in block.iter()):
+        if block.tag in METADATA and any(e is target for e in block.iter()):
             return True
     return False
 
 
 _UNITS = frozenset({"ARTICLE", "CONSID", "CONS.ANNEX", "ANNEX"})
 _IN_A_SENTENCE = INLINE | FORMULAS
+_INSIDE_AN_ACT = frozenset(
+    {"ENACTING.TERMS", "DIVISION", "PREAMBLE", "GR.CONSID", "CONTENTS", "GR.SEQ", "FINAL"}
+)
+"""What only divides an act, annex or protocol: its articles are numbered on through it."""
+
+
+def _life(element: ET.Element, place: ET.Element) -> Life:
+    came, went = int(element.get(CAME, "0")), element.get(WENT)
+    if went is None:
+        return Life(place, came)
+    return Life(place, min(came, int(went)), int(went))  # its number can be corrected later
 
 
 class _Inside:
@@ -647,7 +694,7 @@ class _Inside:
         for child in element:
             if child.tag in _UNITS:
                 return True
-            if child.tag == "QUOT.S" or child.tag in _METADATA:
+            if child.tag == "QUOT.S" or child.tag in METADATA:
                 continue
             if loose and child.tag == _INCLUDE:
                 continue
@@ -663,31 +710,39 @@ def _walk(
     *,
     included: bool = False,
     loose: bool = False,
+    place: ET.Element | None = None,
 ) -> None:
     """Units for the articles, recitals and annexes; everything else to `txt`, also the text
-    between them. `loose` is that of `_Inside`."""
+    between them. `loose` is that of `_Inside`; `place` is the act, annex or protocol."""
     included = included or element.tag == _INCLUDE
+    if place is None or element.tag not in _INSIDE_AN_ACT:
+        place = element
     loose = loose or has_loose_text(element)
     between = _Between(element.text, units)
     for child in element:
-        if child.tag not in _UNITS and child.tag not in _METADATA:
+        if child.tag not in _UNITS and child.tag not in METADATA:
             part_of_text = loose and child.tag == _INCLUDE
             if part_of_text or not inside.has_units(child, loose=loose):
                 between.append(child)
                 continue
         between.end()
-        if child.tag in _METADATA:
+        if child.tag in METADATA:
             pass
         elif child.tag == "ARTICLE":
-            _article(child, units, included=included)
+            _article(child, units, _life(child, place), included=included)
+        elif child.tag == "CONSID" and (act := child.get(DELETED, child.get(CUT))) is not None:
+            number, life = _recital_number(child), _life(child, place)
+            units.delete("rct", number, act, included=included, life=life)
         elif child.tag == "CONSID":
             lines, notes = render_notes(child)
             number = _recital_number(child)
-            units.add("rct", number, None, lines, notes, included=included)
+            life = _life(child, place)
+            units.add("rct", number, None, lines, notes, included=included, life=life)
         elif child.tag in ("CONS.ANNEX", "ANNEX"):
-            _annex(child, units, units.count("anx", included=included) + 1, included=included)
+            position = units.count("anx", included=included) + 1
+            _annex(child, units, position, _life(child, place), included=included)
         else:
-            _walk(child, units, inside, included=included, loose=loose)
+            _walk(child, units, inside, included=included, loose=loose, place=place)
         between = _Between(child.tail, units)
     between.end()
 
@@ -756,7 +811,9 @@ def _words_of_label(label: str) -> list[str]:
     return [label if in_front.startswith("(") else rest]
 
 
-def _article(element: ET.Element, units: Units, *, included: bool) -> None:
+def _article(
+    element: ET.Element, units: Units, life: Life | None = None, *, included: bool
+) -> None:
     identifier = (element.get("IDENTIFIER") or "").strip().lstrip("0")
     label = element.find("TI.ART")
     if label is not None and any(len(include) for include in _includes(label)):
@@ -769,18 +826,30 @@ def _article(element: ET.Element, units: Units, *, included: bool) -> None:
     if not identifier:
         tokens = " ".join(label_lines).split()
         identifier = tokens[-1] if tokens else ""
+    if (act := element.get(DELETED)) is not None:
+        units.delete("art", identifier or None, act, included=included, life=life)
+        return
     body = [child for child in element if child.tag not in ("TI.ART", "STI.ART")]
     lines: list[str] = []
     for child in body:
         child_lines, child_notes = render_notes(child)
         lines += child_lines
         notes += child_notes
-    if words := _words_of_label(" ".join(label_lines)):
+    words = _words_of_label(" ".join(label_lines))
+    if (act := element.get(CUT)) is not None and not lines and not notes:
+        heading = " ".join([*words, *heading_lines])  # in force, though nothing under it is
+        units.delete(
+            "art", identifier or None, act, heading=heading or None, included=included, life=life
+        )
+        return
+    if words:
         if not (lines or notes or heading):  # an article without a text is no provision
             units.text(label_lines, [])
             return
         heading = " ".join([*words, *heading_lines])
-    units.add("art", identifier or None, heading or None, lines, notes, included=included)
+    units.add(
+        "art", identifier or None, heading or None, lines, notes, included=included, life=life
+    )
 
 
 def _recital_number(element: ET.Element) -> str | None:
@@ -790,21 +859,34 @@ def _recital_number(element: ET.Element) -> str | None:
     return number.text.strip().strip("()").strip() or None
 
 
-def _annex(element: ET.Element, units: Units, position: int, *, included: bool = False) -> None:
+def _annex(
+    element: ET.Element,
+    units: Units,
+    position: int,
+    life: Life | None = None,
+    *,
+    included: bool = False,
+) -> None:
     title_element = element.find("TITLE")
     if title_element is None:
         title_element = next(_own_titles(element), None)
     title_lines, title_notes = render_notes(title_element)
     numeral = title_lines[0].split()[-1] if title_lines and title_lines[0].split() else ""
     number = numeral if _ROMAN_OR_NUMBER.match(numeral) else str(position)
+    if (act := element.get(DELETED)) is not None:
+        units.delete("anx", number, act, included=included, life=life)
+        return
     lines: list[str] = []
     # A title deeper in the annex is part of its text too, and its notes come with that.
     notes = title_notes if title_element in list(element) else []
     for child in element:
-        if child is title_element or child.tag in _METADATA:
+        if child is title_element or child.tag in METADATA:
             continue
         child_lines, child_notes = render_notes(child)
         lines += child_lines
         notes += child_notes
     heading = " ".join(title_lines) or None
-    units.add("anx", number, heading, lines, notes, included=included)
+    if (act := element.get(CUT)) is not None and not lines and not notes:
+        units.delete("anx", number, act, heading=heading, included=included, life=life)
+        return
+    units.add("anx", number, heading, lines, notes, included=included, life=life)

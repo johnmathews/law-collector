@@ -29,6 +29,10 @@ class Provision(BaseModel):
         description="SHA-256 of its normalised number, heading and text: equal hashes mean "
         "equal provisions."
     )
+    deleted_by: str | None = Field(
+        description="The act that deleted it, by its number in the source (`32025D1096`), when "
+        "the source says so. `text` then says that it is deleted, and by which act."
+    )
 
 
 class WorkDocument(BaseModel):
