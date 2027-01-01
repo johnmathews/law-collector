@@ -394,6 +394,9 @@ class HostTools:
     pages are kept in memory only, never in Garage. A real session gives the shared `pace`,
     so it keeps to the portal's rate together with the runs; without one, the tools keep to
     the start rate by themselves.
+
+    A host that asks for a key is never contacted, also not through a redirect: the agent reads
+    what portals send, and that text can try to lead it, so no key is ever near it.
     """
 
     def __init__(
@@ -410,9 +413,14 @@ class HostTools:
         nonce: Callable[[], str] = _default_nonce,
     ) -> None:
         self.source_key = source_key
-        self.hosts = tuple(sorted(config.hosts))
+        policies = config.host_policies()
+        open_hosts = {
+            host: policy for host, policy in policies.items() if policy.bearer_setting is None
+        }
+        self.hosts = tuple(sorted(open_hosts))
+        self._with_a_key = policies.keys() - open_hosts.keys()
         self._fetcher = Fetcher(
-            config.host_policies(),
+            open_hosts,
             InMemoryBlobStore(),
             transport=transport,
             metrics=metrics,
@@ -470,6 +478,10 @@ class HostTools:
         if target.port is not None and target.port != _DEFAULT_PORTS[target.scheme]:
             return "a URL with a port other than the scheme's default is refused"
         host = target.host.lower()
+        if host in self._with_a_key:
+            return (
+                f"host {host!r} needs a key, and you have none. Work with the files of the bundle"
+            )
         if host not in self.hosts:
             allowed = ", ".join(self.hosts)
             return f"host {host!r} is not one of the source's hosts ({allowed})"

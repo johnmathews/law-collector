@@ -58,7 +58,9 @@ The product shows the name Constanto. The name lives in these places, and
 
 The project keeps the name law-collector, and so do the identifiers that machines and other
 people's configurations depend on: the `lawc` package, the authentication realm, the
-User-Agents, the metrics, the image and the repository.
+User-Agents of the webhooks and of our calls to GitHub, Grafana and the mail service, the metrics, the
+image and the repository. The portals we collect from see `Constanto/<version>`
+([fetch layer §2.3](fetch-layer.md#23-who-we-say-we-are)).
 
 ## 2. The design system
 

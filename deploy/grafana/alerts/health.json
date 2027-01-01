@@ -1588,6 +1588,91 @@
           }
         },
         {
+          "uid": "lawc-fetch-key-ends",
+          "title": "law-collector: portal key ends soon",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "(max by (portal, setting, ends) (max_over_time(lawc_fetch_key_end_timestamp_seconds[10m])) - time()) / 86400",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        14
+                      ],
+                      "type": "lt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.portal }}: our key for this portal ends on {{ $labels.ends }}. After that the portal refuses us, and its source gets nothing new. Ask the portal for a new key, put it in {{ $labels.setting }}, and recreate the worker",
+            "description": "lawc_fetch_key_end_timestamp_seconds is the end that the key itself states, read when the worker starts. Fires from 14 days before the end, also after it, and resolves ten minutes after the worker started with a key that ends later. law-collector docs/operations.md section 2.3."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "portal"
+            ]
+          }
+        },
+        {
           "uid": "lawc-digest-not-sent",
           "title": "law-collector: daily email not sent",
           "condition": "T",

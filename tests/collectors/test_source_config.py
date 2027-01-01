@@ -293,3 +293,17 @@ def test_every_type_that_nl_op_and_eu_cellar_can_give_has_a_name() -> None:
     }
     for key, types in given.items():
         assert set(registry.get(key).config.about.types) == types, key
+
+
+def test_a_host_names_the_setting_of_its_key_and_never_the_key(tmp_path: Path) -> None:
+    keyed = VALID.replace(
+        "accept_statuses = [203]",
+        'accept_statuses = [203]\nbearer_setting = "uk_fca_handbook_api_key"',
+    )
+    policy = load_source_config(write(tmp_path, keyed)).host_policies()["api.example.test"]
+    assert policy.bearer_setting == "uk_fca_handbook_api_key"
+    for wrong in ("MADE-UP-KEY-0123456789", "s3_secret_access_key"):
+        text = keyed.replace("uk_fca_handbook_api_key", wrong)
+        with pytest.raises(SourceConfigError, match="bearer_setting") as caught:
+            load_source_config(write(tmp_path, text))
+        assert wrong not in str(caught.value)

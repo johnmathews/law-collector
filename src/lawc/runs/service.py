@@ -101,7 +101,9 @@ from lawc.fetch.errors import (
     HostClosedError,
     PaceUnavailableError,
     PauseTooLongError,
+    PortalKeyError,
 )
+from lawc.fetch.keys import without_keys
 from lawc.fetch.metrics import FetchMetrics
 from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, MemoryPace, Pace, Patience
 from lawc.fetch.result import Integrity
@@ -244,6 +246,10 @@ class RunEnvironment:
     added to the run's `stats` when it finishes. A rerun that reuses a dead run's files
     (`lawc.runs.reuse`) sets `extra_stats` and `progress`, whose counts (`reused`) go into
     the run's progress lines.
+
+    `settings` hold the portals' keys and the contact in our requests (None: the process's).
+    `sends_nothing` says that `transport` answers from storage, as a re-parse's does, so the run
+    needs no portal's key.
     """
 
     engine: AsyncEngine
@@ -255,6 +261,8 @@ class RunEnvironment:
     fetch_metrics: FetchMetrics | None = None
     extra_stats: Callable[[], dict[str, Any]] | None = None
     progress: Callable[[], dict[str, int]] | None = None
+    settings: Settings | None = None
+    sends_nothing: bool = False
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
@@ -264,6 +272,7 @@ class RunEnvironment:
             engine=engine,
             session_factory=create_session_factory(engine),
             blobstore=S3BlobStore.from_settings(settings),
+            settings=settings,
         )
 
     async def aclose(self) -> None:
@@ -1012,6 +1021,8 @@ def _why_stopped(error: Exception) -> dict[str, str]:
             return {"stopped": "database"}
         case PauseTooLongError():
             return {"stopped": "pause", "stopped_host": error.host}
+        case PortalKeyError():
+            return {"stopped": "key"}
         case _:
             return {}
 
@@ -1206,13 +1217,15 @@ async def run_source(
         status, error = RunStatus.SUCCEEDED, None
         stopped: dict[str, str] = {}
         ending: BaseException | None = None
+        policies = source.config.host_policies()
         try:
             async with Fetcher(
-                source.config.host_policies(),
+                without_keys(policies) if env.sends_nothing else policies,
                 env.blobstore,
                 transport=env.transport,
                 clock=env.clock,
                 metrics=env.fetch_metrics,
+                settings=env.settings,
                 pace=pace_for(
                     env,
                     who=f"run {run_id}",

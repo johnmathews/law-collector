@@ -15,6 +15,7 @@ import pytest
 from prometheus_client import CollectorRegistry
 
 from lawc.collectors.registry import RegisteredSource, load_source_package
+from lawc.config import get_settings
 from lawc.fetch import FetchMetrics, FetchOutcome, ManualClock
 from lawc.fetch.pace import Answer, MemoryPace
 from lawc.fetch.shared import SharedPace
@@ -211,6 +212,44 @@ async def test_fetch_page_stops_after_its_limit(toy: RegisteredSource, api: ToyA
     assert reply.ok is False
     assert "limit of 2 fetches" in reply.text
     assert len(api.requests) == 2
+
+
+async def test_fetch_page_never_asks_a_host_that_needs_a_key(
+    toy: RegisteredSource, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent reads pages that can try to lead it, so it never gets near a portal's key:
+    not by its address, and not by a redirect from a host that it may ask."""
+    monkeypatch.setenv("LAWC_UK_FCA_HANDBOOK_API_KEY", "MADE-UP-KEY-0123456789")
+    get_settings.cache_clear()
+    keyed = toy.config.hosts["toy.example.test"].model_copy(
+        update={"bearer_setting": "uk_fca_handbook_api_key"}
+    )
+    hosts = {**toy.config.hosts, "keyed.example.test": keyed}
+    requests: list[httpx2.Request] = []
+
+    def portal(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(302, headers={"location": "https://keyed.example.test/all"})
+
+    async with HostTools(
+        toy.key,
+        toy.config.model_copy(update={"hosts": hosts}),
+        transport=httpx2.MockTransport(portal),
+        metrics=FetchMetrics(CollectorRegistry()),
+    ) as host_tools:
+        refused = await host_tools.fetch_page("https://keyed.example.test/all")
+        assert requests == []
+        moved = await host_tools.fetch_page("https://toy.example.test/moved")
+        assert host_tools.hosts == ("toy.example.test",)
+    assert (refused.ok, refused.text) == (
+        False,
+        "fetch_page refused: host 'keyed.example.test' needs a key, and you have none. Work "
+        "with the files of the bundle",
+    )
+    assert moved.ok is False
+    assert [request.url.host for request in requests] == ["toy.example.test"]
+    assert "authorization" not in requests[0].headers
+    assert "MADE-UP" not in refused.text + moved.text
 
 
 async def test_fetch_page_input_must_be_a_url(tools: HostTools) -> None:

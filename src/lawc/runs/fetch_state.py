@@ -1,4 +1,7 @@
-"""Fetch state in Postgres: conditional-GET validators per URL, and raw snapshot rows.
+"""Fetch state in Postgres: conditional-GET validators per request, and raw snapshot rows.
+
+The `url` column holds `FetchResult.request_key`: the address of a GET, and for a POST a name
+that is no address (docs/fetch-layer.md §2.1).
 
 `DbFetchState` is the `FetchStateStore` a run gives its collector's `SourceHttp`. Before
 a request it builds W4's `PriorSnapshot` from W3's `fetch_state` row; after it, it
@@ -57,7 +60,7 @@ class DbFetchState:
                 )
             await FetchStateRepository(session).record_fetch(
                 source_id=self._source_id,
-                url=result.url,
+                url=result.request_key,
                 outcome=DbFetchOutcome(result.outcome.value),
                 status=status,
                 etag=result.etag,

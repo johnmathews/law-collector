@@ -187,9 +187,10 @@ def stopped(make_review: "MakeReview", make_stats: "MakeStats") -> Any:
 
 LOCK, DATABASE = {"stopped": "lock"}, {"stopped": "database"}
 PAUSE = {"stopped": "pause", "stopped_host": "files.example"}
+KEY = {"stopped": "key"}
 
 
-@pytest.mark.parametrize("why", [LOCK, DATABASE, PAUSE])
+@pytest.mark.parametrize("why", [LOCK, DATABASE, PAUSE, KEY])
 def test_a_stopped_run_is_run_again_whatever_was_missing(stopped: Any, why: dict[str, str]) -> None:
     """A missing document is ordinary, and says nothing about why the run stopped."""
     assert stopped(why, outcomes={"ok": 5}).actions == TRANSIENT

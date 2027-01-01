@@ -29,7 +29,9 @@ from pydantic import (
 from lawc.collectors.base import REQUIRED_FIELD_PATHS
 from lawc.fetch import HostPolicy
 
-_STRICT = ConfigDict(frozen=True, extra="forbid")
+# The outermost model decides whether an error repeats what the file says: it does not
+# (`lawc.fetch.policy`).
+_STRICT = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 SOURCE_KEY_PATTERN = r"^[a-z][a-z0-9_]*$"
 OTHER_TYPE = "other"
 """What the dashboards call every work type that `about.types` does not name."""

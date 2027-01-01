@@ -10,7 +10,7 @@ local stack's `.env` sets `LAWC_ENV=local` and a deployment that forgets it cann
 import re
 from decimal import Decimal
 from functools import lru_cache
-from typing import Literal, Self
+from typing import Final, Literal, Self
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -27,6 +27,9 @@ LOCAL_S3_SECRET_ACCESS_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef01
 # `whsk_` form). Public, so anything signed with it proves nothing: only a process with
 # LAWC_ENV=local set explicitly signs with it (`lawc.webhooks.signing.signing_key_refusal`).
 LOCAL_WEBHOOK_SIGNING_KEY = "whsk_xuVdLwDaAGNh9HOM53tDkGhlnN6Je857b1qQ4kw7bb4="
+# The settings that a `source.toml` may name as a host's `bearer_setting`: each holds the key of
+# one portal. No other secret is among them, so no source can send one to a portal.
+PORTAL_KEYS: Final = frozenset({"uk_fca_handbook_api_key"})
 _WEBHOOK_KEY_PATTERN = re.compile(r"^whsk_[A-Za-z0-9+/]{43}=$")
 # An origin as a browser sends it: scheme, host and an optional port, nothing else.
 _ORIGIN_PATTERN = re.compile(r"^https?://[a-z0-9.-]+(:[0-9]{1,5})?$")
@@ -48,6 +51,8 @@ class GateSettings(BaseSettings):
         env_file_encoding="utf-8",
         # `.env` also holds Compose-only keys (POSTGRES_*, GARAGE_*): skip them.
         extra="ignore",
+        # An error names the setting and the rule. What was given can be a secret.
+        hide_input_in_errors=True,
     )
 
     log_level: LogLevel = "INFO"
@@ -133,6 +138,11 @@ class Settings(GateSettings):
     # run is closed `cancelled` and queued again as a new job, which is not a stall.
     # Compose's stop_grace_period stays above it (deploy/compose.prod.yml).
     worker_shutdown_grace_seconds: int = Field(default=30, ge=1, le=600)
+
+    # The portals (docs/fetch-layer.md §2.2 and §2.3). Nothing here checks the contact or a key:
+    # a wrong one costs the contact or that portal's source, never the worker or the API.
+    fetch_contact: str = ""
+    uk_fca_handbook_api_key: SecretStr = SecretStr("")
 
     # Health checks (W10): what makes a run quarantined. docs/health.md §4 and §5 explain each.
     health_baseline_days: int = Field(default=28, ge=1)

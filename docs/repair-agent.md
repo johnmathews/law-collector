@@ -1,6 +1,6 @@
 # The repair agent: its sandbox, incidents and pull requests
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2027-01-01 ([rules](../agent/runner/agent_runner/main.py)); 2026-12-31 (§3.1: [bundle](../tests/healer/test_bundle.py); §5: [sandbox](../tests/healer/test_sandbox.py); §7.1: [record](../tests/healer/test_record.py); §9, §10.1: [driver](../tests/healer/test_driver.py), [jobs](../tests/runs/test_run_jobs.py)); 2026-12-30 (§2 to §4, §6: [gate](../tests/healer/test_gate.py); §7: [budget](../tests/healer/test_budget.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([rules](../agent/runner/agent_runner/main.py)); 2026-12-31 (§3.1: [bundle](../tests/healer/test_bundle.py); §5: [sandbox](../tests/healer/test_sandbox.py); §7.1: [record](../tests/healer/test_record.py); §9, §10.1: [driver](../tests/healer/test_driver.py), [jobs](../tests/runs/test_run_jobs.py)); 2026-12-30 (§2 to §4, §6: [gate](../tests/healer/test_gate.py); §7: [budget](../tests/healer/test_budget.py)). **Covers:** `agent/**`, `src/lawc/healer/**`, `deploy/grafana/alerts/healer.json`. **Supersedes:** none.
 
 > Purpose
 >
@@ -256,6 +256,7 @@ pass.
 **`fetch_page`** (`lawc.healer.tools.HostTools`) refuses a URL longer than 2,048
 characters, that is not `http` or `https`, carries a user name or password, names a port
 other than the scheme's default, or names a host the source's `source.toml` does not list.
+A host that asks for a key (`bearer_setting`) is refused too: the agent never has a key.
 Binary content comes back as a note, not the bytes. Redirects to other hosts are
 refused by the fetch layer. At most 40 fetches a session. Pages are not stored in Garage.
 The requests keep the portal's shared pace, together with the runs. A 401, a 402, a 403

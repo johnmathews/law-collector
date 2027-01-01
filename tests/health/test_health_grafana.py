@@ -6,16 +6,20 @@ The annotation rules come from the home server's own alerting (its grafana-alert
 unguarded `$values.A.Value` sends the raw template text to the phone.
 """
 
+import base64
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 from prometheus_client import CollectorRegistry, Gauge
+from pydantic import SecretStr
 
 from lawc.collectors.registry import Registry
 from lawc.config import Settings
+from lawc.fetch import HostPolicy
 from lawc.healer.metrics import OUTCOME_CODES, READ
 from lawc.healer.metrics import STATES as AGENT_STATES
 from lawc.health import HealthMetrics
@@ -51,6 +55,7 @@ REQUIRED_RULES = {
     "law-collector: portal asked for a long pause",
     "law-collector: trial of a rate finished",
     "law-collector: portals not read",
+    "law-collector: portal key ends soon",
     "law-collector: run quarantined",
     "law-collector: known documents missing",
     "law-collector: nothing found for three weekdays",
@@ -191,16 +196,24 @@ def test_the_closed_portal_alert_reads_both_names_of_the_label(labels: dict[str,
     assert labels["portal"] == "portal.example"
 
 
-@pytest.mark.parametrize("uid", ["lawc-fetch-long-pause", "lawc-fetch-trial-result"])
+@pytest.mark.parametrize(
+    "uid", ["lawc-fetch-long-pause", "lawc-fetch-trial-result", "lawc-fetch-key-ends"]
+)
 def test_a_missed_reading_does_not_send_a_message_twice(uid: str) -> None:
     """Prometheus drops a series at a failed scrape, and the worker restarts at a deploy."""
     (rule,) = [r for r in _rules() if r["uid"] == uid]
     [query] = _queries(rule)
-    assert re.search(r"\(max_over_time\(lawc_fetch_\w+\[10m\]\)\)$", query)
+    assert re.search(r"\(max_over_time\(lawc_fetch_\w+\[10m\]\)\)( - time\(\)\) / 86400)?$", query)
 
 
 @pytest.mark.parametrize(
-    "uid", ["lawc-fetch-host-closed", "lawc-fetch-long-pause", "lawc-fetch-trial-result"]
+    "uid",
+    [
+        "lawc-fetch-host-closed",
+        "lawc-fetch-long-pause",
+        "lawc-fetch-trial-result",
+        "lawc-fetch-key-ends",
+    ],
 )
 def test_each_portal_has_a_push_of_its_own(uid: str) -> None:
     """Pushover cuts a message at 1,024 characters, and with it the last portals' commands."""
@@ -228,6 +241,33 @@ def test_the_long_pause_alert_starts_where_a_run_stops_waiting() -> None:
     [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
     [condition] = threshold["conditions"]
     assert condition["evaluator"] == {"params": [LONG_PAUSE_SECONDS], "type": "gt"}
+
+
+@pytest.mark.parametrize(
+    ("days", "fires"), [(15, False), (14.01, False), (13.99, True), (13, True), (-2, True)]
+)
+def test_the_key_alert_fires_from_14_days_before_the_end(days: float, fires: bool) -> None:
+    """With the reading that the worker makes of a made-up key, and the rule's own numbers."""
+    now = time.time()
+    claims = json.dumps({"exp": now + days * 86400}).encode()
+    key = f"x.{base64.urlsafe_b64encode(claims).decode().rstrip('=')}.x"
+    policy = HostPolicy(accept="*/*", bearer_setting="uk_fca_handbook_api_key")
+    settings = Settings(_env_file=None, uk_fca_handbook_api_key=SecretStr(key))
+    try:
+        rates_metrics.show_key_ends({"api.example.test": policy}, settings)
+        [sample] = next(iter(rates_metrics.KEY_END.collect())).samples
+    finally:
+        rates_metrics.KEY_END.clear()
+    (rule,) = [r for r in _rules() if r["uid"] == "lawc-fetch-key-ends"]
+    [query] = _queries(rule)
+    inner = f"max by (portal, setting, ends) (max_over_time({sample.name}[10m]))"
+    assert query == f"({inner} - time()) / 86400"
+    assert set(sample.labels) == {"portal", "setting", "ends"}
+    left = (sample.value - now) / 86400
+    [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
+    [condition] = threshold["conditions"]
+    assert condition["evaluator"] == {"params": [14], "type": "lt"}
+    assert (left < condition["evaluator"]["params"][0]) is fires
 
 
 def test_every_rule_queries_one_prometheus_data_source() -> None:

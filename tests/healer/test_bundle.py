@@ -9,6 +9,7 @@ Every "secret" here is an obvious placeholder.
 import hashlib
 import importlib.util
 import json
+import shutil
 import stat
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -23,6 +24,7 @@ from sqlalchemy.pool import NullPool
 
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.registry import RegisteredSource, load_source_package
+from lawc.config import PORTAL_KEYS, GateSettings, get_settings
 from lawc.db.models import RawSnapshot, Run, RunStatus, RunVerdict, Source
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.healer.bundle import (
@@ -639,6 +641,35 @@ async def test_the_builder_writes_a_bundle_and_removes_only_its_own(
         builder.remove(tmp_path)
     builder.remove(path)
     assert not path.exists()
+
+
+async def test_a_portals_key_is_in_no_file_of_a_bundle(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "MADE-UP-KEY-0123456789"
+    monkeypatch.setenv("LAWC_UK_FCA_HANDBOOK_API_KEY", key)
+    get_settings.cache_clear()
+    package = tmp_path / "toy_source"
+    shutil.copytree(TOY_DIR, package)
+    toml = package / "source.toml"
+    asked = 'accept = "application/json"'
+    toml.write_text(
+        toml.read_text().replace(asked, f'{asked}\nbearer_setting = "uk_fca_handbook_api_key"')
+    )
+    (package / ".env").write_text(f"LAWC_UK_FCA_HANDBOOK_API_KEY={key}\n")
+    source = load_source_package(package)
+    assert source.config.hosts["toy.example.test"].bearer_setting is not None
+    blobs = InMemoryBlobStore()
+    builder = BundleBuilder(tmp_path / "bundles", blobs, sessions=sessions)
+    logs = [f"Authorization: Bearer {key}", f"LAWC_UK_FCA_HANDBOOK_API_KEY={key}"]
+
+    path = await builder.build(incident(await _seed(sessions, blobs)), source, name="k", logs=logs)
+
+    files = [file for file in path.rglob("*") if file.is_file()]
+    assert any(b"bearer_setting" in file.read_bytes() for file in files), "the setting's name is"
+    assert [file for file in files if b"MADE-UP" in file.read_bytes()] == []
+    # And the gate that starts the agent's containers has no such setting to give them.
+    assert PORTAL_KEYS.isdisjoint(GateSettings.model_fields)
 
 
 async def test_the_builder_checks_its_inputs(toy: RegisteredSource, tmp_path: Path) -> None:

@@ -161,6 +161,8 @@ from lawc.db.session import create_engine, create_session_factory
 from lawc.digest.cli import add_parser as add_digest_parser
 from lawc.digest.cli import run_digest
 from lawc.fetch import Clock, Fetcher, FetchError
+from lawc.fetch.errors import PortalKeyError
+from lawc.fetch.keys import portal_keys
 from lawc.fetch.shared import is_answer
 from lawc.healer.agent_cli import add_parser as add_agent_parser
 from lawc.healer.agent_cli import run_agent
@@ -708,7 +710,17 @@ def _plural(count: int, word: str) -> str:
     return f"{count} {word}{'' if count == 1 else 's'}"
 
 
-async def _discover(args: argparse.Namespace) -> int:
+def _no_key(source: RegisteredSource, settings: Settings, task: str) -> bool:
+    """Whether a portal of the source asks for a key that is missing or no key, said on stderr."""
+    try:
+        portal_keys(source.config.host_policies(), settings)
+    except PortalKeyError as error:
+        _error(f"can't {task} {source.key}: {error}")
+        return True
+    return False
+
+
+async def _discover(args: argparse.Namespace, settings: Settings) -> int:
     """Run one source's discovery through the real fetch layer and print what it finds.
 
     No blob store, and the database only for the portal's shared pace: fetch state is not
@@ -740,6 +752,8 @@ async def _discover(args: argparse.Namespace) -> int:
     except ValueError as error:
         _error(str(error))
         return EXIT_USAGE
+    if _no_key(source, settings, "discover"):
+        return EXIT_USAGE
 
     blobstore = InMemoryBlobStore()
     found = 0
@@ -754,6 +768,7 @@ async def _discover(args: argparse.Namespace) -> int:
             transport=discovery_transport(),
             clock=clock,
             pace=pace,
+            settings=settings,
         ) as fetcher,
     ):
         http = SourceHttp(fetcher, blobstore)
@@ -783,7 +798,7 @@ async def _discover(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-async def _count(args: argparse.Namespace) -> int:
+async def _count(args: argparse.Namespace, settings: Settings) -> int:
     """Count, read-only, the works some routes of a source would read in a backfill.
 
     One COUNT a route and, for more than one, one of their union: the sum less the
@@ -811,6 +826,8 @@ async def _count(args: argparse.Namespace) -> int:
     if args.start > args.end:
         _error(f"the window start {args.start} is after its end {args.end}")
         return EXIT_USAGE
+    if _no_key(source, settings, "count"):
+        return EXIT_USAGE
 
     blobstore = InMemoryBlobStore()
     clock = discovery_clock()
@@ -822,6 +839,7 @@ async def _count(args: argparse.Namespace) -> int:
             transport=discovery_transport(),
             clock=clock,
             pace=pace,
+            settings=settings,
         ) as fetcher,
     ):
         # The same class as `offline`, which is a CountsWorks.
@@ -885,6 +903,8 @@ async def _compare(args: argparse.Namespace, settings: Settings) -> int:
             f"route {args.route} of {source.key} cannot be compared; "
             f"these can: {', '.join(comparable)}"
         )
+        return EXIT_USAGE
+    if _no_key(source, settings, "compare"):
         return EXIT_USAGE
     environment = open_environment(settings)
     try:
@@ -1498,13 +1518,13 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return _new_source(args)
     if args.command == "sources":
         return _sources()
-    if args.command == "discover":
-        return await _discover(args)
-    if args.command == "count":
-        return await _count(args)
     if args.command == "openapi":
         return _openapi(args)
     settings = get_settings()
+    if args.command == "discover":
+        return await _discover(args, settings)
+    if args.command == "count":
+        return await _count(args, settings)
     if args.command == "worker":
         configure_logging(settings.log_level)
         await run_worker(settings)

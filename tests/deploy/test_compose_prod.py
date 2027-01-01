@@ -18,6 +18,7 @@ from lawc.config import (
     LOCAL_S3_ACCESS_KEY_ID,
     LOCAL_S3_SECRET_ACCESS_KEY,
     LOCAL_WEBHOOK_SIGNING_KEY,
+    PORTAL_KEYS,
     Settings,
 )
 from lawc.roles import serve_app
@@ -315,6 +316,17 @@ def test_a_file_breaking_a_promise_fails_these_checks() -> None:
         test_no_secret_value_is_written_in_the_file(broken)
     with pytest.raises(AssertionError):
         test_ports_are_published_on_the_lan_address_only(broken)
+
+
+def test_only_the_worker_gets_the_portals_settings(compose: dict[str, Any]) -> None:
+    # Only the worker and its one-off containers ask a portal.
+    names = {"LAWC_FETCH_CONTACT", *(f"LAWC_{name.upper()}" for name in PORTAL_KEYS)}
+    for service in APP:
+        environment = _services(compose)[service]["environment"]
+        given = {name: environment[name] for name in names & environment.keys()}
+        # Optional: without them everything else works on.
+        wanted = {name: f"${{{name}:-}}" for name in names} if service == "worker" else {}
+        assert given == wanted, service
 
 
 def test_only_the_worker_gets_the_daily_emails_settings(compose: dict[str, Any]) -> None:

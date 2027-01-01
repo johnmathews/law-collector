@@ -35,6 +35,10 @@ class CallerReplacedError(FetchStoppedError):
     """The caller may not go on: something else may be doing its work now."""
 
 
+class PortalKeyError(FetchStoppedError):
+    """The host asks for a key (`HostPolicy.bearer_setting`), and there is none that can be sent."""
+
+
 class HashMismatchError(FetchError):
     """The downloaded bytes do not match the hash the source declared for them."""
 

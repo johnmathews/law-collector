@@ -77,7 +77,7 @@ from lawc.runs.jobs import (
 )
 from lawc.runs.machine_metrics import MACHINE, show_machine
 from lawc.runs.rates import policies_by_host
-from lawc.runs.rates_metrics import PORTALS_READ, show_closed, show_pace
+from lawc.runs.rates_metrics import PORTALS_READ, show_closed, show_key_ends, show_pace
 from lawc.runs.service import RunEnvironment
 from lawc.runs.source_metrics import (
     DOCUMENT_COUNTS,
@@ -573,7 +573,10 @@ async def run_worker(
     DOCUMENT_COUNTS.show([], read_at=0)
     AGENT.show([], read_at=0)
     MACHINE.show([], read_at=0)
-    show_facts(registry)  # from the settings, so also while the database is away
+    # Both from the settings, so also while the database is away.
+    show_facts(registry)
+    policies = policies_by_host(registry)
+    show_key_ends(policies, settings)
     server = start_metrics_server(settings.metrics_port)
     try:
         log.info(
@@ -600,7 +603,6 @@ async def run_worker(
         await restore_verdict_gauges(environment.session_factory, enabled)
         if settings.digest_configured:
             await restore_last_sent(environment.session_factory)
-        policies = policies_by_host(registry)
         async with (
             health_shown(environment.session_factory, enabled),
             portals_shown(environment.session_factory, policies),

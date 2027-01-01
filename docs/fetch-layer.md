@@ -1,6 +1,6 @@
 # Fetch layer and raw snapshot store
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([the fetch tests](../tests/fetch/test_fetcher.py), [the classification tests](../tests/fetch/test_fetch_classify.py), [the shared pace](../tests/runs/test_shared_pace.py), [two processes](../tests/runs/test_two_processes.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([POST](../tests/fetch/test_fetch_post.py), [keys](../tests/fetch/test_fetch_keys.py)); 2026-12-31 ([the fetch tests](../tests/fetch/test_fetcher.py), [classification](../tests/fetch/test_fetch_classify.py), [the shared pace](../tests/runs/test_shared_pace.py), [two processes](../tests/runs/test_two_processes.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -51,7 +51,8 @@ if result.outcome is FetchOutcome.OK:
   source declared a size too and that disagrees as well: then the body is kept as
   `unverified` ([§4.1](#41-declared-hashes-and-integrity)).
 - Per-request `headers` can change `Accept`, for example for CELLAR content
-  negotiation. They cannot change the User-Agent.
+  negotiation. They cannot set the User-Agent or `Authorization` ([§2.2](#22-a-key-for-a-portal)).
+  An address with a user name or a password in it is refused too.
 - `incomplete_if` names response headers that mark an answer as cut short (CELLAR's
   `X-SQL-State` on a partial SPARQL answer). A success that carries one is an `error`,
   retried as a `5xx` is, under the host's retry policy; a later whole answer is `ok`.
@@ -62,6 +63,67 @@ Keep `result.etag` and `result.last_modified` with the snapshot, so the next run
 send them back. `result.headers` holds the final response's headers (names lower-cased)
 for a collector to read a header no field carries, such as CELLAR's `x-sql-state`; it is
 left out of the result's equality and repr, and nothing stores or logs it.
+
+### 2.1 A POST that only reads
+
+Some portals answer a question only to a POST with a JSON body. `Fetcher.post_json(url, body)` sends
+one, and a collector uses `self.http.post_json(url, body)`:
+
+```python
+fetched = await self.http.post_json(ref.url, {"chapterId": ref.native_id})
+return fetched.snapshot(ref)  # a RawSnapshot, or FetchFailedError
+```
+
+Pace, retries, outcomes, the size limit, metrics and storage are those of a GET. What differs:
+
+- **It is for questions only.** A POST is sent again after a server error or a broken connection, so
+  the portal can get it twice. That is safe only when it changes nothing there.
+- **No redirect is followed.** It is an `error`, and the reason gives the address that the portal named.
+- **It is never conditional.** No validators are sent, so each answer is downloaded whole.
+- **Its stored state has a key of its own.** `fetch_state.url` holds the address for a GET. For a POST it
+  holds `POST <address> sha256:<hash>`, with the hash of the body as it is sent: JSON with sorted keys
+  and no spaces. So two bodies at one address have two states, and the order of the keys does not
+  matter. `lawc.fetch.request_key(url, body)` makes the key, and `FetchResult.request_key` carries it.
+  The form is no address, so code that takes it for one fails at once.
+- **A re-parse finds the stored answer by that key**
+  ([collectors §6.1](collectors.md#61-re-parsing-a-runs-failures-lawc-reparse)). A document's own recorded file
+  answers the POST to its address. A `fetch` that sends two different ones there fails: nobody can tell which
+  of the two the file answers.
+
+### 2.2 A key for a portal
+
+A portal can ask for a key: `Authorization: Bearer <key>`. `source.toml` names the setting that holds it,
+never the key: `bearer_setting = "uk_fca_handbook_api_key"` under the host. Only the names in
+`lawc.config.PORTAL_KEYS` are accepted, so that no source can send the password of another system. A wrong
+name is refused when the file is loaded. `lawc.fetch.keys` reads the key:
+
+- **Spaces and line ends around the key are removed.** A key that is missing, shorter than 8 signs, or has a
+  sign that no bearer key can have (RFC 6750: letters, digits and `-._~+/=`) gives a `PortalKeyError` when
+  the Fetcher is built. So the run fails before any request. Its reason names the setting and never shows a
+  part of the key. Other sources, the worker and the API go on.
+- **The key goes to its own host only,** over `https` only (plain `http` is for a test on this machine), and never
+  after a redirect, also not back at the same host. The setting is the only way: `Authorization` is refused in
+  `headers` and in `default_headers`.
+- **A `401` to a request with the key** gives the reason `the key has expired or is refused`, and the host closes
+  as after any 401 ([what to do](operations.md#23-a-portals-key)).
+- **A portal that sends the key back,** for example in an error page, gets it no further. In the answer's headers, its
+  body and every reason, `[key hidden]` stands in its place. An answer that would be stored is an `error`
+  instead, a redirect to an address with the key in it is not followed, and a cookie with the key in it is
+  dropped. The key is recognised as it was sent and percent-encoded. A part of it, or another encoding, is
+  not.
+- **The log never shows it.** httpcore2 writes every header of an answer at DEBUG, so the log's formatter also puts
+  `[key hidden]` in place of each key that this process has read (`lawc.logging.hide_in_logs`).
+- **Its end is known beforehand when it is a JWT.** Only `exp` is read, without a check of the signature. The
+  worker exports it ([§6](#6-metrics)), and an alert fires from 14 days before it
+  ([health §8](health.md#8-grafana-dashboard-and-alert-rules)).
+- **The repair agent has no key,** and its `fetch_page` refuses a host that needs one.
+
+### 2.3 Who we say we are
+
+Every request to a portal has the same honest User-Agent, with an address where a person answers:
+`Constanto/<version> (+https://constanto.eu; <contact>)`. `<contact>` is `LAWC_FETCH_CONTACT`, an e-mail
+or web address. Without it, or with a value that is not safe in a header (then the log has a warning), it is
+the project's page, `https://github.com/johnmathews/law-collector`.
 
 ## 3. Host policy and pace
 
@@ -74,7 +136,8 @@ left out of the result's equality and repr, and nothing stores or logs it.
 | `ceiling_per_minute` | the start rate | The highest rate the owner can set ([§3.1](#31-one-pace-per-host)). |
 | `max_concurrency` | 2 | The most requests in flight at once, per process. |
 | `burst` | 1 | How many requests may start at once after a quiet spell. Counts only for a pace in memory. |
-| `default_headers` | none | Extra headers. `User-Agent` and `Accept` are refused here. |
+| `default_headers` | none | Extra headers. `User-Agent`, `Accept` and `Authorization` are refused here. |
+| `bearer_setting` | none | The setting that holds the host's key ([§2.2](#22-a-key-for-a-portal)). |
 | `accept_statuses` | none | Statuses other than 200 that this host's API uses for real content. |
 | `max_body_bytes` | 512 MiB | A larger body is an `error`, and is not stored ([§3.4](#34-large-bodies)). |
 | `timeouts` | 10 / 60 / 30 / 30 s | Connect, read, write and pool timeouts. |
@@ -83,9 +146,6 @@ left out of the result's equality and repr, and nothing stores or logs it.
 Retries use full-jitter exponential backoff: before attempt *n*+1 the Fetcher waits
 a random fraction of `min(cap, base × 2^(n−1))`. A `Retry-After` header replaces that
 wait ([§3.3](#33-pauses)). Network errors are retried too.
-
-Every request carries the same honest User-Agent:
-`law-collector/<version> (+https://github.com/johnmathews/law-collector)`.
 
 ### 3.1 One pace per host
 
@@ -232,7 +292,7 @@ accepted 200 MiB took 201 MiB (401 before), and an accepted 500 MiB no longer ki
 | `not_found`, `gone` | 404, 410 | no |
 | `throttled` | 429 once the retries are spent, or a retried status (a 503, say) whose `Retry-After` is longer than the caller waits ([§3.3](#33-pauses)) | no |
 | `no_content` | 204 from a host that does not list `204` in `accept_statuses`; not retried | no |
-| `error` | anything else: another status (such as a 406 the host does not declare), a network error, an oversize body, a web page in place of a document ([§4.2](#42-a-web-page-in-place-of-a-document)), a redirect to a host without a policy, too many redirects | no |
+| `error` | anything else: another status (such as a 406 the host does not declare), a network error, an oversize body, a web page in place of a document ([§4.2](#42-a-web-page-in-place-of-a-document)), a redirect to a host without a policy, any redirect of a POST, too many redirects, an answer that holds our key | no |
 
 Only `ok` and `not_modified` are successes (`FetchOutcome.is_success`). Three rules come
 from the sources' behaviour:
@@ -363,8 +423,9 @@ has four operations: `put`, `head`, `get` and `key_for`.
 | `lawc_fetch_host_pause_seconds` | `portal`, `until` | what is left of a pause the host asked for; absent without one |
 | `lawc_fetch_trial_result` | `portal`, `said` | 1 from six minutes until three hours after a trial held or ended, with the message for the owner; absent while the host is closed |
 | `lawc_fetch_portals_read_timestamp_seconds` | `what` | when the worker last read the portals from the tables: `closed`, and `pace` for the others. 0 from the worker's start until its first reading. While a reading fails, they keep their old values |
+| `lawc_fetch_key_end_timestamp_seconds` | `portal`, `setting`, `ends` | when the portal's key ends, as the key says; `ends` is the same in words. Set when the worker starts; absent without a key, or for a key that states no end |
 
-The last eight come from the tables of the shared pace. The worker reads them every 30 seconds
+The eight before the last come from the tables of the shared pace. The worker reads them every 30 seconds
 (`lawc.runs.rates_metrics`), so they also show what a backfill container did. It reads the requests
 per day and when each portal was last asked from them too ([health §7.2](health.md#72-metrics-from-other-parts)).
 

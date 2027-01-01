@@ -26,7 +26,9 @@ from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, FetchState, Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.db.models import RawSnapshot as RawSnapshotRow
 from lawc.db.models.staging import StagedItem
+from lawc.fetch import FetchOutcome, FetchResult, request_key
 from lawc.pipeline import DefaultVerdictProvider, run_pipeline
+from lawc.runs.fetch_state import DbFetchState
 from lawc.runs.locking import SourceBusyError, source_lock
 from lawc.runs.reparse import (
     MAX_NAMED,
@@ -39,6 +41,7 @@ from lawc.runs.reparse import (
     StoredResponses,
     VirtualClock,
     _complete,
+    _Stored,
     load_past_run,
     reparse_run,
 )
@@ -515,9 +518,60 @@ async def test_stored_responses_answer_only_a_get_of_a_stored_url(
         assert [item["id"] for item in answer.json()["items"]] == ["A", "B", "C"]
         with pytest.raises(NotStoredError, match="no stored response"):
             await client.get("https://toy.example.test/all?from=2026-02-01&to=2026-02-28")
-        with pytest.raises(NotStoredError, match="refusing POST"):
+        with pytest.raises(NotStoredError, match="no stored response for POST"):
             await client.post(FEED, content=b"{}")
+        with pytest.raises(NotStoredError, match="no JSON"):
+            await client.post(FEED, content=b"<x/>")
+        with pytest.raises(NotStoredError, match="refusing PUT"):
+            await client.put(FEED, content=b"{}")
     assert (transport.served, transport.newer, transport.newer_urls) == (1, 0, [])
+
+
+async def test_stored_responses_answer_a_post_by_its_body(
+    run_env: RunEnvironment, toy: RegisteredSource, blobstore: InMemoryBlobStore
+) -> None:
+    source_id = await ensure_source(run_env, toy)
+    state, url = DbFetchState(run_env.session_factory, source_id), "https://toy.example.test/q"
+    first, second = {"chapter": 1, "on": 2}, {"chapter": 2, "on": 2}
+    answers = {
+        request_key(url): b"got",
+        request_key(url, first): b"1",
+        request_key(url, second): b"2",
+    }
+    for key, answer in answers.items():
+        blob = await blobstore.put(answer)
+        await state.record(
+            FetchResult(
+                url,
+                url,
+                FetchOutcome.OK,
+                200,
+                "OK",
+                1,
+                datetime.now(UTC),
+                blob=blob,
+                request_key=key,
+            )
+        )
+    now = datetime.now(UTC) + timedelta(minutes=1)
+    transport = StoredResponses(run_env.session_factory, source_id, blobstore, now)
+    async with httpx2.AsyncClient(transport=transport) as client:
+        assert (await client.post(url, json={"on": 2, "chapter": 1})).content == b"1"
+        assert (await client.post(url, json=second)).content == b"2"
+        assert (await client.get(url)).content == b"got"
+        with pytest.raises(NotStoredError, match="no stored response for POST"):
+            await client.post(url, json={"chapter": 3})
+
+        # The document's own recorded file answers the one POST to its address, also twice.
+        recorded = await blobstore.put(b"recorded")
+        file = _Stored(recorded.sha256, recorded.key, "text/plain", now)
+        with transport.pinned(url, file):
+            assert (await client.post(url, json=first)).content == b"recorded"
+            assert (await client.post(url, json=first)).content == b"recorded"
+            with pytest.raises(NotStoredError, match="two different requests"):
+                await client.post(url, json=second)
+        with transport.pinned(url, file):
+            assert (await client.post(url, json=second)).content == b"recorded"
 
 
 async def test_stored_responses_refuse_a_body_missing_from_the_blob_store(

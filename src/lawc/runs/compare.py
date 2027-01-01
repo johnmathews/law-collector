@@ -217,6 +217,7 @@ async def compare_route(
             transport=env.transport,
             clock=env.clock,
             pace=pace_for(env, who=f"lawc compare {source.key}"),
+            settings=env.settings,
         ) as fetcher:
             collector = source.create(SourceHttp(fetcher, store))
             if not isinstance(collector, ComparesWorks):

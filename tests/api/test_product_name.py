@@ -42,7 +42,7 @@ from lawc.api.landing import LANGUAGES
 from lawc.api.readiness import Readiness
 from lawc.collectors.registry import Registry
 from lawc.config import Settings
-from lawc.fetch.fetcher import PROJECT_URL
+from lawc.fetch import PROJECT_URL
 from lawc.product import PRODUCT
 from lawc.webhooks.delivery import USER_AGENT
 

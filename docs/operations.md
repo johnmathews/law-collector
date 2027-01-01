@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2026-12-31 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -560,6 +560,35 @@ It asks the EU about 400
 requests (consolidated texts, half an hour) or 1,150 (acts, 75 minutes), and holds the source's run
 lock: start it well after the daily run.
 
+### 2.3 A portal's key
+
+Some portals ask for a key ([fetch layer §2.2](fetch-layer.md#22-a-key-for-a-portal)). Only the worker has it, and
+the one-off containers started with `run worker`. It is a secret: give it to the secret store, never on a command line.
+
+| Setting | For |
+| --- | --- |
+| `LAWC_UK_FCA_HANDBOOK_API_KEY` | the FCA Handbook's API |
+
+**The alert "portal key ends soon"** fires from 14 days before the end, and goes on until the worker has a key that
+ends later. **A run that says `the key has expired or is refused`** met a 401, and the portal is closed. Both times:
+
+1. Ask the portal for a new key, on the page or at the address where the old one came from.
+2. Put it in the secret store, which writes `.env` (not in `lawc.env`: the API reads that file, and the
+   worker takes this key from `.env` only), and recreate the worker:
+   `docker compose -f compose.prod.yml up --detach --wait worker`. Nothing reads the key again before that.
+3. If the portal is closed, open it: `lawc-prod rates open <host> --rate <N> --by <who> --why '<why>'`.
+4. Start the run that failed: `lawc-prod run <source> --defer`.
+
+The alert resolves ten minutes after the worker has the new key.
+
+**A run that says `no request went to <host>`** found no usable key: the setting is empty, or its text is no key. It
+stopped before its first request, and nothing else is affected. Put the key in the store again, without quotes, then
+do steps 2 and 4. The worker says the same in its log when it starts.
+
+**The contact in every request.** `LAWC_FETCH_CONTACT` is the address that the portals see in our User-Agent
+([fetch layer §2.3](fetch-layer.md#23-who-we-say-we-are)), where a person answers them. Without it they see the
+project's page. A value that is no e-mail or web address is left out too, and the log of each run warns of it.
+
 ## 3. Migrations
 
 `migrate` runs `alembic upgrade head` on every `up`; the API and the worker start only
@@ -667,6 +696,7 @@ Change the value there, let it write the file, then `up --detach --wait api work
 - **The repair agent's keys** are files, never variables (§7).
 - **Resend's key** (`LAWC_DIGEST_RESEND_API_KEY`): make a new one in Resend, put it in the secret store,
   recreate the worker, then delete the old one. Only the worker has it ([daily email §7](daily-email.md#7-set-it-up)).
+- **A portal's key** (`LAWC_UK_FCA_HANDBOOK_API_KEY`): §2.3. Only the worker has it.
 
 ## 6. Disabling a source
 

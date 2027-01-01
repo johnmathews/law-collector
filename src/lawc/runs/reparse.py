@@ -89,6 +89,7 @@ run of the source goes.
 """
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import contextmanager
@@ -119,6 +120,7 @@ from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, FetchState, Run, RunKind, RunStatus, RunVerdict, Source, Work
 from lawc.db.models import RawSnapshot as RawSnapshotRow
 from lawc.db.models.staging import StagedItem, StagedItemKind
+from lawc.fetch import request_key
 from lawc.fetch.classify import REFUSED_BY
 from lawc.fetch.fetcher import verify_body
 from lawc.fetch.metrics import FetchMetrics
@@ -714,11 +716,27 @@ class _Stored:
     created_at: datetime
 
 
+def _stored_under(request: httpx2.Request) -> str:
+    """The key of the request's stored state, or NotStoredError for one that never has any."""
+    url = str(request.url)
+    if request.method == "GET":
+        return request_key(url)
+    if request.method != "POST":
+        msg = f"a re-parse sends no requests; refusing {request.method} {url}"
+        raise NotStoredError(msg)
+    try:
+        return request_key(url, json.loads(request.content))
+    except ValueError as error:
+        msg = f"no stored response for POST {url}: its body is no JSON"
+        raise NotStoredError(msg) from error
+
+
 class StoredResponses(httpx2.AsyncBaseTransport):
-    """An HTTP transport that answers a GET with the body stored for its exact URL.
+    """An HTTP transport that answers a GET with the body stored for its exact URL, and a
+    POST with the one stored for its URL and its JSON body (`lawc.fetch.request_key`).
 
     The stored body is `fetch_state(source, url).raw_sha256`'s blob, with its
-    `raw_snapshot` media type. Any other method, a URL without a stored body, or a blob
+    `raw_snapshot` media type. Any other method, a request without a stored body, or a blob
     missing from the store raises NotStoredError: nothing is ever sent anywhere. A body
     stored, or a URL fetched, after `not_after` (run N's finish) is still served, and
     counted in `newer` (the first `MAX_NAMED` URLs named in `newer_urls`).
@@ -727,7 +745,8 @@ class StoredResponses(httpx2.AsyncBaseTransport):
     is answered with the raw file run N recorded instead, and every other URL is a
     companion of the document (nl_op's `metadata.xml`): served from `fetch_state` as
     above, but counted in `companion_served` and `companion_newer`, apart from
-    discovery's.
+    discovery's. Two different requests to the document's URL raise NotStoredError: run N
+    did not record which of the two its file answers.
     """
 
     def __init__(
@@ -746,6 +765,7 @@ class StoredResponses(httpx2.AsyncBaseTransport):
         # discovery yields the next reference), so no other fetch, and no discovery
         # request, runs while a pin is set. Concurrent fetches would need a pin per task.
         self._pin: tuple[str, _Stored] | None = None
+        self._pin_asked: str | None = None
         self.served = 0
         self.newer = 0
         self.newer_urls: list[str] = []
@@ -757,26 +777,30 @@ class StoredResponses(httpx2.AsyncBaseTransport):
     def pinned(self, url: str, stored: _Stored) -> Iterator[None]:
         """Answer `url` with `stored`'s bytes, and count every other URL as a companion,
         until the block ends."""
-        self._pin = (str(httpx2.URL(url)), stored)
+        self._pin, self._pin_asked = (str(httpx2.URL(url)), stored), None
         try:
             yield
         finally:
             self._pin = None
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
-        url = str(request.url)
-        if request.method != "GET":
-            msg = f"a re-parse sends no requests; refusing {request.method} {url}"
-            raise NotStoredError(msg)
+        url, key = str(request.url), _stored_under(request)
         if self._pin is not None and url == self._pin[0]:
             stored = self._pin[1]
+            if self._pin_asked not in (None, key):
+                msg = (
+                    f"two different requests went to {url} for one document, and the run did not "
+                    "record which of them its file answers"
+                )
+                raise NotStoredError(msg)
+            self._pin_asked = key
             try:
                 body = await self._store.get(stored.sha256)
             except BlobNotFoundError as error:
                 msg = f"the recorded raw file for {url} ({stored.sha256}) is not in the blob store"
                 raise NotStoredError(msg) from error
             headers = {"Content-Type": stored.media_type} if stored.media_type else {}
-            if (modified := await self.last_modified(url, stored.sha256)) is not None:
+            if (modified := await self.last_modified(key, stored.sha256)) is not None:
                 headers["Last-Modified"] = modified
             return httpx2.Response(200, content=body, headers=headers, request=request)
         companion = self._pin is not None
@@ -791,27 +815,27 @@ class StoredResponses(httpx2.AsyncBaseTransport):
                         FetchState.last_modified,
                     )
                     .join(RawSnapshotRow, RawSnapshotRow.sha256 == FetchState.raw_sha256)
-                    .where(FetchState.source_id == self._source_id, FetchState.url == url)
+                    .where(FetchState.source_id == self._source_id, FetchState.url == key)
                 )
             ).one_or_none()
         if row is None:
-            msg = f"no stored response for {url}; a re-parse sends no requests"
+            msg = f"no stored response for {key}; a re-parse sends no requests"
             raise NotStoredError(msg)
         sha256, fetched_at, media_type, created_at, last_modified = row
         try:
             body = await self._store.get(sha256)
         except BlobNotFoundError as error:
-            msg = f"the stored response for {url} ({sha256}) is not in the blob store"
+            msg = f"the stored response for {key} ({sha256}) is not in the blob store"
             raise NotStoredError(msg) from error
         if fetched_at > self._not_after or created_at > self._not_after:
             if companion:
                 self.companion_newer += 1
                 if len(self.companion_newer_urls) < MAX_NAMED:
-                    self.companion_newer_urls.append(url)
+                    self.companion_newer_urls.append(key)
             else:
                 self.newer += 1
                 if len(self.newer_urls) < MAX_NAMED:
-                    self.newer_urls.append(url)
+                    self.newer_urls.append(key)
         if companion:
             self.companion_served += 1
         else:
@@ -821,15 +845,15 @@ class StoredResponses(httpx2.AsyncBaseTransport):
             headers["Last-Modified"] = last_modified
         return httpx2.Response(200, content=body, headers=headers, request=request)
 
-    async def last_modified(self, url: str, sha256: str) -> str | None:
-        """The `Last-Modified` header the source sent with `sha256` at `url`, from
+    async def last_modified(self, key: str, sha256: str) -> str | None:
+        """The `Last-Modified` header the source sent with `sha256` for the request `key`, from
         `fetch_state`; None when that row now names another file (a later fetch) or the
         source sent none. The fetch layer takes `source_last_modified` from this header."""
         async with self._sessions() as session:
             modified: str | None = await session.scalar(
                 select(FetchState.last_modified).where(
                     FetchState.source_id == self._source_id,
-                    FetchState.url == str(httpx2.URL(url)),
+                    FetchState.url == key,
                     FetchState.raw_sha256 == sha256,
                 )
             )
@@ -1443,7 +1467,9 @@ class ReparsePlan:
             integrity=checked.integrity,
             mismatch=checked.mismatch,
             source_last_modified=(
-                await self.transport.last_modified(ref.url, stored.sha256) if ref.url else None
+                await self.transport.last_modified(str(httpx2.URL(ref.url)), stored.sha256)
+                if ref.url
+                else None
             ),
         )
 
@@ -1660,6 +1686,7 @@ async def reparse_run(
         blobstore=ReadOnlyBlobStore(env.blobstore),
         transport=transport,
         clock=VirtualClock(),  # no source to pace for
+        sends_nothing=True,
         fetch_state_store=NoFetchState(),
         fetch_metrics=FetchMetrics(CollectorRegistry()),  # never on /metrics
         extra_stats=plan.stats,

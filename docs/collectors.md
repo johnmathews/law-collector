@@ -75,6 +75,7 @@ rate_per_second = 1                # the start rate; `lawc rates` changes it whi
 crawl_delay_seconds = 0
 ceiling_per_minute = 60            # the most `lawc rates set` accepts; default: the start rate
 max_concurrency = 1
+# bearer_setting = "..."           # only for a host that asks for a key: the setting that holds it, never the key
 
 [schedule]
 cron = "0 3 * * *"                 # five fields, checked by croniter
@@ -98,7 +99,8 @@ takedown = "Withdrawn regulations become tombstones in the next run."
 
 Every endpoint's host must have a `[hosts]` policy, and the fetch layer refuses any
 other host. Sources that share a host must agree about its rate, ceiling and concurrency (a test
-checks). `refused_schema_versions` (default empty) lists versions the collector names
+checks). `bearer_setting` takes only a name from `lawc.config.PORTAL_KEYS`; any other is an error at load, which does not
+repeat the value, in case somebody put the key itself there ([fetch layer §2.2](fetch-layer.md#22-a-key-for-a-portal)). `refused_schema_versions` (default empty) lists versions the collector names
 but refuses on purpose, such as nl_op's editing-tool export
 ([nl-op §5](sources/nl-op.md#5-from-a-publication-to-a-document)): `parse` raises for
 them, so such a file counts as a parse failure, not as schema drift. A name in both
@@ -152,7 +154,13 @@ fetch-layer result and the body. `require_body()` gives the body, or raises
 `incomplete_if`, the response headers that mark an answer as cut short (eu_cellar:
 `X-SQL-State` on a partial SPARQL answer): the fetch layer retries it under the host's
 retry policy and, cut on every try, returns an `error`, counted so in the run's fetch
-outcomes ([the fetch layer](fetch-layer.md)). `self.route(name)` resolves a route name and raises `UnknownRouteError` (a `ValueError`)
+outcomes ([the fetch layer](fetch-layer.md)).
+
+`self.http.post_json(url, body)` asks a question with a JSON body and returns a `Fetched` too
+([fetch layer §2.1](fetch-layer.md#21-a-post-that-only-reads)). `Fetched.snapshot(ref)` makes the `RawSnapshot` of a
+document from either, so a collector whose documents come by POST overrides `fetch` in one line.
+
+`self.route(name)` resolves a route name and raises `UnknownRouteError` (a `ValueError`)
 for an unknown one.
 
 A collector may implement `CollectsNamedWorks`: it can then collect works named by their
@@ -365,7 +373,7 @@ succeeds.
 | `not_acceptable` | only when above 0: the documents whose last answer was a 406. Triage counts them with the 404s |
 | `refused` | only when a portal refused a request: its answer |
 | `closed_host` | only when a host refused a request or was closed: that host. The run's staged documents stay until it is open again |
-| `stopped`, `stopped_host` | only for a run that ended early through no fault of its collector: `lock`, `database` or `pause`, and for a pause the host that asked for it. Triage counts it as passing and runs the source again, except for a backfill: that one waits for `--reuse-run` ([health §6](health.md#6-triage)) |
+| `stopped`, `stopped_host` | only for a run that ended early through no fault of its collector: `lock`, `database`, `pause` or `key` (a portal's key is missing or is no key), and for a pause the host that asked for it. Triage counts it as passing and runs the source again, except for a backfill: that one waits for `--reuse-run` ([health §6](health.md#6-triage)) |
 | `cancelled` | only for a run cancelled by hand: `{"by": "operator", "reason", "at"}` (`lawc runs cancel`) |
 | `closed` | only for a run that was not published and that nobody needs any more: `{"by": "operator", "reason", "at"}` (`lawc runs close`) |
 
@@ -1058,7 +1066,7 @@ it; a quarantined one why it is quarantined. Exit codes:
 `0` success (for `run`: the run was published or held); `1` a failed or quarantined
 run, a replay mismatch, a discovery or count that broke off, a release that could
 not publish, or a `runs cancel` or `runs close` while the source's run lock is held; `2` a usage error,
-such as an unknown source or run id, a route that cannot count, a `lawc run` through a
+such as an unknown source or run id, a missing key for a portal (`discover`, `count`, `compare`), a route that cannot count, a `lawc run` through a
 backfill-only route, a run that `release` cannot release, `runs cancel` cannot cancel, `runs close` cannot close
 or `reparse` cannot re-parse, or that `--reuse-run` cannot reuse (the message says why and what to do); `3` the source is busy; `143` SIGTERM stopped `run`, `backfill` or `compare`. A run that a person cancelled while it ran ends with `1`. In the image the entry point is
 `python -m lawc`, so `docker compose run --rm worker run nl_bwb` works too.
