@@ -1,14 +1,14 @@
 # Change summaries: each change to a law in one or two plain sentences
 
-**Status:** proposed, waits for the owner's yes. Nothing is built. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([ten real changes](#11-the-ten-examples), [how they were measured](#12-how-this-was-measured)). **Supersedes:** none.
+**Status:** approved by the owner on 2027-01-01, with summaries in English only. Nothing is built. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([ten real changes](#11-the-ten-examples), [how they were measured](#12-how-this-was-measured)). **Supersedes:** none.
 
 > Purpose
 >
 > **Proposal:** one short summary for each changed article, written by Claude Sonnet 5.6 beside the exact old and
-> new text. **Cost:** about $0.40 on a normal day, $0.04 on a quiet one and $9 on 1 January. That is about $12 a
-> month, or $21 in January, with a hard cap of $12 a day and $40 a month.
+> new text. **Cost:** about $0.30 on a normal day, $0.04 on a quiet one and $9 on 1 January. That is about $9 a
+> month, or $18 in January, with a hard cap of $12 a day and $40 a month.
 > **Quality:** Sonnet passed all ten examples. The small model, Haiku, made false statements and failed.
-> **To decide:** [three questions](#10-questions-for-the-owner).
+> **Decided:** [the owner's answers](#10-what-the-owner-decided).
 
 ## 1. The design in short
 
@@ -80,7 +80,7 @@ of its own, with numbered revisions.
 | Day | Summaries | Cost | Basis |
 | --- | --- | --- | --- |
 | quiet | 10 | $0.04 | 2 changed Dutch laws |
-| normal | 110 | $0.40 | 12 changed Dutch laws, and 5 EU laws in two languages |
+| normal | 85 | $0.30 | 12 changed Dutch laws and 5 EU laws |
 | 1 January | 2,500 | $9 | 499 changed Dutch laws |
 
 - **Measured:** changed Dutch laws per day in production (0 to 23 from 22 to 31 December, 499 on 1 January),
@@ -118,16 +118,26 @@ needs 10 of 10 on "true" and "figures", 9 on "complete", and 8 each on "nothing 
 Sonnet ran twice and scored the same. Opus was no better at twice the price.
 
 **Ten examples can reject a model and cannot prove one.** A model that is wrong one time in four can still get ten
-out of ten. The real test set needs 200 changes: 120 Dutch, 40 EU in Dutch and 40 EU in English, from all classes.
+out of ten. The real test set needs 200 changes: 120 of Dutch law and 80 of EU law, from all classes, all summarised
+in English.
 Its mark: no wrong figure, at most one false statement, 95% complete. Opus reads all 200, and the owner judges
 every one it doubts and 30 that it passed. It runs again for each new model or prompt.
 
 ## 7. Language
 
-- A summary is in the language of its text: Dutch law in Dutch, EU law first in Dutch and English.
-- German and French ([ADR-0012](../adr/0012-eu-languages.md)) follow when a reader of each has judged 40. Until
-  then those texts have no summary. Each language adds about $2.60 a month.
-- English summaries of Dutch law would add about $6 a month, and $9 on 1 January.
+**Every summary is in English first,** for Dutch law as well as EU law. Other languages follow when the owner asks, each
+after its own test. The fixed sentences of section 3 are in English too; the Dutch ones in section 11 come from before this
+decision. One more language for EU law adds about $2.60 a month, and Dutch for Dutch law about $6.
+
+Sonnet wrote the seven Dutch examples again in English on 2027-01-01, with the same prompt:
+
+- **Six of seven were in English,** and a first reading found no false statement in them.
+- **One came back in Dutch** (number 6, the typo). So code also rejects a summary in the wrong language, and the prompt
+  says "in English, also when the law is in Dutch".
+- **Amounts keep the Dutch form,** "€146.011", which an English reader can take for 146 euros. Code gives the model each
+  amount in the English form as a fact, "€146,011", and the number check accepts both.
+
+The mark of section 6 has not been applied to these seven. The test on 200 does that.
 
 ## 8. Where it shows
 
@@ -144,11 +154,11 @@ All names are proposals.
 
 ## 9. Building it
 
-Nothing starts before the owner's yes and before W10 of the UK run is in `main`.
+Nothing starts before W10 of the UK run is in `main`, unless the coordinator gives an earlier place. S2 is the likely one.
 
 | Unit | What | Needs |
 | --- | --- | --- |
-| S1 | the ADR, and the settings, off by default | the answers in section 10 |
+| S1 | the ADR, and the settings, off by default | section 10 |
 | S2 | classes and fixed sentences, useful without a model | new API schemas, no migration |
 | S3 | the test set of 200 and its runner | S2, EU changes from production |
 | S4 | tables for summaries and for the cost of each call, and the caps | a migration |
@@ -157,12 +167,13 @@ Nothing starts before the owner's yes and before W10 of the UK run is in `main`.
 | S7 | the test on 200, then on for Dutch law, then for EU law | S3, S6, a pass |
 | S8 | the page in the web app | S6, a picked mockup |
 
-## 10. Questions for the owner
+## 10. What the owner decided
 
-1. **Are the ten good enough, at up to $12 a day and $40 a month?** Recommended: yes, with Sonnet, switched on only
-   after the test on 200.
-2. **Who judges German and French?** Recommended: start without them, and add each when a reader is found.
-3. **Do customers need Dutch law summarised in English now?** Recommended: later, when one asks.
+On 2027-01-01:
+
+1. **Build them,** with Sonnet, at up to $12 a day and $40 a month, switched on only after the test on 200. The owner
+   judges about 30 of those and each one in doubt.
+2. **Start with English summaries only.**
 
 ## 11. The ten examples
 

@@ -78,8 +78,8 @@
 - [The agent gate](specs/261229-agent-gate.md): how a session gets its containers without giving the
   worker access to Docker, and the two counts of the month's money
   ([ADR-0021](adr/0021-agent-gate.md)).
-- [Change summaries](specs/270101-change-summaries.md) and [law topics](specs/270101-law-topics.md): two proposals
-  that wait for the owner's yes. Nothing of them is built.
+- [Change summaries](specs/270101-change-summaries.md) and [law topics](specs/270101-law-topics.md): two designs
+  the owner approved on 2027-01-01. Nothing of them is built.
 - [Operations: the home server](operations.md): the production Compose file, deploys and
   upgrades, migrations, backups and a test restore, rotating keys, stopping a source,
   switching the repair agent on, the owner's steps, and Garage in one page.

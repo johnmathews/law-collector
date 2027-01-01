@@ -1,13 +1,13 @@
 # Law topics: one list for every country
 
-**Status:** proposed, waits for the owner's yes. Nothing is built. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the shares](#2-what-publishers-give-today), [how they were counted](#11-how-this-was-measured)). **Supersedes:** none.
+**Status:** approved by the owner on 2027-01-01. Nothing is built. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the shares](#2-what-publishers-give-today), [how they were counted](#11-how-this-was-measured)). **Supersedes:** none.
 
 > Purpose
 >
 > **Proposal:** one list of [26 topics](#3-the-list), filled from what publishers already give. No model.
 > **Share without a model:** all 22,399 Dutch laws in force, all 156 gazette texts in the sample, and 98% or more of
 > EU acts. In the UK: 98% of GOV.UK guidance, and few Acts of Parliament (6 of 30 in a sample).
-> **To decide:** [three questions](#10-questions-for-the-owner), mainly the list.
+> **Decided:** [the owner's answers](#10-what-the-owner-decided).
 
 ## 1. The design in short
 
@@ -201,7 +201,7 @@ All names are proposals. Every work in the API gets `topics`:
 
 **When a law's topics change later:** a law that joins a topic reaches the watch from its next change on. A law that
 leaves stops reaching it. The law itself did not change, so the change feed gets no event. The watch gets a short
-message of its own, `topics.changed` (question 3).
+message of its own, `topics.changed` (section 10).
 
 ## 7. Storing and keeping current
 
@@ -239,12 +239,12 @@ live. An agent labels them from the text, without seeing the publisher's values.
 
 ## 9. Building it
 
-Nothing starts before the owner's yes and before W10 of the UK run is in `main`. The coordinator gives the
-migration numbers.
+T1 can start at once, because it has files of its own. The rest waits until W10 of the UK run is in `main`. The
+coordinator gives the migration numbers.
 
 | Unit | What | Needs | Size |
 | --- | --- | --- | --- |
-| T1 | the list, the mapping of each publisher, the test set and its score | the owner's yes | M |
+| T1 | the list, the mapping of each publisher, the test set and its score | nothing | M |
 | T2 | storage, the pipeline step, `lawc topics remap`, the metric for unknown values | T1, a migration | M |
 | T3 | gazettes: topics from the stored records | T2 | S |
 | T4 | Dutch laws: the field, the energy rule, the sweep | T2 | S |
@@ -257,14 +257,14 @@ T3, T4 and T5 can run side by side, after the coordinator's word for each. T4 an
 changes too. Filters go live when all three pass, with every rule on. Without the rule for court notices, `civil`
 would show about 108,600 gazette items, most of them notices.
 
-## 10. Questions for the owner
+## 10. What the owner decided
 
-1. **Is this the list?** Names, merges and gaps are cheap to change now, and break customers' watches later.
-   Recommended: yes, all 26.
-2. **May UK Acts start with "no topic"?** Recommended: yes. Count them when legislation.gov.uk is collected, and
-   decide on a model then.
-3. **Should a watch say when a law joins or leaves its topic?** Recommended: yes, for changes by the publisher. A new
-   mapping by Constanto goes in the release notes, because it can move thousands of laws at once.
+On 2027-01-01:
+
+1. **The list is these 26 topics.** Changing it later breaks customers' watches.
+2. **UK Acts start with "no topic".** They are counted when legislation.gov.uk is collected, and a model is decided then.
+3. **A watch says when a law joins or leaves its topic,** for changes by the publisher. A new mapping by Constanto goes in
+   the release notes, because it can move thousands of laws at once.
 
 ## 11. How this was measured
 
