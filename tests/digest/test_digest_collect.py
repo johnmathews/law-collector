@@ -199,6 +199,22 @@ async def test_the_marks_of_a_run(
     assert [run.whole for run in runs] == [False, False, False]
     assert [run.corrects for run in runs] == [False, True, False]
     assert [run.unreachable for run in runs] == [False, False, True]
+    assert [(run.silent_host, run.silent_requests) for run in runs] == [("", 0)] * 3
+
+
+async def test_the_portal_that_gave_no_answer_and_to_how_many_requests(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    failed = {"status": RunStatus.FAILED, "verdict": RunVerdict.QUARANTINED}
+    silent = {"stopped": "no_answer", "stopped_host": "portal.example", "stopped_requests": 7}
+    await _run(sessions, source_id, 3, **failed, stats=silent)
+    paused = {"stopped": "pause", "stopped_host": "portal.example"}
+    await _run(sessions, source_id, 2, **failed, stats=paused)
+    runs = (await _read(sessions, source)).runs
+    assert [(run.silent_host, run.silent_requests) for run in runs] == [
+        ("portal.example", 7),
+        ("", 0),
+    ]
 
 
 async def test_only_reading_all_files_again_is_the_work_of_the_run(

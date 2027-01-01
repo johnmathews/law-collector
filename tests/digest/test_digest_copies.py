@@ -142,6 +142,19 @@ def test_the_board_says_what_became_of_the_copy(found: Facts, state: State, said
             "Today's copy stopped: the portal gave an error or did not answer.",
         ),
         (
+            copied(
+                2,
+                4,
+                NOT_ENDED,
+                "5 requests got no answer",
+                status=S.FAILED,
+                silent_host="portal.example",
+                silent_requests=5,
+            ),
+            "Today's copy stopped: the portal (portal.example) gave an error or no answer to 5 "
+            "requests in a row.",
+        ),
+        (
             copied(2, 4, status=S.FAILED),
             "Today's copy was cut off before it was done, for example by a restart.",
         ),
@@ -150,7 +163,7 @@ def test_the_board_says_what_became_of_the_copy(found: Facts, state: State, said
             "Today's copy was cancelled before it was done.",
         ),
     ],
-    ids=["incomplete", "two reasons", "failed", "no answer", "cut off", "cancelled"],
+    ids=["incomplete", "two reasons", "failed", "no answer", "silent", "cut off", "cancelled"],
 )
 def test_a_copy_that_is_not_complete_says_why_and_how_to_go_on(newest: RunFact, says: str) -> None:
     problem = only(copies(copied(1, 28), newest))

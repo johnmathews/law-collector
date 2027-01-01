@@ -28,8 +28,9 @@ from lawc.db.models import FetchOutcome as DbFetchOutcome
 from lawc.db.models import RawSnapshot, Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.db.models.copies import FetchCopy
 from lawc.fetch import ExpectedDigests, FetchOutcome, FetchResult, HashMismatchError
-from lawc.fetch.fetcher import verify_body
+from lawc.fetch.fetcher import fetching_a_document, verify_body
 from lawc.fetch.result import Integrity, Verification
+from lawc.fetch.silence import NO_ANSWER
 from lawc.runs.fetch_state import DbFetchState
 
 log = logging.getLogger("lawc.runs")
@@ -181,11 +182,10 @@ class Copying(DbFetchState):
     async def fetch(self, collector: BaseCollector, ref: DocRef) -> RawFile:
         """The collector's own `fetch`, which gets the answers that an earlier run has. Lists are
         asked again, as they are requested outside of this."""
-        if not self.goes_on_from:
-            return await collector.fetch(ref)
-        collector.http.kept = self._kept
+        collector.http.kept = self._kept if self.goes_on_from else None
         try:
-            return await collector.fetch(ref)
+            with fetching_a_document():
+                return await collector.fetch(ref)
         finally:
             collector.http.kept = None
 
@@ -299,6 +299,8 @@ class Copy:
     route: str | None
     complete: bool
     goes_on_from: tuple[int, ...]
+    silent: bool
+    """Whether the run ended because its portal gave no answer (`lawc.fetch.silence`)."""
 
     @property
     def runs(self) -> tuple[int, ...]:
@@ -321,6 +323,7 @@ async def copies_of(session: AsyncSession, source: RegisteredSource) -> list[Cop
             Run.stats[COPIES].label("copies"),
             Run.stats["since"].astext.label("since"),
             Run.stats["route"].astext.label("route"),
+            Run.stats["stopped"].astext.label("stopped"),
         )
         .join(Source, Source.id == Run.source_id)
         .where(Source.key == source.key, Run.stats.has_key(COPIES))
@@ -341,6 +344,7 @@ async def copies_of(session: AsyncSession, source: RegisteredSource) -> list[Cop
             route=row.route,
             complete=bool(row.copies.get("complete")),
             goes_on_from=tuple(row.copies.get("goes_on_from") or ()),
+            silent=row.stopped == NO_ANSWER,
         )
         for row in found
     ]

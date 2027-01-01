@@ -1,6 +1,6 @@
 # Fetch layer and raw snapshot store
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([POST](../tests/fetch/test_fetch_post.py), [keys](../tests/fetch/test_fetch_keys.py)); 2026-12-31 ([the fetch tests](../tests/fetch/test_fetcher.py), [classification](../tests/fetch/test_fetch_classify.py), [the shared pace](../tests/runs/test_shared_pace.py), [two processes](../tests/runs/test_two_processes.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([§3.5](../tests/fetch/test_fetch_silence.py), [POST](../tests/fetch/test_fetch_post.py), [keys](../tests/fetch/test_fetch_keys.py)); 2026-12-31 ([the fetch tests](../tests/fetch/test_fetcher.py), [classification](../tests/fetch/test_fetch_classify.py), [the shared pace](../tests/runs/test_shared_pace.py), [two processes](../tests/runs/test_two_processes.py)). **Covers:** `src/lawc/fetch/**`, `src/lawc/blobstore/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -293,6 +293,56 @@ A body counts against `max_body_bytes` unpacked. The Fetcher keeps large ones ou
 Measured on 2026-12-28 in a container of 1 GiB, over real HTTP: a refused 600 MiB answer took 1 MiB
 of memory with a stated size and 33 to 35 MiB without one or compressed (513 to 515 MiB before). An
 accepted 200 MiB took 201 MiB (401 before), and an accepted 500 MiB no longer kills the process.
+
+### 3.5 A host that stays silent
+
+A portal can accept each connection and never answer. Every document then takes minutes of timeouts, and the
+worker makes one run at a time, so all other sources wait. So a run gives a host up (`lawc.fetch.silence`):
+
+- **What counts:** a request that ended, after its retries, in a timeout, a broken connection or a 5xx. Any other
+  answer sets the count back to 0, also a 404, a 400 or a 429: the host is there. A refusal closes the host as always.
+  Two answers are special:
+  - **A `Retry-After` of more than 60 seconds** is no silence: the host says when it will be back. A run waits up to 3
+    hours for that in all ([§3.3](#33-pauses)). Shorter waits are part of the time below.
+  - **A redirect that is followed on the same host** counts as neither. The EU's portal gives one for each document,
+    at once, also when no document follows. One to another host shows that the first is there.
+- **The limit (`RUN_SILENCE`):** at least 5 such requests in a row, which together took at least 30 minutes,
+  with their retries and waits.
+- **Then an address that answered before is asked once more,** in one try, at the host's pace, as it was asked the
+  first time. Any answer shows that the portal is there: the run goes on, and the whole limit counts again. Without
+  one, `NoAnswerError` is raised in place of the next request, and the run stops ([collectors §6](collectors.md#6-runs)).
+  - **Why:** a copying run that goes on from another ([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only))
+    asks only what has no answer yet, so broken documents that were scattered follow each other.
+  - **Which address:** the one with the smallest answer in this run, often a list.
+  - **At most twice in a row.** The third time that the limit is reached, the run stops without that question. So a
+    portal that answers its list and none of its documents ends the run after 1.5 to 2 hours. Any other answer of the
+    host starts both counts again.
+  - **In a copying run it is a document,** when one came: the smallest file that this run got or took over from an
+    earlier one. As long as that address still gives its file, the others can come too, so the run stops at the
+    twelfth time, after 6 to 7 hours without any other answer. What such a run does not ask today is lost for good, so
+    it has to reach the good documents behind a row of broken ones.
+    When only a list ever answered, or a 404, the third time ends the run.
+  - **Its answer goes nowhere:** it is not stored, and is in no count of the run and no row of a copy. The pace and the
+    record of the host (§3.2) know it as any other request. A refusal ends the run as `blocked`.
+- **Why both a number and a time:** a broken document gets its 5xx at once and costs about 10 seconds with its
+  retries, 20 at most, so half an hour holds at least 90 of them in a row (181 in a trial at the EU's settings). One
+  that times out costs up to 6 minutes, and a few of those say nothing either. A dead portal reaches both after 30 to
+  40 minutes, at the settings of every source, also when it sends a `Retry-After` of up to 60 seconds.
+- **Each host has its own count,** the one that gave the last answer after a redirect. Requests side by side
+  share it, and time that two of them waited together counts once.
+- **Known limits:**
+  - **A copying run** stops when its first 30 or so slow documents are all broken, before any document came. Its next
+    try asks the same ones first and can stop at the same place.
+  - **While one document still answers,** a copying run goes on for 6 to 7 hours, also when a cache gives that one and
+    all others are dead. The other sources wait that long.
+  - **A portal that sends a few bytes at a time** never reaches the read timeout, so it is not seen.
+  - **A portal that dies near the end of a daily run** costs that day's publishing until a later try succeeds.
+    Without the limit the run would have ended with those documents missing.
+- **Only a run has this limit, and a backfill has none.** A backfill can have days behind it, and an outage of 35
+  minutes would end it. So one that is given to the worker (`--defer`) still holds up the other sources while its portal
+  is silent. `lawc discover`, `count` and `compare` have a person who can stop them. The repair
+  agent chooses addresses itself, so a few that give a 5xx say nothing about the portal, and its number of
+  requests is limited anyway. A re-parse asks no portal.
 
 ## 4. Outcomes
 

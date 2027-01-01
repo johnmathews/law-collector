@@ -23,8 +23,8 @@ once the source lists a better file:
 
 **It ends early** after `MAX_DOCUMENTS`, after `MAX_TIME`, or when `MAX_FAILURES_IN_A_ROW`
 downloads fail one after the other: each can take many seconds of retries, and the day's
-documents wait for it. A file that does not exist is no such failure. The rest waits for the
-next run.
+documents wait for it. A file that does not exist is no such failure. A portal that stays
+silent for too long ends it too (`lawc.fetch.silence`). The rest waits for the next run.
 
 **It never costs the run its normal documents**: whatever goes wrong here ends the look-back
 and is recorded, and the run goes on to its verdict. Three things still end the run: a
@@ -47,7 +47,7 @@ from lawc.collectors.base import BaseCollector, DocRef, LookBackBatch, LooksBack
 from lawc.db.models import Expression, IdentifierAlias, Run, Work
 from lawc.db.repository import expression_not_tombstoned, work_is_visible
 from lawc.fetch import Clock, FetchOutcome
-from lawc.fetch.errors import FetchStoppedError, PauseTooLongError
+from lawc.fetch.errors import FetchStoppedError, NoAnswerError, PauseTooLongError
 from lawc.runs.cancel import RunCancelledError
 from lawc.runs.failures import made_from, storable, tried_before
 
@@ -138,10 +138,10 @@ async def look_back(
 
 
 def _ends_the_run(collector: BaseCollector, error: Exception) -> bool:
-    """A closed portal, a lost lock or an absent database. A long pause does not: the run
-    asks nothing more after the look-back."""
+    """A closed portal, a lost lock or an absent database. A long pause or a silent portal does
+    not: the run asks nothing more after the look-back."""
     if isinstance(error, FetchStoppedError):
-        return not isinstance(error, PauseTooLongError)
+        return not isinstance(error, PauseTooLongError | NoAnswerError)
     return collector.http.outcomes[FetchOutcome.BLOCKED.value] > 0
 
 

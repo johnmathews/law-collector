@@ -283,6 +283,14 @@ def _share(reason: str | None, sentence: str) -> str:
     return sentence.format(some=some, whole=whole)
 
 
+def _silence(run: RunFact) -> str:
+    """Which portal a run gave up, and after how many requests, as a clause."""
+    return (
+        f"the portal ({run.silent_host}) gave an error or no answer to {run.silent_requests:,} "
+        "requests in a row"
+    )
+
+
 def _story(run: RunFact) -> tuple[str, str]:
     """What went wrong with a run, and one sentence about it."""
     called = _called(run)
@@ -317,6 +325,8 @@ def _story(run: RunFact) -> tuple[str, str]:
             return f"{called} rejected", "A field that every document has was often empty."
         case Check.VOLUME:
             return f"{called} rejected", "It found too few documents."
+        case Check.COMPLETION if run.silent_host:
+            return f"{called} failed", f"{_silence(run).capitalize()}, so the run stopped."
         case Check.COMPLETION if run.unreachable:
             return f"{called} failed", "The portal gave an error or did not answer."
         case Check.COMPLETION:
@@ -809,6 +819,8 @@ def _no_copy(run: RunFact, made: CopyFact, *, over: bool) -> str:
         return "was cancelled before it was done."
     if run.status is not RunStatus.SUCCEEDED and not made.why:
         return "was cut off before it was done, for example by a restart."
+    if run.status is not RunStatus.SUCCEEDED and run.silent_host:
+        return f"stopped: {_silence(run)}."
     if run.status is not RunStatus.SUCCEEDED and run.unreachable:
         return "stopped: the portal gave an error or did not answer."
     if run.status is not RunStatus.SUCCEEDED:

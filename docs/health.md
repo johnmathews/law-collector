@@ -45,7 +45,7 @@ applying the run; nothing is fetched again.
 | Unverified rate | `run.stats["unverified"]` | documents kept as `unverified` / `run.fetched_count`: their source declared a size and hash that both differ from the file it serves, a stale record ([fetch layer §4.1](fetch-layer.md#41-declared-hashes-and-integrity)). They were fetched, so they are not fetch failures |
 | Status-class mix | `run.stats["fetch_outcomes"]` | fetch-layer outcomes counted: `ok`, `not_modified`, `no_content`, `blocked`, `not_found`, `gone`, `throttled`, `error` |
 | Blocked | `fetch_outcomes["blocked"]` | requests refused by a bot check, a login page, or a 401, 402 or 403 |
-| Stopped | `run.stats["stopped"]` | the run ended early through no fault of its collector: it lost its run lock (`lock`), Postgres stayed away (`database`), a portal asked for too long a wait (`pause`, with the portal in `stopped_host`), or a portal's key is missing or is no key (`key`) |
+| Stopped | `run.stats["stopped"]` | the run ended early through no fault of its collector: it lost its run lock (`lock`), Postgres stayed away (`database`), a portal asked for too long a wait (`pause`) or stayed silent (`no_answer`, [fetch layer §3.5](fetch-layer.md#35-a-host-that-stays-silent)), both with the portal in `stopped_host`, or a portal's key is missing or is no key (`key`) |
 | Schema-version change | `run.stats["schema_drift"]` | files declaring a version that `source.toml` does not list (F15) |
 | Share of documents changed | `RunReview.changes` | works changed or withdrawn ÷ works published before the run (W6's share) |
 
@@ -234,7 +234,7 @@ the evaluator's verdict is stored (section 7.1).
 | `publishable` | a daily run that is short because known documents are missing, or that found nothing on a weekday (section 4), without a request that ended refused or with a 429 | `retry`: once, after three hours |
 | `held` | too much changed at once, too many unverified documents, or a correction of published documents | `await_release`: the owner reviews it and runs `lawc release` |
 | `blocked` | a bot check, a login page, or a 401, 402 or 403 | `back_off_and_alert` |
-| `quarantined` | transient: the failures are network errors, 5xx or 429, or the run was stopped (`lock`, `database`, `pause`, `key`) | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
+| `quarantined` | transient: the failures are network errors, 5xx or 429, or the run was stopped (`lock`, `database`, `pause`, `no_answer`, `key`) | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
 | `quarantined` | drift: anything else (parse failures, blank fields, schema drift, a volume below the floor, 404s, a collector error) | `quarantine`, `try_fallback_route`, `open_incident` |
 
 A failure counts as transient when the run's `error` and `throttled` fetch outcomes
@@ -255,7 +255,7 @@ is the completion rule alone, because its other counts are partial.
 
 **When a retry fails too.** A transient decision carries `failing_host`: the host with the
 most `error` and `throttled` outcomes in `stats.fetch_outcomes_by_host`. For a run stopped
-by a pause it is the host that asked for the pause, and for one stopped by its lock or the
+by a pause or by a silent host it is that host, and for one stopped by its lock or the
 database there is none, since no host is at fault. From the second
 quarantined run in the window on, the triage job queues the next route that does not
 contact that host (`jobs.next_route`), under the same bound and delays as a retry. It

@@ -188,9 +188,10 @@ def stopped(make_review: "MakeReview", make_stats: "MakeStats") -> Any:
 LOCK, DATABASE = {"stopped": "lock"}, {"stopped": "database"}
 PAUSE = {"stopped": "pause", "stopped_host": "files.example"}
 KEY = {"stopped": "key"}
+SILENT = {"stopped": "no_answer", "stopped_host": "files.example", "stopped_requests": 5}
 
 
-@pytest.mark.parametrize("why", [LOCK, DATABASE, PAUSE, KEY])
+@pytest.mark.parametrize("why", [LOCK, DATABASE, PAUSE, KEY, SILENT])
 def test_a_stopped_run_is_run_again_whatever_was_missing(stopped: Any, why: dict[str, str]) -> None:
     """A missing document is ordinary, and says nothing about why the run stopped."""
     assert stopped(why, outcomes={"ok": 5}).actions == TRANSIENT
@@ -214,6 +215,7 @@ def test_a_stopped_run_blames_only_the_host_that_asked_for_a_pause(stopped: Any)
     assert stopped(LOCK, by_host, outcomes=outcomes).failing_host is None
     assert stopped(DATABASE, by_host, outcomes=outcomes).failing_host is None
     assert stopped(PAUSE, by_host, outcomes=outcomes).failing_host == "files.example"
+    assert stopped(SILENT, by_host, outcomes=outcomes).failing_host == "files.example"
 
 
 def test_missing_documents_and_mixed_causes_are_drift(

@@ -18,7 +18,9 @@ import math
 import random
 import re
 import tempfile
+from collections import defaultdict
 from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -40,7 +42,7 @@ from lawc.fetch.errors import (
 from lawc.fetch.identity import user_agent
 from lawc.fetch.keys import PortalKey, portal_keys
 from lawc.fetch.metrics import FetchMetrics, default_metrics
-from lawc.fetch.pace import Answer, MemoryPace, Pace
+from lawc.fetch.pace import SHORT_WAIT_SECONDS, Answer, MemoryPace, Pace, Turn
 from lawc.fetch.policy import HostPolicy
 from lawc.fetch.request import json_body, request_key, variant_of
 from lawc.fetch.result import (
@@ -52,6 +54,7 @@ from lawc.fetch.result import (
     PriorSnapshot,
     Verification,
 )
+from lawc.fetch.silence import SilenceLimit, Silences
 from lawc.logging import HIDDEN
 
 logger = logging.getLogger("lawc.fetch")
@@ -82,6 +85,42 @@ class _Ask:
     incomplete: frozenset[str] = frozenset()
 
 
+_OF_A_DOCUMENT: ContextVar[bool] = ContextVar("of_a_document", default=False)
+
+
+@contextlib.contextmanager
+def fetching_a_document() -> Iterator[None]:
+    """What is asked within is asked for a document, also by the tasks that are started within. A
+    host at its limit that still gives one is given up much later
+    (docs/fetch-layer.md §3.5). Only a run that keeps copies says this."""
+    token = _OF_A_DOCUMENT.set(True)
+    try:
+        yield
+    finally:
+        _OF_A_DOCUMENT.reset(token)
+
+
+def _post(content: bytes) -> _Ask:
+    return _Ask({"Content-Type": "application/json"}, method="POST", content=content)
+
+
+@dataclass(frozen=True, slots=True)
+class _Answered:
+    """A request that its host answered: what to ask when the host seems dead."""
+
+    url: httpx2.URL
+    ask: _Ask
+    redirects: int
+    size: int
+    document: bool = False
+    """The file of a document came, and not a list or a 404: so the others can come too."""
+
+    @property
+    def rank(self) -> tuple[bool, int]:
+        """The lowest is asked: a document before anything else, and then the smallest."""
+        return (not self.document, self.size)
+
+
 @dataclass(slots=True)
 class _Response:
     """The last response (or network failure) of one hop, after its retries."""
@@ -109,6 +148,9 @@ class Fetcher:
     `pace` decides when a request may go out. Every caller that asks a real portal gives the
     shared one (`lawc.fetch.shared.SharedPace`). The default knows this Fetcher alone.
 
+    `silence` says when a host that gives no answer is given up (`lawc.fetch.silence`): a run has
+    such a limit, and by default there is none.
+
     `settings` (default: the process's) hold the contact in the User-Agent and the keys that
     the policies name. Raises PortalKeyError when a host's key is missing or is no key.
     """
@@ -125,12 +167,16 @@ class Fetcher:
         max_redirects: int = 5,
         pace: Pace | None = None,
         settings: Settings | None = None,
+        silence: SilenceLimit | None = None,
     ) -> None:
         settings = settings or get_settings()
         self._clock = clock or SystemClock()
         self._policies = {host.lower(): policy for host, policy in policies.items()}
         self._keys = portal_keys(self._policies, settings)
         self._pace = pace or MemoryPace(self._clock)
+        self._silences = Silences(silence)
+        self._answered: dict[str, _Answered] = {}
+        self._asking_again: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._store = blobstore
         self._rng = rng
         self._metrics = metrics or default_metrics()
@@ -224,7 +270,8 @@ class Fetcher:
         Raises HostNotAllowedError for a host without a policy, ValueError for a non-HTTP
         URL, one with a password in it, or a header that is not the caller's to set, and
         FetchStoppedError when no request may go out now: the host is closed, it asked for a
-        longer pause than this caller waits, or its pace cannot be read.
+        longer pause than this caller waits, it gave no answer for too long, or its pace
+        cannot be read.
         """
         target, host = self._target(url)
         extra = dict(headers or {})
@@ -276,9 +323,8 @@ class Fetcher:
         Raises what `fetch` raises, and ValueError or TypeError for a body JSON cannot hold.
         """
         target, host = self._target(url)
-        content = json_body(body)
-        ask = _Ask({"Content-Type": "application/json"}, method="POST", content=content)
-        result = await self._finish(url, await self._answer_to(target, ask), None, None, None)
+        response = await self._answer_to(target, _post(json_body(body)))
+        result = await self._finish(url, response, None, None, None)
         self._metrics.result(host, result.outcome.value)
         return replace(result, request_key=request_key(url, body))
 
@@ -342,7 +388,98 @@ class Fetcher:
             )
 
     async def _hop(self, url: httpx2.URL, ask: _Ask, redirects: int) -> _Response:
-        """One URL, after `redirects` others, with retries. Returns the last response."""
+        """One URL, after `redirects` others, with retries. Returns the last response, and notes
+        whether it was an answer at all. A redirect that is followed on the same host says nothing
+        yet: a portal can give it at once, and then no document."""
+        host, started = url.host.lower(), self._clock.monotonic()
+        response = await self._tries(url, ask, redirects)
+        now = self._clock.monotonic()
+        if response.following is not None and response.following.host.lower() == host:
+            return response
+        if _is_silence(response):
+            self._silences.unanswered(host, started, now, response.reason)
+        else:
+            self._silences.answered(host, now)
+            # Not a 429 or an answer that was cut short, nor a file too large to be read.
+            if response.body is not None and not response.retryable:
+                document = _OF_A_DOCUMENT.get() and response.outcome.is_success
+                self._note_answer(_Answered(url, ask, redirects, len(response.body), document))
+        return response
+
+    def _note_answer(self, answered: _Answered) -> None:
+        host = answered.url.host.lower()
+        known = self._answered.get(host)
+        if known is None or answered.rank <= known.rank:
+            self._answered[host] = answered
+
+    def answered_before(
+        self,
+        url: str,
+        final_url: str,
+        size: int | None,
+        *,
+        headers: Mapping[str, str] | None = None,
+        posted: bytes | None = None,
+    ) -> None:
+        """An earlier run had an answer from `url`, which ended at `final_url`: to a GET with these
+        `headers`, or to a POST of `posted` (`json_body`). It was a file of `size` bytes, or none.
+        So that address can show whether its host is there. Nothing is sent now."""
+        try:
+            target, _ = self._target(final_url)
+        except (HostNotAllowedError, ValueError, httpx2.InvalidURL):
+            return  # a portal that source.toml does not name any more
+        moved = target != httpx2.URL(url)
+        ask = _Ask(dict(headers or {})) if posted is None else _post(posted)
+        document = _OF_A_DOCUMENT.get() and size is not None
+        self._note_answer(_Answered(target, ask, int(moved), size or 0, document))
+
+    async def _make_sure_it_is_there(self, host: str, policy: HostPolicy) -> None:
+        """At the limit, ask an address of the host that answered before once more, without
+        retries: broken documents can follow each other at a portal that works, above all in a run
+        that goes on from another and asks only what has no answer yet. Its answer starts the limit
+        again, as often as the limit allows: more often when it is a document's file. Without one,
+        or when no address is known, raises NoAnswerError; after a refusal HostClosedError.
+
+        The answer goes nowhere: it is no document, and in no count of the run."""
+        if not self._silences.at_the_limit(host):
+            return
+        async with self._asking_again[host]:  # one question, whoever else waits
+            if not self._silences.at_the_limit(host):
+                return
+            known = self._answered.pop(host, None)
+            if known is not None and not self._silences.for_the_last_time(
+                host, document=known.document
+            ):
+                key = self._keys.get(host) if known.redirects == 0 else None
+                async with self._pace.slot(host, policy) as turn:
+                    response = await self._in_turn(
+                        known.url, host, policy, known.ask, key, known.redirects, turn
+                    )
+                refused = response.outcome is FetchOutcome.BLOCKED
+                there = not _is_silence(response)
+                if refused:
+                    so = f"now refuses us: {response.reason}"
+                elif there:
+                    so = "still does, so the run goes on"
+                else:
+                    so = f"now gives {response.reason}"
+                logger.warning(
+                    "%s gave no answer to several requests in a row; %s, which answered before, %s",
+                    host,
+                    known.url,
+                    so,
+                    extra={"host": host, "status": response.status},
+                )
+                if there:
+                    self._silences.still_there(host, self._clock.monotonic())
+                    given = known.document and response.outcome.is_success
+                    self._note_answer(replace(known, document=given))
+                if refused:
+                    msg = f"{host} is closed: {response.reason}"
+                    raise HostClosedError(host, msg, refusal=response.reason)
+            self._silences.check(host)
+
+    async def _tries(self, url: httpx2.URL, ask: _Ask, redirects: int) -> _Response:
         host, policy = self._policy(url)
         # Only to an address that we chose: after a redirect the portal did, also back here.
         key = self._keys.get(host) if redirects == 0 else None
@@ -384,17 +521,35 @@ class Fetcher:
         key: PortalKey | None,
         redirects: int,
     ) -> _Response:
-        """One HTTP request at the host's pace. The pace hears of the answer before the place
-        in flight is free, so nothing follows a refusal."""
-        async with self._pace.slot(host, policy) as turn:
+        """One HTTP request at the host's pace, unless the host is given up."""
+        while True:
+            await self._make_sure_it_is_there(host, policy)
+            async with self._pace.slot(host, policy) as turn:
+                # Others may have waited in vain before this turn came. Without the turn then: the
+                # question whether the host is there needs one.
+                if not self._silences.at_the_limit(host):
+                    return await self._in_turn(url, host, policy, ask, key, redirects, turn)
 
-            async def tell(response: _Response) -> None:
-                await self._pace.answered(host, policy, turn, _answer(response))
+    async def _in_turn(
+        self,
+        url: httpx2.URL,
+        host: str,
+        policy: HostPolicy,
+        ask: _Ask,
+        key: PortalKey | None,
+        redirects: int,
+        turn: Turn,
+    ) -> _Response:
+        """Send one request. The pace hears of the answer before the place in flight is free, so
+        nothing follows a refusal."""
 
-            response = await self._send(url, host, policy, ask, key, tell)
-            if response.outcome is not FetchOutcome.BLOCKED and response.status in _REDIRECTS:
-                self._redirect(response, ask, redirects)
-            await tell(response)
+        async def tell(response: _Response) -> None:
+            await self._pace.answered(host, policy, turn, _answer(response))
+
+        response = await self._send(url, host, policy, ask, key, tell)
+        if response.outcome is not FetchOutcome.BLOCKED and response.status in _REDIRECTS:
+            self._redirect(response, ask, redirects)
+        await tell(response)
         return response
 
     async def _send(
@@ -608,6 +763,14 @@ def _answer(response: _Response) -> Answer:
         # A refusal closes the host. No other header may get in the way of that.
         retry_after=None if refused else _retry_after(response),
     )
+
+
+def _is_silence(response: _Response) -> bool:
+    """No answer, or only a server error (`lawc.fetch.silence`). A host that asks for a long pause
+    says that it will be back, and the caller's `Patience` already limits those."""
+    answer = _answer(response)
+    asks_for_time = (answer.retry_after or 0) > SHORT_WAIT_SECONDS
+    return answer.strain and not asks_for_time and not response.outcome.is_success
 
 
 def _stated_size(response: httpx2.Response) -> int | None:

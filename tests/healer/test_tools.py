@@ -17,6 +17,7 @@ from prometheus_client import CollectorRegistry
 from lawc.collectors.registry import RegisteredSource, load_source_package
 from lawc.config import get_settings
 from lawc.fetch import FetchMetrics, FetchOutcome, ManualClock
+from lawc.fetch import fetcher as fetcher_module
 from lawc.fetch.pace import Answer, MemoryPace
 from lawc.fetch.shared import SharedPace
 from lawc.healer.driver import host_tools as host_tools_factory
@@ -536,6 +537,35 @@ async def test_fetch_page_keeps_the_pace_it_is_given(toy: RegisteredSource, api:
             await pace.answered("toy.example.test", policy, turn, refusal)
         reply = await host_tools.fetch_page(url)
     assert reply == ToolReply(ok=False, text="fetch_page failed: HostClosedError")
+
+
+async def test_addresses_that_fail_never_keep_the_agent_from_the_portal(
+    toy: RegisteredSource, api: ToyApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run gives a silent portal up (docs/fetch-layer.md section 3.5). The agent chooses its
+    addresses itself, and a page can talk it into bad ones: they say nothing about the portal."""
+    clock = ManualClock()
+    monkeypatch.setattr(fetcher_module, "SystemClock", lambda: clock)
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.startswith("/bad/"):
+            clock.now += 120
+            msg = "no answer"
+            raise httpx2.ReadTimeout(msg)
+        return api(request)
+
+    async with HostTools(
+        toy.key,
+        toy.config,
+        transport=httpx2.MockTransport(handle),
+        metrics=FetchMetrics(CollectorRegistry()),
+        pace=MemoryPace(clock),
+    ) as host_tools:
+        for number in range(12):
+            reply = await host_tools.fetch_page(f"https://toy.example.test/bad/{number}")
+            assert "ReadTimeout" in reply.text
+        assert (await host_tools.fetch_page("https://toy.example.test/all")).ok
+    assert clock.now > 3600
 
 
 async def test_a_403_to_the_agent_closes_the_portal_for_nobody_else(

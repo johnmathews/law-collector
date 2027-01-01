@@ -81,6 +81,9 @@ class RunFact:
     closed_why: str = ""
     unreachable: bool = False
     """It failed because the portal gave an error or no answer."""
+    silent_host: str = ""
+    silent_requests: int = 0
+    """The portal that the run gave up, after so many requests in a row without an answer."""
     overtaken_by: int | None = None
     """For a held run that was never released: the later run that published the same days."""
     redone_by: tuple[int, ...] = ()
