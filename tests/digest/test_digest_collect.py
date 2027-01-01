@@ -581,8 +581,12 @@ async def test_a_missing_version_is_told_with_its_law_and_what_we_have_of_it(
     for item in found.values():
         assert (item.law, item.version, item.why) == (LAW, date(2027, 1, 29), Why.TOO_LARGE)
         assert item.named is not None and item.named.name == "en 2008"
-    assert found["nl"].ours == found["en"].ours == date(2008, 4, 10)
-    assert found["de"].ours is None and not found["de"].behind
+        assert item.have == (
+            ("de", date(2027, 3, 1)),
+            ("en", date(2008, 4, 10)),
+            ("nl", date(2008, 4, 10)),
+        )
+    assert {language for language, item in found.items() if item.newer} == {"nl", "en"}
 
 
 async def test_what_the_run_does_not_say_is_in_the_table_of_missing_versions(
@@ -605,7 +609,7 @@ async def test_what_the_run_does_not_say_is_in_the_table_of_missing_versions(
         )
     (item,) = (await _read(sessions, source)).missing
     assert (item.law, item.language, item.version) == (LAW, "fr", date(2027, 1, 29))
-    assert item.why is Why.UNKNOWN and item.ours is None
+    assert item.why is Why.NOT_LISTED and not item.newer and not item.have
 
 
 async def test_a_withdrawn_version_is_not_one_that_we_have(
@@ -620,7 +624,7 @@ async def test_a_withdrawn_version_is_not_one_that_we_have(
         gone, why = await session.scalar(newest), TombstoneReason.SOURCE_WITHDRAWN
         session.add(Tombstone(expression_id=gone, reason=why))
     (item,) = (await _read(sessions, source)).missing
-    assert item.ours == date(2006, 2, 22)
+    assert item.have == (("nl", date(2006, 2, 22)),)
 
 
 def test_the_readers_word_a_file_that_is_too_large_as_the_email_expects(
@@ -653,8 +657,8 @@ def test_the_readers_word_a_file_that_is_too_large_as_the_email_expects(
         ("schema_drift", "", "read"),
         ("too_large", "", Why.TOO_LARGE),
         ("fetch", "the body is over the 8 bytes limit", Why.TOO_LARGE),
-        ("fetch", "fetch no_content", Why.NOT_DELIVERED),
-        ("hash_mismatch", "", Why.NOT_DELIVERED),
+        ("fetch", "fetch no_content for https://x.test/a: 204", Why.NOT_DELIVERED),
+        ("hash_mismatch", "", Why.UNKNOWN),
     ],
 )
 def test_the_stage_and_the_reason_say_why(stage: str, reason: str, why: Why | str) -> None:

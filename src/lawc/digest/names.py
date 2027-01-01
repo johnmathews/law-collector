@@ -79,6 +79,16 @@ def law_of(source: str, document: str) -> tuple[str, str | None, date | None]:
     return document, None, None
 
 
+DUTCH_ONLY = frozenset({"nl_bwb", "nl_op"})
+"""Sources whose documents are in one language, which then goes without saying."""
+
+
+def label(source: str, document: str) -> int:
+    """Which text it is of those that start on one day: the Dutch laws count them, from 0."""
+    last = document.rpartition("_")[2] if source == "nl_bwb" and _BWB.fullmatch(document) else ""
+    return int(last) if last.isdecimal() else 0
+
+
 def _eu(law: str, number: str | None, title: str | None) -> Named:
     celex = law.removeprefix(_SERIES) if law.startswith(_SERIES) else number
     if not celex or has_id(celex):

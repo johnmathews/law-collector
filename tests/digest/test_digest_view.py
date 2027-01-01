@@ -306,6 +306,15 @@ def test_each_document_is_a_link_and_no_id_for_machines_is_to_be_read() -> None:
     assert "\n  An EU document without a number: is too large for our reader." in plain
 
 
+def test_an_id_in_the_name_of_an_alert_is_not_to_be_read() -> None:
+    """Anyone can name a rule in Grafana, and its name is a title and a line of the board."""
+    email = build(facts(alerts=(alert(f"lost {ID}", 4),)))
+    (item,) = email.needs + email.others
+    assert "a document without a number" in item.title
+    assert any("a document without a number" in line.text for line in email.board)
+    assert not has_id(text(email)) and not has_id(html(email))
+
+
 def test_the_text_marks_the_board_without_colours() -> None:
     plain = text(build(facts(run(1, V.HELD, 4))))
     assert plain.startswith(

@@ -125,13 +125,14 @@ class Why(StrEnum):
 
     TOO_LARGE = "too large"  # over a limit of ours
     UNREADABLE = "unreadable"  # the file came, and our reader did not take it
-    NOT_DELIVERED = "not delivered"  # the portal gave no file, or not the right one
-    UNKNOWN = "unknown"
+    NOT_DELIVERED = "not delivered"  # the portal gave no file, or a page for people
+    NOT_LISTED = "not listed"  # an unpublished run listed it, and no run after it did
+    UNKNOWN = "unknown"  # also a fault of ours
 
     @property
     def refused(self) -> bool:
-        """The file came and was not taken. Asking again gives the same answer until our code or
-        the file changes (`lawc.runs.failures.Failure.refused`)."""
+        """The file came and was not taken. It will not come until the portal changes the file, or
+        what it says about it, or our reader changes (`lawc.runs.failures.Failure.refused`)."""
         return self in (Why.TOO_LARGE, Why.UNREADABLE)
 
 
@@ -154,14 +155,17 @@ class MissingDocument:
     """What a person calls the law."""
     language: str | None = None
     version: date | None = None
-    """When this version starts to apply."""
-    ours: date | None = None
-    """The start of the newest version that we have in this language, when that is an older one."""
-
-    @property
-    def behind(self) -> bool:
-        """We have an older version, so what we show is not up to date."""
-        return self.older or self.ours is not None
+    """When this version starts to apply, which can be a day to come."""
+    newer: bool = False
+    """It is newer than what we have of the law: in its language, else in any."""
+    same_day: bool = False
+    """We have another text in its language that starts on the same day."""
+    have: tuple[tuple[str, date], ...] = ()
+    """The start of the newest version that we have of the law, per language."""
+    days_asked: int = 0
+    """So many days after its last change the daily runs ask the portal for it. 0: not known."""
+    given_up: bool = False
+    """Those days are over, as the last daily run shows."""
 
 
 @dataclass(frozen=True, slots=True)

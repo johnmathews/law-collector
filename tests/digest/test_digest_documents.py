@@ -1,0 +1,297 @@
+"""What the email says about a missing document must be true: from the rows to the text.
+
+Each case is one where a sentence was wrong once (the review of 1 January 2027).
+"""
+
+from collections.abc import Iterable
+from dataclasses import replace
+from datetime import date
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from lawc.collectors.registry import RegisteredSource
+from lawc.db.models import (
+    Expression,
+    RawSnapshot,
+    RunKind,
+    Source,
+    Tombstone,
+    TombstoneReason,
+    Work,
+)
+from lawc.digest.render import text
+from lawc.digest.view import build
+
+if TYPE_CHECKING:
+    from tests.digest.digest_helpers import AT, HOUR
+    from tests.digest.test_digest_collect import Sessions, _read, _run
+else:  # pytest puts this folder on the path, not the repository
+    from digest_helpers import AT, HOUR
+    from test_digest_collect import Sessions, _read, _run
+
+ID = "b52403d1-f4aa-11f1-a9c0-01aa75ed71a1"
+LAW = "consolidated:32005R0396"
+NAME = "Regulation (EC) No 396/2005 (32005R0396)"
+REFUSED = "It will not come until the portal changes it or our reader can take it."
+Text = tuple[str, str, date]
+"""A text that we have: its id, its language and the day it starts on."""
+
+
+class Portal:
+    """A source of the email with its rows."""
+
+    def __init__(
+        self, sessions: Sessions, like: RegisteredSource, key: str, **schedule: Any
+    ) -> None:
+        config = like.config
+        config = config.model_copy(
+            update={"key": key, "schedule": config.schedule.model_copy(update=schedule)}
+        )
+        self.sessions, self.source = sessions, replace(like, key=key, config=config)
+
+    async def add(self) -> "Portal":
+        async with self.sessions.begin() as session:
+            row = Source(key=self.source.key, name="x", jurisdiction="eu")
+            session.add(row)
+            await session.flush()
+            self.id = row.id
+        return self
+
+    async def have(self, law: str, *texts: Text, ago: float = 90) -> int:
+        """We have these texts of a law, since `ago` hours before the email."""
+        async with self.sessions.begin() as session:
+            await session.merge(RawSnapshot(sha256="a" * 64, blob_key="a", size_bytes=1))
+            work = Work(source_id=self.id, jurisdiction="eu", native_id=law, type="x")
+            session.add(work)
+            await session.flush()
+            for document, language, start in texts:
+                session.add(
+                    Expression(
+                        work_id=work.id,
+                        native_id=document,
+                        language=language,
+                        title="Regulation (EC) No 396/2005 of the European Parliament",
+                        valid_from=start,
+                        source_declared=True,
+                        authoritative=True,
+                        observed_at=AT - ago * HOUR,
+                        source_url="https://x.test",
+                        retrieved_at=AT - ago * HOUR,
+                        raw_sha256="a" * 64,
+                        source_format="x",
+                    )
+                )
+            return work.id
+
+    async def ran(self, ago: float, stats: dict[str, Any], failed: int = 0, **more: Any) -> None:
+        await _run(self.sessions, self.id, ago, stats=stats, failed_count=failed, **more)
+
+    async def email(self) -> str:
+        return text(build(await _read(self.sessions, self.source)))
+
+
+@pytest.fixture
+async def eu(sessions: Sessions, source: RegisteredSource) -> Portal:
+    return await Portal(sessions, source, "eu_cellar", look_back_days=14).add()
+
+
+@pytest.fixture
+async def dutch(sessions: Sessions, source: RegisteredSource) -> Portal:
+    return await Portal(sessions, source, "nl_op", overlap_hours=48).add()
+
+
+def failures(*rows: tuple[str, str, str, str], stage: str = "parse") -> dict[str, Any]:
+    """What a run says of documents that failed: the id, law, language and first day of each."""
+    return {
+        "failed_expressions": [[row[0], stage, "d"] for row in rows],
+        "failed_versions": [[*row, None, "not_readable"] for row in rows],
+    }
+
+
+def in_languages(languages: Iterable[str], start: str) -> dict[str, Any]:
+    return failures(*((f"{ID}.{language}", LAW, language, start) for language in languages))
+
+
+async def test_a_refused_file_can_come_when_the_portal_changes_it(eu: Portal) -> None:
+    """The look-back tries it again when the portal describes it in another way."""
+    await eu.ran(4.5, in_languages(["en"], "2026-11-01"), 1)
+    said = await eu.email()
+    assert "by itself" not in said and f"could not be read. {REFUSED}" in said
+
+
+async def test_a_version_of_a_day_to_come_makes_nothing_out_of_date(eu: Portal) -> None:
+    await eu.have(LAW, ("held.en", "en", date(2026, 1, 1)))
+    await eu.ran(4.5, in_languages(["en"], "2030-01-01"), 1)
+    said = await eu.email()
+    assert "a newer version of 1 document is missing" in said and "up to date" not in said
+    assert "the version of 1 January 2030 in English" in said
+    assert "The newest version that we have is of 1 January 2026." in said
+
+
+async def test_what_only_the_look_back_could_not_collect_is_in_the_email(eu: Portal) -> None:
+    """A run does not count these with its own."""
+    back = in_languages(["en"], "2026-11-01") | {"failed": 1}
+    await eu.ran(4.5, {"look_back": back})
+    assert "1 document missing" in await eu.email()
+
+
+async def test_a_law_is_one_line_also_when_we_never_had_some_languages(eu: Portal) -> None:
+    await eu.have(LAW, ("h.en", "en", date(2026, 1, 1)), ("h.nl", "nl", date(2020, 1, 1)))
+    await eu.ran(4.5, in_languages(["en", "nl", "de", "fr"], "2026-11-01"), 4)
+    said = await eu.email()
+    assert said.count(NAME) == 1 and "a newer version of 1 document is missing" in said
+    assert "We have it up to 1 January 2026 in English and up to 1 January 2020 in Dutch." in said
+    assert "We have nothing in German and French." in said
+
+
+async def test_more_than_two_languages_have_a_first_and_a_last_day(eu: Portal) -> None:
+    held = [("de", 2019), ("en", 2026), ("nl", 2020)]
+    await eu.have(LAW, *((f"h.{code}", code, date(year, 1, 1)) for code, year in held))
+    await eu.ran(4.5, in_languages(["en", "nl", "de"], "2026-11-01"), 3)
+    assert (
+        "The newest versions that we have are of 1 January 2019 to 1 January 2026, "
+        "depending on the language."
+    ) in await eu.email()
+
+
+async def test_a_document_that_came_has_the_name_of_its_law(eu: Portal) -> None:
+    """Storing it removes what the table of missing versions said about it."""
+    await eu.ran(28.5, {"unpublished": {"missing": [f"{ID}.en"]}})
+    await eu.have(LAW, (f"{ID}.en", "en", date(2026, 11, 1)), ago=3)
+    said = await eu.email()
+    assert "[Resolved]" in said and "without a number" not in said
+    assert f"{NAME}: we have the version of 1 November 2026 in English now." in said
+
+
+async def test_a_document_that_we_have_and_that_was_listed_once_may_have_changed(
+    eu: Portal,
+) -> None:
+    await eu.have(LAW, (f"{ID}.en", "en", date(2026, 11, 1)))
+    await eu.ran(4.5, {"unpublished": {"missing": [f"{ID}.en"]}})
+    said = await eu.email()
+    assert "1 document may have changed" in said
+    assert f"{NAME}: was listed by the portal once, and not since." in said
+    assert "We still have the text from before." in said
+
+
+async def test_of_a_withdrawn_law_we_have_nothing(eu: Portal) -> None:
+    law = await eu.have(LAW, (f"{ID}.en", "en", date(2026, 1, 1)))
+    async with eu.sessions.begin() as session:
+        session.add(Tombstone(work_id=law, reason=TombstoneReason.SOURCE_WITHDRAWN))
+    await eu.ran(4.5, in_languages(["en"], "2026-01-01"), 1)
+    said = await eu.email()
+    assert "1 document missing" in said
+    assert "We still have" not in said and "that we have" not in said
+
+
+async def test_a_second_text_of_one_day_is_newer(
+    sessions: Sessions, source: RegisteredSource
+) -> None:
+    laws = await Portal(sessions, source, "nl_bwb").add()
+    await laws.have("BWBR0030197", ("BWBR0030197_2026-11-01_0", "nl", date(2026, 11, 1)))
+    failed = {"failed_expressions": [["BWBR0030197_2026-11-01_1", "parse", "d"]]}
+    await laws.ran(4.5, failed, 1)
+    said = await laws.email()
+    assert "a newer version of 1 document is missing" in said
+    assert "We have another text of that date." in said
+
+
+@pytest.mark.parametrize(
+    ("stage", "reason", "portal"),
+    [
+        ("host_not_allowed", "x.test is not a host of this source", False),
+        ("hash_mismatch", "the file is not the one that the portal describes", False),
+        ("fetch", "ValueError: a fault in our collector", False),
+        ("fetch", "", False),
+        ("fetch", "fetch throttled for https://x.test/a: 503", True),
+        ("web_page", "a notice of maintenance", True),
+    ],
+)
+async def test_the_portal_is_named_only_for_what_it_did(
+    eu: Portal, stage: str, reason: str, portal: bool
+) -> None:
+    failed = failures((f"{ID}.en", LAW, "en", "2026-11-01"), stage=stage)
+    told = {"native_id": LAW, "expression_native_id": f"{ID}.en", "stage": stage, "reason": reason}
+    await eu.ran(4.5, failed | {"failed_documents": [told]}, 1)
+    said = await eu.email()
+    assert ("was not delivered by the portal" in said) is portal
+    assert ("could not be collected" in said) is not portal
+
+
+AGAIN = "We ask for it again for {} days after the portal last changed it."
+NO_MORE = "We no longer ask for it: it will not come until the portal changes it."
+PUBLICATION = ("stcrt-2026-46054", "stcrt-2026-46054", "nl", "2026-12-01")
+
+
+async def _downloads_fail(portal: Portal, row: tuple[str, str, str, str], ago: float) -> None:
+    since = (AT - (ago + 72) * HOUR).isoformat()
+    await portal.ran(ago, {"since": since} | failures(row, stage="fetch"), 1)
+
+
+async def test_a_failed_download_of_a_dutch_document_is_tried_for_three_days(
+    dutch: Portal,
+) -> None:
+    """A run starts two days before the run of the day before."""
+    await _downloads_fail(dutch, PUBLICATION, 100.5)
+    await dutch.ran(28.5, {"since": (AT - 100.5 * HOUR).isoformat()})
+    assert AGAIN.format(3) in await dutch.email()
+    await dutch.ran(4.5, {"since": (AT - 76.5 * HOUR).isoformat()})
+    said = await dutch.email()
+    assert NO_MORE in said and "again" not in said
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"stats": {"short": {"why": "missing"}}},
+        {"stats": {"route": "another"}},
+        {"stats": {"starts_late": True}},
+        {"kind": RunKind.BACKFILL},
+    ],
+    ids=["short", "another route", "late", "backfill"],
+)
+async def test_a_run_that_did_not_read_all_proves_nothing(
+    dutch: Portal, more: dict[str, Any]
+) -> None:
+    await _downloads_fail(dutch, PUBLICATION, 100.5)
+    stats = {"since": (AT - 76.5 * HOUR).isoformat()} | more.get("stats", {})
+    await dutch.ran(4.5, stats, kind=more.get("kind", RunKind.SCHEDULED))
+    assert AGAIN.format(3) in await dutch.email()
+
+
+@pytest.mark.parametrize(
+    ("back", "says"),
+    [
+        ({"since": "2026-12-15"}, NO_MORE),
+        ({"since": "2026-12-08"}, AGAIN.format(14)),
+        ({"since": "2026-12-15", "error": "10 downloads in a row failed"}, AGAIN.format(14)),
+        ({"since": "2026-12-15", "documents_waiting": 3}, AGAIN.format(14)),
+        ({"since": "2026-12-15", "works_waiting": 3}, AGAIN.format(14)),
+        (None, AGAIN.format(14)),
+    ],
+)
+async def test_the_eu_is_asked_again_for_two_weeks(
+    eu: Portal, back: dict[str, Any] | None, says: str
+) -> None:
+    row = (f"{ID}.en", LAW, "en", "2026-11-01")
+    await _downloads_fail(eu, row, 20 * 24)
+    stats = {"since": (AT - 76.5 * HOUR).isoformat()}
+    await eu.ran(4.5, stats | ({} if back is None else {"look_back": back}))
+    assert says in await eu.email()
+
+
+async def test_what_failed_in_the_last_run_is_still_asked_for(dutch: Portal) -> None:
+    """The portal changed it after the first failure, so the run listed it once more."""
+    await _downloads_fail(dutch, PUBLICATION, 300.5)
+    await _downloads_fail(dutch, PUBLICATION, 4.5)
+    assert AGAIN.format(3) in await dutch.email()
+
+
+async def test_nothing_is_promised_when_only_some_are_still_asked_for(eu: Portal) -> None:
+    await _downloads_fail(eu, (f"{ID}.en", LAW, "en", "2026-11-01"), 20 * 24)
+    stats = {"since": (AT - 76.5 * HOUR).isoformat(), "look_back": {"since": "2026-12-15"}}
+    late = failures((f"{ID}.nl", LAW, "nl", "2026-11-01"), stage="fetch")
+    await eu.ran(4.5, stats | late, 1)
+    said = await eu.email()
+    assert "in 2 languages could not be collected." in said and "ask for" not in said

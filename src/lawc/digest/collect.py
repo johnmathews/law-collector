@@ -50,14 +50,14 @@ from lawc.digest.facts import (
     Why,
 )
 from lawc.digest.grafana import LIVE
-from lawc.digest.names import has_id, law_of, named
+from lawc.digest.names import has_id, label, law_of, named
 from lawc.health.known_again import START_MOVED, UNPUBLISHED
 from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.close import CLOSED
-from lawc.runs.failures import REFUSALS, TOO_LARGE, too_large
+from lawc.runs.failures import REFUSALS, TOO_LARGE, WEB_PAGE, too_large
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.reparse import REPARSE_OF
-from lawc.runs.service import SHORT, STARTS_LATE
+from lawc.runs.service import SHORT, STARTS_LATE, on_primary_route
 
 # The dashboard's own rules: how long a run may be publishing, and which held run a later run made
 # needless. The email and the dashboard must not differ about them, so these are no copies.
@@ -448,13 +448,21 @@ does not: the limits change. A file that only unpacks to many times its size (".
 than 200") is refused for another reason."""
 
 
+_NO_ANSWER = re.compile(r"fetch \w+ for https?://")
+"""How the fetch layer words an answer that is no document. Another reason of a failed download is
+a fault of ours."""
+
+
 def _why(stage: object, reason: str = "") -> Why:
-    """Only a failure that the run described has a reason (its first 50)."""
+    """Only a failure that the run described has a reason (its first 50). Without one, a failed
+    download is not put on the portal."""
     if stage == TOO_LARGE or too_large(reason):
         return Why.TOO_LARGE
     if stage in REFUSALS:
         return Why.TOO_LARGE if _OVER_A_LIMIT.search(reason) else Why.UNREADABLE
-    return Why.NOT_DELIVERED
+    if stage == WEB_PAGE or (stage == "fetch" and _NO_ANSWER.match(reason)):
+        return Why.NOT_DELIVERED
+    return Why.UNKNOWN
 
 
 @dataclass(frozen=True, slots=True)
@@ -472,7 +480,7 @@ def _not_collected(stats: Row[*tuple[Any, ...]]) -> dict[str, Why]:
     found: dict[str, Why] = {}
     for part in (stats.expressions, stats.late_expressions):
         found |= {str(document): _why(stage) for document, stage, *_ in part or ()}
-    found |= {str(document): Why.UNKNOWN for document in stats.gone or ()}
+    found |= {str(document): Why.NOT_LISTED for document in stats.gone or ()}
     for failed in (*(stats.documents or ()), *(stats.late_documents or ())):
         document = failed.get("expression_native_id") or failed.get("native_id")
         if document:
@@ -593,20 +601,60 @@ def _state(
 
 @dataclass(slots=True)
 class _Ours:
-    """What we have of a law: its number and title, and the versions in each language."""
+    """What we have of a law: its number and title, and each text, by its id, language and start."""
 
     number: str | None = None
     title: str | None = None
-    starts: defaultdict[str, set[date]] = field(default_factory=lambda: defaultdict(set))
+    texts: list[tuple[str | None, str, date]] = field(default_factory=list)
+
+    def newest(self) -> tuple[tuple[str, date], ...]:
+        """The start of the newest text in each language."""
+        found: dict[str, date] = {}
+        for _, language, start in self.texts:
+            found[language] = max(start, found.get(language, start))
+        return tuple(sorted(found.items()))
+
+
+@dataclass(frozen=True, slots=True)
+class _Asking:
+    """Until when the daily runs of a source ask the portal for a document again.
+
+    A run lists what changed since some days before the last one began, and a source that looks back
+    reads the works of more days (`lawc.runs.look_back`). What changed before that is not listed."""
+
+    days: int = 0
+    last: int = 0
+    """The last published daily run."""
+    covered: date | None = None
+    """The first day whose changes it read. None when it did not read all that it had to."""
+
+    def given_up(self, failures: Sequence[_Failure]) -> bool:
+        """Whether the last run shows that a document is not asked for any more: it did not fail
+        there, and its last change, which was before it first failed, is of an earlier day."""
+        if self.covered is None or failures[-1].run >= self.last:
+            return False
+        return failures[0].ended.astimezone(AMSTERDAM).date() < self.covered
 
 
 async def _recorded(
     session: AsyncSession, source: str, documents: Collection[str]
 ) -> dict[str, _Version]:
-    """What `missing_version` says about these documents."""
+    """What the tables say about these documents: `missing_version`, or `expression` for one that
+    we have, since storing a document removes its row in the other."""
     row = MissingVersion
     found: dict[str, _Version] = {}
     for batch in batched(documents, _BATCH, strict=False):
+        stored = await session.execute(
+            select(Expression.native_id, Work.native_id, Expression.language, Expression.valid_from)
+            .join(Work, Work.id == Expression.work_id)
+            .join(Source, Source.id == Work.source_id)
+            .where(Source.key == source, Expression.native_id.in_(batch))
+        )
+        found |= {
+            document: _Version(law, language, start)
+            for document, law, language, start in stored
+            if document is not None
+        }
         rows = await session.execute(
             select(row.native_id, row.work_native_id, row.language, row.valid_from, row.name)
             .join(Source, Source.id == row.source_id)
@@ -631,6 +679,7 @@ async def _have(
             select(
                 Work.native_id,
                 Work.source_metadata["celex"].as_string(),
+                Expression.native_id,
                 Expression.language,
                 Expression.valid_from,
                 Expression.title,
@@ -645,11 +694,40 @@ async def _have(
             )
             .order_by(*order)
         )
-        for law, number, language, start, title in rows:
+        for law, number, document, language, start, title in rows:
             ours = found[law]
             ours.number, ours.title = number or ours.number, title or ours.title
-            ours.starts[language].add(start)
+            ours.texts.append((document, language, start))
     return found
+
+
+async def _asking(
+    session: AsyncSession, source: RegisteredSource, daily: Iterable[RunFact]
+) -> _Asking:
+    schedule = source.config.schedule
+    # A run starts from the one of the day before, minus the overlap.
+    days = schedule.look_back_days or round(schedule.overlap_hours / 24) + 1
+    own = [run for run in daily if run.source == source.key and not run.late]
+    last = max(own, key=lambda run: run.id, default=None)
+    if last is None or last.since is None:
+        return _Asking(days)
+    # Another route can miss a document, and so did a run that got too little: after such a run
+    # the next one reads the same days again.
+    found = await session.execute(
+        select(Run.stats["look_back"]).where(
+            Run.id == last.id, on_primary_route(source), ~Run.stats.has_key(SHORT)
+        )
+    )
+    if (row := found.first()) is None:
+        return _Asking(days, last.id)
+    covered = last.since.astimezone(AMSTERDAM).date()
+    if schedule.look_back_days:
+        looked = row[0] or {}
+        waiting = looked.get("documents_waiting") or looked.get("works_waiting")
+        if "since" not in looked or looked.get("error") or waiting:
+            return _Asking(days, last.id)
+        covered = min(covered, date.fromisoformat(looked["since"]))
+    return _Asking(days, last.id, covered)
 
 
 async def _told(
@@ -660,45 +738,58 @@ async def _told(
     at: datetime,
 ) -> list[MissingDocument]:
     """These documents of a source with what a person wants to know about them: which law each
-    is a version of, what that is called, and which version of it we have."""
-    dated = {document for document, version in known.items() if version.start is not None}
-    unknown = [item.document for item in missing if item.document not in dated]
-    recorded = await _recorded(session, source, unknown) if unknown else {}
+    is a version of, what that is called, and what we have of it."""
+    recorded = await _recorded(session, source, [item.document for item in missing])
     versions: dict[str, _Version] = {}
     for item in missing:
         law, language, start = law_of(source, item.document)
-        version = recorded.get(item.document) or known.get(item.document) or _Version(law)
+        said = known.get(item.document)
+        row = recorded.get(item.document)
+        version = said if said and said.start else row or said or _Version(law)
         versions[item.document] = replace(
             version, language=version.language or language, start=version.start or start
         )
     have = await _have(session, source, {version.law for version in versions.values()}, at)
-    found = []
-    for item in missing:
-        version = versions[item.document]
-        ours = have[version.law]
-        starts = (
-            ours.starts[version.language]
-            if version.language
-            else {start for some in ours.starts.values() for start in some}
+    return [
+        _with_ours(source, item, versions[item.document], have[versions[item.document].law])
+        for item in missing
+    ]
+
+
+def _with_ours(
+    source: str, item: MissingDocument, version: _Version, ours: _Ours
+) -> MissingDocument:
+    """A document beside what we have of its law and may show."""
+    others = [text for text in ours.texts if text[0] != item.document]
+    own = [text for text in others if text[1] == version.language or version.language is None]
+    newer = item.older and len(others) < len(ours.texts)  # not when the one we had is withdrawn
+    same_day = False
+    if version.start is not None and not newer:
+        this = (version.start, label(source, item.document))
+        newer = bool(others) and this > max(
+            (start, label(source, document or "")) for document, _, start in own or others
         )
-        # With a version that is as new, what we show is not behind for want of this one.
-        newest = max(starts, default=None)
-        behind = newest is not None and version.start is not None and newest < version.start
-        found.append(
-            replace(
-                item,
-                law=version.law,
-                named=named(source, version.law, ours.number or version.number, ours.title),
-                language=version.language,
-                version=version.start,
-                ours=newest if behind and item.arrived is None else None,
-            )
-        )
-    return found
+        same_day = any(start == version.start for _, _, start in own)
+    return replace(
+        item,
+        law=version.law,
+        named=named(source, version.law, ours.number or version.number, ours.title),
+        language=version.language,
+        # A publication is its own law: it has no versions that start on a day.
+        version=version.start if version.law != item.document else None,
+        older=newer and item.older,
+        newer=newer,
+        same_day=same_day,
+        have=ours.newest(),
+    )
 
 
 async def _missing(
-    session: AsyncSession, runs: Iterable[RunFact], since: datetime, at: datetime
+    session: AsyncSession,
+    sources: Mapping[str, RegisteredSource],
+    runs: Iterable[RunFact],
+    since: datetime,
+    at: datetime,
 ) -> tuple[MissingDocument, ...]:
     """What published daily runs could not collect, without what came before `since`. A backfill's
     are not here: it reads years at once, and `missing_version` keeps them (docs/data-model.md)."""
@@ -715,7 +806,15 @@ async def _missing(
             late["failed_versions"].label("late_versions"),
             Run.stats[UNPUBLISHED]["missing"].label("gone"),
         )
-        .where(Run.id.in_(daily), or_(Run.failed_count > 0, Run.stats.has_key(UNPUBLISHED)))
+        # What only a look-back could not collect is not in the count of the run.
+        .where(
+            Run.id.in_(daily),
+            or_(
+                Run.failed_count > 0,
+                Run.stats.has_key(UNPUBLISHED),
+                late["failed"].as_integer() > 0,
+            ),
+        )
         .order_by(Run.id)
     )
     failed: defaultdict[str, defaultdict[str, list[_Failure]]] = defaultdict(
@@ -730,13 +829,16 @@ async def _missing(
             failed[run.source][document].append(failure)
     found: list[MissingDocument] = []
     for source, documents in failed.items():
+        asking = await _asking(session, sources[source], daily.values())
         held = await _held(session, source, documents)
         states = (
             _state(source, document, failures, held.get(document), at)
             for document, failures in documents.items()
         )
         told = [state for state in states if state.arrived is None or state.arrived > since]
-        found += await _told(session, source, told, versions[source], at)
+        for item in await _told(session, source, told, versions[source], at):
+            given_up = asking.given_up(documents[item.document])
+            found.append(replace(item, days_asked=asking.days, given_up=given_up))
     return tuple(found)
 
 
@@ -784,7 +886,7 @@ async def collect(
         await session.execute(select(func.set_config("statement_timeout", str(TIMEOUT_MS), True)))
         runs, going_on, rows = await _runs(session, by_key, at, routes, live=live)
         missed, scheduled = await _missed(session, by_key.values(), rows, runs, at)
-        missing = await _missing(session, runs, since, at)
+        missing = await _missing(session, by_key, runs, since, at)
         incidents = await session.scalars(
             select(Incident)
             .where(
