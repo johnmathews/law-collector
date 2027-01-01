@@ -859,5 +859,6 @@ async def test_the_portals_that_are_closed_now(
 def test_every_source_we_collect_has_a_short_name() -> None:
     assert set(Registry.discover().keys()) == NAMES.keys()
     assert NAMES["uk_fca_handbook"] == "FCA Handbook"
+    assert NAMES["uk_govuk"] == "GOV.UK"
     names = [info.name for info in source_infos(Registry.discover())]
     assert "Dutch laws" in names and len(set(names)) == len(names)

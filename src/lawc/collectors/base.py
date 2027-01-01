@@ -655,6 +655,7 @@ class SourceHttp:
         headers: Mapping[str, str] | None = None,
         conditional: bool = True,
         incomplete_if: Collection[str] = (),
+        usable: Usable | None = None,
     ) -> Fetched:
         """GET `url` through the fetch layer. Failures are results; check `Fetched.ok`.
 
@@ -664,13 +665,16 @@ class SourceHttp:
         bytes are checked against `expected` by the fetch layer's rule (`verify_body`),
         so the result's `integrity` describes them as it would a 200's.
 
+        `usable` judges an answer that is stored already, an earlier run's or the one behind a
+        304: when it says no, the portal is asked again, and for the whole answer.
+
         A request whose `headers` ask for another form of the document than the host's own do
         (`FetchResult.variant`) is never conditional: the validators are kept per URL, and can
         be those of another form."""
         fetcher, store = self._online(url)
         variant = fetcher.variant(url, headers)
         if self.kept is not None:
-            had = await self.kept(url, request_key(url), variant, expected, None)
+            had = await self.kept(url, request_key(url), variant, expected, usable)
             if had is not None:
                 size = None if had.body is None else len(had.body)
                 fetcher.answered_before(url, had.result.final_url, size, headers=headers)
@@ -682,16 +686,22 @@ class SourceHttp:
         await self._note(result)
         body = result.body if result.outcome is FetchOutcome.OK else None
         if result.outcome is FetchOutcome.NOT_MODIFIED and result.blob is not None:
+            bad = None
             try:
                 body = await store.get(result.blob.sha256)
             except BlobIntegrityError as error:
-                log.warning("%s is downloaded again, as its stored file is damaged: %s", url, error)
+                bad = f"is damaged: {error}"
+            if bad is None and usable is not None and not usable(Fetched(result, body)):
+                bad = "is no good"
+            if bad is not None or body is None:
+                log.warning("%s is downloaded again, as its stored file %s", url, bad)
                 return await self.get(
                     url,
                     expected=expected,
                     headers=headers,
                     conditional=False,
                     incomplete_if=incomplete_if,
+                    usable=usable,
                 )
             checked = verify_body(result.final_url, body, expected)
             result = replace(
@@ -979,6 +989,9 @@ class BaseCollector(ABC):
         """What the collector knows to be missing from a daily copy, though each request had its
         answer: each makes the copy incomplete, and is a reason in `stats.copies.why`. The daily
         email puts it after "Today's copy is not complete:". For `collect_only` runs alone."""
+        self.counted: dict[str, JsonValue] | None = None
+        """What the collector counted in the documents, for the run's row (`stats.counted`): an
+        answer to a question of the owner that would take a reading of every file later."""
 
     @abstractmethod
     def routes(self) -> Sequence[Route]:

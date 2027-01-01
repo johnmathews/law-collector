@@ -31,6 +31,9 @@
 - [The FCA Handbook](sources/uk-fca-handbook.md): the `uk_fca_handbook` source, which
   only keeps daily copies: the FCA's terms, its API, what a copy costs, and how to
   delete everything.
+- [GOV.UK](sources/uk-govuk.md): the `uk_govuk` source, which only keeps daily copies:
+  the chosen document types, GOV.UK's search and content API, what a copy costs, and
+  how the first one is made.
 - [Fetch layer and raw snapshot store](fetch-layer.md): how collectors download
   documents, what each fetch outcome means, and how raw bytes are stored.
 - [Collector framework, runs and scheduling](collectors.md): the collector contract,

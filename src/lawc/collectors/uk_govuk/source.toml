@@ -1,0 +1,99 @@
+# uk_govuk: daily copies of chosen GOV.UK documents: tax manuals, statutory guidance, regulations,
+# consultations and competition cases. docs/sources/uk-govuk.md explains every value. Validated by
+# lawc.collectors.source_config; unknown keys are errors.
+key = "uk_govuk"
+name = "GOV.UK"
+jurisdiction = "GB"
+# Waits for a first copy by hand.
+enabled = false
+# GOV.UK gives no earlier text, so the copies start before there is a reader.
+collect_only = true
+description = "Tax manuals, guidance, regulations, consultations and competition cases on GOV.UK, as they read each day."
+# None yet: there is no reader.
+schema_versions = []
+
+# GOV.UK's own types to ask for, and the fewest of each that a whole list names, withdrawn ones
+# included: 95% of what it named on 2027-01-01. A line taken away ends the copies of that type.
+[document_types]
+hmrc_manual = 240            # 255
+hmrc_manual_section = 81900  # 86,207
+statutory_guidance = 1540    # 1,623
+regulation = 860             # 907
+# A consultation moves from one type to the next, so only the last one is sure to grow.
+consultation = 0             # 1
+open_consultation = 10       # 81
+closed_consultation = 800    # 1,104
+consultation_outcome = 6130  # 6,455
+cma_case = 2470              # 2,603
+# Without the withdrawn ones, which were not counted that day.
+detailed_guide = 10130       # 10,665
+manual = 165                 # 176
+manual_section = 2530        # 2,669
+
+# Documents that fail every day, left out by a person. Each run counts and names them:
+# [[leave_out]]
+# address = "https://www.gov.uk/api/content/..."   (`url` in the run's failed_documents)
+# reason = "answers 500 every day"
+# since = 2027-01-31
+
+# What the owner's dashboards say about the source (docs/collectors.md §2.1). The API never
+# returns this table: it keeps `name` above.
+[about]
+name = "GOV.UK guidance, manuals and consultations"
+country = "United Kingdom"
+holds = "Tax manuals, guidance, consultations, competition cases"
+description = "The manuals of the tax authority HMRC, statutory and detailed guidance, regulations, consultations and the cases of the competition authority CMA, as the UK government publishes them on GOV.UK."
+publisher = "UK government: GOV.UK"
+languages = ["English"]
+website = "https://www.gov.uk"
+
+[about.types]
+hmrc_manual = "HMRC manual"
+hmrc_manual_section = "Section of an HMRC manual"
+statutory_guidance = "Statutory guidance"
+regulation = "Regulation"
+consultation = "Consultation"
+open_consultation = "Open consultation"
+closed_consultation = "Closed consultation"
+consultation_outcome = "Consultation with its outcome"
+cma_case = "Competition case (CMA)"
+detailed_guide = "Detailed guide"
+manual = "Manual"
+manual_section = "Section of a manual"
+html_publication = "Attachment that is a page of its own"
+
+[endpoints]
+search = "https://www.gov.uk/api/search.json"
+content = "https://www.gov.uk/api/content"
+
+# The search and the documents are on one host, so they share this rate.
+[hosts."www.gov.uk"]
+accept = "application/json"
+# The limit that the content API publishes, 10 requests a second. The search publishes none, and
+# its pages are so slow that one at a time stays far below this. One request at a time.
+rate_per_second = 10.0
+ceiling_per_minute = 600
+max_concurrency = 1
+
+[schedule]
+# 08:15 in Amsterdam, all year: after the sources that run there from 06:30 to 07:15, and before
+# the FCA Handbook at 08:30 London time.
+cron = "15 7 * * *"
+timezone = "Europe/London"
+# The search can run half an hour behind the documents, and a run takes hours on some days.
+overlap_hours = 48
+# Before GOV.UK existed, so the first copy is whole without a --since.
+initial_lookback_days = 10000
+
+# For the health rules, which judge no run that only keeps copies.
+[health]
+volume_min = 1000
+volume_max = 130000
+required_fields = ["expression.title", "provisions", "provisions.text"]
+change_threshold = 0.2
+
+[licence]
+name = "Open Government Licence v3.0"
+url = "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+attribution = "Contains public sector information licensed under the Open Government Licence v3.0. Source: GOV.UK."
+takedown = "A document that GOV.UK withdraws keeps its text and is marked. One that it removes answers 404 or 410: docs/sources/uk-govuk.md §3."

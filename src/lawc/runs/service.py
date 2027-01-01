@@ -1317,6 +1317,8 @@ async def run_source(
             await tally.texts.flush()
         if collector is not None and collector.skipped is not None:  # it ended in discovery
             looked.setdefault("skipped", dict(collector.skipped))
+        if collector is not None and collector.counted is not None:
+            looked["counted"] = collector.counted
         stats = _stats(env, tally, http, route_name, since, window, works) | looked | stopped
         try:
             if env.copies is not None:

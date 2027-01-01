@@ -467,7 +467,8 @@ has four operations: `put`, `head`, `get` and `key_for`.
 - **Nothing in the package deletes** an object, and only a damaged one is written over: one that `get` found to be
   damaged, or whose size in the `HEAD` is not that of the bytes at hand. The bytes written are always those whose
   hash is the key. A file that is damaged at the same size shows only when it is read.
-- **A damaged file behind a 304** is downloaded again, without validators (`SourceHttp.get`).
+- **A damaged file behind a 304** is downloaded again, without validators (`SourceHttp.get`). So is one that the collector
+  calls no good (`usable`, [collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)).
 - **`InMemoryBlobStore`** is the fake for tests. It follows the same rules, and counts
   the writes it makes.
 

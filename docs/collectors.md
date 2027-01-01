@@ -67,6 +67,9 @@ collect_only = false               # true: keep each day's answers and publish n
 read_copies = false                # true, only beside collect_only: the copies are read and published (section 6.7)
 schema_versions = ["bwb-1.0"]      # every file format version parse understands (F15)
 refused_schema_versions = []       # versions named only to be refused: parse failures, not drift
+# [document_types]                 # optional: the portal's own types to ask for, and the fewest of each
+# hmrc_manual = 240                # that a whole list names (section 2.2)
+# [[leave_out]]                    # optional: documents that a person left out (section 2.2)
 
 [about]                            # what the owner's dashboards say about it (section 2.1)
 # ... name, country, holds, description, publisher, languages, website, [about.types]
@@ -136,6 +139,24 @@ wet = "Act of parliament"
 Every type of a fixture must have a name (the contract suite checks). nl_op and eu_cellar have a
 fixed list of types, and a test compares it. nl_bwb takes the type from the file, so a new one can
 appear; the dashboards count a type without a name as "other".
+
+### 2.2 What to ask for, and what to leave out
+
+Both are optional, and only a collector that reads them has any use for them. Today that is `uk_govuk`.
+
+- **`[document_types]`** names the types of documents to ask for, in the portal's own words, each with the fewest that a whole
+  list names. With fewer, the collector reports a gap. Put 0 where there is no such number.
+- **`[[leave_out]]`** names one document that fails every day, which would keep every copy incomplete:
+
+  ```toml
+  [[leave_out]]
+  address = "https://www.example.org/api/document/12"   # the `url` in the run's failed_documents
+  reason = "answers 500 every day"
+  since = 2027-01-31
+  ```
+
+  All three are required, and the host must have a `[hosts]` policy. A person adds it, in a pull request. The collector does
+  not ask for it, counts it in the run's `skipped`, and names it with its reason in every run's log.
 
 ## 3. The collector contract
 
@@ -950,7 +971,12 @@ of any day count.
 earlier day is refused once the source has a complete copy.
 
 **An answer that the collector cannot use** is asked for again too. `SourceHttp.post_json(..., usable=...)` says which: JSON
-that was cut off, or a 404 that may be a fault of the portal. Without `usable`, every answer is taken over.
+that was cut off, or a 404 that may be a fault of the portal. Without `usable`, every answer is taken over. `SourceHttp.get`
+takes it too, and also asks it about the stored file behind a 304: one that is no good is downloaded again, in whole.
+
+**What the documents hold.** A collector may set `counted`, any JSON. It goes in the run's `stats.counted` when the run ends, also
+when it fails. `uk_govuk` counts there the documents whose text is only in a file
+([uk_govuk §5](sources/uk-govuk.md#5-documents-whose-text-is-only-in-a-file)).
 
 **A damaged file** in the store (its bytes do not fit its hash) is asked for again without validators, and the good bytes
 are written over it ([fetch layer §5](fetch-layer.md#5-raw-snapshot-store)). One that the store no longer has is asked

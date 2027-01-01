@@ -75,7 +75,10 @@ def test_the_approved_start_rates_and_ceilings() -> None:
         name: (policy.start_per_minute, policy.ceiling)
         for name, policy in policies_by_host(Registry.discover()).items()
     }
-    assert paces == {
+    # Not confirmed yet: GOV.UK's own limit. Its source is switched off until the owner says yes.
+    waiting = {"www.gov.uk": (600, 600)}
+    assert not Registry.discover().get("uk_govuk").config.enabled
+    assert paces == waiting | {
         EU: (40, 60),
         DUTCH: (120, 180),
         "zoekservice.overheid.nl": (60, 60),

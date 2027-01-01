@@ -191,6 +191,41 @@ async def test_what_the_collector_found_missing_makes_a_copy_incomplete(
     assert (second.complete, second.copies["goes_on_from"]) == (True, [first.run.run_id])
 
 
+@pytest.mark.parametrize("ends", [True, False])
+async def test_what_the_collector_counted_stands_in_the_runs_row(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+    ends: bool,
+) -> None:
+    """Also of a run that failed (`BaseCollector.counted`)."""
+    toy_api.add("A")
+    discover = source.collector_class.discover
+
+    async def counting(self: Any, since: datetime, *, route: str | None = None) -> Any:
+        self.counted = {"pictures": 0}
+        async for ref in discover(self, since, route=route):
+            yield ref
+            self.counted["pictures"] += 2
+        if not ends:
+            msg = "broke off"
+            raise ValueError(msg)
+
+    monkeypatch.setattr(source.collector_class, "discover", counting)
+    outcome = await collect(run_env, source)
+    assert outcome.complete is ends
+    assert (await run_row(run_env, outcome.run.run_id)).stats["counted"] == {"pictures": 2}
+
+
+async def test_a_collector_that_counts_nothing_says_nothing(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("A")
+    outcome = await collect(run_env, source)
+    assert "counted" not in (await run_row(run_env, outcome.run.run_id)).stats
+
+
 async def test_a_run_keeps_each_answer_and_publishes_nothing(
     run_env: RunEnvironment,
     source: RegisteredSource,
@@ -591,6 +626,63 @@ async def test_a_run_goes_on_from_one_that_died_and_asks_nothing_again(
     assert copy.complete
     assert set(answers(whole)) == {"changes", "A.json", "B.json", "C.json", "D.json"}
     assert len(whole) == 5
+
+
+def _whole(had: Any) -> bool:
+    return had.body is not None and had.body.endswith(b"}")
+
+
+def _asks_for_whole_answers(source: RegisteredSource, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fetch(self: BaseCollector, ref: DocRef) -> RawFile:
+        return (await self.http.get(ref.url or "", usable=_whole)).snapshot(ref)
+
+    monkeypatch.setattr(source.collector_class, "fetch", fetch)
+
+
+async def test_an_answer_to_a_get_that_the_collector_cannot_use_is_asked_again(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """By the next try of the day (`SourceHttp.get(usable=...)`). The good ones are not."""
+    _asks_for_whole_answers(source, monkeypatch)
+    for name in "ABCD":
+        toy_api.add(name)
+    whole = toy_api.documents["A"]
+    toy_api.documents["A"] = whole[:-1]
+    toy_api.statuses["B"] = 404
+    await _killed_after(run_env, source, toy_api, 3)
+    toy_api.requests.clear()
+    toy_api.documents["A"] = whole
+    del toy_api.statuses["B"]
+    outcome = await collect(run_env, source)
+    assert _asked(toy_api) == ["/changes", "/docs/A.json", "/docs/B.json", "/docs/D.json"]
+    assert (outcome.complete, outcome.copies["taken_over"]) == (True, 1)
+
+
+async def test_a_bad_file_does_not_stay_because_the_portal_says_not_changed(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cut off on its way, it has the validators of the whole one. So it is asked for without."""
+    _asks_for_whole_answers(source, monkeypatch)
+    toy_api.add("A")
+    toy_api.add("B")
+    toy_api.etags |= {"A": '"1"', "B": '"1"'}
+    whole = toy_api.documents["A"]
+    toy_api.documents["A"] = whole[:-1]
+    first = await collect(run_env, source)
+    await days_ago(run_env, first.run.run_id, 1)
+    toy_api.requests.clear()
+    toy_api.documents["A"] = whole
+    second = await collect(run_env, source)
+    assert _asked(toy_api) == ["/changes", "/docs/A.json", "/docs/A.json", "/docs/B.json"]
+    found = {row.request_key[-6:-5]: row for row in await rows(run_env, second.run.run_id)}
+    assert await run_env.blobstore.get(found["A"].raw_sha256 or "") == whole
+    assert (found["A"].status, found["B"].status) == (200, 304)
 
 
 async def test_the_start_after_a_copy_in_parts_is_that_of_its_first_part(

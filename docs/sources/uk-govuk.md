@@ -1,0 +1,173 @@
+# GOV.UK
+
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§4 to §7: [the collector](../../tests/collectors/uk_govuk/test_govuk_copies.py), [its settings](../../tests/collectors/uk_govuk/test_govuk_source_config.py)). **Covers:** `src/lawc/collectors/uk_govuk/**`. **Supersedes:** none.
+
+> Purpose
+>
+> How law-collector keeps a daily copy of chosen GOV.UK documents: what may be used, what the API gives, which
+> documents are asked each day, when a copy is not complete, what it costs, and how the first one is made. There is
+> no reader yet (`collect_only`, [collectors §6.6](../collectors.md#66-keeping-daily-copies-without-publishing-collect_only)).
+
+## 1. Why a copy every day, and of what
+
+GOV.UK serves only the current text of a document. An archived section of an HMRC manual even loses its text. So a day
+without a copy is a day of history that cannot be had later.
+
+The types to ask for are a setting, `[document_types]` in `source.toml`. Counted on 1 January 2027:
+
+| Type | Live | Withdrawn |
+| --- | --- | --- |
+| `hmrc_manual_section`, `hmrc_manual` | 86,207 and 255 | 0 |
+| `consultation_outcome`, `closed_consultation`, `open_consultation`, `consultation` | 6,428, 1,090, 81 and 1 | 27, 14, 0 and 0 |
+| `cma_case` | 2,603 | 0 |
+| `statutory_guidance` | 1,324 | 299 |
+| `regulation` | 813 | 94 |
+| `detailed_guide`, `manual_section`, `manual` | 10,665, 2,669 and 176 | not counted |
+
+That is 112,746 documents, and an estimated 5,000 to 6,000 attachments that are pages of their own. "Regulation" is not law in
+general: the samples are articles on military aviation and rules for exams.
+
+**Left out:** `guidance` (25,539), `guide` (862), calls for evidence (756), `government_response` (642) and `statutory_instrument`
+(361).
+
+**Not switched on** (`enabled = false`). The owner has not confirmed the types, the rate and the time yet. Each is one place in
+`source.toml`.
+
+## 2. Access and rights
+
+- **Licence:** the Open Government Licence v3.0. GOV.UK's page on reuse says: "To reuse content published on GOV.UK you must meet
+  the conditions of the Open Government Licence". All content is under it "except where otherwise stated". It allows commercial use
+  with the source named: `attribution` in `source.toml`. The licence does not cover logos or the work of third parties.
+- **`robots.txt`,** read on 1 January 2027, forbids every client `/*/print$` and `/search/all*`. Neither touches `/api/search.json` or
+  `/api/content/…`, the only two addresses that are asked. GOV.UK also says: "You can scrape GOV.UK as long as you respect our
+  robots.txt policy".
+- **The content API** publishes a limit of 10 requests a second. **The search API** is "unsupported" and may change
+  without notice. It states no limit.
+- **Who asks:** the User-Agent and the contact of the [fetch layer §2.3](../fetch-layer.md#23-who-we-say-we-are).
+
+## 3. The API
+
+From 59 requests, made on 1 January 2027 between 19:59 and 20:16 CET:
+
+- **The search lists the set.** `filter_content_store_document_type[]` may be repeated. A page holds at most 1,500. Withdrawn documents come
+  only with `debug=include_withdrawn`. With `attachments` among the fields, one page was 74 MB, so they are never asked for.
+- **`updated_at` moves with every publication,** also for a small edit that leaves the public date alone. In the search it was 0 to 4
+  seconds behind the document, and once 26 minutes.
+- **It also moves without a visible change.** On 30 September 2026 most of the HMRC sections that were looked at moved at once.
+- **A document** is JSON with the text in `details`. It has an `ETag`, and a 304 when nothing changed. The search has none.
+- **An attachment that is a page of its own** is another document, named only by its parent. One held 167,000 characters, and its
+  parent 1,300.
+- **A withdrawn document** keeps its text and has a `withdrawn_notice`.
+- **A document that moved** is a 200 with the type `redirect` and no text. A removed one is a 404. No 410 was seen.
+- **Translations** are not in the search list: none of 9,398 addresses ended in a language code. They are counted (§5) and not copied.
+
+## 4. One copy
+
+**First the whole list,** in about 78 pages with 50 documents of overlap, because a document that is published meanwhile moves the others.
+A list that names fewer documents than it counts is read again, up to three times in all. Each reading has pages of another size, so that
+the answers of all are kept and a later reading of the copy finds the same.
+
+**Then the documents, one at a time:**
+
+1. each one whose `updated_at` is at or after `since`, and each one without a date;
+2. **the slow pass:** one in 30 of the others. A hash of the address says on which day, by the London date of `since`. It finds what
+   changes without `updated_at`. A day without a run skips its part until the next round, so a document is asked at least once in 60 days;
+3. after each document, its attachments that are pages. They come with their parent, and none is asked twice.
+
+**Complete** ([collectors §6.6](../collectors.md#66-keeping-daily-copies-without-publishing-collect_only)) also takes that the collector found no gap. These are gaps:
+
+- the list names fewer documents than it counts, after three readings;
+- a type has fewer documents than its number in `[document_types]`: 95% of the count of 1 January 2027. When GOV.UK really has
+  fewer, a person lowers it;
+- no document is withdrawn, or more than half of a type with at least 20;
+- no document changed since `since`: the search stands still;
+- more than 20 documents of a type, and more than one in 50 of those asked, are not there (404, 410 or redirect);
+- an address is missing or is no address of GOV.UK.
+
+A few documents that are not there are answers, and no gap. A page of the search that is broken, or that names a type that was not
+asked for, is passed over. After three in a row the search is not asked any more, and the documents that are known are still
+copied. With no good page at all the run fails.
+
+**An answer that is not the document** (no JSON, another address, no text) is an error. The next try of the same day asks for it again, and
+also for each 404, 410 and redirect: a fault of the portal can look like that.
+
+**A document that fails every day** goes in `[[leave_out]]`, by a person
+([collectors §2.2](../collectors.md#22-what-to-ask-for-and-what-to-leave-out)). The list is empty.
+
+## 5. Documents whose text is only in a file
+
+Files (PDF, Word) are on another host and are not copied. In samples, 60% of the statutory guidance and 92% of the regulations had only
+files, with a short summary as their text.
+
+Each run counts, for each type, what its documents hold. The last run of the first copy counts the whole set:
+
+```sql
+SELECT jsonb_pretty(stats->'counted') FROM run WHERE id = <the run>;
+```
+
+| Count | Of |
+| --- | --- |
+| `documents`, `withdrawn`, `translations`, `not_there` | the documents asked; `translations` are the other languages |
+| `with_pages` | documents with an attachment that is a page |
+| `files`, `file_bytes`, `files_without_size`, `formats` | all files. The bytes are what GOV.UK states |
+| `only_files` | documents with files and no page |
+| `only_files_files`, `only_files_bytes`, `only_files_without_size` | the files of those |
+| `only_files_text` | the characters of text that those have on GOV.UK itself |
+| `listed_with_another_date` | documents that are newer or older than the list says. It should stay near 0 |
+
+The files of CMA cases have no size, so their bytes are not known.
+
+## 6. What it costs
+
+| | First copy | A day |
+| --- | --- | --- |
+| Requests | about 119,000 | about 5,000: 78 lists, 1,000 changed, 3,700 of the slow pass, attachments |
+| At 60 a minute | 33 h | 1 h 25 min |
+| At 300 a minute | 6 h 40 min | 17 min |
+| At 600 a minute | 3 h 50 min | 10 min |
+| Size, unpacked | about 1.4 GB, and 2.6 GB if attachments are as large as the one seen | 43 MB of lists, and the changes |
+
+- **The rate is 600 a minute,** the limit of the content API. One request at a time then reaches about 515, measured with
+  made-up answers of 0.1 second, the average that was seen. The times above use that.
+- **The search shares this rate,** as it is on the same host. Its pages take 0.5 to 1.7 seconds each, so one at a time is at most 120 a minute.
+- **After a 429** the host is asked 20% slower ([fetch layer §3.2](../fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
+- **A day on which HMRC publishes all its manuals again** has some 86,000 requests more, which is 2 h 50 min. The worker makes one run at a
+  time, so the FCA Handbook waits that long.
+- **Disk for the first copy:** 0.4 to 0.7 GB as Garage packs it, and 150 MB in the database.
+- **Disk per year:** lists 16 GB unpacked, about 1.5 GB packed; changed documents about 3 GB, under 1 GB packed; 1.8 million rows, about 0.8 GB in the database.
+
+**When:** 07:15 London time, which is 08:15 in Amsterdam all year: an hour after the last source there, and 75 minutes before the FCA's.
+
+## 7. The first copy
+
+The start of the first run is 10,000 days back (`initial_lookback_days`), before GOV.UK existed, so every document counts as changed. **Give no
+`--since`:** with a later one the copy lacks what did not change after it, and still counts as complete.
+
+```bash
+docker compose -f compose.prod.yml run --detach --name lawc-first-copy worker run uk_govuk
+```
+
+The steps around it are in [operations §2.4](../operations.md#24-a-source-that-only-keeps-copies).
+
+| Question | Answer |
+| --- | --- |
+| Memory limit | 1 GB, the limit of the `worker` service, which this container gets too |
+| Highest memory measured | 220 MB, with a made-up portal of 112,498 documents and 5,625 attachments, stopped after 60,000 and gone on with |
+| Requests a minute | 600 at most, one at a time; about 515 in practice |
+| Time | 3 h 50 min at 600 a minute, 6 h 40 min at 300, 33 h at 60 |
+| Disk | §6 |
+| After a restart | the same command goes on: it reads the list again and asks for no document that it has, also on another day. Taking over 60,000 documents took about 6 minutes |
+
+It was measured on a Mac, with the database beside it and the files on its disk. The server and Garage were not measured. The made-up
+documents were 9 kB each. The largest real one that was seen is 1.06 MB.
+
+When the first copy ends with `"complete": false`, give the command again on the same day. After midnight add `--reuse-run N`.
+
+## 8. What is not known
+
+- Whether the whole list can be read without a gap: no more than two pages that follow each other were read.
+- How many documents change on a normal working day. The days that were seen are holidays.
+- The limit of the search, and what it does when it is asked too fast.
+- How many withdrawn documents the last three types of §1 have, and how large an attachment is on average.
+- Whether the `links` of a document change without `updated_at`. The slow pass will show it.
+- The HMRC manual on capital gains holds exactly 4,000 change notes. SUSPECTED: a limit, so older notes are missing there.
