@@ -22,10 +22,18 @@ its provisions in document order. W6 ingests it; parsers never write to the data
 """
 
 import hashlib
+import logging
 import re
 from abc import ABC, abstractmethod
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from enum import StrEnum
@@ -34,14 +42,23 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
-from lawc.blobstore import BlobStore
-from lawc.fetch import ExpectedDigests, Fetcher, FetchOutcome, FetchResult, PriorSnapshot
+from lawc.blobstore import BlobIntegrityError, BlobStore
+from lawc.fetch import (
+    ExpectedDigests,
+    Fetcher,
+    FetchOutcome,
+    FetchResult,
+    PriorSnapshot,
+    request_key,
+)
 from lawc.fetch.classify import is_web_page
 from lawc.fetch.fetcher import verify_body
 from lawc.fetch.result import Integrity, IntegrityMismatch
 
 if TYPE_CHECKING:
     from lawc.collectors.source_config import SourceConfig
+
+log = logging.getLogger("lawc.collectors")
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
@@ -542,9 +559,28 @@ class Fetched:
             raise FetchFailedError(self.result)
         return self.body
 
+    def snapshot(self, ref: DocRef) -> RawSnapshot:
+        """The answer as `ref`'s raw snapshot, or FetchFailedError when the fetch failed."""
+        body, result = self.require_body(), self.result
+        return RawSnapshot.from_bytes(
+            ref,
+            body,
+            source_url=result.final_url,
+            retrieved_at=result.fetched_at,
+            media_type=result.content_type,
+            blob_key=result.blob.key if result.blob is not None else None,
+            not_modified=result.outcome is FetchOutcome.NOT_MODIFIED,
+            integrity=result.integrity,
+            mismatch=result.mismatch,
+            source_last_modified=result.last_modified,
+        )
+
 
 class FetchStateStore(Protocol):
-    """Where a run keeps each URL's validators (W3's `fetch_state`) and raw snapshot rows."""
+    """Where a run keeps each request's validators (W3's `fetch_state`) and raw snapshot rows.
+
+    A GET is kept under its URL. A POST is kept under `FetchResult.request_key`, which is no
+    URL (docs/fetch-layer.md §2.1), and is never asked for with `prior`."""
 
     async def prior(self, url: str) -> PriorSnapshot | None:
         """The snapshot stored for `url` last time, for a conditional GET."""
@@ -565,11 +601,18 @@ class NoFetchState:
         return None
 
 
+KeptAnswers = Callable[[str, str, str, ExpectedDigests | None], Awaitable[Fetched | None]]
+"""Gives the answer to a request (its address, key and variant, and the declared hashes) that is
+stored already, or None to have it sent."""
+
+
 class SourceHttp:
     """The only HTTP a collector has: W4's Fetcher, plus fetch state and raw snapshots.
 
     `get` sends a conditional request when the URL has stored validators, records the
-    outcome, and returns the bytes (loading them from the blob store after a 304).
+    outcome, and returns the bytes (loading them from the blob store after a 304; when the
+    file there is damaged, it asks again without validators).
+    `post_json` asks a question with a JSON body, never conditionally.
     `outcomes` counts every fetch by outcome, for the run's statistics, and
     `outcomes_by_host` the same per host: the one that gave the final answer, after any
     redirect. `web_pages` counts the web pages that came in place of a document or a list, and
@@ -590,6 +633,9 @@ class SourceHttp:
         self.outcomes_by_host: defaultdict[str, Counter[str]] = defaultdict(Counter)
         self.web_pages = 0
         self.refusal: str | None = None
+        self.kept: KeptAnswers | None = None
+        """What an earlier run was answered. Such a request is not sent, and counts in no outcome.
+        Only `lawc.runs.copies` sets it."""
 
     @classmethod
     def offline(cls) -> Self:
@@ -611,24 +657,35 @@ class SourceHttp:
         fetch layer retries such an answer under the host's retry policy and, if every
         try is cut, returns it as an `error` (`Fetcher.fetch`). After a 304 the stored
         bytes are checked against `expected` by the fetch layer's rule (`verify_body`),
-        so the result's `integrity` describes them as it would a 200's."""
-        if self._fetcher is None or self._store is None:
-            msg = f"the network is disabled here; refusing to fetch {url}"
-            raise NetworkDisabledError(msg)
-        prior = await self._state.prior(url) if conditional else None
-        result = await self._fetcher.fetch(
+        so the result's `integrity` describes them as it would a 200's.
+
+        A request whose `headers` ask for another form of the document than the host's own do
+        (`FetchResult.variant`) is never conditional: the validators are kept per URL, and can
+        be those of another form."""
+        fetcher, store = self._online(url)
+        variant = fetcher.variant(url, headers)
+        if self.kept is not None:
+            had = await self.kept(url, request_key(url), variant, expected)
+            if had is not None:
+                return had
+        prior = await self._state.prior(url) if conditional and not variant else None
+        result = await fetcher.fetch(
             url, prior=prior, expected=expected, headers=headers, incomplete_if=incomplete_if
         )
-        self.outcomes[result.outcome.value] += 1
-        host = urlsplit(result.final_url).hostname or ""
-        self.outcomes_by_host[host][result.outcome.value] += 1
-        self.web_pages += is_web_page(result.reason)
-        if result.outcome is FetchOutcome.BLOCKED:
-            self.refusal = result.reason
-        await self._state.record(result)
+        await self._note(result)
         body = result.body if result.outcome is FetchOutcome.OK else None
         if result.outcome is FetchOutcome.NOT_MODIFIED and result.blob is not None:
-            body = await self._store.get(result.blob.sha256)
+            try:
+                body = await store.get(result.blob.sha256)
+            except BlobIntegrityError as error:
+                log.warning("%s is downloaded again, as its stored file is damaged: %s", url, error)
+                return await self.get(
+                    url,
+                    expected=expected,
+                    headers=headers,
+                    conditional=False,
+                    incomplete_if=incomplete_if,
+                )
             checked = verify_body(result.final_url, body, expected)
             result = replace(
                 result,
@@ -638,6 +695,36 @@ class SourceHttp:
             )
         return Fetched(result=result, body=body)
 
+    async def post_json(self, url: str, body: object) -> Fetched:
+        """POST `body` as JSON to `url`, for a question that changes nothing at the portal: it
+        can be sent twice (`Fetcher.post_json`). Failures are results; check `Fetched.ok`.
+
+        `Fetched.snapshot(ref)` makes the answer a document's raw snapshot."""
+        fetcher, _ = self._online(url)
+        if self.kept is not None:
+            had = await self.kept(url, request_key(url, body), "", None)
+            if had is not None:
+                return had
+        result = await fetcher.post_json(url, body)
+        await self._note(result)
+        return Fetched(result, result.body if result.outcome is FetchOutcome.OK else None)
+
+    def _online(self, url: str) -> tuple[Fetcher, BlobStore]:
+        if self._fetcher is None or self._store is None:
+            msg = f"the network is disabled here; refusing to fetch {url}"
+            raise NetworkDisabledError(msg)
+        return self._fetcher, self._store
+
+    async def _note(self, result: FetchResult) -> None:
+        """Count a request's outcome for the run, and record it in the fetch state."""
+        self.outcomes[result.outcome.value] += 1
+        host = urlsplit(result.final_url).hostname or ""
+        self.outcomes_by_host[host][result.outcome.value] += 1
+        self.web_pages += is_web_page(result.reason)
+        if result.outcome is FetchOutcome.BLOCKED:
+            self.refusal = result.reason
+        await self._state.record(result)
+
     async def snapshot(self, ref: DocRef) -> RawSnapshot:
         """Fetch a document reference and return its raw snapshot (FetchFailedError if not)."""
         if ref.url is None:
@@ -645,20 +732,7 @@ class SourceHttp:
             raise CollectorError(msg)
         headers = {"Accept": ref.accept} if ref.accept else None
         fetched = await self.get(ref.url, expected=ref.expected_digests(), headers=headers)
-        body = fetched.require_body()
-        result = fetched.result
-        return RawSnapshot.from_bytes(
-            ref,
-            body,
-            source_url=result.final_url,
-            retrieved_at=result.fetched_at,
-            media_type=result.content_type,
-            blob_key=result.blob.key if result.blob is not None else None,
-            not_modified=result.outcome is FetchOutcome.NOT_MODIFIED,
-            integrity=result.integrity,
-            mismatch=result.mismatch,
-            source_last_modified=result.last_modified,
-        )
+        return fetched.snapshot(ref)
 
 
 # --- the collector ------------------------------------------------------------------- #
@@ -843,7 +917,8 @@ class DescribesFromStorage(Protocol):
 
     def described_works(self, url: str) -> Sequence[str]:
         """The works that the answer stored for this URL describes; none for any other
-        request, and for one that `described_documents` would not send again as it is."""
+        request, and for one that `described_documents` would not send again as it is.
+        For the stored answer to a POST, `url` is its `lawc.fetch.request_key`, no URL."""
         ...
 
     async def described_documents(self, works: Sequence[str]) -> list[DocRef]:
@@ -941,3 +1016,15 @@ class BaseCollector(ABC):
         known = ", ".join(r.name for r in routes)
         msg = f"{self.config.key} has no route {name!r} (routes: {known})"
         raise UnknownRouteError(msg)
+
+
+class CollectorWithoutReader(BaseCollector):
+    """Subclass this, in place of `BaseCollector`, for a source whose reader does not exist yet.
+
+    Only a source with `collect_only = true` may have such a collector (the registry checks): its
+    runs keep the answers, and the reader that comes later reads them (docs/collectors.md §6.6).
+    """
+
+    def parse(self, raw: RawSnapshot) -> NormalizedDocument:
+        msg = f"{self.config.key} has no reader yet, so {raw.ref.native_id} cannot be read"
+        raise CollectorError(msg)

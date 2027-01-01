@@ -1,10 +1,12 @@
 """What Prometheus sees of each portal's pace, read from the tables by the worker.
 
 A backfill container is not scraped, so the worker reads for everybody what the containers
-wrote (docs/fetch-layer.md §6). Grafana's alerts take their texts from two of the metrics:
+wrote (docs/fetch-layer.md §6). Only the end of a portal's key comes from the settings.
+Grafana's alerts take their texts from three of the metrics:
 the words are made here, where a test can read them.
 """
 
+import logging
 from collections.abc import Iterable, Mapping
 from datetime import datetime, time, timedelta
 
@@ -12,6 +14,7 @@ from prometheus_client import Gauge
 from sqlalchemy import Date, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from lawc.config import Settings
 from lawc.db.models.fetch import (
     FetchHost,
     FetchHostEvent,
@@ -20,7 +23,11 @@ from lawc.db.models.fetch import (
     FetchSlot,
 )
 from lawc.fetch import FetchOutcome, HostPolicy, rules
+from lawc.fetch.errors import PortalKeyError
+from lawc.fetch.keys import portal_key
 from lawc.runs.rates import AMSTERDAM, AtRate, HostRate, by_rate, overview, when
+
+log = logging.getLogger("lawc.runs.rates_metrics")
 
 LONG_PAUSE_SECONDS = 3600
 """A run waits this long for a portal (`RUN_PATIENCE`): the alert "long pause" starts here."""
@@ -80,6 +87,34 @@ TRIAL_RESULT = Gauge(
     "1 for three hours after a trial of a rate finished, with the message for the owner.",
     ["portal", "said"],
 )
+KEY_END = Gauge(
+    "lawc_fetch_key_end_timestamp_seconds",
+    "When the key for the portal ends, as the key itself says, and the same in words. Read when "
+    "the worker starts. Absent without a key, or for a key that does not say.",
+    ["portal", "setting", "ends"],
+)
+
+
+def show_key_ends(policies: Mapping[str, HostPolicy], settings: Settings) -> None:
+    """Set `lawc_fetch_key_end_timestamp_seconds` for each portal that asks for a key. Without a
+    usable key only that portal's source fails, so here it is a line in the log."""
+    for host, policy in policies.items():
+        if policy.bearer_setting is None:
+            continue
+        try:
+            key = portal_key(host, policy.bearer_setting, settings)
+        except PortalKeyError as error:
+            log.warning("%s", error, extra={"host": host})
+            continue
+        if (ends := key.ends) is None:
+            log.info(
+                "the key in %s does not say when it ends, so no alert comes before its end",
+                key.setting,
+                extra={"host": host},
+            )
+            continue
+        words = f"{ends.astimezone(AMSTERDAM):%-d %b %Y %H:%M %Z}"
+        KEY_END.labels(host, key.setting, words).set(ends.timestamp())
 
 
 async def show_closed(sessions: async_sessionmaker[AsyncSession], hosts: Iterable[str]) -> set[str]:

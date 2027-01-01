@@ -470,6 +470,7 @@ async def correct_expressions(
         blobstore=ReadOnlyBlobStore(env.blobstore),
         transport=StoredResponses(env.session_factory, source_id, env.blobstore, now),
         clock=VirtualClock(),  # no source to pace for
+        sends_nothing=True,
         fetch_state_store=NoFetchState(),
         fetch_metrics=FetchMetrics(CollectorRegistry()),  # never on /metrics
         extra_stats=plan.stats,

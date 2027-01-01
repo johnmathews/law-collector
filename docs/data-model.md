@@ -9,7 +9,7 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migrations `0001` and `0003` to `0013`. Migration `0002` adds the job queue's own tables
+> migrations `0001` and `0003` to `0014`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
 > which are not models; `0003` adds `staged_item`, where a run stages what it found
 > until [the pipeline](pipeline.md) judges and publishes it; `0004` adds `api_key` and
@@ -22,7 +22,7 @@
 > lets `fetch_state.last_outcome` hold `no_content`; `0008` adds `account`,
 > `account_session` and `login_attempt`, the web app's accounts, sessions and sign-in
 > attempts, and `api_key.account_id` ([web app](web-app.md)); `0011` adds `agent_step` and
-> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`. Why the model looks like this:
+> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`; `0014` adds `fetch_copy`. Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -225,6 +225,7 @@ database.
 | `run` | One collection run of a source | `kind`, `status`, `verdict` (below); `finished_at` set exactly when the status is not `running`; counts; `schema_versions` (declared version to document count, F15); `stats` |
 | `fetch_state` | Validators each URL last answered with, for conditional GETs | Key (`source_id`, `url`); `etag`, `last_modified` (header text), `raw_sha256`, `last_outcome`, `last_status` (100–599) |
 | `raw_snapshot` | Original bytes in Garage | Key `sha256` (lowercase hex); `blob_key` unique |
+| `fetch_copy` | What a portal answered to each request of a run that only keeps daily copies ([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)): `request_key` (the request in one form, [which](collectors.md#66-keeping-daily-copies-without-publishing-collect_only); not always as in `fetch_state.url`), `outcome`, `status` (NULL: no answer came), `raw_sha256` (the file; NULL when the answer has none), `media_type`, `fetched_at`, `final_url` (where a redirect ended; NULL without one) | Key (`run_id`, `request_hash`), the key's MD5, which Postgres computes: a request has one row in a run. `raw_sha256` a foreign key, so a file that a copy names keeps its row. About 310 bytes a row with its index, 0.5 GB for 1.6 million; runs that publish write none |
 | `work` | Jurisdiction, native key, type | (`source_id`, `native_id`) unique |
 | `identifier_alias` | Other identifiers per work | (`scheme`, `value`) unique; no shape check |
 | `expression` | Language, the four kinds of date, provenance | (`work_id`, `language`, `native_id`) unique; language a lowercase ISO 639 code; ends after starts |
@@ -264,6 +265,7 @@ can add or remove one in a single transaction):
 | `run.verdict` | `publishable` (healthy: publish), `quarantined` (failed health checks: publish nothing), `held` (too many documents changed: wait for review), `blocked` (the source refused us); NULL until judged |
 | `fetch_state.last_outcome` | `ok`, `not_modified`, `blocked`, `not_found`, `gone`, `throttled`, `no_content` (a 204 the host does not declare; `0007`), `error` |
 | `change_event.kind` | `added`, `modified`, `removed`, `renumbered`, `withdrawn` (payload: [change events](pipeline.md#6-change-events)) |
+| `fetch_copy.outcome` | as `fetch_state.last_outcome` |
 | `fetch_host_event.kind` | `known`, `set`, `trial_held`, `trial_ended`, `slowed`, `paused`, `resumed`, `closed`, `opened`, `note` |
 | `fetch_issue.outcome` | as `fetch_state.last_outcome` |
 | `staged_item.kind` | `document`, `withdrawal` |
@@ -315,11 +317,11 @@ pgvector is installed by migration `0001` and unused until M1.1.
 
 ## 10. Verification
 
-Verified on 2026-12-30 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
+Verified on 2027-01-01 against Postgres 17.12 (pgvector 1.0.0) in the local stack with
 `LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api tests/healer tests/webhooks tests/runs tests/accounts`, which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
-  database (through `0010`, the event `resumed`), with nothing left after the
+  database (through `0014`), with nothing left after the
   downgrade; `0004` down to `0003`, `0005` down to `0004`, `0006` down to `0005`,
   `0007` down to `0006`, `0008` down to `0007` (keeping the keys), `0009` down to
   `0008` and `0010` down to `0009` (a `resumed` event becomes a note), and back, with the dispatcher's one row in place and the
@@ -328,6 +330,9 @@ Verified on 2026-12-30 against Postgres 17.12 (pgvector 1.0.0) in the local stac
   (its lease, `consecutive_failures` and `paused_until`) and the partial index on a
   watch's pending deliveries; the models and the migrations in agreement, and every
   text-valued check allowing exactly its model enum's values (`test_db_migrations.py`)
+- `0014` down to `0013` and back, and `fetch_copy`: one row per request in a run, a better
+  answer replacing a worse one, and no row from a run that publishes
+  (`test_db_migrations.py`, `tests/runs/test_collect_only.py`)
 - `as_of` before, at and after each boundary of a future-dated EU consolidation and of
   an NL version closed later, the overlap rule and efficacy (`test_db_as_of.py`)
 - a tombstoned work left out of every read path (`test_db_tombstones.py`)

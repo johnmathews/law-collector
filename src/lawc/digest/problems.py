@@ -10,6 +10,7 @@ Resolved means that it works again:
   run that did the same work was (`collect.redoes`). When the tables cannot tell, it is not
   resolved, and the owner closes it with `lawc runs cancel`;
 - a daily run that never came: a later daily run was published;
+- a daily copy that is missing, of a source that publishes nothing yet: a later copy is complete;
 - a document that could not be collected: we have it now, in a version that we got after it
   failed. Grafana's alert about it ends at the
   next run without a new failure, which says nothing about the document;
@@ -33,12 +34,13 @@ from enum import StrEnum
 
 from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.db.models.healer import IncidentState
-from lawc.digest.commands import COMPOSE, backfill, close, correct, lawc, reread
+from lawc.digest.commands import COMPOSE, backfill, close, copy, correct, lawc, reread
 from lawc.digest.facts import (
     AMSTERDAM,
     SOME,
     AlertFact,
     ClosedPortal,
+    CopyFact,
     Facts,
     IncidentFact,
     MissedRun,
@@ -59,6 +61,7 @@ from lawc.health.causes import (
     cause,
 )
 from lawc.health.checks import Check
+from lawc.runs.copies import LATE_START, NOT_ENDED, OTHER_ROUTE
 
 SERVER = "Server"
 SLACK = timedelta(minutes=30)
@@ -355,7 +358,7 @@ def _advice(run: RunFact, facts: Facts, host: str | None) -> tuple[bool, str, st
     if family == "daily":
         again = "The next daily run tries again. To try now:"
         return True, again, lawc("run", run.source, "--defer")
-    if run.verdict is None and not run.again:
+    if run.verdict is None and not run.again and not run.reads_copy:
         return True, *(_unrecorded([run], facts) if run.met is None else _met(run, facts))
     if family == "correction":
         what = f"Run {run.overtaken_by} corrected documents since, so this one can no longer be "
@@ -366,6 +369,9 @@ def _advice(run: RunFact, facts: Facts, host: str | None) -> tuple[bool, str, st
     elif run.rereads is not None:
         what = f"It read the files of run {run.rereads}. To read them once more"
         command = reread(run.source, run.rereads, whole=run.whole)
+    elif run.reads_copy:
+        what = "It read a daily copy, and nothing reads that again by itself. To read it once more"
+        command = lawc("read-copies", run.source)
     elif not run.again:
         what = f"It is not recorded what run {run.id} had to collect. If you know, put its days in "
         what += "place of DATE"
@@ -483,9 +489,10 @@ def _cancelled(run: RunFact, facts: Facts, names: Mapping[str, str]) -> Problem 
 
 def _runs(facts: Facts, names: dict[str, str]) -> list[Problem]:
     found: list[Problem] = []
-    history = _History.of(facts.runs)
+    runs = [run for run in facts.runs if run.copy is None]  # the others: `_copies`
+    history = _History.of(runs)
     enabled = {source.key for source in facts.sources if source.enabled}
-    for run in facts.runs:
+    for run in runs:
         if run.published and not run.released:
             continue
         if run.status is RunStatus.CANCELLED:
@@ -591,7 +598,8 @@ def _run(
         and run.verdict is None
         and run.met is None
         and not daily
-        and not run.again,
+        and not run.again
+        and not run.reads_copy,
         in_order=ended is None
         and run.corrects
         and run.verdict is RunVerdict.HELD
@@ -623,7 +631,12 @@ def _other(runs: Sequence[RunFact], facts: Facts, *, daily: bool = False) -> lis
         if run.verdict is RunVerdict.HELD
         or (
             (daily or _family(run) != "daily")
-            and (run.verdict is not None or bool(run.again) or run.rereads is not None)
+            and (
+                run.verdict is not None
+                or bool(run.again)
+                or run.rereads is not None
+                or run.reads_copy
+            )
         )
     ]
 
@@ -781,7 +794,132 @@ def _together(problems: Iterable[Problem], facts: Facts) -> list[Problem]:
     return found
 
 
-def _missed(missed: MissedRun, names: dict[str, str], *, going: bool) -> Problem:
+_LACKS = {
+    OTHER_ROUTE: "it took a route that does not list everything",
+    LATE_START: "it was started from a later time than was due",
+}
+"""The reasons for which nothing goes on from a run: it could never be complete."""
+_FAILED = re.compile(r" failed \(.*\)$")
+"""The stages, which mean nothing to a person."""
+
+
+def _no_copy(run: RunFact, made: CopyFact, *, over: bool) -> str:
+    """Why a run gave no complete copy, as the end of a sentence about that copy."""
+    if run.status is RunStatus.CANCELLED:
+        return "was cancelled before it was done."
+    if run.status is not RunStatus.SUCCEEDED and not made.why:
+        return "was cut off before it was done, for example by a restart."
+    if run.status is not RunStatus.SUCCEEDED and run.unreachable:
+        return "stopped: the portal gave an error or did not answer."
+    if run.status is not RunStatus.SUCCEEDED:
+        return "stopped on an error before it was done."
+    reasons = [
+        _LACKS.get(why) or _FAILED.sub(" could not be collected", why)
+        for why in made.why
+        if why != NOT_ENDED
+    ]
+    return f"{'was' if over else 'is'} not complete{f': {_and(reasons)}' if reasons else ''}."
+
+
+def _copies(facts: Facts, names: Mapping[str, str]) -> list[Problem]:
+    """The daily copies that are missing (docs/collectors.md §6.6). The runs of a source since its
+    last complete copy are one line: one complete copy is what they all were to give."""
+    found: list[Problem] = []
+    for source in facts.sources:
+        runs = [run for run in facts.runs if run.source == source.key]
+        if not any(run.copy for run in runs):
+            continue
+        lacking: list[tuple[RunFact, CopyFact]] = []
+        whole: CopyFact | None = None
+        for run in sorted(runs, key=lambda run: run.id):
+            ended, how = None, ""
+            if run.copy is None:
+                if _family(run) == "daily" and not run.late and run.published is not None:
+                    ended, how = run.published, "A later run was published."
+            elif run.copy.complete:
+                ended, how, whole = run.ended, "A later copy is complete.", run.copy
+            elif whole is None or run.copy.day != whole.day:  # else that day has its copy
+                lacking.append((run, run.copy))
+                if run.closed is not None:
+                    ended, how = run.closed, f"Your reason: {run.closed_why}"
+            if ended is not None and lacking:
+                line = _copy_line(lacking, names)
+                closed = ended == run.closed
+                says = dict.fromkeys(line.says, ended)
+                found.append(
+                    replace(line, ended=ended, text=f"{line.text} {how}", says=says, closed=closed)
+                )
+            if ended is not None:
+                lacking = []
+        if lacking and (source.enabled or lacking[-1][0].ended > facts.since):
+            found.append(_open_copy(lacking, source, facts, names, first=whole is None))
+    return found
+
+
+def _copy_line(runs: Sequence[tuple[RunFact, CopyFact]], names: Mapping[str, str]) -> Problem:
+    """The line of these runs without a complete copy, as it is when that is over."""
+    newest, made = runs[-1]
+    times = f" ({len(runs)} times)" if len(runs) > 1 else ""
+    return Problem(
+        name=names[newest.source],
+        what=f"daily copy not complete{times}",
+        began=runs[0][0].ended,
+        text=f"It {_no_copy(newest, made, over=True)}",
+        source=newest.source,
+        runs=frozenset(run.id for run, _ in runs),
+        says={"daily copy missed": _ALWAYS},
+    )
+
+
+_TWO_STEPS = (
+    "We stopped asking this portal for documents after it refused. The first command shows why, "
+    "and how to start again. Then the second makes the copy:"
+)
+
+
+def _open_copy(
+    runs: Sequence[tuple[RunFact, CopyFact]],
+    source: SourceInfo,
+    facts: Facts,
+    names: Mapping[str, str],
+    *,
+    first: bool,
+) -> Problem:
+    """The same while no complete copy came. `first`: the source never had one. Such a copy can
+    take days, and goes on from what an earlier day got (`lawc.runs.collect_only`)."""
+    newest, made = runs[-1]
+    today = made.day == facts.at.astimezone(AMSTERDAM).date()
+    whose = "Today's copy" if today else f"The copy of {day_name(made.day)}"
+    why = f"{whose} {_no_copy(newest, made, over=False)}"
+    line = replace(
+        _copy_line(runs, names), what="no complete copy today" if today else "no complete copy"
+    )
+    goes_on = (today or first) and not any(reason in _LACKS for reason in made.why)
+    command = lawc("run", source.key, "--defer")
+    if first:
+        command = copy(source.key, goes_on_from=newest.id if goes_on and not today else None)
+    hosts = [portal.host for portal in facts.closed if portal.host in source.hosts]
+    if hosts:
+        return replace(
+            line,
+            needs=True,
+            text=f"{why} {_TWO_STEPS}",
+            command=f"{lawc('rates', 'show', hosts[0])}\n{command}",
+            hosts=frozenset(hosts[:1]),
+        )
+    if any(g.source == source.key and g.kind is not RunKind.BACKFILL for g in facts.going_on):
+        return replace(line, text=f"{why} Another run is going on now.")
+    then = "This starts today's copy:"
+    if goes_on:
+        then = "This goes on from it, and asks only for what is missing:"
+    lost = "What the portal changes before the next complete copy is lost."
+    needs = source.key in facts.scheduled
+    return replace(line, needs=needs, text=f"{why} {lost} {then}", command=command)
+
+
+def _missed(
+    missed: MissedRun, names: dict[str, str], *, going: bool, copies: bool = False
+) -> Problem:
     times = "" if missed.times == 1 else f" ({missed.times} times)"
     problem = Problem(
         name=names[missed.source],
@@ -789,10 +927,11 @@ def _missed(missed: MissedRun, names: dict[str, str], *, going: bool) -> Problem
         began=missed.due,
         ended=missed.ended,
         source=missed.source,
-        says={"source stale": _ALWAYS},
+        says={"source stale": _ALWAYS, "daily copy missed": _ALWAYS},
     )
     if problem.resolved:
-        return replace(problem, text="A later run was published.")
+        how = "A later copy is complete." if copies else "A later run was published."
+        return replace(problem, text=how)
     if going:
         return replace(problem, text="A run of this source is going on now.")
     text, command = "Is the worker running? To run it now:", lawc("run", missed.source, "--defer")
@@ -964,6 +1103,7 @@ GUIDE = (
 )
 """What to do about each alert, for those that no command answers."""
 PULLS = "https://github.com/johnmathews/law-collector/pulls"
+_HOW = "https://github.com/johnmathews/law-collector/blob/main/docs/operations.md"
 _NOW = ("run", "{source}", "--defer")
 _RATES = ("rates",)
 _TEXTS = ("check-texts", "{source}", "--open")
@@ -980,6 +1120,17 @@ RULES = {
         "the trial of a faster pace ended",
         "This shows how it went. You decide about the next step:",
         command=_RATES,
+    ),
+    "portal key ends soon": _Rule(
+        "our key for the portal ends soon",
+        "Without a new one the portal refuses us. Ask the portal for it, and put it in the "
+        "worker's settings. How:",
+        command=f"{_HOW}#23-a-portals-key",
+    ),
+    "daily copy missed": _Rule(
+        "no complete copy for more than a day",
+        "What the portal changed meanwhile is lost. To make today's copy now:",
+        command=_NOW,
     ),
     "portals not read": _Rule(
         "the worker does not say which portals are closed",
@@ -1063,7 +1214,6 @@ RULES = {
 }
 """What the alerts of deploy/grafana/alerts/ are called here. A test compares the two."""
 
-_HOW = "https://github.com/johnmathews/law-collector/blob/main/docs/operations.md"
 SERVER_RULES = {
     "Garage blocks unreachable": _Rule(
         "the stored files cannot be reached",
@@ -1219,8 +1369,10 @@ def problems(facts: Facts) -> list[Problem]:
     found = _together(_incidents(facts, _runs(facts, names)), facts)
     # A backfill that is going on does not do the work of a daily run.
     daily = {going.source for going in facts.going_on if going.kind is not RunKind.BACKFILL}
+    found += _copies(facts, names)
+    copying = {source.key for source in facts.sources if source.copies}
     found += [
-        _missed(missed, names, going=missed.source in daily)
+        _missed(missed, names, going=missed.source in daily, copies=missed.source in copying)
         for missed in facts.missed
         if missed.source in names
     ]

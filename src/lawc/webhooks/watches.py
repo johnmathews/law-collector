@@ -102,7 +102,7 @@ def checked_spec(body: WatchCreate, *, settings: Settings, registry: Registry) -
     """The checked watch, or WatchRequestError naming the field at fault.
 
     The URL goes through the guard deliveries use (`lawc.webhooks.targets`); the
-    jurisdiction and source must be ones the registry has. Work ids are checked against
+    jurisdiction and source must be ones that clients can see. Work ids are checked against
     the database by `check_watch_works`.
     """
     _no_nul("body.url", "url", body.url)
@@ -118,7 +118,8 @@ def checked_spec(body: WatchCreate, *, settings: Settings, registry: Registry) -
         ) from None
 
     jurisdiction = body.jurisdiction.strip().upper() if body.jurisdiction is not None else None
-    known = sorted({source.config.jurisdiction for source in registry})
+    public = registry.public()
+    known = sorted({source.config.jurisdiction for source in public})
     if jurisdiction is not None and jurisdiction not in known:
         raise WatchRequestError(
             "body.jurisdiction",
@@ -128,9 +129,9 @@ def checked_spec(body: WatchCreate, *, settings: Settings, registry: Registry) -
         )
     if body.source is not None:
         try:
-            registry.get(body.source)
+            public.get(body.source)
         except UnknownSourceError:
-            keys = sorted(source.key for source in registry)
+            keys = sorted(public.keys())
             raise WatchRequestError(
                 "body.source",
                 f"is not a source {PRODUCT} has",

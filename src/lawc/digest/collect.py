@@ -43,6 +43,7 @@ from lawc.digest.facts import (
     AlertFact,
     Alerts,
     ClosedPortal,
+    CopyFact,
     Facts,
     GoingOn,
     IncidentFact,
@@ -57,6 +58,7 @@ from lawc.digest.names import has_id, label, law_of, named
 from lawc.health.known_again import START_MOVED, UNPUBLISHED
 from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.close import CLOSED
+from lawc.runs.copies import COPIES, READ_COPIES, day_in
 from lawc.runs.failures import REFUSALS, TOO_LARGE, WEB_PAGE, too_large, tried_before
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.look_back import REMEMBER_LONGER
@@ -101,6 +103,7 @@ def source_infos(sources: Iterable[RegisteredSource]) -> tuple[SourceInfo, ...]:
             NAMES.get(source.key, source.config.about.name),
             tuple(host.lower() for host in source.config.hosts),
             source.config.enabled,
+            source.config.collect_only,
         )
         for source in sources
     )
@@ -134,6 +137,8 @@ async def _run_rows(
             Run.stats[CLOSED].label("closed"),
             or_(Run.stats.has_key(SHORT), Run.stats.has_key(START_MOVED)).label("lacks"),
             run_lock_held(Run.source_id).label("locked"),
+            Run.stats[COPIES].label("copies"),
+            Run.stats[READ_COPIES]["run"].as_integer().label("reads"),
         )
         .join(Source, Source.id == Run.source_id)
         .where(Source.key.in_(keys), Run.started_at <= at)
@@ -156,6 +161,14 @@ async def _releases(
         .group_by(ChangeEvent.run_id)
     )
     return {run_id: moment for run_id, moment in found if run_id is not None}
+
+
+def _copy(row: Row[*tuple[Any, ...]], source: RegisteredSource) -> CopyFact | None:
+    """What a run made that only keeps copies. One that was killed wrote no end: not complete."""
+    if row.copies is None:
+        return None
+    why = tuple(row.copies.get("why") or ())
+    return CopyFact(bool(row.copies.get("complete")), day_in(source, row.started_at), why)
 
 
 def _fact(row: Row[*tuple[Any, ...]], at: datetime, released_at: datetime | None) -> RunFact:
@@ -295,6 +308,16 @@ def redoes(later: Row[*tuple[Any, ...]], run: Row[*tuple[Any, ...]], routes: _Ro
     return bool(later.window[0] <= run.window[0] and later.window[-1] >= run.window[-1])
 
 
+def _redone(
+    row: Row[*tuple[Any, ...]], later: Iterable[Row[*tuple[Any, ...]]], routes: _Routes
+) -> tuple[int, ...]:
+    """The later backfills that did the work of this one. For one that read a copy, those that read
+    the same copy: its row names it from the start, also when the run was killed."""
+    if row.reads is not None:
+        return tuple(other.id for other in later if other.id > row.id and other.reads == row.reads)
+    return tuple(other.id for other in later if redoes(other, row, routes))
+
+
 def _again(row: Row[*tuple[Any, ...]], routes: _Routes, at: datetime) -> str:
     """What `lawc backfill` needs to do a backfill's work again."""
     if row.route is None or not (row.works or row.window):
@@ -327,13 +350,13 @@ def _work(row: Row[*tuple[Any, ...]], routes: _Routes) -> str:
 
 async def _runs(
     session: AsyncSession,
-    keys: Collection[str],
+    sources: Mapping[str, RegisteredSource],
     at: datetime,
     routes: Mapping[str, _Routes],
     *,
     live: bool,
 ) -> tuple[tuple[RunFact, ...], tuple[GoingOn, ...], Sequence[Row[*tuple[Any, ...]]]]:
-    rows = await _run_rows(session, keys, at)
+    rows = await _run_rows(session, sources, at)
     releases = await _releases(session, rows)
     ended: list[tuple[Row[*tuple[Any, ...]], RunFact]] = []
     going: list[GoingOn] = []
@@ -347,6 +370,7 @@ async def _runs(
             ended.append((row, stopped))
         elif goes_on or (
             row.verdict is None
+            and row.copies is None  # nothing publishes it
             and row.status is RunStatus.SUCCEEDED
             and at - row.finished_at < PUBLISHING
         ):
@@ -363,13 +387,14 @@ async def _runs(
         replace(
             fact,
             overtaken_by=overtaken.get(fact.id),
-            redone_by=tuple(r.id for r in backfills[row.key] if redoes(r, row, routes[row.key])),
+            reads_copy=row.reads is not None,
+            redone_by=_redone(row, backfills[row.key], routes[row.key]),
             met=_met(row.id, backfills[row.key], published) if row.route is None else None,
-            again=_again(row, routes[row.key], at),
+            again="" if row.reads is not None else _again(row, routes[row.key], at),
             work=_work(row, routes[row.key]),
         )
         if fact.kind is RunKind.BACKFILL and not fact.corrects
-        else replace(fact, overtaken_by=overtaken.get(fact.id))
+        else replace(fact, overtaken_by=overtaken.get(fact.id), copy=_copy(row, sources[row.key]))
         for row, fact in ended
     )
     return facts, tuple(going), rows
@@ -449,6 +474,12 @@ async def _missed(
             and run.kind in DAILY
             and run.published is not None
             and not run.late
+        }
+        # Of a source that only keeps copies, a complete one is all that a daily run can give.
+        published |= {
+            run.ended
+            for run in runs
+            if run.source == source.key and run.copy is not None and run.copy.complete
         }
         found += missed_runs(source.key, due, daily, published, at)
     return tuple(found), frozenset(firsts)
@@ -963,9 +994,12 @@ async def _as_the_tables_say(
 ) -> Alerts:
     """The alerts, where those about compared texts say what the tables say at this moment. Such an
     alert looks back ten minutes, so it would still ask the owner for what is done. When the
-    figures cannot be read, the alert decides."""
+    figures cannot be read, the alert decides. So it does for a source of which the worker gives
+    no figures (`show_sources`)."""
     found = list(alerts.found)
     for source in sources:
+        if not (source.config.enabled and source.config.is_public):
+            continue
         try:
             async with session.begin_nested():
                 figures = await open_text_figures(session, source)

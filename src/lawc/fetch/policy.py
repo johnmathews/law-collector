@@ -6,7 +6,10 @@ from typing import Self
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-_FROZEN = ConfigDict(frozen=True, extra="forbid")
+from lawc.config import PORTAL_KEYS
+
+# An error does not repeat what the file says: somebody may have put a key in it.
+_FROZEN = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
 
 class Timeouts(BaseModel):
@@ -62,6 +65,8 @@ class HostPolicy(BaseModel):
     - `max_concurrency` caps the requests in flight of one process.
     - `accept_statuses` lists statuses other than 200 that this host's API answers with
       real content. Empty by default: any other status is never success.
+    - `bearer_setting` names the setting that holds the host's key, never the key
+      (`lawc.fetch.keys`). Without it the host gets no `Authorization` header.
     - The User-Agent is the fetch layer's own and cannot be set here.
     """
 
@@ -74,6 +79,7 @@ class HostPolicy(BaseModel):
     ceiling_per_minute: int | None = Field(default=None, ge=1)
     max_concurrency: int = Field(default=2, ge=1)
     default_headers: dict[str, str] = Field(default_factory=dict)
+    bearer_setting: str | None = None
     accept_statuses: frozenset[int] = frozenset()
     max_body_bytes: int = Field(default=512 * 1024 * 1024, ge=1)
     timeouts: Timeouts = Timeouts()
@@ -89,7 +95,22 @@ class HostPolicy(BaseModel):
         if "accept" in names:
             msg = "set the Accept header with the `accept` field, not default_headers"
             raise ValueError(msg)
+        if "authorization" in names:
+            msg = "name the setting that holds the key with `bearer_setting`, not default_headers"
+            raise ValueError(msg)
         return headers
+
+    @field_validator("bearer_setting")
+    @classmethod
+    def _a_portals_key(cls, name: str | None) -> str | None:
+        if name is not None and name not in PORTAL_KEYS:
+            known = ", ".join(sorted(PORTAL_KEYS))
+            msg = (
+                f"bearer_setting names the setting that holds the key, one of: {known}. Never put "
+                "the key itself here"
+            )
+            raise ValueError(msg)
+        return name
 
     @field_validator("accept_statuses")
     @classmethod

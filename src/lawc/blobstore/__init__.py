@@ -1,8 +1,8 @@
 """Raw snapshot store: every downloaded file, kept under the SHA-256 of its bytes.
 
 Keys are `sha256/ab/cd/<hash>` (ADR-0004). A write is skipped when the key exists, and
-nothing in this package overwrites or deletes an object. Callers depend on the
-`BlobStore` protocol; `S3BlobStore` talks to Garage (or any S3 API) and
+nothing in this package deletes an object, or overwrites one that is whole. Callers depend
+on the `BlobStore` protocol; `S3BlobStore` talks to Garage (or any S3 API) and
 `InMemoryBlobStore` is the fake for tests.
 """
 

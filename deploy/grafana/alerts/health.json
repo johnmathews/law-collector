@@ -1088,6 +1088,91 @@
           }
         },
         {
+          "uid": "lawc-source-copy-missed",
+          "title": "law-collector: daily copy missed",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "(time() - (max by (source) (max_over_time(lawc_source_last_copy_timestamp_seconds[10m])) or max by (source) (max_over_time(lawc_source_copies_since_timestamp_seconds[10m])))) / 3600",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        30
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: no complete copy for {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} h (limit 30 h). We only keep daily copies of this source, and its portal does not serve an earlier day again: what it changes before the next copy is lost. Today, run `lawc run {{ $labels.source }}`: it goes on from today's run, and says what is missing",
+            "description": "Hours since the source's last complete copy ended (lawc_source_last_copy_timestamp_seconds), or before its first one since its first run started (lawc_source_copies_since_timestamp_seconds). A copy is not complete when a request got no answer, a document failed or the run was cut short. The worker tries an incomplete one again on the same day, three times at most, so this comes after its last try. A first copy that takes more than 30 hours raises it once. It resolves with the next complete copy. law-collector docs/operations.md section 2.4."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
           "uid": "lawc-health-web-pages",
           "title": "law-collector: web page in place of a document",
           "condition": "T",
@@ -1585,6 +1670,91 @@
           },
           "notification_settings": {
             "receiver": "Pushover"
+          }
+        },
+        {
+          "uid": "lawc-fetch-key-ends",
+          "title": "law-collector: portal key ends soon",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "(max by (portal, setting, ends) (max_over_time(lawc_fetch_key_end_timestamp_seconds[10m])) - time()) / 86400",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        14
+                      ],
+                      "type": "lt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.portal }}: our key for this portal ends on {{ $labels.ends }}. After that the portal refuses us, and its source gets nothing new. Ask the portal for a new key, put it in {{ $labels.setting }}, and recreate the worker",
+            "description": "lawc_fetch_key_end_timestamp_seconds is the end that the key itself states, read when the worker starts. Fires from 14 days before the end, also after it, and resolves ten minutes after the worker started with a key that ends later. law-collector docs/operations.md section 2.3."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "portal"
+            ]
           }
         },
         {

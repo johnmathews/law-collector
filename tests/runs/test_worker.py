@@ -12,6 +12,7 @@ import shutil
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -21,6 +22,7 @@ from alembic import command
 from alembic.config import Config
 from procrastinate.jobs import Status
 from prometheus_client import REGISTRY, CollectorRegistry
+from pydantic import SecretStr
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -49,7 +51,7 @@ from lawc.healer.incidents import (
 from lawc.health.metrics import LAST_GOOD, restore_verdicts
 from lawc.runs import worker as worker_module
 from lawc.runs.jobs import STALLED_TASK, conninfo_from_url, create_app
-from lawc.runs.rates_metrics import PORTALS_READ
+from lawc.runs.rates_metrics import KEY_END, PORTALS_READ
 from lawc.runs.source_metrics import COUNT_TIMEOUT_MS, DOCUMENT_COUNTS
 from lawc.runs.worker import QueueSchemaMissingError, queue_workers, wait_for_queue_schema
 
@@ -382,6 +384,38 @@ async def test_the_worker_restores_the_last_good_gauge_of_its_enabled_sources(
     assert REGISTRY.get_sample_value(LAST_GOOD, {"source": key}) == finished.timestamp()
     # A disabled source is not scheduled: a gauge for it would only grow stale and alert.
     assert REGISTRY.get_sample_value(LAST_GOOD, {"source": f"{key}_off"}) is None
+
+
+@pytest.mark.parametrize("read", [False, True], ids=["hidden", "its copies are read"])
+async def test_a_source_that_only_keeps_copies_has_no_gauge_about_published_runs(
+    read: bool,
+    fresh_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    toy: RegisteredSource,
+) -> None:
+    """It published once, and was switched to copies: the age of that run and its verdict would
+    raise "source stale" and "run held" for as long as it only keeps copies."""
+    key = f"copied_{uuid.uuid4().hex[:8]}"  # this process's gauges are shared
+    made = _toy_copy(toy.path, tmp_path / key, key, enabled=True)
+    changes = {"collect_only": True, "read_copies": read}
+    copied = replace(made, config=made.config.model_copy(update=changes))
+    finished = datetime(2026, 12, 14, 4, 40, 7, tzinfo=UTC)
+    await _published_run(fresh_database_url, key, finished)
+
+    async def schema_ready(conninfo: str) -> None:
+        return None
+
+    monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: _NoWorkers())
+    monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
+    settings = Settings(
+        _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
+    )
+    await worker_module.run_worker(settings, Registry([copied]), wait=False)
+
+    assert REGISTRY.get_sample_value(LAST_GOOD, {"source": key}) is None
+    labels = {"source": key, "verdict": RunVerdict.PUBLISHABLE.value}
+    assert REGISTRY.get_sample_value(VERDICT, labels) is None
 
 
 PRODUCTION = {
@@ -1138,6 +1172,47 @@ async def test_the_worker_reads_every_registered_source_at_its_start(
     }
     assert about == {key, f"{key}_off"}
     assert REGISTRY.get_sample_value("lawc_source_counted_timestamp_seconds") is not None
+
+
+@pytest.mark.parametrize("key", ["", "MADE UP KEY", "x.eyJleHAiOjE4MDAwMDAwMDB9.x"])
+async def test_the_worker_starts_with_and_without_a_portals_key(
+    fresh_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    toy: RegisteredSource,
+    key: str,
+) -> None:
+    hosts = {
+        host: policy.model_copy(update={"bearer_setting": "uk_fca_handbook_api_key"})
+        for host, policy in toy.config.hosts.items()
+    }
+    keyed = replace(toy, config=toy.config.model_copy(update={"hosts": hosts}))
+    labels = {
+        "portal": "toy.example.test",
+        "setting": "LAWC_UK_FCA_HANDBOOK_API_KEY",
+        "ends": "15 Jan 2027 09:00 CET",
+    }
+    waited: list[float | None] = []
+
+    async def schema_ready(conninfo: str) -> None:  # the database can be away for long here
+        waited.append(REGISTRY.get_sample_value("lawc_fetch_key_end_timestamp_seconds", labels))
+
+    monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: _NoWorkers())
+    monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
+    settings = Settings(
+        _env_file=None,
+        env="local",
+        database_url=fresh_database_url,
+        metrics_port=0,
+        uk_fca_handbook_api_key=SecretStr(key),
+    )
+    try:
+        await worker_module.run_worker(settings, Registry([keyed]), wait=False)
+    finally:
+        KEY_END.clear()
+    usable = key.startswith("x.")
+    assert waited == [1_800_000_000 if usable else None]
+    assert ("no request went to toy.example.test" in caplog.text) is not usable
 
 
 async def test_a_reading_of_the_sources_that_fails_is_logged_once(

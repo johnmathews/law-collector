@@ -29,7 +29,9 @@ from pydantic import (
 from lawc.collectors.base import REQUIRED_FIELD_PATHS
 from lawc.fetch import HostPolicy
 
-_STRICT = ConfigDict(frozen=True, extra="forbid")
+# The outermost model decides whether an error repeats what the file says: it does not
+# (`lawc.fetch.policy`).
+_STRICT = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 SOURCE_KEY_PATTERN = r"^[a-z][a-z0-9_]*$"
 OTHER_TYPE = "other"
 """What the dashboards call every work type that `about.types` does not name."""
@@ -180,8 +182,15 @@ class SourceConfig(BaseModel):
     name: str = Field(min_length=1)
     jurisdiction: str = Field(min_length=1)
     enabled: bool = True
+    collect_only: bool = False
+    """The source's runs keep each day's answers and publish nothing (`lawc.runs.collect_only`),
+    so it may come without a reader. Clients do not see it (`is_public`)."""
+    read_copies: bool = False
+    """Only beside `collect_only`: its copies are being read and published (`lawc read-copies`), so
+    clients see it. Its daily runs still only keep copies."""
     description: str | None = None
-    schema_versions: tuple[str, ...] = Field(min_length=1)
+    schema_versions: tuple[str, ...]
+    """What `parse` understands. Empty only for a source that is not read yet."""
     refused_schema_versions: tuple[str, ...] = ()
     """Versions the collector names but refuses on purpose: `parse` raises for them, so a
     file counts as a parse failure, not as drift. Each needs a `parse_error` fixture
@@ -208,6 +217,32 @@ class SourceConfig(BaseModel):
             msg = f"host names must be lowercase: {', '.join(upper)}"
             raise ValueError(msg)
         return hosts
+
+    @property
+    def is_public(self) -> bool:
+        """Whether documents of it are published, by its daily runs or by reading its copies: it
+        has a reader and fixtures, and clients see it. `collect_only` says what a daily run does."""
+        return not self.collect_only or self.read_copies
+
+    @model_validator(mode="after")
+    def _copies_are_kept_before_they_are_read(self) -> Self:
+        if self.read_copies and not self.collect_only:
+            msg = (
+                "read_copies = true is only for a source with collect_only = true: one that "
+                "publishes what it collects keeps no copies. Take both lines away together"
+            )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _a_source_that_publishes_is_read(self) -> Self:
+        if not self.schema_versions and self.is_public:
+            msg = (
+                "schema_versions is empty: name each file format that the reader understands. Only "
+                "a source with collect_only = true and without read_copies can come without"
+            )
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _refused_versions_are_not_declared(self) -> Self:

@@ -206,6 +206,42 @@ def test_the_model_validates_dicts_too() -> None:
 # --- refused schema versions (W43) ------------------------------------------------------ #
 
 
+def test_a_source_publishes_unless_it_says_that_it_only_keeps_copies(tmp_path: Path) -> None:
+    assert load_source_config(write(tmp_path, VALID)).collect_only is False
+    only = VALID.replace('name = "Demo source"', 'name = "Demo source"\ncollect_only = true')
+    assert load_source_config(write(tmp_path, only)).collect_only is True
+
+
+def test_only_a_source_without_a_reader_may_name_no_schema_version(tmp_path: Path) -> None:
+    empty = VALID.replace('schema_versions = ["demo-1"]', "schema_versions = []")
+    with pytest.raises(SourceConfigError, match=r"schema_versions is empty.*collect_only = true"):
+        load_source_config(write(tmp_path, empty))
+    config = load_source_config(write(tmp_path, "collect_only = true\n" + empty))
+    assert config.schema_versions == ()
+
+
+def test_copies_are_read_only_of_a_source_that_keeps_them_and_has_a_reader(tmp_path: Path) -> None:
+    with pytest.raises(SourceConfigError, match=r"read_copies = true.*collect_only = true"):
+        load_source_config(write(tmp_path, "read_copies = true\n" + VALID))
+    both = "collect_only = true\nread_copies = true\n"
+    assert load_source_config(write(tmp_path, both + VALID)).read_copies is True
+    empty = VALID.replace('schema_versions = ["demo-1"]', "schema_versions = []")
+    with pytest.raises(SourceConfigError, match="schema_versions is empty"):
+        load_source_config(write(tmp_path, both + empty))
+
+
+@pytest.mark.parametrize(
+    ("collect_only", "read_copies", "public"),
+    [(False, False, True), (True, False, False), (True, True, True)],
+)
+def test_clients_see_a_source_that_publishes_in_any_way(
+    tmp_path: Path, collect_only: bool, read_copies: bool, public: bool
+) -> None:
+    config = load_source_config(write(tmp_path, VALID))
+    changes = {"collect_only": collect_only, "read_copies": read_copies}
+    assert config.model_copy(update=changes).is_public is public
+
+
 def test_refused_schema_versions_default_to_none_and_load(tmp_path: Path) -> None:
     assert load_source_config(write(tmp_path, VALID)).refused_schema_versions == ()
     text = VALID.replace(
@@ -293,3 +329,17 @@ def test_every_type_that_nl_op_and_eu_cellar_can_give_has_a_name() -> None:
     }
     for key, types in given.items():
         assert set(registry.get(key).config.about.types) == types, key
+
+
+def test_a_host_names_the_setting_of_its_key_and_never_the_key(tmp_path: Path) -> None:
+    keyed = VALID.replace(
+        "accept_statuses = [203]",
+        'accept_statuses = [203]\nbearer_setting = "uk_fca_handbook_api_key"',
+    )
+    policy = load_source_config(write(tmp_path, keyed)).host_policies()["api.example.test"]
+    assert policy.bearer_setting == "uk_fca_handbook_api_key"
+    for wrong in ("MADE-UP-KEY-0123456789", "s3_secret_access_key"):
+        text = keyed.replace("uk_fca_handbook_api_key", wrong)
+        with pytest.raises(SourceConfigError, match="bearer_setting") as caught:
+            load_source_config(write(tmp_path, text))
+        assert wrong not in str(caught.value)

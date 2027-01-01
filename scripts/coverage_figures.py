@@ -73,6 +73,7 @@ class CodeCounts:
     checks: int
     tests: int
     enabled: frozenset[str]
+    """The sources whose daily runs publish: not those that only keep copies."""
 
 
 def count_code(files: Mapping[str, str]) -> CodeCounts:
@@ -98,8 +99,10 @@ def count_code(files: Mapping[str, str]) -> CodeCounts:
                 if isinstance(node, ast.ClassDef) and node.name == "Check"
                 for statement in node.body
             )
-        elif (match := SOURCE_TOML.fullmatch(path)) and tomllib.loads(text).get("enabled"):
-            enabled.add(match.group(1))
+        elif match := SOURCE_TOML.fullmatch(path):
+            config = tomllib.loads(text)
+            if config.get("enabled") and not config.get("collect_only"):
+                enabled.add(match.group(1))
     return CodeCounts(fields, checks, tests, frozenset(enabled))
 
 

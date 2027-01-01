@@ -28,6 +28,13 @@ def backfill(arguments: str) -> str:
     return f"{COMPOSE} run --detach worker backfill {arguments}"
 
 
+def copy(source: str, *, goes_on_from: int | None = None) -> str:
+    """A first copy of a source that only keeps daily copies. It can take days, and the worker
+    makes one run at a time: so beside it."""
+    words = ["run", source, *(["--reuse-run", str(goes_on_from)] if goes_on_from else [])]
+    return f"{COMPOSE} run --detach worker {shlex.join(words)}"
+
+
 def correct(source: str) -> str:
     """A correction of the documents that `documents.txt` names."""
     return (

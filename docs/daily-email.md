@@ -24,7 +24,8 @@ The owner picked this layout from two mockups on 2026-12-31. From top to bottom:
    period, with its time zone, and which days had no email.
 2. **A board** with a line for each source and one for the server. Green is good, grey is waiting or not
    daily yet, red needs the owner. Red lines are last. When today's run of a source was published, its red line
-   says that too: "Published 07:47. 1 thing needs you". Else it names the oldest problem.
+   says that too: "Published 07:47. 1 thing needs you". Else it names the oldest problem. A source that only keeps
+   daily copies reads "Copied, not published (06:36)", and its red line names the oldest problem.
 3. **Needs you:** at most three problems, each with what to do: a command or a link. The commands are typed on
    the server, in the app's folder, and are whole: short ones run in the worker, and long collections in a
    container of their own, as in [operations §2](operations.md#2-deploying-and-upgrading). That container has no
@@ -122,7 +123,8 @@ when it tells that one too.
 | A second reading of stored files (`lawc reparse --run`) that was not published | the run that it reads is resolved: both are one line. When that run was published itself: a later second reading of it is published | yes |
 | A correction that was held or rejected | it is released | yes |
 | A portal that refused a daily run | a later daily run is published | while the portal is closed |
-| A daily run that did not start within 30 minutes | a later one is published | yes |
+| A daily run that did not start within 30 minutes | a later one is published, or its copy is complete | yes |
+| A daily copy of a source that only keeps copies: not complete, failed, cut off or cancelled | a later copy is complete, or a later daily run is published | yes, unless another daily run is going on or the source is not collected daily |
 | A document, or a newer version of one, that a published run could not collect | we have it: downloaded after it failed, or its file read again. A correction reads the version we had, so it does not count | no |
 | An incident | it is healed | when the repair agent proposed a fix, gave up or is off |
 | Any other alert | it stops | as its rule says (`RULES` in `problems.py`) |
@@ -149,6 +151,11 @@ when it tells that one too.
   which nothing was published.
 - **A one-time collection that is going on** resolves nothing yet: what it collects is stored when it ends. The
   command to start another is there, to use when that one has ended.
+- **A source that only keeps daily copies** ([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only))
+  publishes nothing, so a complete copy has no line. All runs since the last complete copy are one line: why the newest
+  is not complete, and the command that goes on from it. Before the first complete copy that command has a container of
+  its own, as a first copy can take days. A run that fails on a day that has its copy already has no line. Reading a copy
+  later is a one-time collection, and `lawc read-copies` does it again.
 - **A source that is not collected daily** never needs the owner for a daily run that failed.
 - **A source that is switched off** has its open runs in the email of the next day only, also one that is held.
 - **Every missing document stays in** until it arrives. Those of a source are one problem, with a line for each of

@@ -37,6 +37,7 @@ article level, and serves them through a paid API. The global rules in
 | `uv run lawc compare <key> --route R` | compare a route's list with the published documents, read-only (`docs/sources/eu-cellar.md` §4.4) |
 | `uv run lawc check-texts <key> DOCUMENT ...` or `--open` | compare published texts with their stored files a second time (`docs/health.md` §9) |
 | `uv run lawc reparse <key> --expressions FILE` | read published documents again from their stored files, as a run that is always held (`docs/collectors.md` §6.4) |
+| `uv run lawc read-copies <key> [--day D]` | read a day's copies of a `collect_only` source with its reader, and publish them (`docs/collectors.md` §6.7) |
 | `uv run lawc rates [show\|set\|close\|open\|resume\|note]` | each portal's request rate, and changing it while runs collect (`docs/operations.md` §2.1) |
 | `uv run lawc agent list` / `agent show <n> [--full] [--patch]` | the repair agent's sessions: outcome, cost, every step (`docs/repair-agent.md` §7.1) |
 | `uv run lawc replay <key> [--update]` | re-parse a source's golden fixtures and compare every field |

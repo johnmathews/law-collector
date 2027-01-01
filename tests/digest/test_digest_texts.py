@@ -143,6 +143,17 @@ async def test_an_old_day_and_a_silent_grafana_are_left_as_they_are(eu: Texts) -
     assert SAYS[CheckState.FAILED] not in await eu.said(gap="Grafana did not answer")
 
 
+@pytest.mark.parametrize("config", [{"enabled": False}, {"collect_only": True}])
+async def test_a_source_without_figures_in_the_metrics_keeps_its_alerts(
+    eu: Texts, config: dict[str, bool]
+) -> None:
+    """The worker gives the figures of a source that is switched on and public, and of no other."""
+    eu.source = replace(eu.source, config=eu.source.config.model_copy(update=config))
+    assert "[Unresolved]" in await eu.said(firing(CheckState.FAILED))  # though the figure is 0
+    await eu.found(CheckState.FAILED)
+    assert SAYS[CheckState.FAILED] not in await eu.said()
+
+
 async def test_a_source_that_compares_nothing_keeps_its_alert(
     sessions: Sessions, source: RegisteredSource
 ) -> None:

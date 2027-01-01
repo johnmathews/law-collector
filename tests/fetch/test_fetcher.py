@@ -25,8 +25,8 @@ import pytest
 from prometheus_client import CollectorRegistry
 
 from lawc.blobstore import InMemoryBlobStore, StoredBlob, sha256_hex
+from lawc.config import get_settings
 from lawc.fetch import (
-    USER_AGENT,
     ExpectedDigests,
     Fetcher,
     FetchMetrics,
@@ -38,6 +38,7 @@ from lawc.fetch import (
     ManualClock,
     PriorSnapshot,
     RetryPolicy,
+    user_agent,
 )
 from lawc.fetch import fetcher as fetcher_module
 from lawc.fetch.errors import HostClosedError, PauseTooLongError
@@ -197,10 +198,8 @@ async def test_sends_the_honest_user_agent_and_the_hosts_accept_header() -> None
     async with h.fetcher:
         await h.fetcher.fetch(SRU_URL)
     sent = h.calls[0].headers
-    assert sent["user-agent"] == USER_AGENT
-    assert "law-collector" in USER_AGENT
-    assert "https://github.com/johnmathews/law-collector" in USER_AGENT
-    assert "@" not in USER_AGENT
+    assert sent["user-agent"] == user_agent(get_settings())
+    assert sent["user-agent"].startswith("Constanto/")
     assert sent["accept"] == "application/xml"
     assert sent["accept-language"] == "nl"
 
@@ -969,6 +968,15 @@ async def test_a_body_over_the_limit_is_an_error_and_is_not_stored() -> None:
     assert "10 bytes" in result.reason
     assert result.body is None
     assert h.store.writes == 0
+
+
+async def test_a_body_over_the_limit_is_not_asked_for_again_whatever_its_status() -> None:
+    """A 503 is tried again, but not one that is too large: that is so each time."""
+    h = Harness(respond(503, b"x" * 11), {SRU: fast("*/*", max_body_bytes=10)})
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert (len(h.calls), result.attempts) == (1, 1)
+    assert "10 bytes" in result.reason
 
 
 async def test_metrics_per_host_status_class_and_outcome() -> None:

@@ -559,7 +559,7 @@ def jurisdiction_filter(context: ApiContext, value: str | None) -> str | None:
     if value is None:
         return None
     code = value.upper()
-    known = sorted({source.config.jurisdiction for source in context.registry})
+    known = sorted({source.config.jurisdiction for source in context.registry.public()})
     if code not in known:
         invalid(
             "query.jurisdiction",
@@ -574,7 +574,7 @@ def source_filter(context: ApiContext, value: str | None) -> str | None:
     """A `source` filter; a 422 for a key that is not a source."""
     if value is None:
         return None
-    known = sorted(context.registry.keys())
+    known = sorted(context.registry.public().keys())
     if value not in known:
         invalid(
             "query.source",

@@ -158,7 +158,27 @@ def _red(found: Sequence[Problem], at: datetime) -> str:
     """The oldest thing that needs the owner, and how many more there are."""
     oldest = min(found, key=lambda problem: problem.began)
     more = f", and {len(found) - 1} more" if len(found) > 1 else ""
-    return f"{_capital(without_ids(oldest.what))} since {clock(oldest.began, at)}{more}"
+    what = oldest.what.removesuffix(" today")  # the time says since when
+    return f"{_capital(without_ids(what))} since {clock(oldest.began, at)}{more}"
+
+
+def _copied(source: SourceInfo, facts: Facts, still: str, *, wrong: bool) -> Line:
+    """A source whose daily runs only keep copies. What a reading of them published is not today's
+    copy, so it is not told here."""
+    ends = [
+        run.ended
+        for run in facts.runs
+        if run.source == source.key and run.copy is not None and run.copy.complete
+    ]
+    last = max(ends, default=None)
+    if last is not None and last > day_before(facts.at) and not wrong:
+        said = f"Copied, not published ({clock(last, facts.at)})"
+        return Line(State.OK, source.name, f"{said}, next run {still}" if still else said)
+    if still:
+        return Line(State.NONE, source.name, _capital(still))
+    if last is None:
+        return Line(State.NONE, source.name, "No complete copy yet")
+    return Line(State.NONE, source.name, f"Last copied {clock(last, facts.at)}, not published")
 
 
 def _source(source: SourceInfo, facts: Facts, found: Iterable[Problem]) -> Line:
@@ -180,6 +200,10 @@ def _source(source: SourceInfo, facts: Facts, found: Iterable[Problem]) -> Line:
         for daily in (True, False)
     }
     wrong = any(problem.daily and not problem.resolved for problem in about)
+    if source.copies:
+        if acting:
+            return Line(State.ACT, source.name, _red(acting, facts.at))
+        return _copied(source, facts, still, wrong=wrong)
     last = max(ends[True], default=None)
     # Always a day: after days without an email the period is longer, and a run of days ago is
     # not good news.

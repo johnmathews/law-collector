@@ -6,9 +6,12 @@ which lists them: the web app's `app.name` and page title, the design system, an
 
 The project itself is still called law-collector, and so are the identifiers that machines
 and other people's configurations depend on: the `lawc` package, the authentication realm
-(`lawc.api.auth.REALM`), the User-Agents, the metrics, the image and the repository.
+(`lawc.api.auth.REALM`), the User-Agents of the webhooks and of the calls to GitHub, Grafana and
+the mail service, the metrics, the image and the repository. The portals that the project
+collects from see the product's name and site (`lawc.fetch.identity`).
 """
 
 from typing import Final
 
 PRODUCT: Final = "Constanto"
+SITE: Final = "https://constanto.eu"

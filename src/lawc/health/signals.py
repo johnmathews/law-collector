@@ -116,9 +116,10 @@ class Signals:
     """How many works had a document that failed to parse; None for a run that did not count."""
     outcomes_by_host: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
     stopped: str | None = None
-    """Why a run ended early through no fault of its collector: `lock`, `database` or `pause`."""
+    """Why a run ended early through no fault of its collector: `lock`, `database`, `pause` or
+    `key`."""
     stopped_host: str | None = None
-    """The host that asked for the pause; None for the other two."""
+    """The host that asked for the pause; None for the others."""
     fetch_reason: str | None = None
     """The most frequent reason of the named downloads that failed."""
     web_pages: int = 0

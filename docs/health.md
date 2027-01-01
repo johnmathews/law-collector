@@ -45,7 +45,7 @@ applying the run; nothing is fetched again.
 | Unverified rate | `run.stats["unverified"]` | documents kept as `unverified` / `run.fetched_count`: their source declared a size and hash that both differ from the file it serves, a stale record ([fetch layer §4.1](fetch-layer.md#41-declared-hashes-and-integrity)). They were fetched, so they are not fetch failures |
 | Status-class mix | `run.stats["fetch_outcomes"]` | fetch-layer outcomes counted: `ok`, `not_modified`, `no_content`, `blocked`, `not_found`, `gone`, `throttled`, `error` |
 | Blocked | `fetch_outcomes["blocked"]` | requests refused by a bot check, a login page, or a 401, 402 or 403 |
-| Stopped | `run.stats["stopped"]` | the run ended early through no fault of its collector: it lost its run lock (`lock`), Postgres stayed away (`database`), or a portal asked for too long a wait (`pause`, with the portal in `stopped_host`) |
+| Stopped | `run.stats["stopped"]` | the run ended early through no fault of its collector: it lost its run lock (`lock`), Postgres stayed away (`database`), a portal asked for too long a wait (`pause`, with the portal in `stopped_host`), or a portal's key is missing or is no key (`key`) |
 | Schema-version change | `run.stats["schema_drift"]` | files declaring a version that `source.toml` does not list (F15) |
 | Share of documents changed | `RunReview.changes` | works changed or withdrawn ÷ works published before the run (W6's share) |
 
@@ -234,7 +234,7 @@ the evaluator's verdict is stored (section 7.1).
 | `publishable` | a daily run that is short because known documents are missing, or that found nothing on a weekday (section 4), without a request that ended refused or with a 429 | `retry`: once, after three hours |
 | `held` | too much changed at once, too many unverified documents, or a correction of published documents | `await_release`: the owner reviews it and runs `lawc release` |
 | `blocked` | a bot check, a login page, or a 401, 402 or 403 | `back_off_and_alert` |
-| `quarantined` | transient: the failures are network errors, 5xx or 429, or the run was stopped (`lock`, `database`, `pause`) | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
+| `quarantined` | transient: the failures are network errors, 5xx or 429, or the run was stopped (`lock`, `database`, `pause`, `key`) | `quarantine`, `retry`; the triage job turns a second one into a fallback past the failing host (below) |
 | `quarantined` | drift: anything else (parse failures, blank fields, schema drift, a volume below the floor, 404s, a collector error) | `quarantine`, `try_fallback_route`, `open_incident` |
 
 A failure counts as transient when the run's `error` and `throttled` fetch outcomes
@@ -444,7 +444,7 @@ seconds, for every registered source, scheduled or not:
 
 | Metric | Labels | Value |
 | --- | --- | --- |
-| `lawc_source_state` | `source`, `runs`, `state`, `check` | 1. `runs`: `daily at 06:30`, `on a schedule` or `by hand`. `state` of the latest judged run: `published`, `held`, `rejected`, `refused`, or `none` yet. `check`: the check that decided |
+| `lawc_source_state` | `source`, `runs`, `state`, `check` | 1. `runs`: `daily at 06:30`, `on a schedule` or `by hand`; for a source that only keeps copies `copied at 06:30`, `copied on a schedule` or `copied by hand`, so that no panel calls it late. `state` of the latest judged run: `published`, `held`, `rejected`, `refused`, or `none` yet. `check`: the check that decided |
 | `lawc_source_state_run_id` | `source` | the id of that run |
 | `lawc_source_last_published_timestamp_seconds` | `source` | when the latest published run finished, of any kind |
 | `lawc_source_last_daily_timestamp_seconds` | `source` | when the latest published *daily* run finished; a run by hand does not count |
@@ -461,7 +461,11 @@ seconds, for every registered source, scheduled or not:
 | `lawc_source_uncompared_texts` | `source` | live texts of published runs of which the comparison failed and that are not settled, with the rows that could not be written |
 | `lawc_source_unread_texts` | `source` | live texts of published runs whose file nothing read a second time, as it is too large or not Formex, and that nobody compared by hand. No alert reads it; `lawc check-texts <source> --not-checked` names them |
 | `lawc_source_unknown_names` | `source` | marks and elements in the files of published runs that today's code does not know. A run keeps 50 names at most |
-| `lawc_run_documents` | `source`, `kind` | what a run that is collecting or being published has staged so far |
+| `lawc_source_last_copy_timestamp_seconds` | `source` | only for a source that keeps daily copies and publishes nothing ([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)): when its last complete copy ended; absent before the first |
+| `lawc_source_copies_since_timestamp_seconds` | `source` | the same, until its first complete copy: when the first of these runs started |
+| `lawc_source_copy_failed_requests` | `source` | the same: requests without an answer in its newest run that ended (a killed run counts nothing) |
+| `lawc_source_copies` | `source`, `figure`, `day` | the same, of the runs that ended that day: `requests` (rows of `fetch_copy`) and `new_bytes` (the size of the files that we did not have yet) |
+| `lawc_run_documents` | `source`, `kind` | what a run that is collecting or being published has staged so far; for a run that keeps copies, its answers |
 | `lawc_run_started_timestamp_seconds` | `source`, `kind` | when that run started |
 | `lawc_fetch_host_requests` | `portal`, `day` | requests to the portal, from every process |
 | `lawc_fetch_host_asked_timestamp_seconds` | `portal` | when a request last went out; absent if none ever did |
@@ -511,8 +515,12 @@ seconds, for every registered source, scheduled or not:
   without documents has no series.
 
 - **Alerts read only eight of the last nine of `lawc_source_`** in the first table, from `start` to `unknown_names`
-  (a test checks): none reads `unread_texts`. All nine exist only for a source with a schedule; with the others, a source without one
+  (a test checks), and `last_copy` and `copies_since`: none reads `unread_texts`. All of these exist only for a source with a schedule; with the others, a source without one
   would alert for nothing.
+- **A source that only keeps copies** has its own four figures, 30 series, and none of the nine; once its copies are
+  read (`read_copies = true`), also the four about compared texts. Its copying runs count in
+  no figure about published runs, so its state stays `none` ("nothing published" on the dashboards) and its days stay empty. Its figures start at its last
+  published daily run, so a switch from publishing to copying does not count the time before it as missed.
 - **No label holds text from the database.** A verdict's reason can quote a document, and some name
   private people. `check` is a word from a fixed list (`lawc.health.causes`); the reason stays in
   `run.verdict_reason`. Names and types come from `source.toml`.
@@ -553,6 +561,7 @@ seconds, for every registered source, scheduled or not:
 | `lawc_fetch_host_pause_seconds` | the same | `portal`, `until` |
 | `lawc_fetch_trial_result` | the same | `portal`, `said` |
 | `lawc_fetch_portals_read_timestamp_seconds` | the same | `what` |
+| `lawc_fetch_key_end_timestamp_seconds` | the worker, from its settings when it starts ([fetch layer §2.2](fetch-layer.md#22-a-key-for-a-portal)) | `portal`, `setting`, `ends` |
 | `lawc_run_schema_drift_total` | runs ([§6](collectors.md#6-runs)) | `source`, `schema_version` |
 | `lawc_fetch_unverified_total` | runs ([fetch layer §6](fetch-layer.md#6-metrics)) | `source` |
 | `lawc_runs_total` | runs | `source`, `kind`, `status` |
@@ -666,7 +675,8 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
     worker does not answer, so it is never empty. Then every source: its full name, country, what it
     holds, website, documents, when it is collected, when it last published, its state and its last 7
     days. Then the runs that are going on, and the age of the figures, which are old when it grows. Then
-    whether the lists held all (section 4), for each source with a schedule.
+    whether the lists held all (section 4), for each source with a schedule. Then "Copied, not
+    published", the sources that only keep copies: their last complete copy, and how fast the copies grow.
   - *What was collected?* Bars per day, one colour per country: documents, changed documents, and
     backfills with corrections.
   - *What went wrong?* Bars per day: runs by result, and documents that failed or are unverified.
@@ -726,6 +736,7 @@ resolved: not tried, as only eu_cellar has them today. Look at this before a sec
 | law-collector: portal asked for a long pause | `lawc_fetch_host_pause_seconds` | more than 3600 | a run waits at most an hour, so runs that need the portal stop. Collect again after the time in the message, or end the pause with `lawc rates resume` when the portal is known to be back. It resolves in the last hour of the pause |
 | law-collector: trial of a rate finished | `lawc_fetch_trial_result` | 1 | the message says whether the rate held, the answer times before and during the trial, and the command for the next step or the cause. The owner decides about a next step. It comes about six minutes after the trial, when the last answers are counted. A trial that ends because its portal closes has no message: "portal closed" speaks. It resolves by itself after three hours or at the next `lawc rates set`; that second message means nothing more |
 | law-collector: portals not read | `lawc_fetch_portals_read_timestamp_seconds` | more than 900 s ago, or no data for an hour | the worker could not read the state of the portals for 15 minutes, or no worker answers. The metrics above keep their old values then, so a portal that closes sends no message. Look at Postgres and at the worker's log; `lawc rates` shows the portals. The query takes the last hour, so it also fires for a worker that starts again and again, and not at a deploy |
+| law-collector: portal key ends soon | days until `lawc_fetch_key_end_timestamp_seconds` | less than 14, also after the end | ask the portal for a new key, and give it to the worker ([operations §2.3](operations.md#23-a-portals-key)). It resolves ten minutes after the worker started with a key that ends later. A key that states no end has no alert: the first sign is then a 401 |
 | law-collector: daily email not sent | `lawc_digest_last_sent_timestamp_seconds` | more than 26 h ago, or no data for an hour | the worker's log says why a try failed ([daily email §6](daily-email.md#6-when-it-does-not-come)). Load this rule only after the first email was sent: before it, the rule fires |
 | law-collector: run quarantined | `lawc_health_run_verdict{verdict="quarantined"}` | 1 | read the run's `verdict_reason`; the incident (W12) tracks the fix |
 | law-collector: run held for review | `lawc_health_run_verdict{verdict="held"}` | 1 | check the run's change summary, then `lawc release <run_id>` |
@@ -738,6 +749,7 @@ resolved: not tried, as only eu_cellar has them today. Look at this before a sec
 | law-collector: text differs from its file | `lawc_source_differing_texts` | above 0 | `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts <source> --open` names the texts, shows what differs and gives the official page. Our reader has a fault: correct it, then `lawc reparse --expressions`. Or the comparison is wrong: `--right` with a reason, and mend the comparison. Or the kind is `absent_file`: the source's own ZIP lacks a text that it names, so report it to the source, and then `--right` with that reason. It resolves when every text is right or settled (section 9) |
 | law-collector: texts could not be compared | `lawc_source_uncompared_texts` | above 0 | nobody knows whether these texts are right. The same command gives the reason for each. It resolves when a later comparison of each works and finds no difference, or when a person compared it by hand (`--right`) |
 | law-collector: unknown names in the files | `lawc_source_unknown_names` | above 0 | `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts <source> --unknown` gives each name and the first document with it. Look what it means, then add it to the lists in `second_reading.py`. It resolves when the lists have each name |
+| law-collector: daily copy missed | hours since `lawc_source_last_copy_timestamp_seconds`, or before the first copy since `lawc_source_copies_since_timestamp_seconds` | more than 30 h | the source only keeps daily copies, and today's is not complete. Act today: what the portal changes before the next copy is lost. `lawc run <source>` goes on from today's run and says what is missing ([operations §2.4](operations.md#24-a-source-that-only-keeps-copies)). It fires six hours or less after the copy was due, when the worker has used its tries. A first copy of more than 30 hours raises it once. It resolves with the next complete copy |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand. `lawc agent list` shows its sessions, and `lawc agent show N` prints what it reported |
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
 | law-collector: fix proposed | `lawc_healer_incidents{state="fix_proposed"}` | above 0 | review the agent's pull request; it never merges itself |

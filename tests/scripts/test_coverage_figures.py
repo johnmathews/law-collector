@@ -63,8 +63,20 @@ def test_the_counters_agree_with_the_code() -> None:
     assert described.keys() == figures.DESCRIBING, "a class was renamed: update DESCRIBING"
     assert counts.fields == sum(described.values())
     assert counts.checks == len(Check)
-    assert counts.enabled == {s.key for s in Registry.discover() if s.config.enabled}
+    live = {s.key for s in Registry.discover().enabled() if not s.config.collect_only}
+    assert counts.enabled == live
     assert counts.tests > 3000
+
+
+@pytest.mark.parametrize("reading", ["", "read_copies = true\n"])
+def test_a_source_that_only_keeps_copies_is_not_live(reading: str) -> None:
+    """Its daily runs publish nothing, so the page cannot count it as a portal yet."""
+    copying = f"enabled = true\ncollect_only = true\n{reading}"
+    tree = {
+        "src/lawc/collectors/xx_a/source.toml": copying,
+        "src/lawc/collectors/xx_b/source.toml": "enabled = true\ncollect_only = false\n",
+    }
+    assert figures.count_code(tree).enabled == {"xx_b"}
 
 
 def test_tests_are_counted_in_python_and_in_the_web_app() -> None:

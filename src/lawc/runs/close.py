@@ -4,7 +4,8 @@ A run that was held, rejected or refused, or that died, stays an open problem in
 until its work is published (docs/daily-email.md section 4). Sometimes nobody wants that work: a
 trial, a wrong window, a correction that was made again. `close_run` writes who closed the run,
 why and when in `run.stats["closed"]`, and changes nothing else: not its status, its verdict or any
-document. So `lawc release` still publishes a held run that was closed.
+document. So `lawc release` still publishes a held run that was closed. Of a run that read a daily
+copy, `lawc read-copies` then leaves that copy out (`lawc.runs.read_copies`).
 
 It works under the source's run lock, as `cancel_run` does. A published run is refused: nothing is
 open. So is one that `lawc runs cancel` is for: a run without a verdict that still says `running`,
@@ -21,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lawc.db.models import Run, RunStatus, RunVerdict
 from lawc.runs.cancel import UnknownRunError, source_of, utc_now
+from lawc.runs.copies import COPIES, kept_copies
 from lawc.runs.locking import source_lock
 
 log = logging.getLogger("lawc.runs")
@@ -61,6 +63,11 @@ class Closed:
 def _refusal(run: Run) -> str | None:
     if run.verdict is RunVerdict.PUBLISHABLE:
         return "it is published, so nothing is open"
+    if kept_copies(run.stats):
+        if run.status is RunStatus.RUNNING:
+            return f"it is still running; `lawc runs cancel {run.id}` ends it"
+        complete = run.stats[COPIES].get("complete")
+        return "its copy is complete, so nothing is open" if complete else None
     if run.verdict is None and run.status in (RunStatus.RUNNING, RunStatus.SUCCEEDED):
         return (
             f"it is `{run.status.value}` and was never judged, so it could still be published; "

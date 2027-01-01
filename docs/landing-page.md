@@ -213,7 +213,7 @@ same file and the same chart, so the two pages agree.
 | Documents | works that are not withdrawn, per source | `lawc_source_documents` in Prometheus |
 | Texts | versions of those works, in each language | `lawc_source_texts` |
 | Kinds | work types with at least one document | `lawc_source_documents` |
-| Portals | the first day that main held `enabled = true` in the source's `source.toml` | git |
+| Portals | the first day that main held `enabled = true` in the source's `source.toml`, without `collect_only = true` | git |
 | Metadata fields | fields of the API's `Work`, `Version`, `Provenance`, `Licence`, `Identifier`, `Provision`, `UnappliedEffect` and `MissingVersion` | git |
 | Checks | members of `Check` in `lawc.health.checks` | git |
 | Automated tests | test functions in `tests/` and `web/` | git |

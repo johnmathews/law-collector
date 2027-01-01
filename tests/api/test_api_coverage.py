@@ -39,7 +39,8 @@ def _text(html: str) -> str:
 def test_every_portal_that_the_page_calls_live_is_collected_every_day() -> None:
     registry = Registry.discover()
     for key in FIGURES.live:
-        assert registry.get(key).config.enabled, key
+        config = registry.get(key).config
+        assert config.enabled and not config.collect_only, key
 
 
 def test_the_days_run_without_a_gap_to_the_day_of_the_count() -> None:

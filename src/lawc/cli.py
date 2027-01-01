@@ -29,6 +29,14 @@ Accounts for the web app (docs/web-app.md §2):
 Sources:
     lawc sources                 list the registered sources and their schedules
     lawc run <source>            run a source now, in this process (or --defer to queue it)
+    lawc run <source> --reuse-run N
+                                 for a source that only keeps daily copies: go on from run N,
+                                 and ask only for what it has no answer to
+                                 (docs/collectors.md §6.6)
+    lawc read-copies <source> [--day DATE] [--skip-earlier]
+                                 read the oldest copy that is not read yet, or that of a day,
+                                 with no request to the source, and publish it as any run
+                                 (docs/collectors.md §6.7)
     lawc backfill <source> --route R --works ID [ID ...]
                                  collect only the works named by id (eu_cellar)
     lawc backfill <source> --from DATE --to DATE [--route R] [--reuse-run N]
@@ -84,23 +92,25 @@ Sources:
     lawc replay <source>         re-parse the golden fixtures and compare every field
     lawc new-source <name>       scaffold a source package from the template
 
-`run`, `backfill` and `reparse` go through the pipeline: the run is staged, judged and
-published only if publishable (docs/pipeline.md).
+`run`, `backfill`, `read-copies` and `reparse` go through the pipeline: the run is staged, judged
+and published only if publishable (docs/pipeline.md). A `run` of a source that only keeps copies
+publishes nothing.
 
-Exit codes: 0 success (for a run: published, or held for review); 1 a failed or quarantined
-run, a replay mismatch, a discovery or count that broke off, a comparison that is
-incomplete, a text that `check-texts` did not find right, a release that could not publish (or
-published, but whose source's incident could not be healed), an OpenAPI description that could
-not be built, or a `runs cancel` or `runs close` refused because the source's run lock is held
-(the run or its publish is still going); 2 a usage error (an unknown source, run id or key
-prefix, a bad argument, a route that cannot count or be compared or that is for backfill only
-in `lawc run`, a run that is not held, a run already judged for `runs cancel`, a published one
-for `runs close`, a `check-texts --right` with nothing open, a run `reparse` or
-`backfill --reuse-run` refuses,
-`keys demo` without LAWC_ENV=local, an account command refused: a taken email, an unknown
-one, a password too short or typed differently twice, `accounts demo` without
-LAWC_ENV=local); 3 the source is busy (a run is in progress or already queued); 143 `run`,
-`backfill` or `compare` was stopped by SIGTERM.
+Exit codes: 0 success (for a run: published, held for review, or a complete copy); 1 a
+failed or quarantined run, a copy that is not complete, a replay mismatch, a discovery or
+count that broke off, a comparison that is incomplete, a text that `check-texts` did not
+find right, a release that could not publish (or published, but whose source's incident
+could not be healed), an OpenAPI description that could not be built, or a `runs cancel` or
+`runs close` refused because the source's run lock is held (the run or its publish is still
+going); 2 a usage error (an unknown source, run id or key prefix, a bad argument, a route
+that cannot count or be compared or that is for backfill only in `lawc run`, a run that is
+not held, a run already judged for `runs cancel`, a published one for `runs close`, a
+`check-texts --right` with nothing open, a run `reparse` or `--reuse-run` refuses, a copy
+`read-copies` refuses, a backfill of a source that only keeps copies, `keys demo` without
+LAWC_ENV=local, an account command refused: a taken email, an unknown one, a password too
+short or typed differently twice, `accounts demo` without LAWC_ENV=local); 3 the source is
+busy (a run is in progress or already queued); 143 `run`, `backfill` or `compare` was
+stopped by SIGTERM.
 """
 
 import argparse
@@ -161,6 +171,8 @@ from lawc.db.session import create_engine, create_session_factory
 from lawc.digest.cli import add_parser as add_digest_parser
 from lawc.digest.cli import run_digest
 from lawc.fetch import Clock, Fetcher, FetchError
+from lawc.fetch.errors import PortalKeyError
+from lawc.fetch.keys import portal_keys
 from lawc.fetch.shared import is_answer
 from lawc.healer.agent_cli import add_parser as add_agent_parser
 from lawc.healer.agent_cli import run_agent
@@ -189,13 +201,16 @@ from lawc.runs.cancel import (
 )
 from lawc.runs.check_texts import add_check_texts, run_check_texts
 from lawc.runs.close import Closed, CloseRefusedError, close_run
+from lawc.runs.collect_only import collect, no_backfill
 from lawc.runs.compare import NothingCollectedError, Recording, compare_route
 from lawc.runs.compare import report as comparison_report
+from lawc.runs.copies import COPIES, what_to_do
 from lawc.runs.correct import correct_expressions
 from lawc.runs.jobs import conninfo_from_url, create_app, defer_run
 from lawc.runs.locking import SourceBusyError
 from lawc.runs.rates_cli import add_parser as add_rates_parser
 from lawc.runs.rates_cli import command_pace, run_rates
+from lawc.runs.read_copies import read_copy
 from lawc.runs.reparse import reparse_run
 from lawc.runs.replay import FixtureError, format_report, replay_source
 from lawc.runs.reuse import rerun_reusing
@@ -292,6 +307,32 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--since", type=_aware, help="discover changes since (default: automatic)")
     run.add_argument("--route", help="a route from the collector's routes() (default: primary)")
     run.add_argument("--defer", action="store_true", help="queue it for the worker instead")
+    run.add_argument(
+        "--reuse-run",
+        type=int,
+        metavar="N",
+        help="for a source that only keeps daily copies: go on from run N, whose copy is not "
+        "complete, and ask only for what it has no answer to; runs in this process "
+        "(docs/collectors.md §6.6)",
+    )
+
+    copies = commands.add_parser(
+        "read-copies",
+        help="read a day's copies of a source with its reader and publish them; asks the source "
+        "nothing",
+    )
+    copies.add_argument("source")
+    copies.add_argument(
+        "--day",
+        type=_date,
+        metavar="DATE",
+        help="the day of the copy, in the source's time zone (default: the oldest not read yet)",
+    )
+    copies.add_argument(
+        "--skip-earlier",
+        action="store_true",
+        help="leave the copies before that day unread for good",
+    )
 
     backfill = commands.add_parser("backfill", help="collect a source's history for a window")
     backfill.add_argument("source")
@@ -560,6 +601,20 @@ async def _run_or_backfill(args: argparse.Namespace, settings: Settings) -> int:
     window = (args.start, args.end) if backfill and works is None else None
     since = None if backfill else args.since
 
+    if source.config.collect_only and backfill:
+        _error(no_backfill(source.key))
+        return EXIT_USAGE
+    if not backfill and args.reuse_run is not None:
+        if args.defer:
+            _error("--reuse-run runs in this process, and cannot be queued with --defer")
+            return EXIT_USAGE
+        if not source.config.collect_only:
+            _error(
+                f"`lawc run --reuse-run` is only for a source that only keeps copies, and "
+                f"{source.key} publishes what it collects: leave --reuse-run out"
+            )
+            return EXIT_USAGE
+
     if backfill and args.reuse_run is not None:
         if args.defer or args.route is None:
             _error("--reuse-run needs --route, and cannot be queued with --defer")
@@ -586,6 +641,9 @@ async def _run_or_backfill(args: argparse.Namespace, settings: Settings) -> int:
         print(f"queued {kind.value} run of {source.key} as job {job_id}")
         return EXIT_OK
 
+    if source.config.collect_only:
+        return await _keep_copies(args, settings, source)
+
     environment = open_environment(settings)
     try:
         outcome = await run_pipeline(
@@ -609,6 +667,66 @@ async def _run_or_backfill(args: argparse.Namespace, settings: Settings) -> int:
     finally:
         await environment.aclose()
     return _judged(source.key, outcome.summary(), outcome.run, outcome.publish)
+
+
+async def _keep_copies(
+    args: argparse.Namespace, settings: Settings, source: RegisteredSource
+) -> int:
+    """`lawc run` of a source that only keeps daily copies (`lawc.runs.collect_only`)."""
+    environment = open_environment(settings)
+    try:
+        outcome = await collect(
+            environment, source, since=args.since, route=args.route, reuse_run=args.reuse_run
+        )
+    except SourceBusyError as error:
+        _error(str(error))
+        return EXIT_BUSY
+    except RunCancelledError as error:
+        _error(str(error))
+        return EXIT_FAILED
+    except ValueError as error:  # CollectOnlyError, or the run's own argument check
+        _error(str(error))
+        return EXIT_USAGE
+    finally:
+        await environment.aclose()
+    _print_json(outcome.summary())
+    if outcome.complete:
+        return EXIT_OK
+    _error(
+        f"the copy of run {outcome.run.run_id} is not complete: "
+        f"{one_line('; '.join(outcome.copies['why']))}. What it got is kept. "
+        f"`lawc run {source.key}` on the same day asks only for what is missing"
+    )
+    return EXIT_FAILED
+
+
+async def _read_copies(args: argparse.Namespace, settings: Settings) -> int:
+    """Read one copy of a source and publish it (`lawc.runs.read_copies`)."""
+    try:
+        source = load_registry().get(args.source)
+    except UnknownSourceError as error:
+        _error(str(error.args[0]))
+        return EXIT_USAGE
+    environment = open_environment(settings)
+    try:
+        read = await read_copy(environment, source, day=args.day, skip_earlier=args.skip_earlier)
+    except SourceBusyError as error:
+        _error(str(error))
+        return EXIT_BUSY
+    except RunCancelledError as error:
+        _error(str(error))
+        return EXIT_FAILED
+    except ValueError as error:  # ReadRefusedError, or the run's own argument check
+        _error(str(error))
+        return EXIT_USAGE
+    finally:
+        await environment.aclose()
+    if read.outcome.publish.verdict not in (RunVerdict.PUBLISHABLE, RunVerdict.HELD):
+        _error(
+            f"the copy of {read.copy.day} is not published. `lawc read-copies {source.key}` reads "
+            f"it again, and `lawc runs close {read.outcome.run.run_id} --reason TEXT` leaves it out"
+        )
+    return _judged(source.key, read.summary(), read.outcome.run, read.outcome.publish)
 
 
 async def _reusing_backfill(
@@ -708,7 +826,17 @@ def _plural(count: int, word: str) -> str:
     return f"{count} {word}{'' if count == 1 else 's'}"
 
 
-async def _discover(args: argparse.Namespace) -> int:
+def _no_key(source: RegisteredSource, settings: Settings, task: str) -> bool:
+    """Whether a portal of the source asks for a key that is missing or no key, said on stderr."""
+    try:
+        portal_keys(source.config.host_policies(), settings)
+    except PortalKeyError as error:
+        _error(f"can't {task} {source.key}: {error}")
+        return True
+    return False
+
+
+async def _discover(args: argparse.Namespace, settings: Settings) -> int:
     """Run one source's discovery through the real fetch layer and print what it finds.
 
     No blob store, and the database only for the portal's shared pace: fetch state is not
@@ -740,6 +868,8 @@ async def _discover(args: argparse.Namespace) -> int:
     except ValueError as error:
         _error(str(error))
         return EXIT_USAGE
+    if _no_key(source, settings, "discover"):
+        return EXIT_USAGE
 
     blobstore = InMemoryBlobStore()
     found = 0
@@ -754,6 +884,7 @@ async def _discover(args: argparse.Namespace) -> int:
             transport=discovery_transport(),
             clock=clock,
             pace=pace,
+            settings=settings,
         ) as fetcher,
     ):
         http = SourceHttp(fetcher, blobstore)
@@ -783,7 +914,7 @@ async def _discover(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-async def _count(args: argparse.Namespace) -> int:
+async def _count(args: argparse.Namespace, settings: Settings) -> int:
     """Count, read-only, the works some routes of a source would read in a backfill.
 
     One COUNT a route and, for more than one, one of their union: the sum less the
@@ -811,6 +942,8 @@ async def _count(args: argparse.Namespace) -> int:
     if args.start > args.end:
         _error(f"the window start {args.start} is after its end {args.end}")
         return EXIT_USAGE
+    if _no_key(source, settings, "count"):
+        return EXIT_USAGE
 
     blobstore = InMemoryBlobStore()
     clock = discovery_clock()
@@ -822,6 +955,7 @@ async def _count(args: argparse.Namespace) -> int:
             transport=discovery_transport(),
             clock=clock,
             pace=pace,
+            settings=settings,
         ) as fetcher,
     ):
         # The same class as `offline`, which is a CountsWorks.
@@ -885,6 +1019,8 @@ async def _compare(args: argparse.Namespace, settings: Settings) -> int:
             f"route {args.route} of {source.key} cannot be compared; "
             f"these can: {', '.join(comparable)}"
         )
+        return EXIT_USAGE
+    if _no_key(source, settings, "compare"):
         return EXIT_USAGE
     environment = open_environment(settings)
     try:
@@ -1059,13 +1195,19 @@ async def _publish(args: argparse.Namespace, settings: Settings) -> int:
     environment = open_environment(settings)
     try:
         async with environment.session_factory() as session:
-            key = await session.scalar(
-                select(Source.key)
-                .join(Run, Run.source_id == Source.id)
-                .where(Run.id == args.run_id)
-            )
-        if key is None:
+            found = (
+                await session.execute(
+                    select(Source.key, Run.stats.has_key(COPIES))
+                    .join(Run, Run.source_id == Source.id)
+                    .where(Run.id == args.run_id)
+                )
+            ).one_or_none()
+        if found is None:
             _error(f"there is no run with id {args.run_id}; `lawc run` prints it as run_id")
+            return EXIT_USAGE
+        key, only_copies = found
+        if only_copies:
+            _error(f"run {args.run_id} cannot be published: {what_to_do(key)}")
             return EXIT_USAGE
         try:
             source = registry.get(key)
@@ -1438,7 +1580,7 @@ def _sources() -> int:
         state = "enabled" if source.config.enabled else "disabled"
         routes = ", ".join(route.name for route in source.create().routes())
         line = f"{source.key:20} {state:9} {schedule.cron!r} {schedule.timezone:18} {routes}"
-        print(line)
+        print(f"{line}  (only keeps copies)" if source.config.collect_only else line)
     return EXIT_OK
 
 
@@ -1449,7 +1591,7 @@ async def main_async(argv: Sequence[str] | None = None) -> int:
 
 
 LOGGED_ONE_OFFS = frozenset(
-    {"run", "backfill", "release", "reparse", "publish", "compare", "check-texts"}
+    {"run", "backfill", "read-copies", "release", "reparse", "publish", "compare", "check-texts"}
 )
 """The commands that work long in their own process, as a one-off container does."""
 
@@ -1498,13 +1640,13 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return _new_source(args)
     if args.command == "sources":
         return _sources()
-    if args.command == "discover":
-        return await _discover(args)
-    if args.command == "count":
-        return await _count(args)
     if args.command == "openapi":
         return _openapi(args)
     settings = get_settings()
+    if args.command == "discover":
+        return await _discover(args, settings)
+    if args.command == "count":
+        return await _count(args, settings)
     if args.command == "worker":
         configure_logging(settings.log_level)
         await run_worker(settings)
@@ -1517,6 +1659,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return await _until_stopped(_compare(args, settings))
     if args.command == "release":
         return await _release(args, settings)
+    if args.command == "read-copies":
+        return await _read_copies(args, settings)
     if args.command == "reparse":
         return await _reparse(args, settings)
     if args.command == "check-texts":

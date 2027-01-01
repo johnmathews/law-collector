@@ -91,6 +91,17 @@ async def test_the_recorded_day_gives_one_reference_per_work_and_language(
     assert notice.hints["cellar_id"] == "642e787c-f503-11f1-a9c0-01aa75ed71a1"
 
 
+async def test_every_request_says_who_asks(
+    online: "MakeCollector", day_api: "CellarApi", pin_now: Callable[[datetime], None]
+) -> None:
+    async with online(day_api) as collector:
+        assert [ref async for ref in collector.discover(SINCE)]
+    assert len(day_api.requests) > 1
+    for request in day_api.requests:
+        assert request.headers["user-agent"].startswith("Constanto/")
+        assert "(+https://constanto.eu; " in request.headers["user-agent"]
+
+
 async def test_a_consolidation_is_discovered_as_a_version_of_its_series(
     online: "MakeCollector", day_api: "CellarApi", pin_now: Callable[[datetime], None]
 ) -> None:
