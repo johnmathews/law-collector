@@ -101,6 +101,30 @@ async def test_a_published_event_becomes_one_delivery_with_the_feeds_event(
     assert delivery.payload == json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
 
 
+async def test_a_delivery_carries_the_class_of_the_change(
+    seed: "Seeder",
+    create_watch: "CreateWatch",
+    runtime: WebhookRuntime,
+    deferred: "Deferred",
+    db_rows: "Rows",
+) -> None:
+    await seed.toy({"native_id": "A", "articles": (("1", None, "De boete is € 100."),)})
+    await dispatch(runtime, deferred)
+    await create_watch()
+    await seed.toy(
+        {
+            "native_id": "A",
+            "version": "A@2",
+            "valid_from": "2026-07-01",
+            "articles": (("1", None, "De boete is € 200."),),
+        }
+    )
+    await dispatch(runtime, deferred)
+    [delivery] = await db_rows(WebhookDelivery)
+    event = json.loads(delivery.payload)["data"]
+    assert (event["kind"], event["change_class"]) == ("modified", "figures")
+
+
 async def test_dispatching_again_creates_nothing_new(
     seed: "Seeder",
     create_watch: "CreateWatch",

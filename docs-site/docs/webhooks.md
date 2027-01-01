@@ -51,7 +51,8 @@ webhook-signature: v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5...
 
 - `type` is `change.` plus the event's kind: `added`, `modified`, `removed`,
   `renumbered` or `withdrawn`.
-- `data` is the event exactly as `GET /v1/changes` serves it. Its `cursor` resumes the
+- `data` is the event exactly as `GET /v1/changes` serves it, with its
+  [`change_class`](changes.md#what-kind-of-change-it-is). Its `cursor` resumes the
   feed right after it.
 - The headers follow [Standard Webhooks](https://www.standardwebhooks.com/), an open
   specification with verifier libraries in many languages.

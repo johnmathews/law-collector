@@ -1,6 +1,6 @@
 # Watches and signed webhooks
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the webhook tests against Postgres 17](#9-verification); [a source that only keeps copies](../tests/api/test_api_copied_sources.py)). **Covers:** `src/lawc/webhooks/**`, `src/lawc/api/routes/watches.py`, `src/lawc/db/models/webhooks.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the webhook tests against Postgres 17](#9-verification); [a source that only keeps copies](../tests/api/test_api_copied_sources.py); [the payload's `change_class`](../tests/webhooks/test_dispatch.py)). **Covers:** `src/lawc/webhooks/**`, `src/lawc/api/routes/watches.py`, `src/lawc/db/models/webhooks.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -226,8 +226,8 @@ webhook-signature: v2a,kG9XaxZjAEpKB8KeQQb5G1Xp73YH5Rf5...
 - **The body** is compact JSON: `type` is `change.` plus the event's kind (`added`,
   `modified`, `removed`, `renumbered`, `withdrawn`), `timestamp` when the event was
   published, `watch_id`, and `data`, the change feed's event object
-  ([API §7.6](api.md#76-the-change-feed-get-v1changes)). Its `cursor` resumes the feed
-  right after the event.
+  ([API §7.6](api.md#76-the-change-feed-get-v1changes)), `change_class` included. Its `cursor`
+  resumes the feed right after the event.
 
 **Success** is any 2xx answer. Everything else is a failed attempt: another status
 (redirects included: they are not followed, so update the watch's URL), a timeout, a

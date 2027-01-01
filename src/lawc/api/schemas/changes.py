@@ -68,6 +68,13 @@ class ChangeEvent(BaseModel):
     provision: ProvisionChange | None = Field(
         description="For provision events: the provision before and after."
     )
+    change_class: str | None = Field(
+        description="What kind of change it is: `text`, `added`, `removed`, `repealed`, "
+        "`figures`, `reference`, `moved`, `formatting`, `punctuation` or `correction`. New "
+        "values can be added: treat one you do not know as `text`. Null for an event about a "
+        "whole work or version, for events from before the classes, and when no class could be "
+        "given."
+    )
     correction: bool = Field(
         description="Whether the text we showed was corrected and the law did not change: the "
         "source corrected a version in place, or we read its file better."

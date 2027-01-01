@@ -200,6 +200,7 @@ async def events_out(
                 version=VersionRef.of(expression) if expression is not None else None,
                 previous_version_id=event.previous_expression_id,
                 provision=_provision(event, since.get(event.id)),
+                change_class=event.details.get("change_class"),
                 correction=bool(event.details.get("correction", False)),
                 withdrawal=(Withdrawal(reason=event.details["reason"]) if withdrawn else None),
                 provenance=(

@@ -1,6 +1,6 @@
 # Change summaries: each change to a law in one or two plain sentences
 
-**Status:** approved by the owner on 2027-01-01, with summaries in English only. Nothing is built. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([ten real changes](#11-the-ten-examples), [how they were measured](#12-how-this-was-measured)). **Supersedes:** none.
+**Status:** approved by the owner on 2027-01-01, with summaries in English only. The classes are built (S2), the rest is not. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([ten real changes](#11-the-ten-examples), [how they were measured](#12-how-this-was-measured)). **Supersedes:** none.
 
 > Purpose
 >
@@ -55,6 +55,12 @@ The counts are a first sketch over 1,396 real Dutch article changes.
 | punctuation | 3 | a fixed sentence that shows the spot |
 | spelling | not counted | a fixed sentence with both words |
 | correction of Constanto's own reading | 3 | a fixed sentence: the law did not change |
+
+**As built (S2, 2027-01-01):** the rules and their counts are in [the pipeline](../pipeline.md#61-the-class-of-a-change). They
+are stricter than the sketch. There is no `spelling`: without a dictionary no rule tells a typo from another valid word, so a
+corrected typo is `text` and gets a summary. A capital or a comma inside a sentence is `text` too. The other names
+are those of the table: `text`, `added`, `removed`, `repealed`, `figures`, `reference`, `moved`, `formatting`, `punctuation` and
+`correction`.
 
 - Fixed sentences need no model. They save only 4% of the calls. Their use is that a reader can skip them.
 - In doubt, a change goes to a class with a summary. "And" that becomes "or" is text.
@@ -163,10 +169,10 @@ Nothing starts before W10 of the UK run is in `main`, unless the coordinator giv
 | Unit | What | Needs |
 | --- | --- | --- |
 | S1 | the ADR, and the settings, off by default | section 10 |
-| S2 | classes and fixed sentences, useful without a model | new API schemas, no migration |
+| S2 | **built 2027-01-01:** the classes, as `change_class` in the feed and webhooks, useful without a model | no migration |
 | S3 | the test set of 200 and its runner | S2, EU changes from production |
 | S4 | tables for summaries and for the cost of each call, and the caps | a migration |
-| S5 | the writer: prompt, checks, own queue, metrics, alert; no open transaction during a call | S4, the Anthropic SDK, the key |
+| S5 | the fixed sentences, and the writer: prompt, checks, own queue, metrics, alert; no open transaction during a call | S4, the Anthropic SDK, the key |
 | S6 | API, webhooks and their docs | S5, schemas, a migration for the watch's choice |
 | S7 | the test on 200, then on for Dutch law, then for EU law | S3, S6, a pass |
 | S8 | the page in the web app | S6, a picked mockup |
