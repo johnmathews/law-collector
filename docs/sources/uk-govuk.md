@@ -99,7 +99,7 @@ What follows from the first rule:
   than the answer, or newer. A later try of the same copy asks for that document again. Of a change from longer ago there is nothing newer to wait for: the list and the
   document disagree, and the run counts that as `listed_with_another_date`. In 48 documents of 1 January 2027 the list was never
   more than 26 minutes ahead.
-- **What can still come late,** until the slow pass: a change that the list never names, and up to 20 old answers in a complete copy. The log names them.
+- **What can still come late,** until the slow pass: a change that the list never names, and a file that was not there while its document was.
 
 **Complete** ([collectors §6.6](../collectors.md#66-keeping-daily-copies-without-publishing-collect_only)) also takes that the collector found no gap. These are gaps:
 
@@ -129,6 +129,12 @@ copied. With no good page at all the run fails.
 
 **An answer that is not the document** is an error: no JSON, another address, no `details`, or `attachments` that are no list. The next try of the same day asks for it again, and
 also for each 404, 410 and redirect: a fault of the portal can look like that.
+
+**Without a good answer,** though the copy is complete: a few documents that are not there, and up to 20 old answers. The copy keeps them in
+`stats.copies.ask_again`, and the next one asks for each again, also for an attachment that the list never names. So a fault of one day
+costs one day. One that is still away is asked every day and counted as `still_not_there`. It counts only for the limit of 200 of all types
+together: on a quiet day almost nothing else of its type is asked. A copy made before this was built has no such list: what it
+lacks comes with the slow pass, within 30 days.
 
 **A document that fails every day** goes in `[[leave_out]]`, by a person
 ([collectors §2.2](../collectors.md#22-what-to-ask-for-and-what-to-leave-out)). The list is empty. A copy of everything warns in the log about an
@@ -171,6 +177,7 @@ SELECT jsonb_pretty(stats->'counted') FROM run WHERE id = <the run>;
 | Count | Of |
 | --- | --- |
 | `documents`, `withdrawn`, `translations`, `not_there` | the documents asked; `translations` are the other languages |
+| `still_not_there` | documents that were not there in the last complete copy either |
 | `without_text` | documents with an empty text |
 | `with_pages` | documents with an attachment that is a page |
 | `files` | the files that the documents name. One that two documents name counts twice |

@@ -1312,6 +1312,7 @@ async def run_source(
                 http = SourceHttp(fetcher, env.blobstore, state)
                 if env.copies is not None:
                     http.last_answers = env.copies.last_answers
+                    http.to_ask_again = env.copies.to_ask_again
                 collector = source.create(http)
                 async for ref in _references(collector, kind, since, window, route, works):
                     await tally.handle(collector, ref)
@@ -1345,6 +1346,7 @@ async def run_source(
                     without_file=tally.without_file,
                     gaps=collector.gaps if collector is not None else (),
                     knows_until=collector.knows_until if collector is not None else None,
+                    ask_again=collector.ask_again if collector is not None else {},
                     late=late,
                 )
             await _finish_run(env, run_id, status, tally, stats, error)

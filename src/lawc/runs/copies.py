@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from types import MappingProxyType
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -38,6 +39,8 @@ log = logging.getLogger("lawc.runs")
 COPIES = "copies"
 """The `run.stats` key of a run that only keeps copies, from its first moment on. Nothing judges,
 publishes or reads such a run as one that publishes."""
+ASK_AGAIN = "ask_again"
+"""The key in `stats.copies` of a complete copy for `BaseCollector.ask_again`."""
 READ_COPIES = "read_copies"
 """The `run.stats` key of a run that read a copy later (`lawc.runs.read_copies`): an ordinary run
 of the pipeline, which says what it read."""
@@ -232,6 +235,10 @@ class Copying(DbFetchState):
         """`last_answers` before this copy."""
         return await last_answers(self._sessions, self._source, (self.run_id, *self.goes_on_from))
 
+    async def to_ask_again(self) -> dict[str, str]:
+        """`to_ask_again` before this copy."""
+        return await to_ask_again(self._sessions, self._source, (self.run_id, *self.goes_on_from))
+
     def progress(self) -> dict[str, int]:
         """What the run's progress line adds."""
         return {"taken over": len(self.taken_over)}
@@ -245,6 +252,7 @@ class Copying(DbFetchState):
         gaps: Sequence[str],
         late: bool,
         knows_until: datetime | None = None,
+        ask_again: Mapping[str, str] = MappingProxyType({}),
     ) -> dict[str, Any]:
         """The `copies` entry of the run's stats: whether its copy is complete, and why not."""
         files = (
@@ -285,6 +293,8 @@ class Copying(DbFetchState):
             why.append(OTHER_ROUTE)
         if late:
             why.append(LATE_START)
+        if ask_again and not why:  # of a copy that is not complete it can be every document
+            self.stats[ASK_AGAIN] = dict(ask_again)
         self.stats = {
             **self.stats,
             "complete": not why,
@@ -471,6 +481,23 @@ async def last_answers(
         return {key: at for key, at in found}
 
 
+async def to_ask_again(
+    sessions: async_sessionmaker[AsyncSession], source: RegisteredSource, runs: Sequence[int]
+) -> dict[str, str]:
+    """What the last complete copy before the one that `runs` make (`Copy.runs`) had no good answer
+    for (`BaseCollector.ask_again`). So it says the same when that copy is read later."""
+    async with sessions() as session:
+        before = [
+            copy.run_id
+            for copy in await copies_of(session, source)
+            if copy.complete and copy.run_id < min(runs)
+        ]
+        if not before:
+            return {}
+        kept = Run.stats[COPIES][ASK_AGAIN]
+        return await session.scalar(select(kept).where(Run.id == before[-1])) or {}
+
+
 async def start_after_copies(
     session: AsyncSession, source: RegisteredSource
 ) -> tuple[datetime | None, datetime | None]:
@@ -538,5 +565,6 @@ __all__ = [
     "kept_copies",
     "last_answers",
     "start_after_copies",
+    "to_ask_again",
     "what_to_do",
 ]
