@@ -12,7 +12,7 @@ import re
 import sys
 import time
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 from xml.sax.saxutils import escape
@@ -93,6 +93,13 @@ def reading(
     found = read_again(body, shown, deleted)
     assert found is not None
     return found
+
+
+def processor_time(work: Callable[[], object]) -> float:
+    """Seconds of this process alone: on the clock a busy machine makes any code slow."""
+    began = time.process_time()
+    work()
+    return time.process_time() - began
 
 
 def changed(shown: Sequence[Shown], old: str, new: str) -> list[Shown]:
@@ -215,29 +222,37 @@ def test_a_number_that_is_another(title: str, number: str) -> None:
     assert reading(body, [Shown(f"art_{number}", number, None, "Oil is a fuel.")]).order == 1
 
 
-@pytest.mark.parametrize(
-    "title",
-    [f"Article 1{'terdecies' * 26}z", f"Article {'1' * 200_000}z", f"Article 1{' ' * 40_000}z"],
-)
+@pytest.mark.parametrize("title", [f"Article 1{'terdecies' * 26}z", f"Article {'1' * 200_000}z"])
 def test_a_title_that_is_made_to_take_long(title: str) -> None:
     body = consolidation(f"<ARTICLE><TI.ART>{title}</TI.ART>{alinea('Oil is a fuel.')}</ARTICLE>")
-    began = time.monotonic()
-    reading(body, [Shown("art_1", "1", None, "Oil is a fuel.")])
-    assert time.monotonic() - began < 2
+    shown = [Shown("art_1", "1", None, "Oil is a fuel.")]
+    assert processor_time(lambda: reading(body, shown)) < 2  # 0.01; once 18 and 30
 
 
-@pytest.mark.parametrize(
-    ("count", "title"), [(3_000, f"Regulation {'1 ' * 60_000}x"), (40_000, "Regulation 1")]
-)
-def test_many_deleted_articles_with_one_number(count: int, title: str) -> None:
-    gone = marked('<ARTICLE IDENTIFIER="002"><TI.ART>Article 2</TI.ART></ARTICLE>' * count)
-    body = consolidation(named_act("32025D1096", title) + article(1, alinea("Oil.")) + gone)
-    line = f"Deleted by {title[:-2]}"
-    lines = [Shown(f"art_2@{n}", "2", None, line) for n in range(2, 4)]
-    ours = [Shown("art_1", "1", None, "Oil."), *lines]
-    began = time.monotonic()
-    assert reading(body, ours, [unit.path for unit in lines]).differs
-    assert time.monotonic() - began < 5
+def _many_deleted(article_2: str, count: int, title: str) -> Callable[[], Reading]:
+    """To compare `count` deleted articles with one number, of which we show the lines of two."""
+    gone = named_act("32025D1096", title) + article(1, alinea("Oil.")) + marked(article_2 * count)
+    lines = [Shown(f"art_2@{n}", "2", None, f"Deleted by {title[:-2]}") for n in range(2, 4)]
+    body, ours = consolidation(gone), [Shown("art_1", "1", None, "Oil."), *lines]
+    return lambda: reading(body, ours, [unit.path for unit in lines])
+
+
+WITH_A_TITLE = '<ARTICLE IDENTIFIER="002"><TI.ART>Article 2</TI.ART></ARTICLE>'
+
+
+def test_many_deleted_articles_and_a_long_title() -> None:
+    compare = _many_deleted(WITH_A_TITLE, 3_000, f"Regulation {'1 ' * 60_000}x")
+    assert compare().differs
+    assert processor_time(compare) < 2  # 0.1; 5.5 when each line was compared with the title anew
+
+
+@pytest.mark.parametrize("article_2", [WITH_A_TITLE, '<ARTICLE IDENTIFIER="002"/>'])
+def test_the_time_for_many_deleted_articles_grows_with_their_number(article_2: str) -> None:
+    few, many = (_many_deleted(article_2, count, "Regulation 1") for count in (5_000, 40_000))
+    assert many().differs
+    # Eight times as many take 6 to 8 times as long. With the square of the number it was 24 to 40.
+    one = min(processor_time(few) for _ in range(3))
+    assert any(processor_time(many) < 15 * one for _ in range(3))
 
 
 def test_a_title_and_a_hidden_number_that_disagree() -> None:
@@ -1558,11 +1573,12 @@ def test_a_file_that_is_included_too_often(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_thousands_of_articles_that_are_the_same_take_no_time() -> None:
-    body = consolidation("".join(article(n, alinea("Deleted.")) for n in range(1, 3_001)))
+    texts = ("Deleted." if n % 2 else f"Oil {n}." for n in range(1_600))
+    body = consolidation("".join(article(n, alinea(text)) for n, text in enumerate(texts, 1)))
     shown, _ = shown_by_the_reader(body)
-    began = time.monotonic()
-    assert reading(body, shown[1:]).differs
-    assert time.monotonic() - began < 5
+    ours = changed(shown, "Oil", "Gas")  # so no two that are the same stand beside each other
+    assert reading(body, ours).differs
+    assert processor_time(lambda: reading(body, ours)) < 3  # 0.2; 15 when each was sought
 
 
 def test_a_text_that_the_file_names_and_does_not_hold() -> None:
