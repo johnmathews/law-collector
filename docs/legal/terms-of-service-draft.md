@@ -1,6 +1,6 @@
 # Terms of service (draft for legal review)
 
-**Status:** draft for legal review, not in force. **Last updated:** 2026-12-31 (the product's name only). **Last verified:** 2027-01-01 (section 5's table compared with the three sources' licences and attributions, after the EU licence's public name lost its internal note; [the sources' licence tables](../../src/lawc/collectors/nl_bwb/source.toml)), the legal wording unreviewed. **Covers:** `src/lawc/collectors/*/source.toml`. **Supersedes:** none.
+**Status:** draft for legal review, not in force. **Last updated:** 2027-01-01 (section 5 no longer asks clients to say that a text is a copy). **Last verified:** 2027-01-01 (section 5's table compared with the three sources' licences and attributions, after the EU licence's public name lost its internal note; [the sources' licence tables](../../src/lawc/collectors/nl_bwb/source.toml)), the legal wording unreviewed. **Covers:** `src/lawc/collectors/*/source.toml`. **Supersedes:** none.
 
 > Purpose
 >
@@ -59,8 +59,6 @@ whenever you show, store or pass on data from the service.
 - **Show the attribution.** Each response gives the text to show in
   `provenance.attribution`, and the licence in `provenance.licence`. Show that text
   wherever you show the data, to your own users included.
-- **Say it is not official.** When you pass a text on, say that it is a copy and that
-  the authentic version is the official publication (section 2).
 - **Do not imply endorsement** by a source's owner, such as the Dutch government or the
   Publications Office of the European Union.
 - **Honour withdrawals.** A source can withdraw a text, where it signals withdrawals, and
