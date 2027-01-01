@@ -1,0 +1,241 @@
+"""One day's copy of the FCA Handbook, through `lawc.runs.collect_only.collect`.
+
+docs/sources/uk-fca-handbook.md §4. The API is made up (`conftest.py`).
+"""
+
+import logging
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+import httpx2
+import pytest
+from pydantic import SecretStr
+from sqlalchemy import func, select
+
+from lawc.collectors.registry import RegisteredSource
+from lawc.config import Settings
+from lawc.db.models import Run, Work
+from lawc.db.models.copies import FetchCopy
+from lawc.db.models.staging import StagedItem
+from lawc.runs.collect_only import CopyOutcome, collect
+from lawc.runs.service import RunEnvironment
+
+if TYPE_CHECKING:
+    from tests.collectors.uk_fca_handbook.conftest import FcaApi
+
+GLOSSARY = "get_latest_glossary"
+TREE, STANDARDS = "get_all_handbook_tree", "get_all_technical_standard_tree"
+WHOLE = [GLOSSARY, TREE, "prin1", "prin2a", STANDARDS, "s1c1", "s1c2"]
+
+
+def json_answer(body: Any) -> httpx2.Response:
+    return httpx2.Response(200, json=body)
+
+
+def chapter(entity_id: Any, **more: Any) -> dict[str, Any]:
+    """A node like those of the made-up trees."""
+    return {"name": f"{entity_id} x", "type": "chapter", "entityId": entity_id, "parts": []} | more
+
+
+async def rows(env: RunEnvironment, outcome: CopyOutcome) -> list[FetchCopy]:
+    query = select(FetchCopy).where(FetchCopy.run_id == outcome.run.run_id)
+    async with env.session_factory() as session:
+        return list(await session.scalars(query))
+
+
+async def stats(env: RunEnvironment, outcome: CopyOutcome) -> dict[str, Any]:
+    async with env.session_factory() as session:
+        return (await session.get_one(Run, outcome.run.run_id)).stats
+
+
+async def test_a_day_keeps_every_answer_and_publishes_nothing(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    outcome = await collect(env, fca)
+    assert outcome.complete, outcome.copies["why"]
+    assert api.asked_for() == WHOLE
+    found = await rows(env, outcome)
+    assert len(found) == len(WHOLE)
+    assert all(row.raw_sha256 is not None for row in found)
+    async with env.session_factory() as session:
+        for model in (StagedItem, Work):
+            assert await session.scalar(select(func.count()).select_from(model)) == 0
+
+
+async def test_what_is_asked(env: RunEnvironment, fca: RegisteredSource, api: "FcaApi") -> None:
+    """Never with a date: it would make each day another question."""
+    await collect(env, fca)
+    asked = dict(zip(api.asked_for(), api.asked, strict=True))
+    assert [asked[name] for name in (GLOSSARY, TREE, STANDARDS)] == [
+        (GLOSSARY, {}),
+        (TREE, {}),
+        (STANDARDS, {}),
+    ]
+    assert asked["prin1"] == (
+        "get_latest_handbook_provisions",
+        {"chapter_id": "prin1", "is_metadata_required": True},
+    )
+    assert asked["s1c1"] == (
+        "get_latest_technical_standard_provision",
+        {"chapter_id": "s1c1", "is_metadata_required": True},
+    )
+    assert api.keys == {"Bearer MADE-UP-KEY.0123456789"}
+
+
+async def test_two_days_ask_the_same(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    first = await collect(env, fca)
+    before, api.asked = api.asked, []
+    api.day = "2027-01-02"
+    second = await collect(env, fca)
+    assert api.asked == before
+    keys = [{row.request_key for row in await rows(env, outcome)} for outcome in (first, second)]
+    assert keys[0] == keys[1]
+    # Only the tree with its date is a new file.
+    assert (second.complete, second.copies["new_files"]) == (True, 1)
+
+
+async def test_a_chapter_without_an_answer_of_its_own_is_no_gap(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    api.answers["prin1"] = httpx2.Response(404, json={"detail": "No data found"})
+    outcome = await collect(env, fca)
+    assert outcome.complete
+    assert outcome.copies["without_file"] == 1
+    assert api.asked_for() == WHOLE
+
+
+async def test_an_id_that_the_api_refuses_is_a_gap(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    api.answers["prin1"] = httpx2.Response(400, json={"detail": "Invalid chapter_id 'prin1'."})
+    outcome = await collect(env, fca)
+    assert not outcome.complete
+    assert api.asked_for() == WHOLE
+
+
+BROKEN = {
+    "empty": json_answer({"generated_at": "2027-01-01", "tree": []}),
+    "no list": json_answer({"generated_at": "2027-01-01"}),
+    "another shape": json_answer([1]),
+    "a node that is none": json_answer({"tree": ["prin"]}),
+    "parts that are no list": json_answer({"tree": [chapter("prin1", parts=None)]}),
+    "no chapters": json_answer({"tree": [chapter("hls", type="blocks")]}),
+    "no id that fits": json_answer({"tree": [chapter("prin 1"), chapter(None)]}),
+    "no JSON": httpx2.Response(200, text='{"tree": ['),
+    "not found": httpx2.Response(404, json={"detail": "No data"}),
+}
+
+
+@pytest.mark.parametrize("case", BROKEN)
+async def test_a_broken_tree_fails_the_run_and_costs_no_other_answer(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi", case: str
+) -> None:
+    api.answers[TREE] = BROKEN[case]
+    outcome = await collect(env, fca)
+    assert not outcome.complete
+    assert outcome.run.status == "failed"
+    assert TREE in (outcome.run.error or "")
+    assert api.asked_for() == [GLOSSARY, TREE, STANDARDS, "s1c1", "s1c2"]
+
+
+async def test_an_empty_tree_of_standards_fails_the_run_too(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    api.answers[STANDARDS] = json_answer({"technical_standards": []})
+    outcome = await collect(env, fca)
+    assert (outcome.complete, outcome.run.status) == (False, "failed")
+    assert api.asked_for() == [GLOSSARY, TREE, "prin1", "prin2a", STANDARDS]
+
+
+async def test_a_sourcebook_that_lost_its_chapters_fails_the_run_after_the_others(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    """One that is marked as deleted may have none: the made-up standards have one."""
+    tree = api.tree()
+    tree["tree"].append(chapter("bs", type="blocks", parts=[chapter("cobs", type="sourcebook")]))
+    api.answers[TREE] = json_answer(tree)
+    outcome = await collect(env, fca)
+    assert outcome.run.status == "failed"
+    assert "cobs" in (outcome.run.error or "")
+    assert api.asked_for() == WHOLE
+
+
+@pytest.mark.parametrize(
+    ("name", "answer"),
+    [
+        (GLOSSARY, json_answer({"glossary": []})),
+        ("prin1", json_answer({"provision": []})),
+        ("s1c1", json_answer({"detail": "?"})),
+        ("s1c1", httpx2.Response(200, text="{")),
+    ],
+)
+async def test_an_answer_without_entries_makes_the_copy_incomplete(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi", name: str, answer: httpx2.Response
+) -> None:
+    api.answers[name] = answer
+    outcome = await collect(env, fca)
+    assert not outcome.complete
+    assert "1 document failed (fetch 1)" in outcome.copies["why"]
+    assert api.asked_for() == WHOLE
+
+
+async def test_a_chapter_that_cannot_be_asked_is_counted_and_named(
+    env: RunEnvironment,
+    fca: RegisteredSource,
+    api: "FcaApi",
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    wrong: list[Any] = ["prin/3", "prin 4", "p" * 65, "", None, 7, "prin5\n"]
+    api.chapters += [chapter(each, name=f"PRIN wrong {n}") for n, each in enumerate(wrong)]
+    with caplog.at_level(logging.WARNING, "lawc.collectors.uk_fca_handbook"):
+        outcome = await collect(env, fca)
+    assert outcome.complete
+    assert api.asked_for() == WHOLE
+    assert (await stats(env, outcome))["skipped"] == {
+        "no id": 2,
+        "an id that the API does not take": 5,
+    }
+    for n in range(len(wrong)):
+        assert f"PRIN wrong {n}" in caplog.text
+
+
+async def test_a_deleted_chapter_is_asked_all_the_same(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    api.standards.append(chapter("s1c3", isDeleted=True))
+    api.answers["s1c3"] = httpx2.Response(404, json={"detail": "No data found"})
+    outcome = await collect(env, fca)
+    assert outcome.complete
+    assert api.asked_for() == [*WHOLE, "s1c3"]
+
+
+async def test_an_id_that_is_listed_twice_is_asked_once(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    api.chapters.append(chapter("prin1"))
+    api.standards.append(chapter("prin1"))  # the other tree asks another route
+    outcome = await collect(env, fca)
+    assert outcome.complete
+    assert api.asked_for() == [*WHOLE, "prin1"]
+    assert (await stats(env, outcome))["skipped"] == {"listed twice": 1}
+
+
+async def test_without_a_key_nothing_is_asked(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    empty = Settings(_env_file=None, uk_fca_handbook_api_key=SecretStr(""))
+    outcome = await collect(replace(env, settings=empty), fca)
+    assert not outcome.complete
+    assert "LAWC_UK_FCA_HANDBOOK_API_KEY" in (outcome.run.error or "")
+    assert api.asked == []
+
+
+async def test_a_refused_key_stops_the_run_at_its_first_request(
+    env: RunEnvironment, fca: RegisteredSource, api: "FcaApi"
+) -> None:
+    api.answers[GLOSSARY] = httpx2.Response(401, json={"detail": "Token has expired"})
+    outcome = await collect(env, fca)
+    assert (outcome.complete, outcome.run.status) == (False, "failed")
+    assert api.asked_for() == [GLOSSARY]

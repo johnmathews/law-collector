@@ -1,0 +1,78 @@
+# uk_fca_handbook: daily copies of the FCA Handbook, the technical standards and the glossary.
+# docs/sources/uk-fca-handbook.md explains every value. Validated by
+# lawc.collectors.source_config; unknown keys are errors.
+key = "uk_fca_handbook"
+name = "FCA Handbook"
+jurisdiction = "GB"
+# Waits for the owner's choice of the rate below, and for a first copy by hand.
+enabled = false
+# The API refuses past dates, so the copies start before there is a reader.
+collect_only = true
+description = "The FCA's rules and guidance, the technical standards and the glossary, as they read each day."
+# None yet: there is no reader.
+schema_versions = []
+
+# What the owner's dashboards say about the source (docs/collectors.md §2.1). The API never
+# returns this table: it keeps `name` above.
+[about]
+name = "FCA Handbook and technical standards"
+country = "United Kingdom"
+holds = "Rules and guidance, technical standards, glossary"
+description = "The rules and guidance that the FCA sets for financial firms in the United Kingdom, the technical standards that came from EU law, and the glossary of both."
+publisher = "Financial Conduct Authority (FCA)"
+languages = ["English"]
+# For people. No program may read it (clause 35.3 of the terms).
+website = "https://handbook.fca.org.uk"
+
+[about.types]
+handbook-chapter = "Chapter of the Handbook"
+technical-standard = "Chapter or article of a technical standard"
+glossary = "Glossary"
+
+# Each is a POST with a JSON body (docs/sources/uk-fca-handbook.md §3).
+[endpoints]
+handbook_tree = "https://api.handbook.fca.org.uk/get_all_handbook_tree"
+handbook_chapter = "https://api.handbook.fca.org.uk/get_latest_handbook_provisions"
+standards_tree = "https://api.handbook.fca.org.uk/get_all_technical_standard_tree"
+standard = "https://api.handbook.fca.org.uk/get_latest_technical_standard_provision"
+glossary = "https://api.handbook.fca.org.uk/get_latest_glossary"
+
+# The only host. The FCA's websites have no policy, so the fetch layer refuses them.
+[hosts."api.handbook.fca.org.uk"]
+accept = "application/json"
+# WAITS FOR THE OWNER'S YES: 30 requests a minute, one at a time, the start of every new portal.
+# The answers' headers state a limit of 60 a minute for each route; the ceiling is 80% of it.
+rate_per_second = 0.5
+ceiling_per_minute = 48
+max_concurrency = 1
+bearer_setting = "uk_fca_handbook_api_key"
+
+# The answers took from 0.2 to 11 seconds, whatever their size.
+[hosts."api.handbook.fca.org.uk".timeouts]
+read = 120.0
+
+[hosts."api.handbook.fca.org.uk".retry]
+max_attempts = 3
+base_delay_seconds = 5.0
+
+[schedule]
+# 09:30 in Amsterdam, all year: the other sources run there between 06:15 and 08:00. A copy is of
+# the London day on which it started, so the rest of the day is left to try again.
+cron = "30 8 * * *"
+timezone = "Europe/London"
+# Every run asks for everything, so these two change nothing here.
+overlap_hours = 48
+initial_lookback_days = 2
+
+# For the health rules, which judge no run that only keeps copies.
+[health]
+volume_min = 2000
+volume_max = 3000
+required_fields = ["expression.title", "provisions", "provisions.text"]
+change_threshold = 0.2
+
+[licence]
+name = "Open Government Licence v3.0"
+url = "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+attribution = "Source: Financial Conduct Authority, FCA Handbook. © FCA. Licensed under the Open Government Licence v3.0."
+takedown = "The FCA can end the access and ask for all copies to be deleted at once (clause 13 of its terms): docs/sources/uk-fca-handbook.md §6."

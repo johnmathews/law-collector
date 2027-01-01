@@ -660,13 +660,18 @@ async def test_a_withdrawal_from_a_source_that_declares_none_fails_the_run(
     assert list(await _staged(run_env, outcome.run_id)) == [A]
 
 
-def test_eu_cellar_alone_declares_that_it_never_withdraws() -> None:
+def test_which_sources_declare_that_they_never_withdraw() -> None:
     declared = {
         path.name: load_source_package(path).collector_class.emits_withdrawals
         for path in sorted(EU_PACKAGE.parent.iterdir())
         if (path / "source.toml").is_file() and not path.name.startswith("_")
     }
-    assert declared == {"eu_cellar": False, "nl_bwb": True, "nl_op": True}
+    assert declared == {
+        "eu_cellar": False,
+        "nl_bwb": True,
+        "nl_op": True,
+        "uk_fca_handbook": False,
+    }
 
 
 # --- progress --------------------------------------------------------------------------------- #

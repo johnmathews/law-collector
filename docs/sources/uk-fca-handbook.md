@@ -1,0 +1,160 @@
+# The FCA Handbook
+
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§3 to §5: [the collector](../../tests/collectors/uk_fca_handbook/test_fca_copies.py), [its settings](../../tests/collectors/uk_fca_handbook/test_fca_source_config.py)). **Covers:** `src/lawc/collectors/uk_fca_handbook/**`. **Supersedes:** none.
+
+> Purpose
+>
+> How law-collector keeps a daily copy of the FCA Handbook: what the terms allow and demand, what the API
+> gives, what one copy asks and costs, and how to delete everything again. There is no reader yet
+> (`collect_only`, [collectors §6.6](../collectors.md#66-keeping-daily-copies-without-publishing-collect_only)).
+
+## 1. Why a copy every day
+
+The Financial Conduct Authority (FCA) supervises financial firms in the United Kingdom. Its Handbook holds its
+rules and guidance, and beside them stand the technical standards that came from EU law. Its API answers a question
+about a past date with an error, by its own description. So a day without a copy is a day of history that
+cannot be had later.
+
+**Not switched on** (`enabled = false`). It waits for the owner's choice of the rate (§5) and a first copy by hand
+([operations §2.4](../operations.md#24-a-source-that-only-keeps-copies)).
+
+## 2. Access and rights
+
+The FCA's "Terms and Conditions of Use" for its Handbook site and API. **The owner saved them on 1 January 2027**, and
+they were read in full from that copy. They can change at any time (clause 5), so read them again when the key is renewed.
+
+**Storing and selling are allowed.** No clause forbids either, and clause 25 says: "You may use the information on the
+Site or the API in accordance with the terms of the Open Government Licence v3.0." That licence allows commercial use,
+with the source named.
+
+**Naming the source** (clause 26): "The source of Our material should be acknowledged in all copies, either by
+appropriate words or by adding the FCA copyright symbol (i.e. © FCA)." The attribution in `source.toml` does both.
+
+**Deleting** (clause 13): "We shall have the right at any time upon notice to You to revoke Your access to the API. If We
+do so: [...] 13.3. You shall at Our request immediately delete all copies of the API and/or the API Data then in Your
+possession, custody or control". Section 6 says how.
+
+| Clause | What it asks | How we keep to it |
+| --- | --- | --- |
+| 14 | the token and the user name are the only means of access; keep to the API's limits and to what its portal publishes | the key goes to one host; the rate is below the limit (§5). The API's own example sends no user name, and it answers without one |
+| 17 | do not hide who is asking | an honest User-Agent with a contact ([fetch layer §2.3](../fetch-layer.md#23-who-we-say-we-are)) |
+| 27 | the definitive text is the one in the Instruments on the site | the source is not authoritative; its reader has to say so |
+| 35.3 | no program may read the website | **only the API is asked, never a page of the FCA.** Links inside the answers are not followed |
+| 41 | no use of the FCA's name or logo | the name stands only where clause 26 asks for it, as the source; no logo |
+
+## 3. The API
+
+`https://api.handbook.fca.org.uk`, with a key ([fetch layer §2.2](../fetch-layer.md#22-a-key-for-a-portal)). Every
+route is a POST with a JSON body. `timeline_date` is left out: it is today by default, and with a date in it each day
+would be another question.
+
+| Route | What we ask | Answer |
+| --- | --- | --- |
+| `get_all_handbook_tree` | `{}` | `generated_at` (a date) and `tree` |
+| `get_all_technical_standard_tree` | `{}` | `technical_standards`, the tree |
+| `get_latest_handbook_provisions` | `chapter_id`, `is_metadata_required: true` | `provision`: one entry per rule |
+| `get_latest_technical_standard_provision` | the same | `provision`: one entry per article |
+| `get_latest_glossary` | `{}` | `glossary`: one entry per term |
+
+### 3.1 Seen on 1 January 2027
+
+From fourteen requests, made between 19:05 and 19:14 CET:
+
+- **The id to ask with is a node's `entityId`** (`prin1`, `s17c122`), not its `id`, which is a number.
+- **The Handbook's tree:** 10 blocks, 63 sourcebooks, 979 chapters, 3,814 sections. No `entityId` is missing, occurs twice or
+  breaks the API's pattern (1 to 64 letters, digits, `.`, `_`, `-`). `isDeleted` is empty on every node.
+- **The tree of standards:** 25 blocks, 171 sourcebooks, 1,357 chapters, and up to three levels below. The ids are
+  good here too, but the number in `Id` occurs twice for 74 nodes. 14 nodes are marked as deleted: 10 articles and 4
+  sourcebooks, 3 of them without chapters. No chapter is. "[revoked]" in a name is not the same: most of those are not marked.
+- **A chapter's answer holds all below it.** SUP 16 gave 520 provisions of 111 sections, and the standard `s17c122` all its
+  60 articles, from four levels. So chapters are asked, and no sections. Two of the 113 sections that the tree has under
+  SUP 16 are not in the answer.
+- **The glossary comes whole:** 3,754 terms. Asking for the letter C gave 456, the same ones as in the whole.
+- **The metadata is worth having.** It names, for each rule, the instruments that made it and the consultation papers and
+  policy statements behind it. The rest of the answer is the same. It made PRIN 1 54% larger and SUP 16 21%. The one
+  standard that was asked had none.
+- **The same question twice** gave the same bytes, some seconds apart. Only the Handbook's tree has `generated_at`.
+- **An unknown id is a 400** ("Invalid chapter_id"). **A chapter without provisions is a 404** ("No provisions available"):
+  `glossaryter` and `glossarydef`, the glossary's own two in the tree. So every copy has at least two requests `without_file`, and can
+  be complete.
+- **A chapter can be a link only:** `iprufsoc-link` has one provision, which points to a PDF on the website.
+- **Small answers can be slow.** The first ten took 0.2 to 0.5 seconds, SUP 16 included. Five minutes later three small ones took about
+  11 seconds each, and a fourth was a 502 with `Retry-After: 60`. The fetch layer waits as long as asked.
+- **A rule has two dates,** `ProvisionDate` and `TimeLine`. `TimeLine` often differs from the section's `lastmodifieddate` in the
+  tree: in 101 sections of SUP 16. The reader has to find out what each means.
+- **The limit stands in the headers:** `x-ratelimit-limit: 60`, `x-ratelimit-reset: 60`, counted for each route.
+
+### 3.2 Supposed, not seen
+
+- SUSPECTED: every chapter of the trees can be asked, revoked standards too. One of those was tried (`s167c1486`) and got the 502,
+  which says nothing about it. A chapter that answers 400 would keep every copy incomplete, and the run names it. Then a person
+  decides whether to leave it out.
+- SUSPECTED: the slow answers are of chapters that nobody had asked for lately. It may also have been a bad moment.
+- SUSPECTED: an answer stays the same from day to day when no rule changed.
+- Not known: whether `lastmodifieddate` moves with each change of a rule. So every chapter is read every day.
+
+## 4. One copy
+
+`discover` asks for the glossary, the Handbook's tree and its chapters, then the tree of standards and its chapters. It
+depends on nothing but the trees, so the requests of two days are the same while the trees are.
+
+- **An empty or broken tree is an error,** and so is a sourcebook without chapters that is not marked as deleted. The run
+  first collects all that the other lists name, and then fails. So the day is not lost, the copy is not complete, and the
+  worker tries again.
+- **An answer without entries is an error** too, for that one document. The worker's next tries that day take the stored
+  answer and do not ask again.
+- **Left out, counted** in the run's `skipped` and named in the log: a chapter without an id, and one whose id does not fit
+  the pattern. An id that is listed twice is asked once.
+- **A chapter that is marked as deleted is asked all the same.** A 404 does not make a copy incomplete.
+
+## 5. What a copy costs
+
+| | |
+| --- | --- |
+| Requests | 2,339: 2 trees, 979 chapters, 1,357 standards, the glossary |
+| Time at 30 a minute (now) | 78 minutes at least |
+| Time at 48 a minute (the ceiling) | 49 minutes at least |
+| If each answer takes 11 seconds | about 7 hours, at any of these rates |
+| Size, unpacked | 85 to 150 MB, an estimate; about an eighth of that over the line |
+| Largest answer seen | SUP 16, 4.1 MB |
+
+The size rests on few answers: PRIN 1 (20 kB a section), SUP 16 (36 kB) and one standard (3 kB an article). The first
+copy gives the real figure, and the real time. Requests go one at a time, so a slow answer counts in full, and a higher rate helps
+only as long as answers come faster than it asks.
+
+**The rate waits for the owner.** 30 a minute is the start of every new portal. The published limit is 60 for each route, and
+nearly all requests go to two routes. The rule for a portal with a published limit is
+[80% of it](README.md#31-how-fast-to-ask-the-portal), so the ceiling is 48.
+
+**Storage per year:**
+
+- **The Handbook's tree is a new file every day,** because of `generated_at`: 1.1 MB a day, 390 MB a year, about 50 MB as
+  Garage packs it. The date is not taken out: what is stored is what the FCA sent.
+- **Rows:** 854,000, about 265 MB in the database.
+- **Changed chapters:** not known yet. In the trees, 63 chapters and 3 standards have a date in the last 30 days.
+
+**When.** 08:30 London time, which is 09:30 in Amsterdam all year. The other sources have finished by then, and the whole day is
+left to finish and to try again: a copy counts for the London day on which it started.
+
+## 6. Deleting everything, if the FCA asks
+
+No command does this yet. It is work for a person, in this order:
+
+1. **Stop:** `enabled = false`, and take the key out of the secret store.
+2. **List the files** before any row goes: each `raw_sha256` in `fetch_copy` and `fetch_state` with this source's `source_id`.
+   Leave out a file that a row of another source names.
+3. **Delete the rows** of the source in `fetch_copy` and `fetch_state`, and then those files' rows in `raw_snapshot`. The rows in
+   `run` and `fetch_issue` hold counts, addresses and reasons, and no text of the Handbook.
+4. **Delete the files** from the bucket in Garage, by the `blob_key` that `raw_snapshot` had.
+5. **Once the source is published,** also all that was made from it: `staged_item`, `text_check`, `missing_version`,
+   `change_event`, `tombstone`, `expression_provision`, `provision_version`, `provision`, `expression`, `identifier_alias`
+   and `work`, and the webhook deliveries that name them.
+6. **The backups** still have it: the nightly backup of the server, and the snapshots and the replica of Garage's blocks
+   ([operations §4](../operations.md#4-backup-and-restore)). Delete those too, or let them run out and tell the FCA when that is.
+
+## 7. When the key ends
+
+The key ends on **1 April 2027 at 14:13 CEST**. An alert comes from 14 days before. Without a new key, the first request
+after that gets a 401, the run says that the key has expired or is refused, and the portal closes. Nothing else stops. But each day until the new key
+is a day of the Handbook's history that is lost. What to do: [operations §2.3](../operations.md#23-a-portals-key). Read the
+terms again that day.

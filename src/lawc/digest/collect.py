@@ -88,7 +88,12 @@ SHOWN = 10
 """So many of a backfill's works are in the command that starts it again. Of more, none is: a
 command that ends in "..." cannot be typed."""
 
-NAMES = {"nl_bwb": "Dutch laws", "nl_op": "Dutch publications", "eu_cellar": "EU law"}
+NAMES = {
+    "nl_bwb": "Dutch laws",
+    "nl_op": "Dutch publications",
+    "eu_cellar": "EU law",
+    "uk_fca_handbook": "FCA Handbook",
+}
 """The email's short names. A source without one has the name in its `source.toml`."""
 
 _RELEASED = re.compile(r"released by hand.*?; it was held: ", re.DOTALL)

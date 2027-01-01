@@ -1,0 +1,26 @@
+# Daily copies of the FCA Handbook
+
+The FCA's API refuses past dates, so the copies start before there is a reader (W5). The terms, the API's facts and the
+costs are in `docs/sources/uk-fca-handbook.md`. Fourteen requests are recorded, from 19:05 to 19:14 CET. One more may have gone
+out: the program was stopped once while it ran, before it had written anything down.
+
+## Decisions
+
+- **Chapters are asked, not sections.** One answer holds all below a chapter: 2,339 requests in place of some 5,800.
+- **With metadata.** It names the instruments and papers behind each rule. When a rule is replaced, that list goes with it.
+- **The trees are not shortened.** `generated_at` makes the Handbook's tree a new file each day, 390 MB a year before
+  packing. What is stored stays what the FCA sent.
+- **A broken tree does not cost the whole day.** The run collects what the other lists name, and fails at its end. The other
+  way, one bad list of standards would lose a day of the Handbook too.
+- **A deleted chapter is asked all the same.** A needless request costs nothing. A chapter left out by mistake is lost.
+- **An unknown id is a 400 here, not a 404.** So a chapter that the tree lists and the other route refuses keeps every
+  copy incomplete. None is known, but
+  revoked standards are not tried. The first copy will tell, and it is loud, not silent.
+
+## Open
+
+- **The rate.** The headers state 60 a minute for each route. Our own rule makes that a ceiling of 48.
+  The start is 30, and waits for the owner's yes.
+- **The time of a copy.** 78 minutes at 30 a minute if the answers are quick. Three small ones took 11 seconds each: if all
+  did, it would be 7 hours, and a higher rate would not help.
+- Whether `lastmodifieddate` moves with each rule, which would save most requests. It takes some days of copies.
