@@ -36,10 +36,10 @@ dev = [
     "standardwebhooks[asymmetric]>=1.4.2",
     "types-boto3[s3]>=1.44",
     "types-croniter>=6.2.4.20261122",
-    "zensical==0.1.6",
+    "zensical==0.1.7",
 ]
 docs = [
-    "zensical==0.1.6",
+    "zensical==0.1.7",
 ]
 
 [build-system]
