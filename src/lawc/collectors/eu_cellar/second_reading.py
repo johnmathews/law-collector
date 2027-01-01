@@ -338,8 +338,10 @@ def read_again(body: bytes, shown: Iterable[Text], deleted: Collection[str]) -> 
     files = dict(_formex_files(body))
     if not files:
         return None
-    file = _File(files)
-    for place, name in enumerate(_in_order(files)):
+    until = time.monotonic() + MAX_SECONDS
+    names = _Names(files, until)
+    file = _File(files, names, _until=until)
+    for place, name in enumerate(_in_order(files, names)):
         file.read(name, is_annex=place > 0)
     file.give_notes_back()
     texts, by_name = _without_names(shown, file.names)
@@ -378,44 +380,82 @@ def _without_names(shown: Iterable[Text], names: Counter[str]) -> tuple[list[_Sh
     return texts, taken
 
 
-def _in_order(files: Mapping[str, bytes]) -> list[str]:
+def _in_time(until: float) -> None:
+    if time.monotonic() > until:
+        msg = f"it takes more than {MAX_SECONDS:.0f} seconds"
+        raise SecondReadingError(msg)
+
+
+def _in_order(files: Mapping[str, bytes], names: "_Names") -> list[str]:
     """The act and then its annexes, by the number that each file has for itself, without the
     files that another one includes: those have their place in its text."""
-    alone = _alone(files)
     inside = {
         name
         for by, xml in files.items()
-        for found in _INCLUDED.findall(xml)
-        if _is_xml(given := posixpath.basename(found.decode(errors="replace")))
-        and (name := _included(given, by, files, alone)) != by
+        for given in _INCLUDED.findall(xml)
+        if (name := names.included(given.decode(errors="replace"), by)) != by
     }
-    names = sorted(
+    left = sorted(
         (name for name in files if name not in inside),
         key=lambda name: (posixpath.basename(name), name),
     )
-    numbers: dict[str, list[int]] = {}
-    for name in names:
-        if found := _OWN_NUMBER.search(files[name][:_HEAD]):
-            numbers[name] = [int(part) for part in found[1].split(b".")]
-    if len(numbers) == len(names):
+    numbers = {name: names.numbers[name] for name in left if name in names.numbers}
+    if len(numbers) == len(left):
         # A ZIP can hold more acts of one issue. The first is the one that it is named for.
         first = min(number[0] for number in numbers.values())
-        names = sorted((n for n in names if numbers[n][0] == first), key=numbers.__getitem__)
-    return names
+        left = sorted((n for n in left if numbers[n][0] == first), key=numbers.__getitem__)
+    return left
 
 
-def _alone(files: Iterable[str]) -> dict[str, str]:
-    """The files whose name no other one has, in any folder."""
-    names = list(files)
-    times = Counter(map(posixpath.basename, names))
-    return {last: name for name in names if times[last := posixpath.basename(name)] == 1}
+class _Names:
+    """Which file of the ZIP another one means by a name."""
 
+    def __init__(self, files: Mapping[str, bytes], until: float) -> None:
+        self._until = until
+        self.numbers: dict[str, tuple[int, ...]] = {}
+        """The number that each file has for itself: annex 2 of act 4 is 4.2."""
+        for name, xml in files.items():
+            if found := _OWN_NUMBER.search(xml[:_HEAD]):
+                self.numbers[name] = tuple(int(part) for part in found[1].split(b"."))
+        self._files = files.keys()
+        times = Counter(map(posixpath.basename, files))
+        self._alone = {last: name for name in files if times[last := posixpath.basename(name)] == 1}
+        self._numbered: dict[tuple[int, ...], list[str]] = {}
+        for name, number in self.numbers.items():
+            self._numbered.setdefault(number, []).append(name)
+        self._moved: dict[tuple[str, str], str] = {}
+        for name, number in self.numbers.items():
+            if len(number) > 1:  # the next numbers of an act are its annexes
+                self._find_moved(name, number, files[name])
 
-def _included(given: str, by: str, files: Collection[str], alone: Mapping[str, str]) -> str | None:
-    """The file that `by` calls `given`: the one in its own folder, or else the only one of that
-    name. Some ZIPs have a folder for each file."""
-    beside = posixpath.join(posixpath.dirname(by), given)
-    return beside if beside in files else alone.get(given)
+    def _find_moved(self, by: str, number: tuple[int, ...], xml: bytes) -> None:
+        """In a few ZIPs the names are on the wrong files. Then a name that an annex gives is on a
+        file that is no part of the annex, and the numbers say which files are: 4.2.1 and on."""
+        found = (given.decode(errors="replace") for given in _INCLUDED.findall(xml))
+        names = [name for name in dict.fromkeys(found) if _is_xml(name)]
+        own = (self.numbers.get(self._by_name(name, by) or "", ()) for name in names)
+        if all(len(one) > len(number) and one[: len(number)] == number for one in own):
+            return
+        parts = [self._numbered.get((*number, n), []) for n in range(1, len(names) + 1)]
+        if all(len(part) == 1 for part in parts):
+            self._moved |= {(by, name): part[0] for name, part in zip(names, parts, strict=True)}
+
+    def _by_name(self, given: str, by: str) -> str | None:
+        """The one of that name in the ZIP or in the folder of `by`, or else the only one that is
+        called so in any folder: some ZIPs have a folder for each file."""
+        _in_time(self._until)
+        last, folder = posixpath.basename(given), posixpath.dirname(by)
+        beside = posixpath.normpath(posixpath.join(folder, given))
+        for name in (beside, given, posixpath.join(folder, last)):
+            if name in self._files:
+                return name
+        return self._alone.get(last)
+
+    def included(self, given: str, by: str) -> str | None:
+        """The text that `by` calls `given`. None when it is not there, or a picture."""
+        return (
+            (self._moved.get((by, given)) or self._by_name(given, by)) if _is_xml(given) else None
+        )
 
 
 def _is_xml(name: str) -> bool:
@@ -600,6 +640,8 @@ class _File:
     """The text of the file, as the parser streams it."""
 
     files: Mapping[str, bytes]
+    named: _Names
+    _until: float
     parts: list[_Part] = field(default_factory=list)
     rows: list[_FileRow] = field(default_factory=list)
     unknown: Counter[str] = field(default_factory=Counter)
@@ -608,7 +650,6 @@ class _File:
     only_titles: list[tuple[list[str], int, str]] = field(default_factory=list)
     """Articles that have a title and nothing else, and their place in the text around them."""
 
-    _alone: Mapping[str, str] = field(default_factory=dict)
     _open_files: list[str] = field(default_factory=list)
     _bytes: int = 0
     _annexes: Counter[bool] = field(default_factory=Counter)
@@ -634,11 +675,12 @@ class _File:
     _over: tuple[int, list[str], int] | None = None
     """What stands above a letter."""
     _empty: tuple[int, int] = (0, 0)
-    """The last bar or function, and how much text there was when it began."""
+    """The last bar, and how much text there was when it began."""
+    _function: tuple[int, list[str], int] | None = None
+    """A function sign in which nothing stands so far, or only its limits without a text."""
     _list_marks: list[tuple[int, str]] = field(default_factory=list)
     _items: list[tuple[int, list[str], int]] = field(default_factory=list)
     _cells: int = 0
-    _until: float = field(default_factory=lambda: time.monotonic() + MAX_SECONDS)
     _changes: list[_Change] = field(default_factory=list)
     _dead: int = 0
     _gone: _Went | None = None
@@ -674,13 +716,8 @@ class _File:
     _lost_note: tuple[str, int, int, list[str]] | None = None
     _reference: tuple[str, int, list[str], int] | None = None
 
-    def __post_init__(self) -> None:
-        self._alone = _alone(self.files)
-
     def in_time(self) -> None:
-        if time.monotonic() > self._until:
-            msg = f"it takes more than {MAX_SECONDS:.0f} seconds"
-            raise SecondReadingError(msg)
+        _in_time(self._until)
 
     def read(self, name: str, *, is_annex: bool) -> None:
         """Read a file and what it includes. Every file behind the act is an annex."""
@@ -826,13 +863,13 @@ class _File:
         self._quote += tag == "QUOT.S"
         self._note += tag == "NOTE"
         self._number += tag in _NUMBERS
-        name = posixpath.basename(at.get("FILEREF", ""))
-        if tag == "INCL.ELEMENT" and _is_xml(name) and not self._dead:
-            inside = _included(name, self._open_files[-1], self.files, self._alone)
+        given = at.get("FILEREF", "")
+        if tag == "INCL.ELEMENT" and _is_xml(given) and not self._dead:
+            inside = self.named.included(given, self._open_files[-1])
             if inside is not None:
                 self._parse(inside)
             else:
-                self.absent.append(name)
+                self.absent.append(given)
 
     def _start_label(self, part: _Part, tag: str) -> None:
         inside = self._elements[-2] == self._part_at
@@ -846,6 +883,11 @@ class _File:
 
     def _start_in_formula(self, tag: str, at: dict[str, str]) -> None:
         self._empty = 0, 0  # what it is in has something in it
+        inside = self._tags[-2]
+        if not (tag in {"OVER", "UNDER"} and inside in {"FUNCTION", tag}) and not (
+            tag == "IE" and inside in {"OVER", "UNDER"}
+        ):
+            self._function = None
         if tag not in _NEVER_BY_NAME:
             self.names[f"{tag} {at.get('TYPE', '')}".strip() if tag[:3] == "OP." else tag] += 1
         elif tag == "EXPR" and at.get("TYPE", "") not in _BRACKETS:
@@ -880,8 +922,10 @@ class _File:
             tag in {"UNDER", "OVER"} and self._limits and self._elements[-2] == self._limits[-1][0]
         ):
             self._go_into([])
-        elif tag in {"OVER", "FUNCTION"}:
+        elif tag == "OVER":
             self._empty = self._count, len(self._place())
+        elif tag == "FUNCTION":
+            self._function = self._count, self._place(), len(self._place())
 
     def _end_in_formula(self, tag: str, element: int) -> None:
         if tag in {"UNDER", "OVER"} and self._into_at and self._into_at[-1] == element:
@@ -895,8 +939,12 @@ class _File:
             self._end_over(*self._over[1:])
         elif tag in {"ROOT", "FRACTION", "IND", "EXPONENT"}:
             self._add(" ")
+        elif self._function and self._function[0] == element:
+            _, texts, place = self._function
+            texts[place:] = ["f"]  # the limits are not shown
+            self._function = None
         elif self._empty == (element, len(self._place())):
-            self._add("/" if tag == "OVER" else "f")
+            self._add("/")
         elif self._limits and self._limits[-1][0] == element:
             self._limits.pop()
 
@@ -1072,6 +1120,8 @@ class _File:
             self._part.label.append(text)
             if self._label_starts:
                 self._part.label_start.append(text)
+        if text.strip():
+            self._function = None
         self._add(text)
 
     def _mark(self, target: str, text: str) -> None:
@@ -1164,6 +1214,8 @@ def _row(text: str, places: list[int] | None = None, *, every_dash: bool = False
                 dashes = _A_DASH.findall(gap) if every_dash else before
                 between = "".join(chain(_SIGNS_ALWAYS.findall(gap), dashes))
                 between = between or " " * figure
+            if figure and len(lines) > 1 and (dash := _A_DASH.search(lines[0])):
+                between = dash[0] + between
             between = between.translate(_ONE_DASH)
             row.append(between)
             if places is not None:
@@ -1174,6 +1226,8 @@ def _row(text: str, places: list[int] | None = None, *, every_dash: bool = False
         end = word.end()
         figure = word[0][-1].isnumeric()
     last = "".join(_SIGNS_ALWAYS.findall(text[end:]))
+    if figure and _A_DASH.search(text[end:].split(_LINE_ENDS)[0]):
+        last = f"-{last}"
     row.append(last)
     if places is not None:
         places += [end] * len(last)
@@ -1490,7 +1544,7 @@ def _compare(file: _File, shown: Sequence[Text], deleted: frozenset[str]) -> Rea
                 and unit
                 and (head := _other_heading(part.part, unit.heading)) is not None
             ):  # the text begins with its title once more, or with what we show as one
-                found.compare(_Pair(f"the title of {path}", head, unit.heading))
+                found.compare(_Pair(f"the title of {path}", head, _in_lines(unit.heading)))
             found.compare(_Pair(f"a note of {path}", notes, our_notes))
             if part and unit and unit.path not in deleted:
                 found.number(unit, part)
@@ -1625,13 +1679,26 @@ def _compare_around(file: _File, units: Sequence[Text], found: _Found) -> None:
 
 
 def _other_heading(part: _Part, ours: str) -> str | None:
-    """The heading in the file when we show another one, or none. Words of the article's title can
-    stand in front of it, or alone. An annex without a title can have one from deeper inside."""
+    """The heading in the file when ours has to be compared with it, or none. Words of the article's
+    title can stand in front of it, or alone: those behind the number. An annex without a title can
+    have one from deeper inside."""
     head, shown = "".join(part.head), _letters(ours)
-    if _letters(head):
-        return None if shown.endswith(_letters(head)) else head
-    is_own = part.kind == "anx" or _letters("".join(part.title)).endswith(shown)
+    if own := _letters(head):
+        return None if shown != own and shown.endswith(own) else head
+    title = "".join(part.title)
+    number = _NUMBER_OF_TITLE.search(title)
+    words = _letters(title[number.end() :] if number else title)
+    is_own = part.kind == "anx" or words.endswith(shown)
+    if not is_own and number and _is_sentence(title, number):
+        is_own = shown == _letters(title)
     return None if is_own else head
+
+
+def _is_sentence(title: str, number: re.Match[str]) -> bool:
+    """Whether the number of an article stands in a sentence, "In Article 51 on reuse:", which we
+    show as a whole."""
+    in_front = title[: number.start()].split()
+    return bool(in_front) and (in_front[0].startswith("(") or len(in_front) > 1)
 
 
 def _with_its_title(part: _Theirs, ours: str) -> str:
@@ -1649,9 +1716,7 @@ def _with_its_title(part: _Theirs, ours: str) -> str:
     while left > 0:
         at -= 1
         left -= len(_letters(title[at]))
-    in_front = title[: number.start()].split()
-    is_sentence = "(" in in_front[0][:1] or len(in_front) > 1 if in_front else False
-    if at < number.end() and not (is_sentence and not _letters(title[:at])):
+    if at < number.end() and not (_is_sentence(title, number) and not _letters(title[:at])):
         return part.text  # the number itself is not one of the words
     return f"{title[at:]}{_LINE_ENDS}{part.text}"
 

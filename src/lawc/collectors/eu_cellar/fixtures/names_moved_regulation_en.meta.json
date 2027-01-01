@@ -1,0 +1,90 @@
+{
+  "ref": {
+    "native_id": "ab2afca7-0b48-11e5-8817-01aa75ed71a1",
+    "kind": "document",
+    "url": "https://publications.europa.eu/resource/cellar/ab2afca7-0b48-11e5-8817-01aa75ed71a1",
+    "expression_native_id": "ab2afca7-0b48-11e5-8817-01aa75ed71a1.en",
+    "language": "en",
+    "route": "sparql-acts-in-force",
+    "sha256": null,
+    "sha512": null,
+    "size": null,
+    "accept": "application/zip;mtype=fmx4",
+    "source_modified": null,
+    "note": "The file is a copy of the stored one without pictures; the metadata is rebuilt from the published document",
+    "hints": {
+      "cellar_id": "ab2afca7-0b48-11e5-8817-01aa75ed71a1",
+      "class": "resource_legal",
+      "language_code": "ENG",
+      "format": "fmx4",
+      "formats": [
+        "fmx4"
+      ],
+      "metadata": {
+        "celex": [
+          "32015R0864"
+        ],
+        "date_document": [
+          "2015-06-04"
+        ],
+        "date_entry_into_force": [
+          "2015-06-25"
+        ],
+        "eli": [
+          "http://data.europa.eu/eli/reg_impl/2015/864/oj"
+        ],
+        "format": [
+          "DEU|fmx4",
+          "ENG|fmx4",
+          "FRA|fmx4",
+          "NLD|fmx4"
+        ],
+        "id_document": [
+          "celex:32015R0864",
+          "oj:JOL_2015_139_R_0001"
+        ],
+        "issue_collection": [
+          "http://publications.europa.eu/resource/authority/document-collection/OJ-L"
+        ],
+        "issue_date": [
+          "2015-06-05"
+        ],
+        "sector": [
+          "3"
+        ],
+        "title": [
+          "BUL|Регламент за изпълнение (ЕС) 2015/864 на Комисията от 4 юни 2015 година за изменение на Регламент (ЕО) № 340/2008 относно таксите и плащанията, дължими на Европейската агенция по химикалите в съответствие с Регламент (ЕО) № 1907/2006 на Европейския парламент и на Съвета относно регистрацията, оценката, разрешаването и ограничаването на химикали (REACH) (Текст от значение за ЕИП)",
+          "CES|Prováděcí nařízení Komise (EU) 2015/864 ze dne 4. června 2015, kterým se mění nařízení (ES) č. 340/2008 o poplatcích a platbách Evropské agentuře pro chemické látky podle nařízení Evropského parlamentu a Rady (ES) č. 1907/2006 o registraci, hodnocení, povolování a omezování chemických látek (REACH) (Text s významem pro EHP)",
+          "DAN|Kommissionens gennemførelsesforordning (EU) 2015/864 af 4. juni 2015 om ændring af forordning (EF) nr. 340/2008 om gebyrer og afgifter til Det Europæiske Kemikalieagentur i henhold til Europa-Parlamentets og Rådets forordning (EF) nr. 1907/2006 om registrering, vurdering og godkendelse af samt begrænsninger for kemikalier (REACH) (EØS-relevant tekst)",
+          "DEU|Durchführungsverordnung (EU) 2015/864 der Kommission vom 4. Juni 2015 zur Änderung der Verordnung (EG) Nr. 340/2008 über die an die Europäische Chemikalienagentur zu entrichtenden Gebühren und Entgelte gemäß der Verordnung (EG) Nr. 1907/2006 des Europäischen Parlaments und des Rates zur Registrierung, Bewertung, Zulassung und Beschränkung chemischer Stoffe (REACH) (Text von Bedeutung für den EWR)",
+          "ELL|Εκτελεστικός κανονισμός (ΕΕ) 2015/864 της Επιτροπής, της 4ης Ιουνίου 2015, για την τροποποίηση του κανονισμού (ΕΚ) αριθ. 340/2008 σχετικά με τα τέλη και τις επιβαρύνσεις που πρέπει να καταβάλλονται στον Ευρωπαϊκό Οργανισμό Χημικών Προϊόντων σύμφωνα με τον κανονισμό (ΕΚ) αριθ. 1907/2006 του Ευρωπαϊκού Κοινοβουλίου και του Συμβουλίου για την καταχώριση, την αξιολόγηση, την αδειοδότηση και τους περιορισμούς των χημικών προϊόντων (REACH) (Κείμενο που παρουσιάζει ενδιαφέρον για τον ΕΟΧ)",
+          "ENG|Commission Implementing Regulation (EU) 2015/864 of 4 June 2015 amending Regulation (EC) No 340/2008 on the fees and charges payable to the European Chemicals Agency pursuant to Regulation (EC) No 1907/2006 of the European Parliament and of the Council on the Registration, Evaluation, Authorisation and Restriction of Chemicals (REACH) (Text with EEA relevance)",
+          "EST|Komisjoni rakendusmäärus (EL) 2015/864, 4. juuni 2015, millega muudetakse määrust (EÜ) nr 340/2008 Euroopa Kemikaaliametile vastavalt Euroopa Parlamendi ja nõukogu määrusele (EÜ) nr 1907/2006, mis käsitleb kemikaalide registreerimist, hindamist, autoriseerimist ja piiramist (REACH), makstavate tasude kohta (EMPs kohaldatav tekst)",
+          "FIN|Komission täytäntöönpanoasetus (EU) 2015/864, annettu 4 päivänä kesäkuuta 2015, kemikaalien rekisteröinnistä, arvioinnista, lupamenettelyistä ja rajoituksista (REACH) annettuun Euroopan parlamentin ja neuvoston asetukseen (EY) N:o 1907/2006 perustuvista Euroopan kemikaalivirastolle suoritettavista maksuista annetun asetuksen (EY) N:o 340/2008 muuttamisesta (ETA:n kannalta merkityksellinen teksti)",
+          "FRA|Règlement d'exécution (UE) 2015/864 de la Commission du 4 juin 2015 modifiant le règlement (CE) n° 340/2008 relatif aux redevances et aux droits dus à l'Agence européenne des produits chimiques en application du règlement (CE) n° 1907/2006 du Parlement européen et du Conseil concernant l'enregistrement, l'évaluation et l'autorisation des substances chimiques, ainsi que les restrictions applicables à ces substances (REACH) (Texte présentant de l'intérêt pour l'EEE)",
+          "HRV|Provedbena uredba Komisije (EU) 2015/864 оd 4. lipnja 2015. o izmjeni Uredbe (EZ) br. 340/2008 o naknadama i pristojbama plativima Europskoj agenciji za kemikalije u skladu s Uredbom (EZ) br. 1907/2006 Europskog parlamenta i Vijeća o registraciji, evaluaciji, autorizaciji i ograničavanju kemikalija (REACH) (Tekst značajan za EGP)",
+          "HUN|A Bizottság (EU) 2015/864 végrehajtási rendelete (2015. június 4.) a vegyi anyagok regisztrálásáról, értékeléséről, engedélyezéséről és korlátozásáról (REACH) szóló 1907/2006/EK európai parlamenti és tanácsi rendelet alapján az Európai Vegyianyag-ügynökség részére fizetendő díjakról szóló 340/2008/EK rendelet módosításáról (EGT-vonatkozású szöveg)",
+          "ITA|Regolamento di esecuzione (UE) 2015/864 della Commissione, del 4 giugno 2015, che modifica il regolamento (CE) n. 340/2008 relativo alle tariffe e agli oneri pagabili all'Agenzia europea per le sostanze chimiche a norma del regolamento (CE) n. 1907/2006 del Parlamento europeo e del Consiglio concernente la registrazione, la valutazione, l'autorizzazione e la restrizione delle sostanze chimiche (REACH) (Testo rilevante ai fini del SEE)",
+          "LAV|Komisijas Īstenošanas regula (ES) 2015/864 (2015. gada 4. jūnijs), ar ko groza Regulu (EK) Nr. 340/2008 par maksājumiem Eiropas Ķimikāliju aģentūrai saskaņā ar Eiropas Parlamenta un Padomes Regulu (EK) Nr. 1907/2006, kas attiecas uz ķimikāliju reģistrēšanu, vērtēšanu, licencēšanu un ierobežošanu (REACH) (Dokuments attiecas uz EEZ)",
+          "LIT|2015 m. birželio 4 d. Komisijos įgyvendinimo reglamentas (ES) 2015/864, kuriuo iš dalies keičiamas Reglamentas (EB) Nr. 340/2008 dėl Europos cheminių medžiagų agentūrai mokėtinų mokesčių pagal Europos Parlamento ir Tarybos reglamentą (EB) Nr. 1907/2006 dėl cheminių medžiagų registracijos, įvertinimo, autorizacijos ir apribojimų (REACH) (Tekstas svarbus EEE)",
+          "MLT|Regolament ta' Implimentazzjoni tal-Kummissjoni (UE) 2015/864 tal-4 ta' Ġunju 2015 li jemenda r-Regolament tal-Kummissjoni (KE) Nru 340/2008 dwar il-ħlasijiet u l-ispejjeż dovuti lill-Aġenzija Ewropea għas-Sustanzi Kimiċi skont ir-Regolament (KE) Nru 1907/2006 tal-Parlament Ewropew u tal-Kunsill dwar ir-Reġistrazzjoni, il-Valutazzjoni, l-Awtorizzazzjoni u r-Restrizzjoni ta' Sustanzi Kimiċi (REACH) (Test b'rilevanza għaż-ŻEE)",
+          "NLD|Uitvoeringsverordening (EU) 2015/864 van de Commissie van 4 juni 2015 tot wijziging van Verordening (EG) nr. 340/2008 betreffende de aan het Europees Agentschap voor chemische stoffen te betalen vergoedingen krachtens Verordening (EG) nr. 1907/2006 van het Europees Parlement en de Raad inzake de registratie en beoordeling van en de autorisatie en beperkingen ten aanzien van chemische stoffen (REACH) (Voor de EER relevante tekst)",
+          "POL|Rozporządzenie wykonawcze Komisji (UE) 2015/864 z dnia 4 czerwca 2015 r. zmieniające rozporządzenie (WE) nr 340/2008 w sprawie opłat i należności wnoszonych na rzecz Europejskiej Agencji Chemikaliów na mocy rozporządzenia (WE) nr 1907/2006 Parlamentu Europejskiego i Rady w sprawie rejestracji, oceny, udzielania zezwoleń i stosowanych ograniczeń w zakresie chemikaliów (REACH) (Tekst mający znaczenie dla EOG)",
+          "POR|Regulamento de Execução (UE) 2015/864 da Comissão, de 4 de junho de 2015, que altera o Regulamento (CE) n.° 340/2008 relativo a taxas e emolumentos a pagar à Agência Europeia dos Produtos Químicos nos termos do Regulamento (CE) n.° 1907/2006 do Parlamento Europeu e do Conselho relativo ao registo, avaliação, autorização e restrição dos produtos químicos (REACH) (Texto relevante para efeitos do EEE)",
+          "RON|Regulamentul de punere în aplicare (UE) 2015/864 al Comisiei din 4 iunie 2015 de modificare a Regulamentului (CE) nr. 340/2008 al Comisiei privind redevențele și drepturile plătite Agenției Europene pentru Produse Chimice în conformitate cu Regulamentul (CE) nr. 1907/2006 al Parlamentului European și al Consiliului privind înregistrarea, evaluarea, autorizarea și restricționarea substanțelor chimice (REACH) (Text cu relevanță pentru SEE)",
+          "SLK|Vykonávacie nariadenie Komisie (EÚ) 2015/864 zo 4. júna 2015, ktorým sa mení nariadenie (ES) č. 340/2008 o poplatkoch Európskej chemickej agentúre podľa nariadenia Európskeho parlamentu a Rady (ES) č. 1907/2006 o registrácii, hodnotení, autorizácii a obmedzovaní chemikálií (REACH) (Text s významom pre EHP)",
+          "SLV|Izvedbena uredba Komisije (EU) 2015/864 z dne 4. junija 2015 o spremembi Uredbe Komisije (ES) št. 340/2008 o pristojbinah in taksah, plačljivih Evropski agenciji za kemikalije na podlagi Uredbe (ES) št. 1907/2006 Evropskega parlamenta in Sveta o registraciji, evalvaciji, avtorizaciji in omejevanju kemikalij (REACH) (Besedilo velja za EGP)",
+          "SPA|Reglamento de Ejecución (UE) 2015/864 de la Comisión, de 4 de junio de 2015, por el que se modifica el Reglamento (CE) n° 340/2008 de la Comisión, relativo a las tasas que deben abonarse a la Agencia Europea de Sustancias y Mezclas Químicas con arreglo al Reglamento (CE) n° 1907/2006 del Parlamento Europeo y del Consejo, relativo al registro, la evaluación, la autorización y la restricción de las sustancias y preparados químicos (REACH) (Texto pertinente a efectos del EEE)",
+          "SWE|Kommissionens genomförandeförordning (EU) 2015/864 av den 4 juni 2015 om ändring av förordning (EG) nr 340/2008 om de avgifter som ska betalas till Europeiska kemikaliemyndigheten enligt Europaparlamentets och rådets förordning (EG) nr 1907/2006 om registrering, utvärdering, godkännande och begränsning av kemikalier (Reach) (Text av betydelse för EES)"
+        ],
+        "type": [
+          "http://publications.europa.eu/ontology/cdm#legislation_secondary",
+          "http://publications.europa.eu/ontology/cdm#resource_legal"
+        ]
+      }
+    }
+  },
+  "source_url": "http://publications.europa.eu/resource/cellar/ab2afca7-0b48-11e5-8817-01aa75ed71a1.0006.02/zip",
+  "retrieved_at": "2026-12-24T19:57:49.353689Z",
+  "media_type": "application/zip"
+}

@@ -311,11 +311,17 @@ def _unstated(
 
 def stored_provisions(body: bytes) -> Sequence[NormalizedProvision]:
     """The provisions of a stored file, as `parse_document` reads them."""
-    if body.startswith(ZIP_MAGIC) and not is_xhtml_zip(body):
-        return read_formex(body).units.provisions()
-    if body.startswith(ZIP_MAGIC):
-        return read_xhtml_zip(body).units.provisions()
-    return read_xhtml(body).units.provisions()
+    if not body.startswith(ZIP_MAGIC):
+        units = read_xhtml(body).units
+    elif is_xhtml_zip(body):
+        units = read_xhtml_zip(body).units
+    else:
+        units = read_formex(body).units
+    provisions = units.provisions()
+    if not provisions:
+        msg = "the file has no text"
+        raise ParseError(msg)
+    return provisions
 
 
 def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> NormalizedDocument:

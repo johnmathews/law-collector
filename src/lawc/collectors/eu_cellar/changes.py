@@ -79,7 +79,10 @@ def has_deletions(body: bytes) -> bool:
     found, at = False, body.find(_MARK)
     while at >= 0:
         end = body.find(b"?>", at, at + MAX_MARK)
-        mark = body[at + 2 : max(end, at)]
+        if end < 0:
+            msg = f"the Formex file has a mark of more than {MAX_MARK} characters"
+            raise ParseError(f"{msg}: {body[at : at + 120]!r}")
+        mark = body[at + 2 : end]
         name = mark.split(maxsplit=1)[0] if mark else b""
         action = _ACTION.search(mark) if name == _BEGINS.encode() else None
         if name != _ENDS.encode() and (action is None or action[1] not in _KNOWN):
@@ -153,7 +156,7 @@ class InForce:
         `MAX_REMARKS` of them."""
         self.remarked = 0
         self._body = body
-        self._steps: dict[str, set[int]] | None = None  # of each act, read when it is needed
+        self._steps: dict[str, tuple[int, bool]] | None = None  # `_steps_of_acts`, when needed
 
     # -- the parser's events -- #
 
@@ -256,12 +259,15 @@ class InForce:
             raise ParseError(msg)
         if self._gone and mark.action in _FILLS:
             for deletion in self._gone:
-                if (
-                    mark.inside is deletion.inside
-                    and _CORRIGENDUM.search(mark.act)
-                    and self._order(mark) >= self._order(deletion)
-                ):
-                    self._remark(mark, deletion)
+                if mark.inside is not deletion.inside:
+                    continue
+                if _CORRIGENDUM.search(mark.act):
+                    if self._order(mark) >= self._order(deletion):
+                        self._remark(mark, deletion)
+                        break
+                elif self._order(mark) == (deletion.step, -1) < self._order(deletion):
+                    kind = "a change in a deletion, by an act of that step that the file does not"
+                    self._add_remark(f"{kind} list", mark, f", in {deletion.id} of {deletion.act}")
                     break
         self._marks.append(mark)
         self._hold(self._with(self._gone, mark))
@@ -321,7 +327,7 @@ class InForce:
         whose = "a corrigendum"
         if self._corrected(mark) is None:
             whose += " of an unknown act"
-        elif self._steps and len(self._steps[_CORRIGENDUM.sub("", mark.act)]) > 1:
+        elif self._steps and self._steps[_CORRIGENDUM.sub("", mark.act)][1]:
             whose += " of an act with several steps"  # which one it corrects, nobody can say
         self._add_remark(f"{whose} in a deletion", mark, f", in {deletion.id} of {deletion.act}")
 
@@ -359,7 +365,7 @@ class InForce:
             self._steps = _steps_of_acts(self._body)
         if act not in self._acts or act not in self._steps:
             return None
-        return min(self._steps[act]), self._acts[act]
+        return self._steps[act][0], self._acts[act]
 
     def _order(self, mark: _Mark) -> tuple[int, int]:
         """When a change was made: its step, and the place of its act in the list of acts."""
@@ -483,9 +489,10 @@ def _step_of(mark_id: str) -> int | None:
     return int(found[1] + found[2]) if found else None
 
 
-def _steps_of_acts(body: bytes) -> dict[str, set[int]]:
-    """The steps in which each act changed the file. `has_deletions` checked the marks."""
-    steps: dict[str, set[int]] = {}
+def _steps_of_acts(body: bytes) -> dict[str, tuple[int, bool]]:
+    """The first step in which each act changed the file, and whether there are others.
+    `has_deletions` checked the marks."""
+    steps: dict[str, tuple[int, bool]] = {}
     at = body.find(_MARK)
     while at >= 0:
         end = body.find(b"?>", at)
@@ -494,7 +501,8 @@ def _steps_of_acts(body: bytes) -> dict[str, set[int]]:
         }
         if (step := _step_of(mark.get("ID", ""))) is not None:
             act = full_celex(mark.get("ACTIVE.DOC", ""))
-            steps.setdefault(act, set()).add(step)
+            first, more = steps.get(act, (step, False))
+            steps[act] = min(first, step), more or step != first
         at = body.find(_MARK, end)
     return steps
 

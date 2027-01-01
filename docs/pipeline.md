@@ -317,7 +317,7 @@ jurisdiction, metadata) alone: they follow the current text, not an old version'
   paths that did not change, those that did and those that the law took away. A difference that the
   second reading has already gets `correction: true`. One that it does not have, or has only in
   part, stays a change. So does one where nobody can say whether the law or the reader made it, and
-  every difference when the file cannot be read again, for whatever reason. A removal is a change
+  every difference when the file cannot be read again or gives no text. A removal is a change
   only when the law took the provision away or no other event tells what it did.
   `stats.read_again` counts what is unclear or unread, and what the law changed to words that were
   published already (`already_shown`), which has no event. When the published text changed after staging, the second reading is not used. It works for

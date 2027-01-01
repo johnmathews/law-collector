@@ -1230,6 +1230,24 @@ async def test_the_texts_that_nothing_read_again_are_listed(
     assert await unread(run_env, checked) == 0
 
 
+async def test_a_text_that_is_not_live_is_not_unread(
+    run_env: RunEnvironment, checked: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("A", toy_api.document("A", text="On PAPER"))
+    first = await collect(run_env, checked)
+    assert await unread(run_env, checked) == 1
+    for verdict, count in ((RunVerdict.HELD, 0), (RunVerdict.PUBLISHABLE, 1)):
+        async with run_env.session_factory.begin() as session:
+            await session.execute(
+                update(Run).where(Run.id == first.run.run_id).values(verdict=verdict)
+            )
+        assert await unread(run_env, checked) == count
+    async with run_env.session_factory.begin() as session:
+        expression = (await session.scalars(select(Expression))).one()
+        session.add(Tombstone(expression_id=expression.id, reason=TombstoneReason.TAKEDOWN))
+    assert await unread(run_env, checked) == 0
+
+
 async def test_a_text_that_differs_is_not_unread(
     run_env: RunEnvironment, checked: RegisteredSource, toy_api: "ToyApi", command: Command
 ) -> None:

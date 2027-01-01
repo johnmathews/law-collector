@@ -42,6 +42,9 @@ def bracket(content: str, kind: str = "BRACKET") -> str:
     return f'<EXPR TYPE="{kind}">{content}</EXPR>'
 
 
+EMPTY_LIMITS = "<FUNCTION><OVER><IE/></OVER><UNDER><IE/></UNDER></FUNCTION>"
+
+
 @pytest.mark.parametrize(
     ("content", "text"),
     [
@@ -252,6 +255,12 @@ def test_indexes_and_exponents(content: str, text: str) -> None:
         (f"<SUM/>{frac('a', 'b')}", "∑ (a / b)"),
         ("<SUM/><FUNCTION/><IND>i</IND>x<IND>i</IND>", "∑ f_i x_i"),
         (f"<FUNCTION/>{bracket('t')}", "f(t)"),
+        # 32017R0654, annex VII: a function sign whose limits are empty.
+        (f"<OVERLINE>{EMPTY_LIMITS}</OVERLINE><IND>nPDP</IND>", "overline(f)_nPDP"),
+        ("<FUNCTION><OVER/><UNDER> </UNDER></FUNCTION><IND>i</IND>", "f_i"),
+        # Anything else in it is shown by its name, so that somebody sees it.
+        ("<FUNCTION><IND/></FUNCTION>", "[FUNCTION]"),
+        ("<FUNCTION><OVER><SUM/></OVER></FUNCTION>", "[FUNCTION] [OVER] ∑"),
         ("<ROOT><EXPR>n</EXPR></ROOT>", "√(n)"),
         (f"<ROOT><EXPR>a{PLUS}b</EXPR></ROOT>c", "√(a + b) c"),
         ("<ROOT><DEGREE>3</DEGREE><EXPR>x</EXPR></ROOT>", "√[3](x)"),

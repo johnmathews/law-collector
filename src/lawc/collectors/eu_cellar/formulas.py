@@ -496,7 +496,7 @@ class _Writer:
         elif tag == "OVERLINE":
             self._space = self._space or self._last.isalnum()
             self._bracketed("overline(", _items_of(element), ")")
-        elif tag == "FUNCTION" and not _has_content(element):
+        elif tag == "FUNCTION" and _is_only_a_sign(element):
             self._put("f")
         elif tag in _NO_MARKUP:
             self._space = self._space or tag == "P"
@@ -563,6 +563,19 @@ def _items_of(element: ET.Element) -> list[Item]:
 
 def _has_content(element: ET.Element) -> bool:
     return len(element) > 0 or bool((element.text or "").strip())
+
+
+def _is_only_a_sign(function: ET.Element) -> bool:
+    """Whether a function sign holds nothing, or only limits in which nothing stands."""
+    if (function.text or "").strip():
+        return False
+    return all(
+        limit.tag in ("OVER", "UNDER")
+        and not (limit.tail or "").strip()
+        and all(part.tag in (limit.tag, "IE") for part in limit.iter())
+        and not "".join(limit.itertext()).strip()
+        for limit in function
+    )
 
 
 def _is_bar(item: Item) -> bool:
