@@ -537,6 +537,31 @@ def test_0014_downgrades_to_0013_and_back(
         engine.dispose()
 
 
+def test_a_portal_that_is_slow_stays_slow_through_the_percentage(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    """Migration 0015: up, down and up again, with a row that is slow and one percentage."""
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "0014")
+    engine = create_engine(empty_database_url)
+    read = text("SELECT slow_until IS NOT NULL, slow_percent FROM fetch_host")
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("INSERT INTO fetch_host (host, slow_until) VALUES ('a.test', now())"))
+        command.upgrade(config, "0015")
+        with engine.begin() as conn:
+            assert conn.execute(read).one() == (True, None)
+            conn.execute(text("UPDATE fetch_host SET slow_percent = 80"))
+        with engine.connect() as conn, pytest.raises(IntegrityError):
+            conn.execute(text("UPDATE fetch_host SET slow_percent = 0"))
+        command.downgrade(config, "0014")
+        command.upgrade(config, "0015")
+        with engine.connect() as conn:
+            assert conn.execute(read).one() == (True, None)
+    finally:
+        engine.dispose()
+
+
 def _diff(connection: Connection, metadata: MetaData) -> list[object]:
     # The same filter as migrations/env.py: procrastinate's tables are not models.
     context = MigrationContext.configure(

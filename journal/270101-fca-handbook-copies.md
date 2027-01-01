@@ -16,8 +16,9 @@ out: the program was stopped once while it ran, before it had written anything d
 - **An unknown id is a 400 here, not a 404.** So a chapter that the tree lists and the other route refuses keeps every
   copy incomplete. None is known, but
   revoked standards are not tried. The first copy will tell, and it is loud, not silent.
-- **The rate is the FCA's own limit, 60 a minute.** The owner chose it in place of our 80% rule. A 429 makes us wait and
-  halves the rate for an hour.
+- **The rate is the FCA's own limit, 60 a minute.** The owner chose it in place of our 80% rule. A 429 makes us wait
+  as long as it asks, and go on 20% slower for an hour. The owner wants this for every
+  portal, now and later, so it is a rule of the fetch layer. Server errors still halve the rate.
 
 ## Open
 

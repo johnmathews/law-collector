@@ -20,6 +20,11 @@ TRIAL_SLOTS = 288
 SETTLE = timedelta(minutes=10)
 """After a change, signs count again after this long, so that one problem counts once."""
 SLOW_FOR = timedelta(hours=1)
+LESS = 80
+"""After a 429 or a `Retry-After` a host is asked at this part of its rate, in percent: the
+owner's rule of 2027-01-01 for every portal."""
+HALF = 50
+"""No sign makes a host slower than this part of its rate, in percent."""
 STRAIN_ERRORS = 3
 STRAIN_ONE_IN = 5
 MAX_STEP = 1.25
@@ -50,11 +55,22 @@ def set_or_start_rate(row: FetchHost, policy: HostPolicy) -> int:
 def rate_in_force(row: FetchHost, policy: HostPolicy, now: datetime) -> int:
     """The rate for the next request, in requests per minute."""
     rate = set_or_start_rate(row, policy)
-    return max(1, rate // 2) if is_slow(row, now) else rate
+    return max(1, rate * slow_percent(row) // 100) if is_slow(row, now) else rate
 
 
 def is_slow(row: FetchHost, now: datetime) -> bool:
     return row.slow_until is not None and row.slow_until > now
+
+
+def slow_percent(row: FetchHost) -> int:
+    """The part of its rate at which a slow host is asked."""
+    return HALF if row.slow_percent is None else row.slow_percent
+
+
+def speed(row: FetchHost) -> str:
+    """The same in words, for a host that is slow."""
+    percent = slow_percent(row)
+    return "half speed" if percent == HALF else f"{percent}% speed"
 
 
 def held_rate(row: FetchHost, policy: HostPolicy) -> int:
@@ -108,19 +124,26 @@ def set_rate(row: FetchHost, policy: HostPolicy, now: datetime, rate: int) -> li
     return [Change(FetchHostEventKind.SET, old, rate)]
 
 
-def go_back(row: FetchHost, policy: HostPolicy, now: datetime, why: str) -> list[Change]:
-    """A sign of trouble: end the trial, or halve the rate until an hour has no sign."""
+def go_back(
+    row: FetchHost, policy: HostPolicy, now: datetime, why: str, *, asked_for_less: bool = False
+) -> list[Change]:
+    """A sign of trouble: end the trial, or lower the rate until an hour has no sign.
+
+    To half. When the host itself `asked_for_less` (a 429 or a `Retry-After`), by a
+    fifth (`LESS`), and by a fifth again at each further sign, but never below half."""
     if row.changed_at is not None and now < row.changed_at + SETTLE:
         return []
     if row.trial_since is not None:
         return _end_trial(row, policy, now, why)
-    slowed = is_slow(row, now)
+    before = slow_percent(row) if is_slow(row, now) else 100
+    old = rate_in_force(row, policy, now)
     row.slow_until = now + SLOW_FOR
-    if slowed:
+    row.slow_percent = max(HALF, before * LESS // 100) if asked_for_less else HALF
+    rate = rate_in_force(row, policy, now)
+    if before < 100 and rate == old:
         return []
     row.changed_at = now
-    rate = set_or_start_rate(row, policy)
-    return [Change(FetchHostEventKind.SLOWED, rate, rate_in_force(row, policy, now), why)]
+    return [Change(FetchHostEventKind.SLOWED, old, rate, why)]
 
 
 def _end_trial(row: FetchHost, policy: HostPolicy, now: datetime, why: str) -> list[Change]:
@@ -148,7 +171,7 @@ def resume(
 ) -> list[Change]:
     """The owner ends a pause that the host asked for. `seen` is its end as the command read it
     a moment before: a pause that got longer while the command ran stays. This opens no closed
-    host, and the rate, a trial and half speed stay as they are. The host can ask for a pause
+    host, and the rate, a trial and a lower speed stay as they are. The host can ask for a pause
     again."""
     if row.paused_until is None or row.paused_until <= now:
         msg = f"{row.host} has no pause to end"
@@ -186,7 +209,7 @@ def reopen(row: FetchHost, policy: HostPolicy, now: datetime, rate: int) -> list
         raise RateRefusedError(msg)
     row.closed_at = row.closed_by = row.closed_reason = None
     row.rate_per_minute = row.held_per_minute = rate
-    row.trial_since = row.slow_until = None
+    row.trial_since = row.slow_until = row.slow_percent = None
     row.changed_at = row.opened_at = now
     return [Change(FetchHostEventKind.OPENED, old, rate)]
 

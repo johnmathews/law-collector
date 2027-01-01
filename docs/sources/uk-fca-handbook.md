@@ -113,7 +113,7 @@ depends on nothing but the trees, so the requests of two days are the same while
 | --- | --- |
 | Requests | 2,339: 2 trees, 979 chapters, 1,357 standards, the glossary |
 | Time at 60 a minute | 39 minutes at least |
-| After a 429, at 30 a minute | 78 minutes at least |
+| After a 429, at 48 a minute | 49 minutes at least |
 | If each answer takes 11 seconds | about 7 hours, at any rate |
 | Size, unpacked | 85 to 150 MB, an estimate; about an eighth of that over the line |
 | Largest answer seen | SUP 16, 4.1 MB |
@@ -124,8 +124,8 @@ only as long as answers come faster than it asks.
 
 **The rate is the limit itself: 60 a minute,** one request at a time. The owner chose it on 1 January 2027, in place of
 [80% of a published limit](README.md#31-how-fast-to-ask-the-portal). The limit counts for each route, and nearly all requests go
-to two routes, one after the other. If the API answers 429, we wait as long as it asks, and the rate is halved until an
-hour has passed without another sign ([fetch layer §3.2](../fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
+to two routes, one after the other. If the API answers 429, we wait as long as it asks and go on 20%
+slower: at 48 a minute, and after a further 429 at 38, then 30. An hour without one brings 60 back ([fetch layer §3.2](../fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
 
 **Storage per year:**
 

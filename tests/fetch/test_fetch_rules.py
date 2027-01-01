@@ -108,19 +108,51 @@ def test_a_sign_in_a_trial_goes_back_to_the_rate_that_held() -> None:
     )
 
 
-def test_a_sign_outside_a_trial_halves_the_rate_for_an_hour_and_only_once() -> None:
+def test_server_errors_halve_the_rate_for_an_hour_and_only_once() -> None:
     row = host()
-    [event] = rules.go_back(row, POLICY, NOW, "HTTP 429")
+    [event] = rules.go_back(row, POLICY, NOW, "server errors")
     assert (event.kind, event.old_rate, event.new_rate) == (FetchHostEventKind.SLOWED, 40, 20)
     assert row.slow_until == NOW + HOUR
     # Within ten minutes it is the same problem.
-    assert rules.go_back(row, POLICY, NOW + timedelta(minutes=9), "HTTP 429") == []
+    assert rules.go_back(row, POLICY, NOW + timedelta(minutes=9), "server errors") == []
     assert row.slow_until == NOW + HOUR
     # Later the hour starts again, still at half speed.
     later = NOW + timedelta(minutes=30)
-    assert rules.go_back(row, POLICY, later, "HTTP 429") == []
+    assert rules.go_back(row, POLICY, later, "server errors") == []
     assert row.slow_until == later + HOUR
     assert rules.rate_in_force(row, POLICY, later) == 20
+
+
+def test_a_limit_takes_a_fifth_off_the_rate_each_time_and_never_more_than_half() -> None:
+    row = host(rate_per_minute=60, held_per_minute=60)
+    seen = []
+    for minutes in (0, 10, 20, 30, 40):
+        now = NOW + timedelta(minutes=minutes)
+        events = rules.go_back(row, POLICY, now, "HTTP 429", asked_for_less=True)
+        seen.append([(event.old_rate, event.new_rate) for event in events])
+        assert row.slow_until == now + HOUR
+    # 80% of the rate before each time, and never below half.
+    assert seen == [[(60, 48)], [(48, 38)], [(38, 30)], [], []]
+    over = NOW + timedelta(minutes=40) + HOUR
+    assert rules.rate_in_force(row, POLICY, over) == 60
+    # After an hour without a sign it starts again at 80%.
+    [event] = rules.go_back(row, POLICY, over, "HTTP 429", asked_for_less=True)
+    assert (event.old_rate, event.new_rate) == (60, 48)
+
+
+def test_a_limit_after_server_errors_does_not_make_it_faster() -> None:
+    row = host(rate_per_minute=60, held_per_minute=60)
+    [event] = rules.go_back(row, POLICY, NOW, "server errors")
+    assert (event.old_rate, event.new_rate) == (60, 30)
+    # A 429 after that does not make it faster again.
+    later = NOW + timedelta(minutes=30)
+    assert rules.go_back(row, POLICY, later, "HTTP 429", asked_for_less=True) == []
+    assert rules.rate_in_force(row, POLICY, later) == 30
+
+
+def test_a_host_that_was_slow_before_the_percentage_existed_stays_at_half() -> None:
+    row = host(rate_per_minute=60, held_per_minute=60, slow_until=NOW + HOUR)
+    assert rules.rate_in_force(row, POLICY, NOW) == 30
 
 
 def test_signs_do_not_count_in_the_ten_minutes_after_a_change() -> None:
@@ -144,7 +176,7 @@ def test_a_refusal_closes_the_host_at_any_moment_and_ends_a_trial() -> None:
 
 
 def test_a_closed_host_takes_no_rate_and_opens_at_most_at_the_rate_that_held() -> None:
-    row = host(rate_per_minute=48, held_per_minute=48, slow_until=NOW + HOUR)
+    row = host(rate_per_minute=48, held_per_minute=48, slow_until=NOW + HOUR, slow_percent=80)
     rules.close(row, POLICY, NOW, "run 52", "a bot check")
     with pytest.raises(RateRefusedError, match="closed"):
         rules.set_rate(row, POLICY, NOW, 40)
@@ -156,6 +188,7 @@ def test_a_closed_host_takes_no_rate_and_opens_at_most_at_the_rate_that_held() -
     assert (event.kind, event.new_rate) == (FetchHostEventKind.OPENED, 30)
     assert not any((row.closed_at, row.closed_by, row.closed_reason))
     assert (row.rate_per_minute, row.held_per_minute, row.slow_until) == (30, 30, None)
+    assert row.slow_percent is None
     assert row.opened_at == row.changed_at == NOW + HOUR
     with pytest.raises(RateRefusedError, match="at most 37"):  # from here on, trials again
         rules.set_rate(row, POLICY, NOW + HOUR, 48)

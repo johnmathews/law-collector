@@ -1125,9 +1125,9 @@
                   {
                     "type": "regex",
                     "options": {
-                      "pattern": "^(half speed until .+)$",
+                      "pattern": "^((?:half|[0-9]+%) speed until .+)$",
                       "result": {
-                        "text": "½ $1",
+                        "text": "↓ $1",
                         "color": "orange",
                         "index": 2
                       }

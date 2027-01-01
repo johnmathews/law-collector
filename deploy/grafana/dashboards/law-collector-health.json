@@ -2616,9 +2616,9 @@
                   {
                     "type": "regex",
                     "options": {
-                      "pattern": "^(half speed until .+)$",
+                      "pattern": "^((?:half|[0-9]+%) speed until .+)$",
                       "result": {
-                        "text": "\u00bd $1",
+                        "text": "\u2193 $1",
                         "color": "orange",
                         "index": 2
                       }

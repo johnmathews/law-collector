@@ -85,7 +85,8 @@ _SET_OR_START = (
     "ELSE CAST(:start AS bigint) END"
 )
 _RATE = (
-    f"CASE WHEN slow_until > moment.now THEN greatest(1, ({_SET_OR_START}) / 2) "
+    f"CASE WHEN slow_until > moment.now THEN "
+    f"greatest(1, ({_SET_OR_START}) * coalesce(slow_percent, {rules.HALF}) / 100) "
     f"ELSE {_SET_OR_START} END"
 )
 _NEXT = f"last_at + make_interval(secs => 60.0 / ({_RATE}))"
@@ -422,7 +423,8 @@ class SharedPace:
                 )
             )
         closes = answer.refused and self._closes_for_everyone(answer)
-        sign = why if paused or answer.status == 429 else None
+        asked_for_less = paused or answer.status == 429
+        sign = why if asked_for_less else None
         if sign is None and strain:
             sign = await _strain(session, host, now, why)
         if not (closes or sign is not None or counted.new):
@@ -435,7 +437,7 @@ class SharedPace:
         elif sign is not None:
             if answer.retry_after is not None and paused:
                 changes += rules.pause(row, policy, now, answer.retry_after, why)
-            changes += rules.go_back(row, policy, now, sign)
+            changes += rules.go_back(row, policy, now, sign, asked_for_less=asked_for_less)
         elif row.trial_since is not None:
             full = await full_slots(session, row, policy)
             changes += rules.hold(row, policy, full_slots=full)

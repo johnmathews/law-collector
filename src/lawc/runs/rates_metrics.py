@@ -54,7 +54,7 @@ HOST_CLOSED = Gauge(
 )
 HOST_RATE = Gauge(
     "lawc_fetch_host_rate",
-    "The rate set for the portal, in requests a minute. At half speed it is asked at half of it.",
+    "The rate set for the portal, in requests a minute. While it is slowed, it is asked at less.",
     ["portal"],
 )
 HOST_REACHED = Gauge(
@@ -69,7 +69,7 @@ HOST_CEILING = Gauge(
 )
 HOST_STATE = Gauge(
     "lawc_fetch_host_state",
-    "1 for what the portal's pace is now: normal, trial, half speed, paused or closed.",
+    "1 for what the portal's pace is now: normal, trial, slowed, paused or closed.",
     ["portal", "state"],
 )
 HOST_PROBLEMS = Gauge(
@@ -168,7 +168,7 @@ def _state(line: HostRate) -> str:
     if row.paused_until is not None and row.paused_until > line.now:
         return f"paused until {when(row.paused_until)}"
     if row.slow_until is not None and rules.is_slow(row, line.now):
-        return f"half speed until {when(row.slow_until)}"
+        return f"{rules.speed(row)} until {when(row.slow_until)}"
     return "normal" if row.trial_since is None else "trial"
 
 

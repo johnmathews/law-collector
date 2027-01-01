@@ -9,7 +9,7 @@
 > a collector's `parse`, or writing a query that clients see.
 >
 > It describes the schema as built: the models in `src/lawc/db/models/` and Alembic
-> migrations `0001` and `0003` to `0014`. Migration `0002` adds the job queue's own tables
+> migrations `0001` and `0003` to `0015`. Migration `0002` adds the job queue's own tables
 > (`procrastinate_*`, [the collector framework](collectors.md#7-scheduling-locking-and-the-job-queue)),
 > which are not models; `0003` adds `staged_item`, where a run stages what it found
 > until [the pipeline](pipeline.md) judges and publishes it; `0004` adds `api_key` and
@@ -22,7 +22,7 @@
 > lets `fetch_state.last_outcome` hold `no_content`; `0008` adds `account`,
 > `account_session` and `login_attempt`, the web app's accounts, sessions and sign-in
 > attempts, and `api_key.account_id` ([web app](web-app.md)); `0011` adds `agent_step` and
-> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`; `0014` adds `fetch_copy`. Why the model looks like this:
+> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`; `0014` adds `fetch_copy`; `0015` adds `fetch_host.slow_percent`. Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -246,7 +246,7 @@ database.
 | `agent_session` | One repair-agent session, or one refused: `session_key`, `source_key`, `model`, `month` (the first day of the UTC month it counts against), the caps in force, `reserved_usd` (the session cap while running), `spent_usd` (the proxy's committed amount: the metered spend plus the worst case of any request in flight when the session stopped, or the whole cap when that is unknown), `spent_is_cap` (true: the real cost is not known), `refusal_reason`; `incident_id` and `attempt`; `ended` and `ended_detail` (how the session ended); `outcome` and `outcome_detail` (the state it left the incident in, and why), `proposal` and `replay`, `pr_number`, `pr_url`; `model_calls` and the four token counts; `steps` and `steps_missing`; `texts_deleted_at` | `session_key` unique; `incident_id` a foreign key, indexed; `ended` only when settled; NULL is not known, also for sessions from before `0011`; `month` the first of a month, indexed; money `NUMERIC(12,6)`, not negative; `finished_at` set exactly when the status is not `running`; `spent_usd` set exactly when it is `finished` or `failed`; a refusal has a reason and reserves nothing ([repair agent §7](repair-agent.md#7-budget)) |
 | `agent_step` | One step of a repair session, as the runner reported it: `nth` (from 1), `at`, `content` (JSON) | Key (`session_id`, `nth`); goes with its session, and after 90 days ([repair agent §7.1](repair-agent.md#71-the-record-of-a-session)) |
 | `incident` | One broken source being healed: `key` (such as `20261215-3fa9c1`, in branch names), `source_key`, `state`, `run_id` (the run that opened it) and `last_run_id` (the latest failure that joined it), `reason` and `checks` (the triage's), `route`, `attempts` and `session_key` (the latest agent session), `detail` (why it is in its state), `proposal` and `replay` (the agent's accepted patch with its report, or the report alone, and the host's replay, JSON), `branch`, `pr_number`, `pr_url`, `opened_at`, `updated_at` (a joining run moves it too), `closed_at`, `investigating_since` (when the current agent session started) | `key` unique; a partial unique index on `source_key` where the state is not `healed` (`ix_incident_source_key_active`): at most one active incident per source; `closed_at` set exactly when `healed`; `investigating_since` set exactly when `investigating` (an incident past twice the session timeout has lost its session); `updated_at` no earlier than `opened_at`; `checks` a JSON array; `attempts` not negative; a pull request only with a branch; both runs are foreign keys to `run` ([repair agent §9](repair-agent.md#9-incidents)) |
-| `fetch_host` | The pace of one portal: `rate_per_minute` (what the owner set; NULL: the start rate), `held_per_minute` (the last rate that held), `trial_since`, `changed_at`, `slow_until`, `paused_until` with `pause_reason`, `last_at` (the last request of any process), `closed_at` with `closed_by` and `closed_reason`, `opened_at` | Key `host`, lowercase; closed says who and why. No check on the rate: a wrong one counts as the start rate ([fetch layer §3.1](fetch-layer.md#31-one-pace-per-host)) |
+| `fetch_host` | The pace of one portal: `rate_per_minute` (what the owner set; NULL: the start rate), `held_per_minute` (the last rate that held), `trial_since`, `changed_at`, `slow_until` with `slow_percent` (the part of the rate until then; NULL: half), `paused_until` with `pause_reason`, `last_at` (the last request of any process), `closed_at` with `closed_by` and `closed_reason`, `opened_at` | Key `host`, lowercase; closed says who and why. No check on the rate: a wrong one counts as the start rate ([fetch layer §3.1](fetch-layer.md#31-one-pace-per-host)) |
 | `fetch_host_event` | Each change of a portal's pace: `kind`, `old_rate`, `new_rate`, `who`, `why`, `at`; `origin` for what was known before `0009` | `who` and `why` not empty; `origin` exactly when the kind is `known` |
 | `fetch_slot` | A portal's answers in five minutes at one rate: `requests`, `statuses` (count per status), `server_errors`, `no_answer`, `refusals`, `pauses`, `first_byte` (count per time to the first byte, in buckets) | Key (`host`, `started_at`, `rate_per_minute`); one atomic upsert per request; never deleted, under 300 rows a day per busy portal |
 | `fetch_issue` | One answer that was a problem: `at`, `run_id`, `url`, `status` (NULL: no answer), `outcome`, `rate_per_minute`, `detail` (what named the problem) | never deleted |
@@ -321,7 +321,7 @@ Verified on 2027-01-01 against Postgres 17.12 (pgvector 1.0.0) in the local stac
 `LAWC_REQUIRE_STACK=1 uv run pytest tests/db tests/pipeline tests/api tests/healer tests/webhooks tests/runs tests/accounts`, which covers:
 
 - `alembic upgrade head`, `downgrade base` and `upgrade head` again on an empty
-  database (through `0014`), with nothing left after the
+  database (through `0015`), with nothing left after the
   downgrade; `0004` down to `0003`, `0005` down to `0004`, `0006` down to `0005`,
   `0007` down to `0006`, `0008` down to `0007` (keeping the keys), `0009` down to
   `0008` and `0010` down to `0009` (a `resumed` event becomes a note), and back, with the dispatcher's one row in place and the
