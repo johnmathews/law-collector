@@ -19,3 +19,12 @@ updates:
     groups:
       web:
         patterns: ["*"]
+    # Held back on 2027-01-01: each of these stops the web checks, and with them the whole group.
+    ignore:
+      # typescript-eslint, which lints the app, allows TypeScript below 6.1 only. Look again when
+      # `npm view typescript-eslint peerDependencies.typescript` allows a newer one.
+      - dependency-name: typescript
+        versions: [">=6.1"]
+      # The types follow the Node release we run (web/.nvmrc, 22). Raise them together with it.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
