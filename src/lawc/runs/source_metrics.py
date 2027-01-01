@@ -611,13 +611,12 @@ async def _texts_or_before(
     return figures.texts.get(source.key, [])
 
 
-async def _texts(session: AsyncSession, source: RegisteredSource) -> list[Sample]:
-    """What the comparisons of the texts with their files say (`lawc.runs.text_check`), of all
-    published runs: each figure falls only when a text or a name is settled. None for a source
+async def open_text_figures(session: AsyncSession, source: RegisteredSource) -> dict[str, int]:
+    """How many published texts differ from their file, and how many could not be compared, by the
+    name of the metric. The daily email asks this too, so the two cannot differ. Empty for a source
     that compares nothing."""
-    reader = second_reader(source)
-    if reader is None:
-        return []
+    if second_reader(source) is None:
+        return {}
     still_open = await count_open(session, source.key)
     not_written = {
         finding.native_id
@@ -625,16 +624,25 @@ async def _texts(session: AsyncSession, source: RegisteredSource) -> list[Sample
         for finding in findings
         if finding.state is CheckState.FAILED
     }
+    return {
+        "lawc_source_differing_texts": still_open.get(CheckState.DIFFERS, 0),
+        "lawc_source_uncompared_texts": still_open.get(CheckState.FAILED, 0) + len(not_written),
+    }
+
+
+async def _texts(session: AsyncSession, source: RegisteredSource) -> list[Sample]:
+    """What the comparisons of the texts with their files say (`lawc.runs.text_check`), of all
+    published runs: each figure falls only when a text or a name is settled. None for a source
+    that compares nothing."""
+    reader = second_reader(source)
+    if reader is None:
+        return []
     names, _ = await unknown_names(session, source.key)
     unknown = [name for name in names if not reader.is_known(name)]
+    figures = await open_text_figures(session, source)
     label = (source.key,)
     return [
-        ("lawc_source_differing_texts", label, still_open.get(CheckState.DIFFERS, 0)),
-        (
-            "lawc_source_uncompared_texts",
-            label,
-            still_open.get(CheckState.FAILED, 0) + len(not_written),
-        ),
+        *((name, label, count) for name, count in figures.items()),
         ("lawc_source_unread_texts", label, await count_unread(session, source.key)),
         ("lawc_source_unknown_names", label, len(unknown)),
     ]
