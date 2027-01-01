@@ -93,6 +93,7 @@ NAMES = {
     "nl_op": "Dutch publications",
     "eu_cellar": "EU law",
     "uk_fca_handbook": "FCA Handbook",
+    "uk_govuk": "GOV.UK",
 }
 """The email's short names. A source without one has the name in its `source.toml`."""
 

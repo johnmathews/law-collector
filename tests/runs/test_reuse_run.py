@@ -671,6 +671,7 @@ def test_which_sources_declare_that_they_never_withdraw() -> None:
         "nl_bwb": True,
         "nl_op": True,
         "uk_fca_handbook": False,
+        "uk_govuk": False,
     }
 
 

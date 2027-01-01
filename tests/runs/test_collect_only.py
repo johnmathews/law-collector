@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator, Callable, Coroutine
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 import httpx2
 import pytest
@@ -34,6 +35,7 @@ from lawc.db.models import (
     RunStatus,
     RunVerdict,
     Tombstone,
+    Work,
 )
 from lawc.db.models.copies import FetchCopy
 from lawc.db.models.healer import Incident
@@ -46,7 +48,7 @@ from lawc.pipeline.verdicts import default_verdict_provider
 from lawc.runs.cancel import CancelRefusedError, cancel_run
 from lawc.runs.close import CloseRefusedError, close_run
 from lawc.runs.collect_only import CollectOnlyError, collect
-from lawc.runs.copies import answers_of, copies_of
+from lawc.runs.copies import answers_of, copies_of, last_answers
 from lawc.runs.jobs import (
     QUEUE,
     RUN_TASK,
@@ -189,6 +191,41 @@ async def test_what_the_collector_found_missing_makes_a_copy_incomplete(
     missing.clear()
     second = await collect(run_env, source)
     assert (second.complete, second.copies["goes_on_from"]) == (True, [first.run.run_id])
+
+
+@pytest.mark.parametrize("ends", [True, False])
+async def test_what_the_collector_counted_stands_in_the_runs_row(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+    ends: bool,
+) -> None:
+    """Also of a run that failed (`BaseCollector.counted`)."""
+    toy_api.add("A")
+    discover = source.collector_class.discover
+
+    async def counting(self: Any, since: datetime, *, route: str | None = None) -> Any:
+        self.counted = {"pictures": 0}
+        async for ref in discover(self, since, route=route):
+            yield ref
+            self.counted["pictures"] += 2
+        if not ends:
+            msg = "broke off"
+            raise ValueError(msg)
+
+    monkeypatch.setattr(source.collector_class, "discover", counting)
+    outcome = await collect(run_env, source)
+    assert outcome.complete is ends
+    assert (await run_row(run_env, outcome.run.run_id)).stats["counted"] == {"pictures": 2}
+
+
+async def test_a_collector_that_counts_nothing_says_nothing(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("A")
+    outcome = await collect(run_env, source)
+    assert "counted" not in (await run_row(run_env, outcome.run.run_id)).stats
 
 
 async def test_a_run_keeps_each_answer_and_publishes_nothing(
@@ -485,6 +522,97 @@ async def _ask_late(env: RunEnvironment, source: RegisteredSource) -> tuple[int,
     return late.run.run_id, due
 
 
+async def test_a_first_run_that_a_person_starts_late_is_no_first_copy(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """Somebody tries a new source with `--since`. The next run starts as if it was never there."""
+    toy_api.add("A")
+    days = timedelta(days=source.config.schedule.initial_lookback_days)
+    late = await collect(run_env, source, since=datetime.now(UTC) - timedelta(hours=1))
+    assert late.copies["why"] == ["its --since is later than the start that was due"]
+    assert (await run_row(run_env, late.run.run_id)).stats["starts_late"] is True
+    outcome = await collect(run_env, source)
+    assert outcome.complete
+    assert outcome.copies["goes_on_from"] == []
+    assert outcome.run.since is not None
+    assert abs(datetime.now(UTC) - days - outcome.run.since) < timedelta(minutes=1)
+
+
+async def test_an_earlier_start_by_hand_holds_until_the_first_copy_is_complete(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("A")
+    toy_api.statuses["A"] = 400
+    days = source.config.schedule.initial_lookback_days + 5
+    early = datetime.now(UTC) - timedelta(days=days)
+    first = await collect(run_env, source, since=early)
+    assert not first.complete
+    await days_ago(run_env, first.run.run_id, 1)  # the next run does not go on from it
+    outcome = await collect(run_env, source)
+    assert outcome.copies["goes_on_from"] == []
+    assert outcome.run.since == early
+
+
+@pytest.mark.parametrize(("quiet", "complete"), [(6.9, True), (7.1, False)])
+async def test_a_list_that_knows_of_no_change_for_a_week_makes_a_copy_incomplete(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+    quiet: float,
+    complete: bool,
+) -> None:
+    """Only for a collector that says so. Its run keeps what it said."""
+    toy_api.add("A")
+    until = datetime.now(UTC) - timedelta(days=quiet)
+    discover = source.collector_class.discover
+
+    async def knowing(self: BaseCollector, since: datetime, **more: Any) -> AsyncIterator[DocRef]:
+        self.knows_until = until
+        async for ref in discover(self, since, **more):
+            yield ref
+
+    assert "knows_until" not in (await collect(run_env, source)).copies
+    monkeypatch.setattr(source.collector_class, "discover", knowing)
+    outcome = await collect(run_env, source)
+    assert outcome.copies["knows_until"] == until.isoformat()
+    day = until.astimezone(ZoneInfo(source.config.schedule.timezone)).date()
+    why = [f"its list knows of no change after {day}, so it may stand still"]
+    assert outcome.copies["why"] == ([] if complete else why)
+
+
+async def test_a_run_knows_what_the_complete_copies_before_it_were_answered(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """Not what a copy got that is not complete, and not a document that was not there. The same
+    for a copy in two runs, and when it is read after later ones."""
+    for name in "ABC":
+        toy_api.add(name)
+    toy_api.statuses["C"] = 404
+    first = await collect(run_env, source)
+    at = {row.request_key[-6:]: row.fetched_at for row in await rows(run_env, first.run.run_id)}
+    await days_ago(run_env, first.run.run_id, 2)
+    toy_api.add("D")
+    toy_api.statuses["B"] = 400
+    part = await collect(run_env, source)
+    del toy_api.statuses["B"]
+    whole = await collect(run_env, source)
+    assert (part.complete, whole.complete) == (False, True)
+    await collect(run_env, source)
+    async with run_env.session_factory() as session:
+        one, _, two, three = await copies_of(session, source)
+    found = [
+        await last_answers(run_env.session_factory, source, copy.runs) for copy in (one, two, three)
+    ]
+    documents = [
+        {key[-6:]: when for key, when in each.items() if key.endswith(".json")} for each in found
+    ]
+    assert documents[0] == {}
+    assert documents[1].keys() == {"A.json", "B.json"}
+    assert abs(at["A.json"] - timedelta(days=2) - documents[1]["A.json"]) < timedelta(seconds=1)
+    assert documents[2].keys() == {"A.json", "B.json", "D.json"}
+
+
 async def test_no_run_goes_on_by_itself_from_one_that_started_too_late(
     run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
@@ -591,6 +719,63 @@ async def test_a_run_goes_on_from_one_that_died_and_asks_nothing_again(
     assert copy.complete
     assert set(answers(whole)) == {"changes", "A.json", "B.json", "C.json", "D.json"}
     assert len(whole) == 5
+
+
+def _whole(had: Any) -> bool:
+    return had.body is not None and had.body.endswith(b"}")
+
+
+def _asks_for_whole_answers(source: RegisteredSource, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fetch(self: BaseCollector, ref: DocRef) -> RawFile:
+        return (await self.http.get(ref.url or "", usable=_whole)).snapshot(ref)
+
+    monkeypatch.setattr(source.collector_class, "fetch", fetch)
+
+
+async def test_an_answer_to_a_get_that_the_collector_cannot_use_is_asked_again(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """By the next try of the day (`SourceHttp.get(usable=...)`). The good ones are not."""
+    _asks_for_whole_answers(source, monkeypatch)
+    for name in "ABCD":
+        toy_api.add(name)
+    whole = toy_api.documents["A"]
+    toy_api.documents["A"] = whole[:-1]
+    toy_api.statuses["B"] = 404
+    await _killed_after(run_env, source, toy_api, 3)
+    toy_api.requests.clear()
+    toy_api.documents["A"] = whole
+    del toy_api.statuses["B"]
+    outcome = await collect(run_env, source)
+    assert _asked(toy_api) == ["/changes", "/docs/A.json", "/docs/B.json", "/docs/D.json"]
+    assert (outcome.complete, outcome.copies["taken_over"]) == (True, 1)
+
+
+async def test_a_bad_file_does_not_stay_because_the_portal_says_not_changed(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cut off on its way, it has the validators of the whole one. So it is asked for without."""
+    _asks_for_whole_answers(source, monkeypatch)
+    toy_api.add("A")
+    toy_api.add("B")
+    toy_api.etags |= {"A": '"1"', "B": '"1"'}
+    whole = toy_api.documents["A"]
+    toy_api.documents["A"] = whole[:-1]
+    first = await collect(run_env, source)
+    await days_ago(run_env, first.run.run_id, 1)
+    toy_api.requests.clear()
+    toy_api.documents["A"] = whole
+    second = await collect(run_env, source)
+    assert _asked(toy_api) == ["/changes", "/docs/A.json", "/docs/A.json", "/docs/B.json"]
+    found = {row.request_key[-6:-5]: row for row in await rows(run_env, second.run.run_id)}
+    assert await run_env.blobstore.get(found["A"].raw_sha256 or "") == whole
+    assert (found["A"].status, found["B"].status) == (200, 304)
 
 
 async def test_the_start_after_a_copy_in_parts_is_that_of_its_first_part(
@@ -1328,8 +1513,6 @@ async def two_days(
 
 
 def _day(source: RegisteredSource, at: datetime) -> date:
-    from zoneinfo import ZoneInfo
-
     return at.astimezone(ZoneInfo(source.config.schedule.timezone)).date()
 
 
@@ -1522,6 +1705,49 @@ async def test_each_form_of_one_address_has_its_own_answer(
         ("W.en", "en"),
         ("W.fr", "fr"),
     }
+
+
+async def test_a_copy_is_read_with_the_types_and_the_answers_of_its_own_day(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The types are in the address of the list, and the collector asks only what it never had. A
+    setting that changes later would leave every older copy without its list."""
+    site = "https://toy.example.test"
+    toy_api.add("A")
+
+    async def discover(self: BaseCollector, since: datetime, **more: Any) -> AsyncIterator[DocRef]:
+        types = ",".join(self.config.document_types)
+        await self.http.get(f"{site}/changes?since=0&types={types}")
+        had = await self.http.last_answers()
+        for name in ("A", *(["B"] if "two" in self.config.document_types else [])):
+            if (url := f"{site}/docs/{name}.json") not in had:
+                yield DocRef(native_id=name, url=url)
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/changes":
+            return httpx2.Response(200, json={})
+        name = request.url.path[-6]
+        return httpx2.Response(200, content=edition(name, "2026-01-01", f"Tekst {name}"))
+
+    monkeypatch.setattr(source.collector_class, "discover", discover)
+
+    def asking(**types: int) -> RegisteredSource:
+        return replace(source, config=source.config.model_copy(update={"document_types": types}))
+
+    env = through(run_env, handle)
+    for types in ({"zero": 0, "one": 5}, {"zero": 0, "one": 5, "two": 1}):
+        copied = await collect(env, asking(**types))
+        assert copied.complete
+        assert copied.copies["document_types"] == list(types)
+    reads = [(await read_copy(run_env, asking(two=9))).outcome.run for _ in range(2)]
+    assert [(read.status, read.error, read.discovered) for read in reads] == [
+        ("succeeded", None, 1)
+    ] * 2
+    async with run_env.session_factory() as session:
+        assert set(await session.scalars(select(Work.native_id))) == {"A", "B"}
 
 
 async def test_not_changed_is_never_said_of_another_form(

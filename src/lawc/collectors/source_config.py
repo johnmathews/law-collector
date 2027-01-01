@@ -10,6 +10,7 @@ refuses (`refused_schema_versions`). docs/collectors.md has an annotated example
 """
 
 import tomllib
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Self
 from urllib.parse import urlsplit
@@ -165,6 +166,24 @@ class Licence(BaseModel):
     takedown: str = Field(min_length=1)
 
 
+class LeftOut(BaseModel):
+    """A document that a collector does not ask for, as it fails every day and would keep each
+    daily copy incomplete. A person adds it, and takes it away when the portal is mended.
+
+    `address` is the one that is asked, as the run's `failed_documents` names it (`url`)."""
+
+    model_config = _STRICT
+
+    address: str
+    reason: _Text
+    since: date
+
+    @field_validator("address")
+    @classmethod
+    def _is_a_url(cls, value: str) -> str:
+        return _http_url(value)
+
+
 def _http_url(value: str) -> str:
     parts = urlsplit(value)
     if parts.scheme not in {"http", "https"} or not parts.hostname:
@@ -195,6 +214,11 @@ class SourceConfig(BaseModel):
     """Versions the collector names but refuses on purpose: `parse` raises for them, so a
     file counts as a parse failure, not as drift. Each needs a `parse_error` fixture
     (`contract.check_fixtures`), and no name may be in both lists."""
+    document_types: dict[_Text, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    """The portal's own types to ask for, for a collector that chooses by type, each with the
+    fewest documents that a whole list names."""
+    leave_out: tuple[LeftOut, ...] = ()
+    """Only for a collector that reads it."""
     about: About
     endpoints: dict[str, str] = Field(default_factory=dict)
     hosts: dict[str, HostPolicy] = Field(min_length=1)
@@ -257,16 +281,12 @@ class SourceConfig(BaseModel):
 
     @model_validator(mode="after")
     def _endpoints_have_policies(self) -> Self:
-        missing = sorted(
-            {
-                str(urlsplit(url).hostname)
-                for url in self.endpoints.values()
-                if urlsplit(url).hostname not in self.hosts
-            }
-        )
-        if missing:
-            msg = f"endpoints use hosts without a [hosts] policy: {', '.join(missing)}"
-            raise ValueError(msg)
+        left_out = [one.address for one in self.leave_out]
+        for name, urls in (("endpoints", self.endpoints.values()), ("leave_out", left_out)):
+            hosts = {str(urlsplit(url).hostname) for url in urls}
+            if missing := sorted(hosts - self.hosts.keys()):
+                msg = f"{name} use hosts without a [hosts] policy: {', '.join(missing)}"
+                raise ValueError(msg)
         return self
 
     def host_policies(self) -> dict[str, HostPolicy]:

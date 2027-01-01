@@ -67,6 +67,9 @@ collect_only = false               # true: keep each day's answers and publish n
 read_copies = false                # true, only beside collect_only: the copies are read and published (section 6.7)
 schema_versions = ["bwb-1.0"]      # every file format version parse understands (F15)
 refused_schema_versions = []       # versions named only to be refused: parse failures, not drift
+# [document_types]                 # optional: the portal's own types to ask for, and the fewest of each
+# hmrc_manual = 240                # that a whole list names (section 2.2)
+# [[leave_out]]                    # optional: documents that a person left out (section 2.2)
 
 [about]                            # what the owner's dashboards say about it (section 2.1)
 # ... name, country, holds, description, publisher, languages, website, [about.types]
@@ -80,6 +83,7 @@ rate_per_second = 1                # the start rate; `lawc rates` changes it whi
 crawl_delay_seconds = 0
 ceiling_per_minute = 60            # the most `lawc rates set` accepts; default: the start rate
 max_concurrency = 1
+# only_paths = ["/api/"]           # only for a host whose robots.txt forbids other paths: nothing else is asked
 # bearer_setting = "..."           # only for a host that asks for a key: the setting that holds it, never the key
 
 [schedule]
@@ -136,6 +140,26 @@ wet = "Act of parliament"
 Every type of a fixture must have a name (the contract suite checks). nl_op and eu_cellar have a
 fixed list of types, and a test compares it. nl_bwb takes the type from the file, so a new one can
 appear; the dashboards count a type without a name as "other".
+
+### 2.2 What to ask for, and what to leave out
+
+Both are optional, and only a collector that reads them has any use for them. Today that is `uk_govuk`.
+
+- **`[document_types]`** names the types of documents to ask for, in the portal's own words, each with the fewest that a whole
+  list names. With fewer, the collector reports a gap. Put 0 where there is no such number. A collector can give a type a meaning of its
+  own: `html_publication` of `uk_govuk` is never in the list, and counted only in a copy of everything.
+- **`[[leave_out]]`** names one document that fails every day, which would keep every copy incomplete:
+
+  ```toml
+  [[leave_out]]
+  address = "https://www.example.org/api/document/12"   # the `url` in the run's failed_documents
+  reason = "answers 500 every day"
+  since = 2027-01-31
+  ```
+
+  All three are required, and the host must have a `[hosts]` policy. A person adds it, in a pull request. The collector does
+  not ask for it, counts it in the run's `skipped`, and names it with its reason in every run's log. In a copy of everything `uk_govuk` also
+  warns about an address that matched nothing, such as one with a typing error.
 
 ## 3. The collector contract
 
@@ -904,6 +928,9 @@ where a redirect ended.
   none, whatever the status of the bot check;
 - has no gap that the collector itself found (`BaseCollector.gaps`), such as a list that names far fewer documents than
   it should. Each request can have its answer all the same;
+- has a list that does not stand still, for a collector that asks only what its list names as changed. It sets
+  `BaseCollector.knows_until` to the newest change in the list. More than 7 days before `began` is a reason against the copy
+  (`lawc.runs.copies.STANDS_STILL`). Not sooner: on a weekend or a holiday nothing may change;
 - has no failed document: a declared hash that does not fit, a host without a policy, or a 204 in place of a
   document, also counts as failed. One that answered 404, 406 or 410 is `without_file`, not failed;
 - did not start later than it was due (`--since`).
@@ -914,12 +941,19 @@ an answer, because nothing reads it yet.
 A 404 does not make a copy incomplete, because the portal has answered: asking again gives the same, and one removed
 document would keep every later copy incomplete. `stats.copies` holds `complete`, `why` (the reasons against it),
 `requests`, `failed` (those without an answer), `without_file`, `new_files` and `new_bytes` (files that we did not have yet), `taken_over`,
-`goes_on_from` and `began`.
+`goes_on_from` and `began`. `knows_until` is there when the collector sets it, and `document_types` when the source has them:
+the names, in the order in which the copy asked for them.
 
 **The start of the next run** is `began` of the last complete copy, less `overlap_hours`. `began` is when the first run
 of that copy started, so a copy made in several runs leaves no gap. A source that published before it was switched to
 this mode starts from its last published run when that is later. Before the first complete copy, every run starts from
-the `since` of the first one. A run that is not complete never moves the start.
+the `since` of the first one, or `initial_lookback_days` ago when that is earlier. So a first run with a later `--since`
+is not complete, and the next one starts as if it had not been there. A run that is not complete never moves the start.
+
+**What the copies have.** `SourceHttp.last_answers()` gives a collector, for each address, when the complete copies before this one
+last got a file for it. With that it can ask for a document that it never got, or that the list names as newer, however late the list
+names it. `overlap_hours` is then only a second net. The answers of a copy that is not complete do
+not count. It takes about 2 seconds for a year of copies of 118,000 documents. A source that publishes gets nothing there.
 
 **Again on the same day.** When a run of the worker's gives no complete copy, the same run is queued again after 5, 10
 and 20 minutes, within the limits of any other run (`LAWC_HEALER_RETRY_*`), and only while that is still the same day.
@@ -950,7 +984,12 @@ of any day count.
 earlier day is refused once the source has a complete copy.
 
 **An answer that the collector cannot use** is asked for again too. `SourceHttp.post_json(..., usable=...)` says which: JSON
-that was cut off, or a 404 that may be a fault of the portal. Without `usable`, every answer is taken over.
+that was cut off, or a 404 that may be a fault of the portal. Without `usable`, every answer is taken over. `SourceHttp.get`
+takes it too, and also asks it about the stored file behind a 304: one that is no good is downloaded again, in whole.
+
+**What the documents hold.** A collector may set `counted`, any JSON. It goes in the run's `stats.counted` when the run ends, also
+when it fails. `uk_govuk` counts there the documents whose text is only in a file
+([uk_govuk §5](sources/uk-govuk.md#5-documents-whose-text-is-only-in-a-file)).
 
 **A damaged file** in the store (its bytes do not fit its hash) is asked for again without validators, and the good bytes
 are written over it ([fetch layer §5](fetch-layer.md#5-raw-snapshot-store)). One that the store no longer has is asked
@@ -1005,8 +1044,9 @@ Refused, with exit `2` and nothing written:
 `read_copies = true`, read every copy, and only then take both lines away. The first daily run that publishes ends the
 reading of older copies. It starts from the last complete copy that was read.
 
-**What a collector must keep to** so that its copies can be read: its requests depend only on `since`, the route and
-earlier answers, never on the clock; and it takes all it needs from an answer's body and its final address, because
+**What a collector must keep to** so that its copies can be read: its requests depend only on `since`, the route,
+`[document_types]`, `last_answers()` and earlier answers, never on the clock. The reading gives it the types that the copy asked for, in their
+order, and the answers from before that copy. It also takes all it needs from an answer's body and its final address, because
 headers are not kept. A redirect is played again, so `final_url` and `source_url` are those of that day. Keep the host's
 `accept` and its policy for each host as they were until the copies are read: a request is found by what it asked.
 

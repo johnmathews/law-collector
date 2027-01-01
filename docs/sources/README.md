@@ -166,8 +166,9 @@ backfill is published:
 | NL national gazettes and parliamentary papers | `nl_op` | event files, repository SRU | W8 | on since 2026-12-24 ([nl_op §4.1](nl-op.md#41-the-backfill-and-the-switch-on)) |
 | EU legislation and Official Journal | `eu_cellar` | ingestion feed, SPARQL, content negotiation | W9 | on since 2026-12-30 ([eu_cellar §4.6](eu-cellar.md#46-the-backfill-and-the-switch-on-w74)) |
 
-Milestone 2. This source only keeps daily copies for now, so clients do not see it:
+Milestone 2. These sources only keep daily copies for now, so clients do not see them:
 
 | Source | Package | Interfaces | Unit | Daily copies |
 | --- | --- | --- | --- | --- |
 | FCA Handbook, technical standards and glossary | `uk_fca_handbook` | the FCA's Handbook API, with a key | W5 | not yet: waits for a first copy by hand ([uk_fca_handbook §5](uk-fca-handbook.md#5-what-a-copy-costs)) |
+| GOV.UK: HMRC manuals, guidance, regulations, consultations, CMA cases | `uk_govuk` | GOV.UK's search and content API | W6 | not yet: waits for a first copy by hand ([uk_govuk §7](uk-govuk.md#7-the-first-copy)) |

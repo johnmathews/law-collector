@@ -639,7 +639,8 @@ its list. Act on the same day:
    unusable. It prints `why` when the copy is still not complete: a request without an answer, a document that could
    not be fetched, or a gap that the collector found, such as a list that is far too short.
 3. The same document without an answer day after day keeps every copy incomplete, and the alert goes on. The other
-   documents are kept all the same. The collector has to leave that one out.
+   documents are kept all the same. Leave that one out with `[[leave_out]]` in the source's `source.toml`, when its collector
+   reads that ([collectors §2.2](collectors.md#22-what-to-ask-for-and-what-to-leave-out)).
 
 **Going on with a dead run.** The worker does this by itself on the same day, and for a first copy on any day, unless the
 run stopped because the portal gave no answer. Later, what was answered before midnight is asked again. `lawc-prod run

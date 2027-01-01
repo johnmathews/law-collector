@@ -14,6 +14,7 @@ import logging
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, date, datetime
+from functools import partial
 from typing import Any
 
 import httpx2
@@ -42,7 +43,15 @@ from lawc.fetch.request import variant_of
 from lawc.pipeline.service import PipelineOutcome, run_pipeline
 from lawc.pipeline.verdicts import VerdictProvider
 from lawc.runs.close import CLOSED
-from lawc.runs.copies import READ_COPIES, Copy, StoredAnswer, answer_to, copies_of, copy_key
+from lawc.runs.copies import (
+    READ_COPIES,
+    Copy,
+    StoredAnswer,
+    answer_to,
+    copies_of,
+    copy_key,
+    last_answers,
+)
 from lawc.runs.reparse import NotStoredError, ReadOnlyBlobStore, VirtualClock
 from lawc.runs.service import RunEnvironment
 
@@ -340,6 +349,8 @@ class CopyReadingCollector(BaseCollector):
         super().__init__(inner.config, inner.http)
         self.inner = inner
         self.plan = plan
+        sessions = plan.env.session_factory
+        inner.http.last_answers = partial(last_answers, sessions, plan.source, plan.copy.runs)
 
     def routes(self) -> Sequence[Route]:
         return [replace(route, backfill=True) for route in self.inner.routes()]
@@ -383,6 +394,16 @@ class _CopyReadingSource(RegisteredSource):
         return CopyReadingCollector(RegisteredSource.create(self, http), self.plan)
 
 
+def as_copied(source: RegisteredSource, copy: Copy) -> RegisteredSource:
+    """The source with the document types that the copy asked for, in that order: they can be part
+    of its requests, and the setting can have changed since."""
+    if not copy.document_types:
+        return source
+    now = source.config.document_types
+    types = {name: now.get(name, 0) for name in copy.document_types}
+    return replace(source, config=source.config.model_copy(update={"document_types": types}))
+
+
 async def read_copy(
     env: RunEnvironment,
     source: RegisteredSource,
@@ -415,7 +436,7 @@ async def read_copy(
     wrapped = _CopyReadingSource(
         **{
             **{item.name: getattr(source, item.name) for item in fields(source)},
-            "config": source.config.model_copy(
+            "config": as_copied(source, copy).config.model_copy(
                 update={"collect_only": False, "read_copies": False}
             ),
         },
@@ -461,4 +482,11 @@ def reading_of(copy: Copy) -> dict[str, Any]:
     }
 
 
-__all__ = ["CopiedAnswers", "CopyRead", "ReadRefusedError", "read_copy", "reading_of"]
+__all__ = [
+    "CopiedAnswers",
+    "CopyRead",
+    "ReadRefusedError",
+    "as_copied",
+    "read_copy",
+    "reading_of",
+]

@@ -10,7 +10,7 @@ import logging
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -46,6 +46,10 @@ of the pipeline, which says what it read."""
 NOT_ENDED = "the run did not reach its end"
 OTHER_ROUTE = "only the primary route lists everything, and it took another route"
 LATE_START = "its --since is later than the start that was due"
+
+STANDS_STILL = timedelta(days=7)
+"""A list that names no change for so long before the copy began is taken for one that stands still
+(`BaseCollector.knows_until`). Not sooner: on a weekend or a holiday nothing may change."""
 
 _ANSWERS = (
     DbFetchOutcome.OK,
@@ -132,6 +136,8 @@ class Copying(DbFetchState):
         self.run_id, self.began = run.id, self.began or run.started_at
         self._day = day_in(self._source, run.started_at)
         self.stats = {"goes_on_from": list(self.goes_on_from), "began": self.began.isoformat()}
+        if self._source.config.document_types:  # the requests can hold them, in this order
+            self.stats["document_types"] = list(self._source.config.document_types)
         run.stats = {**run.stats, COPIES: self.stats}
 
     async def _write(self, session: AsyncSession, result: FetchResult) -> None:
@@ -220,6 +226,10 @@ class Copying(DbFetchState):
         self.taken_over.add(key)
         return had
 
+    async def last_answers(self) -> dict[str, datetime]:
+        """`last_answers` before this copy."""
+        return await last_answers(self._sessions, self._source, (self.run_id, *self.goes_on_from))
+
     def progress(self) -> dict[str, int]:
         """What the run's progress line adds."""
         return {"taken over": len(self.taken_over)}
@@ -232,6 +242,7 @@ class Copying(DbFetchState):
         without_file: int,
         gaps: Sequence[str],
         late: bool,
+        knows_until: datetime | None = None,
     ) -> dict[str, Any]:
         """The `copies` entry of the run's stats: whether its copy is complete, and why not."""
         files = (
@@ -263,6 +274,11 @@ class Copying(DbFetchState):
             stages = ", ".join(f"{stage} {n}" for stage, n in sorted(failures.items()))
             why.append(f"{count} document{'' if count == 1 else 's'} failed ({stages})")
         why.extend(gaps)
+        if knows_until is not None:
+            self.stats["knows_until"] = knows_until.isoformat()
+            if self.began is not None and self.began - knows_until > STANDS_STILL:
+                day = day_in(self._source, knows_until)
+                why.append(f"its list knows of no change after {day}, so it may stand still")
         if not self._primary:
             why.append(OTHER_ROUTE)
         if late:
@@ -301,6 +317,8 @@ class Copy:
     goes_on_from: tuple[int, ...]
     silent: bool
     """Whether the run ended because its portal gave no answer (`lawc.fetch.silence`)."""
+    document_types: tuple[str, ...]
+    """The types that it asked for, in the order of its requests. Empty when it chose by none."""
 
     @property
     def runs(self) -> tuple[int, ...]:
@@ -345,6 +363,7 @@ async def copies_of(session: AsyncSession, source: RegisteredSource) -> list[Cop
             complete=bool(row.copies.get("complete")),
             goes_on_from=tuple(row.copies.get("goes_on_from") or ()),
             silent=row.stopped == NO_ANSWER,
+            document_types=tuple(row.copies.get("document_types") or ()),
         )
         for row in found
     ]
@@ -426,6 +445,27 @@ async def answers_of(session: AsyncSession, runs: Sequence[int]) -> list[FetchCo
     return list(await session.scalars(chosen))
 
 
+async def last_answers(
+    sessions: async_sessionmaker[AsyncSession], source: RegisteredSource, runs: Sequence[int]
+) -> dict[str, datetime]:
+    """When each address last gave a file, in the complete copies before the one that `runs` make
+    (`Copy.runs`). So it says the same when that copy is read later. An answer of a copy that is
+    not complete does not count: it can be the one that was no good."""
+    async with sessions() as session:
+        whole = {
+            run
+            for copy in await copies_of(session, source)
+            if copy.complete and copy.run_id < min(runs)
+            for run in copy.runs
+        }
+        found = await session.execute(
+            select(FetchCopy.request_key, func.max(FetchCopy.fetched_at))
+            .where(FetchCopy.run_id.in_(whole), FetchCopy.raw_sha256.is_not(None))
+            .group_by(FetchCopy.request_key)
+        )
+        return {key: at for key, at in found}
+
+
 async def start_after_copies(
     session: AsyncSession, source: RegisteredSource
 ) -> tuple[datetime | None, datetime | None]:
@@ -479,6 +519,7 @@ __all__ = [
     "NOT_ENDED",
     "OTHER_ROUTE",
     "READ_COPIES",
+    "STANDS_STILL",
     "Copy",
     "Copying",
     "StoredAnswer",
@@ -490,6 +531,7 @@ __all__ = [
     "hash_of",
     "is_answer",
     "kept_copies",
+    "last_answers",
     "start_after_copies",
     "what_to_do",
 ]

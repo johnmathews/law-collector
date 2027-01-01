@@ -1,6 +1,7 @@
 """`source.toml`: pydantic-validated, unknown keys refused, hosts mapped onto HostPolicy."""
 
 import re
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -306,12 +307,56 @@ def test_a_source_without_an_about_table_does_not_load(tmp_path: Path) -> None:
         load_source_config(write(tmp_path, VALID[:start] + VALID[end:]))
 
 
+LEFT_OUT = """
+[document_types]
+act = 120
+notice = 0
+
+[[leave_out]]
+address = "https://api.example.test/documents/7"
+reason = "answers 500 every day"
+since = 2027-01-03
+"""
+
+
+def test_the_types_to_ask_for_and_the_documents_to_leave_out(tmp_path: Path) -> None:
+    config = load_source_config(write(tmp_path, VALID + LEFT_OUT))
+    assert config.document_types == {"act": 120, "notice": 0}
+    [one] = config.leave_out
+    assert one.address == "https://api.example.test/documents/7"
+    assert (one.reason, one.since) == ("answers 500 every day", date(2027, 1, 3))
+    plain = load_source_config(write(tmp_path, VALID))
+    assert (plain.document_types, plain.leave_out) == ({}, ())
+
+
+@pytest.mark.parametrize(
+    ("line", "instead", "message"),
+    [
+        ("act = 120", "act = -1", "document_types"),
+        ("act = 120", '"" = 1', "document_types"),
+        ('reason = "answers 500 every day"', 'reason = " "', "reason"),
+        ("since = 2027-01-03", "", "since"),
+        ("since = 2027-01-03", "since = 2027-01-03\nby = 1", "by"),
+        # A path, or an address of another portal, would never match what is asked.
+        ("https://api.example.test/documents/7", "/documents/7", "http"),
+        ("https://api.example.test/documents/7", "https://example.test/7", r"hosts.*example\.test"),
+    ],
+)
+def test_a_wrong_type_or_a_wrong_document_to_leave_out_does_not_load(
+    tmp_path: Path, line: str, instead: str, message: str
+) -> None:
+    assert line in LEFT_OUT
+    with pytest.raises(SourceConfigError, match=message):
+        load_source_config(write(tmp_path, VALID + LEFT_OUT.replace(line, instead)))
+
+
 def test_the_sources_have_the_owners_names() -> None:
     assert {source.key: source.config.about.name for source in Registry.discover()} == {
         "eu_cellar": "EU legislation and the Official Journal",
         "nl_bwb": "Dutch laws and regulations",
         "nl_op": "Dutch gazettes and parliamentary papers",
         "uk_fca_handbook": "FCA Handbook and technical standards",
+        "uk_govuk": "GOV.UK guidance, manuals and consultations",
     }
 
 
