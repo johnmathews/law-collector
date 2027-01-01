@@ -38,6 +38,12 @@ The example is real: article 25 of the Besluit bijstandverlening zelfstandigen 2
 
 Pending.
 
+**To fold in after the pick** (reported on 2027-01-01 by the session that builds the coverage section, not yet read in a merged change):
+
+- The footer takes the sentence that is in `main` by then, reported as "Every text comes from an official source."
+- "What we cover" goes. The "What" answer links to `/guides/coverage/` instead.
+- "and links to the original" left the front page. Whether it stays in the promise "Official sources, with a link" is the owner's choice.
+
 ## Rounds
 
 - **1, 2027-01-01:** options A, B and C in English. Fixed before showing: "once a day" and the date of the example stood on the page twice.
