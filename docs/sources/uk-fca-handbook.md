@@ -15,7 +15,7 @@ rules and guidance, and beside them stand the technical standards that came from
 about a past date with an error, by its own description. So a day without a copy is a day of history that
 cannot be had later.
 
-**Not switched on** (`enabled = false`). It waits for the owner's choice of the rate (§5) and a first copy by hand
+**Not switched on** (`enabled = false`). It waits for a first copy by hand
 ([operations §2.4](../operations.md#24-a-source-that-only-keeps-copies)).
 
 ## 2. Access and rights
@@ -36,7 +36,7 @@ possession, custody or control". Section 6 says how.
 
 | Clause | What it asks | How we keep to it |
 | --- | --- | --- |
-| 14 | the token and the user name are the only means of access; keep to the API's limits and to what its portal publishes | the key goes to one host; the rate is below the limit (§5). The API's own example sends no user name, and it answers without one |
+| 14 | the token and the user name are the only means of access; keep to the API's limits and to what its portal publishes | the key goes to one host; the rate is the limit that the API states (§5). The API's own example sends no user name, and it answers without one |
 | 17 | do not hide who is asking | an honest User-Agent with a contact ([fetch layer §2.3](../fetch-layer.md#23-who-we-say-we-are)) |
 | 27 | the definitive text is the one in the Instruments on the site | the source is not authoritative; its reader has to say so |
 | 35.3 | no program may read the website | **only the API is asked, never a page of the FCA.** Links inside the answers are not followed |
@@ -112,9 +112,9 @@ depends on nothing but the trees, so the requests of two days are the same while
 | | |
 | --- | --- |
 | Requests | 2,339: 2 trees, 979 chapters, 1,357 standards, the glossary |
-| Time at 30 a minute (now) | 78 minutes at least |
-| Time at 48 a minute (the ceiling) | 49 minutes at least |
-| If each answer takes 11 seconds | about 7 hours, at any of these rates |
+| Time at 60 a minute | 39 minutes at least |
+| After a 429, at 30 a minute | 78 minutes at least |
+| If each answer takes 11 seconds | about 7 hours, at any rate |
 | Size, unpacked | 85 to 150 MB, an estimate; about an eighth of that over the line |
 | Largest answer seen | SUP 16, 4.1 MB |
 
@@ -122,9 +122,10 @@ The size rests on few answers: PRIN 1 (20 kB a section), SUP 16 (36 kB) and one 
 copy gives the real figure, and the real time. Requests go one at a time, so a slow answer counts in full, and a higher rate helps
 only as long as answers come faster than it asks.
 
-**The rate waits for the owner.** 30 a minute is the start of every new portal. The published limit is 60 for each route, and
-nearly all requests go to two routes. The rule for a portal with a published limit is
-[80% of it](README.md#31-how-fast-to-ask-the-portal), so the ceiling is 48.
+**The rate is the limit itself: 60 a minute,** one request at a time. The owner chose it on 1 January 2027, in place of
+[80% of a published limit](README.md#31-how-fast-to-ask-the-portal). The limit counts for each route, and nearly all requests go
+to two routes, one after the other. If the API answers 429, we wait as long as it asks, and the rate is halved until an
+hour has passed without another sign ([fetch layer §3.2](../fetch-layer.md#32-what-slows-a-host-down-or-closes-it)).
 
 **Storage per year:**
 

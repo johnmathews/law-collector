@@ -22,12 +22,12 @@ def test_it_only_keeps_copies_and_is_not_switched_on(fca: RegisteredSource) -> N
     assert config.jurisdiction == "GB"
 
 
-def test_only_the_api_is_asked_slowly_and_with_its_key(fca: RegisteredSource) -> None:
+def test_only_the_api_is_asked_at_its_limit_and_with_its_key(fca: RegisteredSource) -> None:
     """The terms forbid a program to read the FCA's websites (clause 35.3)."""
     assert list(fca.config.hosts) == [HOST]
     assert {urlsplit(url).hostname for url in fca.config.endpoints.values()} == {HOST}
     policy = fca.config.hosts[HOST]
-    assert (policy.start_per_minute, policy.ceiling, policy.max_concurrency) == (30, 48, 1)
+    assert (policy.start_per_minute, policy.ceiling, policy.max_concurrency) == (60, 60, 1)
     assert policy.bearer_setting == "uk_fca_handbook_api_key"
 
 

@@ -16,11 +16,11 @@ out: the program was stopped once while it ran, before it had written anything d
 - **An unknown id is a 400 here, not a 404.** So a chapter that the tree lists and the other route refuses keeps every
   copy incomplete. None is known, but
   revoked standards are not tried. The first copy will tell, and it is loud, not silent.
+- **The rate is the FCA's own limit, 60 a minute.** The owner chose it in place of our 80% rule. A 429 makes us wait and
+  halves the rate for an hour.
 
 ## Open
 
-- **The rate.** The headers state 60 a minute for each route. Our own rule makes that a ceiling of 48.
-  The start is 30, and waits for the owner's yes.
-- **The time of a copy.** 78 minutes at 30 a minute if the answers are quick. Three small ones took 11 seconds each: if all
+- **The time of a copy.** 39 minutes at 60 a minute if the answers are quick. Three small ones took 11 seconds each: if all
   did, it would be 7 hours, and a higher rate would not help.
 - Whether `lastmodifieddate` moves with each rule, which would save most requests. It takes some days of copies.

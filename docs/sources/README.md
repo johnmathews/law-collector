@@ -168,4 +168,4 @@ Milestone 2. This source only keeps daily copies for now, so clients do not see 
 
 | Source | Package | Interfaces | Unit | Daily copies |
 | --- | --- | --- | --- | --- |
-| FCA Handbook, technical standards and glossary | `uk_fca_handbook` | the FCA's Handbook API, with a key | W5 | not yet: waits for the owner's choice of the rate ([uk_fca_handbook §5](uk-fca-handbook.md#5-what-a-copy-costs)) |
+| FCA Handbook, technical standards and glossary | `uk_fca_handbook` | the FCA's Handbook API, with a key | W5 | not yet: waits for a first copy by hand ([uk_fca_handbook §5](uk-fca-handbook.md#5-what-a-copy-costs)) |

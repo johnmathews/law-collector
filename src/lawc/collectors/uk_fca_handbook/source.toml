@@ -4,7 +4,7 @@
 key = "uk_fca_handbook"
 name = "FCA Handbook"
 jurisdiction = "GB"
-# Waits for the owner's choice of the rate below, and for a first copy by hand.
+# Waits for a first copy by hand.
 enabled = false
 # The API refuses past dates, so the copies start before there is a reader.
 collect_only = true
@@ -40,10 +40,10 @@ glossary = "https://api.handbook.fca.org.uk/get_latest_glossary"
 # The only host. The FCA's websites have no policy, so the fetch layer refuses them.
 [hosts."api.handbook.fca.org.uk"]
 accept = "application/json"
-# WAITS FOR THE OWNER'S YES: 30 requests a minute, one at a time, the start of every new portal.
-# The answers' headers state a limit of 60 a minute for each route; the ceiling is 80% of it.
-rate_per_second = 0.5
-ceiling_per_minute = 48
+# The limit that the answers' headers state, 60 a minute for each route. The owner chose it on
+# 2027-01-01, in place of 80% of it. One request at a time.
+rate_per_second = 1.0
+ceiling_per_minute = 60
 max_concurrency = 1
 bearer_setting = "uk_fca_handbook_api_key"
 
