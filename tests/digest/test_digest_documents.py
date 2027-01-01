@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from sqlalchemy import text as sql
 from sqlalchemy import update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import (
@@ -148,6 +148,34 @@ async def test_the_email_goes_without_the_missing_documents_when_they_cannot_be_
     assert "run held for review" in said and "the portal is closed" in said
     (record,) = (r for r in caplog.records if "missing documents" in r.getMessage())
     assert record.levelname == "ERROR" and record.exc_info
+
+
+async def test_the_changes_of_a_document_are_found_by_the_index(
+    eu: Portal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without it each query read every change that there is: 23 seconds on the server. Here the
+    tables are empty, so reading a whole table is made dear."""
+    plans: list[str] = []
+    async with eu.sessions.begin() as session:
+        await session.execute(sql("SET LOCAL enable_seqscan = off"))
+        execute = session.execute
+
+        async def explained(query: Any) -> Any:
+            connection = await session.connection()
+            plan = query.compile(dialect=connection.dialect, compile_kwargs={"literal_binds": True})
+            lines = await _lines(connection, f"EXPLAIN {plan}")
+            plans.append("\n".join(lines))
+            return await execute(query)
+
+        monkeypatch.setattr(session, "execute", explained)
+        await collect._held(session, "eu_cellar", [ID])
+    assert len(plans) == 2
+    for plan in plans:
+        assert "ix_change_event_work_id_id" in plan, plan
+
+
+async def _lines(connection: AsyncConnection, query: str) -> Iterable[str]:
+    return (await connection.exec_driver_sql(query)).scalars().all()
 
 
 async def test_a_refused_file_can_come_when_the_portal_changes_it(eu: Portal) -> None:
