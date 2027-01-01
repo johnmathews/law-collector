@@ -39,6 +39,7 @@ A third page, `GET /updates`, shows how much Constanto holds and how fast it gro
 | Under the headline | a link, "How Constanto works" | "Zo werkt Constanto" |
 | Start here | three cards: API reference, Guides, Your account | three cards: API-referentie (Engels), Handleidingen (Engels), Je account |
 | Then | What you get (three facts), What we cover (the two jurisdictions, and a link, "See our latest updates") | Wat je krijgt, Wat we verzamelen ("Bekijk onze laatste updates") |
+| At the bottom | What you can count on (six promises), What the data looks like (laws, versions, articles, changes), Who it's for, What a change looks like (one real change) | Waar je op kunt rekenen, Hoe de data eruitziet, Voor wie, Hoe een wijziging eruitziet |
 | Footer | the invite-only beta, and that every text comes from an official source, with a link to provenance in the guides | the same |
 
 The how-it-works page:
@@ -63,6 +64,49 @@ with `how_`. The two pages share their top row and footer (`top.html`, `foot.htm
 in English only, so the Dutch page says "(Engels)" beside each link to them, as the
 [voice](../brand/design-system/project/voice.md) asks. Below 640px the two quiet links
 in the top row hide, because the cards repeat them.
+
+### 2.1 The promises and the example
+
+The owner asked for the four sections at the bottom on 2027-01-01 and approved their words
+in both languages ([mockup record](../brand/design-system/mockups/270101-landing-page-sections/README.md)).
+
+**A promise is on the page only when a test or a metric holds it.** When one of these tests
+goes or changes its meaning, the sentence goes too.
+
+| Promise | Held by |
+| --- | --- |
+| A day that fails our checks is not published, and the last good data stays | `test_publish.py::test_a_run_that_is_not_publishable_writes_only_its_verdict`, `test_pipeline_acceptance.py` |
+| Each change is sent on the day we publish it | `test_dispatch.py::test_a_published_event_becomes_one_delivery_with_the_feeds_event`; the dispatcher runs every minute |
+| We keep trying for about three days | `test_delivery.py::test_the_retry_schedule_spans_about_three_days_with_jitter` |
+| A new version never replaces an old one; the law on any date we hold | `test_works.py::test_versions_list_every_version_with_its_four_kinds_of_date`, `::test_as_of_across_a_validity_boundary_returns_the_text_valid_on_each_side` |
+| An address for each law and article that stays when the text changes | `test_works.py::test_one_provision_as_of_each_side_of_the_boundary`; unique (`work_id`, `path`) in `provision` |
+| Official source and licence | `test_works.py::test_a_works_document_carries_the_work_version_provisions_and_provenance`, `test_api_provenance.py` |
+| When each source was last updated, and if a day was held back | `test_api_meta.py::test_status_reports_the_latest_run_verdict_and_published_run`, `::test_each_verdict_has_a_client_facing_reason` |
+
+Two sentences stay off the page because the code does not hold them: "Nothing we publish is
+overwritten" (a correction changes a text in place) and "the day we find it" (a held day goes
+out when a person releases it).
+
+**The example is real, and word for word.** Each language has its own, and its official
+number links to the official page.
+
+| Page | Change | Source and licence |
+| --- | --- | --- |
+| English | Article 11 of the Technical Standards on Strong Customer Authentication, replaced by FCA 2025/62 from 19 March 2026 | Financial Conduct Authority, Open Government Licence v3.0 |
+| Dutch | Article 3, part e, of BWBR0053494, from 20 December 2026 | BWB, CC0 1.0 |
+
+The FCA's own instrument strikes out the whole old article and underlines the new one. So the
+marks on the page are our own comparison of the two texts, word by word, and not the FCA's.
+The page ends the removed conditions with "…" after the first.
+
+The FCA's terms allow the text to be reused under the Open Government Licence (clause 25) and
+ask every copy to name the FCA as the source (26), which the page does in words. The licence's
+name links to its text, as that licence asks. The terms also allow a link that suggests no
+approval (46 and 47). The page uses no FCA logo.
+
+The United Kingdom is not live yet. The owner wants the FCA example on the page already, with
+no line beside it that says so: "the uk will be present soon enough" (2027-01-01). When the UK
+goes live, "What we cover" gets its line.
 
 ## 3. The language
 
@@ -144,7 +188,8 @@ A test fails when any copy differs from what these commands make.
 
 | Where | What it checks |
 | --- | --- |
-| `tests/api/test_api_landing.py` | `/` answers 200 HTML with the three links; the language order of §3, `Vary` and `lang`; that an unknown `lang` is not reflected; the headers, and `HEAD` answering like `GET`; no URL to another host in the page or its files; that the words in both languages have the same keys; that the token, font and licence copies are current; and that `/app`, `/app/api`, `/docs`, `/guides`, `/v1`, `/healthz`, `/metrics`, `/problems/*` and an unknown path answer as before; that `/how-it-works` answers in both languages with the same headers and nothing inline or from another host, that the two pages link to each other in the reader's language, and that it does not name AI |
+| `tests/api/test_api_landing.py` | `/` answers 200 HTML with the three links; the language order of §3, `Vary` and `lang`; that an unknown `lang` is not reflected; the headers, and `HEAD` answering like `GET`; nothing loaded from another host by the page or its files, and the example's official page and its licence as the only links that leave the site; that the words in both languages have the same keys; that the token, font and licence copies are current; and that `/app`, `/app/api`, `/docs`, `/guides`, `/v1`, `/healthz`, `/metrics`, `/problems/*` and an unknown path answer as before; that `/how-it-works` answers in both languages with the same headers and nothing inline or from another host, that the two pages link to each other in the reader's language, and that it does not name AI |
+| `tests/api/test_api_landing.py`, section 8 | the order of the sections; that the example shows added, removed and changed words, each named for a screen reader; that the two texts inside the English example are the FCA's; that the source, the licence and the official link are on the page |
 | `tests/api/test_product_voice.py` | that no public text carries a disclaimer, or warns that a text can be wrong or late |
 | `tests/api/test_api_coverage.py` | that each portal called live is registered and enabled, and has its words; that the days run without a gap; that every figure is on the page in each language's notation; that the planned portal has no date; that a longer history and a falling total still draw |
 | `tests/scripts/test_coverage_figures.py` | that the counters agree with the real models, checks and registry; a day's end in Amsterdam time; what an update counts again; that the file is as the script writes it |

@@ -2,7 +2,7 @@ This is the Constanto design system. A design system is a product's design langu
 
 This document shows each part of that web app in light and dark, in English and Dutch. New screens are built from it, and the app is checked against it. It does not describe how the API works, the data model or the code. It is also not a picture of every screen. The published copy is the claude.ai artifact <https://claude.ai/artifact/FsVp9s4jZ9Xm49Lpnu482E>. The source lives in the repository under `brand/design-system/`.
 
-The direction is called Reading room. It is quiet, like Readwise and Notion: a warm paper canvas, near-black ink, good reading type for law text, and one marker yellow that always means "this changed". The warmth comes from the paper, the type and plain words, never from extra colour. It takes clear key and usage screens from Stripe's dashboard (without the gradients), plain friendly copy and generous space from Monzo and Wise (without the loud colours), and plain language and accessibility discipline from GOV.UK and overheid.nl (without the institutional look).
+The direction is called Reading room. It is quiet, like Readwise and Notion: a warm paper canvas, near-black ink, good reading type for law text, and one marker yellow that always means "this changed", with a green and a red beside it only where old and new words of a law stand together. The warmth comes from the paper, the type and plain words, never from extra colour. It takes clear key and usage screens from Stripe's dashboard (without the gradients), plain friendly copy and generous space from Monzo and Wise (without the loud colours), and plain language and accessibility discipline from GOV.UK and overheid.nl (without the institutional look).
 
 ## The name
 
@@ -28,7 +28,7 @@ In this system the name is in `tokens.json` (`name` and `meta.productName`), the
 - Every control has a 1px `control-border` edge: inputs, selects, the secondary button, the language switch. `line` is for dividers only and is never a control's edge.
 - The primary button is an `ink` fill with `on-ink` text. There is no brand hue: ink is the brand.
 - `link` (a quiet blue) is for text links only, always underlined.
-- **The marker means one thing.** `changed-surface` with its `changed-edge` underline marks words of a law that changed (ChangeHighlight), and nothing else: not search hits, not selection, not warnings, not the cover.
+- **The marker means one thing.** `changed-surface` with its `changed-edge` underline marks words of a law that changed (ChangeHighlight), and nothing else: not search hits, not selection, not warnings, not the cover. The same holds for `added-surface` (words a change added) and `removed-surface` (words it removed).
 - `error-ink` is for errors and the danger button only, always with an icon and words. Success has no colour of its own: a done Notice is `tile` with a check icon.
 - `chart-bar` is for charts only: the usage chart's bars, and the lines and one layer of the updates page's charts. The quota line is `ink`.
 - The dialog's scrim is `rgba(28, 27, 25, 0.45)` in both themes (a colour token can't carry alpha here).
@@ -65,7 +65,7 @@ In this system the name is in `tokens.json` (`name` and `meta.productName`), the
 ### Accessibility
 
 - WCAG 2.2 AA is the floor: contrast as above, 44px targets for primary controls (36px for compact row actions), visible labels, errors in words linked to their fields, a skip link, landmarks, and `lang` on every piece of text in another language.
-- Nothing is told by colour alone: errors have icons and words, the marker has an underline and hidden "Changed:" text, a watch's state is written out, and the usage chart has a table.
+- Nothing is told by colour alone: errors have icons and words, the marker has an underline and hidden "Changed:" text, added words an underline and removed words a line through them, a watch's state is written out, and the usage chart has a table.
 
 ## Iconography
 

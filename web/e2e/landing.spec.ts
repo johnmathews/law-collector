@@ -35,6 +35,9 @@ for (const lang of ['en', 'nl'] as const) {
     for (const href of ['/docs', '/guides/', '/app/']) {
       await expect(page.locator(`main a[href="${href}"]`)).toHaveCount(1)
     }
+    // The example shows all three kinds of change, and its number and licence are links.
+    for (const tag of ['ins', 'del', 'mark']) await expect(page.locator(`.lp-law ${tag}`).first()).toBeVisible()
+    await expect(page.locator('.lp-details a')).toHaveCount(2)
     await audit(page, `landing-${lang}`)
     const origin = new URL(baseURL ?? '').origin
     expect(requests.filter((url) => new URL(url).origin !== origin)).toEqual([])

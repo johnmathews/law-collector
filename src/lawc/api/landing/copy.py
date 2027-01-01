@@ -4,8 +4,9 @@
 The owner approved the landing page's English on 2026-12-17 (the words on provenance changed
 on 2027-01-01, at the owner's request: docs/landing-page.md §2) and the how-it-works page's
 (the `how_` keys) on 2026-12-21, without naming AI, and its Dutch on the live page the same
-day. The updates page's words (`updates_`, `coverage_` and `portal_`) were approved in both
-languages on 2027-01-01. The Dutch follows the design system's voice
+day. The updates page's words (`updates_`, `coverage_` and `portal_`) and the landing page's four
+last sections (`count`, `data`, `who` and `example`) were approved in both languages on
+2027-01-01. The Dutch follows the design system's voice
 (`brand/design-system/project/voice.md`): "je", and "(Engels)" beside every link to the
 English-only guides and reference. The values are trusted, fixed HTML: a few carry a
 `<code>` element or a link, and the page puts them in as they are.
@@ -18,6 +19,56 @@ from lawc.product import PRODUCT
 type Language = Literal["en", "nl"]
 
 LANGUAGES: Final[tuple[Language, ...]] = ("en", "nl")
+
+
+def _marked(tag: Literal["ins", "del", "mark"], label: str, text: str, end: str) -> str:
+    """Words of the example that were added, removed or changed. The hidden words tell a
+    screen reader which, and where they end."""
+    return (
+        f'<{tag}><span class="lp-sr">{label}: </span>{text}<span class="lp-sr"> ({end})</span>'
+        f"</{tag}>"
+    )
+
+
+# The example on the English page: Article 11 before and after FCA 2025/62, word for word, compared
+# by us. The FCA's terms ask for its name in every copy (docs/landing-page.md §2.1).
+_EXAMPLE_EN: Final = (
+    _marked("ins", "Added", "Subject to compliance with Article 2,", "end")
+    + " payment service providers shall be allowed not to apply strong customer authentication"
+    + _marked(
+        "del",
+        "Removed",
+        ", subject to compliance with the requirements laid down in Article 2,",
+        "end",
+    )
+    + " where the payer initiates a contactless electronic payment transaction "
+    + _marked(
+        "mark",
+        "Changed",
+        "identified by the payment service provider as posing a low level of risk.",
+        "end",
+    )
+    + " "
+    + _marked(
+        "del",
+        "Removed",
+        "(a) the individual amount of the contactless electronic payment transaction does not "
+        "exceed £100; and …",
+        "end",
+    )
+)
+# The example on the Dutch page: article 3, part e, of BWBR0053494 on 2026-12-20.
+_EXAMPLE_NL: Final = (
+    "e. voldoet de verplaatsing aan artikel "
+    + _marked("mark", "Gewijzigd", "43", "einde")
+    + ", zesde lid, van verordening (EU) nr. 2020/687 indien "
+    + _marked("mark", "Gewijzigd", "dieren", "einde")
+    + " of "
+    + _marked("del", "Vervallen", "artikel 43, zesde lid, van die verordening indien", "einde")
+    + " producten vanuit de "
+    + _marked("ins", "Toegevoegd", "beschermings- of", "einde")
+    + " bewakingszone worden verplaatst."
+)
 
 COPY: Final[dict[Language, dict[str, str]]] = {
     "en": {
@@ -65,6 +116,91 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         ),
         "cover_eu": "European Union",
         "cover_eu_text": "Legislation and the Official Journal",
+        "count": "What you can count on",
+        "count_checked": "Checked before it goes live",
+        "count_checked_text": (
+            "A day that fails our checks is not published. Until that is solved, you keep the "
+            "last good data."
+        ),
+        "count_sent": "Changes sent the same day",
+        "count_sent_text": (
+            "We send each change on the day we publish it. If your system is down, we keep "
+            "trying for about three days."
+        ),
+        "count_versions": "Every version kept",
+        "count_versions_text": (
+            "A new version never replaces an old one. Read a law as it stood on any date we hold."
+        ),
+        "count_address": "A fixed address",
+        "count_address_text": (
+            "Each law and each article has an address of its own. It stays the same when the "
+            "text changes."
+        ),
+        "count_source": "Official sources",
+        "count_source_text": "Every text names its official source and its licence.",
+        "count_fresh": "You can see how fresh it is",
+        "count_fresh_text": (
+            "For each source you can see when it was last updated, and if a day was held back."
+        ),
+        "data": "What the data looks like",
+        "data_intro": "The same four things for every source.",
+        "data_laws": "Laws",
+        "data_laws_text": (
+            "Title, type and dates, with the official numbers that name it, such as BWB and CELEX."
+        ),
+        "data_versions": "Versions",
+        "data_versions_text": (
+            "Each version with the dates it applies, so you can ask for the law on a given day."
+        ),
+        "data_articles": "Articles",
+        "data_articles_text": "The text article by article, each with its number and heading.",
+        "data_changes": "Changes",
+        "data_changes_text": (
+            "Which articles were added, changed, removed or renumbered. Compare any two versions."
+        ),
+        "who": "Who it's for",
+        "who_compliance": "Compliance and legal teams",
+        "who_compliance_text": (
+            "Follow the laws that matter to you and hear it when one of them changes."
+        ),
+        "who_software": "Legal software",
+        "who_software_text": (
+            "Build on clean, versioned law instead of keeping your own collectors running."
+        ),
+        "who_research": "Research and public bodies",
+        "who_research_text": (
+            "Study how the law changes over time, with every version and its source."
+        ),
+        "example": "What a change looks like",
+        "example_intro": (
+            "A real change to the UK rules on contactless payments: the fixed £100 limit is gone."
+        ),
+        "example_law": (
+            "Technical Standards on Strong Customer Authentication and Common and Secure "
+            "Methods of Communication"
+        ),
+        "example_caption": (
+            "Article 11, Contactless payments at point of sale · in force 19 March 2026"
+        ),
+        "example_text": _EXAMPLE_EN,
+        "example_before": (
+            "Before this change: <q>provided that the following conditions are met:</q>"
+        ),
+        "example_what": "What happened",
+        "example_what_text": "Article changed",
+        "example_number": "Official number of the change",
+        "example_number_text": "FCA 2025/62",
+        "example_link": (
+            "https://api-handbook.fca.org.uk/files/instrument/TECHNICAL%20STANDARD/"
+            "FCA%202025/62-2026-03-19.pdf"
+        ),
+        "example_source": "Source",
+        "example_source_text": "Financial Conduct Authority (FCA)",
+        "example_licence": "Licence",
+        "example_licence_text": "Open Government Licence v3.0",
+        "example_licence_link": (
+            "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+        ),
         # The updates page (docs/landing-page.md §7): `coverage.py` fills in the numbers.
         "coverage_title": "Dutch and EU law, and growing fast",
         "coverage_intro": (
@@ -286,6 +422,91 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         ),
         "cover_eu": "Europese Unie",
         "cover_eu_text": "Wetgeving en het Publicatieblad",
+        "count": "Waar je op kunt rekenen",
+        "count_checked": "Gecontroleerd voordat het live gaat",
+        "count_checked_text": (
+            "Een dag die niet door onze controle komt, publiceren we niet. Tot dat is opgelost, "
+            "houd je de laatste goede gegevens."
+        ),
+        "count_sent": "Wijzigingen dezelfde dag verstuurd",
+        "count_sent_text": (
+            "We sturen elke wijziging op de dag dat we die publiceren. Ligt je systeem eruit, "
+            "dan blijven we het ongeveer drie dagen proberen."
+        ),
+        "count_versions": "Elke versie bewaard",
+        "count_versions_text": (
+            "Een nieuwe versie vervangt nooit een oude. Lees een wet zoals die gold op elke "
+            "datum die we hebben."
+        ),
+        "count_address": "Een vast adres",
+        "count_address_text": (
+            "Elke wet en elk artikel heeft een eigen adres. Dat blijft hetzelfde als de tekst "
+            "verandert."
+        ),
+        "count_source": "Officiële bronnen",
+        "count_source_text": "Elke tekst noemt de officiële bron en de licentie.",
+        "count_fresh": "Je ziet hoe actueel het is",
+        "count_fresh_text": (
+            "Per bron zie je wanneer die voor het laatst is bijgewerkt, en of er een dag is "
+            "tegengehouden."
+        ),
+        "data": "Hoe de data eruitziet",
+        "data_intro": "Voor elke bron dezelfde vier dingen.",
+        "data_laws": "Wetten",
+        "data_laws_text": (
+            "Titel, soort en datums, met de officiële nummers van de wet, zoals BWB en CELEX."
+        ),
+        "data_versions": "Versies",
+        "data_versions_text": (
+            "Elke versie met de datums waarop die geldt, zodat je de wet op een bepaalde dag "
+            "kunt opvragen."
+        ),
+        "data_articles": "Artikelen",
+        "data_articles_text": "De tekst per artikel, elk met nummer en kop.",
+        "data_changes": "Wijzigingen",
+        "data_changes_text": (
+            "Welke artikelen zijn toegevoegd, gewijzigd, vervallen of vernummerd. Vergelijk "
+            "twee versies naar keuze."
+        ),
+        "who": "Voor wie",
+        "who_compliance": "Compliance- en juridische teams",
+        "who_compliance_text": (
+            "Volg de wetten die voor jou belangrijk zijn en hoor het als er een verandert."
+        ),
+        "who_software": "Juridische software",
+        "who_software_text": (
+            "Bouw op schoon recht met elke versie, in plaats van zelf verzamelaars draaiend te "
+            "houden."
+        ),
+        "who_research": "Onderzoek en overheid",
+        "who_research_text": (
+            "Bestudeer hoe het recht door de tijd verandert, met elke versie en de bron ervan."
+        ),
+        "example": "Hoe een wijziging eruitziet",
+        "example_intro": (
+            "Een echte wijziging in de regels voor het vervoer van dieren bij een uitbraak van "
+            "vogelgriep. Elke bron geeft je dezelfde velden."
+        ),
+        "example_law": (
+            "Regeling maatregelen beschermings- en bewakingszone hoogpathogene vogelgriep "
+            "Zegveld 2026"
+        ),
+        "example_caption": "Artikel 3, onderdeel e · geldt vanaf 20 december 2026",
+        "example_text": _EXAMPLE_NL,
+        "example_before": (
+            "Voor deze wijziging: <q>28</q> en <q>producten vanuit de beschermingszone worden "
+            "verplaatst</q>"
+        ),
+        "example_what": "Wat er gebeurde",
+        "example_what_text": "Artikel gewijzigd",
+        "example_number": "Officieel nummer van de wet",
+        "example_number_text": "BWBR0053494",
+        "example_link": "https://wetten.overheid.nl/BWBR0053494/2026-12-20",
+        "example_source": "Bron",
+        "example_source_text": "Nederlandse wetgeving (BWB)",
+        "example_licence": "Licentie",
+        "example_licence_text": "CC0 1.0",
+        "example_licence_link": "https://creativecommons.org/publicdomain/zero/1.0/",
         "coverage_title": "Nederlands en Europees recht, en het groeit snel",
         "coverage_intro": (
             "{portals} officiële portalen, elke bron één keer per dag opgehaald. Van een lege "

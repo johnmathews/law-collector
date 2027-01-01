@@ -78,16 +78,40 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
 .lp-cover dt { font-weight: 600; }
 .lp-cover dd { margin: 0; color: var(--ink-secondary); }
 
+/* What you can count on: six promises in the panel, three across, then two, then one. */
+.lp-grid--six { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-6) var(--space-8); }
+
+/* What the data looks like: the steps' tiles without a number. */
+.lp-steps--plain li { gap: var(--space-1); }
+
+/* What a change looks like: the ChangeHighlight card, with its facts beside it. */
+.lp-example { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-6); display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-8); }
+.lp-change { display: grid; gap: var(--space-3); align-content: start; }
+.lp-change h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.lp-caption { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lp-caption q { font-family: var(--font-serif); font-size: 14px; }
+.lp-law { font-family: var(--font-serif); font-size: 17px; line-height: 28px; max-width: 68ch; }
+.lp-law :is(mark, ins, del) { padding: 1px 3px; border-radius: var(--radius-sm); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.lp-law mark { background: var(--changed-surface); color: var(--ink); border-bottom: 2px solid var(--changed-edge); }
+.lp-law ins { background: var(--added-surface); color: var(--ink); border-bottom: 2px solid var(--added-edge); text-decoration: none; }
+.lp-law del { background: var(--removed-surface); color: var(--removed-ink); text-decoration: line-through; text-decoration-thickness: 2px; }
+.lp-details { margin: 0; display: grid; gap: var(--space-3); align-content: start; }
+.lp-details dt { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lp-details dd { margin: 0; overflow-wrap: anywhere; }
+
 .lp-foot { padding-block: var(--space-8) var(--space-12); border-top: 1px solid var(--line); display: grid; gap: var(--space-2); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
 
 @media (prefers-reduced-motion: no-preference) { .lp-btn, .lp-card, a { transition: background-color .12s, text-decoration-thickness .12s; } }
 
 @media (max-width: 1000px) { .lp-tools { column-gap: var(--space-4); } .lp-nav { column-gap: var(--space-3); } }
-@media (max-width: 860px) { .lp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 860px) {
+  .lp-steps, .lp-grid--six { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lp-example { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+}
 
 @media (max-width: 640px) {
-  .lp-steps { grid-template-columns: minmax(0, 1fr); }
-  .lp-panel { padding: var(--space-5); }
+  .lp-steps, .lp-grid--six { grid-template-columns: minmax(0, 1fr); }
+  .lp-panel, .lp-example { padding: var(--space-5); }
   .lp-wrap { padding: 0 var(--space-4); }
   .lp-top { padding-block: var(--space-4); }
   .lp-nav { display: none; }

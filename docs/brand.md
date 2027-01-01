@@ -95,7 +95,8 @@ EmptyState, Landing (the public page at `/`), HowItWorks (`/how-it-works`) and U
 | Languages | English and Dutch; Dutch says "je", never "u" | Warm and approachable; the owner can veto it ([voice](../brand/design-system/project/voice.md)) |
 | The word for a watch in Dutch | "volgopdracht" | Not "abonnement" (billing) or "bewaking" (security); the owner can veto it |
 | The marker | `changed-surface` means only "this text changed", with a `changed-edge` underline | One meaning per colour; the underline makes it visible without colour |
-| Success | No green: a done notice is `tile` with a check icon | A second meaning colour would compete with the marker |
+| Added and removed | Where old and new words stand together: added words green with an underline, removed words red with a line through them, replaced words in the marker (since 2027-01-01; before, removed words were never struck through) | The owner wants an example to show all three at a glance |
+| Success | No green: a done notice is `tile` with a check icon | A second meaning colour would compete with the marker; `added-surface` is for a law's words only |
 | Fonts | Self-hosted, Latin subset, SIL OFL | The web app's CSP is `font-src 'self'`; the owner asked for open licences |
 
 ### 2.2 Values that moved from the mockup
@@ -109,6 +110,9 @@ The gate measures contrast in both themes. Direction A's values passed except th
 | `control-border` dark | about `#77726a` | `#7d786f` | Clears 3:1 on `tile` too (3.2:1), not only on `canvas` and `panel` |
 | `changed-surface` dark | none | `#6b5512` | A dark marker that keeps `ink` at 5.9:1 |
 | `changed-edge` | none | `#9a7300` / `#d9b13f` | New: the marker's underline, 3:1 on `panel` and on the marker |
+| `added-surface` | none | `#d5f0dc` / `#1d4a2d` | New: `ink` on it 13.3:1 and 8.3:1 |
+| `added-edge` | none | `#2b7a45` / `#5fbf82` | New: 5.3:1 and 6.9:1 on `panel` |
+| `removed-surface`, `removed-ink` | none | `#fbdedb`, `#a3211b` / `#58241f`, `#ffb3aa` | New: the words on their surface 5.9:1 and 7.3:1 |
 | `link` dark | about `#9db4f5` | `#9db4f5` | Unchanged; 7.7:1 on `panel` |
 
 ## 3. Changing it
@@ -146,6 +150,14 @@ copy is behind. Fixes go to the skill, then are copied here.
   stale ([landing page §5](landing-page.md#5-headers-and-files)).
 
 ## 5. Verification
+
+On 2027-01-01, for the Landing card's four new sections, and the added and removed words of
+ChangeHighlight:
+
+- The gate with `--complete` passes, with the four new colours among the measured pairs.
+- The built page was looked at in both languages, in light and dark, at 1280px, 800px and
+  375px, and does not scroll sideways.
+- The artifact is republished after the merge ([§3](#3-changing-it), step 5).
 
 On 2027-01-01, for the new Updates card, the links to it on the Landing and HowItWorks cards,
 and the wider use of `chart-bar`:
