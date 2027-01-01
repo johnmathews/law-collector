@@ -4,6 +4,7 @@ No test waits: the portals move the test's clock by the time that their silence 
 
 import asyncio
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import httpx2
@@ -11,9 +12,16 @@ import pytest
 from pydantic import SecretStr
 
 from lawc.blobstore import sha256_hex
+from lawc.collectors.base import Fetched, SourceHttp
 from lawc.config import Settings
-from lawc.fetch import Fetcher, FetchOutcome, HostPolicy, PriorSnapshot
-from lawc.fetch.errors import FetchStoppedError, HostClosedError, NoAnswerError
+from lawc.fetch import Fetcher, FetchOutcome, FetchResult, HostPolicy, PriorSnapshot
+from lawc.fetch.errors import (
+    FetchStoppedError,
+    HostClosedError,
+    NoAnswerError,
+    PauseTooLongError,
+)
+from lawc.fetch.fetcher import fetching_a_document
 from lawc.fetch.pace import RUN_PATIENCE, MemoryPace
 from lawc.fetch.silence import RUN_SILENCE, SilenceLimit, Silences
 
@@ -131,7 +139,32 @@ async def test_a_few_documents_that_time_out_are_no_dead_portal(
     portals.answers = [silent(300)]
     async with fetcher() as asking:
         assert await ask(asking, 4) == 4
-    assert portals.clock.now > HALF_AN_HOUR
+        assert portals.clock.now > HALF_AN_HOUR
+        assert await ask(asking, 10) == 1, "the fifth request in a row is the last one"
+
+
+@pytest.mark.parametrize("seconds", [120, 300, 600])
+async def test_a_host_that_says_when_to_come_back_is_not_silent(
+    portals: "Portals", fetcher: Callable[..., Fetcher], seconds: int
+) -> None:
+    """A run waits three hours for it (`RUN_PATIENCE`), and no shorter than that."""
+    portals.answers = [httpx2.Response(503, headers={"Retry-After": str(seconds)})]
+    async with fetcher() as asking:
+        with pytest.raises(PauseTooLongError, match="left of 10800s"):
+            await ask(asking, 1000)
+    assert portals.clock.now == pytest.approx(3 * 3600, abs=600)
+
+
+async def test_a_server_error_that_the_host_declares_as_content_is_an_answer(
+    portals: "Portals", fetcher: Callable[..., Fetcher]
+) -> None:
+    def slowly(request: httpx2.Request) -> httpx2.Response:
+        portals.clock.now += 600
+        return httpx2.Response(503, content=b"{}")
+
+    portals.answers = [slowly]
+    async with fetcher(accept_statuses=[503]) as asking:
+        assert await ask(asking, 20) == 20
 
 
 @pytest.mark.parametrize("status", [200, 304, 404, 410, 400, 406, 429])
@@ -197,6 +230,46 @@ async def test_a_redirect_counts_for_the_host_it_leads_to(
         with pytest.raises(NoAnswerError) as caught:
             await asking.fetch(URL)
     assert caught.value.host == OTHER
+
+
+async def test_a_redirect_that_is_followed_on_one_host_says_nothing(
+    portals: "Portals", fetcher: Callable[..., Fetcher], silent: Callable[..., Say]
+) -> None:
+    """The EU's portal answers each document with a 303, at once, also when nothing follows."""
+    dead = silent(120)
+
+    def say(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.startswith("/docs"):
+            return httpx2.Response(303, headers={"Location": f"/files{request.url.path}"})
+        return httpx2.Response(200) if request.url.path == "/files/docs/good" else dead(request)
+
+    portals.answers = [say]
+    async with fetcher() as asking:
+        assert (await asking.fetch(f"{URL}/good")).ok
+        assert await ask(asking, 100) < 20
+    assert 3 * HALF_AN_HOUR <= portals.clock.now <= TWO_HOURS
+    asked = [call.url.path for call in portals.calls]
+    assert asked.count("/files/docs/good") == 3, "the address that it led to is asked again"
+    assert asked.count("/docs/good") == 1
+
+
+async def test_a_redirect_to_another_host_shows_that_the_first_one_is_there(
+    portals: "Portals", fetcher: Callable[..., Fetcher], silent: Callable[..., Say]
+) -> None:
+    dead = silent(300)
+
+    def say(request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == OTHER:
+            return httpx2.Response(200)
+        if request.url.path == "/moved":
+            return httpx2.Response(302, headers={"Location": ELSEWHERE})
+        return dead(request)
+
+    portals.answers = [say]
+    async with fetcher() as asking:
+        for _ in range(4):
+            assert await ask(asking, 4) == 4
+            assert (await asking.fetch(f"https://{HOST}/moved")).ok
 
 
 async def test_requests_side_by_side_count_together(
@@ -270,7 +343,10 @@ def broken(portals: "Portals", silent: Callable[..., Say]) -> list[str]:
 
 
 async def test_an_address_that_answered_saves_the_host_twice(
-    portals: "Portals", fetcher: Callable[..., Fetcher], broken: list[str]
+    portals: "Portals",
+    fetcher: Callable[..., Fetcher],
+    broken: list[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Each time the whole limit counts again, here 10 documents. The third one ends it."""
     async with fetcher() as asking:
@@ -282,6 +358,9 @@ async def test_an_address_that_answered_saves_the_host_twice(
             await asking.fetch(URL)
     assert len(portals.calls) == sent == 1 + 30 * 3 + 2
     assert broken == ["/list"] * 3
+    said = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    still = f"https://{HOST}/list, which answered before, still does, so the run goes on"
+    assert [still in line for line in said] == [True] * 2
     assert 3 * HALF_AN_HOUR <= portals.clock.now <= TWO_HOURS
     # What it says is about all of them, and does not call a portal dead that answered.
     assert caught.value.requests == 30
@@ -348,7 +427,10 @@ async def test_what_is_no_good_question_is_not_asked_again(
 
 
 async def test_a_refusal_of_that_question_closes_the_host(
-    portals: "Portals", fetcher: Callable[..., Fetcher], silent: Callable[..., Say]
+    portals: "Portals",
+    fetcher: Callable[..., Fetcher],
+    silent: Callable[..., Say],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     dead, asked = silent(60), 0
 
@@ -362,9 +444,14 @@ async def test_a_refusal_of_that_question_closes_the_host(
     portals.answers = [say]
     async with fetcher() as asking:
         await asking.fetch(f"https://{HOST}/list")
-        with pytest.raises(HostClosedError, match="403"):
+        with pytest.raises(HostClosedError, match="403") as caught:
             await ask(asking, 50)
+        with pytest.raises(HostClosedError, match="403"):
+            await asking.fetch(URL)
     assert asked == 2
+    assert caught.value.refusal == "HTTP 403 Forbidden"
+    said = [record.getMessage() for record in caplog.records if "in a row" in record.getMessage()]
+    assert len(said) == 1 and said[0].endswith("now refuses us: HTTP 403 Forbidden")
 
 
 @pytest.mark.parametrize("places", [1, 2])
@@ -446,6 +533,170 @@ async def test_an_address_of_an_earlier_run_gets_our_key_only_when_we_chose_it(
     assert ("Authorization" in last.headers) is not moved
 
 
+# --- a document that answered before is a better sign than a list ------------------------- #
+
+
+@pytest.fixture
+def copied(portals: "Portals", silent: Callable[..., Say]) -> tuple[list[str], dict[str, int]]:
+    """A portal with a small list and a larger document, which never answers its `/docs`: the
+    other paths that it was asked, and the statuses that a test gives to them."""
+    asked: list[str] = []
+    statuses: dict[str, int] = {}
+    dead = silent(60)
+
+    def say(request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        if path.startswith("/docs") or statuses.get(path) == 0:
+            return dead(request)
+        asked.append(path)
+        size = 9 if path == "/list" else 5000
+        return httpx2.Response(statuses.get(path, 200), content=b"x" * size)
+
+    portals.answers = [say]
+    return asked, statuses
+
+
+async def copy_first(asking: Fetcher, name: str = "good") -> None:
+    """The list and a document side by side, as a run that keeps copies may ask them."""
+
+    async def document() -> None:
+        with fetching_a_document():
+            await asyncio.gather(asking.fetch(f"https://{HOST}/{name}"))
+
+    await asyncio.gather(document(), asking.fetch(f"https://{HOST}/list"))
+
+
+@pytest.mark.parametrize("together", [True, False])
+async def test_while_a_document_still_answers_the_host_is_saved_for_six_hours(
+    portals: "Portals",
+    fetcher: Callable[..., Fetcher],
+    copied: tuple[list[str], dict[str, int]],
+    together: bool,
+) -> None:
+    """Long enough for a row of broken documents, and not for ever: a cache can give that one
+    document while the portal is dead."""
+    async with fetcher() as asking:
+        if together:
+            await copy_first(asking)
+        else:
+            with fetching_a_document():
+                await asking.fetch(f"https://{HOST}/good")
+            await asking.fetch(f"https://{HOST}/list")
+        assert await ask(asking, 200) == 120
+    asked, _ = copied
+    assert sorted(asked[:2]) == ["/good", "/list"]
+    assert asked[2:] == ["/good"] * 11, "never the list, though that is smaller"
+    assert 12 * HALF_AN_HOUR <= portals.clock.now <= 14 * HALF_AN_HOUR
+
+
+async def test_when_that_document_gives_no_answer_the_list_does_not_save_the_host(
+    portals: "Portals",
+    fetcher: Callable[..., Fetcher],
+    copied: tuple[list[str], dict[str, int]],
+) -> None:
+    async with fetcher() as asking:
+        await copy_first(asking)
+        copied[1]["/good"] = 0
+        assert await ask(asking, 75) == 10
+    assert HALF_AN_HOUR <= portals.clock.now <= FORTY_MINUTES
+
+
+@pytest.mark.parametrize("gone", ["always", "later"])
+async def test_a_document_that_is_not_there_saves_the_host_twice_as_a_list_does(
+    fetcher: Callable[..., Fetcher], copied: tuple[list[str], dict[str, int]], gone: str
+) -> None:
+    """A 404 can come from the front of a portal whose documents are all out of reach."""
+    asked, statuses = copied
+    if gone == "always":
+        statuses["/good"] = 404
+    async with fetcher() as asking:
+        await copy_first(asking)
+        statuses["/good"] = 404
+        assert await ask(asking, 75) == 30
+    assert asked[2:] == (["/list"] if gone == "always" else ["/good"]) * 2
+
+
+async def test_that_an_earlier_run_found_no_document_saves_the_host_twice(
+    fetcher: Callable[..., Fetcher], copied: tuple[list[str], dict[str, int]]
+) -> None:
+    async with fetcher() as asking:
+        with fetching_a_document():
+            asking.answered_before(f"https://{HOST}/gone", f"https://{HOST}/gone", None)
+        assert await ask(asking, 75) == 30
+    assert copied[0] == ["/gone"] * 2
+
+
+@pytest.mark.parametrize("own", [False, True])
+async def test_of_what_an_earlier_run_has_the_smallest_document_is_asked_as_it_was(
+    portals: "Portals", fetcher: Callable[..., Fetcher], silent: Callable[..., Say], own: bool
+) -> None:
+    """With the headers of its request, at the address where it ended. And with what this run got
+    itself, as the smallest of both."""
+    sizes = {"large": 500, "small": 5, "middle": 50}
+
+    async def kept(url: str, *_: object) -> Fetched | None:
+        name = url.rpartition("/")[2]
+        if name not in sizes:
+            return None
+        body = b"x" * sizes[name]
+        end = f"https://{HOST}/end/{name}"
+        now = datetime.now(UTC)
+        return Fetched(FetchResult(url, end, FetchOutcome.OK, 200, "", 0, now, body=body), body)
+
+    async with fetcher() as asking:
+        http = SourceHttp(asking, portals.store)
+        await http.get(f"https://{HOST}/list")
+        http.kept = kept
+        with fetching_a_document():
+            for name in sizes:
+                await http.get(f"https://{HOST}/old/{name}", headers={"Accept": f"text/{name}"})
+            if own:
+                portals.answers = [httpx2.Response(200, content=b"xx")]
+                await http.get(f"https://{HOST}/mine")
+        portals.answers = [silent(60)]
+        assert await ask(asking, 75) == 10
+    last = portals.calls[-1]
+    wanted = ("/mine", "application/json") if own else ("/end/small", "text/small")
+    assert (last.url.path, last.headers["accept"]) == wanted
+
+
+async def test_time_beside_that_question_is_no_time_without_an_answer(
+    portals: "Portals", fetcher: Callable[..., Fetcher], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The question took 1000 seconds and was answered. A request that was on its way all that
+    time ends 10 seconds later: only those count."""
+    clock, answered, ended = portals.clock, asyncio.Event(), asyncio.Event()
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        match request.url.path:
+            case "/list":
+                clock.now += 1000 if clock.now else 0
+                return httpx2.Response(200)
+            case "/slow":
+                await answered.wait()
+                clock.now += 10
+            case "/docs/1":  # after the question
+                answered.set()
+                await ended.wait()
+                clock.now += 100
+            case _:
+                clock.now += 100
+        msg = "no answer"
+        raise httpx2.ReadTimeout(msg)
+
+    monkeypatch.setattr(portals, "handle", handle)
+    limit = SilenceLimit(requests=1, seconds=100, times=2)
+    async with fetcher(limit, retry={"max_attempts": 1}) as asking, asyncio.timeout(10):
+        await asking.fetch(f"https://{HOST}/list")
+        slow = asyncio.create_task(asking.fetch(f"https://{HOST}/slow"))
+        slow.add_done_callback(lambda _: ended.set())
+        await asyncio.sleep(0)
+        assert await ask(asking, 2) == 2
+        assert clock.now == 1210
+        with pytest.raises(NoAnswerError, match="3 requests in a row, which took 4 minutes"):
+            await asking.fetch(URL)
+
+
 # --- the count itself ------------------------------------------------------------------ #
 
 
@@ -496,10 +747,20 @@ def test_an_ordinary_answer_during_the_question_leaves_nothing_to_note() -> None
     silences.answered(HOST, 2)  # a request that was still on its way
     silences.still_there(HOST, 3)
     silences.unanswered(HOST, 4, 5, "HTTP 500")
-    assert silences.at_the_limit(HOST) and not silences.for_the_last_time(HOST)
+    assert silences.at_the_limit(HOST) and not silences.for_the_last_time(HOST, document=False)
     silences.still_there(HOST, 6)
     silences.check(HOST)
     silences.unanswered(HOST, 7, 8, "HTTP 500")
-    assert silences.at_the_limit(HOST) and silences.for_the_last_time(HOST)
+    assert silences.at_the_limit(HOST) and silences.for_the_last_time(HOST, document=False)
     with pytest.raises(NoAnswerError, match=r"2 requests in a row.* another address once\."):
         silences.check(HOST)
+
+
+def test_the_time_of_the_question_is_not_counted() -> None:
+    silences = Silences(SilenceLimit(requests=1, seconds=100, times=9))
+    silences.unanswered(HOST, 0, 100, "HTTP 500")
+    silences.still_there(HOST, 400)
+    silences.unanswered(HOST, 50, 450, "HTTP 500")  # on its way all the time
+    assert not silences.at_the_limit(HOST)
+    silences.unanswered(HOST, 450, 500, "HTTP 500")
+    assert silences.at_the_limit(HOST)

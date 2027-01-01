@@ -12,6 +12,8 @@ on the test clock: 200 documents that time out at 60 seconds kept one run going 
   seconds) and the fastest both end between 30 and 40 minutes.
 - **No second way to stop a run.** It is one more `FetchStoppedError`, beside a closed host and a pause that is too
   long, so the run's record, the triage, the next try and the copies worked as they were.
+- **A backfill has no limit.** It can have days behind it, and an outage of 35 minutes ended one that got over it before.
+- **A long `Retry-After` is no silence.** A run already waits up to 3 hours for a host that says when it will be back.
 - **In the look-back it ends only the look-back,** as a long pause does. Otherwise a portal that goes down after the
   day's documents came would cost that day.
 - **At the limit an address that answered before is asked once more.** The first version stopped at once. Measured
@@ -23,4 +25,10 @@ on the test clock: 200 documents that time out at 60 seconds kept one run going 
   of 60 above need one such question.
 - **An answer to a POST that was taken over counts too:** the FCA's API is asked that way, and it is the first source
   that only keeps copies.
+- **In a copying run a document is asked, and then the twelfth time ends it, not the third.** The review showed 50 good
+  documents behind 40 broken ones that were never asked, in four runs. Without any limit, a portal whose search answers
+  and whose documents are dead would hold the worker for days. So only a document that still comes keeps the run going.
+  That is for 6 to 7 hours at most: GOV.UK has a cache in front, which can give that one while all others are dead.
+- **A copy that stopped for silence is asked anew the next day,** also before the first complete one. Otherwise a source
+  with some 30 broken documents would never ask its good ones again.
 - **Not done:** a queue of its own for sources with long daily runs (point 4 of the issue).

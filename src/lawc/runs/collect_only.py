@@ -171,8 +171,8 @@ async def _to_go_on_from(
     Yesterday's answers are not today's, so only a run that was still answered today counts, and
     of its answers only today's (`Copying`). The exception is a source's first copy, which can
     take days and has to outlive each restart of the worker. It too is asked anew once a run has
-    reached its end: one document that always fails would otherwise keep the old answers of all
-    others for ever."""
+    reached its end, or stopped at a portal that gave no answer: documents that always fail would
+    otherwise keep the old answers of all others for ever."""
     fits = (copy for copy in reversed(had) if copy.route == route and not _is_late(copy, due))
     last = next(fits, None)
     if last is None or last.complete:
@@ -180,7 +180,7 @@ async def _to_go_on_from(
     if (answered := await _last_answer(session, last)) is None:
         return None
     today = day_in(source, answered) == day_in(source, datetime.now(UTC))
-    cut_short = last.status is not RunStatus.SUCCEEDED
+    cut_short = last.status is not RunStatus.SUCCEEDED and not last.silent
     return last if today or (_is_first(had) and cut_short) else None
 
 

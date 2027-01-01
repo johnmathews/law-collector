@@ -110,7 +110,7 @@ from lawc.fetch.metrics import FetchMetrics
 from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, MemoryPace, Pace, Patience
 from lawc.fetch.result import Integrity
 from lawc.fetch.shared import SharedPace
-from lawc.fetch.silence import RUN_SILENCE
+from lawc.fetch.silence import NO_ANSWER, RUN_SILENCE
 from lawc.runs.cancel import RunCancelledError
 from lawc.runs.copies import COPIES, READ_COPIES, Copying, start_after_copies
 from lawc.runs.failures import (
@@ -153,8 +153,6 @@ STARTS_LATE = "starts_late"
 source's first run is never late: there is no run to go on from."""
 AGAIN_AFTER = "again_after"
 """The `run.stats` key of a daily run made once more: the id of the run that got too little."""
-NO_ANSWER = "no_answer"
-"""The `stopped` of `run.stats` for a run that gave up a silent portal (`lawc.fetch.silence`)."""
 MAX_FAILED_DOCUMENTS = 50
 MAX_FAILED_REFS = 5
 """As many files as the repair agent gets (`lawc.healer.bundle`)."""
@@ -1050,6 +1048,8 @@ def _count_not_sent(http: SourceHttp, error: FetchStoppedError) -> None:
     process met the bot check."""
     if isinstance(error.__cause__, FetchFailedError):
         return  # the refusal itself: counted when its answer came
+    if isinstance(error, HostClosedError) and error.refusal is not None:
+        http.refusal = error.refusal
     outcome = _NOT_SENT.get(type(error))
     if outcome is not None:
         http.outcomes[outcome.value] += 1
@@ -1280,7 +1280,7 @@ async def run_source(
                 clock=env.clock,
                 metrics=env.fetch_metrics,
                 settings=env.settings,
-                silence=None if env.sends_nothing else RUN_SILENCE,
+                silence=None if env.sends_nothing or kind is RunKind.BACKFILL else RUN_SILENCE,
                 pace=pace_for(
                     env,
                     who=f"run {run_id}",

@@ -169,28 +169,52 @@ async def test_lists_and_documents_count_together(
     assert clock.now > 2 * HOUR
 
 
-async def test_a_backfill_ends_too_and_keeps_what_it_staged(
+async def test_a_backfill_outlives_an_outage(
     run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
-    """As after any stop: `lawc backfill --reuse-run` goes on from it."""
-    toy_api.add("GOOD")
+    """It can have days behind it: an outage costs it the documents of that time, not the run."""
     for number in range(50):
         toy_api.add(f"D{number}")
-    env, _ = timing_out(run_env, toy_api, lambda path: path.startswith("/docs/D"), dies=True)
-    outcome = await run_pipeline(env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all")
-    assert (outcome.run.status, outcome.run.parsed) == (RunStatus.FAILED, 1)
-    assert outcome.publish.verdict is RunVerdict.QUARANTINED
+    toy_api.add("GOOD")
+    env, clock = timing_out(run_env, toy_api, lambda path: path.startswith("/docs/D"))
+    outcome = await run_source(env, toy, kind=RunKind.BACKFILL, window=WINDOW, route="all")
+    assert clock.now > 2 * HOUR
+    assert (outcome.status, outcome.failed, outcome.parsed) == (RunStatus.SUCCEEDED, 50, 1)
+
+
+async def test_a_refusal_of_the_extra_question_blocks_the_run_and_says_why(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    for number in range(50):
+        toy_api.add(f"D{number}")
+    env, _ = timing_out(run_env, toy_api, lambda path: path.startswith("/docs/D"))
+    portal = env.transport
+    assert portal is not None
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/changes" and toy_api.requests:
+            return httpx2.Response(403)
+        return await portal.handle_async_request(request)
+
+    env = replace(env, transport=httpx2.MockTransport(handle))
+    outcome = await run_pipeline(env, toy, verdicts=HealthEvaluator())
+    assert outcome.publish.verdict is RunVerdict.BLOCKED
+    assert "(HTTP 403 Forbidden)" in outcome.publish.reason
+    stats = (await row(run_env, outcome.run.run_id)).stats
+    assert (stats["closed_host"], stats["refused"]) == (HOST, "HTTP 403 Forbidden")
+    assert stats["fetch_outcomes"] == {"ok": 1, "error": 10, "blocked": 1}
+    assert "stopped" not in stats
 
 
 async def test_a_run_that_reads_stored_answers_has_no_limit(
     run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
     """A re-parse asks no portal: what it does not find in the store is no silence."""
-    for number in range(30):
+    for number in range(40):  # the 31st would end a run that asks a portal
         toy_api.add(f"D{number}")
     env, _ = timing_out(run_env, toy_api, lambda path: path.startswith("/docs/D"))
     outcome = await run_source(replace(env, sends_nothing=True), toy)
-    assert (outcome.status, outcome.failed) == (RunStatus.SUCCEEDED, 30)
+    assert (outcome.status, outcome.failed) == (RunStatus.SUCCEEDED, 40)
 
 
 async def test_it_ends_a_run_at_the_pace_that_production_uses(

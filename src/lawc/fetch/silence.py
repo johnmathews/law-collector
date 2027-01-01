@@ -13,6 +13,9 @@ from lawc.fetch.errors import NoAnswerError
 
 _SHOWN = 200  # of the last error, which can quote the portal
 
+NO_ANSWER = "no_answer"
+"""The `stopped` of `run.stats` for a run that gave up a silent portal."""
+
 
 @dataclass(frozen=True, slots=True)
 class SilenceLimit:
@@ -21,18 +24,24 @@ class SilenceLimit:
     once, nor a few that time out say that the whole portal is down.
 
     It is given up the `times`-th time, or earlier when no address of it answers any more. In
-    between, an address that answered before did so again, and nothing else."""
+    between, an address that answered before did so again, and nothing else. When that is a
+    document, it is given up the `with_a_document`-th time
+    (`lawc.fetch.fetcher.fetching_a_document`)."""
 
     requests: int
     seconds: float
     times: int = 1
+    with_a_document: int = 1
 
 
-RUN_SILENCE = SilenceLimit(requests=5, seconds=30 * 60, times=3)
-"""For a run, whatever its source. One request without an answer takes 6 minutes at most (three
-tries at a read timeout of 120 s), so a dead portal ends a run after 30 to 40 minutes, and one that
-answers its list but none of its documents after 1.5 to 2 hours. A 5xx that comes at once takes
-about 20 seconds, so some 90 broken documents in a row do not reach the limit."""
+RUN_SILENCE = SilenceLimit(requests=5, seconds=30 * 60, times=3, with_a_document=12)
+"""For a run, whatever its source, but not for a backfill. One request without an answer takes 6
+minutes at most (three tries at a read timeout of 120 s), so a dead portal ends a run after 30 to 40
+minutes, and one that answers its list but none of its documents after 1.5 to 2 hours. A 5xx that
+comes at once takes 10 seconds with its retries, and 20 at most, so 90 broken documents in a row do
+not reach the limit. A copying run that can still get a document goes on for 6 to 7 hours without
+any other: past some 60 that time out at 120 s. It is not endless, as a cache can give that one
+document while the portal is dead."""
 
 
 @dataclass(slots=True)
@@ -67,9 +76,13 @@ class Silences:
             and row.seconds - row.seconds_then >= self._limit.seconds
         )
 
-    def for_the_last_time(self, host: str) -> bool:
-        """Whether a host at its limit is given up, whatever an address of it still answers."""
-        return self._limit is not None and self._rows[host].still_there + 1 >= self._limit.times
+    def for_the_last_time(self, host: str, *, document: bool) -> bool:
+        """Whether a host at its limit is given up, whatever an address of it still answers:
+        a `document`, or something else."""
+        if self._limit is None:
+            return False
+        times = self._limit.with_a_document if document else self._limit.times
+        return self._rows[host].still_there + 1 >= times
 
     def check(self, host: str) -> None:
         """Raise NoAnswerError when the host is at its limit."""

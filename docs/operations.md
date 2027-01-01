@@ -624,13 +624,15 @@ every other source. So make it beside the worker, and only then put the source o
    ```
 
    When it was cut short, remove the container (`docker rm lawc-first-copy`) and give the command again: it goes on from
-   what there is, and asks nothing again. Do the same when it ends with `"complete": false`, but on the same day: after
-   midnight add `--reuse-run <its run id>`, or it asks everything anew.
+   what there is, and asks nothing again. Do the same when it ends with `"complete": false`, as after an outage of the
+   portal (`"error": "NoAnswerError: ..."`), but on the same day: after midnight add `--reuse-run <its run id>`, or it asks
+   everything anew.
 3. When it says `"complete": true`, merge `enabled = true` and deploy it. The worker copies the source at each time of its schedule, and
    the dashboard shows it under "Copied, not published".
 
 **The alert "daily copy missed"** says that there is no complete copy for 30 hours. The worker has tried again
-by then, three times at most. Act on the same day:
+by then: three times, or until midnight when each try takes more than about 80 minutes, as at a portal that answers only
+its list. Act on the same day:
 
 1. `lawc rates` shows whether the portal is closed. Look at its page first, then open it (§2.1).
 2. `lawc-prod run <source>` goes on from today's run, and asks only for the lists, what is missing, and what came back
@@ -639,9 +641,9 @@ by then, three times at most. Act on the same day:
 3. The same document without an answer day after day keeps every copy incomplete, and the alert goes on. The other
    documents are kept all the same. The collector has to leave that one out.
 
-**Going on with a dead run.** The worker does this by itself on the same day, and for a first copy on any day. Later, what
-was answered before midnight is asked again. `lawc-prod run <source> --reuse-run N` names the run to go on from: for a first
-copy one of any day, after that one of today.
+**Going on with a dead run.** The worker does this by itself on the same day, and for a first copy on any day, unless the
+run stopped because the portal gave no answer. Later, what was answered before midnight is asked again. `lawc-prod run
+<source> --reuse-run N` names the run to go on from: for a first copy one of any day, after that one of today.
 
 **Reading the copies**, when the source has its reader ([collectors §6.7](collectors.md#67-reading-the-copies-later-lawc-read-copies)):
 

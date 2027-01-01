@@ -20,6 +20,7 @@ import re
 import tempfile
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -41,7 +42,7 @@ from lawc.fetch.errors import (
 from lawc.fetch.identity import user_agent
 from lawc.fetch.keys import PortalKey, portal_keys
 from lawc.fetch.metrics import FetchMetrics, default_metrics
-from lawc.fetch.pace import Answer, MemoryPace, Pace, Turn
+from lawc.fetch.pace import SHORT_WAIT_SECONDS, Answer, MemoryPace, Pace, Turn
 from lawc.fetch.policy import HostPolicy
 from lawc.fetch.request import json_body, request_key, variant_of
 from lawc.fetch.result import (
@@ -84,6 +85,21 @@ class _Ask:
     incomplete: frozenset[str] = frozenset()
 
 
+_OF_A_DOCUMENT: ContextVar[bool] = ContextVar("of_a_document", default=False)
+
+
+@contextlib.contextmanager
+def fetching_a_document() -> Iterator[None]:
+    """What is asked within is asked for a document, also by the tasks that are started within. A
+    host at its limit that still gives one is given up much later
+    (docs/fetch-layer.md §3.5). Only a run that keeps copies says this."""
+    token = _OF_A_DOCUMENT.set(True)
+    try:
+        yield
+    finally:
+        _OF_A_DOCUMENT.reset(token)
+
+
 def _post(content: bytes) -> _Ask:
     return _Ask({"Content-Type": "application/json"}, method="POST", content=content)
 
@@ -95,9 +111,14 @@ class _Answered:
     url: httpx2.URL
     ask: _Ask
     redirects: int
-    rank: tuple[bool, int]
-    """The lowest is asked: an answer to this caller before one to an earlier run, then the
-    smallest."""
+    size: int
+    document: bool = False
+    """The file of a document came, and not a list or a 404: so the others can come too."""
+
+    @property
+    def rank(self) -> tuple[bool, int]:
+        """The lowest is asked: a document before anything else, and then the smallest."""
+        return (not self.document, self.size)
 
 
 @dataclass(slots=True)
@@ -368,17 +389,21 @@ class Fetcher:
 
     async def _hop(self, url: httpx2.URL, ask: _Ask, redirects: int) -> _Response:
         """One URL, after `redirects` others, with retries. Returns the last response, and notes
-        whether it was an answer at all."""
+        whether it was an answer at all. A redirect that is followed on the same host says nothing
+        yet: a portal can give it at once, and then no document."""
         host, started = url.host.lower(), self._clock.monotonic()
         response = await self._tries(url, ask, redirects)
         now = self._clock.monotonic()
+        if response.following is not None and response.following.host.lower() == host:
+            return response
         if _is_silence(response):
             self._silences.unanswered(host, started, now, response.reason)
         else:
             self._silences.answered(host, now)
             # Not a 429 or an answer that was cut short, nor a file too large to be read.
             if response.body is not None and not response.retryable:
-                self._note_answer(_Answered(url, ask, redirects, (False, len(response.body))))
+                document = _OF_A_DOCUMENT.get() and response.outcome.is_success
+                self._note_answer(_Answered(url, ask, redirects, len(response.body), document))
         return response
 
     def _note_answer(self, answered: _Answered) -> None:
@@ -391,29 +416,29 @@ class Fetcher:
         self,
         url: str,
         final_url: str,
-        size: int,
+        size: int | None,
         *,
         headers: Mapping[str, str] | None = None,
         posted: bytes | None = None,
     ) -> None:
-        """An earlier run had an answer of `size` bytes from `url`, which ended at `final_url`: to
-        a GET with these `headers`, or to a POST of `posted` (`json_body`). So that address can
-        show whether its host is there, as long as the host has answered nothing to this Fetcher.
-        Nothing is sent now."""
+        """An earlier run had an answer from `url`, which ended at `final_url`: to a GET with these
+        `headers`, or to a POST of `posted` (`json_body`). It was a file of `size` bytes, or none.
+        So that address can show whether its host is there. Nothing is sent now."""
         try:
             target, _ = self._target(final_url)
         except (HostNotAllowedError, ValueError, httpx2.InvalidURL):
             return  # a portal that source.toml does not name any more
         moved = target != httpx2.URL(url)
         ask = _Ask(dict(headers or {})) if posted is None else _post(posted)
-        self._note_answer(_Answered(target, ask, redirects=int(moved), rank=(True, size)))
+        document = _OF_A_DOCUMENT.get() and size is not None
+        self._note_answer(_Answered(target, ask, int(moved), size or 0, document))
 
     async def _make_sure_it_is_there(self, host: str, policy: HostPolicy) -> None:
         """At the limit, ask an address of the host that answered before once more, without
         retries: broken documents can follow each other at a portal that works, above all in a run
         that goes on from another and asks only what has no answer yet. Its answer starts the limit
-        again, as often as the limit allows. Without one, or when no address is known, raises
-        NoAnswerError.
+        again, as often as the limit allows: more often when it is a document's file. Without one,
+        or when no address is known, raises NoAnswerError; after a refusal HostClosedError.
 
         The answer goes nowhere: it is no document, and in no count of the run."""
         if not self._silences.at_the_limit(host):
@@ -421,26 +446,37 @@ class Fetcher:
         async with self._asking_again[host]:  # one question, whoever else waits
             if not self._silences.at_the_limit(host):
                 return
-            known = None
-            if not self._silences.for_the_last_time(host):
-                known = self._answered.pop(host, None)
-            if known is not None:
+            known = self._answered.pop(host, None)
+            if known is not None and not self._silences.for_the_last_time(
+                host, document=known.document
+            ):
                 key = self._keys.get(host) if known.redirects == 0 else None
                 async with self._pace.slot(host, policy) as turn:
                     response = await self._in_turn(
                         known.url, host, policy, known.ask, key, known.redirects, turn
                     )
+                refused = response.outcome is FetchOutcome.BLOCKED
                 there = not _is_silence(response)
+                if refused:
+                    so = f"now refuses us: {response.reason}"
+                elif there:
+                    so = "still does, so the run goes on"
+                else:
+                    so = f"now gives {response.reason}"
                 logger.warning(
                     "%s gave no answer to several requests in a row; %s, which answered before, %s",
                     host,
                     known.url,
-                    "still does, so the run goes on" if there else f"now gives {response.reason}",
+                    so,
                     extra={"host": host, "status": response.status},
                 )
                 if there:
                     self._silences.still_there(host, self._clock.monotonic())
-                    self._note_answer(known)
+                    given = known.document and response.outcome.is_success
+                    self._note_answer(replace(known, document=given))
+                if refused:
+                    msg = f"{host} is closed: {response.reason}"
+                    raise HostClosedError(host, msg, refusal=response.reason)
             self._silences.check(host)
 
     async def _tries(self, url: httpx2.URL, ask: _Ask, redirects: int) -> _Response:
@@ -730,8 +766,11 @@ def _answer(response: _Response) -> Answer:
 
 
 def _is_silence(response: _Response) -> bool:
-    """No answer, or only a server error (`lawc.fetch.silence`)."""
-    return _answer(response).strain and not response.outcome.is_success
+    """No answer, or only a server error (`lawc.fetch.silence`). A host that asks for a long pause
+    says that it will be back, and the caller's `Patience` already limits those."""
+    answer = _answer(response)
+    asks_for_time = (answer.retry_after or 0) > SHORT_WAIT_SECONDS
+    return answer.strain and not asks_for_time and not response.outcome.is_success
 
 
 def _stated_size(response: httpx2.Response) -> int | None:

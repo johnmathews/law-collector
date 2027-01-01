@@ -924,14 +924,17 @@ the `since` of the first one. A run that is not complete never moves the start.
 **Again on the same day.** When a run of the worker's gives no complete copy, the same run is queued again after 5, 10
 and 20 minutes, within the limits of any other run (`LAWC_HEALER_RETRY_*`), and only while that is still the same day.
 That holds too when the portal stayed silent ([fetch layer §3.5](fetch-layer.md#35-a-host-that-stays-silent)): the next
-run goes on from what that one has. Not after a refusal (the portal is closed then; only the owner opens it), and not
+run goes on from what that one has. The limit counts the tries of the last 6 hours, so tries of more than about 80 minutes
+are made again until midnight. Not after a refusal (the portal is closed then; only the owner opens it), and not
 after `lawc runs cancel`. Nor is a queued run with another route or a later `--since` than was due: it can never be
 complete.
 
 **Going on.** A run goes on from the one before, and asks nothing again that one has, when that run is not complete and
 
 - its last answer is of today; or
-- the source has no complete copy yet, and that run was cut short. So a first copy of days survives a restart. Make it
+- the source has no complete copy yet, and that run was cut short. So a first copy of days survives a restart. A run that
+  stopped because the portal stayed silent is not cut short in this sense: broken documents can end every run so, and the
+  old answers of all others would then be kept for ever. Make a first copy
   beside the worker ([operations §2.4](operations.md#24-a-source-that-only-keeps-copies)): the worker makes one run at a time.
 
 A run through another route, and one that a person gave a later `--since` than was due, is passed over, and the one before

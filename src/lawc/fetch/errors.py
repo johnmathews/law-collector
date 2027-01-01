@@ -20,7 +20,12 @@ class FetchStoppedError(FetchError):
 
 
 class HostClosedError(FetchStoppedError):
-    """The host refused a request (`classify.REFUSED_BY`) or the owner closed it."""
+    """The host refused a request (`classify.REFUSED_BY`) or the owner closed it. `refusal` is what
+    the host answered to a request that no `FetchResult` tells of (`lawc.fetch.silence`)."""
+
+    def __init__(self, host: str, reason: str, *, refusal: str | None = None) -> None:
+        self.refusal = refusal
+        super().__init__(host, reason)
 
 
 class PauseTooLongError(FetchStoppedError):

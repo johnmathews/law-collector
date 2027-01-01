@@ -972,25 +972,31 @@ async def test_after_a_refusal_nothing_is_tried_again(
 
 
 @pytest.mark.usefixtures("at_noon")
-@pytest.mark.parametrize(("whole", "minutes"), [(True, (30, 40)), (False, (90, 120))])
+@pytest.mark.parametrize(
+    ("whole", "good", "minutes"),
+    [(True, ["A", "B"], (30, 40)), (False, ["A", "B"], (30, 40)), (False, [], (90, 120))],
+    ids=["the portal dies", "its documents die", "it never gave a document"],
+)
 async def test_a_copy_of_a_portal_that_falls_silent_is_gone_on_from(
     app: RunApp,
     run_env: RunEnvironment,
     toy_api: "ToyApi",
     whole: bool,
+    good: list[str],
     minutes: tuple[int, int],
 ) -> None:
     """Issue #167: it ends in time for the other sources, keeps what it has, and is tried again.
-    Also when the portal is not dead as a `whole`, and only its documents get no answer."""
-    for name in ("A", "B", *(f"D{number}" for number in range(100))):
+    Also when the portal is not dead as a `whole`, and only its documents get no answer: its list
+    says nothing of them, and the `good` ones that came before answer no more."""
+    for name in (*good, *(f"D{number}" for number in range(100))):
         toy_api.add(name)
     clock = VirtualClock()
     dies, dead = True, False
 
     async def handle(request: httpx2.Request) -> httpx2.Response:
         nonlocal dead
-        dead = dies and ((whole and dead) or request.url.path.startswith("/docs/D"))
-        if dead:
+        dead = dies and (dead or request.url.path.startswith("/docs/D"))
+        if dead and (whole or request.url.path != "/changes"):
             clock.now += 60
             msg = "no answer"
             raise httpx2.ReadTimeout(msg)
@@ -1009,8 +1015,10 @@ async def test_a_copy_of_a_portal_that_falls_silent_is_gone_on_from(
     assert first.error is not None and "requests in a row" in first.error
     assert first.stats["copies"]["complete"] is False
     kept = answers(await rows(run_env, first.id))
-    assert (kept["A.json"], kept["B.json"]) == (("ok", 200), ("ok", 200))
-    assert len(kept) == 3 + first.stats["stopped_requests"]  # what was not sent has no row
+    assert [kept[f"{name}.json"] for name in good] == [("ok", 200)] * len(good)
+    assert (
+        len(kept) == 1 + len(good) + first.stats["stopped_requests"]
+    )  # what was not sent has no row
     assert len(await _waiting(app)) == 1
 
     dies = False
@@ -1021,28 +1029,88 @@ async def test_a_copy_of_a_portal_that_falls_silent_is_gone_on_from(
     second = await newest(run_env)
     assert second.stats["copies"]["complete"] is True
     assert second.stats["copies"]["goes_on_from"] == [first.id]
-    assert _asked(toy_api).count("/docs/A.json") == 1
+    assert _asked(toy_api).count("/docs/A.json") == len(good) / 2
     assert await count(run_env, Incident) == 0
 
 
-def _scattered(
-    env: RunEnvironment, api: "ToyApi", *, dead: Callable[[], bool] = lambda: False
+async def test_good_documents_behind_a_row_of_broken_ones_are_asked(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """A source that only keeps copies never gets them later. 40 broken documents in a row take
+    two hours, and a document that answered before shows each half hour that the others can."""
+    names = [
+        f"{name}{n}" for name, many in (("A", 10), ("D", 40), ("LATER", 50)) for n in range(many)
+    ]
+    for name in names:
+        toy_api.add(name)
+    env, clock, asked = _silent_docs(run_env, toy_api)
+    first = await collect(env, source)
+    assert first.run.status == RunStatus.SUCCEEDED
+    assert clock.now > 2 * 3600
+    assert len([path for path in asked if "LATER" in path]) == 50
+    assert asked.count("/changes") == 1 and len([p for p in asked if "/docs/A" in p]) == 10 + 4
+    asked.clear()
+    second = await collect(env, source)  # asks the 40 only, and a document that it took over
+    assert second.run.status == RunStatus.SUCCEEDED
+    assert second.copies["goes_on_from"] == [first.run.run_id]
+    assert asked.count("/changes") == 1 and len(asked) == 1 + 40 * 3 + 3
+
+
+async def test_a_copy_that_stopped_at_a_silent_portal_is_asked_anew_the_next_day(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """Also before the first complete copy. Otherwise a source with broken documents goes on from
+    the old answers for ever, and a changed text is never seen."""
+    for name in ("A", "B", *(f"D{number}" for number in range(40))):
+        toy_api.add(name)
+    dead = False
+
+    def dies(path: str) -> bool:
+        nonlocal dead
+        dead = dead or path.startswith("/docs/D")
+        return dead
+
+    env, _, _ = _silent_docs(run_env, toy_api, silent=dies)
+    first = await collect(env, source)
+    assert (await run_row(run_env, first.run.run_id)).stats["stopped"] == "no_answer"
+    dead = False
+    same_day = await collect(env, source)
+    assert same_day.copies["goes_on_from"] == [first.run.run_id]
+    for run_id in (first.run.run_id, same_day.run.run_id):
+        await days_ago(run_env, run_id, 1)
+    dead = False
+    next_day = await collect(env, source)
+    assert next_day.copies["goes_on_from"] == []
+    assert next_day.copies["taken_over"] == 0
+
+
+def _silent_docs(
+    env: RunEnvironment,
+    api: "ToyApi",
+    *,
+    silent: Callable[[str], bool] = lambda path: path.startswith("/docs/D"),
 ) -> tuple[RunEnvironment, VirtualClock, list[str]]:
-    """A portal that never answers 12 of its 60 documents, and nothing at all while it is `dead`;
-    with every path that it was asked."""
-    for number in range(60):
-        api.add(f"{'D' if number % 5 == 0 else 'GOOD'}{number}")
+    """A portal that never answers the `silent` paths, its clock, and every path it was asked."""
     clock, asked = VirtualClock(), list[str]()
 
     async def handle(request: httpx2.Request) -> httpx2.Response:
         asked.append(request.url.path)
-        if request.url.path.startswith("/docs/D") or dead():
+        if silent(request.url.path):
             clock.now += 60
             msg = "no answer"
             raise httpx2.ReadTimeout(msg)
         return await api.handle(request)
 
     return replace(env, transport=httpx2.MockTransport(handle), clock=clock), clock, asked
+
+
+def _scattered(
+    env: RunEnvironment, api: "ToyApi", *, dead: Callable[[], bool] = lambda: False
+) -> tuple[RunEnvironment, VirtualClock, list[str]]:
+    """A portal that never answers 12 of its 60 documents, and nothing at all while it is `dead`."""
+    for number in range(60):
+        api.add(f"{'D' if number % 5 == 0 else 'GOOD'}{number}")
+    return _silent_docs(env, api, silent=lambda path: path.startswith("/docs/D") or dead())
 
 
 async def test_broken_documents_that_a_run_meets_in_a_row_when_it_goes_on_do_not_end_it(
@@ -1060,7 +1128,7 @@ async def test_broken_documents_that_a_run_meets_in_a_row_when_it_goes_on_do_not
     assert (second.run.status, second.copies["failed"]) == (RunStatus.SUCCEEDED, 12)
     assert second.copies["goes_on_from"] == [first.run.run_id]
     answered = [path for path in asked if not path.startswith("/docs/D")]
-    assert answered == ["/changes", "/changes"], "the list, and the same list once more"
+    assert answered == ["/changes", "/docs/GOOD9.json"], "the list, and the smallest document"
     # That question is nobody's document, and no answer of this copy.
     run = await run_row(run_env, second.run.run_id)
     assert (run.discovered_count, run.fetched_count, run.failed_count) == (60, 48, 12)
@@ -1089,7 +1157,7 @@ async def test_a_portal_that_died_since_ends_the_run_that_goes_on(
     assert second.run.status == RunStatus.FAILED
     assert (await run_row(run_env, second.run.run_id)).stats["stopped"] == "no_answer"
     assert clock.now - began <= 2400
-    assert asked.count("/changes") == 2, "one try"
+    assert len([path for path in asked if "GOOD" in path]) == 1, "one try"
 
 
 async def test_an_answer_that_was_taken_over_shows_which_address_to_ask(
