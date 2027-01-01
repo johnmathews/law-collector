@@ -205,6 +205,8 @@ class Facts:
     incidents: tuple[IncidentFact, ...] = ()
     missed: tuple[MissedRun, ...] = ()
     missing: tuple[MissingDocument, ...] = ()
+    missing_known: bool = True
+    """False when they could not be read: then `missing` is empty and says nothing."""
     closed: tuple[ClosedPortal, ...] = ()
     closed_known: bool = True
     """False for a day long ago: the table knows only which portals are closed now."""

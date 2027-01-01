@@ -87,7 +87,9 @@ there twice for a while, for example when a run was released minutes ago.
 
 ## 4. What counts, and when it is resolved
 
-Everything else is read from Postgres in one read-only transaction.
+Everything else is read from Postgres in one read-only transaction. When that fails, the email is tried again. Only
+the missing documents may fail alone: the email then goes without them, says "the missing documents could not be
+read" as a problem that needs the owner, and the worker's log has the error.
 
 **One rule holds for all: a problem is resolved only when the tables show that its own work is done and
 published.** Without that proof it stays in, sometimes longer than needed. A line takes in another problem only

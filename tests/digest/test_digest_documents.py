@@ -9,7 +9,9 @@ from datetime import date
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from sqlalchemy import text as sql
 from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import (
@@ -21,14 +23,16 @@ from lawc.db.models import (
     TombstoneReason,
     Work,
 )
+from lawc.db.models.fetch import FetchHost
+from lawc.digest import collect
 from lawc.digest.render import text
 from lawc.digest.view import build
 
 if TYPE_CHECKING:
-    from tests.digest.digest_helpers import AT, HOUR
+    from tests.digest.digest_helpers import AT, HOST, HOUR
     from tests.digest.test_digest_collect import Sessions, _read, _run
 else:  # pytest puts this folder on the path, not the repository
-    from digest_helpers import AT, HOUR
+    from digest_helpers import AT, HOST, HOUR
     from test_digest_collect import Sessions, _read, _run
 
 ID = "b52403d1-f4aa-11f1-a9c0-01aa75ed71a1"
@@ -118,6 +122,32 @@ def failures(*rows: tuple[str, str, str, str], stage: str = "parse") -> dict[str
 
 def in_languages(languages: Iterable[str], start: str) -> dict[str, Any]:
     return failures(*((f"{ID}.{language}", LAW, language, start) for language in languages))
+
+
+@pytest.mark.parametrize("fault", ["a row of another shape", "a query that fails"])
+async def test_the_email_goes_without_the_missing_documents_when_they_cannot_be_read(
+    eu: Portal, fault: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """It says so, and has all the rest: also what is read after them."""
+    stats = in_languages(["en"], "2026-11-01")
+    if fault == "a query that fails":
+
+        async def fails(session: AsyncSession, *_: Any) -> None:
+            await session.execute(sql("SELECT 1 / 0"))
+
+        monkeypatch.setattr(collect, "_held", fails)
+    else:
+        stats["failed_expressions"] = 3
+    await eu.ran(4.5, stats, 1)
+    await eu.ran(4, {}, verdict=RunVerdict.HELD, verdict_reason="x")
+    async with eu.sessions.begin() as session:
+        session.add(FetchHost(host=HOST, closed_at=AT - HOUR, closed_by="x", closed_reason="x"))
+    said = await eu.email()
+    assert "Server: the missing documents could not be read" in said
+    assert "logs --since 26h worker" in said and "1 document missing" not in said
+    assert "run held for review" in said and "the portal is closed" in said
+    (record,) = (r for r in caplog.records if "missing documents" in r.getMessage())
+    assert record.levelname == "ERROR" and record.exc_info
 
 
 async def test_a_refused_file_can_come_when_the_portal_changes_it(eu: Portal) -> None:
@@ -355,7 +385,28 @@ async def test_a_source_that_is_switched_off_asks_for_nothing(dutch: Portal) -> 
     assert AGAIN not in await dutch.email()
 
 
-WHOLE = {"since": "2026-12-15"}
+WHOLE: dict[str, Any] = {
+    "since": "2026-12-15",
+    "works": 1,
+    "skipped": {},
+    "found": 1,
+    "texts_again": 0,
+    "collected": 1,
+    "failed": 0,
+    "failures": {},
+    "refused_before": 0,
+    "other_work": 0,
+    "other_work_documents": [],
+    "documents_waiting": 0,
+    "works_waiting": 0,
+    "fetch_outcomes": {"ok": 2},
+    "failed_documents": [],
+    "failed_snapshots": [],
+    "failed_expressions": [],
+    "failed_versions": [],
+}
+"""What a run writes of a complete look-back, as `tests/runs/test_look_back.py` compares it. One
+that ended early has an `error` too."""
 
 
 @pytest.mark.parametrize(
@@ -364,16 +415,18 @@ WHOLE = {"since": "2026-12-15"}
         (8, WHOLE, True),
         (20, WHOLE, False),
         (8, WHOLE | {"error": "10 downloads in a row failed"}, False),
-        (8, WHOLE | {"unlisted": "a list could not be read"}, False),
         (8, WHOLE | {"documents_waiting": 3}, False),
         (8, WHOLE | {"works_waiting": 3}, False),
-        (8, WHOLE | {"other_work": [VERSION[0]]}, False),
+        (8, WHOLE | {"other_work": 1, "other_work_documents": [VERSION[0]]}, False),
+        (8, WHOLE | {"other_work": 1, "other_work_documents": ["another"]}, True),
+        (8, WHOLE | {"other_work": 51, "other_work_documents": ["another"] * 50}, False),
         (8, None, False),
     ],
 )
 async def test_the_look_back_asks_again_for_what_it_reads(
     eu: Portal, days: int, back: dict[str, Any] | None, again: bool
 ) -> None:
+    assert back is None or back.keys() <= WHOLE.keys() | {"error"}
     await _downloads_fail(eu, VERSION, days * 24)
     await eu.ran(4.5, _since(4.5) | ({} if back is None else {"look_back": back}))
     assert (AGAIN in await eu.email()) is again

@@ -46,6 +46,11 @@ the text (`tests/digest/test_digest_documents.py`). The ones to remember:
 - The query for the names of missing documents took 25 seconds for 1,000 of them on tables without statistics, as
   it joined the source. With the source's id as a subquery it is under 0.1 second.
 
+A last fault was found after the review, in the pushed code: the email read `look_back.other_work` as a list of
+ids, and a run writes a number there. On a day when it is not zero, and a document is missing, no email would have
+been made. The test had a list too, since it was written by hand. So there is now a test in which a real run writes
+the row (`tests/runs/test_look_back.py`), and the missing documents can no longer stop the whole email.
+
 **Open:** a Dutch document whose download failed on three days is never asked for again, unless the portal changes
 it. The EU has a look-back for this, the Dutch sources do not. The line then stays in the email without a promise;
 nothing repairs it yet.

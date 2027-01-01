@@ -2,9 +2,10 @@
 
 Everything is read in one transaction, so all of it is about one state of the tables. When a
 query fails the whole reading fails, and the email is tried again: half a reading would say that
-nothing happened.
+nothing happened. Only the missing documents may fail alone, and then the email says so.
 """
 
+import logging
 import re
 import shlex
 from collections import defaultdict
@@ -63,6 +64,8 @@ from lawc.runs.service import SHORT, STARTS_LATE, on_primary_route
 # The dashboard's own rules: how long a run may be publishing, and which held run a later run made
 # needless. The email and the dashboard must not differ about them, so these are no copies.
 from lawc.runs.source_metrics import PUBLISHING, _came_back, _Judged
+
+log = logging.getLogger("lawc.digest")
 
 LOOK_BACK = timedelta(days=90)
 """How far back a missed run is looked for. Runs and missing documents have no limit: one that
@@ -773,14 +776,16 @@ async def _next_run(
     started, source_id, looked = row
     overlap = timedelta(hours=schedule.overlap_hours)
     following = _Next(last, started - overlap, overlap)
-    unread = ("error", "unlisted", "documents_waiting", "works_waiting")
+    unread = ("error", "documents_waiting", "works_waiting")
     if not schedule.look_back_days or not looked or any(looked.get(part) for part in unread):
+        return following
+    elsewhere = looked.get("other_work_documents") or ()
+    if looked.get("other_work", 0) > len(elsewhere):  # the row names the first ones only
         return following
     back = (at.astimezone(UTC) + timedelta(days=1 - schedule.look_back_days)).date()
     first = datetime.combine(back, time(), tzinfo=UTC) - timedelta(days=1) - REMEMBER_LONGER
     refused = (await tried_before(session, source_id, first)).refused.keys()
-    left_out = frozenset(refused) | frozenset(looked.get("other_work") or ())
-    return replace(following, back=back, left_out=left_out)
+    return replace(following, back=back, left_out=frozenset(refused) | frozenset(elsewhere))
 
 
 async def _told(
@@ -926,6 +931,19 @@ async def _closed(session: AsyncSession, at: datetime) -> tuple[ClosedPortal, ..
     return tuple(ClosedPortal(host, closed) for host, closed in found if closed is not None)
 
 
+async def _missing_if_read(
+    session: AsyncSession, *arguments: Any
+) -> tuple[MissingDocument, ...] | None:
+    """`_missing`, or None when it fails: the owner needs the rest of the email most on a bad day.
+    Its savepoint keeps the transaction usable after a query that failed."""
+    try:
+        async with session.begin_nested():
+            return await _missing(session, *arguments)
+    except Exception:
+        log.exception("the missing documents could not be read, so the daily email says that")
+        return None
+
+
 async def collect(
     sessions: async_sessionmaker[AsyncSession],
     sources: Iterable[RegisteredSource],
@@ -947,7 +965,7 @@ async def collect(
         await session.execute(select(func.set_config("statement_timeout", str(TIMEOUT_MS), True)))
         runs, going_on, rows = await _runs(session, by_key, at, routes, live=live)
         missed, scheduled = await _missed(session, by_key.values(), rows, runs, at)
-        missing = await _missing(session, by_key, runs, since, at)
+        missing = await _missing_if_read(session, by_key, runs, since, at)
         incidents = await session.scalars(
             select(Incident)
             .where(
@@ -967,7 +985,8 @@ async def collect(
         going_on=going_on,
         incidents=records,
         missed=missed,
-        missing=missing,
+        missing=missing or (),
+        missing_known=missing is not None,
         closed=closed,
         closed_known=live,
         scheduled=scheduled,

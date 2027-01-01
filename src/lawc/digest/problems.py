@@ -1200,6 +1200,18 @@ def _portal(portal: ClosedPortal, facts: Facts, names: dict[str, str]) -> Proble
     )
 
 
+def _not_read(at: datetime) -> Problem:
+    return Problem(
+        name=SERVER,
+        what="the missing documents could not be read",
+        began=at,
+        needs=True,
+        text="So this email does not say which there are. The worker's log says why:",
+        command=f"{COMPOSE} logs --since 26h worker",
+        daily=False,
+    )
+
+
 def problems(facts: Facts) -> list[Problem]:
     """Every problem of the period, and every older one that is still open, each once: first what
     needs the owner, then what is not resolved, then the rest, each part with the newest first."""
@@ -1213,6 +1225,8 @@ def problems(facts: Facts) -> list[Problem]:
         if missed.source in names
     ]
     found += _documents(facts, names)
+    if not facts.missing_known:
+        found.append(_not_read(facts.at))
     for closed in facts.closed:
         named = any(closed.host in p.hosts for p in found if not p.resolved)
         if not named and _of_portal(closed.host, facts.sources) is not None:
