@@ -43,13 +43,14 @@ What each address does (the `www.` name of each `constanto` domain redirects too
 | `constanto.nl`, `constanto.co.uk`, `constanto.uk` | Redirect to `constanto.eu` |
 | `law.itsa-pizza.com` (the old address) | Redirects its pages to `constanto.eu` and still serves the API, with no end date |
 
-The redirects are temporary ones (302). API requests to the old address aren't redirected,
+The redirects are temporary ones (302, or 307 for a request that isn't a GET). API requests to the old address aren't redirected,
 because many clients drop their `Authorization` header when a redirect changes the host.
 
 The product shows the name Constanto. The name lives in these places, and
 [`test_product_name.py`](../tests/api/test_product_name.py) fails when they differ:
 
-- [`src/lawc/product.py`](../src/lawc/product.py), for the API and its pages;
+- [`src/lawc/product.py`](../src/lawc/product.py), for the API, its pages, the
+  webhooks and the daily email;
 - `app.name` in [`web/src/i18n/en.ts`](../web/src/i18n/en.ts), which the Dutch texts link
   to, and the page title in `web/index.html`;
 - `name` and `meta.productName` in `tokens.json`, and the title in `design-system.json`;

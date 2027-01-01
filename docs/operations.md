@@ -38,8 +38,8 @@ metrics whatever Traefik routes; only the local stack (`LAWC_ENV=local`, publish
 `production` in the file itself; the setting's default is also `production`, so a
 container that lost it would still refuse the local stack's credentials. (The local
 stack gets `LAWC_ENV=local` from `.env`, which `make up` copies from `.env.example`.)
-The repair agent is off, and
-its `agent-gate` service (128 MiB) is in a Compose file of its own (§7).
+The repair agent's
+`agent-gate` service (128 MiB) is in a Compose file of its own (§7).
 
 **Housekeeping** runs inside the worker, on the `healer-triage` queue: stalled-job
 recovery every five minutes, and staged-item retention every hour, at most 20,000 rows
@@ -611,7 +611,8 @@ withdrawal of a work never published, the re-parse refuses them for good (§2,
 
 ## 7. The repair agent
 
-It is off. Triage still runs and records incidents, and their alerts fire; no heal job is queued.
+It is on, on the home server, since 2026-12-30. While it is off, triage still runs and records incidents, and
+their alerts fire, but no heal job is queued.
 
 What it needs is in [`deploy/compose.agent-gate.yml`](../deploy/compose.agent-gate.yml), a second file
 beside `compose.prod.yml`. It adds the **agent gate**, the only service with access to Docker, and gives
@@ -708,9 +709,10 @@ Only the owner can do these; nothing in this repository does them.
   `migrate` first (§2, as the home server's deploy script does) stops there, and the old
   API keeps serving. A plain `up` recreates the API and the worker first, so the API
   stays down until the header is set.
-- **Cloudflare Access.** In Cloudflare Zero Trust, give the API hostname's Access
-  application a **Bypass** policy for everyone, by hand: API clients send a key, not a
-  browser login.
+- **Cloudflare Access.** `constanto.eu` needs no step: no Access application covers it,
+  so requests reach the API without a login (seen from outside on 2026-12-31). The old address is under an Access
+  application and keeps its **Bypass** policy for everyone, set by hand in Cloudflare
+  Zero Trust, for as long as it serves the API: API clients send a key, not a browser login.
 - **Secrets as files.** The secret store writes `.env` and `lawc.env` (mode 0600) and the
   agent's key files. Generate them once: `openssl rand -hex 32` for each Garage secret
   and token, `openssl rand -hex 24` for `POSTGRES_PASSWORD`, `GK` plus
