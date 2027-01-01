@@ -195,7 +195,7 @@ All names are proposals. Every work in the API gets `topics`:
 | --- | --- |
 | Works, search, changes | `topic=tax&topic=customs` finds either, combined with the other filters as today. An unknown topic gets a `422` that lists the known ones |
 | The same | `topic=none` finds what has no topic |
-| Each filtered answer | `topic_gaps` says how many matching documents have no topic, and which sources have no value for this one |
+| Each filtered answer | `topic_gaps` says how many matching documents have no topic, and which sources have no value for this one. T6 first times this count on 181,548 works. If it is slow, the answer has it only on request |
 | Changes | uses the law's topics of today, as the other filters do |
 | Watches | `topics` in the watch, tested when a change is sent |
 
@@ -210,12 +210,19 @@ message of its own, `topics.changed` (question 3).
 - **A new mapping** runs over the stored values with `lawc topics remap`. It needs no request to a publisher.
 - **A new value at the publisher** is stored, counted and reported to the owner until it is mapped.
 - **An incomplete answer** never removes a topic, as for the other EU fields today.
+- **A topic is not a change of the law.** Storing one writes no change event, moves no `retrieved_at` and no hash, and
+  does not count in a run's share of changed works, which can hold a run.
+- **Refused EU documents** are remembered by a digest of their description (`made_from`, `src/lawc/runs/failures.py`).
+  The two new fields stay out of it, with a test. Otherwise about 350 documents are downloaded and refused again.
 
 | Source | Where old documents get their topics | Requests |
 | --- | --- | --- |
 | `nl_op`, 87,739 works | the metadata record already in the database | 0 |
 | `nl_bwb`, 47,177 works | the daily SRU list, whose field the collector drops today | about 151 |
 | `eu_cellar`, 46,632 works | two more fields in the metadata query, 40 works at a time | about 1,170 |
+
+The sweeps run in a slot that the coordinator gives: not from 06:15 to 08:00 Amsterdam time, and not beside a
+correction. On any block they stop, without a retry, and the owner is told.
 
 When SRU is down, `nl_bwb` falls back to a route without topics. New laws then wait for the next SRU run.
 
@@ -246,7 +253,9 @@ migration numbers.
 | T7 | web app: choosing topics in search and watches | T6, a picked mockup | M |
 | T8 | GOV.UK, legislation.gov.uk and FCA | T1, each source live | M |
 
-T3, T4 and T5 can run side by side. Filters go live when all three pass.
+T3, T4 and T5 can run side by side, after the coordinator's word for each. T4 and T5 change collectors that other work
+changes too. Filters go live when all three pass, with every rule on. Without the rule for court notices, `civil`
+would show about 108,600 gazette items, most of them notices.
 
 ## 10. Questions for the owner
 
@@ -270,3 +279,20 @@ All on 2027-01-01, from metadata, through the publishers' machine interfaces.
 - **Prices:** Anthropic's list prices of 2026-12-10. The token numbers are an assumption, since no call was made.
 - **Topic counts in section 3:** the mapping of section 4 applied to the publishers' values. Whether those topics are right
   is what the test set has to show.
+
+**Requests made,** one at a time, between 15:30 and 15:57 CET:
+
+| Host | Requests | Gap set | Errors |
+| --- | --- | --- | --- |
+| zoekservice.overheid.nl | 157 | 2 s | none |
+| repository.overheid.nl | about 125 | 2 s | three 504s and one 414 |
+| CELLAR SPARQL | 38 | 5 s | none |
+| GOV.UK search API | 11 | 3 s | none |
+| repository.officiele-overheidspublicaties.nl | 4 | 2 s | two 404s |
+| identifier.overheid.nl | 1 | | one 404 |
+| GitHub | 2 | | none |
+
+- **No host blocked or throttled.** The gap restarted with each script, so a few requests came closer together.
+- **The 504s** came from asking for records from number 20,000 on, which `docs/sources/nl-op.md` says not to do. Queries
+  for a single day worked.
+- A check of the two main Dutch counts afterwards took three more requests to zoekservice.overheid.nl.
