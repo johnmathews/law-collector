@@ -314,7 +314,8 @@ class FormexZip(BoundedZip):
         self._kinds: dict[str, str | None] = {}
         self._by_file_name: dict[str, str] = {}  # those with a file name of their own
         self._chosen: frozenset[str] | None = None
-        self._numbered: dict[Number, str] = {}  # the texts by their own numbers, if names are wrong
+        # The texts that the sheet does not list, by their own numbers, if names are wrong.
+        self._numbered: dict[Number, str] = {}
         self._texts: list[str] | None = None  # and all of them, whatever their names
         self._file_names: frozenset[str] = frozenset()  # those of all members, if names are wrong
         self._read: set[str] = set()  # the texts read so far
@@ -427,18 +428,21 @@ class FormexZip(BoundedZip):
         if included is None:
             msg = (
                 "the Formex ZIP's names are on the wrong files, and none of them has the number "
-                f"of file {place} that {name} includes"
+                f"of file {place} that {name} includes, or its sheet lists that one by itself"
             )
             raise ParseError(msg)
         return included
 
-    def number_texts(self, names: Sequence[str]) -> dict[Number, str] | None:
+    def number_texts(
+        self, names: Sequence[str], listed: Sequence[Number | None]
+    ) -> dict[Number, str] | None:
         """The texts by the numbers they give themselves, or None when one has none or two have
-        the same. From here on they decide which file another one includes."""
+        the same. From here on they decide which file another one includes: never one that the
+        sheet lists, which is a text of its own."""
         numbered = {number: name for name in names if (number := self.own_number(name))}
         if len(numbered) != len(names):
             return None
-        self._numbered = numbered
+        self._numbered = {n: name for n, name in numbered.items() if n not in listed}
         return numbered
 
     def is_read(self, name: str) -> bool:
@@ -543,8 +547,8 @@ def _by_number(
     """The texts that the descriptor lists, in its order, or None unless each has a number of its
     own there. One that is not listed must have the number of a file that an annex includes; that
     the annex does include it is seen when all are read (`check_all_read`)."""
-    own = archive.number_texts(texts)
     numbers = [number for number, _ in listed]
+    own = archive.number_texts(texts, numbers)
     if own is None or len(set(numbers)) != len(numbers):
         return None
     if any(number not in own for number in numbers):

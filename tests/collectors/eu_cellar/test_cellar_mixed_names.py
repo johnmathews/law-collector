@@ -394,12 +394,44 @@ def _with_an_appendix(included: str, *more: str) -> bytes:
 def test_wrong_names_and_an_included_file_that_is_not_there() -> None:
     """The listed appendix has the next number, and is not the file that the annex includes."""
     two = including("0001.0001", "P.xml", "Q.xml")
-    for body, absent in (
-        (_with_an_appendix(including("0001.0001", "P.xml")), "P.xml"),
-        (_with_an_appendix(two, annex("0001.0001.0002", "Included.")), "Q.xml"),
+    for body in (
+        _with_an_appendix(including("0001.0001", "P.xml")),
+        _with_an_appendix(two, annex("0001.0001.0002", "Included.")),
     ):
-        with pytest.raises(ParseError, match=f"no file of the name {absent}"):
+        with pytest.raises(ParseError, match="names are on the wrong files"):
             read_formex(body)
+
+
+@pytest.mark.parametrize(("given", "is_there"), [("P.xml", True), ("f/P.xml", True), ("Q.xml", 0)])
+def test_the_name_of_an_included_file_has_to_be_on_some_file(given: str, is_there: bool) -> None:
+    files = {
+        "X.doc.xml": sheet(("0001", "X.xml"), ("0001.0001", "Y.xml")),
+        "X.xml": including("0001.0001", given),
+        "Y.xml": act(),
+        "P.xml": annex("0001.0001.0001", "Included."),
+    }
+    if is_there:
+        assert provisions(zipped(files))[1].text.endswith("Included.")
+        return
+    with pytest.raises(ParseError, match=f"no file of the name {given}"):
+        read_formex(zipped(files))
+
+
+@pytest.mark.parametrize(
+    "others",
+    [
+        {"P.xml": annex("0001.0001.0001", "Listed appendix.")},
+        {"P.xml": PICTURE, "Z.xml": annex("0001.0001.0001", "Listed appendix.")},
+    ],
+)
+def test_a_listed_appendix_never_stands_in_for_an_included_file(
+    others: dict[str, str | bytes],
+) -> None:
+    """The text of `P.xml` is not in the ZIP. Its name is on the appendix, or on a picture."""
+    parts = (("0001", "X.xml"), ("0001.0001", "Y.xml"), ("0001.0001.0001", "Z.xml"))
+    files = {"X.doc.xml": sheet(*parts), "X.xml": including("0001.0001", "P.xml"), "Y.xml": act()}
+    with pytest.raises(ParseError, match="or its sheet lists that one"):
+        read_formex(zipped({**files, **others}))
 
 
 def test_the_name_of_an_included_file_is_on_a_picture() -> None:

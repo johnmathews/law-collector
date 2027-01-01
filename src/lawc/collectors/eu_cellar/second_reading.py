@@ -100,6 +100,11 @@ _HEAD = 4096
 _ROOT = re.compile(rb"<([A-Za-z][\w.]*)")
 _INCLUDED = re.compile(rb"""<INCL\.ELEMENT\s[^>]{0,300}?FILEREF\s*=\s*["']([^"'>]{1,200})["']""")
 _OWN_NUMBER = re.compile(rb"<NO\.SEQ>\s*(\d{1,9}(?:\.\d{1,9}){0,20})\s*</NO\.SEQ>")
+_A_NUMBER = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,20}")
+_OF_A_SHEET = re.compile(rb"<(DOC\.MAIN\.PUB|DOC\.SUB\.PUB|REF\.PHYS)\b([^>]{0,2000})>")
+_IN_A_SHEET = re.compile(r"""(?<![\w.])(NO\.SEQ|FILE|TYPE)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_MAX_SHEET = 4 * 1024 * 1024
+_NAMES_OF_LISTS = (".doc.xml", ".toc.xml")
 _MAX_INSIDE = 10
 _PICTURES = (b"II*\x00", b"MM\x00*")
 _NO_TEXT = frozenset({"DOC", "PUBLICATION", "REQUEST"})  # lists of files
@@ -262,10 +267,24 @@ _NUMBER_OF_TITLE = re.compile(
     re.IGNORECASE,
 )
 _ROMAN_IN_TITLE = re.compile(r"(?<=\s)[IVXLCDM]+\b")
-_MORE_NUMBERS = re.compile(
-    r"(?:[\s,\-\u2013]+(?:[^\W\d_A-Z]{1,3}\s+)?(?:\d+[a-z]?|[IVXLCDM]+)\b)+[\s.:]*"
+_AND = r"(?:(?:and|et|und|en|to|tot|met|t/m|\u00e0|au|bis|or|ou|oder|of)\s+)"
+_LATIN = (
+    r"(?:(?:un|duo|tre|ter|quater|quin|quinqu(?:ies)?|sex(?:ies)?|sept(?:en|ies)?|octo|octies|novo"
+    r"|novies)?(?:decies|vicies|tricies)|bis|ter|quater|quarter|quin(?:qu)?ies|quinter|sexies"
+    r"|septies|octies|nonies|novies)"
 )
-"""What is left of a title such as "Articles 4, 5 and 6" behind its first number."""
+_BEHIND_A_NUMBER = rf"[\s\-]*{_LATIN}\b|\s*\((?:\d{{1,3}}|(?-i:[A-Z]))\)"
+_MORE_NUMBERS = re.compile(
+    rf"(?:[\s,./\-\u2013\u2014]+{_AND}*\d+[a-z]?\b|/m\s+\d+\b|{_BEHIND_A_NUMBER})++[\s.:]*",
+    re.IGNORECASE,
+)
+"""What is left of a title such as "Articles 4, 5 and 6" or "Article 2 quinvicies" behind its first
+number."""
+_MORE_ROMAN = re.compile(
+    rf"(?:(?:\s*[,\-\u2013\u2014]\s*{_AND}?|\s+{_AND}+)(?-i:[IVXLCDM]+)\b|\s(?-i:[a-z])\b|{_BEHIND_A_NUMBER})++[\s.:]*",
+    re.IGNORECASE,
+)
+"""The same behind a Roman one. In "Article 7 MIX" or "Article 7 - IV" it is a word."""
 _BEFORE_WORDS = f" \xa0.,:;{_DASHES}"
 """What can stand between the number of an article and the words behind it."""
 _FIRST = re.compile(r"\bpremier\b|(?<=\b1)[ \xa0]?er\b")
@@ -342,11 +361,12 @@ def read_again(body: bytes, shown: Iterable[Text], deleted: Collection[str]) -> 
     """What differs between the file and what we show of it, or None when it is no Formex file.
 
     `deleted` names the provisions whose text is our own line ("Deleted by ...")."""
-    files = dict(_formex_files(body))
+    sheets: list[bytes] = []
+    files = dict(_formex_files(body, sheets))
     if not files:
         return None
     until = time.monotonic() + MAX_SECONDS
-    names = _Names(files, until, _names_in(body))
+    names = _Names(files, until, _names_in(body), _listed(sheets[0]) if len(sheets) == 1 else ())
     file = _File(files, names, _until=until)
     for place, name in enumerate(_in_order(files, names)):
         file.read(name, is_annex=place > 0)
@@ -417,8 +437,15 @@ def _in_order(files: Mapping[str, bytes], names: "_Names") -> list[str]:
 class _Names:
     """Which file of the ZIP another one means by a name."""
 
-    def __init__(self, files: Mapping[str, bytes], until: float, every: Iterable[str] = ()) -> None:
-        """`every` has the names of all files in the ZIP, also those that hold no text."""
+    def __init__(
+        self,
+        files: Mapping[str, bytes],
+        until: float,
+        every: Iterable[str] = (),
+        listed: Collection[tuple[tuple[int, ...], str]] = (),
+    ) -> None:
+        """`every` has the names of all files in the ZIP, also those that hold no text. `listed`
+        has the number and the name of each text in the ZIP's sheet."""
         self._until = until
         self.numbers: dict[str, tuple[int, ...]] = {}
         """The number that each file has for itself: annex 2 of act 4 is 4.2."""
@@ -440,9 +467,29 @@ class _Names:
         for name, number in self.numbers.items():
             self._numbered.setdefault(number, []).append(name)
         self._moved: dict[tuple[str, str], str] = {}
+        self._listed: set[tuple[int, ...]] = set()
+        if self._are_wrong(listed):  # where they are right, two files can have one number
+            self._listed = {number for number, _ in listed}
         for name, number in self.numbers.items():
-            if len(number) > 1:  # the next numbers of an act are its annexes
-                self._find_moved(name, number)
+            self._find_moved(name, number)
+
+    def _are_wrong(self, listed: Collection[tuple[tuple[int, ...], str]]) -> bool:
+        """Whether the names are on the wrong files: that of a text on a picture or the sheet, or
+        on nothing though its number is there; a text under another kind of name; or an annex under
+        the act's name."""
+        if not listed:
+            return False
+        if any(not _is_xml(name) or name.lower().endswith(_NAMES_OF_LISTS) for name in self._files):
+            return True
+        for number, given in listed:
+            name = self._by_name(given, "")
+            if name is None and (
+                posixpath.basename(given) in self._every or number in self._numbered
+            ):
+                return True
+            if name is not None and len(number) == 1 < len(self.numbers.get(name, ())):
+                return True
+        return False
 
     def _find_moved(self, by: str, number: tuple[int, ...]) -> None:
         """In a few ZIPs the names are on the wrong files. Then a name that an annex gives is on a
@@ -450,16 +497,18 @@ class _Names:
         a name that is on no file at all, not even a picture, is of a text that is not there, and
         the next number can be that of another one: the numbers say nothing."""
         names = self.given[by]
-        if any(posixpath.basename(given) not in self._every for given in names):
-            return
         own = [self.numbers.get(self._by_name(given, by) or "", ()) for given in names]
-        if all(len(one) > len(number) and one[: len(number)] == number for one in own):
-            if any(one > other for one, other in pairwise(own)):
-                self.falling.add(by)
-            return
-        parts = [self._numbered.get((*number, n), []) for n in range(1, len(names) + 1)]
-        if all(len(part) == 1 for part in parts):
-            self._moved |= {(by, name): part[0] for name, part in zip(names, parts, strict=True)}
+        parts = [one for one in own if len(one) > len(number) and one[: len(number)] == number]
+        is_there = all(posixpath.basename(given) in self._every for given in names)
+        # The next numbers of an act are its annexes, so they say nothing of what it includes.
+        if len(number) > 1 and is_there and len(parts) < len(names):
+            places = [(*number, n) for n in range(1, len(names) + 1)]
+            files = [self._numbered.get(place, []) for place in places]
+            if all(len(file) == 1 for file in files) and self._listed.isdisjoint(places):
+                self._moved |= {(by, name): one for name, [one] in zip(names, files, strict=True)}
+                return
+        if any(one > other for one, other in pairwise(parts)):
+            self.falling.add(by)
 
     def _by_name(self, given: str, by: str) -> str | None:
         """The one of that name in the ZIP or in the folder of `by`, or else the only one that is
@@ -473,10 +522,12 @@ class _Names:
         return self._alone.get(last)
 
     def included(self, given: str, by: str) -> str | None:
-        """The text that `by` calls `given`. None when it is not there, or a picture."""
-        return (
-            (self._moved.get((by, given)) or self._by_name(given, by)) if _is_xml(given) else None
-        )
+        """The text that `by` calls `given`. None when it is not there, or a picture. With wrong
+        names one that the sheet lists is a text of its own, so the one meant is not there."""
+        if not _is_xml(given):
+            return None
+        name = self._moved.get((by, given)) or self._by_name(given, by)
+        return None if name and self.numbers.get(name) in self._listed else name
 
 
 def _is_xml(name: str) -> bool:
@@ -501,13 +552,29 @@ def unknown_names(body: bytes) -> dict[str, int]:
 # --- the file ------------------------------------------------------------------------ #
 
 
+def _listed(sheet: bytes) -> list[tuple[tuple[int, ...], str]]:
+    """The number and the name of each text that the ZIP's sheet lists."""
+    found: list[tuple[tuple[int, ...], str]] = []
+    number: tuple[int, ...] = ()
+    for part in _OF_A_SHEET.finditer(sheet):
+        text = part[2].decode(errors="replace")
+        given = {name: one or two for name, one, two in _IN_A_SHEET.findall(text)}
+        if part[1] != b"REF.PHYS":
+            own = given.get("NO.SEQ", "")
+            number = tuple(map(int, own.split("."))) if _A_NUMBER.fullmatch(own) else ()
+        elif number and given.get("FILE") and given.get("TYPE", "DOC.XML") == "DOC.XML":
+            found.append((number, given["FILE"]))
+    return found
+
+
 def _names_in(body: bytes) -> list[str]:
     with zipfile.ZipFile(io.BytesIO(body)) as archive:
         return archive.namelist()
 
 
-def _formex_files(body: bytes) -> Iterator[tuple[str, bytes]]:
-    """The XML files of a Formex ZIP that hold text, each with its name in the ZIP."""
+def _formex_files(body: bytes, sheets: list[bytes] | None = None) -> Iterator[tuple[str, bytes]]:
+    """The XML files of a Formex ZIP that hold text, each with its name in the ZIP. `sheets` gets
+    the ones that list the files of an act."""
     left, texts, others = MAX_BYTES, 0, 0
     if body[:2] != b"PK":
         return
@@ -528,6 +595,8 @@ def _formex_files(body: bytes) -> Iterator[tuple[str, bytes]]:
                         others += member.filename.lower().endswith(".xml")
                         continue
                     name = root[1].decode()
+                    if name == "DOC" and sheets is not None:
+                        sheets.append(head + opened.read(_MAX_SHEET))
                     if name in _NO_TEXT or name != name.upper():  # <html> is no Formex
                         others += name != "html" and member.filename.lower().endswith(".xml")
                         continue
@@ -1722,7 +1791,8 @@ def _other_heading(part: _Part, ours: str) -> str | None:
     if number and _is_sentence(title, number) and shown == _letters(title):
         return title
     words = title[number.end() :] if number else title
-    if _MORE_NUMBERS.fullmatch(words) or not _letters(words).endswith(shown):
+    more = _MORE_NUMBERS if number is None or _NUMBER_OF_TITLE.match(number[0]) else _MORE_ROMAN
+    if more.fullmatch(words) or not _letters(words).endswith(shown):
         return head
     return _last_words(words, shown)
 
