@@ -1,6 +1,6 @@
 # GOV.UK
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§4 to §7: [the collector](../../tests/collectors/uk_govuk/test_govuk_copies.py), [its settings](../../tests/collectors/uk_govuk/test_govuk_source_config.py)). **Covers:** `src/lawc/collectors/uk_govuk/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 (§4 to §7: [the collector](../../tests/collectors/uk_govuk/test_govuk_copies.py), [its settings](../../tests/collectors/uk_govuk/test_govuk_source_config.py)). **Covers:** `src/lawc/collectors/uk_govuk/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -88,8 +88,11 @@ What follows from the first rule:
 - **A day on which all is published again** is asked once. What came in the last 6 hours before a run (`overlap_hours`) is asked
   again by the next one.
 - **A type that is added** to `[document_types]` is asked whole on its first day, so that copy can be complete.
-- **What can still come late,** until the slow pass: a change that the list never names, and an answer that is more than an hour older than its
-  `updated_at` says. GOV.UK keeps answers for 5 minutes.
+- **An old answer** has an `updated_at` more than an hour before the change that the list names, when that change is at most 7 days older
+  than the answer, or newer. A later try of the same copy asks for that document again. Of a change from longer ago there is nothing newer to wait for: the list and the
+  document disagree, and the run counts that as `listed_with_another_date`. In 48 documents of 1 January 2027 the list was never
+  more than 26 minutes ahead.
+- **What can still come late,** until the slow pass: a change that the list never names, and up to 20 old answers in a complete copy. The log names them.
 
 **Complete** ([collectors §6.6](../collectors.md#66-keeping-daily-copies-without-publishing-collect_only)) also takes that the collector found no gap. These are gaps:
 
@@ -97,7 +100,9 @@ What follows from the first rule:
 - a type has fewer documents than its number in `[document_types]`: 95% of the count of 1 January 2027. When GOV.UK really has
   fewer, a person lowers it;
 - no document is withdrawn, or more than half of a type with at least 20;
-- the newest change in the list is more than 7 days older than the start of the copy, so the search may stand still; or no document has a date;
+- the newest change in the list is more than 7 days older than the start of the copy, so the search may stand still; or no document has a date
+  that has passed. A date in the future does not count: one wrong date would hide for years that the search stands still;
+- more than 20 answers are old (above): the portal gave texts from before the change;
 - the number that the search counts fell while it was read, in all three readings;
 - more than 20 documents of a type, and more than one in 50 of those asked, are not there (404, 410 or redirect); or none of a type, from
   5 asked on; or more than 200 of all types together;
@@ -181,7 +186,7 @@ The steps around it are in [operations §2.4](../operations.md#24-a-source-that-
 | Question | Answer |
 | --- | --- |
 | Memory limit | 1 GB, the limit of the `worker` service, which this container gets too |
-| Highest memory measured | 220 MB, with a made-up portal of 112,498 documents and 5,625 attachments, stopped after 60,000 and gone on with |
+| Highest memory measured | 258 MB, with a made-up portal of 112,498 documents and 5,625 attachments, stopped after 60,000 and gone on with |
 | Requests a minute | 600 at most, one at a time; about 515 in practice |
 | Time | 3 h 50 min at 600 a minute, 6 h 40 min at 300, 33 h at 60 |
 | Disk | §6 |
@@ -190,13 +195,16 @@ The steps around it are in [operations §2.4](../operations.md#24-a-source-that-
 It was measured on a Mac, with the database beside it and the files on its disk. The server and Garage were not measured. The made-up
 documents were 9 kB each. The largest real one that was seen is 1.06 MB.
 
-When the first copy ends with `"complete": false`, give the command again on the same day. After midnight add `--reuse-run N`.
+When the first copy ends with `"complete": false`, give the command again on the same day. After midnight add `--reuse-run N`, with the number of
+that run. Both ask only for the list and what is missing. So after a gap that was a false alarm, such as a number in `[document_types]` that is too
+high, the mended setting can come a day later, and nothing is asked twice.
 
 ## 8. What is not known
 
 - Whether the whole list can be read without a gap: no more than two pages that follow each other were read.
 - Whether an attachment that is a page can change while its parent does not. Then it waits for its parent's turn in the slow pass.
-- Whether a CMA case without attachments has an empty list or none.
+- Whether a CMA case without attachments has an empty list or none. Each of the 300 attachments seen in 8 cases and 5 sections of manuals
+  names its type.
 - How many documents change on a normal working day. The days that were seen are holidays.
 - The limit of the search, and what it does when it is asked too fast.
 - How many withdrawn documents the last three types of §1 have, and how large an attachment is on average.

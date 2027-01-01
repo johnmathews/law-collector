@@ -37,6 +37,11 @@ The review found eight ways in which a first copy could miss text and call itsel
 - **An unknown type of attachment, and a missing list of them, count as one that cannot be asked:** there can be a page. An error would
   spoil every copy if one of the 10,665 detailed guides has no list. In a sample of 30, 22 had an empty list and none lacked it. `file` and `external` are known to be none. `external`
   was not in the saved answers.
+- **An answer with the text from before the change is asked again** (second review). With 6 hours of overlap in place of 48, no later day
+  would have asked for it before its turn of the slow pass. The review proposed it for each answer older than the list says. It holds only for a change of the last 7 days
+  before the answer: where the two disagree about a date of years ago, asking again brings nothing, and 21 such documents among 112,000
+  would have spoiled every first copy. Only 48 documents could be compared, so how many there are is not known.
+- **A date in the future does not say how far the list knows** (second review). One wrong date would have hidden a frozen search for years.
 - **`only_paths` in the fetch layer.** The collector refuses an address that leads out of the content API. But a redirect of the portal to
   `/search/all` would still have been followed, which `robots.txt` forbids.
 - **The copy's row keeps `document_types` and `knows_until`,** in `stats.copies`, without a migration. The types are in the address of the list, so

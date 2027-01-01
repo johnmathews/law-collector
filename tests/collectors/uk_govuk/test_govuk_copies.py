@@ -323,6 +323,69 @@ async def test_a_change_that_the_list_names_late_is_asked_when_it_appears(
     assert path not in quiet.asked  # once
 
 
+@pytest.mark.parametrize("first", [True, False], ids=["first copy", "days later"])
+@pytest.mark.parametrize(
+    ("count", "listed", "gap"),
+    [(21, 10 / 24, True), (20, 10 / 24, False), (21, 6.9, True), (21, 7.1, False)],
+)
+async def test_many_answers_from_before_the_change_that_the_list_names_are_a_gap(
+    env: RunEnvironment,
+    govuk: RegisteredSource,
+    quiet: GovUk,
+    *,
+    first: bool,
+    count: int,
+    listed: float,
+    gap: bool,
+) -> None:
+    """Our answer came after the change, so no later day would ask for it. Of a change of long ago
+    there is no newer text to wait for: the list and the document disagree."""
+    old = paths_in({(todays_slice(NOW) + n) % 30 for n in range(10, 20)}, count, "stale")
+    for path in old:
+        quiet.add(path)
+    if not first:
+        assert (await collect(env, govuk)).complete
+        await days_ago(env, 10)
+        quiet.asked.clear()
+    quiet.documents[MANUAL].updated = datetime.now(UTC)
+    for path in old:
+        quiet.documents[path].listed_updated = datetime.now(UTC) - listed * DAY
+    outcome = await collect(env, govuk)
+    assert set(old) <= set(quiet.asked)
+    if not gap:
+        assert outcome.complete, outcome.copies["why"]
+        return
+    why = f"21 answers are older than the change that the list names: {old[0]}, {old[1]}, "
+    assert reasons(outcome).startswith(why)
+
+    # The next try of the day asks for these alone, and the day after it for none.
+    for path in old:
+        quiet.documents[path].updated = datetime.now(UTC) - listed * DAY
+        quiet.documents[path].listed_updated = None
+    quiet.asked.clear()
+    assert (await collect(env, govuk)).complete
+    assert sorted(quiet.asked) == sorted(old)
+
+
+async def test_a_change_between_two_parts_of_a_first_copy_is_asked_in_the_second(
+    env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
+) -> None:
+    """The first part has the text from before it, and that answer is older than the change."""
+    [path] = paths_in({(todays_slice(NOW) + 15) % 30}, 1, "between")
+    quiet.add(path)
+    last = next(iter(quiet.documents))
+    quiet.documents[last].updated = datetime.now(UTC)
+    quiet.answers[last] = httpx2.Response(200, json={"error": "later"})
+    part = await collect(env, govuk)
+    assert not part.complete
+    await days_ago(env, 1)
+    quiet.answers.clear()
+    quiet.asked.clear()
+    quiet.documents[path].updated = datetime.now(UTC) - DAY / 2
+    assert (await collect(env, govuk, reuse_run=part.run.run_id)).complete
+    assert sorted(quiet.asked) == sorted([last, path])
+
+
 @pytest.mark.parametrize(("before", "asked"), [(50, True), (70, False)])
 async def test_an_answer_can_be_an_hour_older_than_the_moment_it_came(
     env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk, before: int, asked: bool
@@ -389,16 +452,26 @@ async def test_a_day_on_which_all_is_published_again_is_asked_once(
 async def test_what_an_incomplete_copy_was_answered_does_not_count_as_had(
     env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk
 ) -> None:
-    """Its answer can be the broken one that made it incomplete."""
+    """Its answer can be the broken one that made it incomplete. The list named the change only
+    after a complete copy that is newer than it, so the start of a run does not tell either."""
     [path] = paths_in({(todays_slice(NOW) + 15) % 30}, 1, "late")
     quiet.add(path)
     assert (await collect(env, govuk)).complete
-    await days_ago(env, 12)
-    quiet.documents[path].updated = datetime.now(UTC) - 9 * DAY
-    quiet.answers[path] = httpx2.Response(200, json={"error": "later"})
+    await days_ago(env, 9)
+    quiet.documents[path].updated = datetime.now(UTC) - 2 * DAY
+    quiet.documents[path].listed_updated = LONG_AGO
     quiet.documents[MANUAL].updated = datetime.now(UTC)
+    quiet.asked.clear()
+    assert (await collect(env, govuk)).complete
+    assert path not in quiet.asked
+
+    await days_ago(env, 1)
+    quiet.documents[path].updated -= DAY
+    quiet.documents[path].listed_updated = None
+    quiet.answers[path] = httpx2.Response(200, json={"error": "later"})
     assert reasons(await collect(env, govuk)) == "1 document failed (fetch 1)"
     await days_ago(env, 1)
+    quiet.documents[path].updated -= DAY
     quiet.answers.clear()
     quiet.asked.clear()
     assert (await collect(env, govuk)).complete
@@ -743,6 +816,24 @@ async def test_a_list_that_stands_still_for_a_week_is_a_gap(
     assert reasons(outcome).startswith("its list knows of no change after ")
 
 
+async def test_a_date_in_the_future_does_not_hide_a_list_that_stands_still(
+    env: RunEnvironment, govuk: RegisteredSource, quiet: GovUk, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Nor does it hide the time of the newest change: one wrong date would do so for years."""
+    [path] = paths_in({(todays_slice(NOW) + 15) % 30}, 1, "future")
+    quiet.add(path, updated=NOW + timedelta(days=3650))
+    assert (await collect(env, govuk)).complete
+    await days_ago(env, 1)
+    newest = datetime.now(UTC) - timedelta(days=8)
+    quiet.documents[MANUAL].updated = newest
+    quiet.asked.clear()
+    outcome = await collect(env, govuk)
+    assert reasons(outcome).startswith("its list knows of no change after ")
+    assert abs(datetime.fromisoformat(outcome.copies["knows_until"]) - newest) < DAY / 24
+    assert path in quiet.asked
+    assert "1 document with a date in the future" in caplog.text
+
+
 async def test_a_list_without_any_date_is_a_gap(
     env: RunEnvironment, govuk: RegisteredSource, api: GovUk
 ) -> None:
@@ -751,7 +842,7 @@ async def test_a_list_without_any_date_is_a_gap(
 
     api.pages = undated
     outcome = await collect(env, govuk)
-    assert reasons(outcome) == "the list gives no document a date"
+    assert reasons(outcome) == "the list gives no document a date that has passed"
     assert api.asked == WHOLE
 
 

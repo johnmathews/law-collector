@@ -105,6 +105,11 @@ JUDGED_FROM = 20
 """A type with fewer documents may be mostly withdrawn."""
 LISTED_LATER = timedelta(hours=1)
 """The search was up to 26 minutes behind the documents, and then gives its own later time."""
+CAN_BE_OLD = timedelta(days=7)
+"""An answer with an older text than the list names is old only when that change is so new, or newer
+than the answer. Of an older change the portal has nothing better to give: the two disagree."""
+MOST_OLD = 20
+"""More old answers are a gap. Fewer wait for their turn of the slow pass. The log names all."""
 NAMED = 3
 """How many addresses a reason names. The log names all."""
 
@@ -143,6 +148,8 @@ class Listing:
     cut: bool = False
     """Whether the last reading ended sooner than the highest number of its pages asks for."""
     documents: dict[str, Listed] = field(default_factory=dict)
+    read_at: datetime | None = None
+    """When its last good page came. No change can be later than that."""
     wrong: dict[str, None] = field(default_factory=dict)
     """The addresses that cannot be asked, as the log shows them."""
 
@@ -173,6 +180,7 @@ class GovUkCollector(CollectorWithoutReader):
         self._attachments: deque[str] = deque()
         """Named by the document that was fetched last, and not yet asked for."""
         self._no_address: list[str] = []
+        self._old: list[str] = []
 
     def routes(self) -> Sequence[Route]:
         return (Route(name=ROUTE, description="GOV.UK's search and content API", hosts=(HOST,)),)
@@ -206,7 +214,10 @@ class GovUkCollector(CollectorWithoutReader):
     async def fetch(self, ref: DocRef) -> RawSnapshot:
         assert ref.url is not None  # noqa: S101 - `_ref` gives each one its address
         kind, path = str(ref.hints["type"]), ref.native_id
-        answer = await self.http.get(ref.url, usable=lambda had: _is_document(had, path))
+        listed = ref.source_modified
+        answer = await self.http.get(
+            ref.url, usable=lambda had: _is_document(had, path) and not _is_old(had, path, listed)
+        )
         if answer.result.status in NOT_THERE:
             self._count(kind, "not_there")
         snapshot = answer.snapshot(ref)
@@ -215,6 +226,9 @@ class GovUkCollector(CollectorWithoutReader):
             self._count(kind, "not_there")
             return snapshot
         self._count_what_it_holds(kind, item)
+        if _is_old(answer, path, listed):
+            self._old.append(path)
+            log.warning("an answer is older than the change that the list names: %s", path)
         if self._is_listed_wrongly(ref, item):
             self._count(kind, "listed_with_another_date")
         if item["document_type"] in WITH_LIST and "attachments" not in item["details"]:
@@ -286,7 +300,9 @@ class GovUkCollector(CollectorWithoutReader):
             start = most = 0
             while start == 0 or start + OVERLAP < listing.total:
                 try:
-                    self._add_page(listing, await self._page(start, size))
+                    page = await self._page(start, size)
+                    self._add_page(listing, page.require_body())
+                    listing.read_at = page.result.fetched_at
                     most = max(most, listing.total)
                     broken = 0
                 except CollectorError as error:
@@ -310,7 +326,7 @@ class GovUkCollector(CollectorWithoutReader):
             raise ListError(msg)
         return listing
 
-    async def _page(self, start: int, size: int) -> bytes:
+    async def _page(self, start: int, size: int) -> Fetched:
         asked = [
             ("count", str(size)),
             ("start", str(start)),
@@ -320,7 +336,7 @@ class GovUkCollector(CollectorWithoutReader):
             ("fields", ",".join(FIELDS)),
         ]
         url = f"{self.config.endpoint('search')}?{urlencode(asked, safe='[],')}"
-        return (await self.http.get(url)).require_body()
+        return await self.http.get(url)
 
     def _listed_types(self) -> list[str]:
         """The types that the search knows, in the order of the setting."""
@@ -372,9 +388,17 @@ class GovUkCollector(CollectorWithoutReader):
                 undated,
                 "" if undated == 1 else "s",
             )
-        self.knows_until = max(times, default=None)
+        assert listing.read_at is not None  # noqa: S101 - a list without a good page is an error
+        passed = [time for time in times if time <= listing.read_at]
+        if early := len(times) - len(passed):
+            log.warning(
+                "the list has %d document%s with a date in the future: asked each day",
+                early,
+                "" if early == 1 else "s",
+            )
+        self.knows_until = max(passed, default=None)
         if self.knows_until is None:
-            self.gaps.append("the list gives no document a date")
+            self.gaps.append("the list gives no document a date that has passed")
 
     # --- what the documents hold ------------------------------------------------------------ #
 
@@ -448,6 +472,11 @@ class GovUkCollector(CollectorWithoutReader):
                 self.gaps.append(f"{bare} of {had} documents of type {kind} have no text")
         if in_all > MOST_NOT_THERE_IN_ALL:
             self.gaps.append(f"{in_all} documents in all are not there")
+        if (count := len(self._old)) > MOST_OLD:
+            self.gaps.append(
+                f"{count} answers are older than the change that the list names: "
+                f"{', '.join(self._old[:NAMED])} and {count - NAMED} more"
+            )
         if (count := len(self._no_address)) > MOST_NOT_ASKED:
             self.gaps.append(
                 f"{count} documents or attachments cannot be asked: "
@@ -537,6 +566,16 @@ def _is_document(had: Fetched, path: str) -> bool:
         return _item(had.require_body(), path)["document_type"] not in NO_DOCUMENT
     except CollectorError:
         return False
+
+
+def _is_old(had: Fetched, path: str, listed: datetime | None) -> bool:
+    """Whether the portal gave the text from before a change that the list names."""
+    if listed is None:
+        return False
+    updated = _time(_item(had.require_body(), path).get("updated_at"))
+    if updated is None or listed - updated <= LISTED_LATER:
+        return False
+    return listed >= had.result.fetched_at - CAN_BE_OLD
 
 
 def _attachments(item: dict[str, Any]) -> list[Any]:
