@@ -36,3 +36,6 @@ stand-ins that never touch the database.
 The search also found a test that no CI run is known to have failed on:
 `test_of_two_runs_started_together_exactly_one_proceeds` let the first run finish before the second had tried the
 lock, when the second was slow to connect. It now waits until one of the two has been refused.
+
+At midnight UTC a fourth test failed, and would have failed in every later run: it expected a key to be "revoked on
+2026-". It now compares with the date on which the key was revoked.
