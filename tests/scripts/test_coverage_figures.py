@@ -185,18 +185,33 @@ def test_an_update_counts_the_last_day_again_and_every_day_since(
     data: dict[str, Any] = {"counted_at": "", "live": {}, "texts": {}, "kinds": {}}
     data |= {"days": [_row("2026-12-19"), _row("2026-12-20", tests=0)]}
     now = datetime(2026, 12, 21, 15, 0, tzinfo=figures.ZONE)
-    enabled = figures.update(data, prometheus="http://p", ref="main", now=now)
-    assert enabled == {"nl_x"}
+    figures.update(data, prometheus="http://p", ref="main", now=now)
     rows = data["days"]
     assert rows[0] == _row("2026-12-19"), "an earlier day stays as it was counted"
     assert [(r["day"], r["tests"], r["documents"]) for r in rows[1:]] == [
         ("2026-12-20", 1, {"nl_x": 7}),
         ("2026-12-21", 2, {"nl_x": 7}),
     ]
-    assert data["live"] == {"nl_x": "2026-12-21"}
+    assert (data["live"], data["off"]) == ({"nl_x": "2026-12-21"}, [])
     assert data["counted_at"] == "2026-12-21T15:00+01:00"
     documents = [at for query, at in asked if query.startswith("sum by (source) (lawc_source_doc")]
     assert documents == ["2026-12-21T00:00:00+01:00", "2026-12-21T15:00:00+01:00"]
+
+
+def test_a_portal_that_stops_is_marked_until_a_count_finds_it_on_again(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It keeps the day it first went live, and the check accepts the days between."""
+    monkeypatch.setattr(figures, "_by_source", lambda *_: {"nl_x": 7})
+    toml = "src/lawc/collectors/nl_x/source.toml"
+    _commit(repo, "2026-12-22T10:00:00Z", "Off (#3)", {toml: "enabled = false\n"})
+    _commit(repo, "2026-12-24T10:00:00Z", "On (#4)", {toml: "enabled = true\n"})
+    data: dict[str, Any] = {"counted_at": "", "live": {}, "off": [], "days": [_row("2026-12-20")]}
+    for day, off in ((21, []), (23, ["nl_x"]), (25, [])):
+        now = datetime(2026, 12, day, 15, 0, tzinfo=figures.ZONE)
+        figures.update(data, prometheus="http://p", ref="main", now=now)
+        assert (data["live"], data["off"]) == ({"nl_x": "2026-12-21"}, off), day
+        assert figures.differences(data, "main") == [], day
 
 
 def test_the_check_names_each_difference(repo: Path) -> None:

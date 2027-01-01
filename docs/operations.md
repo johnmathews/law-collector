@@ -772,7 +772,8 @@ Change the value there, let it write the file, then `up --detach --wait api work
 A source runs on schedule only with `enabled = true` in its `source.toml`. Once a new source
 is live, count the public figures again ([landing page §7](landing-page.md#7-the-updates-page)). To stop one,
 set `enabled = false` in a pull request; once that is merged and deployed (§2), the worker no longer
-schedules it, and a run in progress finishes. To stop all collection at once, without a
+schedules it, and a run in progress finishes. Then count the public figures again, so the updates
+page no longer calls it live. To stop all collection at once, without a
 release: `docker compose -f compose.prod.yml stop worker`. That stops webhook deliveries
 too; the API keeps serving. A source that blocks us is never worked around (`CLAUDE.md`).
 Switching a source on: [sources §5](sources/README.md#5-launch). **First run every

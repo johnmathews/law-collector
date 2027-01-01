@@ -41,7 +41,7 @@ _COUNTED: Final[dict[Language, tuple[str, ...]]] = {
     "en": ("No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"),
     "nl": ("Geen", "Eén", "Twee", "Drie", "Vier", "Vijf", "Zes", "Zeven", "Acht", "Negen"),
 }
-# The tones of the documents chart, in the order the portals went live. Each one reads
+# The tones of the documents chart, in the order of `Figures.held`. Each one reads
 # against its neighbour and against the card in both themes, so a fourth portal needs a
 # fourth tone from the design system first.
 _TONES: Final = ("ink", "soft", "bar")
@@ -78,7 +78,10 @@ class Day:
 @dataclass(frozen=True, slots=True)
 class Figures:
     counted: date
+    held: dict[str, date]
+    """The portals whose documents the page counts, and the day each first went live."""
     live: dict[str, date]
+    """Those that were switched on at the count. The page names only these as portals."""
     texts: dict[str, int]
     kinds: dict[str, int]
     days: tuple[Day, ...]
@@ -98,13 +101,19 @@ class Figures:
     @classmethod
     def read(cls, data: dict[str, Any]) -> "Figures":
         """The file's figures for the portals the page shows: switched on, with documents to
-        show. One that is still being filled, or has published nothing yet, waits."""
-        held = data["days"][-1]["documents"]
-        live = {key: date.fromisoformat(day) for key, day in data["live"].items() if held.get(key)}
-        live = dict(sorted(live.items(), key=lambda item: item[1]))
+        show. One that is still being filled, or has published nothing yet, waits. One that
+        was switched off since is no longer live, and its documents, still served, count."""
+        documents = data["days"][-1]["documents"]
+        started = {key: date.fromisoformat(day) for key, day in data["live"].items()}
+        held = {
+            key: day
+            for key, day in sorted(started.items(), key=lambda item: item[1])
+            if documents.get(key)
+        }
+        live = {key: day for key, day in held.items() if key not in data["off"]}
 
         def shown(by_source: dict[str, int]) -> dict[str, int]:
-            return {key: value for key, value in by_source.items() if key in live}
+            return {key: value for key, value in by_source.items() if key in held}
 
         days = []
         for row in data["days"]:
@@ -122,6 +131,7 @@ class Figures:
             )
         return cls(
             counted=datetime.fromisoformat(data["counted_at"]).date(),
+            held=held,
             live=live,
             texts=shown(data["texts"]),
             kinds=shown(data["kinds"]),
@@ -216,7 +226,8 @@ def _time_axis(figures: Figures, language: Language) -> str:
 
 
 def _documents_chart(figures: Figures, language: Language) -> str:
-    """Documents per day, one layer per portal, and a numbered pin where each went live."""
+    """Documents per day, one layer per portal, and a numbered pin where each live one
+    went live."""
     words = COPY[language]
     axis = _axis(max(day.documents for day in figures.days))
     xs = [figures.position(day.day) for day in figures.days]
@@ -227,22 +238,22 @@ def _documents_chart(figures: Figures, language: Language) -> str:
     floor = [0] * len(figures.days)
     layers = names = pins = ""
     middles = []
-    for index, (tone, key) in enumerate(zip(_TONES, figures.live, strict=True), start=1):
+    for tone, key in zip(_TONES, figures.held, strict=True):
         top = [
             low + day.by_source.get(key, 0) for low, day in zip(floor, figures.days, strict=True)
         ]
         shape = _area(xs, [y(v) for v in top], [y(v) for v in floor])
         layers += f'<path class="cov-layer cov-layer--{tone}" d="{shape}"/>'
         middles.append(y((floor[-1] + top[-1]) / 2))
-        since = figures.live[key]
+        floor = top
+    for index, since in enumerate(figures.live.values(), start=1):
         total = next(day.documents for day in figures.days if day.day == since)
         at = f'x="{_percent(figures.position(since))}" y="{_percent(y(total))}"'
         pins += (
             f'<svg class="cov-pin" {at}>'
             f'<line y2="-10"/><circle cy="-20" r="11"/><text y="-15.5">{index}</text></svg>'
         )
-        floor = top
-    for key, at_y in zip(figures.live, _apart(middles, _LABEL), strict=True):
+    for key, at_y in zip(figures.held, _apart(middles, _LABEL), strict=True):
         held = number(figures.today.by_source[key], language)
         names += _text("cov-strong cov-end", 100, at_y, words[f"portal_{key}_short"])
         names += _text("cov-end cov-end--two", 100, at_y, held)
@@ -377,7 +388,7 @@ def render_coverage(language: Language, figures: Figures = FIGURES) -> str:
     legend = "".join(
         f'<li class="cov-key cov-key--{tone}">{words[f"portal_{key}_short"]} '
         f"<span>{number(today.by_source[key], language)}</span></li>"
-        for tone, key in zip(_TONES, figures.live, strict=True)
+        for tone, key in zip(_TONES, figures.held, strict=True)
     )
     return _SECTION.substitute(
         {
