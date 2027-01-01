@@ -17,8 +17,6 @@ you can trace any text to the original file and show your own users where it cam
 - **Checked before it goes live.** Constanto checks each day's collection, and holds it back
   when something looks wrong.
 
-In exceptional cases a text or an update can be wrong or late.
-
 ## 2. The `provenance` object
 
 Every `version` object carries one, so every work, provision, diff side, list item,

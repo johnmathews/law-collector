@@ -1,10 +1,9 @@
 """No disclaimers in what a visitor or customer reads (the owner's rule, 2027-01-01).
 
 Constanto sells reliable access to official documents. The public text says what it
-delivers, and says once, in the provenance guide, that a text can in exceptional cases be
-wrong or late. The rule and its examples are in `brand/design-system/project/voice.md`,
-"Limits and disclaimers". The design system's gate checks its previews for the same words
-(`brand/design-system/checks.json`).
+delivers, with no warning that a text can be wrong or late. The rule and its examples are in
+`brand/design-system/project/voice.md`, "Limits and disclaimers". The design system's gate
+checks its previews for the same words (`brand/design-system/checks.json`).
 """
 
 import json
@@ -26,10 +25,9 @@ DISCLAIMER = re.compile(
     r"is (?:only )?a copy|exclude[sd]? liability|no[- ]warranty|at your own risk|"
     r"before (?:you|anyone) rel(?:y|ies) on|"
     r"(?:nooit|niet) de (?:authentieke|officiële)|geen (?:authentieke|officiële)|"
-    r"op eigen risico",
+    r"op eigen risico|can be wrong or late",
     re.IGNORECASE,
 )
-ERROR_NOTE = "In exceptional cases a text or an update can be wrong or late."
 
 
 def _public_texts() -> dict[str, str]:
@@ -47,11 +45,6 @@ def test_no_public_text_carries_a_disclaimer() -> None:
     assert found == {}, "see voice.md, Limits and disclaimers"
 
 
-def test_only_the_provenance_guide_says_a_text_can_be_wrong_and_once() -> None:
-    counts = {name: t.count(ERROR_NOTE) for name, t in _public_texts().items()}
-    assert {name: n for name, n in counts.items() if n} == {"docs-site/docs/provenance.md": 1}
-
-
 @pytest.mark.parametrize(
     "text",
     [
@@ -60,6 +53,7 @@ def test_only_the_provenance_guide_says_a_text_can_be_wrong_and_once() -> None:
         "why Constanto is not an official source",
         "both publishers exclude liability for their accuracy",
         "Before anyone relies on a text for a legal decision",
+        "In exceptional cases a text or an update can be wrong or late.",
     ],
 )
 def test_the_wording_that_was_removed_is_caught(text: str) -> None:

@@ -61,7 +61,7 @@ The left column is what the API or a template says today. The right columns are 
 The owner's rule of 1 January 2027, after the landing page and the provenance guide spent more words on what Constanto isn't than on what it does. It covers every text a visitor or customer reads: public pages, guides, API descriptions, the app, emails.
 
 - **Don't tell readers what we are not.** Nobody mistakes Constanto for the government's portal. Say where the texts come from instead.
-- **One calm sentence on errors is enough**, in the provenance guide: "In exceptional cases a text or an update can be wrong or late." Don't repeat it on other pages, widen it or put it in a footer.
+- **Don't warn that a text can be wrong or late.** The owner took even one calm sentence about it out of the provenance guide. A known gap in one law is a fact, and stays where its field is explained.
 - **Don't send readers elsewhere to check our work.** Link to the original as a service, never as a warning.
 - **Don't add duties for customers** beyond what a source's licence asks: show the attribution, delete withdrawn texts.
 - **Keep facts that code depends on**, and word them neutrally. `missing_versions`, `authoritative` and a law's known gaps stay documented where the field is explained.
@@ -70,9 +70,9 @@ The owner's rule of 1 January 2027, after the landing page and the provenance gu
 
 | Instead of | Write |
 | --- | --- |
-| Our copy of a text is never the authentic version. | Every text comes from an official source, and every answer says which. |
-| Onze kopie van een tekst is nooit de authentieke versie. | Elke tekst komt van een officiële bron, en elk antwoord zegt welke. |
-| Before anyone relies on a text, check it against the authentic version. | Every answer links to the original file. |
+| Our copy of a text is never the authentic version. | Every text comes from an official source. |
+| Onze kopie van een tekst is nooit de authentieke versie. | Elke tekst komt van een officiële bron. |
+| Before anyone relies on a text, check it against the authentic version. | Every answer names its official source and its licence. |
 
 Before you publish a page, read only its headings and first sentences. If they say more about what can go wrong than about what the reader gets, rewrite it.
 

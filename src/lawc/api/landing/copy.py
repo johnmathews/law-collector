@@ -56,9 +56,7 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         "get_changes": "Changes by article",
         "get_changes_text": "Follow the change feed, or have each change sent to your webhook.",
         "get_provenance": "Where each text came from",
-        "get_provenance_text": (
-            "Every answer names its official source and its licence, and links to the original."
-        ),
+        "get_provenance_text": "Every answer names its official source and its licence.",
         "cover": "What we cover",
         "cover_nl": "Netherlands",
         "cover_nl_text": (
@@ -174,7 +172,7 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         ),
         "foot_beta": f"{PRODUCT} is in an invite-only beta. Accounts are by invitation.",
         "foot_provenance": (
-            "Every text comes from an official source, and every answer says which. "
+            "Every text comes from an official source. "
             '<a href="/guides/provenance/">Read about provenance</a>.'
         ),
     },
@@ -221,9 +219,7 @@ COPY: Final[dict[Language, dict[str, str]]] = {
             "Volg de wijzigingenfeed, of laat elke wijziging naar je webhook sturen."
         ),
         "get_provenance": "Waar elke tekst vandaan komt",
-        "get_provenance_text": (
-            "Elk antwoord noemt de officiële bron en de licentie, en linkt naar het origineel."
-        ),
+        "get_provenance_text": "Elk antwoord noemt de officiële bron en de licentie.",
         "cover": "Wat we verzamelen",
         "cover_nl": "Nederland",
         "cover_nl_text": (
@@ -343,7 +339,7 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         ),
         "foot_beta": "Tijdens de bèta krijg je een account op uitnodiging.",
         "foot_provenance": (
-            "Elke tekst komt van een officiële bron, en elk antwoord zegt welke. "
+            "Elke tekst komt van een officiële bron. "
             '<a href="/guides/provenance/" hreflang="en">Lees meer over herkomst (Engels)</a>.'
         ),
     },
