@@ -286,8 +286,9 @@ _MORE_ROMAN = re.compile(
     re.IGNORECASE,
 )
 """The same behind a Roman one. In "Article 7 MIX" or "Article 7 - IV" it is a word."""
-_BEFORE_WORDS = f" \xa0.,:;{_DASHES}"
-"""What can stand between the number of an article and the words behind it."""
+_BEFORE_WORDS = " \xa0.,:;-\N{EN DASH}\N{EM DASH}"
+"""What can stand between the number of an article and the words behind it. Another dash, such as a
+real minus, belongs to them; the hyphen in "Article 7 -5 °C" does not, here and in the reader."""
 _FIRST = re.compile(r"\bpremier\b|(?<=\b1)[ \xa0]?er\b")
 _A_WORD = re.compile(r"(?<=\d[ \xa0])(?!er\b|[A-Z]{2}\b)[^\W\d_]{2}\b")
 """A short word behind a number ("Article 51 on re-use"), and no letters of it ("51 AA")."""
@@ -505,7 +506,7 @@ class _Names:
         if len(number) > 1 and is_there and len(parts) < len(names):
             places = [(*number, n) for n in range(1, len(names) + 1)]
             files = [self._numbered.get(place, []) for place in places]
-            if all(len(file) == 1 for file in files) and self._listed.isdisjoint(places):
+            if all(len(file) == 1 for file in files):
                 self._moved |= {(by, name): one for name, [one] in zip(names, files, strict=True)}
                 return
         if any(one > other for one, other in pairwise(parts)):
@@ -596,8 +597,8 @@ def _formex_files(body: bytes, sheets: list[bytes] | None = None) -> Iterator[tu
                         others += member.filename.lower().endswith(".xml")
                         continue
                     name = root[1].decode()
-                    if name == "DOC" and sheets is not None:
-                        sheets.append(head + opened.read(_MAX_SHEET))
+                    if name == "DOC" and sheets is not None and len(sheets) < 2:
+                        sheets.append(head + opened.read(_MAX_SHEET))  # with two, none is used
                     if name in _NO_TEXT or name != name.upper():  # <html> is no Formex
                         others += name != "html" and member.filename.lower().endswith(".xml")
                         continue

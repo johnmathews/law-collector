@@ -794,7 +794,7 @@ of the euro, pound, dollar and yen, and those of a font of its own (U+E000 to U+
 | `deleted`: the line of an article, recital or annex that a later act deleted | it is left out, names another act, or has the old text under it; or the line stands where nobody deleted anything |
 | `signs`: the same letters with another sign | 12,5 and 125; 5 and −5 |
 | `rows`: a row of a table with a value that is not in its column | an empty cell is dropped |
-| `absent_file`: the ZIP includes a text by name and does not hold it, so our text lacks it | two annexes with only their titles. Only the source can mend it: report it there, then close it with `--right` and the reason |
+| `absent_file`: the ZIP includes a text by name and does not hold it, so our text lacks it. Where the names are on the wrong files, a text that the description sheet lists by itself never counts as the one that is meant | two annexes with only their titles. Only the source can mend it: report it there, then close it with `--right` and the reason |
 | `contradicts`: the title of an article and its hidden number (`IDENTIFIER`) disagree in the file itself | "Article 2" with the number 3; "Article 9 ter" with 9AA |
 | `other_number`: we give an annex or recital another number than its title has, by a rule of the reader | "ANNEX Ia" is `anx_2`, by its place; recital "27 bis" is 27, and one in bold has none |
 | unknown names: a kind of change or an element that no stored file had before | the EU adds a mark |
@@ -892,10 +892,12 @@ for it; a stop while the open texts are compared again leaves the run published 
 - two articles with one number that have changed their paths (`art_5` and `art_5@2`);
 - the place of the text around the articles: it is compared as one text, also when it stands behind them all;
 - words of an article's title that we leave out (`Article 7 (new)` without `(new)`);
-- two annexes that the description sheet lists, each under the other's name: the names decide
-  ([eu-cellar](sources/eu-cellar.md));
+- two annexes that the description sheet lists, each under the other's name, in a ZIP whose files do not state
+  their own numbers. Where they state them, the difference is `order`;
 - another number than the title has, when the article has no hidden number and its title a Roman one or more than one
-  (`Article IV`, `Articles 4 and 5`);
+  (`Article IV`, `Articles 4 and 5`, `Article IV a`);
+- a hyphen that is a minus right behind the number in an article's title (`Article 7 -5 °C`): it is taken for the dash
+  between the number and the words, by the reader too. A real minus sign is compared;
 - a heading of an annex that has no title of its own, when its words stand somewhere in the annex, and a sign that is lost in it;
 - how a formula is built: its brackets, and what is above and below a line. An index and a power are compared;
 - whether a figure outside a formula is an index or a power, unless our text shows one in that article as such

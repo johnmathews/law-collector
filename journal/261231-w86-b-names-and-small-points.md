@@ -27,6 +27,12 @@
 - **A name that is on no file of the ZIP says that the file is not there.** Then the numbers are not used:
   the next number can be that of an appendix that the sheet lists, which would land in the place of the
   absent file. With wrong names the reader refuses such a ZIP; the second reading names the absent file.
+- **With wrong names, a text that the sheet lists is never the included one.** This holds only then: with
+  right names 24 annexes and 13 acts that we hold include a file with the number of a listed one.
+- **A member of a ZIP is a text only when it begins as XML**, after a byte order mark and white space, as in
+  the reader. The second reading looked for a tag anywhere in the first 4,096 bytes, and a JPEG picture can have
+  `<Z` there by chance. Six pictures in the French text of 22006A1229(04) do, and the comparison failed on
+  them. The text was right.
 - **An annex whose parts fall in number gets an alarm.** The names still decide, but two of them can have
   changed places. One of the 11,970 annexes with included files that we hold is so.
 - **An act that includes files under wrong names stays refused.** Its next numbers are its annexes,
@@ -36,6 +42,7 @@
 
 ## What the second reading still does not see
 
-- Two annexes that the sheet lists, each under the other's name.
+- Two annexes that the sheet lists, each under the other's name, when the files do not state their numbers.
+- A hyphen that is a minus right behind the number in an article's title.
 - A dash or minus that moves over the end of a line or cell.
 - A sign in the heading of an annex that has no title of its own.

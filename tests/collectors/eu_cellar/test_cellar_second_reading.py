@@ -20,6 +20,7 @@ from xml.sax.saxutils import escape
 
 import pytest
 
+from lawc.collectors.base import ParseError
 from lawc.collectors.eu_cellar import second_reading
 from lawc.collectors.eu_cellar.formex import read_formex
 from lawc.collectors.eu_cellar.second_reading import Reading, read_again
@@ -520,6 +521,19 @@ def test_a_word_of_a_title_that_looks_like_a_number(title: str, heading: str) ->
             f'<ARTICLE IDENTIFIER="007"><TI.ART>{title}</TI.ART>{alinea(text)}</ARTICLE>'
         )
         assert not reading(body, [Shown("art_7", "7", heading, text)]).differs
+
+
+# a real minus, and dashes that the reader does not take for the one behind the number
+@pytest.mark.parametrize("sign", ["\u2212", "\u2212 ", "< ", "\u00b1", "\u2010 ", "\u2015 "])
+def test_a_sign_between_the_number_and_the_words_of_a_title(sign: str) -> None:
+    body = consolidation(
+        f'<ARTICLE IDENTIFIER="007"><TI.ART>{escape(f"Article 7 {sign}5 °C rule")}</TI.ART>'
+        f"{alinea('Gas.')}</ARTICLE>"
+    )
+    [ours], _ = shown_by_the_reader(body)
+    assert ours.heading == f"{sign}5 °C rule"
+    assert not reading(body, [ours]).differs
+    assert reading(body, [ours._replace(heading="5 °C rule")]).kinds == {"signs": 1}
 
 
 def test_a_title_that_is_a_sentence_and_loses_a_sign() -> None:
@@ -1867,6 +1881,44 @@ def test_a_listed_appendix_never_stands_in_for_an_included_file(listed: str, nam
     assert found.sample["absent_file"] == "the ZIP names p.xml and does not hold it"
 
 
+@pytest.mark.parametrize(
+    ("name", "listed"),
+    [
+        ("q.tif", [(PARTS[2], "q.tif")]),  # the sheet itself gives the appendix a picture's name
+        ("q.doc.xml", [(PARTS[2], "q.doc.xml")]),  # or that of a sheet
+        ("q.xml", [(PARTS[2], "q.xml"), ("0004.0002", "p.xml")]),  # a text that is on a picture
+    ],
+)
+def test_one_odd_name_in_a_sheet_is_enough(name: str, listed: list[tuple[str, str]]) -> None:
+    """The act and the annex have their own names, and the annex includes `p.xml`, a picture."""
+    title = "<TITLE><TI><P>ANNEX I</P></TI></TITLE><P>Gas.</P>"
+    files = {
+        "a.xml": ACT,
+        "b.xml": _numbered("ANNEX", PARTS[1], f'{title}<INCL.ELEMENT FILEREF="p.xml"/>'),
+        name: _numbered("ANNEX", PARTS[2], "<P>Listed.</P>"),
+        "p.xml": PICTURE,
+        "s.doc.xml": _sheet((PARTS[0], "a.xml"), (PARTS[1], "b.xml"), *listed),
+    }
+    shown = [OURS[0], OURS[1]._replace(text="Gas.\nListed.")]
+    assert reading(_act(files), shown).absent_file
+
+
+def test_two_sheets_say_nothing_of_the_names() -> None:
+    """7 real ZIPs have more sheets than one. With wrong names the reader refuses such a ZIP."""
+    title = "<TITLE><TI><P>ANNEX I</P></TI></TITLE>"
+    files = {
+        "a.xml": ACT,
+        "b.xml": _numbered("ANNEX", PARTS[1], f'{title}<INCL.ELEMENT FILEREF="c.xml"/>'),
+        "c.xml": _numbered("ANNEX", PARTS[2], "<P>Gas.</P>"),
+        "s.doc.xml": _sheet((PARTS[0], "b.xml"), (PARTS[2], "c.xml")),
+    }
+    other = {"t.doc.xml": _sheet((PARTS[0], "a.xml"))}
+    assert reading(_act(files), OURS[:2]).absent_file
+    assert not reading(_act({**files, **other}), OURS[:2]).differs
+    with pytest.raises(ParseError, match="2 description sheets"):
+        shown_by_the_reader(_act({"x.xml": ACT, "y.xml": FIRST, **other, "s.doc.xml": _sheet()}))
+
+
 def test_with_right_names_two_files_can_have_one_number() -> None:
     """24 real annexes include a file with the number of another one that the sheet lists."""
     include = '<INCL.ELEMENT FILEREF="c.xml"/>'
@@ -2162,3 +2214,16 @@ def test_what_can_stand_before_the_first_tag_of_a_text(before: str) -> None:
     assert not reading(_act(files), OURS[:2]).differs
     changed = [OURS[0], OURS[1]._replace(text="Oil.")]
     assert reading(_act(files), changed).missing
+
+
+def test_no_more_than_two_sheets_are_unpacked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One is used, and a second one says that none is. A ZIP can hold thousands of them."""
+    sheet = f"<DOC>{' ' * 20_000}</DOC>"
+    files = {"a.xml": ACT, "b.xml": FIRST, **{f"s{n}": sheet for n in range(50)}}
+    sheets: list[bytes] = []
+    assert len(list(second_reading._formex_files(_act(files), sheets))) == 2
+    assert [len(one) for one in sheets] == [len(sheet)] * 2
+    monkeypatch.setattr(second_reading, "_MAX_SHEET", 1000)
+    sheets.clear()
+    assert len(list(second_reading._formex_files(_act(files), sheets))) == 2
+    assert max(map(len, sheets)) == second_reading._HEAD + 1000
