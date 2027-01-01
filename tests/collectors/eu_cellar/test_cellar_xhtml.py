@@ -7,13 +7,17 @@ subdivisions, a reference line, a disclaimer and amendment markers).
 
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
 from lawc.collectors.base import ParseError, WebPageError
 from lawc.collectors.eu_cellar import _xml, xhtml
 from lawc.collectors.eu_cellar.xhtml import read_xhtml
+
+RECORDED = Path(__file__).resolve().parent / "recorded"
 
 PAGE = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML//EN" "xhtml-strict.dtd">
@@ -273,6 +277,33 @@ def test_the_older_page_header_gives_the_language_and_is_not_text() -> None:
     text = read_xhtml(page.encode())
     assert text.language == "NL"
     assert [(p.path, p.text) for p in text.units.provisions()] == [("txt", "Mededeling.")]
+
+
+def test_the_heading_of_a_column_is_text_and_the_page_header_is_not() -> None:
+    """Both have a class that begins with `hd-` in a consolidation (W94)."""
+    page = """<html xmlns="http://www.w3.org/1999/xhtml"><body>
+    <p class="reference">02099R0001 — EN — 01.01.2100 — 001.001</p>
+    <table><tr><td><p class="hd-modifiers">Amended by:</p></td><td><p class="hd-toc-1">Official
+    Journal</p></td><td><p class="hd-toc-3">date</p></td></tr></table>
+    <table><tr><td colspan="2"><p class="hd-column">Vessel length</p></td>
+    <td><p class="tbl-norm">&lt; 12 m</p></td></tr>
+    <tr><td><p class="hd-column"><span class="modref">▼M1</span> Gear</p></td><td><div/></td>
+    <td><p class="tbl-norm">4</p></td></tr></table></body></html>"""
+    [text] = read_xhtml(page.encode()).units.provisions()
+    assert text.text == "Vessel length | < 12 m\nGear | 4"
+
+
+def test_the_tables_of_a_real_consolidation() -> None:
+    """Regulation (EC) No 1639/2001 as of 2004-09-17, as CELLAR gave it."""
+    with zipfile.ZipFile(RECORDED / "xhtml-consolidation-with-tables-32001R1639-en.zip") as archive:
+        page = archive.read("32001R1639-en.xhtml")
+    lines = [line for p in read_xhtml(page).units.provisions() for line in p.text.splitlines()]
+    assert lines.count("Type of fishing technique") == 2
+    assert "Vessel length | < 12 m | 12 ≤ 24 m | 24 ≤ 40 m | ≥ 40 m" in lines
+    assert (
+        "Vessel length | < 10 m | 10 ≤ 12 m | 12 ≤ 18 m | 18 ≤ 24 m | 24 ≤ 40 m | ≥ 40 m" in lines
+    )
+    assert not any("Amended by" in line or line == "Official Journal" for line in lines)
 
 
 def test_a_file_of_too_many_elements_is_refused_before_a_tree_is_built(
