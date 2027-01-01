@@ -26,6 +26,9 @@
 | `lawc.runs.reparse` | `lawc reparse`: a backfill's parse failures, or with `--all` every document of a quarantined backfill, re-parsed from storage as a new run (section 6.1) |
 | `lawc.runs.correct` | `lawc reparse --expressions`: published documents, read again from storage as a new run (section 6.4) |
 | `lawc.runs.reuse` | `lawc backfill --reuse-run`: a backfill that died, run again with the files it stored (section 6.3) |
+| `lawc.runs.copies` | the table `fetch_copy`: who writes it, and which copies a source has (section 6.6) |
+| `lawc.runs.collect_only` | the run of a source that only keeps daily copies (section 6.6) |
+| `lawc.runs.read_copies` | `lawc read-copies`: reads a day's copies with today's reader, as a new run (section 6.7) |
 | `lawc.runs.rates` | what `lawc rates` shows and changes, and the gauge of closed portals (section 8) |
 | `lawc.runs.compare` | `lawc compare`: a route's list against what is published (section 8) |
 | `lawc.runs.look_back` | a daily run's second look at works that changed some time ago (section 6.5) |
@@ -60,6 +63,7 @@ key = "nl_bwb"
 name = "Basiswettenbestand"
 jurisdiction = "NL"
 enabled = false                    # the worker schedules enabled sources only
+collect_only = false               # true: keep each day's answers and publish nothing (section 6.6)
 schema_versions = ["bwb-1.0"]      # every file format version parse understands (F15)
 refused_schema_versions = []       # versions named only to be refused: parse failures, not drift
 
@@ -267,6 +271,8 @@ on every source package, the template, and a toy source that lives in
    `NetworkDisabledError`;
 7. every type that a fixture parses to has a name in `[about.types]`.
 
+Checks 4, 5 and 7 need a reader, so a source with `collect_only = true` passes without them. The others stay.
+
 `lawc new-source <key>` copies `_template` into a new package that passes all seven;
 replace its endpoints, parser and fixtures with the source's own, keeping the suite
 green.
@@ -315,7 +321,7 @@ of a scoped backfill, and only logs an error of that count. A refusal there clos
 but the run can end `succeeded`. Its verdict is `blocked` all the same, so nothing is published.
 
 `run_source` leaves `verdict` NULL and writes no expressions, provisions or change
-events. Without a sink, parsed documents are counted and dropped. Scheduled jobs,
+events. So does the run of a source that only keeps copies, and nothing judges it later (section 6.6). Without a sink, parsed documents are counted and dropped. Scheduled jobs,
 `lawc run` and `lawc backfill` call `lawc.pipeline.run_pipeline` instead, which passes
 `StagingSink` as the sink (each document and withdrawal becomes a `staged_item` row),
 then judges the run, writes `verdict` and publishes only a `publishable` run
@@ -362,6 +368,8 @@ succeeds.
 | `look_back` | only when the source looks back: what it did (section 6.5) |
 | `reparse_of`, `reparse` | only for a re-parse: the run it re-parsed, and its pairing and `--all` counts (section 6.1) |
 | `reuse` | only for a rerun with `--reuse-run`: the run whose files it took, and how many (section 6.3) |
+| `copies` | only for a run that keeps copies and publishes nothing: whether its copy is complete, and why not (section 6.6) |
+| `read_copies` | only for a run that read a day's copies: the run that made them, their day and when it began (section 6.7) |
 | `corrects` | only for a correction with `--expressions`: how many documents and stored answers it read, and what it could not read (section 6.4) |
 | `read_again` | the versions whose file was read a second time ([pipeline §3](pipeline.md#3-publishing-a-staged-document)): `versions`; `differ`, those that read differently; `unclear`, the provisions of which nobody can say whether the law or the reader changed them; `unread`, the versions that could not be read, with up to 100 `names` |
 | `remarks` | what a reader decided and a person should look at: how many of each of the `kinds`, and the `first` 50 with the document's id and the place |
@@ -861,6 +869,95 @@ are released, the second changes nothing: a document with the same text is not p
 | `schema_drift` | only when it left out files for it: the undeclared versions, counted |
 | `error` | only when it ended early or could not read a list: why. Also there when it ended the run |
 
+### 6.6 Keeping daily copies without publishing (`collect_only`)
+
+Some portals serve only today's text, or refuse a question about an earlier day. What changes between two copies is
+then lost for good. With `collect_only = true` in `source.toml`, a source is collected every day before its reader
+exists: each answer is kept, and nothing is published (`lawc.runs.collect_only.collect`).
+
+**What a run does.** It discovers and fetches as any run, with the same pace, conditional requests and locks. It never
+calls `parse`, a second reader or the look-back. It stages nothing, gets no verdict, and never opens an incident. Its
+row has `stats.copies`, from its first moment on, so a run that was killed says too what it is. `run_pipeline` refuses
+such a source, and a backfill is refused: its days could not be told from a daily copy later.
+
+**The rows.** Each request writes one row of `fetch_copy` ([data model §7](data-model.md#7-tables)): discovery's as well
+as a document's, an answer that did not change, and one without a file (404, 410). The same request twice in one run
+leaves the later answer, but a failed try never replaces an answer. The row is written in the transaction that writes
+the `raw_snapshot` row. Runs that publish write none.
+
+**A complete copy** is a run that
+
+- reached its end (`succeeded`), through the primary route;
+- has an answer to each request. An answer is the file, "not changed", or a statement that there is no file: a 404,
+  410, 406 or 204. A network error, a 5xx, 401, 402, 403 or 429, a bot check and a web page in place of a document are
+  none;
+- has no failed document: a declared hash that does not fit, a host without a policy, or a 204 in place of a
+  document, also counts as failed. One that answered 404, 406 or 410 is `without_file`, not failed;
+- did not start later than it was due (`--since`).
+
+Only what the [fetch layer](fetch-layer.md) recognises counts as a bot check or a web page. A page that a reader would refuse is kept as
+an answer, because nothing reads it yet.
+
+A 404 does not make a copy incomplete, because the portal has answered: asking again gives the same, and one removed
+document would keep every later copy incomplete. `stats.copies` holds `complete`, `why` (the reasons against it),
+`requests`, `failed` (those without an answer), `without_file`, `new_files` and `new_bytes` (files that we did not have yet), `taken_over`,
+`goes_on_from` and `began`.
+
+**The start of the next run** is `began` of the last complete copy, less `overlap_hours`. `began` is when the first run
+of that copy started, so a copy made in several runs leaves no gap. A source that published before it was switched to
+this mode starts from its last published run when that is later. Before the first complete copy, every run starts from
+the `since` of the first one. A run that is not complete never moves the start.
+
+**Again on the same day.** When a run of the worker's gives no complete copy, the same run is queued again after 5, 10
+and 20 minutes, within the limits of any other run (`LAWC_HEALER_RETRY_*`), and only while that is still the same day.
+Not after a refusal (the portal is closed then; only the owner opens it), and not after `lawc runs cancel`.
+
+**Going on.** A run goes on from the one before, and asks nothing again that one has, when that run is not complete and
+
+- its last answer is of today; or
+- the source has no complete copy yet, and that run was cut short. So a first copy of days survives a restart. Make it
+  beside the worker ([operations §2.4](operations.md#24-a-source-that-only-keeps-copies)): the worker makes one run at a time.
+
+It asks the lists again, from the same `since`, and takes a document's answers from the earlier rows. Those rows stay
+where they are: `goes_on_from` names their runs, the newest first, and `lawc.runs.copies.answers_of` gives the whole
+copy. A file that the store no longer has, or that does not fit its hash, is asked for again. Otherwise a run asks
+everything anew: an answer of yesterday is not today's. `lawc run <key> --reuse-run N` names a run to go on from.
+
+**Which day.** A copy belongs to the day on which its run started, in the schedule's own `timezone`.
+
+**Without a reader** a collector subclasses `CollectorWithoutReader` in place of `BaseCollector` and has no `parse`;
+`schema_versions` may be empty. Loading such a class without `collect_only = true` is an error, so a source is never
+switched to publishing without its reader.
+
+**Clients do not see the source** (`Registry.public`): it is not in `GET /v1/sources`, in a filter, in a count or in the
+guides. `lawc sources` and `lawc run` show it, with its mode.
+
+### 6.7 Reading the copies later (`lawc read-copies`)
+
+`lawc read-copies <key> [--day D] [--skip-earlier]` (`lawc.runs.read_copies.read_copy`) reads one copy with the
+source's reader, as a new `backfill` run through the pipeline: staged, judged and published as any run. It sends no
+request. Discovery runs again from the `since` of the copy's run, and each request gets the answer of that day. A
+document was seen when its answer came, so `retrieved_at`, `observed_at` and the time of a withdrawal are the copy's. A
+change event's `recorded_at` stays the time of its publish, because clients read the change feed from there.
+
+**Which copies.** Each whose run reached its end, also one that is not complete: a document without an answer is then a
+counted failure, and the health rules judge the run. A copy that a later run went on from is left to that run.
+
+**Oldest first.** Without `--day` it takes the oldest copy that is not read yet. A copy counts as read once its
+reading is published. Refused, with exit `2` and nothing written:
+
+- a day with an earlier copy that is not read, unless `--skip-earlier` says to leave those out for ever;
+- a day before one that is read or published already: its texts would come after newer ones;
+- while an earlier reading is held or waits for its publish: `lawc release N`, `lawc publish N` or `lawc runs close N`;
+- a source without a reader, and a day without a copy (the message names the days that there are).
+
+**It works while the source still has `collect_only = true`, and that is the order to use:** ship the reader, read every
+copy, and only then take `collect_only` away. The first daily run that publishes ends the reading of older copies. It
+starts from the last complete copy that was read.
+
+**What a collector must keep to** so that its copies can be read: its requests depend only on `since`, the route and
+earlier answers, never on the clock; and it takes all it needs from an answer's body, because headers are not kept.
+
 ## 7. Scheduling, locking and the job queue
 
 The worker (`lawc worker`) runs procrastinate on Postgres. `lawc.runs.jobs` defines
@@ -881,7 +978,8 @@ three tasks on the `runs` queue:
   source, and its own `queueing_lock` `lawc.publish:<run_id>`, so it never stops a
   scheduled run from being queued.
 
-The first two run the source through `lawc.pipeline.run_pipeline`. The verdict provider is the
+The first two run the source through `lawc.pipeline.run_pipeline`, or for a source that only keeps copies through
+`lawc.runs.collect_only.collect` (section 6.6). The verdict provider is the
 `verdicts` argument of `create_app`, by default W10's health evaluator
 (`lawc.pipeline.default_verdict_provider()`).
 
@@ -947,7 +1045,7 @@ recover. Both are short, so triage waits seconds behind them at most.
   at once, and the next tick, within 5 minutes, recovers them.)
 
   Then, in the same job (W26), the runs whose publish died: `succeeded`, verdict NULL,
-  with staged items, finished within the staging retention (the retention job's own
+  no run that only keeps copies, with staged items, finished within the staging retention (the retention job's own
   cutoff), no session holding the source's run lock (read from `pg_locks`, never
   taken), and no run job of the source `doing` with a heartbeat younger than
   `LAWC_WORKER_STALLED_AFTER_SECONDS`. Elapsed time plays no part, so a slow publish,
@@ -1035,8 +1133,9 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | --- | --- |
 | `lawc api` | serves the HTTP API: the `/v1` endpoints, the reference at `/docs` and `/healthz`, and its `/metrics` on `LAWC_API_METRICS_PORT` (9102; [the API](api.md)) |
 | `lawc worker` | runs scheduled and queued jobs until stopped |
-| `lawc sources` | lists sources: key, enabled, cron, timezone, routes |
-| `lawc run <key> [--since T] [--route R] [--defer]` | runs a source now through the pipeline and prints the outcome, verdict and change summary as JSON; `--defer` queues it |
+| `lawc sources` | lists sources: key, enabled, cron, timezone, routes, and `only keeps copies` for one that publishes nothing |
+| `lawc run <key> [--since T] [--route R] [--defer]` | runs a source now through the pipeline and prints the outcome, verdict and change summary as JSON; `--defer` queues it. For a source that only keeps copies: whether the copy is complete, and `--reuse-run N` goes on from run N (section 6.6) |
+| `lawc read-copies <key> [--day D] [--skip-earlier]` | reads the oldest copy that is not read yet, or that of day D, and publishes it as any run, with no request to the source (section 6.7); exit `2` for a copy it refuses, `3` while the source is busy |
 | `lawc backfill <key> --from D --to D [--route R] [--defer]` | collects a date window (inclusive); with `--reuse-run N`, runs dead backfill N again with the files it stored (section 6.3) |
 | `lawc backfill <key> --route R --works ID [ID ...]` | collects only the named works, in place of a window ([eu_cellar §4.3](sources/eu-cellar.md#43-collecting-named-works-w51)); not with `--defer` or `--reuse-run`; exit `2` for a list it refuses |
 | `lawc discover <key> --date D [--route R]` | runs discovery alone, from the start of day D (UTC) to now, through the real fetch layer with the source's host policies: prints each reference (kind, native id, version id) and the counts; downloads no document and writes nothing to the database or the blob store |
@@ -1056,15 +1155,15 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc keys demo` | seeds the local demo API key once and prints it; refused unless `LAWC_ENV=local` is set explicitly ([the demo key](api.md#9-keys-from-the-command-line)) |
 | `lawc openapi [--output FILE]` | writes the API's OpenAPI description (stdout by default); CI runs it so a description that cannot be built fails the build ([the API](api.md#8-the-reference-at-docs-and-openapijson)) |
 
-`run`, `backfill`, `release`, `reparse`, `check-texts` and `publish` log their work on stderr as the
+`run`, `backfill`, `release`, `reparse`, `read-copies`, `check-texts` and `publish` log their work on stderr as the
 JSON lines the worker writes; stdout carries the outcome alone.
 
 `--since` takes a date (midnight UTC) or an ISO date-time with a timezone. A later one than the automatic
 start publishes what it finds, and the next daily run still reads all the days. A held run
 also prints, on stderr, why it is held and the `lawc release <run_id>` that publishes
 it; a quarantined one why it is quarantined. Exit codes:
-`0` success (for `run`: the run was published or held); `1` a failed or quarantined
-run, a replay mismatch, a discovery or count that broke off, a release that could
+`0` success (for `run`: the run was published or held, or its copy is complete); `1` a failed or quarantined
+run, a copy that is not complete, a replay mismatch, a discovery or count that broke off, a release that could
 not publish, or a `runs cancel` or `runs close` while the source's run lock is held; `2` a usage error,
 such as an unknown source or run id, a missing key for a portal (`discover`, `count`, `compare`), a route that cannot count, a `lawc run` through a
 backfill-only route, a run that `release` cannot release, `runs cancel` cannot cancel, `runs close` cannot close

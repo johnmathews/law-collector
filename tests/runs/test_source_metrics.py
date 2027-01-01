@@ -1,9 +1,12 @@
 """What Prometheus sees of every source, read from the tables (W66)."""
 
+import json
+import re
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -23,6 +26,7 @@ from sqlalchemy.pool import NullPool
 from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.db.models import (
     Expression,
+    FetchOutcome,
     RawSnapshot,
     Run,
     RunKind,
@@ -33,6 +37,7 @@ from lawc.db.models import (
     TombstoneReason,
     Work,
 )
+from lawc.db.models.copies import FetchCopy
 from lawc.db.models.fetch import FetchHost, FetchSlot
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.runs.cancel import cancel_run
@@ -815,7 +820,8 @@ def test_every_source_with_a_schedule_is_collected_daily() -> None:
     """Only a daily source can be late on the dashboard. Another schedule needs a rule there
     first (`runs=~"daily.*"` in "What needs a look")."""
     for source in Registry.discover().enabled():
-        assert _collected(source).startswith("daily at "), source.key
+        # One that only keeps copies has the alert "daily copy missed", which counts on a day too.
+        assert _collected(source).startswith(("daily at ", "copied at ")), source.key
 
 
 async def test_a_correction_is_a_kind_of_its_own(
@@ -1160,3 +1166,195 @@ async def test_a_source_without_a_schedule_has_no_figures_that_an_alert_reads(
     assert all(seen(figures, name) == {} for name in ALERTED)
     await show_sources(sessions, [_source(toy)], [], figures, NOW)
     assert seen(figures, START) != {}
+
+
+# --- a source that only keeps daily copies (W4) ------------------------------------------- #
+
+LAST_COPY = "lawc_source_last_copy_timestamp_seconds"
+COPIES_SINCE = "lawc_source_copies_since_timestamp_seconds"
+COPY_FAILED = "lawc_source_copy_failed_requests"
+COPY_FIGURES = "lawc_source_copies"
+
+
+def _copying(toy: RegisteredSource, *, enabled: bool = True) -> RegisteredSource:
+    source = _source(toy, enabled=enabled)
+    return replace(source, config=source.config.model_copy(update={"collect_only": True}))
+
+
+async def _copy_run(sessions: Sessions, *, days: int = 0, **values: Any) -> int:
+    """A run that kept a complete copy `days` ago, unless `copies` says more."""
+    copies = {"complete": True, "requests": 7, "failed": 0, "new_bytes": 900} | values.pop(
+        "copies", {}
+    )
+    ended = NOW - timedelta(days=days, hours=1)
+    return await _run(
+        sessions,
+        **{
+            "verdict": None,
+            "parsed_count": 0,
+            "changed_count": 0,
+            "started_at": ended - timedelta(hours=1),
+            "finished_at": ended,
+            "stats": {"copies": copies},
+        }
+        | values,
+    )
+
+
+async def test_a_source_that_keeps_copies_shows_its_last_complete_one_and_their_growth(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    await _copy_run(sessions, days=2)
+    await _copy_run(sessions, days=1)
+    await _copy_run(sessions, copies={"complete": False, "failed": 3, "requests": 5})
+    await show_sources(sessions, [_copying(toy)], [], figures, NOW)
+    ended = NOW - timedelta(days=1, hours=1)
+    assert seen(figures, LAST_COPY) == {("daily",): ended.timestamp()}
+    assert seen(figures, COPY_FAILED) == {("daily",): 3}
+    answers = seen(figures, COPY_FIGURES, source="daily", figure="requests")
+    assert (answers["2026-12-29",], answers["2026-12-28",], answers["2026-12-26",]) == (5, 7, 0)
+    new = seen(figures, COPY_FIGURES, source="daily", figure="new_bytes")
+    assert (new["2026-12-29",], len(new)) == (900, DAYS)
+    # Once there is a whole copy, nobody asks since when one is missing.
+    assert seen(figures, COPIES_SINCE) == {}
+
+
+async def test_before_its_first_complete_copy_a_source_shows_since_when_one_is_missing(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    await _copy_run(sessions, days=3, copies={"complete": False, "failed": 1})
+    await _copy_run(sessions, days=2, copies={"complete": False, "failed": 2})
+    await show_sources(sessions, [_copying(toy)], [], figures, NOW)
+    assert seen(figures, LAST_COPY) == {}
+    began = NOW - timedelta(days=3, hours=2)
+    assert seen(figures, COPIES_SINCE) == {("daily",): began.timestamp()}
+    assert seen(figures, COPY_FAILED) == {("daily",): 2}
+
+
+async def test_a_killed_run_says_nothing_of_its_failed_requests(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    await _copy_run(sessions, days=1, copies={"complete": False, "failed": 4})
+    await _run(
+        sessions,
+        status=RunStatus.FAILED,
+        verdict=None,
+        stats={"copies": {"goes_on_from": [], "began": "2026-12-29T09:00:00+00:00"}},
+    )
+    await show_sources(sessions, [_copying(toy)], [], figures, NOW)
+    assert seen(figures, COPY_FAILED) == {("daily",): 4}
+
+
+async def test_copies_count_in_no_figure_about_published_runs(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    await _copy_run(sessions)
+    await show_sources(sessions, [_copying(toy)], [], figures, NOW)
+    assert seen(figures, STATE) == {("daily", "copied at 06:30", "none", "none"): 1}
+    for name in (DAY, RUNS, SO_FAR, "lawc_source_recent", "lawc_source_start_timestamp_seconds"):
+        assert seen(figures, name) == {}, name
+    assert set(seen(figures, "lawc_source_day_result").values()) == {0}
+    for name in ("lawc_source_lacking", "lawc_source_new_failures"):
+        assert seen(figures, name) == {}, name
+
+
+@pytest.mark.parametrize("published", [True, False], ids=["published", "not yet"])
+async def test_a_source_that_publishes_has_no_figure_about_copies(
+    published: bool, sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    """Also one that kept copies before its reader came, from the moment of the switch on."""
+    await _copy_run(sessions, days=3)
+    if published:
+        await _run(sessions)
+    await show_sources(sessions, [_source(toy)], [], figures, NOW)
+    for name in (LAST_COPY, COPIES_SINCE, COPY_FAILED, COPY_FIGURES):
+        assert seen(figures, name) == {}, name
+
+
+async def test_a_source_that_is_collected_by_hand_has_no_copy_to_miss(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    await _copy_run(sessions)
+    await show_sources(sessions, [_copying(toy, enabled=False)], [], figures, NOW)
+    assert seen(figures, LAST_COPY) == {}
+    assert seen(figures, STATE) == {("daily", "copied by hand", "none", "none"): 1}
+
+
+async def test_copies_from_before_the_source_published_do_not_count(
+    sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    """Publishing, then copying again: an old copy would raise the alert on the first day."""
+    await _copy_run(sessions, days=9)
+    earlier = NOW - timedelta(days=4)
+    await _run(sessions, started_at=earlier, finished_at=earlier + timedelta(hours=1))
+    await show_sources(sessions, [_copying(toy)], [], figures, NOW)
+    for name in (LAST_COPY, COPIES_SINCE, COPY_FAILED):
+        assert seen(figures, name) == {}, name
+    await _copy_run(sessions, days=1)
+    await show_sources(sessions, [_copying(toy)], [], figures, NOW + timedelta(minutes=1))
+    assert set(seen(figures, LAST_COPY)) == {("daily",)}
+
+
+async def test_a_copying_run_that_goes_on_counts_its_answers(
+    engine: AsyncEngine, sessions: Sessions, figures: SourceFigures, toy: RegisteredSource
+) -> None:
+    run_id = await _run(
+        sessions,
+        status=RunStatus.RUNNING,
+        verdict=None,
+        finished_at=None,
+        stats={"copies": {"goes_on_from": []}},
+    )
+    async with sessions.begin() as session:
+        source_id = await session.scalar(select(Run.source_id).where(Run.id == run_id))
+        for number in range(3):
+            session.add(
+                FetchCopy(
+                    run_id=run_id,
+                    source_id=source_id,
+                    request_key=f"https://x.test/{number}",
+                    outcome=FetchOutcome.NOT_FOUND,
+                    status=404,
+                    fetched_at=NOW,
+                )
+            )
+    async with await _at_work(engine, sessions):
+        await show_sources(sessions, [_copying(toy)], [], figures, NOW)
+    assert seen(figures, SO_FAR) == {("daily", "scheduled"): 3}
+
+
+ALERTS = Path(__file__).resolve().parents[2] / "deploy" / "grafana" / "alerts" / "health.json"
+
+
+@pytest.mark.parametrize(
+    ("whole_ended", "fires"),
+    [(timedelta(hours=25), False), (timedelta(hours=31), True)],
+    ids=["one that is an hour late", "one day missed"],
+)
+async def test_a_missed_day_raises_the_alert(
+    whole_ended: timedelta,
+    fires: bool,
+    sessions: Sessions,
+    figures: SourceFigures,
+    toy: RegisteredSource,
+) -> None:
+    """With the worker's own reading of the tables, and the query and limit of the rule's file."""
+    ended = NOW - whole_ended
+    await _copy_run(sessions, started_at=ended - timedelta(hours=1), finished_at=ended)
+    await _copy_run(sessions, copies={"complete": False, "failed": 1})  # today's runs failed
+    await show_sources(sessions, [_copying(toy)], [], figures, NOW)
+    [rule] = [
+        rule
+        for group in json.loads(ALERTS.read_text())["groups"]
+        for rule in group["rules"]
+        if rule["uid"] == "lawc-source-copy-missed"
+    ]
+    query, threshold = (part["model"] for part in rule["data"])
+    first, second = re.findall(r"max_over_time\((\w+)\[10m\]\)", query["expr"])
+    assert query["expr"].startswith("(time() - (")
+    assert query["expr"].endswith(")) / 3600")
+    shown = seen(figures, first) or seen(figures, second)  # PromQL's `or`, for one source
+    hours = (NOW.timestamp() - shown["daily",]) / 3600
+    [condition] = threshold["conditions"]
+    assert condition["evaluator"]["type"] == "gt"
+    assert (hours > condition["evaluator"]["params"][0]) is fires

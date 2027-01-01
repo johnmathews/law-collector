@@ -114,7 +114,7 @@ Context = Annotated[ApiContext, Depends(api_context)]
 async def list_jurisdictions(context: Context) -> JurisdictionList:
     """Each jurisdiction that has a source, with the keys of its sources."""
     by_code: dict[str, list[str]] = {}
-    for source in context.registry:
+    for source in context.registry.public():
         by_code.setdefault(source.config.jurisdiction, []).append(source.key)
     return JurisdictionList(
         data=[
@@ -127,9 +127,8 @@ async def list_jurisdictions(context: Context) -> JurisdictionList:
 @coverage.get("/sources", summary="List sources")
 async def list_sources(context: Context) -> SourceList:
     """Each source, its licence, and the attribution to show with its text."""
-    return SourceList(
-        data=[SourceInfo.of(source) for source in sorted(context.registry, key=lambda s: s.key)]
-    )
+    public = sorted(context.registry.public(), key=lambda source: source.key)
+    return SourceList(data=[SourceInfo.of(source) for source in public])
 
 
 # --- a source's status ------------------------------------------------------------- #
@@ -235,10 +234,11 @@ async def _latest(
 )
 async def get_source_status(key: str, context: Context) -> SourceStatus:
     """The source's latest run, its latest judged run, and its latest published run."""
+    public = context.registry.public()
     try:
-        source = context.registry.get(key)
+        source = public.get(key)
     except UnknownSourceError:
-        known = ", ".join(sorted(context.registry.keys())) or "none"
+        known = ", ".join(sorted(public.keys())) or "none"
         raise ProblemError(
             UNKNOWN_SOURCE,
             f"No source has the key {key!r}. The known sources are: {known}. GET /v1/sources "

@@ -1,11 +1,23 @@
 """The registry finds source packages, validates them and builds their collectors."""
 
+import re
 import shutil
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from lawc.collectors.base import BaseCollector, NetworkDisabledError, SourceHttp
+from lawc.collectors.base import (
+    BaseCollector,
+    CollectorError,
+    DocRef,
+    DocRefKind,
+    NetworkDisabledError,
+    RawSnapshot,
+    SourceHttp,
+)
+from lawc.collectors.contract import ASYNC_CHECKS, CHECKS, ContractError
 from lawc.collectors.registry import (
     RegisteredSource,
     Registry,
@@ -95,6 +107,66 @@ def test_an_invalid_source_toml_names_the_file(tmp_path: Path) -> None:
     toml.write_text(toml.read_text(encoding="utf-8") + "\nbogus = 1\n", encoding="utf-8")
     with pytest.raises(RegistryError, match=r"source\.toml"):
         load_source_package(target)
+
+
+def without_reader(tmp_path: Path, *, collect_only: bool) -> Path:
+    """The toy source as a new source starts: no `parse`, no fixtures, no schema versions."""
+    target = _copy(tmp_path)
+    shutil.rmtree(target / "fixtures")
+    toml = (target / "source.toml").read_text()
+    versions = re.search(r"(?m)^schema_versions = .*$", toml)
+    assert versions is not None
+    if collect_only:
+        toml = toml.replace(versions.group(), "schema_versions = []\ncollect_only = true")
+    (target / "source.toml").write_text(toml)
+    code = (target / "collector.py").read_text()
+    code = code.replace("class ToyCollector(BaseCollector)", "class ToyCollector(Without)")
+    code = code.replace("    def parse(self", "    def _later(self")
+    code = code.replace(
+        '"""\n\n',
+        '"""\n\nfrom lawc.collectors.base import CollectorWithoutReader as Without\n',
+        1,
+    )
+    (target / "collector.py").write_text(code)
+    return target
+
+
+async def test_a_source_that_only_keeps_copies_passes_the_contract_without_a_reader(
+    tmp_path: Path,
+) -> None:
+    source = load_source_package(without_reader(tmp_path, collect_only=True))
+    for check in CHECKS:
+        check(source)
+    for check_async in ASYNC_CHECKS:
+        await check_async(source)
+    ref = DocRef(kind=DocRefKind.DOCUMENT, native_id="A", url="https://toy.example.test/docs/A")
+    raw = RawSnapshot.from_bytes(
+        ref, b"{}", source_url="https://toy.example.test/docs/A", retrieved_at=datetime.now(UTC)
+    )
+    with pytest.raises(CollectorError, match="toy_source has no reader yet, so A cannot be read"):
+        source.create().parse(raw)
+
+
+def test_a_source_that_only_keeps_copies_still_has_to_pass_the_other_checks(tmp_path: Path) -> None:
+    target = without_reader(tmp_path, collect_only=True)
+    toml = target / "source.toml"
+    toml.write_text(toml.read_text().replace('[hosts."toy.example.test"', '[hosts."other.test"'))
+    with pytest.raises((ContractError, RegistryError), match=r"toy\.example\.test"):
+        for check in CHECKS:
+            check(load_source_package(target))
+
+
+def test_a_source_without_a_reader_cannot_publish(tmp_path: Path) -> None:
+    """So nobody takes `collect_only` away before the reader is there."""
+    with pytest.raises(RegistryError, match=r"ToyCollector has no reader.*collect_only = true"):
+        load_source_package(without_reader(tmp_path, collect_only=False))
+
+
+def test_clients_do_not_see_a_source_that_only_keeps_copies(toy: RegisteredSource) -> None:
+    hidden = replace(toy, config=toy.config.model_copy(update={"collect_only": True}))
+    assert Registry([hidden]).keys() == ["toy_source"]
+    assert Registry([hidden]).public().keys() == []
+    assert Registry([toy]).public().keys() == ["toy_source"]
 
 
 def test_discover_finds_packages_in_a_directory(tmp_path: Path) -> None:

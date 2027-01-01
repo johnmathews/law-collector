@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lawc.db.models import Run, RunStatus, RunVerdict
 from lawc.runs.cancel import UnknownRunError, source_of, utc_now
+from lawc.runs.copies import COPIES, kept_copies
 from lawc.runs.locking import source_lock
 
 log = logging.getLogger("lawc.runs")
@@ -61,6 +62,11 @@ class Closed:
 def _refusal(run: Run) -> str | None:
     if run.verdict is RunVerdict.PUBLISHABLE:
         return "it is published, so nothing is open"
+    if kept_copies(run.stats):
+        if run.status is RunStatus.RUNNING:
+            return f"it is still running; `lawc runs cancel {run.id}` ends it"
+        complete = run.stats[COPIES].get("complete")
+        return "its copy is complete, so nothing is open" if complete else None
     if run.verdict is None and run.status in (RunStatus.RUNNING, RunStatus.SUCCEEDED):
         return (
             f"it is `{run.status.value}` and was never judged, so it could still be published; "

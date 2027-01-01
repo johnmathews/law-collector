@@ -589,6 +589,51 @@ do steps 2 and 4. The worker says the same in its log when it starts.
 ([fetch layer §2.3](fetch-layer.md#23-who-we-say-we-are)), where a person answers them. Without it they see the
 project's page. A value that is no e-mail or web address is left out too, and the log of each run warns of it.
 
+### 2.4 A source that only keeps copies
+
+A source with `collect_only = true` in its `source.toml` is asked every day and publishes nothing
+([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)). Clients do not see it. It is for
+a portal that gives no earlier text: what changes between two copies is lost.
+
+**Start.** A first copy can take days, and the worker makes one run at a time: there it would hold up the daily runs of
+every other source. So make it beside the worker, and only then put the source on its schedule:
+
+1. Merge the source with `collect_only = true` and `enabled = false`.
+2. Make the first copy in a container of its own, which a deploy leaves alone:
+
+   ```bash
+   docker compose -f compose.prod.yml run --detach --name lawc-first-copy worker run <source>
+   docker logs --follow lawc-first-copy
+   ```
+
+   When it was cut short, remove the container (`docker rm lawc-first-copy`) and give the command again: it goes on from
+   what there is, and asks nothing again. Do the same when it ends with `"complete": false`, but on the same day: after
+   midnight add `--reuse-run <its run id>`, or it asks everything anew.
+3. When it says `"complete": true`, merge `enabled = true`. The worker copies the source at each time of its schedule, and
+   the dashboard shows it under "Copied, not published".
+
+**The alert "daily copy missed"** says that there is no complete copy for 30 hours. The worker has tried again
+by then, three times at most. Act on the same day:
+
+1. `lawc rates` shows whether the portal is closed. Look at its page first, then open it (§2.1).
+2. `lawc-prod run <source>` goes on from today's run, and asks only for what is missing. It prints `why` when the copy is
+   still not complete: a request without an answer, or a document that could not be fetched.
+3. The same document without an answer day after day keeps every copy incomplete, and the alert goes on. The other
+   documents are kept all the same. The collector has to leave that one out.
+
+**Going on with a dead run.** The worker does this by itself on the same day, and for a first copy on any day. After
+midnight a run asks everything anew. To take the answers of run N all the same: `lawc-prod run <source> --reuse-run N`.
+
+**Reading the copies**, when the source has its reader ([collectors §6.7](collectors.md#67-reading-the-copies-later-lawc-read-copies)):
+
+1. Ship the reader and leave `collect_only = true`. From the first reading on, clients can read its documents.
+2. `lawc-prod read-copies <source>` reads the oldest copy and publishes it. It prints how many are `left`. Release a held one
+   (`lawc release`) before the next. Go on until none is left.
+3. Take `collect_only` away. **Not before:** the first daily run that publishes ends the reading of older copies.
+
+**Room.** A row takes about 300 bytes: 1.6 million requests a year are 0.5 GB on the database's disk. The files go
+to Garage, each once. Nothing deletes a file or a row of a copy.
+
 ## 3. Migrations
 
 `migrate` runs `alembic upgrade head` on every `up`; the API and the worker start only

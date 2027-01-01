@@ -128,6 +128,7 @@ from lawc.fetch.result import Integrity, IntegrityMismatch
 from lawc.pipeline.publish import PublishOutcome
 from lawc.pipeline.service import PipelineOutcome, run_pipeline
 from lawc.pipeline.verdicts import CORRECTS, VerdictProvider
+from lawc.runs.copies import READ_COPIES, kept_copies, what_to_do
 from lawc.runs.failures import WEB_PAGE
 from lawc.runs.service import (
     MAX_FAILED_SNAPSHOTS,
@@ -577,6 +578,16 @@ async def load_past_run(
     stats: dict[str, Any] = run.stats or {}
     if key != source.key:
         msg = f"run {run_id} is a run of {key}, not of {source.key}"
+        raise ReparseRefusedError(msg)
+    if kept_copies(stats):
+        msg = f"run {run_id} cannot be parsed again: {what_to_do(source.key)}"
+        raise ReparseRefusedError(msg)
+    if (reading := stats.get(READ_COPIES)) is not None:
+        msg = (
+            f"run {run_id} read the daily copy of {reading['day']}, not a window of the portal's. "
+            f"`lawc read-copies {source.key} --day {reading['day']}` reads that copy again, as "
+            "long as it is not published"
+        )
         raise ReparseRefusedError(msg)
     if run.finished_at is None:
         msg = f"run {run_id} has not finished; re-parse it once it has"

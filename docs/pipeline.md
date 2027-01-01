@@ -14,7 +14,9 @@
 ## 1. Stage, judge, publish
 
 A run never publishes while it runs. Every scheduled run, `lawc run` and `lawc
-backfill` goes through `lawc.pipeline.run_pipeline`:
+backfill` goes through `lawc.pipeline.run_pipeline`. Only the runs of a source that keeps daily copies and
+publishes nothing do not: they are never staged or judged
+([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)). The steps are:
 
 1. **Stage.** `run_source` hands each parsed document and each withdrawal to
    `StagingSink`, which writes one `staged_item` row per item, in order, in its own
@@ -556,7 +558,9 @@ consumer that validates kinds.
 - **Never judged.** A run cancelled mid-way (the worker stopped, or a person used `lawc runs
   cancel`) keeps verdict NULL and its staged rows; nothing is published from it, and
   `publish_run` refuses it (`RunCancelledError`). The next run discovers its items again.
-- **A publish that died.** A run `succeeded` with verdict NULL had its publish die:
+- **A run that only keeps copies** is `succeeded` with verdict NULL for good: it has `stats.copies`. No job
+  publishes it, and `lawc publish`, `release`, `reparse` and `runs cancel` refuse it and say what to do instead.
+- **A publish that died.** Any other run `succeeded` with verdict NULL had its publish die:
   the process was killed (out of memory), or the transaction failed. Publishing is one
   transaction, so it wrote nothing and publishing it again is safe. The worker's
   five-minute maintenance job (`lawc.recover_stalled_jobs`,

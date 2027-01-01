@@ -80,6 +80,7 @@ from lawc.pipeline.verdicts import (
     Verdict,
     VerdictProvider,
 )
+from lawc.runs.copies import kept_copies, what_to_do
 
 log = logging.getLogger("lawc.pipeline")
 
@@ -502,6 +503,8 @@ def _refusal(locked: _LockedRun | None, run_id: int) -> str | None:
             "found is incomplete. Once the owner has opened the portal (`lawc rates` shows "
             f"which are closed), collect again with {collect_again}. The cause: {cause}"
         )
+    if kept_copies(run.stats):
+        return what_to_do(run.source_key)
     if run.status is RunStatus.RUNNING:
         return "it is still running; wait for it to finish, then release it if it is held"
     return (

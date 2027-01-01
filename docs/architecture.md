@@ -117,6 +117,9 @@ A daily run of one source goes through these steps:
    Withdrawn items become tombstones and emit a `withdrawn` event.
 8. **Deliver.** Change events feed the API's change cursor and the webhook jobs.
 
+A source that only keeps daily copies stops after step 4
+([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)).
+
 A quarantined or held run stops after step 6. Its staged and raw data are kept,
 nothing is published, and the API keeps serving the last good data. A held run is
 published by `lawc release` ([pipeline](pipeline.md#8-held-and-quarantined-runs)).

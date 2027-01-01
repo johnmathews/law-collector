@@ -54,6 +54,8 @@ ACCOUNT_TABLES = {"account", "account_session", "login_attempt"}
 MISSING_TABLES = {"missing_version"}
 # Migration 0013 (W88): texts that do not say the same as their file.
 TEXT_CHECK_TABLES = {"text_check"}
+# Migration 0014 (W4): the answers of the runs that only keep daily copies.
+FETCH_COPY_TABLES = {"fetch_copy"}
 M1_FUNCTIONS = {
     "lawc_append_only",
     "lawc_change_event_serialize",
@@ -119,7 +121,7 @@ def test_offline_sql_creates_the_extension_and_every_table(
     assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
     tables = M1_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES | WEBHOOK_TABLES
     tables |= INCIDENT_TABLES | ACCOUNT_TABLES | FETCH_PACE_TABLES | AGENT_RECORD_TABLES
-    tables |= MISSING_TABLES | TEXT_CHECK_TABLES
+    tables |= MISSING_TABLES | TEXT_CHECK_TABLES | FETCH_COPY_TABLES
     for table in tables:
         assert f"CREATE TABLE {table} " in sql, table
 
@@ -135,7 +137,8 @@ def test_upgrade_downgrade_upgrade(
     # 0004 the API's keys and usage (W13), 0005 the agent's budget record (W11), 0006
     # watches and webhook deliveries (W15), 0007 the healer's incidents (W12), 0008
     # accounts (W17), 0009 the pace of each portal (W61), 0011 the agent's steps (W69),
-    # 0012 the versions we do not have (W75), 0013 the texts that differ (W88).
+    # 0012 the versions we do not have (W75), 0013 the texts that differ (W88),
+    # 0014 the daily copies (W4).
     assert upgraded["tables"] == (
         M1_TABLES
         | QUEUE_TABLES
@@ -149,6 +152,7 @@ def test_upgrade_downgrade_upgrade(
         | AGENT_RECORD_TABLES
         | MISSING_TABLES
         | TEXT_CHECK_TABLES
+        | FETCH_COPY_TABLES
         | {"alembic_version"}
     )
     assert "vector" in upgraded["extensions"]
@@ -498,6 +502,37 @@ def test_0011_keeps_the_sessions_of_before_and_their_money(
             assert [str(value) for value in conn.execute(money).one()] == ["finished", "1.250000"]
         command.upgrade(config, "0011")
         assert _schema(empty_database_url)["tables"] >= AGENT_RECORD_TABLES
+    finally:
+        engine.dispose()
+
+
+def test_0014_downgrades_to_0013_and_back(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    """The table goes, and the files that the copies name keep their rows."""
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+    engine = create_engine(empty_database_url)
+    fill = (
+        "INSERT INTO source (key, name, jurisdiction) VALUES ('s', 's', 'XX')",
+        "INSERT INTO run (source_id, kind) SELECT id, 'scheduled' FROM source",
+        "INSERT INTO raw_snapshot (sha256, blob_key, size_bytes) VALUES (repeat('a', 64), 'k', 1)",
+        "INSERT INTO fetch_copy (run_id, source_id, fetched_at, status, outcome, request_key, "
+        "raw_sha256) SELECT id, source_id, now(), 200, 'ok', 'https://x.test/', repeat('a', 64) "
+        "FROM run",
+    )
+    try:
+        with engine.begin() as conn:
+            for statement in fill:
+                conn.execute(text(statement))
+            stored = conn.execute(text("SELECT request_hash::text FROM fetch_copy")).scalar_one()
+        assert stored.replace("-", "") == "4f793e245209fd3c03ca92eee59bb89d"  # md5 of the key
+        command.downgrade(config, "0013")
+        assert not _schema(empty_database_url)["tables"] & FETCH_COPY_TABLES
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT count(*) FROM raw_snapshot")).scalar_one() == 1
+        command.upgrade(config, "0014")
+        assert _schema(empty_database_url)["tables"] >= FETCH_COPY_TABLES
     finally:
         engine.dispose()
 

@@ -25,7 +25,20 @@ from zoneinfo import ZoneInfo
 from prometheus_client import REGISTRY, CollectorRegistry
 from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
 from prometheus_client.registry import Collector
-from sqlalchemy import Date, Row, and_, cast, exists, func, literal, or_, select, true, union_all
+from sqlalchemy import (
+    BigInteger,
+    Date,
+    Row,
+    and_,
+    cast,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    true,
+    union_all,
+)
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.collectors.registry import RegisteredSource
@@ -40,6 +53,7 @@ from lawc.db.models import (
     Tombstone,
     Work,
 )
+from lawc.db.models.copies import FetchCopy
 from lawc.db.models.fetch import FetchHost, FetchSlot
 from lawc.db.models.staging import StagedItem
 from lawc.db.models.text_check import CheckState
@@ -49,6 +63,7 @@ from lawc.health.causes import NONE, cause
 from lawc.health.known_again import START_MOVED, UNPUBLISHED, listed_ids
 from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.close import CLOSED
+from lawc.runs.copies import COPIES
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.rates import AMSTERDAM
 from lawc.runs.reparse import REPARSE_OF
@@ -139,6 +154,15 @@ ALERTED: Metrics = {
         "keeps 50 names at most.",
         ("source",),
     ),
+    "lawc_source_last_copy_timestamp_seconds": (
+        "For a source that only keeps daily copies: when its last complete copy ended. Absent "
+        "before the first.",
+        ("source",),
+    ),
+    "lawc_source_copies_since_timestamp_seconds": (
+        "When the first run of such a source started, until it has a complete copy.",
+        ("source",),
+    ),
 }
 """What the alerts read, so only for a source with a schedule."""
 READ: Metrics = {
@@ -151,6 +175,16 @@ READ: Metrics = {
         "Live texts whose file nothing read a second time, as it is too large or of another "
         "kind, and that nobody compared by hand.",
         ("source",),
+    ),
+    "lawc_source_copy_failed_requests": (
+        "For a source that only keeps daily copies: the requests of its latest run that got no "
+        "answer.",
+        ("source",),
+    ),
+    "lawc_source_copies": (
+        "What the copies grew by on each of the last 14 days in Amsterdam: requests, and the bytes "
+        "of the files that were new (new_bytes).",
+        ("source", "figure", "day"),
     ),
     "lawc_source_state": (
         "1 for each source: when it is collected, what became of its latest judged run "
@@ -381,7 +415,9 @@ async def show_sources(
             *await _requests(session, list(hosts), days),
         ]
         for source in by_key.values():
-            if source.config.enabled:
+            if source.config.enabled and source.config.collect_only:
+                samples += await _copies(session, source, days)
+            elif source.config.enabled:
                 samples += await _lists(session, source)
                 samples += await _new_failures(session, source)
                 samples += await _texts_or_before(session, source, figures)
@@ -393,15 +429,17 @@ def _start(days: list[date]) -> datetime:
 
 
 def _collected(source: RegisteredSource) -> str:
-    """When the worker collects the source, in words."""
+    """When the worker collects the source, in words. Only "daily at" names a source that has to
+    publish every day, which the dashboard calls late when it does not."""
+    copied = "copied " if source.config.collect_only else ""
     if not source.config.enabled:
-        return "by hand"
+        return f"{copied}by hand"
     schedule = source.config.schedule
     minute, hour, *rest = schedule.cron.split()
     plain = minute.isdigit() and hour.isdigit() and rest == ["*"] * 3
     if plain and schedule.timezone == AMSTERDAM.key:
-        return f"daily at {int(hour):02}:{int(minute):02}"
-    return "on a schedule"
+        return f"{copied or 'daily '}at {int(hour):02}:{int(minute):02}"
+    return f"{copied}on a schedule"
 
 
 @dataclass(frozen=True, slots=True)
@@ -588,6 +626,70 @@ async def _lists(session: AsyncSession, source: RegisteredSource) -> list[Sample
     return samples
 
 
+async def _copies(
+    session: AsyncSession, source: RegisteredSource, days: list[date]
+) -> list[Sample]:
+    """What a source has that only keeps daily copies, since it last published: a switch from
+    publishing to copying misses no copy of before. A run that was killed wrote no counts."""
+    key, copies = source.key, Run.stats[COPIES]
+    published = (
+        select(func.max(Run.started_at))
+        .join(Source, Source.id == Run.source_id)
+        .where(
+            Source.key == key,
+            Run.verdict == RunVerdict.PUBLISHABLE,
+            Run.kind != RunKind.BACKFILL,
+        )
+        .scalar_subquery()
+    )
+    runs = (
+        select(Run.started_at, Run.finished_at, copies["failed"].as_integer().label("failed"))
+        .join(Source, Source.id == Run.source_id)
+        .where(
+            Source.key == key,
+            Run.stats.has_key(COPIES),
+            or_(published.is_(None), Run.started_at > published),
+        )
+    )
+    newest = runs.order_by(Run.id.desc()).limit(1)
+    complete = copies["complete"].as_boolean()
+    samples: list[Sample] = []
+    if (whole := (await session.execute(newest.where(complete))).first()) is not None:
+        ended = whole.finished_at.timestamp()
+        samples.append(("lawc_source_last_copy_timestamp_seconds", (key,), ended))
+    elif (first := (await session.execute(runs.order_by(Run.id).limit(1))).first()) is not None:
+        began = first.started_at.timestamp()
+        samples.append(("lawc_source_copies_since_timestamp_seconds", (key,), began))
+    counted = (await session.execute(newest.where(copies.has_key("failed")))).first()
+    if counted is None:
+        return samples
+    samples.append(("lawc_source_copy_failed_requests", (key,), counted.failed))
+    figures = ("requests", "new_bytes")
+    day = cast(func.timezone(AMSTERDAM.key, Run.finished_at), Date).label("day")
+    grown = {
+        row.day: row
+        for row in await session.execute(
+            select(
+                day,
+                *(func.sum(cast(copies[name].astext, BigInteger)).label(name) for name in figures),
+            )
+            .join(Source, Source.id == Run.source_id)
+            .where(Source.key == key, Run.stats.has_key(COPIES), Run.finished_at >= _start(days))
+            .group_by(day)
+        )
+    }
+    samples += [
+        (
+            "lawc_source_copies",
+            (key, name, each.isoformat()),
+            (getattr(grown[each], name) or 0) if each in grown else 0,
+        )
+        for name in figures
+        for each in days
+    ]
+    return samples
+
+
 def _failed(*lists: list[Any] | None, named: list[Any] | None) -> set[str]:
     """The documents that a run could not collect or read: `failed_expressions` of its normal
     part and its look-back, and those without an expression id by the id of their work."""
@@ -729,7 +831,7 @@ async def _days(
             Run.stats.has_key(CORRECTS).label("corrects"),
         )
         .join(Source, Source.id == Run.source_id)
-        .where(Source.key.in_(keys), Run.finished_at >= _start(days))
+        .where(Source.key.in_(keys), Run.finished_at >= _start(days), ~Run.stats.has_key(COPIES))
         .order_by(Run.finished_at, Run.id)
     ):
         result, day = _result(run, now), run.finished_at.astimezone(AMSTERDAM).date()
@@ -776,7 +878,9 @@ async def _going_on(
     one counts only while the source's run lock is held.
     A correction is marked when it finishes, so until then it is a backfill here."""
     found = await session.execute(
-        select(Source.key, Run.id, Run.kind, Run.started_at)
+        select(
+            Source.key, Run.id, Run.kind, Run.started_at, Run.stats.has_key(COPIES).label("copies")
+        )
         .join(Source, Source.id == Run.source_id)
         .where(
             Source.key.in_(keys),
@@ -785,6 +889,7 @@ async def _going_on(
                 and_(
                     Run.status == RunStatus.SUCCEEDED,
                     Run.verdict.is_(None),
+                    ~Run.stats.has_key(COPIES),  # nothing publishes it
                     Run.finished_at > now - PUBLISHING,
                 ),
             ),
@@ -797,7 +902,12 @@ async def _going_on(
     for labels, run in newest.items():
         # Staged rows also while it is published: any other figure could be lower, and a gauge
         # that drops reads as a new run in the column of the last hour.
-        counted[run.id] = await _count(session, run.id, figures.counted.get(run.id), now)
+        before = figures.counted.get(run.id)
+        if run.copies:  # it stages nothing, and keeps a row for each answer
+            kept = select(func.count()).where(FetchCopy.run_id == run.id)
+            counted[run.id] = _Counted(await session.scalar(kept) or 0, 0, now)
+        else:
+            counted[run.id] = await _count(session, run.id, before, now)
         samples.append(("lawc_run_documents", labels, counted[run.id].documents))
         samples.append(("lawc_run_started_timestamp_seconds", labels, run.started_at.timestamp()))
     figures.counted = counted
@@ -830,7 +940,7 @@ async def _recent(
                 and_(Run.status == RunStatus.CANCELLED, ~Run.stats.has_key("route")),
             ).label("closed_later"),
         )
-        .where(Run.source_id == Source.id)
+        .where(Run.source_id == Source.id, ~Run.stats.has_key(COPIES))
         .order_by(Run.started_at.desc(), Run.id.desc())
         .limit(RECENT_RUNS)
         .lateral("newest")

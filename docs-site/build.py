@@ -227,9 +227,9 @@ def _styles() -> str:
 
 
 def coverage_pages(registry: Registry, figures: Figures = FIGURES) -> dict[str, str]:
-    """The generated files, by path under the work folder: a page per source, the parts that
-    the coverage index includes, and the chart's styles."""
-    sources = sorted(registry, key=lambda s: s.key)
+    """The generated files, by path under the work folder: a page per source that clients can
+    see, the parts that the coverage index includes, and the chart's styles."""
+    sources = sorted(registry.public(), key=lambda s: s.key)
     pages = {
         COVERAGE_TABLE: _table(sources),
         COVERAGE_TOTALS: _totals(figures),
@@ -378,7 +378,8 @@ def _plain(text: str) -> str:
 
 
 def check_coverage(site: Path, registry: Registry) -> list[str]:
-    """Problems with the coverage pages: one line per missing page, licence or attribution."""
+    """Problems with the coverage pages: one line per missing page, licence or attribution, and
+    per page of a source that publishes nothing."""
     problems: list[str] = []
     index = site / COVERAGE / "index.html"
     index_links = _Page.read(index).links if index.is_file() else []
@@ -387,6 +388,10 @@ def check_coverage(site: Path, registry: Registry) -> list[str]:
     for source in registry:
         name = f"{COVERAGE}/{source.key}/index.html"
         path = site / name
+        if source.config.collect_only:
+            if path.exists():
+                problems.append(f"{name}: {source.key} only keeps daily copies, so it has no page")
+            continue
         if not path.is_file():
             problems.append(f"{name}: no coverage page for source {source.key}")
             continue
@@ -512,7 +517,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"FAIL: the Zensical build stopped (exit {error.returncode})", file=sys.stderr)
         return 2
     print(
-        f"OK: the guides at {target}: {len(registry)} sources, each with its coverage page; "
+        f"OK: the guides at {target}: {len(registry.public())} sources, each with its page; "
         "no HTML attribute or stylesheet loads anything from another host, and no page "
         "runs an inline script"
     )

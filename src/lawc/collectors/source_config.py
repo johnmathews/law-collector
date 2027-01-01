@@ -182,8 +182,12 @@ class SourceConfig(BaseModel):
     name: str = Field(min_length=1)
     jurisdiction: str = Field(min_length=1)
     enabled: bool = True
+    collect_only: bool = False
+    """The source's runs keep each day's answers and publish nothing (`lawc.runs.collect_only`),
+    so it may come without a reader. Clients do not see it (`Registry.public`)."""
     description: str | None = None
-    schema_versions: tuple[str, ...] = Field(min_length=1)
+    schema_versions: tuple[str, ...]
+    """What `parse` understands. Empty only for a source that is not read yet."""
     refused_schema_versions: tuple[str, ...] = ()
     """Versions the collector names but refuses on purpose: `parse` raises for them, so a
     file counts as a parse failure, not as drift. Each needs a `parse_error` fixture
@@ -210,6 +214,16 @@ class SourceConfig(BaseModel):
             msg = f"host names must be lowercase: {', '.join(upper)}"
             raise ValueError(msg)
         return hosts
+
+    @model_validator(mode="after")
+    def _a_source_that_publishes_is_read(self) -> Self:
+        if not self.schema_versions and not self.collect_only:
+            msg = (
+                "schema_versions is empty: name each file format that the reader understands. Only "
+                "a source with collect_only = true can come without"
+            )
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _refused_versions_are_not_declared(self) -> Self:

@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lawc.db.models import Run, RunStatus, Source
 from lawc.fetch.errors import CallerReplacedError
+from lawc.runs.copies import kept_copies
 from lawc.runs.locking import source_lock
 
 log = logging.getLogger("lawc.runs")
@@ -138,6 +139,10 @@ async def cancel_run(
                 run_id,
                 f"it is already judged ({run.verdict.value}), so there is nothing left to "
                 "stop; a held run publishes only through `lawc release`",
+            )
+        if run.status is RunStatus.SUCCEEDED and kept_copies(run.stats):
+            raise CancelRefusedError(
+                run_id, "it kept daily copies and reached its end, so there is nothing left to stop"
             )
         at = now()
         record = {"by": "operator", "reason": reason, "at": at.isoformat()}

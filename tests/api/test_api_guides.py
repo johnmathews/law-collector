@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from html.parser import HTMLParser
 from pathlib import Path
 from types import ModuleType
@@ -124,7 +125,7 @@ def test_every_registered_source_has_a_coverage_page_with_its_licence_and_attrib
     build: ModuleType, site: Path
 ) -> None:
     """Acceptance (W16): every M1 source has a coverage page naming licence and attribution."""
-    registry = Registry.discover()
+    registry = Registry.discover().public()
     assert set(registry.keys()) >= M1_SOURCES_HERE
     assert build.check_coverage(site, registry) == []
     for source in registry:
@@ -198,6 +199,21 @@ def test_a_source_added_later_gets_a_page(build: ModuleType, tmp_path: Path) -> 
     assert build.check_coverage(out, registry) == []
     page = (out / "coverage" / toy.key / "index.html").read_text(encoding="utf-8")
     assert "Toy data, no attribution needed." in page
+
+
+def test_a_source_that_only_keeps_copies_has_no_page(build: ModuleType, tmp_path: Path) -> None:
+    """It publishes nothing, so a page about it would promise what nobody can get."""
+    toy = load_source_package(TOY_SOURCE)
+    hidden = replace(toy, config=toy.config.model_copy(update={"collect_only": True}))
+    registry = Registry([*Registry.discover(), hidden])
+    out = tmp_path / "site"
+    build.build_site(out, registry=registry)
+    pages = [path for path in out.rglob("*.html") if toy.key in path.read_text(encoding="utf-8")]
+    assert pages == []
+    assert not (out / "coverage" / f"{toy.key}.html").exists()
+    (out / "coverage" / f"{toy.key}.html").write_text("left over", encoding="utf-8")
+    [problem] = build.check_coverage(out, registry)
+    assert f"{toy.key} only keeps daily copies" in problem
 
 
 def test_the_build_fails_when_the_check_fails(

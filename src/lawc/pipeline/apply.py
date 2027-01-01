@@ -59,6 +59,7 @@ from lawc.pipeline.align import AlignedProvision, ChangeOp, ProvisionItem, align
 from lawc.pipeline.read_again import only_the_reader, text_of
 from lawc.pipeline.staging import StagedDocument, StagedEntry, StagedWithdrawal
 from lawc.pipeline.verdicts import CORRECTS, ChangeSummary, RunFacts
+from lawc.runs.copies import READ_COPIES
 
 log = logging.getLogger("lawc.pipeline")
 
@@ -307,7 +308,10 @@ class Applier:
         )
 
     async def _run_date(self) -> date:
-        """The run's date in the source's time zone, read once from the run's start."""
+        """The run's date in the source's time zone, read once from the run's start. A run that
+        reads a daily copy has the copy's day: that is when its texts were in force."""
+        if self._as_of is None and (reading := self.run.stats.get(READ_COPIES)):
+            self._as_of = date.fromisoformat(reading["day"])
         if self._as_of is None:
             started_at = await self.session.scalar(
                 select(Run.started_at).where(Run.id == self.run.id)
@@ -1143,6 +1147,7 @@ class Applier:
                     reason=TombstoneReason.SOURCE_WITHDRAWN,
                     note=ref.note,
                     run_id=self.run.id,
+                    **self._when(entry),
                 )
             )
             await self.session.flush()
@@ -1173,6 +1178,7 @@ class Applier:
                     reason=TombstoneReason.SOURCE_WITHDRAWN,
                     note=ref.note,
                     run_id=self.run.id,
+                    **self._when(entry),
                 )
             )
             self._emit(
@@ -1181,6 +1187,10 @@ class Applier:
         await self.session.flush()
         self.changes.withdrawn += 1
         self.changes.mark_changed(work.id)
+
+    def _when(self, entry: StagedWithdrawal) -> dict[str, datetime]:
+        """The tombstone's time: now, or when the copy was made for a run that reads one."""
+        return {"withdrawn_at": entry.staged_at} if READ_COPIES in self.run.stats else {}
 
     def _superseded(self, entry: StagedWithdrawal, targets: list[Expression]) -> bool:
         """True, counted and logged, when the source served a target again after it

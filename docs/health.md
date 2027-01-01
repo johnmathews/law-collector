@@ -444,7 +444,7 @@ seconds, for every registered source, scheduled or not:
 
 | Metric | Labels | Value |
 | --- | --- | --- |
-| `lawc_source_state` | `source`, `runs`, `state`, `check` | 1. `runs`: `daily at 06:30`, `on a schedule` or `by hand`. `state` of the latest judged run: `published`, `held`, `rejected`, `refused`, or `none` yet. `check`: the check that decided |
+| `lawc_source_state` | `source`, `runs`, `state`, `check` | 1. `runs`: `daily at 06:30`, `on a schedule` or `by hand`; for a source that only keeps copies `copied at 06:30`, `copied on a schedule` or `copied by hand`, so that no panel calls it late. `state` of the latest judged run: `published`, `held`, `rejected`, `refused`, or `none` yet. `check`: the check that decided |
 | `lawc_source_state_run_id` | `source` | the id of that run |
 | `lawc_source_last_published_timestamp_seconds` | `source` | when the latest published run finished, of any kind |
 | `lawc_source_last_daily_timestamp_seconds` | `source` | when the latest published *daily* run finished; a run by hand does not count |
@@ -461,7 +461,11 @@ seconds, for every registered source, scheduled or not:
 | `lawc_source_uncompared_texts` | `source` | live texts of published runs of which the comparison failed and that are not settled, with the rows that could not be written |
 | `lawc_source_unread_texts` | `source` | live texts of published runs whose file nothing read a second time, as it is too large or not Formex, and that nobody compared by hand. No alert reads it; `lawc check-texts <source> --not-checked` names them |
 | `lawc_source_unknown_names` | `source` | marks and elements in the files of published runs that today's code does not know. A run keeps 50 names at most |
-| `lawc_run_documents` | `source`, `kind` | what a run that is collecting or being published has staged so far |
+| `lawc_source_last_copy_timestamp_seconds` | `source` | only for a source that keeps daily copies and publishes nothing ([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)): when its last complete copy ended; absent before the first |
+| `lawc_source_copies_since_timestamp_seconds` | `source` | the same, until its first complete copy: when the first of these runs started |
+| `lawc_source_copy_failed_requests` | `source` | the same: requests without an answer in its newest run that ended (a killed run counts nothing) |
+| `lawc_source_copies` | `source`, `figure`, `day` | the same, of the runs that ended that day: `requests` (rows of `fetch_copy`) and `new_bytes` (the size of the files that we did not have yet) |
+| `lawc_run_documents` | `source`, `kind` | what a run that is collecting or being published has staged so far; for a run that keeps copies, its answers |
 | `lawc_run_started_timestamp_seconds` | `source`, `kind` | when that run started |
 | `lawc_fetch_host_requests` | `portal`, `day` | requests to the portal, from every process |
 | `lawc_fetch_host_asked_timestamp_seconds` | `portal` | when a request last went out; absent if none ever did |
@@ -511,8 +515,11 @@ seconds, for every registered source, scheduled or not:
   without documents has no series.
 
 - **Alerts read only eight of the last nine of `lawc_source_`** in the first table, from `start` to `unknown_names`
-  (a test checks): none reads `unread_texts`. All nine exist only for a source with a schedule; with the others, a source without one
+  (a test checks), and `last_copy` and `copies_since`: none reads `unread_texts`. All of these exist only for a source with a schedule; with the others, a source without one
   would alert for nothing.
+- **A source that only keeps copies** has its own four figures, 30 series, and none of the nine. Its copying runs count in
+  no figure about published runs, so its state stays `none` ("nothing published" on the dashboards) and its days stay empty. Its figures start at its last
+  published daily run, so a switch from publishing to copying does not count the time before it as missed.
 - **No label holds text from the database.** A verdict's reason can quote a document, and some name
   private people. `check` is a word from a fixed list (`lawc.health.causes`); the reason stays in
   `run.verdict_reason`. Names and types come from `source.toml`.
@@ -667,7 +674,8 @@ them into the home server's Grafana ([operations §8](operations.md#8-owner-step
     worker does not answer, so it is never empty. Then every source: its full name, country, what it
     holds, website, documents, when it is collected, when it last published, its state and its last 7
     days. Then the runs that are going on, and the age of the figures, which are old when it grows. Then
-    whether the lists held all (section 4), for each source with a schedule.
+    whether the lists held all (section 4), for each source with a schedule. Then "Copied, not
+    published", the sources that only keep copies: their last complete copy, and how fast the copies grow.
   - *What was collected?* Bars per day, one colour per country: documents, changed documents, and
     backfills with corrections.
   - *What went wrong?* Bars per day: runs by result, and documents that failed or are unverified.
@@ -740,6 +748,7 @@ resolved: not tried, as only eu_cellar has them today. Look at this before a sec
 | law-collector: text differs from its file | `lawc_source_differing_texts` | above 0 | `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts <source> --open` names the texts, shows what differs and gives the official page. Our reader has a fault: correct it, then `lawc reparse --expressions`. Or the comparison is wrong: `--right` with a reason, and mend the comparison. Or the kind is `absent_file`: the source's own ZIP lacks a text that it names, so report it to the source, and then `--right` with that reason. It resolves when every text is right or settled (section 9) |
 | law-collector: texts could not be compared | `lawc_source_uncompared_texts` | above 0 | nobody knows whether these texts are right. The same command gives the reason for each. It resolves when a later comparison of each works and finds no difference, or when a person compared it by hand (`--right`) |
 | law-collector: unknown names in the files | `lawc_source_unknown_names` | above 0 | `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts <source> --unknown` gives each name and the first document with it. Look what it means, then add it to the lists in `second_reading.py`. It resolves when the lists have each name |
+| law-collector: daily copy missed | hours since `lawc_source_last_copy_timestamp_seconds`, or before the first copy since `lawc_source_copies_since_timestamp_seconds` | more than 30 h | the source only keeps daily copies, and today's is not complete. Act today: what the portal changes before the next copy is lost. `lawc run <source>` goes on from today's run and says what is missing ([operations §2.4](operations.md#24-a-source-that-only-keeps-copies)). It fires six hours or less after the copy was due, when the worker has used its tries. A first copy of more than 30 hours raises it once. It resolves with the next complete copy |
 | law-collector: incident unhealed | `lawc_healer_incidents{state="unhealed"}` | above 0 | the repair agent gave up; fix the collector by hand. `lawc agent list` shows its sessions, and `lawc agent show N` prints what it reported |
 | law-collector: agent budget exhausted | `lawc_healer_agent_budget_exhausted` | 1 | no repair sessions until next month, or raise the cap |
 | law-collector: fix proposed | `lawc_healer_incidents{state="fix_proposed"}` | above 0 | review the agent's pull request; it never merges itself |

@@ -386,6 +386,35 @@ async def test_the_worker_restores_the_last_good_gauge_of_its_enabled_sources(
     assert REGISTRY.get_sample_value(LAST_GOOD, {"source": f"{key}_off"}) is None
 
 
+async def test_a_source_that_only_keeps_copies_has_no_gauge_about_published_runs(
+    fresh_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    toy: RegisteredSource,
+) -> None:
+    """It published once, and was switched to copies: the age of that run and its verdict would
+    raise "source stale" and "run held" for as long as it only keeps copies."""
+    key = f"copied_{uuid.uuid4().hex[:8]}"  # this process's gauges are shared
+    made = _toy_copy(toy.path, tmp_path / key, key, enabled=True)
+    copied = replace(made, config=made.config.model_copy(update={"collect_only": True}))
+    finished = datetime(2026, 12, 14, 4, 40, 7, tzinfo=UTC)
+    await _published_run(fresh_database_url, key, finished)
+
+    async def schema_ready(conninfo: str) -> None:
+        return None
+
+    monkeypatch.setattr(worker_module, "create_app", lambda **kwargs: _NoWorkers())
+    monkeypatch.setattr(worker_module, "wait_for_queue_schema", schema_ready)
+    settings = Settings(
+        _env_file=None, env="local", database_url=fresh_database_url, metrics_port=0
+    )
+    await worker_module.run_worker(settings, Registry([copied]), wait=False)
+
+    assert REGISTRY.get_sample_value(LAST_GOOD, {"source": key}) is None
+    labels = {"source": key, "verdict": RunVerdict.PUBLISHABLE.value}
+    assert REGISTRY.get_sample_value(VERDICT, labels) is None
+
+
 PRODUCTION = {
     "s3_access_key_id": "GKprod",
     "s3_secret_access_key": "prod-secret",

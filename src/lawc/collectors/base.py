@@ -25,7 +25,14 @@ import hashlib
 import re
 from abc import ABC, abstractmethod
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from enum import StrEnum
@@ -35,7 +42,14 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
 from lawc.blobstore import BlobStore
-from lawc.fetch import ExpectedDigests, Fetcher, FetchOutcome, FetchResult, PriorSnapshot
+from lawc.fetch import (
+    ExpectedDigests,
+    Fetcher,
+    FetchOutcome,
+    FetchResult,
+    PriorSnapshot,
+    request_key,
+)
 from lawc.fetch.classify import is_web_page
 from lawc.fetch.fetcher import verify_body
 from lawc.fetch.result import Integrity, IntegrityMismatch
@@ -584,6 +598,11 @@ class NoFetchState:
         return None
 
 
+KeptAnswers = Callable[[str, str, ExpectedDigests | None], Awaitable[Fetched | None]]
+"""Gives the answer to a request (its address, its key and the declared hashes) that is stored
+already, or None to have it sent."""
+
+
 class SourceHttp:
     """The only HTTP a collector has: W4's Fetcher, plus fetch state and raw snapshots.
 
@@ -610,6 +629,9 @@ class SourceHttp:
         self.outcomes_by_host: defaultdict[str, Counter[str]] = defaultdict(Counter)
         self.web_pages = 0
         self.refusal: str | None = None
+        self.kept: KeptAnswers | None = None
+        """What an earlier run was answered. Such a request is not sent, and counts in no outcome.
+        Only `lawc.runs.copies` sets it."""
 
     @classmethod
     def offline(cls) -> Self:
@@ -633,6 +655,10 @@ class SourceHttp:
         bytes are checked against `expected` by the fetch layer's rule (`verify_body`),
         so the result's `integrity` describes them as it would a 200's."""
         fetcher, store = self._online(url)
+        if self.kept is not None:
+            had = await self.kept(url, request_key(url), expected)
+            if had is not None:
+                return had
         prior = await self._state.prior(url) if conditional else None
         result = await fetcher.fetch(
             url, prior=prior, expected=expected, headers=headers, incomplete_if=incomplete_if
@@ -656,6 +682,10 @@ class SourceHttp:
 
         `Fetched.snapshot(ref)` makes the answer a document's raw snapshot."""
         fetcher, _ = self._online(url)
+        if self.kept is not None:
+            had = await self.kept(url, request_key(url, body), None)
+            if had is not None:
+                return had
         result = await fetcher.post_json(url, body)
         await self._note(result)
         return Fetched(result, result.body if result.outcome is FetchOutcome.OK else None)
@@ -967,3 +997,15 @@ class BaseCollector(ABC):
         known = ", ".join(r.name for r in routes)
         msg = f"{self.config.key} has no route {name!r} (routes: {known})"
         raise UnknownRouteError(msg)
+
+
+class CollectorWithoutReader(BaseCollector):
+    """Subclass this, in place of `BaseCollector`, for a source whose reader does not exist yet.
+
+    Only a source with `collect_only = true` may have such a collector (the registry checks): its
+    runs keep the answers, and the reader that comes later reads them (docs/collectors.md §6.6).
+    """
+
+    def parse(self, raw: RawSnapshot) -> NormalizedDocument:
+        msg = f"{self.config.key} has no reader yet, so {raw.ref.native_id} cannot be read"
+        raise CollectorError(msg)

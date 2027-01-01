@@ -206,6 +206,20 @@ def test_the_model_validates_dicts_too() -> None:
 # --- refused schema versions (W43) ------------------------------------------------------ #
 
 
+def test_a_source_publishes_unless_it_says_that_it_only_keeps_copies(tmp_path: Path) -> None:
+    assert load_source_config(write(tmp_path, VALID)).collect_only is False
+    only = VALID.replace('name = "Demo source"', 'name = "Demo source"\ncollect_only = true')
+    assert load_source_config(write(tmp_path, only)).collect_only is True
+
+
+def test_only_a_source_without_a_reader_may_name_no_schema_version(tmp_path: Path) -> None:
+    empty = VALID.replace('schema_versions = ["demo-1"]', "schema_versions = []")
+    with pytest.raises(SourceConfigError, match=r"schema_versions is empty.*collect_only = true"):
+        load_source_config(write(tmp_path, empty))
+    config = load_source_config(write(tmp_path, "collect_only = true\n" + empty))
+    assert config.schema_versions == ()
+
+
 def test_refused_schema_versions_default_to_none_and_load(tmp_path: Path) -> None:
     assert load_source_config(write(tmp_path, VALID)).refused_schema_versions == ()
     text = VALID.replace(

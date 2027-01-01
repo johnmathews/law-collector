@@ -109,6 +109,7 @@ from lawc.fetch.pace import RUN_PATIENCE, SHORT_PATIENCE, MemoryPace, Pace, Pati
 from lawc.fetch.result import Integrity
 from lawc.fetch.shared import SharedPace
 from lawc.runs.cancel import RunCancelledError
+from lawc.runs.copies import COPIES, READ_COPIES, Copying, start_after_copies
 from lawc.runs.failures import (
     BLANK_FIELD,
     PARSE_STAGES,
@@ -247,6 +248,10 @@ class RunEnvironment:
     (`lawc.runs.reuse`) sets `extra_stats` and `progress`, whose counts (`reused`) go into
     the run's progress lines.
 
+    `copies` makes the run one that only keeps daily copies (`lawc.runs.collect_only`). `reading`
+    is what the row of a run that reads one later says of it (`lawc.runs.read_copies`), from its
+    first moment on, and `seen_at` gives the time at which it saw a withdrawal.
+
     `settings` hold the portals' keys and the contact in our requests (None: the process's).
     `sends_nothing` says that `transport` answers from storage, as a re-parse's does, so the run
     needs no portal's key.
@@ -261,6 +266,9 @@ class RunEnvironment:
     fetch_metrics: FetchMetrics | None = None
     extra_stats: Callable[[], dict[str, Any]] | None = None
     progress: Callable[[], dict[str, int]] | None = None
+    copies: Copying | None = None
+    reading: dict[str, Any] | None = None
+    seen_at: Callable[[], datetime] | None = None
     settings: Settings | None = None
     sends_nothing: bool = False
 
@@ -396,6 +404,10 @@ class _Tally:
     over it, or with an unknown schema version, is left out: it would keep the run back."""
     texts: TextChecks | None = None
     """Compares each text with its file a second time, for a source that can."""
+    copies: Copying | None = None
+    """For a run that only keeps copies: it reads no file, and hands nothing to a sink."""
+    without_file: int = 0
+    """Of such a run, the documents that the portal has no file of (`NO_SUCH_FILE`)."""
 
     def _note_listed(self, ref: DocRef) -> None:
         if self.recent is not None:
@@ -606,7 +618,10 @@ class _Tally:
 
         before = Counter(collector.http.outcomes)
         try:
-            raw = await collector.fetch(ref)
+            if self.copies is None:
+                raw = await collector.fetch(ref)
+            else:
+                raw = await self.copies.fetch(collector, ref)
         except DocumentUnavailableError as error:
             self.fail(error.stage, ref, str(error))
             return
@@ -625,6 +640,9 @@ class _Tally:
                 self.fail(WEB_PAGE, error.ref or ref, str(error))
                 return
             self._set_aside(collector, before, but=result.outcome)
+            if self.copies is not None and result.status in NO_SUCH_FILE:
+                self.without_file += 1  # an answer, which the copy has
+                return
             self.fail("fetch", error.ref or ref, str(error))
             self.no_such_file += result.status in NO_SUCH_FILE
             self.not_acceptable += result.status == 406 and result.outcome is FetchOutcome.ERROR
@@ -642,6 +660,8 @@ class _Tally:
         if raw.integrity is Integrity.UNVERIFIED:
             self.unverified += 1
             UNVERIFIED.labels(self.source.key).inc()
+        if self.copies is not None:
+            return
 
         try:
             declared = collector.declared_schema_version(raw)
@@ -854,11 +874,15 @@ async def _after_earlier_runs(
     that got too little, or that a person gave a later start (`lawc.health.known_again`).
 
     Without such a run, the days that the source's first run read, on any route, are read again.
+
+    A complete daily copy counts as well (`start_after_copies`): for a source that publishes only
+    one that was read. The later of the two is the start.
     """
     of_source = (
         Source.key == source.key,
         Run.status == RunStatus.SUCCEEDED,
         Run.kind != RunKind.BACKFILL,
+        ~Run.stats.has_key(COPIES),
         *((Run.verdict == RunVerdict.PUBLISHABLE,) if published else ()),
     )
     runs = select(Run.started_at, Run.stats["since"].astext).join(Source).where(*of_source)
@@ -866,19 +890,31 @@ async def _after_earlier_runs(
     async with sessions() as session:
         last = (await session.execute(whole.order_by(Run.started_at.desc()).limit(1))).first()
         first = (await session.execute(runs.order_by(Run.started_at).limit(1))).first()
-    if last is None and first is not None and first[1] is not None:
-        return datetime.fromisoformat(first[1])
-    if (anchor := last or first) is None:
-        return None
-    began: datetime = anchor[0]
-    return began - timedelta(hours=source.config.schedule.overlap_hours)
+        copied, copied_from = await start_after_copies(session, source)
+    anchors: list[datetime] = [last[0]] if last is not None else []
+    if copied is not None:
+        anchors.append(copied)
+    if not anchors and first is not None:
+        if first[1] is not None:
+            return datetime.fromisoformat(first[1])
+        anchors = [first[0]]
+    if not anchors:
+        return copied_from
+    return max(anchors) - timedelta(hours=source.config.schedule.overlap_hours)
 
 
-async def _start_run(env: RunEnvironment, source_id: int, kind: RunKind) -> int:
+async def _start_run(
+    env: RunEnvironment, source_id: int, kind: RunKind, route: str, since: datetime | None
+) -> int:
     async with env.session_factory.begin() as session:
         run = Run(source_id=source_id, kind=kind)
         session.add(run)
         await session.flush()
+        if env.copies is not None:
+            run.stats = {"route": route, "since": since.isoformat() if since else None}
+            await env.copies.starts(session, run)
+        elif env.reading is not None:
+            run.stats = {READ_COPIES: env.reading}
         return run.id
 
 
@@ -969,6 +1005,8 @@ def _stats(
             "undeclared": drift,
             "declared": list(tally.source.config.schema_versions),
         }
+    if env.reading is not None:
+        stats[READ_COPIES] = env.reading
     if env.extra_stats is not None:
         stats.update(env.extra_stats())
     return stats
@@ -1189,11 +1227,11 @@ async def run_source(
         late = False
         if kind is not RunKind.BACKFILL:
             due = await _after_earlier_runs(
-                env.session_factory, source, published=since is not None
+                env.session_factory, source, published=since is not None or env.copies is not None
             )
             since = since or due or _first_start(source)
             late = due is not None and since > due
-        run_id = await _start_run(env, source_id, kind)
+        run_id = await _start_run(env, source_id, kind, route_name, since)
         named = {} if works is None else {"works": works}  # a killed run stores no stats
         log.info(
             "run started",
@@ -1206,10 +1244,13 @@ async def run_source(
             },
         )
         still_ours = partial(_still_ours, env, lock, run_id)
-        tally = _Tally(source=source, run_id=run_id, sink=sink, still_ours=still_ours)
-        if (reader := second_reader(source)) is not None:
+        tally = _Tally(
+            source=source, run_id=run_id, sink=sink, still_ours=still_ours, copies=env.copies
+        )
+        reads = env.copies is None
+        if reads and (reader := second_reader(source)) is not None:
             tally.texts = TextChecks(env.session_factory, reader, source_id, run_id)
-        if kind is not RunKind.BACKFILL:
+        if reads and kind is not RunKind.BACKFILL:
             tally.recent = datetime.now(UTC) - timedelta(hours=source.config.schedule.overlap_hours)
         http: SourceHttp | None = None
         collector: BaseCollector | None = None
@@ -1234,7 +1275,11 @@ async def run_source(
                     before_turn=still_ours,
                 ),
             ) as fetcher:
-                state = env.fetch_state_store or DbFetchState(env.session_factory, source_id)
+                state = (
+                    env.copies
+                    or env.fetch_state_store
+                    or DbFetchState(env.session_factory, source_id)
+                )
                 http = SourceHttp(fetcher, env.blobstore, state)
                 collector = source.create(http)
                 async for ref in _references(collector, kind, since, window, route, works):
@@ -1242,7 +1287,7 @@ async def run_source(
                     tally.log_progress(env.progress)
                 if collector.skipped is not None:
                     looked["skipped"] = dict(collector.skipped)
-                if kind is not RunKind.BACKFILL and source.config.schedule.look_back_days:
+                if reads and kind is not RunKind.BACKFILL and source.config.schedule.look_back_days:
                     await _look_back(env, source_id, collector, tally, looked)
             await still_ours()  # before the row says that it can be published
         except (asyncio.CancelledError, KeyboardInterrupt, RunCancelledError) as stop:
@@ -1260,6 +1305,13 @@ async def run_source(
             looked.setdefault("skipped", dict(collector.skipped))
         stats = _stats(env, tally, http, route_name, since, window, works) | looked | stopped
         try:
+            if env.copies is not None:
+                stats[COPIES] = await env.copies.ended(
+                    succeeded=status is RunStatus.SUCCEEDED,
+                    failures=tally.failures,
+                    without_file=tally.without_file,
+                    late=late,
+                )
             await _finish_run(env, run_id, status, tally, stats, error)
         except RunCancelledError as by_hand:
             log.warning("%s", by_hand, extra={"source": source.key, "run_id": run_id})

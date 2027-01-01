@@ -271,7 +271,7 @@
                   "color": "red"
                 },
                 "none": {
-                  "text": "no run yet",
+                  "text": "nothing published",
                   "index": 4,
                   "color": "text"
                 }

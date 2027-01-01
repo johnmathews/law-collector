@@ -228,7 +228,7 @@
                         "color": "red"
                       },
                       "none": {
-                        "text": "no run yet",
+                        "text": "nothing published",
                         "index": 4,
                         "color": "text"
                       },
@@ -739,7 +739,7 @@
                         "color": "red"
                       },
                       "none": {
-                        "text": "no run yet",
+                        "text": "nothing published",
                         "index": 4,
                         "color": "text"
                       }
@@ -1414,13 +1414,186 @@
       }
     },
     {
+      "id": 27,
+      "type": "table",
+      "title": "Copied, not published",
+      "description": "Sources that we collect every day before we can read their files. Each answer of the portal is kept, nothing is published, and clients do not see the source. Last complete copy: when it ended. A copy is complete when every request got an answer; after 30 hours without one comes an alert. None since: when the first run started of a source that has no complete copy yet. Requests without an answer: of the latest run. Requests and new files: how much the copies grew in the last 14 days. lawc read-copies <source> reads the copies when the source has its reader. Empty when every source publishes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 24,
+        "h": 5
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (max by (source) (lawc_source_last_copy_timestamp_seconds{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info)) * 1000",
+          "legendFormat": "",
+          "refId": "last",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (max by (source) (lawc_source_copies_since_timestamp_seconds{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info)) * 1000",
+          "legendFormat": "",
+          "refId": "since",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (max by (source) (lawc_source_copy_failed_requests{source=~\"$source\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
+          "legendFormat": "",
+          "refId": "failed",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (sum by (source) (lawc_source_copies{source=~\"$source\", figure=\"requests\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
+          "legendFormat": "",
+          "refId": "requests",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (name) (sum by (source) (lawc_source_copies{source=~\"$source\", figure=\"new_bytes\"}) * on (source) group_left (name) max by (source, name) (lawc_source_info))",
+          "legendFormat": "",
+          "refId": "bytes",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "name": 0,
+              "Value #last": 1,
+              "Value #since": 2,
+              "Value #failed": 3,
+              "Value #requests": 4,
+              "Value #bytes": 5
+            },
+            "renameByName": {
+              "Value #last": "last complete copy",
+              "Value #since": "none since",
+              "Value #failed": "requests without an answer",
+              "Value #requests": "requests in 14 days",
+              "Value #bytes": "new files in 14 days",
+              "name": "source"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "si: "
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "source"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 310
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last complete copy"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "none since"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "new files in 14 days"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "source",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
       "id": 4,
       "type": "row",
       "title": "What was collected?",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 34,
+        "y": 39,
         "w": 24,
         "h": 1
       },
@@ -1437,7 +1610,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 35,
+        "y": 40,
         "w": 8,
         "h": 8
       },
@@ -1588,7 +1761,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 35,
+        "y": 40,
         "w": 8,
         "h": 8
       },
@@ -1739,7 +1912,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 35,
+        "y": 40,
         "w": 8,
         "h": 8
       },
@@ -1886,7 +2059,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 43,
+        "y": 48,
         "w": 24,
         "h": 1
       },
@@ -1903,7 +2076,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 44,
+        "y": 49,
         "w": 12,
         "h": 8
       },
@@ -2107,7 +2280,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 44,
+        "y": 49,
         "w": 12,
         "h": 8
       },
@@ -2256,7 +2429,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 52,
+        "y": 57,
         "w": 24,
         "h": 1
       },
@@ -2273,7 +2446,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 53,
+        "y": 58,
         "w": 24,
         "h": 7
       },
@@ -2549,7 +2722,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 60,
+        "y": 65,
         "w": 12,
         "h": 8
       },
@@ -2736,7 +2909,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 60,
+        "y": 65,
         "w": 12,
         "h": 8
       },
@@ -2942,7 +3115,7 @@
       "maxPerRow": 2,
       "gridPos": {
         "x": 0,
-        "y": 68,
+        "y": 73,
         "w": 12,
         "h": 8
       },
@@ -3123,7 +3296,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 84,
+        "y": 89,
         "w": 24,
         "h": 1
       },
@@ -3140,7 +3313,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 85,
+        "y": 90,
         "w": 8,
         "h": 4
       },
@@ -3209,7 +3382,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 85,
+        "y": 90,
         "w": 5,
         "h": 4
       },
@@ -3334,7 +3507,7 @@
       },
       "gridPos": {
         "x": 5,
-        "y": 85,
+        "y": 90,
         "w": 5,
         "h": 4
       },
@@ -3400,7 +3573,7 @@
       },
       "gridPos": {
         "x": 10,
-        "y": 85,
+        "y": 90,
         "w": 6,
         "h": 4
       },
@@ -3454,7 +3627,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 89,
+        "y": 94,
         "w": 16,
         "h": 12
       },
@@ -3915,7 +4088,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 89,
+        "y": 94,
         "w": 8,
         "h": 12
       },

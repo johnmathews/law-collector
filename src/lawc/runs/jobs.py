@@ -50,6 +50,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from typing import Any, NamedTuple, Protocol
 
 from procrastinate import App, JobContext, PsycopgConnector
@@ -98,6 +99,8 @@ from lawc.pipeline import VerdictProvider, default_verdict_provider, run_pipelin
 from lawc.pipeline.service import republish_run
 from lawc.pipeline.staging import staging_cutoff, staging_retention
 from lawc.runs.cancel import RunCancelledError
+from lawc.runs.collect_only import again_in, collect
+from lawc.runs.copies import COPIES
 from lawc.runs.locking import RUN_LOCK_CLASS, SourceBusyError
 from lawc.runs.service import AGAIN_AFTER, SHORT, RunEnvironment, discovery_start
 from lawc.webhooks.jobs import RuntimeFactory
@@ -544,6 +547,7 @@ async def find_dead_publishes(
         .where(
             Run.status == RunStatus.SUCCEEDED,
             Run.verdict.is_(None),
+            ~Run.stats.has_key(COPIES),  # it publishes nothing
             Run.finished_at >= staging_cutoff(retention, now),
             exists().where(StagedItem.run_id == Run.id),
             ~run_lock_held(Run.source_id),
@@ -762,10 +766,14 @@ def create_app(
             env = replace(env, extra_stats=lambda: {AGAIN_AFTER: again_after})
         window = (date.fromisoformat(start), date.fromisoformat(end)) if start and end else None
         since_at = datetime.fromisoformat(since) if since else None
+        registered = registry.get(source)
         try:
+            if registered.config.collect_only:
+                settings = maintenance.settings if maintenance is not None else get_settings()
+                return await _keep_copies(app, env, registered, kind, route, since_at, settings)
             outcome = await run_pipeline(
                 env,
-                registry.get(source),
+                registered,
                 kind=kind,
                 route=route,
                 since=since_at,
@@ -999,6 +1007,33 @@ async def _queue_again(
     log.warning(
         "run cut short by the stopping worker: queued again", extra={**extra, "job_id": job_id}
     )
+
+
+async def _keep_copies(
+    app: RunApp,
+    env: RunEnvironment,
+    source: RegisteredSource,
+    kind: RunKind,
+    route: str | None,
+    since: datetime | None,
+    settings: Settings,
+) -> dict[str, Any]:
+    """A run of a source that publishes nothing. Nobody judges it, so nothing else tries it again:
+    an incomplete one waits for the worker once more, within the limits of any automatic run."""
+    outcome = await collect(env, source, kind=kind, route=route, since=since)
+    delay = await again_in(
+        env,
+        source,
+        outcome,
+        window=timedelta(seconds=settings.healer_retry_window_seconds),
+        delay_after=partial(rerun_delay, settings=settings),
+    )
+    if delay is not None:
+        try:
+            await defer_run(app, source.key, kind=kind, route=route, since=since, delay=delay)
+        except AlreadyEnqueued:  # it goes on from this one as well
+            log.info("a run of the source is already waiting", extra={"source": source.key})
+    return outcome.summary()
 
 
 # --- the healer's jobs --------------------------------------------------------------- #

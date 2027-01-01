@@ -17,7 +17,12 @@ from pathlib import Path
 from types import ModuleType
 from typing import Self, final
 
-from lawc.collectors.base import BaseCollector, ReadsStoredText, SourceHttp
+from lawc.collectors.base import (
+    BaseCollector,
+    CollectorWithoutReader,
+    ReadsStoredText,
+    SourceHttp,
+)
 from lawc.collectors.source_config import SourceConfig, SourceConfigError, load_source_config
 
 COLLECTORS_PACKAGE = "lawc.collectors"
@@ -109,6 +114,12 @@ def load_source_package(path: Path, *, check_key: bool = True) -> RegisteredSour
     if not (isinstance(collector_class, type) and issubclass(collector_class, BaseCollector)):
         msg = f"{path}: COLLECTOR must be a subclass of BaseCollector, got {collector_class!r}"
         raise RegistryError(msg)
+    if issubclass(collector_class, CollectorWithoutReader) and not config.collect_only:
+        msg = (
+            f"{path}: {collector_class.__name__} has no reader, so its source cannot publish: "
+            "write the reader (BaseCollector.parse), or set collect_only = true in source.toml"
+        )
+        raise RegistryError(msg)
     return RegisteredSource(
         key=config.key,
         config=config,
@@ -174,6 +185,11 @@ class Registry:
     def enabled(self) -> list[RegisteredSource]:
         """The sources the worker schedules (`enabled = true` in source.toml)."""
         return [source for source in self._sources.values() if source.config.enabled]
+
+    def public(self) -> Self:
+        """The sources that clients may see: not those that only keep daily copies. Use it for
+        every list, filter and count that a client gets (docs/collectors.md §6.6)."""
+        return type(self)(s for s in self._sources.values() if not s.config.collect_only)
 
     def __iter__(self) -> Iterator[RegisteredSource]:
         return iter(self._sources.values())
