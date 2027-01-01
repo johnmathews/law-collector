@@ -392,7 +392,7 @@ def test_an_inline_script_a_theme_upgrade_adds_is_moved_into_a_file(
     nl_op = (site_copy / "coverage" / "nl_op" / "index.html").read_text(encoding="utf-8")
     assert f'<script src="../../{build.INLINE_SCRIPTS}/{name}"></script>' in nl_op
     changes = (site_copy / "changes/index.html").read_text(encoding="utf-8")
-    assert f'<script type="module" src="{build.INLINE_SCRIPTS}/{name}"></script>' in changes
+    assert f'<script type="module" src="../{build.INLINE_SCRIPTS}/{name}"></script>' in changes
     # A second pass finds nothing left to move.
     assert build.move_inline_scripts(site_copy) == 0
 
