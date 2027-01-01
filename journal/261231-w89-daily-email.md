@@ -63,7 +63,14 @@ The owner chose the product's name, Constanto, on the evening of 31 December. Th
 example of a sender say it. The repository, the package, the Grafana folder and the alert titles keep
 `law-collector`, because the email finds its alerts by them.
 
+## The first emails
+
+- **31 December, 23:10 CET:** one trial email, sent by hand for that day. It arrived, and the owner accepted the
+  layout as it is. It can change as features and portals are added, so a new one comes with a look at the email
+  ([daily email §9](../docs/daily-email.md#9-verification)).
+- **1 January, 11:01 CET:** the first scheduled one, taken by the mail service at the first try. Made again from
+  the server's rows, it has the same subject. It names the four documents that were refused that morning.
+
 ## Still to do
 
-The Resend account, the settings on the server, the first real email and then the alert rule, each with the
-owner's go.
+The alert rule "daily email not sent", with the owner's go.
