@@ -265,7 +265,7 @@ class InForce:
                     if self._order(mark) >= self._order(deletion):
                         self._remark(mark, deletion)
                         break
-                elif self._order(mark) == (deletion.step, -1) < self._order(deletion):
+                elif self._order(mark) == (deletion.step, -1) and mark.act != deletion.act:
                     kind = "a change in a deletion, by an act of that step that the file does not"
                     self._add_remark(f"{kind} list", mark, f", in {deletion.id} of {deletion.act}")
                     break

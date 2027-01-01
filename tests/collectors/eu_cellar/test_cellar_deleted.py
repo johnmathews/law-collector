@@ -588,6 +588,8 @@ def test_an_act_that_the_list_does_not_name_in_the_step_of_the_other() -> None:
     # It stays deleted, and a person is told.
     told = "a change in a deletion, by an act of that step that the file does not list"
     assert read(OLDER, NEW, 3) == ("Oil.", [told])
+    assert read(OLDER, ACT, 3) == ("Oil.", [told]), "the list names neither of the two"
+    assert read(OLDER, OLDER, 3) == ("Oil.", []), "one act is no doubt"
     assert read(OLDER, NEW, 2) == ("Oil.", []), "an earlier step is no doubt"
     assert read(OLDER, NEW, 4) == ("Oil.\nGas.", [])
     with pytest.raises(ParseError, match="which came first"):

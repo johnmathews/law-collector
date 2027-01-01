@@ -692,9 +692,8 @@ is `<CELLAR work id>.<language>`.
 
 Run 55 (2026-12-30) then corrected 27,700 published documents after the reader's fixes
 (section 4.5). A recount that day read 158,036 Formex files from before run 51 again with the
-corrected reader. 158,024 documents are equal, provision by provision. The other 12, of 3 acts
-(32017R1486, 32015R0523 and 32015R0864), keep an older text, because the reader now refuses their
-files.
+corrected reader: the texts that it gives are equal, provision by provision. When a corrected reader
+refuses a file that an older one read, the published text stays until a run can read the file again.
 
 **The catch-up.** The parts end on different days, so these runs read what changed since:
 
@@ -1053,7 +1052,9 @@ compares the start of every `.xml` member with its name:
 - **Two annexes under each other's names** are not noticed: the names decide.
 - **An annex includes other files:** the name it gives says nothing here, so the numbers decide.
   The files that annex `0001.0001` includes state `0001.0001.0001`, `0001.0001.0002` and so on,
-  in the order of its includes. All of them must be there, and each must be read. What an act
+  in the order of its includes. All of them must be there, and each must be read. A name that is on
+  no file of the ZIP is of a file that is not there, and then the next number can be that of another
+  text, such as an appendix that the sheet lists: refused. What an act
   itself includes is not known this way, as its next numbers are its annexes: refused.
 
 With wrong names any doubt is a `ParseError`, never a guess: more or fewer than one sheet,

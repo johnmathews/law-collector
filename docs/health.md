@@ -790,7 +790,7 @@ of the euro, pound, dollar and yen, and those of a font of its own (U+E000 to U+
 | --- | --- |
 | `missing`: words or figures in force in the file that we do not show | a paragraph is dropped |
 | `extra`: words or figures that we show and that are not in force in the file | text inside a deletion |
-| `order`: the same letters in another order, or an article, recital or annex with another number or path than the file gives it | 12 and 21; two paragraphs, lines or rows changed places; `art_5` as `art_50` |
+| `order`: the same letters in another order, or an article, recital or annex with another number or path than the file gives it | 12 and 21; two paragraphs, lines or rows changed places; `art_5` as `art_50`; an annex whose included files do not stand in the order of their own numbers, because two names can have changed places |
 | `deleted`: the line of an article, recital or annex that a later act deleted | it is left out, names another act, or has the old text under it; or the line stands where nobody deleted anything |
 | `signs`: the same letters with another sign | 12,5 and 125; 5 and −5 |
 | `rows`: a row of a table with a value that is not in its column | an empty cell is dropped |
@@ -887,10 +887,13 @@ for it; a stop while the open texts are compared again leaves the run published 
 - a sign that is not in the list above: any bracket or quotation mark, a semicolon, a multiplication dot, a space
   between two words, and where a line ends. Of those in it, a point, comma or colon that is not between two figures
   (also `.5` as `5`), and a dash with no figure beside it (`B − A`, a cell of a table with only a dash, the dash of a list);
+- a dash or minus that moves over the end of a line or cell (`5 − | 6` as `5 | −6`);
 - in which cell of a row a sign stands (`5 % | 7` as `5 | % 7`);
 - two articles with one number that have changed their paths (`art_5` and `art_5@2`);
 - the place of the text around the articles: it is compared as one text, also when it stands behind them all;
 - words of an article's title that we leave out (`Article 7 (new)` without `(new)`);
+- two annexes that the description sheet lists, each under the other's name: the names decide
+  ([eu-cellar](sources/eu-cellar.md));
 - another number than the title has, when the article has no hidden number and its title a Roman one or more than one
   (`Article IV`, `Articles 4 and 5`);
 - a heading of an annex that has no title of its own, when its words stand somewhere in the annex, and a sign that is lost in it;

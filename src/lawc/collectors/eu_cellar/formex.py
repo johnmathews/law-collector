@@ -316,6 +316,7 @@ class FormexZip(BoundedZip):
         self._chosen: frozenset[str] | None = None
         self._numbered: dict[Number, str] = {}  # the texts by their own numbers, if names are wrong
         self._texts: list[str] | None = None  # and all of them, whatever their names
+        self._file_names: frozenset[str] = frozenset()  # those of all members, if names are wrong
         self._read: set[str] = set()  # the texts read so far
         self.missing: list[str] = []
         """The files the ZIP's own files name but that it does not hold."""
@@ -399,7 +400,7 @@ class FormexZip(BoundedZip):
         for place, element in enumerate(includes, start=1):  # without the pictures
             given = element.get("FILEREF", "")
             wrong = self._chosen is not None
-            included = self._by_place(name, place) if wrong else self.resolve(given, name)
+            included = self._by_place(name, place, given) if wrong else self.resolve(given, name)
             if included is None:
                 self.missing.append(given)
                 continue
@@ -409,9 +410,16 @@ class FormexZip(BoundedZip):
             element.append(tree)
         return root
 
-    def _by_place(self, name: str, place: int) -> str:
+    def _by_place(self, name: str, place: int, given: str) -> str:
         """The file that stands at this place among those that `name` includes, when names are on
-        the wrong files: the third in annex 2 of act 18 has the number `0018.0002.0003`."""
+        the wrong files: the third in annex 2 of act 18 has the number `0018.0002.0003`. A name
+        that is on no file at all is of one that is not there, so the next numbers are others."""
+        if posixpath.basename(given) not in self._file_names:
+            msg = (
+                "the Formex ZIP's names are on the wrong files, and it holds no file of the name "
+                f"{given} that {name} includes"
+            )
+            raise ParseError(msg)
         number = self.own_number(name)
         # Of an act the next numbers are its annexes, so what an act includes is not known.
         annex = number is not None and len(number) > 1
@@ -487,6 +495,7 @@ class FormexZip(BoundedZip):
         descriptors = [name for name, kind in kinds.items() if kind == _DESCRIPTOR]
         texts = [n for n, kind in kinds.items() if kind not in _NO_TEXT and kind != _PICTURE]
         self._chosen, self._texts = frozenset((*descriptors, *texts)), texts
+        self._file_names = frozenset(map(posixpath.basename, names))
         self._unpacked = self._elements = 0  # what was read by name is read again
         self._read.clear()
         self.missing.clear()

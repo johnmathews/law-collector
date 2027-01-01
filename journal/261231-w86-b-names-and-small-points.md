@@ -10,8 +10,9 @@
 - A mark that is too long is refused with that reason.
 - A function sign with empty limits is `f`, as one without limits was.
 - The second reading (W88) follows both, by rules of its own. It also finds more: a dash that is lost
-  behind a figure at the end of a line, a heading made of the number in the article's title, and a sign
-  that is lost in a heading.
+  behind a figure at the end of a line, a heading made of another number in the article's title, a sign
+  that is lost in a heading or in the words of a title, and an annex whose parts do not stand in the order
+  of their numbers.
 
 ## Decisions
 
@@ -23,7 +24,18 @@
   is no part of it, and for each file that it names there is one with the next number. Very few
   ZIPs are like that. In 244 of the 166,972 ZIPs of acts that we hold the names are right and the numbers
   do not go 1, 2, 3, so the numbers alone would not do.
+- **A name that is on no file of the ZIP says that the file is not there.** Then the numbers are not used:
+  the next number can be that of an appendix that the sheet lists, which would land in the place of the
+  absent file. With wrong names the reader refuses such a ZIP; the second reading names the absent file.
+- **An annex whose parts fall in number gets an alarm.** The names still decide, but two of them can have
+  changed places. One of the 11,970 annexes with included files that we hold is so.
 - **An act that includes files under wrong names stays refused.** Its next numbers are its annexes,
   so nothing says which file it includes.
 - **A text that nothing lists or includes is refused, whatever its name.** Leaving it out would hide
   a part of the law.
+
+## What the second reading still does not see
+
+- Two annexes that the sheet lists, each under the other's name.
+- A dash or minus that moves over the end of a line or cell.
+- A sign in the heading of an annex that has no title of its own.

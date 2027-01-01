@@ -261,6 +261,13 @@ _NUMBER_OF_TITLE = re.compile(
     rf"(?:[\s\-]*+(?>{_ONE_NUMERAL})\b)*+",
     re.IGNORECASE,
 )
+_ROMAN_IN_TITLE = re.compile(r"(?<=\s)[IVXLCDM]+\b")
+_MORE_NUMBERS = re.compile(
+    r"(?:[\s,\-\u2013]+(?:[^\W\d_A-Z]{1,3}\s+)?(?:\d+[a-z]?|[IVXLCDM]+)\b)+[\s.:]*"
+)
+"""What is left of a title such as "Articles 4, 5 and 6" behind its first number."""
+_BEFORE_WORDS = f" \xa0.,:;{_DASHES}"
+"""What can stand between the number of an article and the words behind it."""
 _FIRST = re.compile(r"\bpremier\b|(?<=\b1)[ \xa0]?er\b")
 _A_WORD = re.compile(r"(?<=\d[ \xa0])(?!er\b|[A-Z]{2}\b)[^\W\d_]{2}\b")
 """A short word behind a number ("Article 51 on re-use"), and no letters of it ("51 AA")."""
@@ -339,7 +346,7 @@ def read_again(body: bytes, shown: Iterable[Text], deleted: Collection[str]) -> 
     if not files:
         return None
     until = time.monotonic() + MAX_SECONDS
-    names = _Names(files, until)
+    names = _Names(files, until, _names_in(body))
     file = _File(files, names, _until=until)
     for place, name in enumerate(_in_order(files, names)):
         file.read(name, is_annex=place > 0)
@@ -391,9 +398,9 @@ def _in_order(files: Mapping[str, bytes], names: "_Names") -> list[str]:
     files that another one includes: those have their place in its text."""
     inside = {
         name
-        for by, xml in files.items()
-        for given in _INCLUDED.findall(xml)
-        if (name := names.included(given.decode(errors="replace"), by)) != by
+        for by in files
+        for given in names.given[by]
+        if (name := names.included(given, by)) != by
     }
     left = sorted(
         (name for name in files if name not in inside),
@@ -410,14 +417,23 @@ def _in_order(files: Mapping[str, bytes], names: "_Names") -> list[str]:
 class _Names:
     """Which file of the ZIP another one means by a name."""
 
-    def __init__(self, files: Mapping[str, bytes], until: float) -> None:
+    def __init__(self, files: Mapping[str, bytes], until: float, every: Iterable[str] = ()) -> None:
+        """`every` has the names of all files in the ZIP, also those that hold no text."""
         self._until = until
         self.numbers: dict[str, tuple[int, ...]] = {}
         """The number that each file has for itself: annex 2 of act 4 is 4.2."""
+        self.given: dict[str, list[str]] = {}
+        """The texts that each file includes, by the names that it gives."""
+        self.falling: set[str] = set()
+        """The annexes that include their parts in another order than that of their numbers."""
         for name, xml in files.items():
+            _in_time(until)
+            found_names = (given.decode(errors="replace") for given in _INCLUDED.findall(xml))
+            self.given[name] = [given for given in dict.fromkeys(found_names) if _is_xml(given)]
             if found := _OWN_NUMBER.search(xml[:_HEAD]):
                 self.numbers[name] = tuple(int(part) for part in found[1].split(b"."))
         self._files = files.keys()
+        self._every = {posixpath.basename(name) for name in chain(files, every)}
         times = Counter(map(posixpath.basename, files))
         self._alone = {last: name for name in files if times[last := posixpath.basename(name)] == 1}
         self._numbered: dict[tuple[int, ...], list[str]] = {}
@@ -426,15 +442,20 @@ class _Names:
         self._moved: dict[tuple[str, str], str] = {}
         for name, number in self.numbers.items():
             if len(number) > 1:  # the next numbers of an act are its annexes
-                self._find_moved(name, number, files[name])
+                self._find_moved(name, number)
 
-    def _find_moved(self, by: str, number: tuple[int, ...], xml: bytes) -> None:
+    def _find_moved(self, by: str, number: tuple[int, ...]) -> None:
         """In a few ZIPs the names are on the wrong files. Then a name that an annex gives is on a
-        file that is no part of the annex, and the numbers say which files are: 4.2.1 and on."""
-        found = (given.decode(errors="replace") for given in _INCLUDED.findall(xml))
-        names = [name for name in dict.fromkeys(found) if _is_xml(name)]
-        own = (self.numbers.get(self._by_name(name, by) or "", ()) for name in names)
+        file that is no part of the annex, and the numbers say which files are: 4.2.1 and on. But
+        a name that is on no file at all, not even a picture, is of a text that is not there, and
+        the next number can be that of another one: the numbers say nothing."""
+        names = self.given[by]
+        if any(posixpath.basename(given) not in self._every for given in names):
+            return
+        own = [self.numbers.get(self._by_name(given, by) or "", ()) for given in names]
         if all(len(one) > len(number) and one[: len(number)] == number for one in own):
+            if any(one > other for one, other in pairwise(own)):
+                self.falling.add(by)
             return
         parts = [self._numbered.get((*number, n), []) for n in range(1, len(names) + 1)]
         if all(len(part) == 1 for part in parts):
@@ -478,6 +499,11 @@ def unknown_names(body: bytes) -> dict[str, int]:
 
 
 # --- the file ------------------------------------------------------------------------ #
+
+
+def _names_in(body: bytes) -> list[str]:
+    with zipfile.ZipFile(io.BytesIO(body)) as archive:
+        return archive.namelist()
 
 
 def _formex_files(body: bytes) -> Iterator[tuple[str, bytes]]:
@@ -652,6 +678,7 @@ class _File:
 
     _open_files: list[str] = field(default_factory=list)
     _bytes: int = 0
+    was_read: set[str] = field(default_factory=set)
     _annexes: Counter[bool] = field(default_factory=Counter)
     _is_annex: bool = False
     _tags: list[str] = field(default_factory=lambda: [""])
@@ -731,6 +758,7 @@ class _File:
             msg = "its files include each other"
             raise SecondReadingError(msg)
         self._open_files.append(name)
+        self.was_read.add(name)
         xml = self.files[name]
         self._bytes += len(xml)  # a file can be included more than once
         if self._bytes > MAX_BYTES:
@@ -1516,6 +1544,8 @@ def _compare(file: _File, shown: Sequence[Text], deleted: frozenset[str]) -> Rea
     found = _Found()
     if file.absent:
         found.sample["absent_file"] = f"the ZIP names {file.absent[0]} and does not hold it"
+    for name in sorted(file.named.falling & file.was_read):
+        found.wrong_number(f"{name} includes its parts in another order than that of their numbers")
     _compare_around(file, [unit for unit in in_force if _is_around(unit)], found)
     theirs = [_theirs(part) for part in file.parts if part.kind != "txt"]
     # A later act deleted all that is under a title. We show it with that act, not as text.
@@ -1544,7 +1574,7 @@ def _compare(file: _File, shown: Sequence[Text], deleted: frozenset[str]) -> Rea
                 and unit
                 and (head := _other_heading(part.part, unit.heading)) is not None
             ):  # the text begins with its title once more, or with what we show as one
-                found.compare(_Pair(f"the title of {path}", head, _in_lines(unit.heading)))
+                found.compare(_Pair(f"the title of {path}", head, unit.heading))
             found.compare(_Pair(f"a note of {path}", notes, our_notes))
             if part and unit and unit.path not in deleted:
                 found.number(unit, part)
@@ -1685,13 +1715,33 @@ def _other_heading(part: _Part, ours: str) -> str | None:
     head, shown = "".join(part.head), _letters(ours)
     if own := _letters(head):
         return None if shown != own and shown.endswith(own) else head
+    if part.kind == "anx" or not shown:
+        return None
     title = "".join(part.title)
-    number = _NUMBER_OF_TITLE.search(title)
-    words = _letters(title[number.end() :] if number else title)
-    is_own = part.kind == "anx" or words.endswith(shown)
-    if not is_own and number and _is_sentence(title, number):
-        is_own = shown == _letters(title)
-    return None if is_own else head
+    number = _number_in(title)
+    if number and _is_sentence(title, number) and shown == _letters(title):
+        return title
+    words = title[number.end() :] if number else title
+    if _MORE_NUMBERS.fullmatch(words) or not _letters(words).endswith(shown):
+        return head
+    return _last_words(words, shown)
+
+
+def _number_in(title: str) -> re.Match[str] | None:
+    """The number in an article's title: in figures, or else a Roman one."""
+    return _NUMBER_OF_TITLE.search(title) or _ROMAN_IN_TITLE.search(title)
+
+
+def _last_words(words: str, letters: str) -> str:
+    """The end of `words` that has these letters, with the signs in front of it: `< 5 tonnes`."""
+    at, left = len(words), len(letters)
+    while left > 0:
+        at -= 1
+        left -= len(_letters(words[at]))
+    signs = at
+    while signs > 0 and not words[signs - 1].isalnum():
+        signs -= 1
+    return words[signs:at].lstrip(_BEFORE_WORDS) + words[at:]
 
 
 def _is_sentence(title: str, number: re.Match[str]) -> bool:
@@ -1705,20 +1755,18 @@ def _with_its_title(part: _Theirs, ours: str) -> str:
     """The text with the words of the article's title that are not its number, if we show them:
     `(new)` in `Article 7 (new)` stands in front of our heading."""
     title = "".join(part.part.title)
-    number = _NUMBER_OF_TITLE.search(title)
+    number = _number_in(title)
     if number is None:
         return part.text
     own, text = _letters(ours), _letters(part.text)
     words = own[: len(own) - len(text)]
-    if not words or not own.endswith(text) or not _letters(title).endswith(words):
+    if not words or not own.endswith(text):
         return part.text
-    at, left = len(title), len(words)
-    while left > 0:
-        at -= 1
-        left -= len(_letters(title[at]))
-    if at < number.end() and not (_is_sentence(title, number) and not _letters(title[:at])):
-        return part.text  # the number itself is not one of the words
-    return f"{title[at:]}{_LINE_ENDS}{part.text}"
+    if not (_is_sentence(title, number) and words == _letters(title)):
+        title = title[number.end() :]  # the number itself is not one of the words
+    if not _letters(title).endswith(words):
+        return part.text
+    return f"{_last_words(title, words)}{_LINE_ENDS}{part.text}"
 
 
 def _without_a_deeper_title(part: _Theirs, unit: _Ours | None, ours: str) -> str:

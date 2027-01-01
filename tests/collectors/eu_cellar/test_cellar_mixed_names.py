@@ -362,7 +362,7 @@ def including(number: str, *names: str) -> str:
 def test_wrong_names_need_a_number_for_each_included_file(
     annexes: list[str], text: str | None
 ) -> None:
-    others = {f"{place}.xml": file for place, file in enumerate(annexes[1:])}
+    others = dict(zip(("Z.xml", "V.xml", "W.xml"), annexes[1:], strict=False))
     body = zipped(
         {
             "X.doc.xml": sheet(("0001", "X.xml"), ("0001.0001", "Y.xml")),
@@ -376,6 +376,44 @@ def test_wrong_names_need_a_number_for_each_included_file(
             read_formex(body)
         return
     assert [(p.path, " ".join(p.text.split())) for p in provisions(body)][1:] == [("anx_1", text)]
+
+
+def _with_an_appendix(included: str, *more: str) -> bytes:
+    """Names on the wrong files. The sheet lists an appendix of the annex, which the annex does
+    not include."""
+    parts = (("0001", "X.xml"), ("0001.0001", "Y.xml"), ("0001.0001.0001", "Z.xml"))
+    files = {
+        "X.doc.xml": sheet(*parts),
+        "X.xml": included,
+        "Y.xml": act(),
+        "Z.xml": annex("0001.0001.0001", "Listed appendix."),
+    }
+    return zipped(files | dict(zip(("P.xml", "V.xml"), more, strict=False)))
+
+
+def test_wrong_names_and_an_included_file_that_is_not_there() -> None:
+    """The listed appendix has the next number, and is not the file that the annex includes."""
+    two = including("0001.0001", "P.xml", "Q.xml")
+    for body, absent in (
+        (_with_an_appendix(including("0001.0001", "P.xml")), "P.xml"),
+        (_with_an_appendix(two, annex("0001.0001.0002", "Included.")), "Q.xml"),
+    ):
+        with pytest.raises(ParseError, match=f"no file of the name {absent}"):
+            read_formex(body)
+
+
+def test_the_name_of_an_included_file_is_on_a_picture() -> None:
+    body = zipped(
+        {
+            "X.doc.xml": sheet(("0001", "X.xml"), ("0001.0001", "Y.xml")),
+            "X.xml": including("0001.0001", "P.xml"),
+            "Y.xml": act(),
+            "P.xml": PICTURE,
+            "P.tif": annex("0001.0001.0001", "Included."),
+        }
+    )
+    [_, shown] = provisions(body)
+    assert " ".join(shown.text.split()) == "Before. ANNEX Included."
 
 
 @pytest.mark.parametrize("name", ["Z.xml", "Z.doc.xml", "Z.toc.xml", "Z.tif"])
