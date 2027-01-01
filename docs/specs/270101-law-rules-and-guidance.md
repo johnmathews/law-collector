@@ -1,16 +1,16 @@
 # Law, rules and guidance: what an API client sees
 
-**Status:** proposed, waits for the owner's yes. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([publishing](../../src/lawc/pipeline/apply.py) and [the API's objects](../../src/lawc/api/schemas/common.py), read at 6ceb572). **Supersedes:** none.
+**Status:** active, accepted by the owner on 2027-01-01, not built yet. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([publishing](../../src/lawc/pipeline/apply.py) and [the API's objects](../../src/lawc/api/schemas/common.py), read at 6ceb572). **Supersedes:** none.
 
 > Purpose
 >
 > How an API client sees whether a text is law, a regulator's rule or guidance, where it applies, and which
-> dates it has. Section 5 lists what John decides. After his yes, W10 builds it.
+> dates it has. Section 5 lists what the owner decided. W10 builds it.
 
-Every document gets a class, and every provision of a regulator gets a kind. All fields are additions, so
-today's fields and filters keep working.
+Every document gets a class, and every provision of a regulator gets a kind. All fields, filters and the one
+new event are additions, so today's fields and filters keep working.
 
-## 1. Six questions, six proposals
+## 1. Six questions, six answers
 
 **1. Class: one of four for each document.**
 
@@ -51,28 +51,57 @@ Null on a provision means that the version's extent applies.
 
 | What the source does | What the client gets |
 | --- | --- |
-| marks a text as no longer current (GOV.UK's "withdrawn") | the text, with `state: "no_longer_current"` and the date |
+| marks a text as no longer current (GOV.UK's "withdrawn") | the text, with `state: "no_longer_current"` and the date, and a `state_changed` event |
+| deletes a chapter from a rulebook that goes on | the same: the chapter's rules still count for past years |
 | removes a document | `410`, and a `withdrawn` event, as today |
 
 A provision uses the same field: `not_in_force` for a section that is in the file but not in force that day.
 
-**6. A change in only these fields sends no event.** An event means that a text changed, and clients know
-five kinds of event. The next answer has the new value, and `GET /v1/works?state=no_longer_current` lists
-the marked documents.
+**6. A change of a version's state sends an event, `state_changed`.** It is a sixth kind, beside `added`,
+`modified`, `removed`, `renumbered` and `withdrawn`. The text stays, so a client keeps its copy and marks it.
+
+- It goes to the change feed and to every watch whose filters match, once per change. A mark that the source
+  takes back sends one too, with `state: null`.
+- A document that has the mark when Constanto first reads it sends only `added`, which carries the state.
+- Today's three sources set no state, so their documents never send it. The guides describe it before the
+  first source that does is released.
+- A change in only the class, kind, extent or source date sends no event. Neither does a provision's
+  `not_in_force`: W12 looks at real files first.
+
+An example, shortened as in section 3: the source marks a page of guidance on 11 January, and Constanto reads
+it that day.
+
+```json
+{"kind": "state_changed", "scope": "expression",
+ "work": {"id": 70912, "class": "guidance", "title": "(the page's title)", "...": "..."},
+ "version": {"native_id": "2026-03-02.5c1f77ab", "state": "no_longer_current", "state_since": "2027-01-11",
+   "page_url": "https://www.gov.uk/guidance/example-page", "...": "..."},
+ "state_change": {"before": null, "after": "no_longer_current"}, "...": "..."}
+```
 
 ## 2. The fields
 
 | Field | Where | Values | Null means | Filter |
 | --- | --- | --- | --- | --- |
 | `class` | `work`, also in events | the four classes | no class yet | `class` in works, search, changes, publications and a watch |
-| `kind` | `provision`, also in search hits and events | the four kinds | the class applies | none |
-| `extent` | `version`, `provision` | list of codes | see proposal 3 | none |
+| `kind` | `provision`, also in search hits and events | the four kinds | the class applies | `kind` in works and search |
+| `extent` | `version`, `provision` | list of codes | see answer 3 | `extent` in works and search |
 | `source_changed_on` | `version`, `provision` | date | the source gives none | none |
 | `state` | `version`, `provision` | `no_longer_current` on a version, `not_in_force` on a provision | no mark at the source | `state` in works |
 | `state_since` | `version` | date | no mark, or a mark without a date | none |
 | `page_url` | `version` | address of the official page | no page known | none |
 
-In an event, `provision.kind` is the new field. The event's own `kind` stays as it is (`modified`, `added`).
+In an event, `provision.kind` is the new field. The event's own `kind` says what happened (`modified`,
+`state_changed`).
+
+**How the two new filters count:**
+
+- `kind=rule` in search returns provisions of that kind. In works it returns the works whose current version
+  has at least one.
+- `extent=GB-SCT` returns what applies in Scotland, also when it applies elsewhere too. A provision's own
+  extent goes before its version's.
+- Null never matches. So a source that does not say where its texts apply is not in the results, and the
+  guides say which sources do.
 
 ## 3. Three answers, shortened
 
@@ -135,15 +164,13 @@ up as examples, and so is the choice of SYSC 4.1.2 as guidance.
 - **One case does not fit: Croatian versions that Constanto would build itself.** No field says who
   consolidated a text. Such versions become a source of their own, whose attribution says it.
 
-## 5. What John decides
+## 5. What the owner decided on 1 January 2027
 
 1. **Dutch policy rules and circulars are `guidance`, and rules of public bodies (`zbo`, `pbo`) are
-   `regulator_rules`.** Recommended. If no: they become `legislation`, and a client who asks for law gets
-   them too. Some `zbo` texts are policy rules by their title, and the source has no label for that.
-2. **No event when a page becomes "no longer current".** Recommended. If no: clients get a sixth kind of
-   event and have to be told first, and W10 grows.
+   `regulator_rules`.** Some `zbo` texts are policy rules by their title, and the source has no label for that.
+2. **A page that becomes "no longer current" sends an event** (answer 6). The proposal was to send none. The
+   owner wants one where it is a change that Constanto is there to report, and it is: a client who relies on
+   the page has to know.
 3. **A chapter that a regulator deletes from its rulebook stays readable, as no longer current.**
-   Recommended, because its rules still count for past years. If no: it answers `410`, its history included.
-4. **No filter on extent or kind yet.** Recommended, until a client asks. If no: W10 adds both to works and
-   search.
-5. **The three sentences for clients in proposal 4.** Recommended. If no: his own words go in the guides.
+4. **Filters on extent and kind come now.** The proposal was to wait until a client asks.
+5. **The three sentences for clients in answer 4 are accepted.**
