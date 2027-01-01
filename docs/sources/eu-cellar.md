@@ -692,9 +692,8 @@ is `<CELLAR work id>.<language>`.
 
 Run 55 (2026-12-30) then corrected 27,700 published documents after the reader's fixes
 (section 4.5). A recount that day read 158,036 Formex files from before run 51 again with the
-corrected reader. 158,024 documents are equal, provision by provision. The other 12, of 3 acts
-(32017R1486, 32015R0523 and 32015R0864), keep an older text, because the reader now refuses their
-files.
+corrected reader: the texts that it gives are equal, provision by provision. When a corrected reader
+refuses a file that an older one read, the published text stays until a run can read the file again.
 
 **The catch-up.** The parts end on different days, so these runs read what changed since:
 
@@ -904,6 +903,7 @@ The reader writes it as one line that keeps the order of calculation:
 | an index or exponent: `IND`, `EXPONENT` | `x_i`, `x^2`; `10^(n + 1)` when it has more than one term, `x_(1,2)` when it is a decimal or a list |
 | `SUM`, `PRODUCT`, `INTEGRAL` with limits | `∑_(i = 1)^n x_i`, `∏`, `∫` |
 | a root, a bar above | `√(x)`, `√[3](x)`, `overline(x)` |
+| a function sign, alone or with empty limits: `FUNCTION` | `f` |
 
 A formula in a sentence stays in its line; one that is a block has a line of its own. A
 displayed formula (`TYPE="OUTLINE"`) in a sentence has a space on both sides, and no formula
@@ -954,7 +954,9 @@ text, between two processing instructions that name the act:
 - **Refused, because nobody can tell:** a deletion that never ends, a mark of an unknown kind or
   without a step where the order matters, a later act that changed all of a deleted passage
   from inside, and an act that fills a place in the step of a deletion whose act the file's list
-  does not name. Several later acts that together changed all of a passage are a remark.
+  does not name, and a mark of more than 500 characters. Several later acts that together changed
+  all of a passage are a remark. So is a change in a deletion by an act that the list does not
+  name, in the step of an act that it does: the text stays deleted.
 - The other marks (`REPLACED`, `INSERTED`, `RENUMBERED`, `REPEALED`) hold the text in force, and
   change nothing.
 
@@ -1048,10 +1050,15 @@ compares the start of every `.xml` member with its name:
 - **The sheet lists an `ANNEX` file as the act:** the names are wrong as well, though each
   file looks right by itself. The same rules apply.
 - **Two annexes under each other's names** are not noticed: the names decide.
-- **A text includes another file:** refused, because the name it gives says nothing here.
+- **An annex includes other files:** the name it gives says nothing here, so the numbers decide.
+  The files that annex `0001.0001` includes state `0001.0001.0001`, `0001.0001.0002` and so on,
+  in the order of its includes. All of them must be there, and each must be read. A name that is on
+  no file of the ZIP is of a file that is not there, and then the next number can be that of another
+  text, such as an appendix that the sheet lists: refused. What an act
+  itself includes is not known this way, as its next numbers are its annexes: refused.
 
 With wrong names any doubt is a `ParseError`, never a guess: more or fewer than one sheet,
-another number of texts than the sheet lists, numbers that do not match one for one, a member
+a listed number that no text has, a text that is neither listed nor included, a member
 that is neither UTF-8 XML nor a TIFF picture, two members of one name, or a sheet and an act
 that state a different number, language or CELEX number. A sheet or a table of contents is
 never read as text, whatever its name. Consolidations state no number of their own; all 54

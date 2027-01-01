@@ -577,15 +577,21 @@ def test_marks_that_leave_room_for_doubt_are_refused(terms: str) -> None:
 def test_an_act_that_the_list_does_not_name_in_the_step_of_the_other() -> None:
     """Which of the two came first, nobody can say. In another step the step says it."""
 
-    def read(inner: str, outer: str, step: int) -> str:
+    def read(inner: str, outer: str, step: int) -> tuple[str, list[str]]:
         text = marked(marked("<P>Gas.</P>", "INSERTED", inner, step), act=outer, step=3)
         about = f"<FAM.COMP>{named_act(NEW, 'An act')}</FAM.COMP>"
-        law = consolidation(article(1, f"<P>Oil.</P>{text}"), about=about)
-        return texts(read_formex(law))["art_1"]
+        found = read_formex(consolidation(article(1, f"<P>Oil.</P>{text}"), about=about))
+        return texts(found)["art_1"], [remark.split(":")[0] for remark in found.remarks]
 
-    assert read(NEW, OLDER, 4) == "Oil.\nGas."
-    assert read(NEW, OLDER, 2) == "Oil."
-    assert read(OLDER, NEW, 3) == "Oil."
+    assert read(NEW, OLDER, 4) == ("Oil.\nGas.", [])
+    assert read(NEW, OLDER, 2) == ("Oil.", [])
+    # It stays deleted, and a person is told.
+    told = "a change in a deletion, by an act of that step that the file does not list"
+    assert read(OLDER, NEW, 3) == ("Oil.", [told])
+    assert read(OLDER, ACT, 3) == ("Oil.", [told]), "the list names neither of the two"
+    assert read(OLDER, OLDER, 3) == ("Oil.", []), "one act is no doubt"
+    assert read(OLDER, NEW, 2) == ("Oil.", []), "an earlier step is no doubt"
+    assert read(OLDER, NEW, 4) == ("Oil.\nGas.", [])
     with pytest.raises(ParseError, match="which came first"):
         read(NEW, OLDER, 3)
 
@@ -922,6 +928,27 @@ def test_more_marks_inside_each_other_than_any_file_has() -> None:
         read_formex(consolidation(KEPT + marks + "".join(closing(n) for n in range(OPEN + 1))))
 
 
+def test_the_corrigenda_of_an_act_of_many_steps_do_not_make_the_reader_slow() -> None:
+    steps = "".join(
+        marked("<P>a</P>", "INSERTED", OLDER, step=n) for n in range(1, 900) for _ in "ab"
+    )
+    fixes = "".join(
+        marked(marked("<P>b</P>", "INSERTED", f"{OLDER}R(01)", step=950), step=940)
+        for _ in range(3_000)
+    )
+    about = f"<FAM.COMP>{named_act(OLDER, 'Older')}{named_act(ACT, 'An act')}</FAM.COMP>"
+    law = consolidation(article(1, steps + fixes), about=about)
+    began = time.process_time()
+    read_formex(law)
+    assert time.process_time() - began < 3
+
+
+def test_a_mark_that_is_too_long_says_so() -> None:
+    long = marked("<P>Oil.</P>").replace("AR:1;PT:8", "AR:1;" * 200)
+    with pytest.raises(ParseError, match="has a mark of more than 500 characters"):
+        read_formex(consolidation(KEPT + article(2, long)))
+
+
 def test_marks_without_an_end_do_not_make_the_reader_slow() -> None:
     body = consolidation(article(1, "<P>" + "<?CLG.MDFO " * 400_000 + "</P>"))
     begun = time.process_time()
@@ -959,3 +986,12 @@ def test_the_stored_file_reads_as_the_document(
             "act_consolidated"
         )
         assert (DELETED_KEY in document.expression.metadata) == consolidated, fixture.name
+
+
+def test_a_stored_file_without_a_text_is_refused_as_in_the_document(
+    eu_cellar: RegisteredSource,
+) -> None:
+    collector = eu_cellar.create()
+    assert isinstance(collector, ReadsStoredText)
+    with pytest.raises(ParseError, match="no text"):
+        collector.stored_provisions(consolidation(""))

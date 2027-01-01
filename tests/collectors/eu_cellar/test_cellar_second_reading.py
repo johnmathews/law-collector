@@ -8,6 +8,7 @@ import ast
 import io
 import itertools
 import json
+import math
 import re
 import sys
 import time
@@ -19,6 +20,7 @@ from xml.sax.saxutils import escape
 
 import pytest
 
+from lawc.collectors.base import ParseError
 from lawc.collectors.eu_cellar import second_reading
 from lawc.collectors.eu_cellar.formex import read_formex
 from lawc.collectors.eu_cellar.second_reading import Reading, read_again
@@ -403,6 +405,208 @@ def test_a_heading_of_an_article_that_has_none_in_the_file(heading: str, text: s
     assert "the title of art_1" in found.sample["extra"]
 
 
+@pytest.mark.parametrize("heading", ["7", "Article 7", "e 7"])
+def test_a_heading_made_of_the_number_in_the_title(heading: str) -> None:
+    """The article's text begins with the same figure, so the words alone do not show it."""
+    body = consolidation(article(7, alinea(f"{heading} days are enough.")))
+    [ours], _ = shown_by_the_reader(body)
+    assert not reading(body, [ours]).differs
+    found = reading(body, [ours._replace(heading=heading)])
+    assert set(found.kinds) == {"extra"}
+    assert "the title of art_7" in found.sample["extra"]
+
+
+@pytest.mark.parametrize("title", ["Article 7 (new)", "Article 7 Oil", "Article 7: Oil"])
+def test_a_heading_of_words_behind_the_number_in_the_title(title: str) -> None:
+    words = title.removeprefix("Article 7").strip(": ")
+    text = alinea(f"{words} and more.")
+    body = consolidation(f'<ARTICLE IDENTIFIER="007"><TI.ART>{title}</TI.ART>{text}</ARTICLE>')
+    shown = [Shown("art_7", "7", words, f"{words} and more.")]
+    assert not reading(body, shown).differs
+
+
+@pytest.mark.parametrize(
+    ("title", "heading"),
+    [
+        ("Articles 4 and 5", "5"),
+        ("Articles 4 and 5", "and 5"),
+        ("Articles 98 to 110", "110"),
+        ("Articles 4, 5 et 6", "6"),
+        ("Article IV", "IV"),
+        ("Article IV", "Article IV"),
+        ("Artikelen 107 tot en met 114", "114"),
+        ("Artikelen 107 tot en met 114", "tot en met 114"),
+        ("Artikelen 4 t/m 6", "6"),
+        ("ARTICLES 4 AND 5", "5"),
+        ("Articles 4\u20146", "6"),
+        ("Articles I, II and III", "III"),
+        ("Article 2 quinvicies", "quinvicies"),
+        ("Article 118 quarter", "quarter"),
+        ("Artikel III bis", "bis"),
+        ("Article IV a", "a"),
+        ("Artikel 7 (7)", "(7)"),
+        ("Article 23 (A)", "(A)"),
+    ],
+)
+def test_a_heading_made_of_another_number_in_the_title(title: str, heading: str) -> None:
+    text = f"{heading} days are enough."
+    body = consolidation(f"<ARTICLE><TI.ART>{title}</TI.ART>{alinea(text)}</ARTICLE>")
+    [ours], _ = shown_by_the_reader(body)
+    assert ours.heading is None
+    assert not reading(body, [ours]).differs
+    assert set(reading(body, [ours._replace(heading=heading)]).kinds) == {"extra"}
+
+
+@pytest.mark.parametrize(
+    ("words", "right", "wrong"),
+    [
+        ("Oil < 5", "Oil < 5", ["Oil 5", "Oil > 5", "Oil < 5 %"]),
+        ("Oil +5", "Oil +5", ["Oil -5", "Oil 5"]),
+        ("Oil 5 %", "Oil 5 %", ["Oil 5", "% Oil 5"]),
+        (": Oil 5 %", "Oil 5 %", ["Oil 5"]),
+        ("\u2013 Oil", "Oil", ["+ Oil"]),
+        ("\u2013 5 tonnes", "5 tonnes", ["+ 5 tonnes"]),
+        ("< 5 tonnes", "< 5 tonnes", ["5 tonnes", "> 5 tonnes"]),
+        ("MIX < 5", "MIX < 5", ["MIX 5"]),
+    ],
+)
+def test_a_sign_that_is_lost_in_the_words_of_a_title(
+    words: str, right: str, wrong: Sequence[str]
+) -> None:
+    """An article without a subtitle, whose title goes on behind the number."""
+    for text in ("Gas is one.", f"{right} is one."):
+        body = consolidation(
+            f'<ARTICLE IDENTIFIER="007"><TI.ART>Article 7 {escape(words)}</TI.ART>'
+            f"{alinea(escape(text))}</ARTICLE>"
+        )
+        shown = Shown("art_7", "7", right, text)
+        assert not reading(body, [shown]).differs, text
+        for heading in wrong:
+            found = reading(body, [shown._replace(heading=heading)])
+            assert set(found.kinds) == {"signs"}, (text, heading)
+
+
+def test_a_title_with_a_very_long_gap_takes_no_time() -> None:
+    title = f"Article 7 Oil{' ' * 200_000}5"
+    took = processor_time(lambda: second_reading._last_words(title, "5"))
+    assert took < 2  # every place in the gap was a new beginning of a search
+
+
+@pytest.mark.parametrize("number", ["7 (1)", "IV"])
+@pytest.mark.parametrize("word", [" bis", " and", " ter bis", " (1)", " -"])
+def test_a_title_that_says_one_word_thousands_of_times(number: str, word: str) -> None:
+    """`bis` is a word between two numbers and one behind a number: each could be either."""
+    title = f"Article {number}{word * 16_000} Oil"
+    body = consolidation(f"<ARTICLE><TI.ART>{title}</TI.ART>{alinea('Gas.')}</ARTICLE>")
+    shown = [Shown("art_7", "7", "Oil", "Gas.")]
+    assert processor_time(lambda: reading(body, shown)) < 2  # 0.1; ` bis` once took 12
+
+
+@pytest.mark.parametrize("title", ["Article vi Oil", "Sole article mix of oil"])
+def test_a_roman_number_in_a_title_has_capitals(title: str) -> None:
+    """In small letters it is a word, such as `mix`, so what stands behind it is no heading."""
+    body = consolidation(f"<ARTICLE><TI.ART>{title}</TI.ART>{alinea('Gas.')}</ARTICLE>")
+    [ours], _ = shown_by_the_reader(body)
+    assert not reading(body, [ours]).differs
+    behind = "Oil" if title.endswith("Oil") else "of oil"
+    assert reading(body, [ours._replace(heading=behind)]).extra
+
+
+@pytest.mark.parametrize("heading", ["", "Coal"])
+def test_words_behind_a_roman_number_in_a_title(heading: str) -> None:
+    under = f"<STI.ART>{heading}</STI.ART>" if heading else ""
+    body = consolidation(
+        f'<ARTICLE IDENTIFIER="004"><TI.ART>Article IV Oil</TI.ART>{under}'
+        f"{alinea('Gas is one.')}</ARTICLE>"
+    )
+    [ours], _ = shown_by_the_reader(body)
+    assert ours.heading == f"Oil {heading}".strip()
+    assert not reading(body, [ours]).differs
+    assert reading(body, [ours._replace(heading=f"IV {ours.heading}")]).differs
+
+
+@pytest.mark.parametrize(
+    ("title", "heading"),
+    [
+        ("Article 7 CIVIL", "CIVIL"),
+        ("Article 7 MIX", "MIX"),
+        ("Article 7 - IV", "IV"),
+        ("Article 7 Policies", "Policies"),
+        ("Article I MIX", "MIX"),
+    ],
+)
+def test_a_word_of_a_title_that_looks_like_a_number(title: str, heading: str) -> None:
+    for text in ("Gas is one.", f"{heading} is one."):
+        body = consolidation(
+            f'<ARTICLE IDENTIFIER="007"><TI.ART>{title}</TI.ART>{alinea(text)}</ARTICLE>'
+        )
+        assert not reading(body, [Shown("art_7", "7", heading, text)]).differs
+
+
+# a real minus, and dashes that the reader does not take for the one behind the number
+@pytest.mark.parametrize("sign", ["\u2212", "\u2212 ", "< ", "\u00b1", "\u2010 ", "\u2015 "])
+def test_a_sign_between_the_number_and_the_words_of_a_title(sign: str) -> None:
+    body = consolidation(
+        f'<ARTICLE IDENTIFIER="007"><TI.ART>{escape(f"Article 7 {sign}5 °C rule")}</TI.ART>'
+        f"{alinea('Gas.')}</ARTICLE>"
+    )
+    [ours], _ = shown_by_the_reader(body)
+    assert ours.heading == f"{sign}5 °C rule"
+    assert not reading(body, [ours]).differs
+    assert reading(body, [ours._replace(heading="5 °C rule")]).kinds == {"signs": 1}
+
+
+def test_a_title_that_is_a_sentence_and_loses_a_sign() -> None:
+    title = "In Article 7 on oil < 5:"
+    body = consolidation(
+        f'<ARTICLE IDENTIFIER="007"><TI.ART>{escape(title)}</TI.ART>{alinea("Gas.")}</ARTICLE>'
+    )
+    [ours], _ = shown_by_the_reader(body)
+    assert ours.heading == title
+    assert not reading(body, [ours]).differs
+    assert reading(body, [ours._replace(heading="In Article 7 on oil 5:")]).kinds == {"signs": 1}
+    body = consolidation(  # its text begins with the same words, and has the sign
+        f'<ARTICLE IDENTIFIER="007"><TI.ART>{escape(title)}</TI.ART>'
+        f"{alinea(escape(f'{title} gas.'))}</ARTICLE>"
+    )
+    [ours], _ = shown_by_the_reader(body)
+    assert not reading(body, [ours]).differs
+    assert reading(body, [ours._replace(heading="In Article 7 on oil 5:")]).kinds == {"signs": 1}
+
+
+def test_a_title_that_is_a_sentence_is_the_heading_as_a_whole() -> None:
+    """Commission notice C/2026/3084 has one, in German and Dutch."""
+    title = "In Article 7 on oil the following is laid down:"
+    body = consolidation(
+        f'<ARTICLE IDENTIFIER="007"><TI.ART>{title}</TI.ART>{alinea("Gas is one.")}</ARTICLE>'
+    )
+    [ours], _ = shown_by_the_reader(body)
+    assert ours.heading == title
+    begins = f"{title}\nGas is one."
+    for text in (ours.text, begins):
+        assert not reading(body, [ours._replace(text=text)]).differs
+    for cut in ("Article 7 on oil the following is laid down:", title[:-6]):
+        assert reading(body, [ours._replace(heading=cut, text=begins)]).differs
+
+
+def test_a_sign_that_is_lost_in_a_heading() -> None:
+    """Also when the article's text begins with that heading."""
+    for more in ("Gas is one.", "Oil < 5 % is a fuel."):
+        body = consolidation(
+            article(
+                1,
+                f"<STI.ART>Oil &lt; 5 %</STI.ART>{alinea(more)}".replace(
+                    "Oil < 5 % is", "Oil &lt; 5 % is"
+                ),
+            )
+        )
+        [ours], _ = shown_by_the_reader(body)
+        assert ours.heading == "Oil < 5 %"
+        assert not reading(body, [ours]).differs
+        for lost in ("Oil 5 %", "Oil < 5"):
+            assert reading(body, [ours._replace(heading=lost)]).kinds == {"signs": 1}, more
+
+
 def test_a_heading_of_a_recital() -> None:
     body = consolidation(_recital("<NP><NO.P>(1)</NO.P><TXT>Oil is a fuel.</TXT></NP>"))
     [ours], _ = shown_by_the_reader(body)
@@ -505,7 +709,9 @@ def test_a_zip_that_is_packed_in_another_way_or_broken() -> None:
 
 def test_a_document_that_takes_too_long(monkeypatch: pytest.MonkeyPatch) -> None:
     body = consolidation(article(1, TABLE))
-    file = second_reading._File({"CL.xml": zipfile.ZipFile(io.BytesIO(body)).read("CL.xml")})
+    files = {"CL.xml": zipfile.ZipFile(io.BytesIO(body)).read("CL.xml")}
+    names = second_reading._Names(files, math.inf)
+    file = second_reading._File(files, names, math.inf)
     file.read("CL.xml", is_annex=False)
     file._until = 0.0
     with pytest.raises(second_reading.SecondReadingError, match="30 seconds"):
@@ -1094,6 +1300,30 @@ def test_a_dash_that_begins_a_line_behind_a_figure_does_not_count() -> None:
     assert not reading(body, changed(shown, "- oil", "oil")).differs
 
 
+@pytest.mark.parametrize(
+    ("text", "dash"),
+    [
+        (alinea("From 2005 \u2013"), " \u2013"),
+        (alinea("From 2005 \u2013") + alinea("Oil."), " \u2013"),
+        (alinea("From 2005 \u2013") + alinea("10 tonnes."), " \u2013"),
+        (_table(["1994-", "oil"]), "-"),
+        (_table(["1994-", "5"]), "-"),
+    ],
+)
+def test_a_dash_behind_a_figure_at_the_end_of_a_line(text: str, dash: str) -> None:
+    body = consolidation(article(1, text))
+    shown, _ = shown_by_the_reader(body)
+    assert not reading(body, shown).differs
+    assert reading(body, changed(shown, dash, "")).kinds == {"signs": 1}
+
+
+@pytest.mark.parametrize("behind", ["", alinea("5 tonnes.")])
+def test_a_dash_behind_a_word_at_the_end_of_a_line_does_not_count(behind: str) -> None:
+    body = consolidation(article(1, alinea("Oil \u2013") + behind))
+    shown, _ = shown_by_the_reader(body)
+    assert not reading(body, changed(shown, " \u2013", "")).differs
+
+
 def test_a_line_that_ends_elsewhere_is_no_difference() -> None:
     body = consolidation(article(1, alinea("In the year 1994:") + alinea("1995 and later.")))
     for text in ("In the year 1994: 1995 and later.", "In the year 1994:\n1995 and\nlater."):
@@ -1142,8 +1372,9 @@ def _formula(inside: str) -> str:
         ("<EXPR>x<FUNCTION/></EXPR>", "f"),
         (
             "<OVERLINE><FUNCTION><OVER><IE/></OVER><UNDER><IE/></UNDER></FUNCTION></OVERLINE>",
-            "overline([FUNCTION] [OVER] [IE] [UNDER] [IE])",
+            "overline(f)",
         ),
+        ("<FUNCTION><OVER/><UNDER> </UNDER></FUNCTION><EXPR>5</EXPR>", "f"),
         ("<FUNCTION>x<UNDER>9</UNDER></FUNCTION>", "[FUNCTION] x [UNDER] 9"),
     ],
 )
@@ -1175,7 +1406,8 @@ def test_a_sign_that_we_show_by_its_name_is_counted() -> None:
         ("<IE/>", 1),
         ("<FUNCTION/>", 0),
         ("<FUNCTION><IE/></FUNCTION>", 2),
-        ("<FUNCTION><OVER><IE/></OVER></FUNCTION>", 3),
+        ("<FUNCTION><OVER><IE/></OVER></FUNCTION>", 0),
+        ("<FUNCTION><OVER><SUM/></OVER></FUNCTION>", 2),
         ("<TOC.HD>5</TOC.HD><OP.MATH TYPE='NEW'/>", 2),
         ("<EXPR TYPE='NEW'>5</EXPR>", 1),
     ):
@@ -1432,6 +1664,33 @@ def test_two_files_of_one_name_in_different_folders() -> None:
     assert reading(body, [first, second]).absent_file == 1  # nobody can say which it is
 
 
+@pytest.mark.parametrize("given", ["v/b.xml", "b.xml", "../v/b.xml", "a/b.xml", "q/b.xml"])
+def test_a_name_with_its_folder(given: str) -> None:
+    """It says which of two files of one name it is, from the ZIP or from the file's folder."""
+    include = f'<INCL.ELEMENT FILEREF="{given}"/>'
+    act = f"<ACT>{article(1, alinea('Gas.') + include)}</ACT>"
+    coal, wood = "<TBL><P>Coal.</P></TBL>", "<TBL><P>Wood.</P></TBL>"
+    named = {
+        "v/b.xml": "v/b.xml",
+        "b.xml": "y/b.xml",
+        "../v/b.xml": "v/b.xml",
+        "a/b.xml": "y/a/b.xml",
+        "q/b.xml": "y/b.xml",
+    }
+    files = {"y/a.xml": act, named[given]: coal, "z/b.xml": wood}
+    included = second_reading._Names(
+        {name: text.encode() for name, text in files.items()}, math.inf
+    )
+    assert included.included(given, "y/a.xml") == named[given]
+
+
+def test_files_without_a_number_follow_their_names_and_not_their_folders() -> None:
+    act = f"<ACT>{article(1, alinea('Gas.'))}</ACT>"
+    coal = "<ANNEX><CONTENTS><P>Coal.</P></CONTENTS></ANNEX>"
+    shown = [Shown("art_1", "1", None, "Gas."), Shown("anx_1", "1", None, "Coal.")]
+    assert not reading(_in_folders({"z/a.xml": act, "b/b.xml": coal}), shown).differs
+
+
 def test_a_table_that_sets_articles_side_by_side() -> None:
     def cell(n: int, text: str) -> str:
         return f'<CELL COL="{n}">{article(1, alinea(text))}</CELL>'
@@ -1514,7 +1773,7 @@ def test_a_quotation_mark_whose_code_is_a_letter() -> None:
 # --- more files in one ZIP ------------------------------------------------------------- #
 
 
-def _act(files: dict[str, str]) -> bytes:
+def _act(files: Mapping[str, str | bytes]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         for name, text in files.items():
@@ -1546,6 +1805,235 @@ def test_the_annexes_stand_in_the_order_of_their_own_numbers() -> None:
 def test_another_act_of_the_same_issue_is_not_ours() -> None:
     other = _numbered("ACT", "0005", "<P>Peat.</P>")
     assert not reading(_act({"a.xml": ACT, "b.xml": FIRST, "c.xml": other}), OURS[:2]).differs
+
+
+def _moved(names: Mapping[str, str], *more: str) -> bytes:
+    """An annex with two files in it. `names` says in which file of the ZIP each one is."""
+    include = "".join(f'<INCL.ELEMENT FILEREF="{name}.xml"/>' for name in ("c", "d", *more))
+    title = "<TITLE><TI><P>ANNEX I</P></TI></TITLE>"
+    files = {
+        "a": ACT,
+        "b": _numbered("ANNEX", "0004.0001", f"{title}<CONTENTS>{include}</CONTENTS>"),
+        "c": _numbered("ANNEX", "0004.0001.0001", "<CONTENTS><P>Coal.</P></CONTENTS>"),
+        "d": _numbered("ANNEX", "0004.0001.0002", "<CONTENTS><P>Wood.</P></CONTENTS>"),
+    }
+    return _act({f"{names[name]}.xml": text for name, text in files.items()})
+
+
+IN_AN_ANNEX = [OURS[0], Shown("anx_I", "I", "ANNEX I", "Coal.\nWood.")]
+
+
+@pytest.mark.parametrize("places", ["abcd", "bcda", "cabd", "dcba", "acbd"])
+def test_names_that_are_on_the_wrong_files(places: str) -> None:
+    """Regulation (EU) 2015/864: the files' own numbers say which ones an annex includes."""
+    body = _moved(dict(zip("abcd", places, strict=True)))
+    assert not reading(body, IN_AN_ANNEX).differs
+    other = IN_AN_ANNEX[1]._replace(text="Wood.\nCoal.")
+    assert reading(body, [IN_AN_ANNEX[0], other]).order == 1
+
+
+def test_an_annex_that_includes_its_files_in_another_order_than_their_numbers() -> None:
+    """The names count, as they are all on files of this annex. But somebody has to look: one of
+    the annexes of some 12,000 is so, and two names can have changed places."""
+    body = _moved({"a": "a", "b": "b", "c": "d", "d": "c"})
+    other = IN_AN_ANNEX[1]._replace(text="Wood.\nCoal.")
+    found = reading(body, [IN_AN_ANNEX[0], other])
+    assert found.kinds == {"order": 1}
+    assert found.sample["order"].startswith("b.xml includes its parts in another order")
+
+
+def test_an_annex_of_another_act_with_its_parts_in_another_order() -> None:
+    names = "".join(f'<INCL.ELEMENT FILEREF="{name}.xml"/>' for name in "de")
+    files = {"a.xml": ACT, "b.xml": FIRST, "c.xml": _numbered("ANNEX", "0005.0001", names)}
+    files |= {"d.xml": _numbered("ANNEX", "0005.0001.0002", "<P>Peat.</P>")}
+    files |= {"e.xml": _numbered("ANNEX", "0005.0001.0001", "<P>Wood.</P>")}
+    assert not reading(_act(files), OURS[:2]).differs
+
+
+@pytest.mark.parametrize("names", ["abc", "cab"])
+def test_an_included_file_that_is_not_there_beside_one_that_is_listed(names: str) -> None:
+    """The listed one has the next number, and is another text: also when names are wrong."""
+    include = '<INCL.ELEMENT FILEREF="p.xml"/>'
+    title = "<TITLE><TI><P>ANNEX I</P></TI></TITLE><P>Gas.</P>"
+    listed = _numbered("ANNEX", "0004.0001.0001", "<P>Listed.</P>")
+    texts = (ACT, _numbered("ANNEX", "0004.0001", f"{title}{include}"), listed)
+    body = _act({f"{name}.xml": text for name, text in zip(names, texts, strict=True)})
+    shown = [*OURS[:2], Shown("anx_2", "2", None, "Listed.")]
+    found = reading(body, shown)
+    assert found.kinds == {"absent_file": 1}
+    assert found.sample["absent_file"] == "the ZIP names p.xml and does not hold it"
+
+
+def test_wrong_names_and_an_included_file_that_is_not_there() -> None:
+    """`x` is on the act and `p` on nothing. Two other files have the next numbers."""
+    include = "".join(f'<INCL.ELEMENT FILEREF="{name}.xml"/>' for name in "px")
+    files = {"x.xml": ACT, "a.xml": _numbered("ANNEX", "0004.0001", include)}
+    for n, name in enumerate("qr", start=1):
+        files[f"{name}.xml"] = _numbered("ANNEX", f"0004.0001.000{n}", "<P>Wood.</P>")
+    names = second_reading._Names({name: text.encode() for name, text in files.items()}, math.inf)
+    assert names.included("p.xml", "a.xml") is None
+    assert names.included("x.xml", "a.xml") == "x.xml"
+
+
+def _sheet(*listed: tuple[str, str]) -> str:
+    parts = "".join(
+        f'<DOC.SUB.PUB NO.SEQ="{number}"><REF.PHYS FILE="{name}" TYPE="DOC.XML"/></DOC.SUB.PUB>'
+        for number, name in listed
+    )
+    return f"<DOC><FMX>{parts}</FMX></DOC>"
+
+
+PARTS = ("0004", "0004.0001", "0004.0001.0001")
+PICTURE = "II*\x00" + "x" * 300
+
+
+@pytest.mark.parametrize(
+    ("listed", "names"),
+    [
+        ("abz", "bap"),  # its name is on the appendix, and the act and the annex have changed names
+        ("abz", "abp"),  # only its name, and that of the appendix is on nothing
+        ("abz", "baz"),  # its name is on a picture
+    ],
+)
+def test_a_listed_appendix_never_stands_in_for_an_included_file(listed: str, names: str) -> None:
+    """The annex includes `p.xml`, whose text is not in the ZIP."""
+    title = "<TITLE><TI><P>ANNEX I</P></TI></TITLE><P>Gas.</P>"
+    annex_i = _numbered("ANNEX", PARTS[1], f'{title}<INCL.ELEMENT FILEREF="p.xml"/>')
+    texts = (ACT, annex_i, _numbered("ANNEX", PARTS[2], "<P>Listed.</P>"))
+    files = {f"{name}.xml": text for name, text in zip(names, texts, strict=True)}
+    files["s.doc.xml"] = _sheet(*zip(PARTS, (f"{name}.xml" for name in listed), strict=True))
+    shown = [OURS[0], OURS[1]._replace(text="Gas.\nListed.")]
+    found = reading(_act({"p.xml": PICTURE, **files}), shown)
+    assert found.absent_file
+    assert found.sample["absent_file"] == "the ZIP names p.xml and does not hold it"
+
+
+@pytest.mark.parametrize(
+    ("name", "listed"),
+    [
+        ("q.tif", [(PARTS[2], "q.tif")]),  # the sheet itself gives the appendix a picture's name
+        ("q.doc.xml", [(PARTS[2], "q.doc.xml")]),  # or that of a sheet
+        ("q.xml", [(PARTS[2], "q.xml"), ("0004.0002", "p.xml")]),  # a text that is on a picture
+    ],
+)
+def test_one_odd_name_in_a_sheet_is_enough(name: str, listed: list[tuple[str, str]]) -> None:
+    """The act and the annex have their own names, and the annex includes `p.xml`, a picture."""
+    title = "<TITLE><TI><P>ANNEX I</P></TI></TITLE><P>Gas.</P>"
+    files = {
+        "a.xml": ACT,
+        "b.xml": _numbered("ANNEX", PARTS[1], f'{title}<INCL.ELEMENT FILEREF="p.xml"/>'),
+        name: _numbered("ANNEX", PARTS[2], "<P>Listed.</P>"),
+        "p.xml": PICTURE,
+        "s.doc.xml": _sheet((PARTS[0], "a.xml"), (PARTS[1], "b.xml"), *listed),
+    }
+    shown = [OURS[0], OURS[1]._replace(text="Gas.\nListed.")]
+    assert reading(_act(files), shown).absent_file
+
+
+def test_two_sheets_say_nothing_of_the_names() -> None:
+    """7 real ZIPs have more sheets than one. With wrong names the reader refuses such a ZIP."""
+    title = "<TITLE><TI><P>ANNEX I</P></TI></TITLE>"
+    files = {
+        "a.xml": ACT,
+        "b.xml": _numbered("ANNEX", PARTS[1], f'{title}<INCL.ELEMENT FILEREF="c.xml"/>'),
+        "c.xml": _numbered("ANNEX", PARTS[2], "<P>Gas.</P>"),
+        "s.doc.xml": _sheet((PARTS[0], "b.xml"), (PARTS[2], "c.xml")),
+    }
+    other = {"t.doc.xml": _sheet((PARTS[0], "a.xml"))}
+    assert reading(_act(files), OURS[:2]).absent_file
+    assert not reading(_act({**files, **other}), OURS[:2]).differs
+    with pytest.raises(ParseError, match="2 description sheets"):
+        shown_by_the_reader(_act({"x.xml": ACT, "y.xml": FIRST, **other, "s.doc.xml": _sheet()}))
+
+
+def test_with_right_names_two_files_can_have_one_number() -> None:
+    """24 real annexes include a file with the number of another one that the sheet lists."""
+    include = '<INCL.ELEMENT FILEREF="c.xml"/>'
+    title = "<TITLE><TI><P>ANNEX I</P></TI></TITLE>"
+    files = {
+        "a.xml": ACT,
+        "b.xml": _numbered("ANNEX", PARTS[1], f"{title}{include}"),
+        "c.xml": _numbered("ANNEX", PARTS[2], "<P>Coal.</P>"),
+        "d.xml": _numbered("ANNEX", PARTS[2], "<P>Wood.</P>"),
+        "s.doc.xml": _sheet((PARTS[0], "a.xml"), (PARTS[1], "b.xml"), (PARTS[2], "d.xml")),
+    }
+    shown = [OURS[0], OURS[1]._replace(text="Coal."), Shown("anx_2", "2", None, "Wood.")]
+    assert not reading(_act(files), shown).differs
+
+
+@pytest.mark.parametrize("last", ["0004.0001.0003", "0004.0003", "0005.0001.0003", ""])
+def test_parts_that_fall_beside_one_with_an_odd_number(last: str) -> None:
+    include = "".join(f'<INCL.ELEMENT FILEREF="{name}.xml"/>' for name in "cde")
+    title = "<TITLE><TI><P>ANNEX I</P></TI></TITLE>"
+    files = {"a.xml": ACT, "b.xml": _numbered("ANNEX", PARTS[1], f"{title}{include}")}
+    numbers = ("0004.0001.0002", "0004.0001.0001", last)
+    for name, number, word in zip("cde", numbers, ("Coal.", "Wood.", "Peat."), strict=True):
+        text = _numbered("ANNEX", number, f"<P>{word}</P>")
+        files[f"{name}.xml"] = text if number else f"<ANNEX><P>{word}</P></ANNEX>"
+    found = reading(_act(files), [OURS[0], OURS[1]._replace(text="Coal.\nWood.\nPeat.")])
+    assert found.kinds == {"order": 1}
+
+
+@pytest.mark.parametrize("numbers", ["12", "21"])
+def test_the_files_that_an_act_includes(numbers: str) -> None:
+    """They have numbers of one place more as well. In all real acts those rise."""
+    include = "".join(f'<INCL.ELEMENT FILEREF="{name}.xml"/>' for name in "cd")
+    terms = f"<ENACTING.TERMS>{article(1, alinea('Gas.') + include)}</ENACTING.TERMS>"
+    files = {"a.xml": _numbered("ACT", "0004", terms)}
+    for name, number, word in zip("cd", numbers, ("Coal.", "Wood."), strict=True):
+        files[f"{name}.xml"] = _numbered("ANNEX", f"0004.000{number}", f"<P>{word}</P>")
+    found = reading(_act(files), [Shown("art_1", "1", None, "Gas.\nCoal.\nWood.")])
+    assert found.kinds == ({} if numbers == "12" else {"order": 1})
+
+
+def test_the_name_of_an_included_file_is_on_a_picture() -> None:
+    """The file is there, under another name: its number says which one it is."""
+    body = io.BytesIO(_moved({"a": "a", "b": "b", "c": "c", "d": "e"}))
+    with zipfile.ZipFile(body, "a") as archive:
+        archive.writestr("d.xml", b"II*\x00" + bytes(range(256)))
+    assert not reading(body.getvalue(), IN_AN_ANNEX).differs
+
+
+def test_the_search_for_one_name_looks_at_the_clock() -> None:
+    names = second_reading._Names({"a.xml": ACT.encode()}, math.inf)
+    names._until = 0.0
+    with pytest.raises(second_reading.SecondReadingError, match="30 seconds"):
+        names.included("b.xml", "a.xml")
+
+
+def test_an_annex_that_names_thousands_of_files_takes_no_time() -> None:
+    """Names that are on no file of the annex, in a thousand annexes."""
+    include = "".join(f'<INCL.ELEMENT FILEREF="{n}.xml"/>' for n in range(1_000))
+    files = {f"a{n}.xml": _numbered("ANNEX", f"4.{n}", include).encode() for n in range(1, 1_200)}
+    took = processor_time(lambda: second_reading._Names(files, math.inf))
+    assert took < 5  # 0.5, and 20 when every number was sought again for each annex
+    with pytest.raises(second_reading.SecondReadingError, match="30 seconds"):
+        second_reading._Names(files, 0.0)
+
+
+def _name_in(number: str, *others: str) -> str | None:
+    """The file that `a`, with this number, calls `b`. The others are `b`, `c` and on."""
+    include = '<INCL.ELEMENT FILEREF="b.xml"/><INCL.ELEMENT FILEREF="c.xml"/>'
+    files = {"a.xml": _numbered("ANNEX", number, include)}
+    files |= {
+        f"{name}.xml": _numbered("ANNEX", n, "") for name, n in zip("bcdef", others, strict=False)
+    }
+    names = second_reading._Names({name: text.encode() for name, text in files.items()}, math.inf)
+    return names.included("b.xml", "a.xml")
+
+
+def test_only_a_number_for_each_file_says_more_than_the_names() -> None:
+    assert _name_in("4.1", "5.1", "5.2", "4.1.1", "4.1.2") == "d.xml"
+    assert _name_in("4.1", "5.1", "5.2", "4.1.1", "4.1.2", "4.1.1") == "b.xml", "two of one number"
+    assert _name_in("4.1", "5.1", "5.2", "4.1.1", "4.1.3") == "b.xml", "none for the second"
+    assert _name_in("4", "5.1", "5.2", "4.1", "4.2") == "b.xml", "those are the act's annexes"
+
+
+def test_names_on_the_wrong_files_and_not_a_number_for_each() -> None:
+    """Nothing says which file the third one is, so the names stay and the text differs."""
+    names = {"a": "b", "b": "c", "c": "d", "d": "a"}
+    with pytest.raises(second_reading.SecondReadingError, match="include each other"):
+        read_again(_moved(names, "e"), IN_AN_ANNEX, [])
 
 
 def test_a_file_that_another_one_includes_has_its_place_there() -> None:
@@ -1726,3 +2214,43 @@ def test_it_shares_no_code_with_the_reader() -> None:
     }
     assert used
     assert {name.partition(".")[0] for name in used} <= sys.stdlib_module_names
+
+
+JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x02\x01\x02X\x02X\x00\x00\xff\xe1\t\xa4"
+"""The first bytes of a picture in 22006A1229(04), French, version of 2012-06-18."""
+
+
+@pytest.mark.parametrize("name", ["map.tif", "map.xml", "map"])
+@pytest.mark.parametrize(
+    "first", [JPEG, b"GIF89a", b"\x89PNG\r\n\x1a\n", b"II*\x00", b"MM\x00*", b"%PDF-1.4"]
+)
+@pytest.mark.parametrize("chance", [b"<Z", b"<ANNEX>", b"<DOC>", b"<a"])
+def test_a_picture_with_a_tag_by_chance_is_no_text(first: bytes, name: str, chance: bytes) -> None:
+    """Six pictures of that file have `<` and a capital in their first 4,096 bytes."""
+    picture = first + bytes(2000) + chance + bytes(range(256)) * 20
+    found = reading(_act({"a.xml": ACT, "b.xml": FIRST, name: picture}), OURS[:2])
+    assert not found.differs
+
+
+@pytest.mark.parametrize(
+    "before", ["", "\n\n  ", "\ufeff", "\ufeff\r\n", '<?xml version="1.0"?>\n', "<!-- <Z -->"]
+)
+def test_what_can_stand_before_the_first_tag_of_a_text(before: str) -> None:
+    """The reader takes such a file for a text, so the second reading has to see it too."""
+    files = {"a.xml": ACT, "b.xml": before + FIRST}
+    assert not reading(_act(files), OURS[:2]).differs
+    changed = [OURS[0], OURS[1]._replace(text="Oil.")]
+    assert reading(_act(files), changed).missing
+
+
+def test_no_more_than_two_sheets_are_unpacked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One is used, and a second one says that none is. A ZIP can hold thousands of them."""
+    sheet = f"<DOC>{' ' * 20_000}</DOC>"
+    files = {"a.xml": ACT, "b.xml": FIRST, **{f"s{n}": sheet for n in range(50)}}
+    sheets: list[bytes] = []
+    assert len(list(second_reading._formex_files(_act(files), sheets))) == 2
+    assert [len(one) for one in sheets] == [len(sheet)] * 2
+    monkeypatch.setattr(second_reading, "_MAX_SHEET", 1000)
+    sheets.clear()
+    assert len(list(second_reading._formex_files(_act(files), sheets))) == 2
+    assert max(map(len, sheets)) == second_reading._HEAD + 1000

@@ -783,18 +783,18 @@ backfill or a correction, compares each text that it read with the file.
 
 The comparison goes **in order**: each article, recital, annex and note of the file beside ours, and the text around
 them, as one row of letters, figures and signs. The signs that count are a point, a comma or a colon between two
-figures, a dash in front of a figure or between a figure and a word of its line, and, everywhere, `%`, `‰`, `°`, `+`, `±`, `×`, `÷`, `=`, `≠`, `≈`, `<`, `>`, `≤`, `≥`, `√`, `/`, `^`, `_`, `∑`, `∏`, `∫`, `∆`, `∂`, `∞`, `∈`, `∃`, `∝`, `∼`, `~`, `≅`, `≡`, `≝`, `≪`, `≫`, `⩽`, `⩾`, `→`, `←`, `↑`, `↓`, `⇒`, `↔`, `●`, `○`, `□`, `■`, `☐`, `☑`, `☒`, `★`, `♂`, `♀`, `′`, `″`, `†`, `‡`, `§`, `&`, `*`, `#`, `@`, `№`, `®`, `©`, `™`, `¢`, `\`, `▌`, the signs
+figures, a dash in front of a figure, between a figure and a word of its line, or behind a figure at the end of a line, and, everywhere, `%`, `‰`, `°`, `+`, `±`, `×`, `÷`, `=`, `≠`, `≈`, `<`, `>`, `≤`, `≥`, `√`, `/`, `^`, `_`, `∑`, `∏`, `∫`, `∆`, `∂`, `∞`, `∈`, `∃`, `∝`, `∼`, `~`, `≅`, `≡`, `≝`, `≪`, `≫`, `⩽`, `⩾`, `→`, `←`, `↑`, `↓`, `⇒`, `↔`, `●`, `○`, `□`, `■`, `☐`, `☑`, `☒`, `★`, `♂`, `♀`, `′`, `″`, `†`, `‡`, `§`, `&`, `*`, `#`, `@`, `№`, `®`, `©`, `™`, `¢`, `\`, `▌`, the signs
 of the euro, pound, dollar and yen, and those of a font of its own (U+E000 to U+F8FF, such as boxes to tick). Any other sign does not count (see the end of this section). What cannot be placed is a difference. An alert gives the article and the words around the place, from the file and from our text.
 
 | It finds | Example |
 | --- | --- |
 | `missing`: words or figures in force in the file that we do not show | a paragraph is dropped |
 | `extra`: words or figures that we show and that are not in force in the file | text inside a deletion |
-| `order`: the same letters in another order, or an article, recital or annex with another number or path than the file gives it | 12 and 21; two paragraphs, lines or rows changed places; `art_5` as `art_50` |
+| `order`: the same letters in another order, or an article, recital or annex with another number or path than the file gives it | 12 and 21; two paragraphs, lines or rows changed places; `art_5` as `art_50`; an annex whose included files do not stand in the order of their own numbers, because two names can have changed places |
 | `deleted`: the line of an article, recital or annex that a later act deleted | it is left out, names another act, or has the old text under it; or the line stands where nobody deleted anything |
 | `signs`: the same letters with another sign | 12,5 and 125; 5 and −5 |
 | `rows`: a row of a table with a value that is not in its column | an empty cell is dropped |
-| `absent_file`: the ZIP includes a text by name and does not hold it, so our text lacks it | two annexes with only their titles. Only the source can mend it: report it there, then close it with `--right` and the reason |
+| `absent_file`: the ZIP includes a text by name and does not hold it, so our text lacks it. Where the names are on the wrong files, a text that the description sheet lists by itself never counts as the one that is meant | two annexes with only their titles. Only the source can mend it: report it there, then close it with `--right` and the reason |
 | `contradicts`: the title of an article and its hidden number (`IDENTIFIER`) disagree in the file itself | "Article 2" with the number 3; "Article 9 ter" with 9AA |
 | `other_number`: we give an annex or recital another number than its title has, by a rule of the reader | "ANNEX Ia" is `anx_2`, by its place; recital "27 bis" is 27, and one in bold has none |
 | unknown names: a kind of change or an element that no stored file had before | the EU adds a mark |
@@ -886,17 +886,21 @@ for it; a stop while the open texts are compared again leaves the run published 
 - XHTML files, and the other sources (`not_checked`; no key in the run's row);
 - a sign that is not in the list above: any bracket or quotation mark, a semicolon, a multiplication dot, a space
   between two words, and where a line ends. Of those in it, a point, comma or colon that is not between two figures
-  (also `.5` as `5`), and a dash with no figure beside it (`B − A`, a cell of a table with only a dash, the dash of a list)
-  or behind a figure at the end of a line, a cell or a text (`1994- | oil`, `From 2005 –`);
+  (also `.5` as `5`), and a dash with no figure beside it (`B − A`, a cell of a table with only a dash, the dash of a list);
+- a dash or minus that moves over the end of a line or cell (`5 − | 6` as `5 | −6`);
 - in which cell of a row a sign stands (`5 % | 7` as `5 | % 7`);
 - two articles with one number that have changed their paths (`art_5` and `art_5@2`);
 - the place of the text around the articles: it is compared as one text, also when it stands behind them all;
 - words of an article's title that we leave out (`Article 7 (new)` without `(new)`);
+- two annexes that the description sheet lists, each under the other's name, in a ZIP whose files do not state
+  their own numbers. Where they state them, the difference is `order`;
 - another number than the title has, when the article has no hidden number and its title a Roman one or more than one
-  (`Article IV`, `Articles 4 and 5`);
-- a heading of an annex that has no title of its own, when the words stand somewhere in it;
-- a heading that we made up from the end of the article's own title, when the article's text begins with the same words;
-- a sign that is lost in a heading, when the article's text begins with that heading;
+  (`Article IV`, `Articles 4 and 5`, `Article IV a`);
+- a listed text in the place of an included one that is not there, in a ZIP that has wrong names and more than one
+  description sheet: then no sheet says which texts are listed;
+- a hyphen that is a minus right behind the number in an article's title (`Article 7 -5 °C`): it is taken for the dash
+  between the number and the words, by the reader too. A real minus sign is compared;
+- a heading of an annex that has no title of its own, when its words stand somewhere in the annex, and a sign that is lost in it;
 - how a formula is built: its brackets, and what is above and below a line. An index and a power are compared;
 - whether a figure outside a formula is an index or a power, unless our text shows one in that article as such
   (`10^7`): then all of them are compared;

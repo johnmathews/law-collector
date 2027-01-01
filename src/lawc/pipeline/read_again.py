@@ -143,7 +143,7 @@ async def read_version_before(
 
 
 def _items(reader: ReadsStoredText, body: bytes) -> list[ProvisionItem]:
-    return [
+    items = [
         ProvisionItem.of(
             path=provision.path,
             ordinal=ordinal,
@@ -153,6 +153,10 @@ def _items(reader: ReadsStoredText, body: bytes) -> list[ProvisionItem]:
         )
         for ordinal, provision in enumerate(reader.stored_provisions(body))
     ]
+    if not items:  # `parse` refuses such a file: every provision would count as new
+        msg = "today's reader finds no text in it"
+        raise ValueError(msg)
+    return items
 
 
 async def _hashes(session: AsyncSession, expression_id: int) -> dict[str, str]:

@@ -390,6 +390,18 @@ async def test_a_file_that_cannot_be_read_again_hides_nothing(
     }
 
 
+async def test_a_second_reading_without_a_text_is_no_reading(harness: "PipelineHarness") -> None:
+    """Else each provision would count as put in by the law."""
+    harness.reads = ()
+    old = shown(harness, law(harness, 1, ("1", None, GONE)), ("1", None, "Oil may be sold."))
+
+    assert await announced(harness, old, law(harness, 2, ("1", None, GONE))) == [
+        (ChangeKind.MODIFIED, "art1", False)
+    ]
+    counts = harness.sinks[-1].stats()["read_again"]
+    assert (counts["unread"], counts["unclear"], counts["names"]) == (1, 0, ["A@1"])
+
+
 async def test_what_the_run_records(harness: "PipelineHarness") -> None:
     oil = ("1", None, "Oil may be sold.")
     same = law(harness, 1, oil)
