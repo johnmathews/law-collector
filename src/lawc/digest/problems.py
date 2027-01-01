@@ -803,8 +803,8 @@ class _Lack(StrEnum):
     """What is wrong with a law, as the title says it: now, and when it is over."""
 
     NEWER = "newer"
-    MAYBE = "maybe"
     ALL = "all"
+    MAYBE = "maybe"
 
     def words(self, count: int, *, over: bool) -> str:
         one = count == 1
@@ -818,20 +818,20 @@ class _Lack(StrEnum):
 
 
 def _lack(documents: Iterable[MissingDocument]) -> _Lack:
-    """Of a law in some languages, one that we have an older version of decides."""
-    kinds = set()
-    for document in documents:
-        # An earlier run listed a document that we have. That can be a change, or a wrong list.
-        maybe = document.newer and document.older and document.why is Why.NOT_LISTED
-        open_ = document.arrived is None
-        kinds.add(_Lack.MAYBE if maybe and open_ else _Lack.NEWER if document.newer else _Lack.ALL)
+    """Of a law in some languages, the one that we do not have decides, and of those one that is
+    newer than what we have."""
+    kinds = {
+        _Lack.MAYBE if document.held else _Lack.NEWER if document.newer else _Lack.ALL
+        for document in documents
+    }
     return next(kind for kind in _Lack if kind in kinds)
 
 
 def _documents(facts: Facts, names: dict[str, str]) -> list[Problem]:
     """The missing documents of a source are one problem, those of which we have an older version
-    another, and those that came a third. In it each law is one line, whatever number of versions
-    and languages of it are missing."""
+    another, those that we have and could not get again a third, and those that came apart from
+    these. In it each law is one line, whatever number of versions and languages of it are
+    missing."""
     laws: defaultdict[tuple[str, bool, str], list[MissingDocument]] = defaultdict(list)
     for document in sorted(facts.missing, key=lambda document: document.since, reverse=True):
         if document.arrived is None or document.arrived > facts.since:
@@ -881,84 +881,70 @@ def _day(day: date) -> str:
     return f"{day.day} {day:%B %Y}"
 
 
-def _language(code: str) -> str:
-    return _LANGUAGES.get(code, code)
-
-
 def _law(documents: list[MissingDocument]) -> About:
     """One law, and everything that we miss of it or got of it. Each sentence must be true for all
-    of these documents."""
+    of these documents. Where it is not, or the tables cannot tell, there is none."""
     first = documents[0]
     called = first.named or named(first.source, first.law or first.document)
     which, several = _which(documents)
-    if first.arrived is not None:
-        return About(called, f"we have {which or 'it'} now.")
     reasons = {document.why for document in documents}
     refused = all(why.refused for why in reasons)
+    held = all(document.held for document in documents)
+    if first.arrived is not None:
+        if not held:
+            return About(called, f"we have {which or 'it'} now.")
+        again = "read" if refused else "downloaded"
+        return About(called, f"{which} {'were' if several else 'was'} {again} again.".strip())
     why = first.why if len(reasons) == 1 else Why.UNREADABLE if refused else Why.UNKNOWN
-    said = [f"{which} {_SAID[why][several]}.".strip(), _comes(documents, several=several)]
-    if any(document.older for document in documents):
-        said.append("We still have the text from before.")
-    elif any(document.same_day for document in documents):
-        said.append("We have another text of that date.")
-    else:
+    it, they = ("them", "They") if several else ("it", "It")
+    if held:
+        again = "could not be read again" if refused else "could not be downloaded again"
+        failed = _SAID[why][several] if why is Why.NOT_LISTED else again
+        return About(called, f"{which} {failed}; {they.lower()} may have changed.".strip())
+    said = [f"{which} {_SAID[why][several]}.".strip()]
+    if not any(document.held for document in documents):
+        if refused:
+            until = f"until the portal changes {it} or our reader can take {it}"
+            said.append(f"{they} will not come {until}.")
+        elif all(document.asked for document in documents):
+            said.append(f"We ask for {it} again.")
         said.append(_what_we_have(documents))
     return About(called, " ".join(sentence for sentence in said if sentence))
 
 
-def _comes(documents: list[MissingDocument], *, several: bool) -> str:
-    """Whether a next run can bring them, as the runs work. Empty when that is not known."""
-    it, they = ("them", "They") if several else ("it", "It")
-    if all(document.why.refused for document in documents):
-        return f"{they} will not come until the portal changes {it} or our reader can take {it}."
-    days = max(document.days_asked for document in documents)
-    asked = not any(d.why.refused or d.why is Why.NOT_LISTED for d in documents)
-    if not asked or not days:
-        return ""
-    if all(document.given_up for document in documents):
-        gone = f"{they.lower()} will not come until the portal changes {it}"
-        return f"We no longer ask for {it}: {gone}."
-    if any(document.given_up for document in documents):
-        return ""
-    return f"We ask for {it} again for {days} days after the portal last changed {it}."
-
-
 def _what_we_have(documents: list[MissingDocument]) -> str:
-    """Up to when we have a law, in each of the languages that are missing."""
+    """Up to when we have a law, when that is the same day in each language that we have, and those
+    are all that are missing."""
     have = dict(documents[0].have)
     wanted = {document.language for document in documents if document.language}
-    ours = {code: start for code, start in have.items() if code in wanted} or have
-    if not ours:
+    starts = set(have.values())
+    if len(starts) != 1 or not wanted <= have.keys():
         return ""
-    starts = sorted(set(ours.values()))
-    if len(starts) == 1:
-        said = f"The newest version that we have is of {_day(starts[0])}."
-    elif len(ours) == 2:
-        parts = (f"up to {_day(start)} in {_language(code)}" for code, start in ours.items())
-        said = f"We have it {' and '.join(parts)}."
-    else:
-        said = (
-            f"The newest versions that we have are of {_day(starts[0])} to {_day(starts[-1])}, "
-            "depending on the language."
-        )
-    none = [_language(code) for code in sorted(wanted - have.keys())]
-    return f"{said} We have nothing in {_and(none)}." if none else said
+    (start,) = starts
+    missing = [document.version for document in documents if document.version]
+    # Of a second text of one day it would say that we have what is missing.
+    if start == max(missing, default=None):
+        return ""
+    return f"The newest version that we have is of {_day(start)}."
 
 
 def _which(documents: list[MissingDocument]) -> tuple[str, bool]:
-    """Which versions of a law, in which languages, and whether they are more than one."""
-    dates = sorted({document.version for document in documents if document.version is not None})
+    """Which versions of a law, in which languages, and whether they are more than one. Empty when
+    the day of one is not known."""
+    days = [document.version for document in documents if document.version is not None]
+    if len(days) < len(documents):
+        return "", False
+    dates = sorted(set(days))
     languages = sorted({document.language for document in documents if document.language})
     spoken = f" in {len(languages)} languages" if len(languages) > 1 else ""
     if len(languages) == 1 and documents[0].source not in DUTCH_ONLY:
-        spoken = f" in {_language(languages[0])}"
-    if len(dates) > 1:
-        return f"{len(dates):,} versions{spoken}, the newest of {_day(dates[-1])},", True
-    if dates and not any(document.older for document in documents):
-        return f"the version of {_day(dates[0])}{spoken}", False
-    # What was listed once and did not come back can be the same version, in a wrong list.
-    newer = any(document.older and document.why is not Why.NOT_LISTED for document in documents)
-    return f"a newer version{spoken}" if newer else "", False
+        spoken = f" in {_LANGUAGES.get(languages[0], languages[0])}"
+    # Two texts can start on one day.
+    twice = len({(document.version, document.language) for document in documents}) < len(documents)
+    if len(dates) > 1 or twice:
+        number = "some" if twice else f"{len(dates):,}"
+        return f"{number} versions{spoken}, the newest of {_day(dates[-1])},", True
+    return f"the version of {_day(dates[0])}{spoken}", False
 
 
 @dataclass(frozen=True, slots=True)

@@ -145,8 +145,9 @@ class MissingDocument:
     since: datetime
     why: Why
     arrived: datetime | None = None
-    older: bool = False
-    """We have the document, and only a newer version of it failed."""
+    held: bool = False
+    """We had the document when it failed. The portal listed it again, which does not say that its
+    text changed."""
     failed: datetime | None = None
     """The last time that it failed."""
     law: str = ""
@@ -157,15 +158,11 @@ class MissingDocument:
     version: date | None = None
     """When this version starts to apply, which can be a day to come."""
     newer: bool = False
-    """It is newer than what we have of the law: in its language, else in any."""
-    same_day: bool = False
-    """We have another text in its language that starts on the same day."""
+    """It is newer than what else we have of the law: in its language, else in any."""
     have: tuple[tuple[str, date], ...] = ()
     """The start of the newest version that we have of the law, per language."""
-    days_asked: int = 0
-    """So many days after its last change the daily runs ask the portal for it. 0: not known."""
-    given_up: bool = False
-    """Those days are over, as the last daily run shows."""
+    asked: bool = False
+    """The next daily run is sure to ask the portal for it again. False also when not known."""
 
 
 @dataclass(frozen=True, slots=True)

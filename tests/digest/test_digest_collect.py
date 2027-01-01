@@ -48,6 +48,7 @@ from lawc.digest.commands import lawc
 from lawc.digest.facts import SOME, Alerts, Facts, Why
 from lawc.digest.problems import problems
 from lawc.digest.view import build
+from lawc.fetch.fetcher import _spool_errors
 from lawc.pipeline.publish import release_run
 from lawc.pipeline.verdicts import CORRECTS
 from lawc.runs.close import CLOSED
@@ -514,7 +515,7 @@ async def test_the_documents_that_published_runs_could_not_collect(
     await _store(sessions, source_id, "v3", AT + HOUR, first)
     found = {document.document: document for document in (await _read(sessions, source)).missing}
     assert found.keys() == {"v1", "v2", "v3", "v4", "w9", "old"}
-    assert {name for name, document in found.items() if document.older} == {"old"}
+    assert {name for name, document in found.items() if document.held} == {"old"}
     assert {name for name, document in found.items() if document.why is Why.UNREADABLE} == {"v1"}
     assert {document.since for document in found.values()} == {AT - 28.4 * HOUR}
     arrived = {name: document.arrived for name, document in found.items() if document.arrived}
@@ -646,6 +647,15 @@ def test_the_readers_word_a_file_that_is_too_large_as_the_email_expects(
         assert _why("parse", f"ParseError: {error.value}") is Why.TOO_LARGE
 
 
+FULL_DISK = "no temporary file for the response body: [Errno 28] No space left on device"
+
+
+def test_the_fetch_layer_words_a_full_disk_as_the_email_expects() -> None:
+    with pytest.raises(Exception, match="No space left") as error, _spool_errors():
+        raise OSError(28, "No space left on device")
+    assert str(error.value) == FULL_DISK
+
+
 @pytest.mark.parametrize(
     ("stage", "reason", "why"),
     [
@@ -658,6 +668,7 @@ def test_the_readers_word_a_file_that_is_too_large_as_the_email_expects(
         ("too_large", "", Why.TOO_LARGE),
         ("fetch", "the body is over the 8 bytes limit", Why.TOO_LARGE),
         ("fetch", "fetch no_content for https://x.test/a: 204", Why.NOT_DELIVERED),
+        ("fetch", f"fetch error for https://x.test/a: {FULL_DISK}", Why.UNKNOWN),
         ("hash_mismatch", "", Why.UNKNOWN),
     ],
 )
@@ -683,7 +694,7 @@ async def test_a_newer_version_that_failed_is_missing_until_we_have_it(
                     )
                 )
         (document,) = (await _read(sessions, source)).missing
-        assert document.older
+        assert document.held and not document.newer
         return document.since, document.failed, document.arrived
 
     first = await _run(sessions, source_id, 220)
@@ -740,7 +751,7 @@ async def test_only_the_file_that_failed_brings_a_newer_version(
     fix = await _run(sessions, source_id, 10, kind=RunKind.BACKFILL, stats=stats[reads])
     await event(ChangeKind.MODIFIED, fix, AT - 9 * HOUR)
     (document,) = (await _read(sessions, source)).missing
-    assert document.older and document.arrived == (AT - 9 * HOUR if came else None)
+    assert document.held and document.arrived == (AT - 9 * HOUR if came else None)
 
 
 async def test_a_document_that_came_and_whose_newer_version_failed(
@@ -752,7 +763,7 @@ async def test_a_document_that_came_and_whose_newer_version_failed(
     assert (await _read(sessions, source)).missing == ()  # an email before this one told it
     await _run(sessions, source_id, 4.5, stats=failed, failed_count=1)
     (document,) = (await _read(sessions, source)).missing
-    assert (document.older, document.arrived) == (True, None)
+    assert (document.held, document.arrived) == (True, None)
     assert document.since == document.failed == AT - 4.4 * HOUR
 
 

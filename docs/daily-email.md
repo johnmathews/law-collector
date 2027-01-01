@@ -38,24 +38,30 @@ The email has a plain text copy that says the same. It loads nothing from anywhe
 "Staatscourant 2026, 46054". The name is a link to the portal's own page about it, since we have no page of our
 own. A law is one line, however many versions and languages of it are missing. The line says:
 
-- which version, and in how many languages;
+- which version, and in how many languages, when the day of each is known;
 - why we do not have it: too large for our reader, could not be read, not delivered by the portal, listed once and
   not since, or "could not be collected" for a fault of ours and for a reason that is not known;
-- whether it can still come (below), when that is known;
-- up to when we have the law, in the languages that are missing.
+- whether it can still come (below), when that is certain;
+- "The newest version that we have is of ...", when that is the same day in every language.
 
-The title says what is wrong. "A newer version of 1 document is missing" is right before and after the day that
-the version starts on. "1 document missing" is one of which we have no older version, and "may have changed" one
-that we have and that the portal listed once more, in a run that was not published.
+**A sentence is there only when it is true for all documents on the line.** Otherwise the line is shorter.
 
-| What happened | What the line says |
+| The title | When |
+| --- | --- |
+| "A newer version of 1 document is missing" | We have an older version. It is right before and after the day that the version starts on |
+| "1 document missing" | We have no older version, or do not know which of the two is newer |
+| "1 document may have changed" | We have the document itself, and could not download or read it again. Each run lists the last two days once more, so this says nothing about its text |
+
+| What happened to a document that we do not have | What the line says |
 | --- | --- |
 | The file came and we refused it | "It will not come until the portal changes it or our reader can take it" |
-| The download failed, and the daily runs still ask for it | "We ask for it again for 14 days after the portal last changed it": the EU's look-back. For the Dutch sources 3 days: a run starts 48 hours before the run of the day before |
-| The download failed, and the last run read all its days without it | "We no longer ask for it: it will not come until the portal changes it" |
+| The download failed, and the next daily run is sure to ask for it | "We ask for it again" |
+| Anything else | nothing |
 
-A run proves the last one only when it was published, went through the primary route and got all that it had to.
-For the EU its look-back must be complete too.
+The second needs proof (`_Next` in `collect.py`). Either it failed for the first time in the last run, and the next
+one starts from before that. Or it changed on a day that the next look-back reads (14 days, for the EU only), the
+last look-back was complete, and no run refused it. A run that took another route, got too little or was started
+from a later day proves nothing.
 
 No UUID can be read anywhere in the email. An EU act without a number is called that, and its id is only in the
 address behind the link, which the plain text leaves out. A command that needs such ids has `ID` in their place,
@@ -127,8 +133,8 @@ when it tells that one too.
 - **A source that is not collected daily** never needs the owner for a daily run that failed.
 - **A source that is switched off** has its open runs in the email of the next day only, also one that is held.
 - **Every missing document stays in** until it arrives. Those of a source are one problem, with a line for each of
-  ten laws and the number of the others. Laws of which we have an older version are a problem of their own: "not
-  up to date". There is no limit in days.
+  ten laws and the number of the others. Laws of which we have an older version are a problem of their own,
+  and so are those that we have and could not get again. There is no limit in days.
 - **What a backfill could not collect is not in the email.** It reads years at once. The API says for each law
   which versions are missing ([data model](data-model.md)).
 - **The period starts where the last email that was sent ended,** at least a day ago and at most seven. So a

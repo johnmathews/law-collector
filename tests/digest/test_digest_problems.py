@@ -611,14 +611,15 @@ def test_a_missing_document_stays_until_it_is_there() -> None:
 
 
 def test_a_newer_version_that_failed_has_a_line_of_its_own() -> None:
-    older = replace(_document("law-1", 4), older=True, newer=True)
+    day: dict[str, Any] = {"version": date(2026, 11, 1), "have": (("nl", date(2020, 1, 1)),)}
+    older = replace(_document("law-1", 4, **day), newer=True)
     found = problems(facts(missing=(older, _document("law-2", 5))))
     assert [(p.what, _lines(p), p.text) for p in found] == [
         (
             "a newer version of 1 document is missing",
             [
-                f"law-1: a newer version could not be read. {REFUSED} "
-                "We still have the text from before."
+                f"law-1: the version of 1 November 2026 could not be read. {REFUSED} "
+                "The newest version that we have is of 1 January 2020."
             ],
             "",
         ),
@@ -631,9 +632,55 @@ def test_a_newer_version_that_failed_has_a_line_of_its_own() -> None:
     came = replace(older, arrived=AT - HOUR)
     came_problem = only(facts(missing=(came,)))
     assert came_problem.what == "a newer version of 1 document was missing"
-    assert _lines(came_problem) == ["law-1: we have a newer version now."]
+    assert _lines(came_problem) == ["law-1: we have the version of 1 November 2026 now."]
     both = problems(facts(missing=(older, replace(older, document="law-3"))))
     assert [problem.what for problem in both] == ["newer versions of 2 documents are missing"]
+
+
+@pytest.mark.parametrize(
+    ("why", "says", "came"),
+    [
+        (Why.NOT_DELIVERED, "could not be downloaded again", "was downloaded again."),
+        (Why.UNKNOWN, "could not be downloaded again", "was downloaded again."),
+        (Why.UNREADABLE, "could not be read again", "was read again."),
+        (Why.TOO_LARGE, "could not be read again", "was read again."),
+        (
+            Why.NOT_LISTED,
+            "was listed by the portal once, and not since",
+            "was downloaded again.",
+        ),
+    ],
+)
+def test_of_a_document_that_we_have_little_is_known(why: Why, says: str, came: str) -> None:
+    """That it was listed again says nothing about its text."""
+    item = replace(_document("stcrt-1", 4, held=True, asked=True), why=why)
+    problem = only(facts(missing=(item,)))
+    assert problem.what == "1 document may have changed" and not problem.text
+    assert _lines(problem) == [f"stcrt-1: {says}; it may have changed."]
+    back = only(facts(missing=(replace(item, arrived=AT - HOUR),)))
+    assert back.resolved and _lines(back) == [f"stcrt-1: {came}"]
+
+
+def test_of_a_law_that_we_have_in_part_the_rest_is_missing() -> None:
+    law: dict[str, Any] = {"law": "law-1", "version": date(2026, 11, 1), "asked": True}
+    law["have"] = (("en", date(2026, 11, 1)),)
+    ours = replace(_document("a", 4, held=True, language="en", **law), why=Why.UNKNOWN)
+    other = replace(ours, document="b", language="de", held=False)
+    for documents in ((ours, other), (other, ours)):
+        problem = only(facts(missing=documents))
+        assert problem.what == "1 document missing"
+        assert _lines(problem) == [
+            "law-1: the version of 1 November 2026 in 2 languages could not be collected."
+        ]
+
+
+def test_a_day_is_named_only_when_all_have_one() -> None:
+    law: dict[str, Any] = {"law": "law-1"}
+    day = date(2026, 11, 1)
+    dated, undated = _document("a", 4, version=day, **law), _document("b", 4, **law)
+    assert _lines(only(facts(missing=(dated, undated)))) == [f"law-1: could not be read. {REFUSED}"]
+    (line,) = _lines(only(facts(missing=(dated, replace(dated, document="c")))))
+    assert line.startswith("law-1: some versions, the newest of 1 November 2026, could not be read")
 
 
 def test_a_law_is_one_line_in_all_its_languages_and_versions() -> None:
