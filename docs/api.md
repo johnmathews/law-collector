@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-18. **Last verified:** 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the API tests](../tests/api/) against Postgres 17; §8.1: [guides](../tests/api/test_api_guides.py); [sources that only keep copies](../tests/api/test_api_copied_sources.py)); 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 (§10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies; [the landing and route-table tests](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -48,12 +48,15 @@ and what to do.
 | `GET /v1/usage?days=30` | yes | no | the caller's quota and requests per day |
 | `GET /v1/openapi.json` | no | no | the OpenAPI 3.1 description |
 | `GET /` | no | no | the landing page, in English or Dutch, with links to the reference, the guides and the web app ([landing page](landing-page.md)) |
+| `GET /how-it-works` | no | no | the how-it-works page, in English or Dutch: what the service does and how it stays reliable, in plain words ([landing page](landing-page.md)) |
+| `GET /updates` | no | no | the updates page, in English or Dutch: how much Constanto holds and how fast it grows ([landing page §7](landing-page.md#7-the-updates-page)) |
 | `GET /docs` | no | no | the Scalar reference |
 | `GET /static/...` | no | no | the pages' files: Scalar and `docs.js` for `/docs`, and `landing/` for `/` |
 | `GET /guides/...` | no | no | the API guides, a static site ([section 8.1](#81-the-guides-at-guides)) |
 | `/app/api/...` | no (a session) | no | the web app's own endpoints, behind a session cookie; not in the OpenAPI description ([web app §8](web-app.md#8-the-appapi-endpoints)) |
 | `GET /app/...` | no | no | the subscriber web app, a single-page app ([web app §9](web-app.md#9-serving-the-web-app-at-app)) |
 | `GET /problems/{type}` | no | no | a page describing one error type |
+| `GET /readyz` | no | no | 200 when the API can do its work, 503 when the database or the worker does not answer (below) |
 | `GET /healthz`, `GET /metrics` | no | no | liveness for Compose, Prometheus metrics (on the metrics port; below) |
 
 - **Every `/v1` data endpoint needs a key.** Coverage (`/v1/jurisdictions`,
@@ -66,6 +69,20 @@ and what to do.
   answers 404 at `/metrics` on the app port, which the public hostname reaches, and
   serves the metrics on `LAWC_API_METRICS_PORT` (9102) instead (W18). Only the local
   stack (`LAWC_ENV=local`, published on 127.0.0.1) keeps them on the app port too.
+- **`/healthz` says that the process runs; `/readyz` says that it can answer** (W53,
+  [`readiness.py`](../src/lawc/api/readiness.py)). `/healthz` never asks the database, so it
+  stays 200 while every request hangs. Point an alert at `/readyz`, and leave Compose's
+  healthcheck on `/healthz`: restarting the API does not mend a database.
+  - **200** `{"status": "ok"}` when Postgres answers and the newest worker heartbeat is at
+    most 60 seconds old. Postgres can answer reads from memory while its disk hangs; the
+    heartbeat is a write every 10 seconds.
+  - **503** `{"status": "unavailable"}` otherwise. The reason goes only to the log, as
+    `not ready: ...`, when it changes; `ready again` follows.
+  - **It answers within about 5 seconds** whatever the database does: a check gets 4
+    seconds. One check runs at a time, on a connection of its own, and its result counts for
+    5 seconds. An outage costs one thread and one connection.
+  - **It is also 503 while the worker is down,** as during a deploy, and without a worker,
+    as when only `lawc api` runs. An alert should wait 5 minutes.
 - **`/v1/usage` is not counted,** so a client can check its usage at any time, even
   after its quota is used up.
 
@@ -236,7 +253,7 @@ never holds a stack trace, SQL or a secret.
   "type": "/problems/missing-api-key",
   "title": "API key missing",
   "status": 401,
-  "detail": "This request has no API key, so law-collector cannot tell who is calling. Send your key in the Authorization header: `Authorization: Bearer <your key>`. law-collector is in an invite-only beta: to get a key, ask the person who invited you to the beta.",
+  "detail": "This request has no API key, so Constanto cannot tell who is calling. Send your key in the Authorization header: `Authorization: Bearer <your key>`. Constanto is in an invite-only beta: to get a key, ask the person who invited you to the beta.",
   "instance": "/v1/sources"
 }
 ```
@@ -252,9 +269,9 @@ never holds a stack trace, SQL or a secret.
 ```
 
 **Why relative type URLs.** RFC 9457 wants a `type` to be a stable URI that, when
-opened, documents the problem. The product name and hostname are still open, so an
-absolute URL would change at launch and break clients that match on it. A relative
-URL is the same on every host and resolves to that host's `GET /problems/{type}` page.
+opened, documents the problem. The API answers at more than one address
+([brand §1.1](brand.md#11-the-name-and-the-taglines)), so an absolute URL would tie the
+clients that match on it to one of them. A relative URL is the same on every host and resolves to that host's `GET /problems/{type}` page.
 
 | Type | Status | When |
 | --- | --- | --- |
@@ -281,7 +298,7 @@ Each `detail` names what failed, why, and the next step.
 
 ## 6. Provenance
 
-Publishers disclaim accuracy, and law-collector is never the authentic source, so
+Every text comes from an official source, and customers must be able to show which, so
 every response that carries a document's data carries its provenance
 (`lawc.api.provenance.Provenance`):
 
@@ -293,8 +310,8 @@ every response that carries a document's data carries its provenance
 | `sha256` | the SHA-256 of the original bytes, kept in the raw snapshot store |
 | `licence` | the source's licence: `name` and `url` |
 | `attribution` | the text a client must show with the data |
-| `authoritative` | whether the source says this text has legal force (the Official Journal does; consolidations are for information only). Even when true, the API's copy is not the authentic version |
-| `authentic_url` | the authentic version, such as the Official Journal PDF, when there is one |
+| `authoritative` | whether the source gives its own publication legal force (the Official Journal does; consolidations are for information only). It describes the source's publication, not the API's copy |
+| `authentic_url` | the publication with legal force, such as the Official Journal PDF, when the source names one |
 | `integrity` | whether the bytes matched the hash the source declared for them: `verified`, `unverified` or `none` (below) |
 
 The first four, `authoritative`, `authentic_url` and `integrity` come from the
@@ -324,10 +341,10 @@ provision, both sides of a diff, each list item and each search hit. A change ev
 carries the provenance of the version it reports, except a `withdrawn` event, whose
 version is no longer served.
 
-**Not an official source.** `provenance` is how a response says so (F17): the
-`attribution` to show, `authoritative` (what the source says of its own text) and the
-link to the authentic publication. law-collector's copy is never the authentic one,
-even when `authoritative` is true.
+**How public text describes it.** `provenance` is how a response names its official source
+(F17). Customer-facing text presents that as a strength and carries no disclaimer (the
+owner's rule, 2027-01-01: [voice](../brand/design-system/project/voice.md#limits-and-disclaimers));
+legal exclusions belong in the terms of service.
 
 **The coverage endpoints carry no document provenance:** their data is
 law-collector's own description of its sources, not a document. `GET /v1/sources`
@@ -342,7 +359,10 @@ Section 7.1 describes law-collector's coverage; the rest serve the law it collec
 
 They read the registry (each source's `source.toml`), so a source appears as soon as
 its package exists, before its first run; `enabled: false` means it does not collect
-yet. Lists are wrapped as `{"data": [...]}`.
+yet. One that only keeps daily copies is left out
+([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)),
+until its copies are read and published (`read_copies = true`).
+Lists are wrapped as `{"data": [...]}`.
 
 - **`GET /v1/jurisdictions`:** each jurisdiction code, its name, and its sources' keys.
 - **`GET /v1/sources`:** key, name, jurisdiction, description, `enabled`, licence,
@@ -351,7 +371,7 @@ yet. Lists are wrapped as `{"data": [...]}`.
 
 | Member | The run it describes |
 | --- | --- |
-| `last_run` | the latest run, maybe still running |
+| `last_run` | the latest run that is made to publish, maybe still running |
 | `last_judged_run` | the latest run with a verdict |
 | `last_published_run` | the latest `publishable` run, by when it finished: the data clients see is from it (the rule `lawc.health.last_good_runs` uses) |
 
@@ -399,6 +419,23 @@ their response models in `lawc.api.schemas`.
   `Repository.unapplied_effects_of`). M1's sources declare none, so in M1 it is an
   empty list; UK sources (M2) fill it. A text with unapplied effects is not the law as
   it stands.
+- **Missing versions** (W75). The same answers carry `missing_versions`: versions that
+  law-collector knows of and does not have, so that an old text is never taken for the newest.
+  Each has its `language`, `valid_from`, `name` (a CELEX number, to find the text at the source)
+  and `reason`: `not_readable` (the file is too large or could not be read), `not_delivered` (the
+  source lists it and gave no file) or `not_collected` (law-collector has no record of trying it).
+
+  | Answer | Names |
+  | --- | --- |
+  | a work, a provision | every one in the language shown, newer than the version shown, that started by `as_of` |
+  | a list item, a search hit | the newest of those, by `in_force_on`, `as_of` or today |
+  | a diff | those of either side, each by its own date |
+  | a work's versions | every one of the work, in `lang` when given, future ones included; not one that starts on the same day as a version we have (the source may list a version under two ids) |
+
+  **An empty list means that law-collector knows of none, not that there is none.** A law without
+  any version here is not in the API at all. The rows are in `missing_version`
+  ([data model §6](data-model.md#6-change-withdrawal-and-quarantine)); they come with the work's
+  source in one query for every work of a response (`lawc.api.routes.works.works_out`).
 - **Every read has a time limit.** Each response is read in one read-only transaction
   (`lawc.api.routes.works.read_session`), whose database queries may run for 5 seconds
   each (`READ_STATEMENT_TIMEOUT_MS`: Postgres's `statement_timeout`, set for that
@@ -479,7 +516,8 @@ default 100). Filters, all optional and combined with AND:
 `q`, `in_force_on` and `lang` test one version: a work is kept when one of its
 versions passes all three.
 
-Each item of both is `{"work": {...}, "version": {...}, "unapplied_effects": [...]}`.
+Each item of both is `{"work": {...}, "version": {...}, "unapplied_effects": [...],
+"missing_versions": [...]}`.
 `version` is the one the work is listed by, so its title names the work: in `lang`
 when given; preferably valid on `in_force_on` (else today); then English, then by
 language code; and when none is valid on that date, the latest. It is null only for a
@@ -499,9 +537,11 @@ work with no version left to serve.
   "version": {"id": 3, "valid_from": "2026-12-05", "valid_to": null, "provenance": {...}},
   "provisions": [
     {"path": "/Artikel1", "number": "1", "heading": "Begripsomschrijving",
-     "text": "In deze regeling wordt verstaan onder: ...", "sha256": "5c0e..."}
+     "text": "In deze regeling wordt verstaan onder: ...", "sha256": "5c0e...",
+     "deleted_by": null}
   ],
-  "unapplied_effects": []
+  "unapplied_effects": [],
+  "missing_versions": []
 }
 ```
 
@@ -511,7 +551,8 @@ equal hashes mean equal text, so a client can tell what changed without comparin
 text.
 
 **`GET /v1/works/{id}/versions?lang=`** lists every version still served, by language,
-then validity start, then observation; with the work and its unapplied effects.
+then validity start, then observation; with the work, its unapplied effects and its missing
+versions.
 
 **`GET /v1/works/{id}/provisions/{path}?as_of=&lang=`** answers one provision of the
 version valid on `as_of`, with that version and the work. `{path}` is a provision's
@@ -538,7 +579,8 @@ one language, with the alignment the pipeline uses to emit change events
      "text": "...", "previous_text": "...", "similarity": null, "redline": "fine",
      "redline_html": "1 Begripsomschrijving\n... van de afdeling <del>operaties 2</del><ins>opsporing</ins> en ..."}
   ],
-  "unapplied_effects": []
+  "unapplied_effects": [],
+  "missing_versions": []
 }
 ```
 
@@ -606,6 +648,7 @@ inserted behind it. Only runs that passed their health checks publish events
 | `cursor` | where to continue: a `next_cursor`, or an event's `cursor` |
 | `start` | without `cursor`: `earliest` (default), the first event; or `latest`, the end of the feed (an empty page whose `next_cursor` follows only new events) |
 | `jurisdiction`, `source`, `type`, `work` | only events of works that match; `work` is a work's `id` |
+| `corrections` | `false` leaves out the events with `correction: true`; default `true` |
 | `limit` | events per page, 1 to 1,000, default 100 |
 
 **The cursor never repeats or skips an event, even while runs publish.** The database
@@ -627,6 +670,9 @@ filters.)
   each event's own `cursor` resumes the feed right after it (for example, after the
   last event a webhook delivered, W15). A cursor ahead of the feed (not issued by this
   deployment) gets a 422.
+- **Apply the events of one version together, removals first.** A path can go and be in use again in
+  one version, as when Article 5 becomes Article 4: the events come with the removals first, and a
+  `renumbered` one takes its text from `previous_path` in the version before.
 - **A withdrawn work** keeps only its `withdrawn` events in the feed, which tell
   clients to delete their copies: one for the work, and one for each version withdrawn
   before it. Its earlier events are no longer served
@@ -648,7 +694,8 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
               "valid_from": "2027-01-01"},
   "previous_version_id": 12,
   "provision": {"path": "/Artikel4", "number": "4", "previous_path": "/Artikel3",
-                "previous_number": "3", "text_changed": false, "similarity": 1.0},
+                "previous_number": "3", "text_changed": false, "similarity": 1.0,
+                "deleted_by": null, "deleted_since": null},
   "correction": false,
   "withdrawal": null,
   "provenance": {...}
@@ -660,17 +707,29 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
 | `kind`, `scope` | what happened, and to what: `work` (a new or withdrawn work), `expression` (a new or withdrawn language or version), `provision` |
 | `version` | the version the event is about: the new one, or the withdrawn one (its ids stay in the event; its text is no longer served) |
 | `previous_version_id` | the version it was compared with; equal to `version.id` for an in-place correction |
-| `provision` | provision events: `path`/`number` after the change (null for `removed`), `previous_path`/`previous_number` before it (null for `added`); `text_changed` and `similarity` for `renumbered` |
-| `correction` | the source corrected a version's text in place |
+| `provision` | provision events: `path`/`number` after the change (null for `removed`), `previous_path`/`previous_number` before it (null for `added`); `text_changed` and `similarity` for `renumbered`; `deleted_by` and `deleted_since` for a deletion (below) |
+| `correction` | the text was corrected and the law did not change: the source changed a version in place, or we read the same file better. The second can also come with a new version, for what was in the version before already |
 | `withdrawal` | for `withdrawn`: `reason`, `source_withdrawn` or `takedown` |
 | `provenance` | the version's provenance; null for `withdrawn` |
+
+**A deleted article** (`eu_cellar`, [§5](sources/eu-cellar.md#5-from-a-formex-or-xhtml-file-to-a-document))
+keeps its path and number, and its text says which act deleted it. So its event is `modified`, with:
+
+- `deleted_by`: the act's number in the source, such as the CELEX number `32025D1096`; null
+  when the source does not name the act. The
+  provision itself has it too, in every version from then on (§7.2).
+- `deleted_since`: the start of the first version with the deletion. It is null when that cannot
+  be told: we do not have the version just before it, one between the two is known to be missing or
+  was withdrawn, or the one before was not read for deletions. It is worked out for each request, so it can
+  appear later.
 
 ### 7.7 Publications: `GET /v1/publications?date=`
 
 The versions an official gazette published on `date` (`published_on`), such as one
 day's Staatsblad, Staatscourant and parliamentary papers (`nl_op`), by version id,
 paged (up to 1,000, default 100). Filters: `source`, `jurisdiction`, `type`, `lang`.
-Each item is `{"work": {...}, "version": {...}, "unapplied_effects": [...]}`, where
+Each item is `{"work": {...}, "version": {...}, "unapplied_effects": [...],
+"missing_versions": [...]}`, where
 `version` is the published one. Consolidations (`nl_bwb`) have no publication date, so
 they never appear here.
 
@@ -727,7 +786,7 @@ jurisdiction), one hit per provision, best first. Filters: `lang`, `jurisdiction
 
 Each hit: `work`, `version`, `provision` (`path`, `number`, `heading`), `as_of`,
 `snippet`, `snippet_html`, `rank`, `url` (the provision's endpoint, as of the same
-date) and `unapplied_effects`.
+date), `unapplied_effects` and `missing_versions`.
 
 Languages without a Postgres stemmer (nine EU languages) match words only exactly
 (F21). M1's full-text languages (nl, en, de, fr) all have one.
@@ -777,7 +836,8 @@ The API guides are a static site built by Zensical from `docs-site/`
 
 - **Build:** `uv run python docs-site/build.py` writes the site to
   `src/lawc/api/guides/` (git-ignored). It generates each source's coverage page from
-  its `source.toml`, runs `zensical build --strict`, and fails (exit 1) if a registered
+  its `source.toml`, puts the updates page's figures and portals chart on the coverage page
+  ([landing page §7](landing-page.md#7-the-updates-page)), runs `zensical build --strict`, and fails (exit 1) if a registered
   source lacks its page, licence or attribution, or a page loads a file from another
   host. It moves every inline script the theme writes into a file under
   `assets/javascripts/inline/`, named by its SHA-256, and fails on an inline script it
@@ -787,6 +847,13 @@ The API guides are a static site built by Zensical from `docs-site/`
   `/guides/`). Every file gets a Content-Security-Policy that allows only this origin,
   so no inline script runs (`script-src 'self'`; styles may be inline), plus `nosniff` and
   `Cache-Control: no-cache`. A missing page is a `404 not-found` problem.
+- **Addresses:** a page is at `/guides/<page>/`, such as `/guides/provenance/`; without the
+  last slash it redirects there (307). The `.html` addresses used before 2027-01-01
+  redirect too (301), so old links keep working. Each redirect names no host or scheme and
+  keeps the query.
+- **Look:** the theme's own, with system fonts. `docs-site/docs/assets/guides.css` holds our
+  one change to it: a darker blue for the current page in the menu, as the theme's is too
+  light to read (3.75:1, now 6.06:1). A test measures it in the built styles.
 - **Without a build** (a fresh checkout), the API still starts, and every `/guides`
   path answers `404 not-found` with a detail that says how to build the guides.
 - **Tests:** `tests/api/test_api_guides.py` builds the real site and checks the
@@ -843,6 +910,8 @@ Inside Compose, `docker compose exec api python -m lawc keys demo` does the same
 | --- | --- | --- |
 | `lawc_api_requests_total` | `outcome` (`served`, `throttled`) | requests with an accepted key |
 | `lawc_api_auth_failures_total` | `problem` (the 401 type) | refused keys |
+| `lawc_http_requests_total` | `surface`, `answer` (`2xx` to `5xx`) | every request, with a key or not; each counter starts at 0 ([health §7.4](health.md#74-the-machine-the-database-and-the-job-queue)) |
+| `lawc_http_request_duration_seconds` | `surface` | the time to the end of each answer |
 
 No metric carries a key or a prefix. Logs name a key by its prefix only; the secret is
 never logged, and never reaches the database. A refused key, a 429 and every 500
@@ -879,6 +948,12 @@ never logged, and never reaches the database. A refused key, a 429 and every 500
 
 ## 12. Verification
 
+On 2026-12-21, for the landing pages at `/` and `/how-it-works` only, with
+`LAWC_REQUIRE_STACK=1 uv run pytest tests/api/test_api_landing.py tests/api/test_api_docs.py`
+(79 passed): both pages in each language, their headers and HEAD, no inline script or
+style and nothing from another host, and every `/v1` route needing a key while the public
+set (now with `/how-it-works`) needs none.
+
 Verified on 2026-12-17 against Postgres 17 in the local stack (593 passed) with
 `LAWC_REQUIRE_STACK=1 uv run pytest tests/api tests/db tests/test_roles.py tests/webhooks`.
 
@@ -908,6 +983,7 @@ failing before its fix:
 | search serves the first 1,000 hits; the cursor past them is a 422 | `test_search.py::test_search_serves_the_first_hits_and_refuses_a_cursor_past_them` |
 | a query past the time limit is `503 query-timeout`, not a 500; the limit holds for the read's transaction only | `test_search.py::test_a_search_past_the_time_limit_is_a_503_problem_not_a_500`, `test_works.py::test_every_read_has_a_statement_timeout_and_a_cancelled_query_is_a_problem` |
 | a page of works reads its unapplied effects in one query, the same effects `Repository.unapplied_effects_of` reads | `test_works.py::test_a_page_of_works_reads_its_unapplied_effects_in_one_query` |
+| an answer names the newer versions we do not have, in its language and by its date only; a list and a search read them in one query | `test_read_missing_versions.py` |
 
 `test_read_openapi.py` checks that every law endpoint has a response model and its
 problem responses in the OpenAPI description.

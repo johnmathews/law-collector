@@ -7,8 +7,10 @@ format of publications delivered through the LVBB (docs/sources/nl-op.md §5). T
 fixtures of the invented cases hold made-up names; their `note` says so.
 
 Drift detection is how the service notices a format change, so every file must name what
-it is: a file that declares nothing is accepted only as a recognised insolvency list, and
-anything else counts as drift under `<none>` (attempt 2 of W31).
+it is: a file that declares nothing is accepted as a recognised insolvency list, and a file
+that is only partly one counts as drift under `<none>` (attempt 2 of W31). Since W43 any
+other `officiele-publicatie` that declares nothing has a name of its own
+(`test_op_w43_shapes.py`).
 """
 
 from datetime import date
@@ -28,6 +30,7 @@ from lawc.runs.service import _Tally
 
 STOP_NOTICE = "stop-uitlevering/1.2.0/Kennisgeving-1.3.0"
 STOP_REGULATION = "stop-uitlevering/1.2.0/BesluitKlassiek"
+STOP_COMPACT = "stop-uitlevering/1.2.0/BesluitCompact"
 INSOLVENCY = "op-undeclared/stcrt-insolventies"
 UNDECLARED = "<none>"
 INSOLVENCY_RUBRIEK = "faillissement, surseance van betaling of schuldsanering"
@@ -104,6 +107,7 @@ def test_the_sniff_names_stop_by_its_text_model_and_an_insolvency_list_by_its_ki
 ) -> None:
     assert sniff(nl_op, golden(nl_op, "stcrt_stop_kennisgeving")) == STOP_NOTICE
     assert sniff(nl_op, golden(nl_op, "stcrt_stop_regeling")) == STOP_REGULATION
+    assert sniff(nl_op, golden(nl_op, "stcrt_stop_compact")) == STOP_COMPACT
     assert sniff(nl_op, golden(nl_op, "stcrt_insolventies")) == INSOLVENCY
     assert sniff(nl_op, golden(nl_op, "stcrt_oproeping_exploot")) == (
         "oproepingen_schema_hoofdstroom/2014-04-22"
@@ -358,6 +362,88 @@ def test_a_recorded_stop_regulation_has_its_articles(nl_op: RegisteredSource) ->
     ]
 
 
+def test_a_stop_besluit_compact_has_its_articles_between_the_preamble_and_the_closing(
+    nl_op: RegisteredSource,
+) -> None:
+    """`stcrt-2026-45465`, the file that quarantined the backfill probe of 2026-12-17
+    (W39): a draft project decision whose text model is `BesluitCompact`. Its parts sit
+    directly under the text model, without `BesluitKlassiek`'s `RegelingKlassiek`."""
+    document = parse(nl_op, "stcrt_stop_compact")
+    assert document.expression.schema_version == STOP_COMPACT
+    assert document.expression.source_format == "stop-xml"
+    assert document.work.native_id == "stcrt-2026-45465"
+    assert document.work.type == "staatscourant"
+    assert document.expression.title == "Ontwerp-Projectbesluit KRW IJssel, maatregelen Fraterwaard"
+    assert document.expression.published_on == date(2026, 12, 17)
+    # The amending article (WijzigArtikel) and the article are units, as in BesluitKlassiek.
+    assert [(p.path, p.number) for p in document.provisions] == [
+        ("tekst-1", None),
+        ("artikel-1", "1"),
+        ("artikel-2", "2"),
+        ("tekst-2", None),
+    ]
+    assert all(p.text.strip() for p in document.provisions)
+    assert lines(document, "tekst-1") == [
+        "Ontwerp-Projectbesluit KRW IJssel, maatregelen Fraterwaard",
+        "De Minister van Infrastructuur en Waterstaat,",
+        "Besluit:",
+    ]
+    assert lines(document, "artikel-1")[0].startswith(
+        "Op grond van artikel 5.44, eerste lid van de Omgevingswet wordt het Projectbesluit"
+    )
+    assert lines(document, "artikel-2") == [
+        "Het projectbesluit treedt in werking 4 weken na de dag van bekendmaking."
+    ]
+
+
+def test_a_besluit_compact_keeps_its_annex_and_motivation_after_the_closing(
+    nl_op: RegisteredSource,
+) -> None:
+    """The annex (`WijzigBijlage`) and the motivation (`Motivering`) follow the closing in
+    one block, as `BesluitKlassiek`'s explanatory note (`Toelichting`) does: a STOP
+    `Divisie` is not a unit, so neither is split."""
+    document = parse(nl_op, "stcrt_stop_compact")
+    text = lines(document, "tekst-2")
+    assert text[:4] == [
+        "Aldus besloten op [datum],",
+        "De Minister van Infrastructuur en Waterstaat",
+        "Namens deze de (waarnemend) hoofdingenieur-directeur Rijkswaterstaat Oost-Nederland,",
+        "Mevrouw mr. X. Voorbeeld",  # the fixture's placeholder for the signing official
+    ]
+    annex, motivation = text.index("Bijlage"), text.index("Besluit Motivering")
+    assert annex < text.index("1. Projectbesluit en projectgebied") < motivation
+    assert motivation < text.index("1. Inleiding") < text.index("2.2. Mer-beoordeling")
+    assert text[-1].startswith("Voorafgaand aan het vaststellen van het projectbesluit")
+    assert not [p for p in document.provisions if p.path.startswith("divisie")]
+    assert "Staatscourant" not in text  # the masthead (Bladaanduiding) is left out
+
+
+@pytest.mark.parametrize("element", ["strong", "ExtIoRef"])
+def test_stop_inline_emphasis_and_references_continue_their_line(
+    nl_op: RegisteredSource, element: str
+) -> None:
+    """`<strong>` opens each list item of the annex; it, like a reference to an
+    information object (`ExtIoRef`), is part of its sentence, not a line of its own."""
+    raw = golden(nl_op, "stcrt_stop_compact")
+    body = raw.body.replace(
+        b"<strong>Aanleg van een strang. </strong>",
+        f'<{element} ref="x">Aanleg van een strang. </{element}>'.encode(),
+    )
+    document = parse_publication(
+        stop_snapshot(nl_op, body, case="stcrt_stop_compact"),
+        schema_versions=nl_op.config.schema_versions,
+    )
+    text = lines(document, "tekst-2")
+    assert (
+        "Aanleg van een strang. Er wordt een strang (eenzijdig aangetakte watergang) gegraven."
+        in text
+    )
+    assert (
+        "Aanleg van een instroomopening. De strang is bereikbaar via een automatisch regelbaar "
+        "inlaatwerk in de zomerkade, bestaande uit een duiker."
+    ) in text
+
+
 def _stop(body: str, version: str | None = "1.2.0") -> bytes:
     attribute = "" if version is None else f'schemaversie="{version}" '
     return (
@@ -408,11 +494,14 @@ _REGULATION = f"""<OfficielePublicatie {_TEXT}><Staatscourant>
 </Toelichting></BesluitKlassiek></Staatscourant></OfficielePublicatie>"""
 
 
-def stop_snapshot(nl_op: RegisteredSource, body: bytes) -> RawSnapshot:
-    """`body` under the reference (and metadata record) of the STOP notice fixture."""
-    notice = golden(nl_op, "stcrt_stop_kennisgeving")
+def stop_snapshot(
+    nl_op: RegisteredSource, body: bytes, *, case: str = "stcrt_stop_kennisgeving"
+) -> RawSnapshot:
+    """`body` under the reference (and metadata record) of a STOP fixture, by default the
+    notice."""
+    fixture = golden(nl_op, case)
     return RawSnapshot.from_bytes(
-        notice.ref, body, source_url=notice.source_url, retrieved_at=notice.retrieved_at
+        fixture.ref, body, source_url=fixture.source_url, retrieved_at=fixture.retrieved_at
     )
 
 
@@ -450,6 +539,71 @@ def test_a_stop_regulation_has_its_articles_between_the_preamble_and_the_closing
     ]
 
 
+# An invented BesluitCompact whose annex (WijzigBijlage) carries a regulation with
+# articles, not free text: the shape of an amendment decision. The annex's articles 1 and
+# 2 repeat the decision's own numbers; its article 3 does not.
+_COMPACT_WITH_ARTICLES = f"""<OfficielePublicatie {_TEXT}><Staatscourant>
+<Bladaanduiding><Titelregel>Staatscourant</Titelregel></Bladaanduiding>
+<BesluitCompact>
+<RegelingOpschrift><Al>Besluit tot vaststelling van de Voorbeeldregeling</Al></RegelingOpschrift>
+<Aanhef><Al>De Minister,</Al><Al>Besluit:</Al></Aanhef>
+<Lichaam>
+<WijzigArtikel><Kop><Label>Artikel</Label><Nummer>1</Nummer></Kop>
+<Wat>De Voorbeeldregeling wordt vastgesteld zoals in Bijlage A is opgenomen.</Wat>
+</WijzigArtikel>
+<Artikel><Kop><Label>Artikel</Label><Nummer>2</Nummer></Kop>
+<Inhoud><Al>Dit besluit treedt in werking op 1 januari 2027.</Al></Inhoud></Artikel>
+</Lichaam>
+<Sluiting><Al>Aldus besloten,</Al></Sluiting>
+<WijzigBijlage><Kop><Label>Bijlage</Label><Nummer>A</Nummer></Kop>
+<RegelingCompact>
+<RegelingOpschrift><Al>Voorbeeldregeling</Al></RegelingOpschrift>
+<Lichaam>
+<Artikel><Kop><Label>Artikel</Label><Nummer>1</Nummer><Opschrift>Begrippen</Opschrift></Kop>
+<Inhoud><Al>In deze regeling wordt verstaan onder voorbeeld: een voorbeeld.</Al></Inhoud></Artikel>
+<Artikel><Kop><Label>Artikel</Label><Nummer>2</Nummer></Kop>
+<Inhoud><Al>Een voorbeeld is verplicht.</Al></Inhoud></Artikel>
+<Artikel><Kop><Label>Artikel</Label><Nummer>3</Nummer></Kop>
+<Inhoud><Al>Deze regeling wordt aangehaald als: Voorbeeldregeling.</Al></Inhoud></Artikel>
+</Lichaam>
+</RegelingCompact>
+</WijzigBijlage>
+<Motivering><Kop><Opschrift>Motivering</Opschrift></Kop>
+<Divisie><Kop><Nummer>1.</Nummer><Opschrift>Inleiding</Opschrift></Kop>
+<Divisietekst><Inhoud><Al>Dit besluit dient als voorbeeld.</Al></Inhoud></Divisietekst></Divisie>
+</Motivering>
+</BesluitCompact></Staatscourant></OfficielePublicatie>"""
+
+
+def test_a_besluit_compact_annex_with_articles_makes_them_units_after_the_decisions_own(
+    nl_op: RegisteredSource,
+) -> None:
+    """Only a free-text annex (`RegelingVrijetekst`) stays in the closing block. An annex
+    that carries a regulation with articles splits the closing block: each of its
+    articles is a unit between the decision's own articles and the motivation, keyed by
+    position (`artikel@<n>`) where its number repeats one already taken."""
+    raw = stop_snapshot(nl_op, _stop(_COMPACT_WITH_ARTICLES), case="stcrt_stop_compact")
+    document = parse_publication(raw, schema_versions=(STOP_COMPACT,))
+    assert [(p.path, p.number, p.heading) for p in document.provisions] == [
+        ("tekst-1", None, None),
+        ("artikel-1", "1", None),
+        ("artikel-2", "2", None),
+        ("tekst-2", None, None),
+        ("artikel@3", "1", "Begrippen"),
+        ("artikel@4", "2", None),
+        ("artikel-3", "3", None),
+        ("tekst-3", None, None),
+    ]
+    # A heading number without a title prefixes the next line, as everywhere.
+    assert lines(document, "tekst-2") == ["Aldus besloten,", "Bijlage", "A Voorbeeldregeling"]
+    assert lines(document, "artikel@4") == ["Een voorbeeld is verplicht."]
+    assert lines(document, "tekst-3") == [
+        "Motivering",
+        "1. Inleiding",
+        "Dit besluit dient als voorbeeld.",
+    ]
+
+
 @pytest.mark.parametrize(
     ("version", "name"),
     [
@@ -468,28 +622,54 @@ def test_an_undeclared_or_missing_stop_version_is_drift_and_refused(
 
 
 @pytest.mark.parametrize(
-    ("old", "new", "name"),
+    ("replacements", "name"),
     [
         # Another version of the text model under the same delivery version.
         (
-            b'<Kennisgeving schemaversie="1.3.0">',
-            b'<Kennisgeving schemaversie="9.9.9">',
+            [(b'<Kennisgeving schemaversie="1.3.0">', b'<Kennisgeving schemaversie="9.9.9">')],
             "stop-uitlevering/1.2.0/Kennisgeving-9.9.9",
         ),
+        # Another text model, with a version and without one. (An unversioned Kennisgeving
+        # is declared since backfill run 20, W40, so an unknown model stands in for it.)
         (
-            b'<Kennisgeving schemaversie="1.3.0">',
-            b"<Kennisgeving>",
-            "stop-uitlevering/1.2.0/Kennisgeving",
+            [(b"Kennisgeving", b"BesluitOnbekend")],
+            "stop-uitlevering/1.2.0/BesluitOnbekend-1.3.0",
         ),
-        # Another text model.
-        (b"Kennisgeving", b"BesluitCompact", "stop-uitlevering/1.2.0/BesluitCompact-1.3.0"),
+        (
+            [(b' schemaversie="1.3.0"', b""), (b"Kennisgeving", b"MededelingOnbekend")],
+            "stop-uitlevering/1.2.0/MededelingOnbekend",
+        ),
     ],
 )
 def test_an_unknown_stop_text_model_is_drift_and_refused(
-    nl_op: RegisteredSource, old: bytes, new: bytes, name: str
+    nl_op: RegisteredSource, replacements: list[tuple[bytes, bytes]], name: str
 ) -> None:
-    notice = golden(nl_op, "stcrt_stop_kennisgeving")
-    raw = stop_snapshot(nl_op, notice.body.replace(old, new))
+    body = golden(nl_op, "stcrt_stop_kennisgeving").body
+    for old, new in replacements:
+        body = body.replace(old, new)
+    raw = stop_snapshot(nl_op, body)
+    assert sniff(nl_op, raw) == name
+    assert name not in nl_op.config.schema_versions
+    with pytest.raises(ParseError, match=f"declares the schema '{name}'"):
+        parse_publication(raw, schema_versions=nl_op.config.schema_versions)
+
+
+@pytest.mark.parametrize(
+    ("new", "name"),
+    [
+        # A made-up text model in the shape of BesluitCompact.
+        (b"BesluitOnbekend", "stop-uitlevering/1.2.0/BesluitOnbekend"),
+        # A version on BesluitCompact other than the declared 1.3.0 (W40).
+        (b'BesluitCompact schemaversie="9.9.9"', "stop-uitlevering/1.2.0/BesluitCompact-9.9.9"),
+    ],
+)
+def test_a_text_model_beside_besluit_compact_is_still_drift_and_refused(
+    nl_op: RegisteredSource, new: bytes, name: str
+) -> None:
+    compact = golden(nl_op, "stcrt_stop_compact")
+    body = compact.body.replace(b"<BesluitCompact>", b"<" + new + b">", 1)
+    body = body.replace(b"</BesluitCompact>", b"</" + new.split()[0] + b">", 1)
+    raw = stop_snapshot(nl_op, body, case="stcrt_stop_compact")
     assert sniff(nl_op, raw) == name
     assert name not in nl_op.config.schema_versions
     with pytest.raises(ParseError, match=f"declares the schema '{name}'"):
@@ -532,7 +712,8 @@ def test_an_element_marked_as_inserted_is_read_as_text(nl_op: RegisteredSource) 
 @pytest.mark.parametrize("element", ["VerwijderdeTekst", "NieuweTekst"])
 def test_renvooi_text_is_refused(nl_op: RegisteredSource, element: str) -> None:
     """An amendment in renvooi shows deleted and inserted words in place. Read as plain
-    text, the deleted words would sit beside the new ones; no sample has been read."""
+    text, the deleted words would sit beside the new ones. Backfill run 20 brought ten
+    real samples (W40); they stay refused until a unit reads renvooi."""
     marked = _REGULATION.replace(
         "<Al>eerste;</Al>", f"<Al>eerste <{element}>woord</{element}>;</Al>"
     )

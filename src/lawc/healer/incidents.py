@@ -464,8 +464,11 @@ class IncidentTracker:
         incident, unless a live session is investigating it (the incident is returned as
         it is); a stale one (`is_stale`) is moved to `unhealed` first, then heals. A
         decision with `open_incident` opens one, or joins the active one. Anything else
-        changes nothing and returns None.
+        changes nothing and returns None: also a run that published and got too little
+        (`decision.short`), which says nothing about what it did not get.
         """
+        if decision.verdict is RunVerdict.PUBLISHABLE and decision.short:
+            return None
         if decision.verdict is RunVerdict.PUBLISHABLE:
             active = await self.store.active_for(decision.source_key)
             if active is None:

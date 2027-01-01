@@ -17,6 +17,7 @@ W15 builds webhook payloads with `events_out` and matches subscriptions with
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import Depends, Query
@@ -24,6 +25,7 @@ from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lawc.api.auth import ApiContext, api_context
+from lawc.api.deletions import deleted_since
 from lawc.api.metering import metered_router
 from lawc.api.routes.works import (
     READ_PROBLEMS,
@@ -68,6 +70,7 @@ class ChangeFilters:
     source: str | None = None
     work_type: str | None = None
     work_id: int | None = None
+    corrections: bool = True
 
     def conditions(self) -> list[ColumnElement[bool]]:
         """The filters as conditions on `work` and `source`."""
@@ -80,6 +83,9 @@ class ChangeFilters:
             found.append(db.Work.type == self.work_type)
         if self.work_id is not None:
             found.append(db.ChangeEvent.work_id == self.work_id)
+        if not self.corrections:
+            correction = db.ChangeEvent.details["correction"].as_boolean()
+            found.append(correction.is_not(True))
         return found
 
 
@@ -127,7 +133,7 @@ def _scope(event: db.ChangeEvent) -> EventScope:
     return scope
 
 
-def _provision(event: db.ChangeEvent) -> ProvisionChange | None:
+def _provision(event: db.ChangeEvent, since: date | None) -> ProvisionChange | None:
     """The provision before and after; for `removed`, `details.path` is the old path."""
     details = event.details
     if _scope(event) != "provision":
@@ -140,6 +146,8 @@ def _provision(event: db.ChangeEvent) -> ProvisionChange | None:
             previous_number=details.get("number"),
             text_changed=None,
             similarity=None,
+            deleted_by=None,
+            deleted_since=None,
         )
     return ProvisionChange(
         path=details.get("path"),
@@ -148,6 +156,8 @@ def _provision(event: db.ChangeEvent) -> ProvisionChange | None:
         previous_number=details.get("previous_number"),
         text_changed=details.get("text_changed"),
         similarity=details.get("similarity"),
+        deleted_by=details.get("deleted_by"),
+        deleted_since=since,
     )
 
 
@@ -172,6 +182,7 @@ async def events_out(
             select(db.Expression).where(db.Expression.id.in_(expression_ids))
         )
     }
+    since = await deleted_since(session, events)
     out = []
     for event in events:
         work = works[event.work_id]
@@ -188,7 +199,7 @@ async def events_out(
                 work=WorkRef.of(work, key),
                 version=VersionRef.of(expression) if expression is not None else None,
                 previous_version_id=event.previous_expression_id,
-                provision=_provision(event),
+                provision=_provision(event, since.get(event.id)),
                 correction=bool(event.details.get("correction", False)),
                 withdrawal=(Withdrawal(reason=event.details["reason"]) if withdrawn else None),
                 provenance=(
@@ -230,6 +241,13 @@ async def list_changes(
     work: Annotated[
         int | None, Query(ge=1, le=2**63 - 1, description="Only events of this work (its id).")
     ] = None,
+    corrections: Annotated[
+        bool,
+        Query(
+            description="`false` leaves out the events with `correction: true`: our text was "
+            "corrected, and the law did not change."
+        ),
+    ] = True,
     limit: Annotated[int, Query(ge=1, le=1000, description="Events per page.")] = 100,
 ) -> ChangePage:
     """Published changes in the order they were published; append-only (§7.6)."""
@@ -244,6 +262,7 @@ async def list_changes(
         source=source_filter(context, source),
         work_type=type,
         work_id=work,
+        corrections=corrections,
     )
     after = decode_cursor(cursor, CHANGES_CURSOR) if cursor is not None else 0
     async with read_session(context) as session:

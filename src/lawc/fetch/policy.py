@@ -1,11 +1,15 @@
 """Per-host politeness settings. W5's `source.toml` maps each API host onto a HostPolicy."""
 
+import math
 from typing import Self
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-_FROZEN = ConfigDict(frozen=True, extra="forbid")
+from lawc.config import PORTAL_KEYS
+
+# An error does not repeat what the file says: somebody may have put a key in it.
+_FROZEN = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
 
 class Timeouts(BaseModel):
@@ -28,8 +32,10 @@ class RetryPolicy(BaseModel):
     """Retries with full-jitter exponential backoff: wait rng() * min(max, base * 2**(n-1)).
 
     Network errors and `retry_statuses` are retried; a `Retry-After` header replaces the
-    computed wait, and one longer than `max_delay_seconds` ends the retries. A blocked
-    response (WAF or challenge) is never retried.
+    computed wait. A blocked response (WAF or challenge) is never retried.
+
+    A `Retry-After` is a pause for the whole host. How long the caller waits for one is not
+    the host's setting but the caller's: `lawc.fetch.pace.Patience`.
     """
 
     model_config = _FROZEN
@@ -51,10 +57,16 @@ class HostPolicy(BaseModel):
     """How law-collector treats one API host: pace, headers, retries and what counts as success.
 
     - `accept` is required: BWB SRU answers 406 without an explicit Accept header (F13).
-    - `rate_per_second` and `burst` set a token bucket; `crawl_delay_seconds` is a minimum
-      gap between request starts; `max_concurrency` caps requests in flight.
+    - `rate_per_second` and `crawl_delay_seconds` (a minimum gap between request starts) set
+      the start rate: the slower of the two counts. The owner can set another rate while
+      runs collect (`lawc rates`, docs/fetch-layer.md §3), up to `ceiling_per_minute`.
+      Without a ceiling the start rate is the most.
+    - `burst` counts only for a command that runs without a database.
+    - `max_concurrency` caps the requests in flight of one process.
     - `accept_statuses` lists statuses other than 200 that this host's API answers with
       real content. Empty by default: any other status is never success.
+    - `bearer_setting` names the setting that holds the host's key, never the key
+      (`lawc.fetch.keys`). Without it the host gets no `Authorization` header.
     - The User-Agent is the fetch layer's own and cannot be set here.
     """
 
@@ -64,8 +76,10 @@ class HostPolicy(BaseModel):
     rate_per_second: float = Field(default=1.0, gt=0)
     burst: int = Field(default=1, ge=1)
     crawl_delay_seconds: float = Field(default=0.0, ge=0)
+    ceiling_per_minute: int | None = Field(default=None, ge=1)
     max_concurrency: int = Field(default=2, ge=1)
     default_headers: dict[str, str] = Field(default_factory=dict)
+    bearer_setting: str | None = None
     accept_statuses: frozenset[int] = frozenset()
     max_body_bytes: int = Field(default=512 * 1024 * 1024, ge=1)
     timeouts: Timeouts = Timeouts()
@@ -81,7 +95,22 @@ class HostPolicy(BaseModel):
         if "accept" in names:
             msg = "set the Accept header with the `accept` field, not default_headers"
             raise ValueError(msg)
+        if "authorization" in names:
+            msg = "name the setting that holds the key with `bearer_setting`, not default_headers"
+            raise ValueError(msg)
         return headers
+
+    @field_validator("bearer_setting")
+    @classmethod
+    def _a_portals_key(cls, name: str | None) -> str | None:
+        if name is not None and name not in PORTAL_KEYS:
+            known = ", ".join(sorted(PORTAL_KEYS))
+            msg = (
+                f"bearer_setting names the setting that holds the key, one of: {known}. Never put "
+                "the key itself here"
+            )
+            raise ValueError(msg)
+        return name
 
     @field_validator("accept_statuses")
     @classmethod
@@ -91,6 +120,32 @@ class HostPolicy(BaseModel):
             msg = f"accept_statuses lists statuses other than 200 and 304 (100-599): got {bad}"
             raise ValueError(msg)
         return statuses
+
+    @model_validator(mode="after")
+    def _rates_in_order(self) -> Self:
+        if self.start_per_minute < 1:
+            msg = "rate_per_second and crawl_delay_seconds must allow at least 1 request a minute"
+            raise ValueError(msg)
+        if self.ceiling < self.start_per_minute:
+            msg = (
+                f"ceiling_per_minute is {self.ceiling}, below the start rate of "
+                f"{self.start_per_minute} a minute"
+            )
+            raise ValueError(msg)
+        return self
+
+    @property
+    def start_per_minute(self) -> int:
+        """The rate until the owner sets one, in whole requests per minute, rounded down."""
+        rate = 60 * self.rate_per_second
+        if self.crawl_delay_seconds > 0:
+            rate = min(rate, 60 / self.crawl_delay_seconds)
+        return math.floor(rate + 1e-6)  # 60 * (1 / 3) is 19.999...
+
+    @property
+    def ceiling(self) -> int:
+        """The highest rate anyone can set, in requests per minute."""
+        return self.start_per_minute if self.ceiling_per_minute is None else self.ceiling_per_minute
 
     def headers(self) -> dict[str, str]:
         """The headers every request to this host carries, besides the User-Agent."""

@@ -91,6 +91,17 @@ async def test_the_recorded_day_gives_one_reference_per_work_and_language(
     assert notice.hints["cellar_id"] == "642e787c-f503-11f1-a9c0-01aa75ed71a1"
 
 
+async def test_every_request_says_who_asks(
+    online: "MakeCollector", day_api: "CellarApi", pin_now: Callable[[datetime], None]
+) -> None:
+    async with online(day_api) as collector:
+        assert [ref async for ref in collector.discover(SINCE)]
+    assert len(day_api.requests) > 1
+    for request in day_api.requests:
+        assert request.headers["user-agent"].startswith("Constanto/")
+        assert "(+https://constanto.eu; " in request.headers["user-agent"]
+
+
 async def test_a_consolidation_is_discovered_as_a_version_of_its_series(
     online: "MakeCollector", day_api: "CellarApi", pin_now: Callable[[datetime], None]
 ) -> None:
@@ -129,6 +140,77 @@ async def test_a_consolidation_without_one_base_act_is_skipped_and_counted(
             refs = [ref async for ref in collector.discover(SINCE)]
     assert refs == []
     assert counted == {("no_base_act", "act_consolidated"): 1}
+
+
+def acts(kit: "type[Kit]", dated: int, undated: int) -> "CellarApi":
+    """Acts that changed on the day, `undated` of them without any date to start from."""
+    cdm = "http://publications.europa.eu/ontology/cdm#"
+    works = [f"00000000-0000-4000-8000-{n:012d}" for n in range(1, dated + undated + 1)]
+    rows = []
+    for number, work in enumerate(works):
+        facts = [("type", f"{cdm}official-journal-act"), ("format", "ENG|fmx4")]
+        if number >= undated:
+            facts.append(("date_publication", "2026-12-11"))
+        rows += [
+            {"work": {"value": f"{kit.cellar}{work}"}, "k": {"value": k}, "v": {"value": v}}
+            for k, v in facts
+        ]
+    at, kind = "2026-12-11T10:00:00.000+01:00", ["official-journal-act"]
+    page = kit.feed_page([(work, at, "update", kind) for work in works], page=1, more=False)
+    return kit.Api(feed={1: page}, rows=rows)
+
+
+@pytest.mark.parametrize(("dated", "undated"), [(100, 7), (0, 4), (0, 10), (33, 11)])
+async def test_acts_that_the_eu_has_not_dated_yet_are_skipped_and_counted(
+    online: "MakeCollector",
+    kit: "type[Kit]",
+    pin_now: Callable[[datetime], None],
+    dated: int,
+    undated: int,
+) -> None:
+    """Seven changed on 22 December 2026, among some 120 laws. On a quiet day a few are all."""
+    async with online(acts(kit, dated, undated)) as collector:
+        refs = [ref async for ref in collector.discover(SINCE)]
+        assert collector.skipped is not None
+        assert collector.skipped["no_start_date"] == undated
+    assert len(refs) == dated
+
+
+async def test_the_log_names_the_acts_without_a_date(
+    online: "MakeCollector",
+    kit: "type[Kit]",
+    pin_now: Callable[[datetime], None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The look-back asks for 14 days. After that only this line says which act is missing."""
+    with caplog.at_level(logging.INFO, logger="lawc.collectors.eu_cellar"):
+        async with online(acts(kit, 1, 2)) as collector:
+            _ = [ref async for ref in collector.discover(SINCE)]
+    [line] = [r.getMessage() for r in caplog.records if "no date" in r.getMessage()]
+    assert [f"{n:012d}" in line for n in (1, 2, 3)] == [True, True, False]
+
+
+async def test_the_log_names_at_most_fifty_acts(
+    online: "MakeCollector",
+    kit: "type[Kit]",
+    pin_now: Callable[[datetime], None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger="lawc.collectors.eu_cellar"):
+        async with online(acts(kit, 200, 60)) as collector:
+            _ = [ref async for ref in collector.discover(SINCE)]
+    [line] = [r.getMessage() for r in caplog.records if "no date" in r.getMessage()]
+    assert line.startswith("60 acts")
+    assert line.count("00000000-0000-4000-8000-") == 50
+
+
+async def test_many_acts_without_a_date_end_discovery_with_an_error(
+    online: "MakeCollector", kit: "type[Kit]", pin_now: Callable[[datetime], None]
+) -> None:
+    """More than ten, and more than a quarter: CELLAR describes its acts in another way."""
+    async with online(acts(kit, 32, 11)) as collector:
+        with pytest.raises(CollectorError, match="11 of 43 acts have no date"):
+            _ = [ref async for ref in collector.discover(SINCE)]
 
 
 async def test_skips_are_counted_once_per_work_in_the_shared_counter(

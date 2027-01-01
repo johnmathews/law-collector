@@ -1,0 +1,97 @@
+/* The updates page's charts and figures (docs/landing-page.md §7), from the design system's
+   roles only. The page at /updates and the coverage guide share this file. The server draws the charts with
+   positions in percent and text in pixels, so a chart's size and its labels' offsets are
+   set here. */
+.cov { padding-block: var(--space-12); border-top: 1px solid var(--line); display: grid; gap: var(--space-8); }
+.cov > *, .cov-two > *, .cov-tiles > * { min-width: 0; }
+.cov-card { container-type: inline-size; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-content: start; }
+.cov-card h2 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.cov-note { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.cov-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); }
+.cov-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.cov-tiles .cov-card { padding: var(--space-5); gap: var(--space-1); grid-template-rows: auto auto 1fr auto; align-content: stretch; }
+.cov-num { font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.02em; }
+
+/* Every chart: lines and text. */
+.cov-card svg { display: block; overflow: visible; }
+.cov-plot { width: 100%; }
+.cov-plot text { font: 400 13px/20px var(--font-sans); fill: var(--ink-secondary); font-variant-numeric: tabular-nums; }
+.cov-plot .cov-strong { font-weight: 600; fill: var(--ink); }
+.cov-grid { stroke: var(--line); }
+.cov-base { stroke: var(--control-border); }
+.cov-stroke { fill: none; stroke: var(--chart-bar); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.cov-point { fill: var(--ink); stroke: var(--panel); stroke-width: 2; }
+.cov-from, .cov-to { transform: translateY(24px); }
+.cov-plot .cov-to { text-anchor: end; }
+.cov-plot .cov-tick { text-anchor: end; transform: translate(-10px, 5px); }
+
+/* Documents: one layer per portal, its name at the right, its pin where it went live. */
+.cov-climb { padding: 34px 130px 30px 64px; touch-action: pan-y; }
+.cov-climb .cov-plot { height: 318px; }
+.cov-layer { stroke: var(--panel); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.cov-layer--ink { fill: var(--ink); }
+.cov-layer--soft { fill: var(--ink-secondary); }
+.cov-layer--bar { fill: var(--chart-bar); }
+.cov-end { transform: translate(12px, -2px); }
+.cov-end--two { transform: translate(12px, 17px); }
+.cov-pin line { stroke: var(--ink); stroke-width: 1.5; }
+.cov-pin circle { fill: var(--ink); stroke: var(--panel); stroke-width: 2; }
+.cov-plot .cov-pin text { fill: var(--on-ink); font-weight: 600; text-anchor: middle; }
+.cov-hair { stroke: var(--ink); stroke-dasharray: 3 3; visibility: hidden; }
+.cov-hair.is-on { visibility: visible; }
+.cov-legend { display: none; list-style: none; margin: 0; padding: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
+/* In the dark theme ink-secondary is too close to chart-bar, its neighbour. */
+.dark .cov-layer--soft { fill: var(--control-border); }
+.cov-key { display: flex; align-items: center; gap: var(--space-2); }
+.cov-key::before { content: ""; width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.cov-key--ink::before { background: var(--ink); }
+.cov-key--soft::before { background: var(--ink-secondary); }
+.dark .cov-key--soft::before { background: var(--control-border); }
+.cov-key--bar::before { background: var(--chart-bar); }
+.cov-key span { margin-left: auto; font-weight: 400; color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
+
+/* Portals: the staircase, each step named before it or under it, and the planned step. */
+.cov-stairs { padding: 30px 64px 30px 20px; }
+.cov-stairs .cov-plot { height: 314px; }
+.cov-fill { fill: var(--chart-bar); opacity: .22; }
+.cov-plot .cov-before { text-anchor: end; transform: translate(-10px, -9px); }
+.cov-plot .cov-before--two { transform: translate(-10px, 17px); }
+.cov-plot .cov-after { transform: translate(10px, 20px); }
+.cov-plot .cov-after--two { transform: translate(10px, 38px); }
+.cov-next line { stroke: var(--ink-secondary); stroke-width: 2; stroke-dasharray: 5 5; }
+.cov-names--long { display: none; }
+@container (min-width: 500px) { .cov-names { display: none; } .cov-names--long { display: inline; } }
+
+.cov-spark { width: calc(100% - 6px); height: 42px; margin-top: var(--space-2); }
+.cov-spark .cov-stroke { stroke-width: 2; }
+
+/* What sits behind the count. */
+.cov-depth { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-6); margin: 0; }
+.cov-depth div { display: grid; gap: 2px; align-content: start; }
+.cov-depth dt { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.cov-depth dd { margin: 0; color: var(--ink-secondary); }
+
+/* The same figures as a table. */
+.cov-data summary { cursor: pointer; font-weight: 600; font-size: 14px; line-height: 20px; padding-block: var(--space-3); }
+.cov-scroll { overflow: auto; max-height: 420px; margin-bottom: var(--space-4); }
+.cov-data table { border-collapse: collapse; width: 100%; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.cov-data th, .cov-data td { text-align: right; font-weight: 400; padding: var(--space-1) var(--space-3); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.cov-data thead th { font-weight: 600; }
+.cov-data th:first-child { text-align: left; padding-left: 0; }
+
+@media (max-width: 860px) {
+  .cov-two { grid-template-columns: minmax(0, 1fr); }
+  .cov-stairs .cov-plot { height: 220px; }
+  .cov-depth { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .cov { padding-block: var(--space-8); }
+  .cov-card { padding: var(--space-5); }
+  .cov-tiles { gap: var(--space-3); }
+  .cov-tiles .cov-card { padding: var(--space-4); }
+  .cov-legend { display: grid; gap: var(--space-1); }
+  .cov-climb { padding: 34px 0 30px; }
+  .cov-climb .cov-plot { height: 236px; }
+  .cov-climb .cov-end { display: none; }
+  .cov-climb .cov-tick { text-anchor: start; transform: translate(0, -5px); }
+}

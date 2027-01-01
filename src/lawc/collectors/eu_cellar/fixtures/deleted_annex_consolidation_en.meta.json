@@ -1,0 +1,102 @@
+{
+  "ref": {
+    "url": "https://publications.europa.eu/resource/cellar/21a671ae-4f77-476c-8d14-2a945e70510e",
+    "kind": "document",
+    "note": "The file is a copy of the stored one without pictures; the metadata is rebuilt from the published document",
+    "size": null,
+    "hints": {
+      "class": "act_consolidated",
+      "format": "fmx4",
+      "formats": [
+        "fmx4"
+      ],
+      "metadata": {
+        "eli": [
+          "http://data.europa.eu/eli/reg/2003/1216/2007-03-05"
+        ],
+        "type": [
+          "http://publications.europa.eu/ontology/cdm#act_consolidated",
+          "http://publications.europa.eu/ontology/cdm#resource_legal",
+          "http://publications.europa.eu/ontology/cdm#work"
+        ],
+        "celex": [
+          "02003R1216-20070305"
+        ],
+        "title": [
+          "BUL|Регламент (ЕО) 1216/2003 на Комисията от 7 юли 2003 година, за прилагането на Регламент (ЕО) № 450/2003 на Европейския парламент и на Съвета, относно индекса на разходите за труд (текст от значение за ЕИО)",
+          "CES|Nařízení Komise (ES) č. 1216/2003 ze dne 7. července 2003, kterým se provádí nařízení Evropského parlamentu a Rady (ES) č. 450/2003 o indexu nákladů práce (Text s významem pro EHP)",
+          "DAN|Kommissionens forordning (EF) nr. 1216/2003 af 7. juli 2003 om gennemførelse af Europa-Parlamentets og Rådets forordning (EF) nr. 450/2003 om lønomkostningsindekset (EØS-relevant tekst)",
+          "DEU|Verordnung (EG) Nr. 1216/2003 der Kommission vom 7. Juli 2003 zur Durchführung der Verordnung (EG) Nr. 450/2003 des Europäischen Parlaments und des Rates über den Arbeitskostenindex (Text von Bedeutung für den EWR)",
+          "ELL|Κανονισμός (ΕΚ) αριθ. 1216/2003 της Επιτροπής της 7ης Ιουλίου 2003 για την εφαρμογή του κανονισμού (ΕΚ) αριθ. 450/2003 του Ευρωπαϊκού Κοινοβουλίου και του Συμβουλίου όσον αφορά το δείκτη κόστους εργασίας (Κείμενο που παρουσιάζει ενδιαφέρον για τον ΕΟΧ)",
+          "ENG|Commission Regulation (EC) No 1216/2003 of 7 July 2003 implementing Regulation (EC) No 450/2003 of the European Parliament and of the Council concerning the labour cost index (Text with EEA relevance)",
+          "EST|Komisjoni määrus (EÜ) nr 1216/2003, 7. juuli 2003, millega rakendatakse Euroopa Parlamendi ja nõukogu määrust (EÜ) nr 450/2003 tööjõukuluindeksi kohta (EMPs kohaldatav tekst)",
+          "FIN|Komission asetus (EY) N:o 1216/2003, annettu 7 päivänä heinäkuuta 2003, työvoimakustannusindeksistä annetun Euroopan parlamentin ja neuvoston asetuksen (EY) N:o 450/2003 täytäntöönpanosta (ETA:n kannalta merkityksellinen teksti)",
+          "FRA|Règlement (CE) n° 1216/2003 de la Commission du 7 juillet 2003 portant application du règlement (CE) n° 450/2003 du Parlement européen et du Conseil relatif à l'indice du coût de la main-d'œuvre (Texte présentant de l'intérêt pour l'EEE)",
+          "HRV|Uredba Komisije (EZ) br. 1216/2003 od 7. srpnja 2003. o provedbi Uredbe (EZ) br. 450/2003 Europskog parlamenta i Vijeća o indeksu troškova rada (Tekst značajan za EGP)",
+          "HUN|A Bizottság 1216/2003/EK rendelete (2003. július 7.) a munkaerőköltség-indexről szóló 450/2003/EK európai parlamenti és tanácsi rendelet végrehajtásáról (EGT vonatkozású szöveg)",
+          "ITA|Regolamento (CE) n. 1216/2003 della Commissione del 7 luglio 2003 recante applicazione del regolamento (CE) n. 450/2003 del Parlamento europeo e del Consiglio relativo all'indice del costo del lavoro (Testo rilevante ai fini del SEE)",
+          "LAV|Komisijas Regula (EK) Nr. 1216/2003 (2003. gada 7. jūlijs), ar ko ievieš Eiropas Parlamenta un Padomes Regulu (EK) Nr. 450/2003 par darbaspēka izmaksu indeksu (Dokuments attiecas uz EEZ)",
+          "LIT|Komisijos reglamentas (EB) Nr. 1216/2003 2003 m. liepos 7 d. įgyvendinantis Europos Parlamento ir Tarybos reglamentą (EB) Nr. 450/2003 dėl darbo kaštų indekso (tekstas svarbus EEE)",
+          "MLT|Ir-Regolament tal-Kummissjoni (KE) Nru 1216/2003 tas-7 ta' Lulju 2003 li jimplimenta r-Regolament (KE) Nru 450/2003 tal-Parlament Ewropew u tal-Kunsill dwar l-indiċi tal-ispiża tax-xogħol (Test b'relevanza għall-Ftehim EE)",
+          "NLD|Verordening (EG) nr. 1216/2003 van de Commissie van 7 juli 2003 tot uitvoering van Verordening (EG) nr. 450/2003 van het Europees Parlement en de Raad betreffende de loonkostenindex (Voor de EER relevante tekst)",
+          "POL|Rozporządzenie Komisji (WE) nr 1216/2003 z dnia 7 lipca 2003 r. w sprawie wykonania rozporządzenia (WE) nr 450/2003 Parlamentu Europejskiego i Rady dotyczącego wskaźnika kosztów pracy (Tekst mający znaczenie dla EOG)",
+          "POR|Regulamento (CE) n.° 1216/2003 da Comissão de 7 de Julho de 2003 que aplica o Regulamento (CE) n.° 450/2003 do Parlamento Europeu e do Conselho relativo ao índice de custos da mão-de-obra (Texto relevante para efeitos do EEE)",
+          "RON|Regulamentul (CE) nr. 1216/2003 al Comisiei din 7 iulie 2003 de aplicare a Regulamentului (CE) nr. 450/2003 al Parlamentului European și al Consiliului privind indicele costului forței de muncă (Text cu relevanță pentru SEE)",
+          "SLK|Nariadenie Komisie (ES) č. 1216/2003 zo 7. júla 2003, ktorým sa vykonáva nariadenie Európskeho parlamentu a Rady (ES) č. 450/2003 o indexe nákladov práce (Text s významom pre EHP)",
+          "SLV|Uredba Komisije (ES) št. 1216/2003 z dne 7. julija 2003 o izvajanju Uredbe (ES) št. 450/2003 Evropskega parlamenta in Sveta o indeksu stroškov dela (Besedilo velja za EGP)",
+          "SPA|Reglamento (CE) n° 1216/2003 de la Comisión de 7 de julio de 2003 por el que se aplica el Reglamento (CE) n° 450/2003 del Parlamento Europeo y del Consejo sobre el índice de costes laborales (Texto pertinente a efectos del EEE)",
+          "SWE|Kommissionens förordning (EG) nr 1216/2003 av den 7 juli 2003 om genomförande av Europaparlamentets och rådets förordning (EG) nr 450/2003 om arbetskostnadsindex (Text av betydelse för EES)"
+        ],
+        "format": [
+          "ENG|fmx4"
+        ],
+        "sector": [
+          "0"
+        ],
+        "based_on": [
+          "http://publications.europa.eu/resource/cellar/8d2000ad-4373-4f4c-8625-c9940e314568"
+        ],
+        "id_document": [
+          "celex:02003R1216-20070305",
+          "consolidation:2003R1216/20070305"
+        ],
+        "based_on_eli": [
+          "http://data.europa.eu/eli/reg/2003/1216/oj"
+        ],
+        "consolidates": [
+          "http://publications.europa.eu/resource/cellar/8d2000ad-4373-4f4c-8625-c9940e314568"
+        ],
+        "date_document": [
+          "2007-03-05"
+        ],
+        "based_on_celex": [
+          "32003R1216"
+        ],
+        "date_consolidated": [
+          "2007-03-05"
+        ],
+        "consolidates_celex": [
+          "02003R1216-20030728",
+          "32003R1216",
+          "32007R0224"
+        ],
+        "date_entry_into_force": [
+          "2007-03-05"
+        ]
+      },
+      "cellar_id": "21a671ae-4f77-476c-8d14-2a945e70510e",
+      "language_code": "ENG"
+    },
+    "route": "sparql-consolidated-in-force",
+    "accept": "application/zip;mtype=fmx4",
+    "sha256": null,
+    "sha512": null,
+    "language": "en",
+    "native_id": "consolidated:32003R1216",
+    "source_modified": null,
+    "expression_native_id": "21a671ae-4f77-476c-8d14-2a945e70510e.en"
+  },
+  "source_url": "http://publications.europa.eu/resource/cellar/21a671ae-4f77-476c-8d14-2a945e70510e.0006.02/zip",
+  "retrieved_at": "2026-12-28T02:42:59.638463Z",
+  "media_type": "application/zip"
+}

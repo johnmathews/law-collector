@@ -1,0 +1,125 @@
+{
+  "ref": {
+    "native_id": "h-tk-20192020-28-6",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/h-tk/20192020/h-tk-20192020-28-6/1/xml/h-tk-20192020-28-6.xml",
+    "expression_native_id": "h-tk-20192020-28-6",
+    "language": "nl",
+    "route": "sru",
+    "hints": {
+      "collection": "h-tk",
+      "group": "20192020",
+      "version": "1",
+      "metadata": [
+        [
+          "OVERHEIDop.documentStatus",
+          "",
+          "Onopgemaakt"
+        ],
+        [
+          "DC.title",
+          "",
+          "Regeling van werkzaamheden (stemmingen)"
+        ],
+        [
+          "OVERHEIDop.behandeldDossier",
+          "",
+          "35300-XIII;70"
+        ],
+        [
+          "OVERHEIDop.behandeldDossier",
+          "",
+          "35300-XIII;72"
+        ],
+        [
+          "OVERHEIDop.behandeldDossier",
+          "",
+          "35300-XIII;73"
+        ],
+        [
+          "OVERHEIDop.handelingenItemNummer",
+          "",
+          "6"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "28"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Handelingen"
+        ],
+        [
+          "OVERHEIDop.vergaderjaar",
+          "",
+          "2019-2020"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2020-01-16"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2019-11-26"
+        ],
+        [
+          "OVERHEIDop.datumVergadering",
+          "DCTERMS.W3CDTF",
+          "2019-11-26"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "staten generaal"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.StatenGeneraal",
+          "Tweede Kamer der Staten-Generaal"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Bestuur | Parlement"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.HandelingTypen",
+          "Regeling van werkzaamheden"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Parlementair",
+          "Handeling"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.ParlID",
+          "h-tk-20192020-28-6"
+        ],
+        [
+          "DCTERMS.isReplacedBy",
+          "OVERHEIDop.ParlID",
+          "h-tk-20192020-28-6-n1"
+        ]
+      ]
+    },
+    "note": "A Handelingen item of 2019: votes held over at the chair's and one MP's request, that declares the 2012-1 op-xsd schema (W40, backfill run 21; its dt.modified fell in the backfill window). The raw file is byte-identical to the stored publication (3,725 bytes, sha256 checked); the only people in it are the chair and one MP speaking in the plenary. The metadata entries in hints are the repository's metadata record (metadata/metadata.xml, the record nl_op's fetch reads), as run 21 fetched and stored it, read from the blob store and parsed by parse_metadata, unedited. retrieved_at is when run 21 fetched that record."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/h-tk/20192020/h-tk-20192020-28-6/1/xml/h-tk-20192020-28-6.xml",
+  "retrieved_at": "2026-12-22T16:16:25.666805+00:00",
+  "media_type": "application/xml"
+}

@@ -109,7 +109,10 @@ def test_the_web_apps_csp_allows_only_its_own_origin_and_no_inline_code() -> Non
     directives = {
         part.split()[0]: part.split()[1:] for part in (p.strip() for p in WEBAPP_CSP.split(";"))
     }
-    assert directives["script-src"] == ["'self'"]
+    # One other host: Cloudflare's Web Analytics beacon, which reports to this origin.
+    assert directives["script-src"] == ["'self'", "https://static.cloudflareinsights.com"]
+    assert directives["connect-src"] == ["'self'"]
+    assert directives["default-src"] == ["'self'"]
     assert directives["style-src"] == ["'self'"]
     assert directives["frame-ancestors"] == ["'none'"]
     assert directives["base-uri"] == ["'none'"]

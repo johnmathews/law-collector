@@ -141,6 +141,29 @@ async def test_status_reports_the_latest_run_verdict_and_published_run(
     assert "5432" not in response.text
 
 
+async def test_a_run_that_only_kept_copies_is_no_run_of_the_source_for_a_client(
+    client: TestClient, headers: dict[str, str], sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    """After the switch to publishing: such a run never gets a verdict, so none is awaited."""
+    source_id = await _seed_runs(sessions)
+    ask = "/v1/sources/toy_source/status"
+    before = client.get(ask, headers=headers).json()
+    async with sessions.begin() as session:
+        started = T0 + timedelta(days=9)
+        for status, ended in ((RunStatus.SUCCEEDED, started), (RunStatus.RUNNING, None)):
+            session.add(
+                Run(
+                    source_id=source_id,
+                    status=status,
+                    started_at=started,
+                    finished_at=ended,
+                    stats={"copies": {"complete": True}},
+                )
+            )
+    after = client.get(ask, headers=headers).json()
+    assert after | {"checked_at": None} == before | {"checked_at": None}
+
+
 async def test_the_published_run_agrees_with_the_health_gauge(
     client: TestClient, headers: dict[str, str], sessions: async_sessionmaker[AsyncSession]
 ) -> None:

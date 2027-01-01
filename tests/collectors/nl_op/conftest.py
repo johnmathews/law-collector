@@ -197,8 +197,12 @@ class OpApi:
     """The repository and its SRU, scripted. Unknown paths answer 404.
 
     `file_status` makes a publication's XML answer that status instead (410, 503, ...);
-    `file_errors` makes a request for it raise that transport error (a refused
-    connection, a timeout).
+    `file_redirects` makes it answer 301 to that path on the repository host, or to that URL
+    (`/` is the host root, which answers 204: how the repository answers a removed file,
+    W45; the SRU host's root answers 204 too, and its paths other than the SRU endpoint
+    404), and `empty_paths` are other paths that answer 204. `root_status` and `root_error`
+    change what the repository host's root answers; `file_errors` makes a request for a
+    publication's XML raise that transport error (a refused connection, a timeout).
     `sru` maps `(day, name or None, startRecord)` to a body: `name` is the single
     publicatienaam of a per-collection query, None for the query over all seven.
     Unscripted SRU queries answer an empty result.
@@ -210,6 +214,10 @@ class OpApi:
     sru_status: int = 200
     files: dict[str, bytes] = field(default_factory=dict)
     file_status: dict[str, int] = field(default_factory=dict)
+    file_redirects: dict[str, str] = field(default_factory=dict)
+    empty_paths: set[str] = field(default_factory=set)
+    root_status: int = 204
+    root_error: httpx2.TransportError | None = None
     file_errors: dict[str, httpx2.TransportError] = field(default_factory=dict)
     metadata: dict[str, bytes] = field(default_factory=dict)
     etags: dict[str, str] = field(default_factory=dict)
@@ -229,9 +237,17 @@ class OpApi:
     def handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         if request.url.host == SRU_HOST:
+            if request.url.path == "/":
+                return httpx2.Response(204)
+            if request.url.path != "/sru":
+                return httpx2.Response(404)
             return self._sru(request)
         path = request.url.path
         if path == "/":
+            if self.root_error is not None:
+                raise self.root_error
+            return httpx2.Response(self.root_status)
+        if path in self.empty_paths:
             return httpx2.Response(204)
         if path.startswith("/officielepublicaties/_events/"):
             day = path.removeprefix("/officielepublicaties/_events/").removesuffix(".xml")
@@ -246,6 +262,10 @@ class OpApi:
             identifier, kind = parts[3], parts[5]
             if kind == "xml" and identifier in self.file_errors:
                 raise self.file_errors[identifier]
+            if kind == "xml" and identifier in self.file_redirects:
+                target = self.file_redirects[identifier]
+                location = target if "://" in target else f"https://{REPO_HOST}{target}"
+                return httpx2.Response(301, headers={"Location": location})
             if kind == "xml" and identifier in self.file_status:
                 return httpx2.Response(self.file_status[identifier], text="nee")
             store = self.files if kind == "xml" else self.metadata

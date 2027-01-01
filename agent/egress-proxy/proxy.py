@@ -21,8 +21,10 @@ socket that only the session's runner can reach, and it:
   token written to the cache, plus `max_tokens` of output, so the cap holds.
 - logs every request, refused, admitted or forwarded, as JSON on stdout. Every line carries
   `committed_usd`: the spend so far plus the worst case of every request in flight. A
-  request is logged as admitted before a byte of it goes upstream, so the last line's
-  `committed_usd` never under-counts, however the proxy is stopped.
+  request is logged as admitted before a byte of it goes upstream.
+- ends at SIGTERM with one last line, `stopped`: its total, with the worst case of what was
+  still in flight, and the calls and tokens. The agent gate counts the money by that line
+  only. A log that ends otherwise has lost lines, and then the whole cap counts.
 
 Standard library only, so there is no dependency to audit or keep up to date.
 """
@@ -33,6 +35,7 @@ import contextlib
 import json
 import os
 import re
+import signal
 import ssl
 import string
 import sys
@@ -75,6 +78,13 @@ PRICES: dict[str, Price] = {
     "claude-opus-5-5": Price(Decimal("4"), Decimal("20"), Decimal("0.20")),
     "claude-sonnet-5-5": Price(Decimal("2"), Decimal("10"), Decimal("0.10")),
     "claude-haiku-5-5": Price(Decimal("0.50"), Decimal("2.50"), Decimal("0.05")),
+}
+# What the last line says of the calls to the model: our name for it, and Anthropic's.
+TOKENS = {
+    "input_tokens": "input_tokens",
+    "output_tokens": "output_tokens",
+    "cache_read_tokens": "cache_read_input_tokens",
+    "cache_write_tokens": "cache_creation_input_tokens",
 }
 CACHE_WRITE_5M = Decimal("1.25")
 CACHE_WRITE_1H = Decimal(2)
@@ -467,14 +477,14 @@ class Proxy:
         self.in_flight_usd = Decimal(0)
         self.in_flight = 0
         self.last_id = 0
+        self.use = dict.fromkeys(("calls", *TOKENS), 0)
         self.lock = asyncio.Lock()
 
     def record(self, event: str, **fields: Any) -> None:
         """Log an event with the spend so far and the amount committed.
 
         Committed is the spend plus the worst case of every request in flight. Each change
-        to either is followed at once, with no await between, by a line, so the last line
-        of the log is the proxy's final state, and the host charges it (section 4).
+        to either is followed at once, with no await between, by a line.
         """
         log(
             event,
@@ -482,6 +492,23 @@ class Proxy:
             spent_usd=str(self.spent_usd),
             committed_usd=str(self.spent_usd + self.in_flight_usd),
         )
+
+    def stop(self) -> None:
+        """Write the last line and end the process, with nothing in between: no request can
+        start after the total, and no other line can follow it."""
+        try:
+            self.record("stopped", use=self.use)
+        finally:
+            os._exit(0)
+
+    def _count(self, path: str, usage: dict[str, Any]) -> None:
+        """Counting the tokens of a prompt is a request too, but not a call to the model."""
+        if path != "/v1/messages":
+            return
+        self.use["calls"] += 1
+        for name, theirs in TOKENS.items():
+            value = usage.get(theirs)
+            self.use[name] += value if isinstance(value, int) else 0
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         request: Request | None = None
@@ -572,6 +599,7 @@ class Proxy:
                 self.in_flight -= 1
                 self.in_flight_usd -= checked.worst_usd
                 self.spent_usd += cost
+                self._count(path, usage)
                 self.record(
                     "forwarded",
                     id=request_id,
@@ -767,8 +795,13 @@ async def serve(args: argparse.Namespace) -> None:
         os.unlink(args.socket)
     server = await asyncio.start_unix_server(proxy.handle, path=args.socket, limit=MAX_HEADER_BYTES)
     os.chmod(args.socket, 0o600)
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, proxy.stop)
     proxy.record(
-        "listening", socket=args.socket, model=args.model, session_cap_usd=args.session_cap_usd
+        "listening",
+        socket=args.socket,
+        model=args.model,
+        session_cap_usd=args.session_cap_usd,
+        last_line="stopped",  # the gate starts no session with a proxy that does not say this
     )
     async with server:
         await server.serve_forever()

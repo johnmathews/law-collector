@@ -1,0 +1,117 @@
+{
+  "ref": {
+    "url": "https://publications.europa.eu/resource/cellar/0bf26576-c571-489a-bec5-abd3420dedd3",
+    "kind": "document",
+    "note": null,
+    "size": null,
+    "hints": {
+      "class": "act_consolidated",
+      "format": "fmx4",
+      "formats": [
+        "fmx4",
+        "xhtml"
+      ],
+      "metadata": {
+        "eli": [
+          "http://data.europa.eu/eli/reg/2009/403/2015-07-30"
+        ],
+        "type": [
+          "http://publications.europa.eu/ontology/cdm#act_consolidated",
+          "http://publications.europa.eu/ontology/cdm#resource_legal",
+          "http://publications.europa.eu/ontology/cdm#work"
+        ],
+        "celex": [
+          "02009R0403-20150730"
+        ],
+        "title": [
+          "BUL|Регламент (ЕО) № 403/2009 на Комисията от 14 май 2009 година относно разрешително за употреба на препарата L-валин като фуражна добавка (текст от значение за ЕИП) ",
+          "CES|Nařízení Komise (ES) č. 403/2009 ze dne 14. května 2009 o povolení přípravku L-valin jako doplňkové látky (Text s významem pro EHP) ",
+          "DAN|Kommissionens forordning (EF) n r. 403/2009 af 14. maj 2009 om godkendelse af præparatet af L-valin som fodertilsætningsstof (EØS-relevant tekst) ",
+          "DEU|Verordnung (EG) Nr. 403/2009 der Kommission vom 14. Mai 2009 zur Zulassung einer Zubereitung aus L-Valin als Futtermittelzusatzstoff (Text von Bedeutung für den EWR) ",
+          "ELL|Κανονισμός (ΕΚ) αριθ. 403/2009 της Επιτροπής της 14ης Μαΐου 2009 σχετικά με τη χορήγηση άδειας για τη χρήση του παρασκευάσματος L-βαλίνη ως πρόσθετης ύλης ζωοτροφών (Κείμενο που παρουσιάζει ενδιαφέρον για τον ΕΟΧ) ",
+          "ENG|Commission Regulation (EC) No 403/2009 of 14 May 2009 concerning the authorisation of a preparation of L-valine as a feed additive (Text with EEA relevance) ",
+          "EST|Komisjoni määrus (EÜ) nr 403/2009, 14. mai 2009 , L-valiini valmistise lubamise kohta söödalisandina (EMPs kohaldatav tekst) ",
+          "FIN|Komission asetus (EY) N:o 403/2009, annettu 14 päivänä toukokuuta 2009 , L-valiini -valmisteen hyväksymisestä rehun lisäaineena (ETA:n kannalta merkityksellinen teksti) ",
+          "FRA|Règlement (CE) n o 403/2009 de la Commission du 14 mai 2009 concernant l’autorisation d'une préparation de L-valine en tant qu’additif pour l'alimentation animale (Texte présentant de l'intérêt pour l'EEE) ",
+          "HRV|Uredba Komisije (EZ) br. 403/2009 od 14. svibnja 2009. o odobrenju pripravka L-valina kao dodatka hrani za životinje (Tekst značajan za EGP) ",
+          "HUN|A Bizottság 403/2009/EK rendelete ( 2009. május 14. ) az L-valin készítmény takarmány-adalékanyagként való engedélyezéséről (EGT-vonatkozású szöveg) ",
+          "ITA|Regolamento (CE) n . 403/2009 della Commissione del 14 maggio 2009 relativo all'autorizzazione di un preparato di L-valina come additivo per mangimi (Testo rilevante ai fini del SEE) ",
+          "LAV|Komisijas Regula (EK) Nr. 403/2009 ( 2009. gada 14. maijs ) par atļauju izmantot preparātu L-valīnu kā dzīvnieku barības piedevu (Dokuments attiecas uz EEZ) ",
+          "LIT|Komisijos reglamentas (EB) Nr. 403/2009 2009 m. gegužės 14 d. dėl leidimo naudoti L–valiną kaip pašarų priedą (Tekstas svarbus EEE) ",
+          "MLT|Regolament tal-Kummissjoni (KE) Nru 403/2009 tal- 14 ta' Mejju 2009 dwar l-awtorizzazzjoni ta' preparazzjoni ta' L-valine bħala addittiv fl-għalf (Test b’relevanza għaż-ŻEE) ",
+          "NLD|Verordening (EG) n r. 403/2009 van de Commissie van 14 mei 2009 tot verlening van een vergunning voor een preparaat van L-valine als toevoegingsmiddel voor diervoeding (Voor de EER relevante tekst) ",
+          "POL|Rozporządzenie Komisji (WE) nr 403/2009 z dnia 14 maja 2009 r. dotyczące zezwolenia na stosowanie preparatu L-waliny jako dodatku paszowego (Tekst mający znaczenie dla EOG) ",
+          "POR|Regulamento (CE) n . o 403/2009 da Comissão de 14 de Maio de 2009 relativo à autorização de uma preparação de L-valina como aditivo em alimentos para animais (Texto relevante para efeitos do EEE) ",
+          "RON|Regulamentul (CE) nr . 403/2009 al Comisiei din 14 mai 2009 privind autorizarea unui preparat de L-valină ca aditiv furajer (Text cu relevanță pentru SEE) ",
+          "SLK|Nariadenie Komisie (ES) č. 403/2009 zo 14. mája 2009 o povolení prípravku L-valín ako kŕmnej doplnkovej látky (Text s významom pre EHP) ",
+          "SLV|Uredba Komisije (ES) št. 403/2009 z dne 14. maja 2009 o izdaji dovoljenja za pripravek L-valin kot krmnega dodatka (Besedilo velja za EGP) ",
+          "SPA|Reglamento (CE) n o 403/2009 de la Comisión de 14 de mayo de 2009 relativo a la autorización de la L-valina como aditivo para la alimentación animal (Texto pertinente a efectos del EEE) ",
+          "SWE|Kommissionens förordning (EG) nr 403/2009 av den 14 maj 2009 om godkännande av ett preparat av L-valin som fodertillsats (Text av betydelse för EES) "
+        ],
+        "format": [
+          "DEU|fmx4",
+          "DEU|xhtml",
+          "ENG|fmx4",
+          "ENG|xhtml",
+          "FRA|fmx4",
+          "FRA|xhtml",
+          "NLD|fmx4",
+          "NLD|xhtml"
+        ],
+        "sector": [
+          "0"
+        ],
+        "based_on": [
+          "http://publications.europa.eu/resource/cellar/a9f0fb57-0998-465e-87ec-6a490a0f1107"
+        ],
+        "modified": [
+          "2023-01-02T11:29:13.347+01:00"
+        ],
+        "id_document": [
+          "celex:02009R0403-20150730",
+          "consolidation:2009R0403/20150730"
+        ],
+        "based_on_eli": [
+          "http://data.europa.eu/eli/reg/2009/403/oj"
+        ],
+        "consolidates": [
+          "http://publications.europa.eu/resource/cellar/3639b131-1c66-11e4-933d-01aa75ed71a1",
+          "http://publications.europa.eu/resource/cellar/6203558d-a14a-43c8-8864-1f236e42b69b",
+          "http://publications.europa.eu/resource/cellar/a9f0fb57-0998-465e-87ec-6a490a0f1107",
+          "http://publications.europa.eu/resource/cellar/f6bd1db7-26c5-11e5-a342-01aa75ed71a1"
+        ],
+        "date_document": [
+          "2015-07-30"
+        ],
+        "based_on_celex": [
+          "32009R0403"
+        ],
+        "date_consolidated": [
+          "2015-07-30"
+        ],
+        "consolidates_celex": [
+          "02009R0403-20140825",
+          "32009R0403",
+          "32014R0848",
+          "32015R1114"
+        ],
+        "date_entry_into_force": [
+          "2015-07-30"
+        ]
+      },
+      "cellar_id": "0bf26576-c571-489a-bec5-abd3420dedd3",
+      "language_code": "ENG"
+    },
+    "route": "sparql-consolidated-in-force",
+    "accept": "application/zip;mtype=fmx4",
+    "sha256": null,
+    "sha512": null,
+    "language": "en",
+    "native_id": "consolidated:32009R0403",
+    "source_modified": "2023-01-02T10:29:13.347000Z",
+    "expression_native_id": "0bf26576-c571-489a-bec5-abd3420dedd3.en"
+  },
+  "source_url": "http://publications.europa.eu/resource/cellar/0bf26576-c571-489a-bec5-abd3420dedd3.0020.01/zip",
+  "retrieved_at": "2026-12-27T22:31:29.616131Z",
+  "media_type": "application/zip"
+}

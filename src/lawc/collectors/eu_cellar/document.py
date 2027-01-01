@@ -1,6 +1,6 @@
 """One CELLAR expression to a `NormalizedDocument` (docs/sources/eu-cellar.md §5).
 
-`parse_document` is pure: it reads the raw bytes (a Formex ZIP or XHTML) and the
+`parse_document` is pure: it reads the raw bytes (a Formex ZIP, XHTML or a ZIP of XHTML) and the
 reference's hints, where discovery put the CELLAR UUID and the work's SPARQL metadata as
 `{key: [values]}`.
 
@@ -13,19 +13,23 @@ reference's hints, where discovery put the CELLAR UUID and the work's SPARQL met
   OJ act and a sector-3 act (the Official Journal has legal force), false for a
   consolidation, which has none (F17). `authentic_url` is the OJ PDF through ELI. A
   consolidation's own identifiers and amending acts are expression metadata.
-- Provisions: from `formex.read_formex` or `xhtml.read_xhtml`.
+- Provisions: from `formex.read_formex`, `xhtml.read_xhtml` or `xhtml.read_xhtml_zip`.
 """
 
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, cast
 
 from pydantic import JsonValue
 
 from lawc.collectors.base import (
+    DELETED_KEY,
     Alias,
+    DocRef,
+    KnownVersion,
     NormalizedDocument,
     NormalizedExpression,
+    NormalizedProvision,
     NormalizedWork,
     ParseError,
     RawSnapshot,
@@ -35,12 +39,15 @@ from lawc.collectors.eu_cellar.classify import (
     CLASSES,
     LANGUAGES,
     OJ_ACT,
+    act_date,
+    publication_date,
+    read_date,
     types_of,
     work_native_id,
 )
 from lawc.collectors.eu_cellar.formex import ZIP_MAGIC, declared_family, read_formex
 from lawc.collectors.eu_cellar.sparql import CELLAR_URI, cellar_id
-from lawc.collectors.eu_cellar.xhtml import read_xhtml
+from lawc.collectors.eu_cellar.xhtml import is_xhtml_zip, read_xhtml, read_xhtml_zip
 
 JURISDICTION = "EU"
 XHTML = "xhtml"
@@ -49,6 +56,8 @@ LEGAL_VALUE = (
     "none: a consolidated text is a documentation tool with no legal effect; the authentic "
     "acts are those published in the Official Journal"
 )
+_OF_THE_FILE = ("format", "schema_file", "consolidation_period", DELETED_KEY)
+"""What an expression's metadata says about the file that its text was read from."""
 _XHTML_STARTS = (b"<?xml", b"<!DOCTYPE html", b"<html")
 
 Metadata = Mapping[str, Sequence[str]]
@@ -62,7 +71,7 @@ def _is_xhtml(body: bytes) -> bool:
 def declared_schema(body: bytes) -> str | None:
     """The format version the file declares: `formex-05`/`formex-06`, `xhtml`, or None."""
     if body.startswith(ZIP_MAGIC):
-        return declared_family(body)
+        return XHTML if is_xhtml_zip(body) else declared_family(body)
     if _is_xhtml(body):
         return XHTML
     return None
@@ -71,15 +80,6 @@ def declared_schema(body: bytes) -> str | None:
 def _first(metadata: Metadata, key: str) -> str | None:
     values = metadata.get(key) or ()
     return values[0] if values else None
-
-
-def _date(value: str | None) -> date | None:
-    if not value:
-        return None
-    try:
-        return date.fromisoformat(value[:10])
-    except ValueError:
-        return None
 
 
 def _compact(value: str | None) -> date | None:
@@ -212,21 +212,36 @@ def _valid_from(
     cls: str, metadata: Metadata, consolidation: Mapping[str, str]
 ) -> tuple[date, bool]:
     if cls == ACT_CONSOLIDATED:
-        start = _date(_first(metadata, "date_consolidated")) or _compact(consolidation.get("start"))
-        if start is not None:
+        start = read_date(_first(metadata, "date_consolidated"))
+        if (start := start or _compact(consolidation.get("start"))) is not None:
             return start, True
+        found = read_date(_first(metadata, "date_document"))
     else:
-        for key in (
-            ("date_publication", "issue_date")
-            if cls == OJ_ACT
-            else ("issue_date", "date_publication")
-        ):
-            if (found := _date(_first(metadata, key))) is not None:
-                return found, False
-    if (document_date := _date(_first(metadata, "date_document"))) is not None:
-        return document_date, False
+        found = act_date(cls, metadata)
+    if found is not None:
+        return found, False
     msg = "the metadata gives no date to start the expression's validity"
     raise ParseError(msg)
+
+
+def known_version(ref: DocRef) -> KnownVersion | None:
+    """The start and the CELEX number of the version a reference is, from its metadata."""
+    cls, metadata = ref.hints.get("class"), ref.hints.get("metadata")
+    if not isinstance(cls, str) or not isinstance(metadata, dict):
+        return None
+    return version_from(cls, cast(Metadata, metadata))
+
+
+def version_from(cls: str, metadata: Metadata) -> KnownVersion | None:
+    """None without a sure date. A consolidated text whose consolidation date is left out gets
+    none: the date of the document, which the reader falls back on, can be another day."""
+    try:
+        valid_from, declared = _valid_from(cls, metadata, {})
+    except ParseError:
+        return None
+    if cls == ACT_CONSOLIDATED and not declared:
+        return None
+    return KnownVersion(valid_from, _first(metadata, "celex"))
 
 
 def _authentic_url(cls: str, metadata: Metadata, code: str) -> str | None:
@@ -247,6 +262,68 @@ def _gazette_ref(cls: str, metadata: Metadata) -> str | None:
     return None
 
 
+def _unstated(
+    cls: str, metadata: Metadata, code: str, work: NormalizedWork, expression: NormalizedExpression
+) -> tuple[str, ...]:
+    """The fields that CELLAR's answer left out: for a time it lacks parts of a work
+    (docs/sources/eu-cellar.md §3.1). A list can be short without a sign of it. So titles and
+    the acts of a consolidation are always named, and publishing joins them. So is the date of
+    an act that can have been in more than one issue of the Official Journal, of which the
+    first counts."""
+    consolidated = cls == ACT_CONSOLIDATED
+    own, own_name = (
+        (expression.metadata, "expression.metadata")
+        if consolidated
+        else (work.metadata, "work.metadata")
+    )
+    keys = ["celex", "date_document", "dates_entry_into_force"]
+    keys += ["eli", "consolidation_number", "consolidation_date"] if consolidated else []
+    names = ["work.metadata.titles", "work.metadata.languages"]
+    names += [f"{own_name}.{key}" for key in keys if key not in own]
+    if "sector" not in work.metadata:
+        names.append("work.metadata.sector")
+    if code not in _titles(metadata):
+        names.append("expression.title")
+    if expression.source_format == XHTML:  # taken only for want of the Formex file
+        names.append("expression.text")
+        names += [f"expression.metadata.{key}" for key in _OF_THE_FILE]
+    if not _first(metadata, "based_on_eli" if consolidated else "eli"):
+        names.append("expression.authentic_url")
+    if consolidated:
+        if not (_first(metadata, "based_on") and _first(metadata, "based_on_eli")):
+            names.append("work.metadata.base_act")
+        names.append("expression.metadata.amending_acts")
+        if read_date(_first(metadata, "date_consolidated")) is None:
+            names += ["expression.valid_from", "expression.source_declared"]
+        return tuple(names)
+    if cls != OJ_ACT or expression.published_on is None:
+        names += ["expression.published_on", "expression.valid_from"]
+    end = read_date(_first(metadata, "date_end_of_validity"))
+    if end is None or (end != OPEN_END and expression.valid_to is None):
+        # Not given, or before the answer's own start. 9999-12-31 says that there is no end.
+        names.append("expression.valid_to")
+    if not _first(metadata, "oj_reference") and (cls == OJ_ACT or expression.gazette_ref is None):
+        names.append("expression.gazette_ref")
+    if "oj_collection" not in work.metadata:
+        names.append("work.metadata.oj_collection")
+    return tuple(names)
+
+
+def stored_provisions(body: bytes) -> Sequence[NormalizedProvision]:
+    """The provisions of a stored file, as `parse_document` reads them."""
+    if not body.startswith(ZIP_MAGIC):
+        units = read_xhtml(body).units
+    elif is_xhtml_zip(body):
+        units = read_xhtml_zip(body).units
+    else:
+        units = read_formex(body).units
+    provisions = units.provisions()
+    if not provisions:
+        msg = "the file has no text"
+        raise ParseError(msg)
+    return provisions
+
+
 def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> NormalizedDocument:
     """Parse one expression. ParseError for a file or reference it cannot read."""
     uuid, cls, code, fmt, metadata = _hints(raw)
@@ -259,20 +336,26 @@ def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> Norma
         msg = f"{raw.ref.native_id}: the reference's language {language!r} is not collected"
         raise ParseError(msg)
     consolidation: dict[str, str] = {}
+    remarks: list[str] = []
     expression_metadata: dict[str, JsonValue] = {"format": fmt}
     if cls == ACT_CONSOLIDATED:
         expression_metadata.update(_version_metadata(uuid, metadata))
-    if raw.body.startswith(ZIP_MAGIC):
+    zipped = raw.body.startswith(ZIP_MAGIC)
+    zipped_xhtml = zipped and is_xhtml_zip(raw.body)
+    if zipped and not zipped_xhtml:
         formex = read_formex(raw.body)
         declared, title, units = formex.family, formex.title, formex.units
         source_format, file_language = "formex", formex.language
         consolidation = formex.consolidation
+        remarks = formex.remarks
         if formex.schema_file:
             expression_metadata["schema_file"] = formex.schema_file
+        if cls == ACT_CONSOLIDATED:
+            expression_metadata[DELETED_KEY] = dict(formex.deleted)
         if consolidation:
             expression_metadata["consolidation_period"] = dict(consolidation)
-    elif _is_xhtml(raw.body):
-        xhtml = read_xhtml(raw.body)
+    elif zipped_xhtml or _is_xhtml(raw.body):
+        xhtml = read_xhtml_zip(raw.body) if zipped_xhtml else read_xhtml(raw.body)
         declared, title, units = XHTML, xhtml.title, xhtml.units
         source_format, file_language = XHTML, xhtml.language
     else:
@@ -293,13 +376,11 @@ def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> Norma
         raise ParseError(msg)
 
     valid_from, declared_dates = _valid_from(cls, metadata, consolidation)
-    end = _date(_first(metadata, "date_end_of_validity"))
+    end = read_date(_first(metadata, "date_end_of_validity"))
     valid_to = None
     if cls != ACT_CONSOLIDATED and end is not None and end != OPEN_END and end >= valid_from:
         valid_to = end + timedelta(days=1)
-    published_on = None
-    if cls != ACT_CONSOLIDATED:
-        published_on = _date(_first(metadata, "date_publication") or _first(metadata, "issue_date"))
+    published_on = None if cls == ACT_CONSOLIDATED else publication_date(cls, metadata)
     work = NormalizedWork(
         jurisdiction=JURISDICTION,
         native_id=native_id,
@@ -325,4 +406,10 @@ def parse_document(raw: RawSnapshot, *, schema_versions: Sequence[str]) -> Norma
         schema_version=declared,
         metadata=expression_metadata,
     )
-    return NormalizedDocument(work=work, expression=expression, provisions=tuple(provisions))
+    return NormalizedDocument(
+        work=work,
+        expression=expression,
+        provisions=tuple(provisions),
+        unstated=_unstated(cls, metadata, code, work, expression),
+        remarks=tuple(remarks),
+    )

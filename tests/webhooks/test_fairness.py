@@ -490,6 +490,7 @@ async def test_an_attempt_has_its_timeout_in_all_resolving_the_name_included(
     """Slow DNS and a slow receiver, each within the timeout, together beyond it: the
     attempt gives up when the timeout is over, so a slot is never held longer."""
     timeout = 1.0
+    answered: list[str] = []
 
     async def slow_dns(host: str, port: int) -> list[str]:
         await asyncio.sleep(0.7)
@@ -497,6 +498,7 @@ async def test_an_attempt_has_its_timeout_in_all_resolving_the_name_included(
 
     async def slow_receiver(request: httpx2.Request) -> httpx2.Response:
         await asyncio.sleep(0.7)
+        answered.append(str(request.url))
         return httpx2.Response(200)
 
     runtime = make_runtime(
@@ -504,12 +506,11 @@ async def test_an_attempt_has_its_timeout_in_all_resolving_the_name_included(
     )
     await create_watch()
     [delivery_id] = await _deliveries(seed, runtime, 1)
-    started = time.monotonic()
     result = await deliver(runtime, delivery_id)
-    took = time.monotonic() - started
 
     assert result is not None and result.outcome == "failed" and result.status_code is None
-    assert took < timeout + 0.3
+    # Cut off before the receiver's answer. The clock would also count a busy machine's waits.
+    assert answered == []
     assert result.error is not None and RECEIVER_HOST in result.error
     assert "timed out" in result.error and "within 1 second " in result.error
 

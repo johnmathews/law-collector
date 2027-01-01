@@ -11,6 +11,21 @@ description = "TODO: one line on what this source publishes."
 # records it as schema drift for the health checks.
 schema_versions = ["template-1"]
 
+# What the owner's dashboards say about the source (docs/collectors.md §2.1). The API never
+# returns this table: it keeps `name` above.
+[about]
+name = "TODO: a full name in English"
+country = "TODO"
+holds = "TODO: the main kinds of document"
+description = "TODO: one or two sentences: what it holds, and how important it is."
+publisher = "TODO: who publishes it, with the portal's own name"
+languages = ["TODO"]
+website = "https://example.invalid"
+
+# Every work type that `parse` can give, in English. Any other type is counted as "other".
+[about.types]
+act = "TODO: act"
+
 # Named API endpoints. Every endpoint's host needs a [hosts] policy below.
 [endpoints]
 changes = "https://api.example.invalid/changes"
@@ -18,9 +33,12 @@ changes = "https://api.example.invalid/changes"
 # One table per API host: the fetch layer's HostPolicy (docs/fetch-layer.md section 3).
 [hosts."api.example.invalid"]
 accept = "application/json"
-rate_per_second = 1
+# A new portal starts at 30 requests a minute, one at a time. The owner raises it step by
+# step with `lawc rates set`, up to the ceiling: 60, or 80% of a limit the portal publishes.
+rate_per_second = 0.5
 crawl_delay_seconds = 0
-max_concurrency = 2
+ceiling_per_minute = 60
+max_concurrency = 1
 
 [schedule]
 cron = "0 3 * * *"

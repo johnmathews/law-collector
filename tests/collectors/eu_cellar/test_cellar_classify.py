@@ -19,6 +19,11 @@ from lawc.collectors.eu_cellar.sparql import group_metadata, parse_select
 
 RECORDED = Path(__file__).resolve().parent / "recorded"
 META = group_metadata(parse_select((RECORDED / "sparql-metadata-2026-12-11-p1.json").read_bytes()))
+META["sector 3"] = {
+    "type": ["http://publications.europa.eu/ontology/cdm#resource_legal"],
+    "sector": ["3"],
+    "format": ["ENG|fmx4"],
+}
 FOUR = {"nl": "fmx4", "en": "fmx4", "de": "fmx4", "fr": "fmx4"}
 
 
@@ -50,6 +55,7 @@ def test_a_sector_3_act_outside_the_act_by_act_oj_is_resource_legal() -> None:
         "sector": ["3"],
         "celex": ["32016R0679"],
         "format": ["ENG|fmx4", "ENG|xhtml", "NLD|xhtml"],
+        "date_document": ["2016-04-27"],
     }
     result = classify("3e485e15-11bd-11e6-ba9a-01aa75ed71a1", meta)
     assert result.cls == RESOURCE_LEGAL
@@ -94,6 +100,31 @@ def test_a_work_without_text_in_the_four_languages_is_skipped() -> None:
     result = classify("642e787c-f503-11f1-a9c0-01aa75ed71a1", meta)
     assert result.skip_reason == "no_text_language"
     assert result.bucket == OJ_ACT
+
+
+DATES = ("date_publication", "issue_date", "date_document")
+
+
+@pytest.mark.parametrize("dates", [{}, {"date_document": ["soon"]}])
+@pytest.mark.parametrize("work", ["642e787c-f503-11f1-a9c0-01aa75ed71a1", "sector 3"])
+def test_an_act_without_any_date_to_start_from_is_skipped(
+    work: str, dates: dict[str, list[str]]
+) -> None:
+    """CELLAR's answers lacked the dates of seven acts of 22 December 2026 for a time."""
+    meta = {key: values for key, values in META[work].items() if key not in DATES} | dates
+    result = classify(work, meta)
+    assert (result.cls, result.skip_reason) == (None, "no_start_date")
+    assert result.languages == {}
+    for key in DATES:
+        assert classify(work, meta | {key: ["2026-12-11"]}).skip_reason is None, key
+
+
+def test_a_consolidation_without_a_date_is_taken() -> None:
+    """Its file can give the date, so only reading it can tell."""
+    work = "7218f8a8-f40c-11f1-a9c0-01aa75ed71a1"
+    undated = {"date_consolidated", *DATES}
+    meta = {key: values for key, values in META[work].items() if key not in undated}
+    assert classify(work, meta).cls == ACT_CONSOLIDATED
 
 
 @pytest.mark.parametrize(

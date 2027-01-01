@@ -78,6 +78,29 @@ def test_secrets_are_not_shown_in_repr(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.s3_secret_access_key.get_secret_value() == "very-secret-value"
 
 
+@pytest.mark.parametrize("name", ["uk_fca_handbook_api_key", "s3_secret_access_key"])
+def test_a_settings_error_prints_no_secret(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Pydantic prints what it was given, and the process that cannot start prints that."""
+    monkeypatch.setenv(f"LAWC_{name.upper()}", "MADE-UP-KEY")
+    for wrong in ({"env": "production"}, {"metrics_port": "many"}, {"log_level": "LOUD"}):
+        with pytest.raises(ValidationError) as caught:
+            Settings.model_validate({name: "MADE-UP-KEY", **wrong})
+        assert "MADE-UP" not in f"{caught.value!s}{caught.value!r}"
+        assert "P-KEY" not in f"{caught.value!s}{caught.value!r}"
+
+
+def test_the_portals_settings_are_optional(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings(_env_file=None)
+    assert settings.fetch_contact == ""
+    assert settings.uk_fca_handbook_api_key.get_secret_value() == ""
+    monkeypatch.setenv("LAWC_UK_FCA_HANDBOOK_API_KEY", "MADE-UP-KEY")
+    monkeypatch.setenv("LAWC_FETCH_CONTACT", "crawler@example.org")
+    settings = Settings(_env_file=None)
+    assert settings.uk_fca_handbook_api_key.get_secret_value() == "MADE-UP-KEY"
+    assert settings.fetch_contact == "crawler@example.org"
+    assert "MADE-UP-KEY" not in repr(settings)
+
+
 def test_demo_login_is_the_standard_one_and_local_only(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = Settings(_env_file=None, env="local")
     assert settings.demo_email == "demo@example.com"

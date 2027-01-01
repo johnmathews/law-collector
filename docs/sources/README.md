@@ -1,6 +1,6 @@
 # Onboarding a new source
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-14 ([the scaffold test](../../tests/collectors/test_scaffold.py)); the M1 collectors (W7 to W9) are built and each passes the contract suite. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2026-12-31 (§5: [the start](../../tests/health/test_health_short_runs.py)); 2026-12-30 ([the eu_cellar source-config pins](../../tests/collectors/eu_cellar/test_cellar_source_config.py)); 2026-12-27 ([the window rule](../../tests/runs/test_run_service.py), [the scaffold test](../../tests/collectors/test_scaffold.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins). **Supersedes:** none.
 
 > Purpose
 >
@@ -18,11 +18,15 @@
 Settle these first. A portal that fails here is not onboarded, however good its data.
 
 1. **Find the official machine interface:** an API, a bulk download, a change feed or
-   a SPARQL endpoint. Collectors use official interfaces only
-   ([ADR-0005](../adr/0005-httpx-fetch-layer-official-apis.md)).
+   a SPARQL endpoint. The official interface comes first. Web pages are a fallback for a
+   portal with no interface or an inconsistent one, under
+   [ADR-0022](../adr/0022-web-pages-as-a-fallback.md). No code for a page route exists yet
+   ([issue #154](https://github.com/johnmathews/law-collector/issues/154)).
 2. **Probe the HTML site once with a plain client** and record what comes back. A
    bot challenge there (as on EUR-Lex and wetten.overheid.nl) rules out any HTML
-   fallback.
+   fallback. An answer without a challenge is no licence to read the pages: that takes
+   the conditions of [ADR-0022](../adr/0022-web-pages-as-a-fallback.md) and a person's
+   decision.
 3. **Read `robots.txt` on every API host,** and the portal's terms of use.
 4. **Find the reuse licence** and confirm that it allows commercial resale. Record
    the attribution text the licence requires.
@@ -42,7 +46,9 @@ Settle these first. A portal that fails here is not onboarded, however good its 
    signals where one misses a kind of change: the Dutch event files miss end dates
    set on old versions, so the NL collector also queries SRU `dcterms.modified`.
 2. **Routes and fallbacks.** Order the alternative API routes. The collector's
-   `routes()` lists them, and self-healing switches between them.
+   `routes()` lists them, and self-healing switches between them. Give each route its
+   true `hosts` and `history_days`: a fallback avoids a failing host and a route that does
+   not reach the run's window.
 3. **History depth.** Check how far back each route reaches. The CELLAR ingestion
    feed keeps about 13 months, so the EU backfill uses SPARQL.
 4. **HTTP quirks.** Record required headers and odd status codes. BWB SRU answers
@@ -65,8 +71,9 @@ Settle these first. A portal that fails here is not onboarded, however good its 
 
 1. **Scaffold the package** with `uv run lawc new-source <jurisdiction>_<source>`. It
    copies a working template into `src/lawc/collectors/<key>/`, disabled.
-2. **Fill in `source.toml`:** endpoints, one `[hosts]` policy per API host (rate
-   limit, crawl delay, concurrency, the default `Accept` header), the schedule, the
+2. **Fill in `source.toml`:** what the source is, in plain English, with a name for each
+   document type (`[about]`, [collectors §2.1](../collectors.md#21-what-the-source-is)), endpoints, one `[hosts]` policy per API host (start rate and
+   ceiling, crawl delay, concurrency, the default `Accept` header), the schedule, the
    declared schema versions, the expected volume band, the required fields, the
    change-share threshold, the licence, the attribution text and the takedown policy
    ([the annotated example](../collectors.md#2-a-source-package)).
@@ -85,6 +92,28 @@ Settle these first. A portal that fails here is not onboarded, however good its 
    `backfill(start, end)`, mark the route `backfill=True`, and try it with
    `uv run lawc backfill <key> --from <date> --to <date>`.
 
+### 3.1 How fast to ask the portal
+
+Too fast can get law-collector blocked, and a bot check is never worked around. So a new portal
+starts slowly, and each step up is a trial on real work
+([operations §2.1](../operations.md#21-a-portals-request-rate)).
+
+1. **Read what the portal publishes about limits:** the API documentation, the terms of use and
+   `robots.txt`. Write it down with its source: `lawc rates note <host> --by <who> --why '<what it says>'`.
+2. **Ask the portal's owner when nothing is published,** in the letter of section 1. Name the rate you
+   would like to reach. Building goes on meanwhile.
+3. **Set the start in `source.toml`:** 30 requests a minute (`rate_per_second = 0.5`), one at a time
+   (`max_concurrency = 1`), with `ceiling_per_minute = 60`. The scaffold has these values. When the
+   portal publishes a limit, the ceiling is 80% of it, and a start above the ceiling comes down to it.
+   Sources that share a host must agree (a test checks).
+4. **Run the first backfill at the start rate** and look at `lawc rates show <host>` after the first
+   hour and the first day: errors, waits asked for and answer times.
+5. **Use the rest of that backfill for the trials.** Each step needs the owner's yes, is at most 25%, and
+   holds after 24 hours of collecting without strain. A message says how it went and gives the command
+   for the next step. Daily runs are too short to finish a trial.
+6. **Write the outcome in the source's own document:** the rate that held, the ceiling and why, and any
+   refusal with its date. A higher ceiling is a pull request with that evidence.
+
 ## 4. Health baselines
 
 Before the first scheduled run, set what normal looks like, so the health evaluator
@@ -102,6 +131,22 @@ The 28-day baseline takes over once the source has history.
 
 1. Run the source once by hand (`uv run lawc run <key>`), then set `enabled = true` in
    `source.toml`: the worker schedules it with its `[schedule]` cron from then on.
+   - Before that, a source parsed again after a backfill (`lawc reparse`) has every
+     re-read finished and published: for nl_op, runs 26 to 29; for eu_cellar, run 43, which
+     read the 415 failures of run 7's window again
+     ([eu_cellar §4.6](eu-cellar.md#46-the-backfill-and-the-switch-on-w74)).
+   - Enable it only once that run is published. A held or quarantined first run leaves no start: the first
+     daily run then reads only `initial_lookback_days`, and nothing says what the hand run had listed.
+   - After a backfill, give the hand run `--since` the backfill's last day. The first
+     scheduled run reads from the last publishable run on the primary route, backfills
+     excluded, less `overlap_hours`; with none, or after a hand run that found nothing, from the
+     `since` of the source's first run. With
+     no such run at all it reads only `initial_lookback_days`, and what changed in between
+     is never collected. nl_op's catch-up run 32 (`event-files`) was that anchor
+     ([nl_op §4.1](nl-op.md#41-the-backfill-and-the-switch-on)), and eu_cellar's was
+     run 64 (`feed`).
+   - Name what is still missing, with the reason. For eu_cellar, §4.6 lists 425 documents. The
+     source itself cannot deliver 15 of them, in 8 consolidated texts: CELLAR answers HTTP 500.
 2. Check the source's coverage page in the API guides: `docs-site/build.py`
    generates it from the `[licence]` table of `source.toml`, and the build fails if the
    licence or the attribution text is missing (`uv run python docs-site/build.py`).
@@ -110,10 +155,11 @@ The 28-day baseline takes over once the source has history.
 
 ## 6. Sources
 
-The M1 sources, all planned:
+The M1 sources. Each is switched on (`enabled = true`) by its own pull request once its
+backfill is published:
 
-| Source | Package | Interfaces | Unit |
-| --- | --- | --- | --- |
-| NL consolidated legislation (BWB) | `nl_bwb` | event files, SRU, manifests with SHA-512 | W7 |
-| NL national gazettes and parliamentary papers | `nl_op` | event files, repository SRU | W8 |
-| EU legislation and Official Journal | `eu_cellar` | ingestion feed, SPARQL, content negotiation | W9 |
+| Source | Package | Interfaces | Unit | Daily runs |
+| --- | --- | --- | --- | --- |
+| NL consolidated legislation (BWB) | `nl_bwb` | event files, SRU, manifests with SHA-512 | W7 | on since 2026-12-21 ([nl_bwb §4.2](nl-bwb.md#42-the-backfill-and-the-switch-on)) |
+| NL national gazettes and parliamentary papers | `nl_op` | event files, repository SRU | W8 | on since 2026-12-24 ([nl_op §4.1](nl-op.md#41-the-backfill-and-the-switch-on)) |
+| EU legislation and Official Journal | `eu_cellar` | ingestion feed, SPARQL, content negotiation | W9 | on since 2026-12-30 ([eu_cellar §4.6](eu-cellar.md#46-the-backfill-and-the-switch-on-w74)) |

@@ -1,8 +1,8 @@
-"""Verify a law-collector webhook delivery (Standard Webhooks `v2a`, ed25519).
+"""Verify a Constanto webhook delivery (Standard Webhooks `v2a`, ed25519).
 
 The webhooks guide (`docs-site/docs/webhooks.md`) shows this file's two marked parts.
 Run it to check the verifier against the Standard Webhooks spec's worked example, the
-vector law-collector's own signer is tested with:
+vector Constanto's own signer is tested with:
 
     pip install 'standardwebhooks[asymmetric]'
     python verify_webhook.py

@@ -22,7 +22,7 @@ from lawc.pipeline import (
     first_verdict,
     hold_rule,
 )
-from lawc.pipeline.verdicts import RunFacts, RunReview
+from lawc.pipeline.verdicts import CORRECTS, RunFacts, RunReview
 
 
 def _review(
@@ -30,6 +30,7 @@ def _review(
     *,
     status: RunStatus = RunStatus.SUCCEEDED,
     error: str | None = None,
+    stats: dict[str, Any] | None = None,
     **changes: Any,
 ) -> RunReview:
     run = RunFacts(
@@ -43,7 +44,7 @@ def _review(
         fetched_count=10,
         parsed_count=10,
         failed_count=0,
-        stats={},
+        stats=stats or {},
     )
     summary = ChangeSummary()
     for name, value in changes.items():
@@ -86,6 +87,18 @@ def test_a_run_above_the_change_threshold_is_held(toy: RegisteredSource) -> None
         and "50%" in verdict.reason
     )
     assert "lawc release 7" in verdict.reason
+
+
+def test_a_correction_of_published_documents_is_always_held(toy: RegisteredSource) -> None:
+    stats = {CORRECTS: {"kept_documents": 1}}
+    review = _review(toy, published_works=1000, documents=1, changed=1, stats=stats)
+    verdict = hold_rule(review)
+    assert verdict is not None
+    assert verdict.verdict is RunVerdict.HELD
+    assert "1 of 1000 published works" in verdict.reason
+    assert "; 0 of 10 documents could not be read" in verdict.reason
+    assert "1 read differently in a field other than the text" in verdict.reason
+    assert "always held" in verdict.reason and "lawc release 7" in verdict.reason
 
 
 def test_a_run_at_the_threshold_is_not_held(toy: RegisteredSource) -> None:
