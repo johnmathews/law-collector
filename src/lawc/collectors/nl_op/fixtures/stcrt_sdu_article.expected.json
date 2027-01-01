@@ -1,0 +1,101 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stcrt-2008-99-p1-SC00001",
+    "type": "staatscourant",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stcrt-2008-99-p1-SC00001"
+      }
+    ],
+    "metadata": {
+      "collection": "stcrt",
+      "publication_name": "Staatscourant",
+      "document_types": {},
+      "creator": "Gemeente Voorbeeldstad"
+    }
+  },
+  "expression": {
+    "native_id": "stcrt-2008-99-p1-SC00001",
+    "language": "nl",
+    "title": "Verordening op het gebruik van de gemeentelijke fietsenstalling",
+    "valid_from": "2008-06-02",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2008-06-02",
+    "gazette_ref": "stcrt-2008-99-p1-SC00001",
+    "source_declared": false,
+    "authoritative": false,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stcrt-2008-99-p1-SC00001.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2008/stcrt-2008-99-p1-SC00001/1/xml/stcrt-2008-99-p1-SC00001.xml",
+    "retrieved_at": "2026-12-24T00:00:00Z",
+    "raw_sha256": "5ec92f70671be09a57e6f0358eff613c95c6ec385c4891299035ade779d942a9",
+    "source_format": "op-xml",
+    "schema_version": "op-sdu/stcart/1.5",
+    "metadata": {
+      "available": "2008-06-02",
+      "group": "2008",
+      "version": "1",
+      "record": [
+        [
+          "DC.title",
+          "",
+          "Verordening op het gebruik van de gemeentelijke fietsenstalling"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2008-06-02"
+        ],
+        [
+          "DC.creator",
+          "",
+          "Gemeente Voorbeeldstad"
+        ],
+        [
+          "DC.identifier",
+          "",
+          "stcrt-2008-99-p1-SC00001"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Gemeente Voorbeeldstad\nVerordening op het gebruik van de gemeentelijke fietsenstalling\nDe raad van de gemeente Voorbeeldstad;\ngelet op het voorstel van burgemeester en wethouders;\nBesluit:\nvast te stellen de volgende verordening."
+    },
+    {
+      "path": "artikel-1",
+      "number": "1",
+      "heading": null,
+      "text": "In deze verordening wordt verstaan onder stalling: de fietsenstalling aan het Stationsplein."
+    },
+    {
+      "path": "artikel-2",
+      "number": "2",
+      "heading": null,
+      "text": "1. De stalling is dagelijks open van 6.00 uur tot 24.00 uur.\n2. Een fiets die langer dan 28 dagen in de stalling staat, mag worden verwijderd."
+    },
+    {
+      "path": "tekst-2",
+      "number": null,
+      "heading": null,
+      "text": "Slotbepaling\nDeze verordening treedt in werking op 1 juli 2008.\nVoorbeeldstad,\n20 mei 2008\nA. Voorbeeld"
+    }
+  ]
+}

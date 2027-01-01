@@ -16,15 +16,16 @@ class FetchOutcome(StrEnum):
 
     - `ok`: status 200, or a status the host declares in `accept_statuses`; stored.
     - `not_modified`: 304 to a conditional request; the stored blob is reused.
-    - `blocked`: a WAF or bot challenge, or 403. Never retried; the host is not contacted
+    - `blocked`: a refusal (`classify.REFUSED_BY`). Never retried; the host is not contacted
       again by this Fetcher. Not `gone`: the document may well exist.
     - `not_found`: 404. `gone`: 410.
-    - `throttled`: 429 after the retries, or a Retry-After too long to wait for.
+    - `throttled`: 429 after the retries, or any retried status (a 503, say) whose
+      Retry-After is too long to wait for.
     - `no_content`: 204 from a host that does not declare 204 in `accept_statuses`. Not a
       success: nothing is stored, and it is not retried. The BWB repository answers it at
       its root, where a day without an event file redirects (plan §10).
     - `error`: anything else: other statuses, network errors, oversize bodies, redirects
-      to a host without a policy.
+      to a host without a policy, any redirect of a POST, an answer that holds our key.
     """
 
     OK = "ok"
@@ -145,6 +146,11 @@ class FetchResult:
     (`Integrity`); `mismatch` is set when it is `unverified`. Other outcomes, and
     `not_modified`, which carries no body, are `none` here: `SourceHttp` checks the
     stored bytes of a 304 itself.
+    `request_key` is what the fetch state is stored under (`lawc.fetch.request_key`): `url`
+    itself for a GET, and for a POST the address with a hash of the body.
+    `variant` is the form of the document that the request asked for with headers of its own
+    (`lawc.fetch.request.variant_of`): "" for the host's usual one. The fetch state does not
+    know it, so the validators of one form are those of every other.
     """
 
     url: str
@@ -163,6 +169,12 @@ class FetchResult:
     integrity: Integrity = Integrity.NONE
     mismatch: IntegrityMismatch | None = None
     headers: Mapping[str, str] = field(default_factory=dict, compare=False, hash=False, repr=False)
+    request_key: str = ""
+    variant: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.request_key:
+            object.__setattr__(self, "request_key", self.url)
 
     @property
     def ok(self) -> bool:

@@ -10,7 +10,7 @@ local stack's `.env` sets `LAWC_ENV=local` and a deployment that forgets it cann
 import re
 from decimal import Decimal
 from functools import lru_cache
-from typing import Literal, Self
+from typing import Final, Literal, Self
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -27,6 +27,11 @@ LOCAL_S3_SECRET_ACCESS_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef01
 # `whsk_` form). Public, so anything signed with it proves nothing: only a process with
 # LAWC_ENV=local set explicitly signs with it (`lawc.webhooks.signing.signing_key_refusal`).
 LOCAL_WEBHOOK_SIGNING_KEY = "whsk_xuVdLwDaAGNh9HOM53tDkGhlnN6Je857b1qQ4kw7bb4="
+# The settings that a `source.toml` may name as a host's `bearer_setting`: each holds the key of
+# one portal. No other secret is among them, so no source can send one to a portal. The hosts
+# that may get the key are here and not only in `source.toml`, which a repair can change. A key
+# without a host goes nowhere.
+PORTAL_KEYS: Final[dict[str, frozenset[str]]] = {"uk_fca_handbook_api_key": frozenset()}
 _WEBHOOK_KEY_PATTERN = re.compile(r"^whsk_[A-Za-z0-9+/]{43}=$")
 # An origin as a browser sends it: scheme, host and an optional port, nothing else.
 _ORIGIN_PATTERN = re.compile(r"^https?://[a-z0-9.-]+(:[0-9]{1,5})?$")
@@ -37,8 +42,10 @@ def _split(value: str) -> list[str]:
     return [entry.strip() for entry in value.split(",") if entry.strip()]
 
 
-class Settings(BaseSettings):
-    """Every runtime setting the service reads. One instance per process (`get_settings`)."""
+class GateSettings(BaseSettings):
+    """What the agent gate reads (`python -m lawc.healer.gate`, ADR-0021): the repair agent's
+    switch, caps and containers. No password and no key is among them, so the gate has none to
+    lose. The worker reads the same ones, through `Settings`."""
 
     model_config = SettingsConfigDict(
         env_prefix="LAWC_",
@@ -46,7 +53,52 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         # `.env` also holds Compose-only keys (POSTGRES_*, GARAGE_*): skip them.
         extra="ignore",
+        # An error names the setting and the rule. What was given can be a secret.
+        hide_input_in_errors=True,
     )
+
+    log_level: LogLevel = "INFO"
+
+    # Off until the owner switches it on: the worker then asks for no session, and the gate
+    # starts none. Caps in US dollars; a session reserves its whole cap before it starts.
+    # The API key belongs to the egress proxy alone: `healer_api_key_file` is the path, on
+    # the Docker host, of the file the home server's secret store deploys; nothing here
+    # reads it.
+    healer_enabled: bool = False
+    healer_monthly_cap_usd: Decimal = Field(
+        default=Decimal(50), gt=0, max_digits=12, decimal_places=6
+    )
+    healer_session_cap_usd: Decimal = Field(
+        default=Decimal(5), gt=0, max_digits=12, decimal_places=6
+    )
+    healer_model: str = Field(default="claude-opus-5-5", min_length=1)
+    healer_runner_image: str = Field(
+        default="ghcr.io/johnmathews/law-collector-agent-runner:latest", min_length=1
+    )
+    healer_proxy_image: str = Field(
+        default="ghcr.io/johnmathews/law-collector-egress-proxy:latest", min_length=1
+    )
+    healer_api_key_file: str = ""
+    healer_egress_network: str = Field(default="bridge", min_length=1)
+    healer_session_timeout_seconds: int = Field(default=1800, ge=60)
+    # Where the worker reaches the agent gate, and the gate's own folder, at the same path in
+    # its container and on the Docker host: the files of a session, and its count of the money.
+    healer_gate_socket: str = Field(default="/run/agent-gate/gate.sock", min_length=1)
+    healer_gate_dir: str = ""
+
+    @model_validator(mode="after")
+    def _session_cap_within_monthly_cap(self) -> Self:
+        if self.healer_session_cap_usd > self.healer_monthly_cap_usd:
+            msg = (
+                "LAWC_HEALER_SESSION_CAP_USD must not exceed LAWC_HEALER_MONTHLY_CAP_USD "
+                f"({self.healer_session_cap_usd} > {self.healer_monthly_cap_usd})"
+            )
+            raise ValueError(msg)
+        return self
+
+
+class Settings(GateSettings):
+    """Every runtime setting the service reads. One instance per process (`get_settings`)."""
 
     # The default is production (W18), so a deployment that forgets LAWC_ENV still
     # refuses the local-only credentials below (`_production_needs_real_credentials`).
@@ -54,7 +106,6 @@ class Settings(BaseSettings):
     # run with `LAWC_ENV=test` (tests/conftest.py). Anything that opens a demo credential
     # needs `LAWC_ENV=local` set explicitly (`demo_credentials_allowed`).
     env: Environment = "production"
-    log_level: LogLevel = "INFO"
 
     # Postgres, through SQLAlchemy on psycopg 3. Hidden from repr: it holds a password.
     database_url: str = Field(
@@ -80,20 +131,29 @@ class Settings(BaseSettings):
     # The worker's housekeeping (W18): docs/collectors.md §7. A `doing` job whose worker
     # has sent no heartbeat for this long (procrastinate beats every 10 s) is retried
     # once, then failed, so its run lock is released. Staged items of finished runs older
-    # than the retention are deleted, except a held or quarantined run's and each
-    # source's latest published run's.
+    # than the retention (3 days, the owner's choice on 2026-12-21; docs/operations.md
+    # §10.5) are deleted, except a held or quarantined run's and each source's latest
+    # published run's.
     worker_stalled_after_seconds: int = Field(default=300, ge=60)
-    worker_staged_item_retention_days: int = Field(default=14, ge=1)
+    worker_staged_item_retention_days: int = Field(default=3, ge=1)
     # On SIGTERM the worker waits this long for the jobs in hand, then cuts them short: a
     # run is closed `cancelled` and queued again as a new job, which is not a stall.
     # Compose's stop_grace_period stays above it (deploy/compose.prod.yml).
     worker_shutdown_grace_seconds: int = Field(default=30, ge=1, le=600)
 
+    # The portals (docs/fetch-layer.md §2.2 and §2.3). Nothing here checks the contact or a key:
+    # a wrong one costs the contact or that portal's source, never the worker or the API.
+    fetch_contact: str = ""
+    uk_fca_handbook_api_key: SecretStr = SecretStr("")
+
     # Health checks (W10): what makes a run quarantined. docs/health.md §4 and §5 explain each.
     health_baseline_days: int = Field(default=28, ge=1)
     health_baseline_min_runs: int = Field(default=3, ge=1)
-    health_volume_min_ratio: float = Field(default=0.6, gt=0, lt=1)
     health_volume_z: float = Field(default=3.5, gt=0)
+    # A run must list again what earlier runs listed in the hours it reads twice (W77).
+    health_known_again_due_min: int = Field(default=20, ge=1)
+    health_known_again_ratio_min: float = Field(default=0.8, gt=0, le=1)
+    health_start_days_max: int = Field(default=7, ge=1)
     health_null_rate_max: float = Field(default=0.2, ge=0, lt=1)
     health_parse_failure_rate_max: float = Field(default=0.05, ge=0, lt=1)
     health_fetch_failure_rate_max: float = Field(default=0.2, ge=0, lt=1)
@@ -148,31 +208,15 @@ class Settings(BaseSettings):
     account_login_window_seconds: int = Field(default=900, ge=60)
     account_max_keys: int = Field(default=10, ge=1, le=100)
 
-    # The repair agent (W11): docs/repair-agent.md §8. Off until the owner switches it on.
-    # The API key belongs to the egress proxy alone: `healer_api_key_file` is the path, on
-    # the Docker host, of the file the home server's secret store deploys; nothing here
-    # reads it. Caps in US dollars; a session reserves its whole cap before it starts.
-    healer_enabled: bool = False
-    healer_monthly_cap_usd: Decimal = Field(
-        default=Decimal(50), gt=0, max_digits=12, decimal_places=6
-    )
-    healer_session_cap_usd: Decimal = Field(
-        default=Decimal(5), gt=0, max_digits=12, decimal_places=6
-    )
-    healer_model: str = Field(default="claude-opus-5-5", min_length=1)
-    healer_runner_image: str = Field(
-        default="ghcr.io/johnmathews/law-collector-agent-runner:latest", min_length=1
-    )
-    healer_proxy_image: str = Field(
-        default="ghcr.io/johnmathews/law-collector-egress-proxy:latest", min_length=1
-    )
-    healer_api_key_file: str = ""
-    healer_egress_network: str = Field(default="bridge", min_length=1)
-    healer_session_timeout_seconds: int = Field(default=1800, ge=60)
+    # The repair agent (W11): docs/repair-agent.md §8. The switch, the caps and what the agent
+    # gate needs are in `GateSettings`.
     healer_max_turns: int = Field(default=60, ge=1)
+    # How long the texts of a session stay: its steps, patch and replay (W69, the owner's
+    # choice on 2026-12-29). Its outcome, times, tokens and cost stay for good.
+    healer_text_days: int = Field(default=90, ge=1)
 
     # Incidents and pull requests (W12): docs/repair-agent.md §9 and §10. Bundles are
-    # written under `healer_bundle_dir`, a path the worker and the Docker host both see.
+    # written under `healer_bundle_dir`, a folder of the worker's own.
     # The GitHub App opens the agent's pull requests; it is unset until the owner creates
     # it (all three of id, installation and key file, or none). Its private key is only
     # ever a file path: `openssl` signs with the file, and nothing here reads it.
@@ -214,6 +258,15 @@ class Settings(BaseSettings):
     # loop back through the tunnel (hairpin NAT). Comma-separated host names (each also
     # covers the names under it) and IP addresses or CIDR networks; empty: none.
     webhook_refused_hosts: str = ""
+
+    # The daily email to the owner (W89): docs/daily-email.md. Off while the key, the sender or
+    # the recipient is empty. An incomplete set is a warning in the worker's log and never an
+    # error: a worker that does not start collects nothing. Without Grafana's address the email
+    # says that alerts are missing.
+    digest_resend_api_key: SecretStr = SecretStr("")
+    digest_from: str = ""
+    digest_to: str = ""
+    digest_grafana_url: str = ""
 
     @field_validator("database_url")
     @classmethod
@@ -315,16 +368,6 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def _session_cap_within_monthly_cap(self) -> Self:
-        if self.healer_session_cap_usd > self.healer_monthly_cap_usd:
-            msg = (
-                "LAWC_HEALER_SESSION_CAP_USD must not exceed LAWC_HEALER_MONTHLY_CAP_USD "
-                f"({self.healer_session_cap_usd} > {self.healer_monthly_cap_usd})"
-            )
-            raise ValueError(msg)
-        return self
-
-    @model_validator(mode="after")
     def _github_app_complete(self) -> Self:
         app = {
             "LAWC_HEALER_GITHUB_APP_ID": self.healer_github_app_id,
@@ -347,6 +390,21 @@ class Settings(BaseSettings):
     def github_app_configured(self) -> bool:
         """Whether the healer's GitHub App is set up (`_github_app_complete` checks all three)."""
         return bool(self.healer_github_app_id)
+
+    @property
+    def digest_missing(self) -> list[str]:
+        """The settings that the daily email still needs, by their names."""
+        needed = {
+            "LAWC_DIGEST_RESEND_API_KEY": self.digest_resend_api_key.get_secret_value(),
+            "LAWC_DIGEST_FROM": self.digest_from,
+            "LAWC_DIGEST_TO": self.digest_to,
+        }
+        return [name for name, value in needed.items() if not value.strip()]
+
+    @property
+    def digest_configured(self) -> bool:
+        """Whether the daily email is sent."""
+        return not self.digest_missing
 
     @property
     def web_allowed_origin_set(self) -> frozenset[str]:

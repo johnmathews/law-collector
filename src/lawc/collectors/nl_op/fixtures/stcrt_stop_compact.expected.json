@@ -1,0 +1,163 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "stcrt-2026-45465",
+    "type": "staatscourant",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "stcrt-2026-45465"
+      }
+    ],
+    "metadata": {
+      "collection": "stcrt",
+      "publication_name": "Staatscourant",
+      "document_types": {
+        "OVERHEIDop.Rubriek": "ruimtelijk plan of omgevingsdocument"
+      },
+      "creator": "Ministerie van Infrastructuur en Waterstaat"
+    }
+  },
+  "expression": {
+    "native_id": "stcrt-2026-45465",
+    "language": "nl",
+    "title": "Ontwerp-Projectbesluit KRW IJssel, maatregelen Fraterwaard",
+    "valid_from": "2026-12-17",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2026-12-17",
+    "gazette_ref": "stcrt-2026-45465",
+    "source_declared": false,
+    "authoritative": true,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/stcrt-2026-45465.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stcrt/2026/stcrt-2026-45465/1/xml/stcrt-2026-45465.xml",
+    "retrieved_at": "2026-12-22T07:42:30Z",
+    "raw_sha256": "3c5c96dd2c479c3b44ce8c183e1e5314097466f1c0703472bce16cc94b8e54f6",
+    "source_format": "stop-xml",
+    "schema_version": "stop-uitlevering/1.2.0/BesluitCompact",
+    "metadata": {
+      "available": "2026-12-17",
+      "group": "2026",
+      "version": "1",
+      "record": [
+        [
+          "DC.title",
+          "",
+          "Ontwerp-Projectbesluit KRW IJssel, maatregelen Fraterwaard  "
+        ],
+        [
+          "DCTERMS.alternative",
+          "",
+          "Ontwerp-Projectbesluit KRW IJssel, maatregelen Fraterwaard"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatscourant"
+        ],
+        [
+          "OVERHEIDop.jaargang",
+          "DCTERMS.W3CDTF",
+          "2026"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2026-12-17"
+        ],
+        [
+          "OVERHEIDop.publicationIssue",
+          "",
+          "45465"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.StcrtID",
+          "stcrt-2026-45465"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "ministerie"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Rubriek",
+          "ruimtelijk plan of omgevingsdocument"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.Ministerie",
+          "Ministerie van Infrastructuur en Waterstaat"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.publisher",
+          "OVERHEID.Ministerie",
+          "Ministerie van Binnenlandse Zaken en Koninkrijksrelaties"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Ruimte en infrastructuur | Ruimtelijke ordening"
+        ],
+        [
+          "OVERHEIDop.steltVast",
+          "",
+          "/join/id/regdata/mnre1130/2026/pb_KRW_Fraterwaard_projectgebied/nld@2026-08-28"
+        ],
+        [
+          "OVERHEIDop.betreftProefversie",
+          "",
+          "/akn/nl/act/mnre1130/2026/000051/nld@2026-12-17"
+        ],
+        [
+          "OVERHEIDop.configuratie",
+          "",
+          "https://repository.officiele-overheidspublicaties.nl/MasterConfiguraties/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM/1.29/xml/MC-LVBB-StcrtBvasRuimtelijkPlan-AS-BM.xml"
+        ],
+        [
+          "OVERHEIDop.isOntwerp",
+          "",
+          "ja"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Ontwerp-Projectbesluit KRW IJssel, maatregelen Fraterwaard\nDe Minister van Infrastructuur en Waterstaat,\nBesluit:"
+    },
+    {
+      "path": "artikel-1",
+      "number": "1",
+      "heading": null,
+      "text": "Op grond van artikel 5.44, eerste lid van de Omgevingswet wordt het Projectbesluit KRW IJssel, maatregelen Fraterwaard vastgesteld, zoals deze in Bijlage 1 is opgenomen inclusief de daarbij behorende bijlagen I tot en met VII."
+    },
+    {
+      "path": "artikel-2",
+      "number": "2",
+      "heading": null,
+      "text": "Het projectbesluit treedt in werking 4 weken na de dag van bekendmaking."
+    },
+    {
+      "path": "tekst-2",
+      "number": null,
+      "heading": null,
+      "text": "Aldus besloten op [datum],\nDe Minister van Infrastructuur en Waterstaat\nNamens deze de (waarnemend) hoofdingenieur-directeur Rijkswaterstaat Oost-Nederland,\nMevrouw mr. X. Voorbeeld\nBijlage\n1 Artikel 1\nOntwerp-Projectbesluit KRW IJssel, maatregelen Fraterwaard\n1. Projectbesluit en projectgebied\nHet projectbesluit KRW IJssel, maatregelen Fraterwaard ziet toe op de uitvoering van de KRW maatregelen binnen de Fraterwaard, te weten het aanleggen van een meestromende nevengeul met een lengte van 1.100 meter en het aanleggen van een strang met een lengte van 1.220 meter. Het projectgebied is gesitueerd langs de IJssel, tussen rivierkilometer 903 en 905, in de gemeente Doesburg.\nBijlage I bevat de geometrische informatie van het projectgebied waarop dit projectbesluit betrekking heeft.\n1.1 Beschrijving KRW-maatregelen\nDoor de aanleg van de KRW-maatregelen zal de ligging, vorm, afmeting en constructie van de rivier en de uiterwaard (het waterstaatswerk) wijzigen. Van de beschreven maatregelen zijn in bijlagen II t/m V ontwerptekeningen (op de legenda aangeduid als: overzichtstekeningen) en dwarsdoorprofielen opgenomen.\n1.1.2 Realiseren van een strang\nDeze maatregel omvat op hoofdlijnen de uitvoering van de volgende werkzaamheden:\nAanleg van een instroomopening. De strang is bereikbaar via een automatisch regelbaar inlaatwerk in de zomerkade, bestaande uit een duiker.\nAanleg van een strang. Er wordt een strang (eenzijdig aangetakte watergang) gegraven.\nAanpassing van poelen. De bestaande poelen worden geïntegreerd in de strang.\nAanbrengen van rivierhout. In de strang zal een splitsing worden aangebracht in een noordelijke en zuidelijke aftakking. Op de plek waar de strang splitst wordt rivierhout aangebracht in het talud.\nDe werkzaamheden worden uitgevoerd volgens de in bijlagen II t/m V weergegeven ontwerptekeningen.\nBijlage\nI Overzicht informatieobjecten\nprojectgebied\n/join/id/regdata/mnre1130/2026/pb_KRW_Fraterwaard_projectgebied/nld@2026-08-28\nBesluit Motivering\n1. Inleiding\nDit document bevat de motivering voor het projectbesluit met de bijbehorende bijlagen en een overzicht van de voor het opstellen van de motivering gebruikte achtergronddocumenten. Het document biedt een compleet overzicht van zowel het besluitvormingsproces rondom het project als het project zelf. Hoofdstuk 1 beschrijft de aanleiding van de opgave, een toelichting op het programma en een introductie op de KRW-maatregelen. Hoofdstuk 2 geeft het wettelijk kader weer en hoofdstuk 3 het omgevingsproces. Hoofdstuk 4 behandelt het project, het projectgebied en de te treffen KRW-maatregelen. Hoofdstuk 5 bespreekt de impact op de fysieke leefomgeving. Hoofdstuk 6 gaat in op de verschillende belangen in het gebied en hoe deze worden beïnvloed en afgewogen. Hoofdstuk 7 behandelt de projectrealisatie. Hoofdstuk 8 behandelt de procedure van het projectbesluit en hoofdstuk 9 biedt een overzicht van de bijlagen behorend bij dit document en de achtergronddocumenten die voor de onderbouwing van dit projectbesluit zijn opgesteld.\nIn bijlage 1 is de Ontwerptoelichting Maatregelen Fraterwaard opgenomen en in bijlage 2 is de eigendomssituatie van de gronden waar de maatregelen worden gerealiseerd weergegeven.\n2. Wettelijk kader\n2.2. Mer-beoordeling\nVoorafgaand aan het vaststellen van het projectbesluit moet worden beoordeeld of het de uitvoering van een project betreft waarvoor een milieueffectrapport (MER) of een mer-beoordeling moet worden gemaakt. De activiteiten waarin het projectbesluit voorziet zijn als project volgens bijlage V van het Omgevingsbesluit niet MER- of mer-beoordelingsplichtig."
+    }
+  ]
+}

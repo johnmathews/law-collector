@@ -1,0 +1,368 @@
+<!-- @dsCard group="Layout" height=4000 subtitle="The public page at /updates: how much Constanto holds and how fast it grows" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Updates</title>
+<style>
+/* The page's own stylesheets, src/lawc/api/static/landing/landing.css and, at the end,
+   coverage.css, as served. */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-sans); font-size: 15px; line-height: 24px; -webkit-font-smoothing: antialiased; }
+a { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+p { margin: 0; }
+h1, h2, h3 { margin: 0; text-wrap: balance; }
+
+.lp-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.lp-skip { position: absolute; left: var(--space-4); top: -100px; padding: var(--space-2) var(--space-3); background: var(--panel); color: var(--ink); border: 1px solid var(--control-border); border-radius: var(--radius-md); }
+.lp-skip:focus { top: var(--space-4); }
+
+.lp-wrap { max-width: 1040px; margin: 0 auto; padding: 0 var(--space-12); }
+
+/* Top row: the name, two quiet links, the language switch and the one primary action. */
+.lp-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-6); padding-block: var(--space-6); }
+.lp-name { font-size: 17px; line-height: 24px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.lp-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; margin-left: auto; gap: var(--space-3) var(--space-6); }
+.lp-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); }
+.lp-nav a { font: 600 14px/20px var(--font-sans); color: var(--ink); text-decoration: none; padding-block: var(--space-3); }
+.lp-nav a:hover { text-decoration: underline; }
+.lp-nav a[aria-current="page"] { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+
+.lp-btn { font: 600 15px/20px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 0 18px; border-radius: var(--radius-md); border: 1px solid transparent; text-decoration: none; white-space: nowrap; }
+.lp-btn--primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.lp-btn--primary:hover { background: var(--ink-secondary); border-color: var(--ink-secondary); }
+
+/* The language switch: two links, the current one filled (the LanguageSwitch card). */
+.lp-switch { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--control-border); border-radius: var(--radius-full); background: var(--panel); }
+.lp-switch a { font: 600 13px/18px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 32px; padding: 0 12px; border-radius: var(--radius-full); color: var(--ink-secondary); text-decoration: none; }
+.lp-switch a:hover { background: var(--tile); color: var(--ink); }
+.lp-switch a[aria-current="true"] { background: var(--ink); color: var(--on-ink); }
+
+/* The hero. */
+.lp-hero { padding-block: var(--space-12) var(--space-12); display: grid; gap: var(--space-4); max-width: 44rem; }
+.lp-kicker { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lp-hero h1 { font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.025em; }
+.lp-lead { font-size: 17px; line-height: 27px; color: var(--ink-secondary); max-width: 40rem; }
+.lp-more { font-weight: 600; }
+
+/* Sections. */
+.lp-section { padding-block: var(--space-8); border-top: 1px solid var(--line); display: grid; gap: var(--space-6); }
+.lp-section > h2 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.lp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
+
+/* Start here: each card is one link. */
+.lp-card { display: grid; gap: var(--space-2); align-content: start; height: 100%; padding: var(--space-6); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); color: var(--ink); text-decoration: none; }
+.lp-card:hover { background: var(--tile); }
+.lp-card h3 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; display: flex; align-items: center; gap: var(--space-2); }
+.lp-card h3 svg { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.lp-card p { color: var(--ink-secondary); }
+.lp-card .lp-path { font-family: var(--font-mono); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+
+/* What you get: plain facts, no cards. */
+.lp-fact h3 { font-size: 16px; line-height: 24px; font-weight: 600; margin-bottom: var(--space-1); }
+.lp-fact p { color: var(--ink-secondary); }
+code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
+
+/* How it works: a section's one-line intro, the day as four numbered tiles (two by two on
+   a tablet, stacked on a phone), and the breakdown story in a tile panel, two by two. */
+.lp-intro { color: var(--ink-secondary); max-width: 40rem; margin-top: calc(var(--space-4) * -1); }
+.lp-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); }
+.lp-steps li { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-5); display: grid; gap: var(--space-2); align-content: start; }
+.lp-num { width: 32px; height: 32px; margin-bottom: var(--space-2); border-radius: var(--radius-full); background: var(--ink); color: var(--on-ink); display: grid; place-items: center; font: 600 14px/20px var(--font-sans); font-variant-numeric: tabular-nums; }
+.lp-steps h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.lp-steps p { color: var(--ink-secondary); }
+.lp-panel { background: var(--tile); border-radius: var(--radius-lg); padding: var(--space-8); display: grid; gap: var(--space-6); }
+.lp-panel-lead { font-size: 17px; line-height: 27px; max-width: 40rem; }
+.lp-grid--two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+
+/* Coverage. */
+.lp-cover { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-3) var(--space-8); margin: 0; }
+.lp-cover dt { font-weight: 600; }
+.lp-cover dd { margin: 0; color: var(--ink-secondary); }
+
+.lp-foot { padding-block: var(--space-8) var(--space-12); border-top: 1px solid var(--line); display: grid; gap: var(--space-2); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+
+@media (prefers-reduced-motion: no-preference) { .lp-btn, .lp-card, a { transition: background-color .12s, text-decoration-thickness .12s; } }
+
+@media (max-width: 1000px) { .lp-tools { column-gap: var(--space-4); } .lp-nav { column-gap: var(--space-3); } }
+@media (max-width: 860px) { .lp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+@media (max-width: 640px) {
+  .lp-steps { grid-template-columns: minmax(0, 1fr); }
+  .lp-panel { padding: var(--space-5); }
+  .lp-wrap { padding: 0 var(--space-4); }
+  .lp-top { padding-block: var(--space-4); }
+  .lp-nav { display: none; }
+  .lp-tools { flex-wrap: nowrap; gap: var(--space-3); }
+  .lp-hero { padding-block: var(--space-8); }
+  .lp-hero h1 { font-size: 32px; line-height: 38px; }
+  .lp-card { padding: var(--space-5); }
+  .lp-cover { grid-template-columns: 1fr; gap: var(--space-1); }
+  .lp-cover dd { margin-bottom: var(--space-3); }
+}
+/* The updates page's charts and figures (docs/landing-page.md §7), from the design system's
+   roles only. The page at /updates and the coverage guide share this file. The server draws the charts with
+   positions in percent and text in pixels, so a chart's size and its labels' offsets are
+   set here. */
+.cov { padding-block: var(--space-12); border-top: 1px solid var(--line); display: grid; gap: var(--space-8); }
+.cov > *, .cov-two > *, .cov-tiles > * { min-width: 0; }
+.cov-card { container-type: inline-size; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-content: start; }
+.cov-card h2 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.cov-note { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.cov-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); }
+.cov-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.cov-tiles .cov-card { padding: var(--space-5); gap: var(--space-1); grid-template-rows: auto auto 1fr auto; align-content: stretch; }
+.cov-num { font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.02em; }
+
+/* Every chart: lines and text. */
+.cov-card svg { display: block; overflow: visible; }
+.cov-plot { width: 100%; }
+.cov-plot text { font: 400 13px/20px var(--font-sans); fill: var(--ink-secondary); font-variant-numeric: tabular-nums; }
+.cov-plot .cov-strong { font-weight: 600; fill: var(--ink); }
+.cov-grid { stroke: var(--line); }
+.cov-base { stroke: var(--control-border); }
+.cov-stroke { fill: none; stroke: var(--chart-bar); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.cov-point { fill: var(--ink); stroke: var(--panel); stroke-width: 2; }
+.cov-from, .cov-to { transform: translateY(24px); }
+.cov-plot .cov-to { text-anchor: end; }
+.cov-plot .cov-tick { text-anchor: end; transform: translate(-10px, 5px); }
+
+/* Documents: one layer per portal, its name at the right, its pin where it went live. */
+.cov-climb { padding: 34px 130px 30px 64px; touch-action: pan-y; }
+.cov-climb .cov-plot { height: 318px; }
+.cov-layer { stroke: var(--panel); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.cov-layer--ink { fill: var(--ink); }
+.cov-layer--soft { fill: var(--ink-secondary); }
+.cov-layer--bar { fill: var(--chart-bar); }
+.cov-end { transform: translate(12px, -2px); }
+.cov-end--two { transform: translate(12px, 17px); }
+.cov-pin line { stroke: var(--ink); stroke-width: 1.5; }
+.cov-pin circle { fill: var(--ink); stroke: var(--panel); stroke-width: 2; }
+.cov-plot .cov-pin text { fill: var(--on-ink); font-weight: 600; text-anchor: middle; }
+.cov-hair { stroke: var(--ink); stroke-dasharray: 3 3; visibility: hidden; }
+.cov-hair.is-on { visibility: visible; }
+.cov-legend { display: none; list-style: none; margin: 0; padding: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
+/* In the dark theme ink-secondary is too close to chart-bar, its neighbour. */
+.dark .cov-layer--soft { fill: var(--control-border); }
+.cov-key { display: flex; align-items: center; gap: var(--space-2); }
+.cov-key::before { content: ""; width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.cov-key--ink::before { background: var(--ink); }
+.cov-key--soft::before { background: var(--ink-secondary); }
+.dark .cov-key--soft::before { background: var(--control-border); }
+.cov-key--bar::before { background: var(--chart-bar); }
+.cov-key span { margin-left: auto; font-weight: 400; color: var(--ink-secondary); font-variant-numeric: tabular-nums; }
+
+/* Portals: the staircase, each step named before it or under it, and the planned step. */
+.cov-stairs { padding: 30px 64px 30px 20px; }
+.cov-stairs .cov-plot { height: 314px; }
+.cov-fill { fill: var(--chart-bar); opacity: .22; }
+.cov-plot .cov-before { text-anchor: end; transform: translate(-10px, -9px); }
+.cov-plot .cov-before--two { transform: translate(-10px, 17px); }
+.cov-plot .cov-after { transform: translate(10px, 20px); }
+.cov-plot .cov-after--two { transform: translate(10px, 38px); }
+.cov-next line { stroke: var(--ink-secondary); stroke-width: 2; stroke-dasharray: 5 5; }
+.cov-names--long { display: none; }
+@container (min-width: 500px) { .cov-names { display: none; } .cov-names--long { display: inline; } }
+
+.cov-spark { width: calc(100% - 6px); height: 42px; margin-top: var(--space-2); }
+.cov-spark .cov-stroke { stroke-width: 2; }
+
+/* What sits behind the count. */
+.cov-depth { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-6); margin: 0; }
+.cov-depth div { display: grid; gap: 2px; align-content: start; }
+.cov-depth dt { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.cov-depth dd { margin: 0; color: var(--ink-secondary); }
+
+/* The same figures as a table. */
+.cov-data summary { cursor: pointer; font-weight: 600; font-size: 14px; line-height: 20px; padding-block: var(--space-3); }
+.cov-scroll { overflow: auto; max-height: 420px; margin-bottom: var(--space-4); }
+.cov-data table { border-collapse: collapse; width: 100%; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.cov-data th, .cov-data td { text-align: right; font-weight: 400; padding: var(--space-1) var(--space-3); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.cov-data thead th { font-weight: 600; }
+.cov-data th:first-child { text-align: left; padding-left: 0; }
+
+@media (max-width: 860px) {
+  .cov-two { grid-template-columns: minmax(0, 1fr); }
+  .cov-stairs .cov-plot { height: 220px; }
+  .cov-depth { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .cov { padding-block: var(--space-8); }
+  .cov-card { padding: var(--space-5); }
+  .cov-tiles { gap: var(--space-3); }
+  .cov-tiles .cov-card { padding: var(--space-4); }
+  .cov-legend { display: grid; gap: var(--space-1); }
+  .cov-climb { padding: 34px 0 30px; }
+  .cov-climb .cov-plot { height: 236px; }
+  .cov-climb .cov-end { display: none; }
+  .cov-climb .cov-tick { text-anchor: start; transform: translate(0, -5px); }
+}
+
+.lc-pad { padding: var(--space-5); display: grid; gap: var(--space-6); }
+.lc-frame { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--canvas); }
+.lc-lang { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+</style>
+</head>
+<body>
+<div class="lc-pad">
+  <p class="lc-lang">English, a visitor (as served, and with scripts off)</p>
+  <div class="lc-frame" lang="en">
+<div class="lp-wrap">
+<header class="lp-top">
+  <a class="lp-name" href="/?lang=en">Constanto</a>
+  <div class="lp-tools">
+    <nav class="lp-nav" aria-label="Main">
+      <a href="/how-it-works?lang=en">How it works</a>
+      <a href="/updates?lang=en" aria-current="page">Updates</a>
+      <a href="/docs">API reference</a>
+      <a href="/guides/">Guides</a>
+    </nav>
+    <div class="lp-switch" role="group" aria-label="Language"><a href="/updates?lang=en" lang="en" hreflang="en" aria-current="true"><span aria-hidden="true">EN</span><span class="lp-sr">English</span></a><a href="/updates?lang=nl" lang="nl" hreflang="nl"><span aria-hidden="true">NL</span><span class="lp-sr">Nederlands</span></a></div>
+    <a class="lp-btn lp-btn--primary" href="/app/" data-account data-signed-in="Open your account">Sign in</a>
+  </div>
+</header>
+<main id="en-main">
+<section class="lp-hero" aria-labelledby="en-hero-h">
+  <p class="lp-kicker">Updates</p>
+  <h1 id="en-hero-h">Dutch and EU law, and growing fast</h1>
+  <p class="lp-lead">Three official portals, collected once a day, every source. From an empty database to <strong>182,383 documents</strong> in 18 days.</p>
+</section>
+<div class="cov">
+<div class="cov-card"><h2>Documents we hold</h2>
+<p class="cov-note" data-cov-note>The day each portal went live: 1. Dutch laws, 21&nbsp;December. 2. Dutch gazettes, 24&nbsp;December. 3. EU law, 30&nbsp;December.</p>
+<ul class="cov-legend"><li class="cov-key cov-key--ink">Dutch laws <span>47,473</span></li><li class="cov-key cov-key--soft">Dutch gazettes <span>88,001</span></li><li class="cov-key cov-key--bar">EU law <span>46,909</span></li></ul>
+<div class="cov-climb" data-cov-climb><svg class="cov-plot" role="img" aria-label="Documents we hold, by portal: from 0 on 14 December 2026 to 182,383 on 1 January 2027"><line class="cov-grid" x1="0" x2="100%" y1="75%" y2="75%"/><line class="cov-grid" x1="0" x2="100%" y1="50%" y2="50%"/><line class="cov-grid" x1="0" x2="100%" y1="25%" y2="25%"/><line class="cov-grid" x1="0" x2="100%" y1="0%" y2="0%"/><svg viewBox="0 0 1000 1000" preserveAspectRatio="none" width="100%" height="100%"><path class="cov-layer cov-layer--ink" d="M0.0 1000.0H55.6V1000.0H111.1V999.9H166.7V999.9H222.2V999.9H277.8V861.3H333.3V811.8H388.9V764.1H444.4V764.1H500.0V764.1H555.6V764.0H611.1V764.0H666.7V764.0H722.2V764.0H777.8V764.0H833.3V763.9H888.9V763.9H944.4V763.9H1000.0V762.6V1000.0V1000.0H944.4V1000.0H888.9V1000.0H833.3V1000.0H777.8V1000.0H722.2V1000.0H666.7V1000.0H611.1V1000.0H555.6V1000.0H500.0V1000.0H444.4V1000.0H388.9V1000.0H333.3V1000.0H277.8V1000.0H222.2V1000.0H166.7V1000.0H111.1V1000.0H55.6V1000.0H0.0Z"/><path class="cov-layer cov-layer--soft" d="M0.0 1000.0H55.6V1000.0H111.1V999.9H166.7V999.9H222.2V999.9H277.8V861.3H333.3V811.8H388.9V764.1H444.4V762.5H500.0V644.7H555.6V326.6H611.1V326.6H666.7V327.0H722.2V327.5H777.8V327.5H833.3V326.1H888.9V325.1H944.4V324.4H1000.0V322.6V762.6V763.9H944.4V763.9H888.9V763.9H833.3V764.0H777.8V764.0H722.2V764.0H666.7V764.0H611.1V764.0H555.6V764.1H500.0V764.1H444.4V764.1H388.9V811.8H333.3V861.3H277.8V999.9H222.2V999.9H166.7V999.9H111.1V1000.0H55.6V1000.0H0.0Z"/><path class="cov-layer cov-layer--bar" d="M0.0 1000.0H55.6V1000.0H111.1V999.9H166.7V998.5H222.2V998.5H277.8V768.0H333.3V718.5H388.9V670.7H444.4V669.1H500.0V551.3H555.6V233.2H611.1V233.2H666.7V233.6H722.2V115.0H777.8V114.9H833.3V93.0H888.9V90.6H944.4V89.8H1000.0V88.1V322.6V324.4H944.4V325.1H888.9V326.1H833.3V327.5H777.8V327.5H722.2V327.0H666.7V326.6H611.1V326.6H555.6V644.7H500.0V762.5H444.4V764.1H388.9V811.8H333.3V861.3H277.8V999.9H222.2V999.9H166.7V999.9H111.1V1000.0H55.6V1000.0H0.0Z"/></svg><text class="cov-tick" x="0%" y="75%">50,000</text><text class="cov-tick" x="0%" y="50%">100,000</text><text class="cov-tick" x="0%" y="25%">150,000</text><text class="cov-tick" x="0%" y="0%">200,000</text><text class="cov-strong cov-end" x="100%" y="88.13%">Dutch laws</text><text class="cov-end cov-end--two" x="100%" y="88.13%">47,473</text><text class="cov-strong cov-end" x="100%" y="54.26%">Dutch gazettes</text><text class="cov-end cov-end--two" x="100%" y="54.26%">88,001</text><text class="cov-strong cov-end" x="100%" y="20.54%">EU law</text><text class="cov-end cov-end--two" x="100%" y="20.54%">46,909</text><svg class="cov-pin" x="38.89%" y="67.07%"><line y2="-10"/><circle cy="-20" r="11"/><text y="-15.5">1</text></svg><svg class="cov-pin" x="55.56%" y="23.32%"><line y2="-10"/><circle cy="-20" r="11"/><text y="-15.5">2</text></svg><svg class="cov-pin" x="88.89%" y="9.06%"><line y2="-10"/><circle cy="-20" r="11"/><text y="-15.5">3</text></svg><line class="cov-base" x1="0" x2="100%" y1="100%" y2="100%"/><text class="cov-from" x="0%" y="100%">14 Dec</text><text class="cov-to" x="100%" y="100%">1 Jan</text><line class="cov-hair" x1="0" x2="0" y1="0" y2="100%"/></svg></div>
+</div>
+<div class="cov-two">
+<div class="cov-card"><h2>Portals collected every day</h2><div class="cov-stairs"><svg class="cov-plot" role="img" aria-label="Portals collected every day: 3 on 1 January 2027. Planned next: United Kingdom"><line class="cov-grid" x1="0" x2="100%" y1="75%" y2="75%"/><line class="cov-grid" x1="0" x2="100%" y1="50%" y2="50%"/><line class="cov-grid" x1="0" x2="100%" y1="25%" y2="25%"/><line class="cov-grid" x1="0" x2="100%" y1="0%" y2="0%"/><svg viewBox="0 0 1000 1000" preserveAspectRatio="none" width="100%" height="100%"><path class="cov-fill" d="M0.0 1000.0H55.6V1000.0H111.1V1000.0H166.7V1000.0H222.2V1000.0H277.8V1000.0H333.3V1000.0H388.9V750.0H444.4V750.0H500.0V750.0H555.6V500.0H611.1V500.0H666.7V500.0H722.2V500.0H777.8V500.0H833.3V500.0H888.9V250.0H944.4V250.0H1000.0V250.0V1000.0V1000.0H944.4V1000.0H888.9V1000.0H833.3V1000.0H777.8V1000.0H722.2V1000.0H666.7V1000.0H611.1V1000.0H555.6V1000.0H500.0V1000.0H444.4V1000.0H388.9V1000.0H333.3V1000.0H277.8V1000.0H222.2V1000.0H166.7V1000.0H111.1V1000.0H55.6V1000.0H0.0Z"/><path class="cov-stroke" d="M0.0 1000.0H55.6V1000.0H111.1V1000.0H166.7V1000.0H222.2V1000.0H277.8V1000.0H333.3V1000.0H388.9V750.0H444.4V750.0H500.0V750.0H555.6V500.0H611.1V500.0H666.7V500.0H722.2V500.0H777.8V500.0H833.3V500.0H888.9V250.0H944.4V250.0H1000.0V250.0"/></svg><text class="cov-tick" x="0%" y="100%">0</text><text class="cov-tick" x="0%" y="75%">1</text><text class="cov-tick" x="0%" y="50%">2</text><text class="cov-tick" x="0%" y="25%">3</text><text class="cov-tick" x="0%" y="0%">4</text><circle class="cov-point" cx="38.89%" cy="75%" r="5.5"/><circle class="cov-point" cx="55.56%" cy="50%" r="5.5"/><circle class="cov-point" cx="88.89%" cy="25%" r="5.5"/><svg class="cov-next" x="100%" y="0" width="64" height="25%"><line x1="0" x2="0" y1="0" y2="100%"/><line x1="0" x2="100%" y1="0" y2="0"/></svg><g class="cov-names"><text class="cov-strong cov-before" x="38.89%" y="75%">Dutch laws</text><text class="cov-before cov-before--two" x="38.89%" y="75%">21 Dec</text><text class="cov-strong cov-before" x="55.56%" y="50%">Dutch gazettes</text><text class="cov-before cov-before--two" x="55.56%" y="50%">24 Dec</text><text class="cov-strong cov-before" x="88.89%" y="25%">EU law</text><text class="cov-before cov-before--two" x="88.89%" y="25%">30 Dec</text></g><g class="cov-names cov-names--long"><text class="cov-strong cov-after" x="38.89%" y="75%">Dutch laws and regulations</text><text class="cov-after cov-after--two" x="38.89%" y="75%">21 Dec</text><text class="cov-strong cov-before" x="55.56%" y="50%">Dutch gazettes and papers</text><text class="cov-before cov-before--two" x="55.56%" y="50%">24 Dec</text><text class="cov-strong cov-before" x="88.89%" y="25%">EU law and Official Journal</text><text class="cov-before cov-before--two" x="88.89%" y="25%">30 Dec</text></g><text class="cov-strong cov-before" x="100%" y="0%">United Kingdom</text><text class="cov-before cov-before--two" x="100%" y="0%">planned</text><line class="cov-base" x1="0" x2="100%" y1="100%" y2="100%"/><text class="cov-from" x="0%" y="100%">14 Dec</text><text class="cov-to" x="100%" y="100%">1 Jan</text></svg></div></div>
+<div class="cov-tiles">
+<div class="cov-card"><span class="cov-num">51</span><h2>Metadata fields</h2><p class="cov-note">on a law, its versions and its articles. 10 on day one.</p><svg class="cov-spark" aria-hidden="true"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none" width="100%" height="100%"><path class="cov-stroke" d="M0.0 803.9H55.6V117.6H111.1V117.6H166.7V117.6H222.2V98.0H277.8V98.0H333.3V98.0H388.9V98.0H444.4V98.0H500.0V98.0H555.6V98.0H611.1V98.0H666.7V98.0H722.2V98.0H777.8V98.0H833.3V98.0H888.9V19.6H944.4V0.0H1000.0V0.0"/></svg><line class="cov-grid" x1="0" x2="100%" y1="100%" y2="100%"/><circle class="cov-point" cx="100%" cy="0%" r="4"/></svg></div>
+<div class="cov-card"><span class="cov-num">9</span><h2>Checks before publishing</h2><p class="cov-note">run on each day's collection. 8 on day one.</p><svg class="cov-spark" aria-hidden="true"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none" width="100%" height="100%"><path class="cov-stroke" d="M0.0 111.1H55.6V111.1H111.1V111.1H166.7V111.1H222.2V0.0H277.8V0.0H333.3V0.0H388.9V0.0H444.4V0.0H500.0V0.0H555.6V0.0H611.1V0.0H666.7V0.0H722.2V0.0H777.8V0.0H833.3V0.0H888.9V0.0H944.4V0.0H1000.0V0.0"/></svg><line class="cov-grid" x1="0" x2="100%" y1="100%" y2="100%"/><circle class="cov-point" cx="100%" cy="0%" r="4"/></svg></div>
+<div class="cov-card"><span class="cov-num">3,663</span><h2>Automated tests</h2><p class="cov-note">on the service itself. 864 on day one.</p><svg class="cov-spark" aria-hidden="true"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none" width="100%" height="100%"><path class="cov-stroke" d="M0.0 764.1H55.6V580.4H111.1V562.9H166.7V529.1H222.2V517.3H277.8V515.4H333.3V515.4H388.9V492.8H444.4V478.6H500.0V472.0H555.6V459.5H611.1V453.2H666.7V437.3H722.2V412.0H777.8V307.7H833.3V258.0H888.9V200.9H944.4V69.1H1000.0V0.0"/></svg><line class="cov-grid" x1="0" x2="100%" y1="100%" y2="100%"/><circle class="cov-point" cx="100%" cy="0%" r="4"/></svg></div>
+<div class="cov-card"><span class="cov-num">114</span><h2>Updates shipped</h2><p class="cov-note">since 14 December 2026.</p><svg class="cov-spark" aria-hidden="true"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none" width="100%" height="100%"><path class="cov-stroke" d="M0.0 912.3H55.6V833.3H111.1V807.0H166.7V736.8H222.2V728.1H277.8V701.8H333.3V693.0H388.9V614.0H444.4V596.5H500.0V578.9H555.6V552.6H611.1V535.1H666.7V508.8H722.2V456.1H777.8V359.6H833.3V298.2H888.9V175.4H944.4V96.5H1000.0V0.0"/></svg><line class="cov-grid" x1="0" x2="100%" y1="100%" y2="100%"/><circle class="cov-point" cx="100%" cy="0%" r="4"/></svg></div>
+</div>
+</div>
+<dl class="cov-depth">
+<div><dt>451,792 texts</dt><dd>Each version of a document, in each language we hold.</dd></div>
+<div><dt>29 kinds of document</dt><dd>From acts and treaties to parliamentary questions.</dd></div>
+<div><dt>4 languages</dt><dd>EU law in Dutch, English, German and French.</dd></div>
+<div><dt>1 format</dt><dd>The same fields for every source and country.</dd></div>
+</dl>
+<div><details class="cov-data"><summary>Show as a table</summary>
+<div class="cov-scroll" role="region" aria-label="Documents we hold" tabindex="0"><table>
+<thead><tr><th scope="col">Day</th><th scope="col">Portals</th><th scope="col">Documents</th><th scope="col">Metadata fields</th><th scope="col">Checks</th><th scope="col">Tests</th><th scope="col">Updates</th></tr></thead>
+<tbody>
+<tr data-read="14 December 2026: 0 documents, 0 of 3 portals live."><th scope="row">14 December 2026</th><td>0</td><td>0</td><td>10</td><td>8</td><td>864</td><td>10</td></tr>
+<tr data-read="15 December 2026: 0 documents, 0 of 3 portals live."><th scope="row">15 December 2026</th><td>0</td><td>0</td><td>45</td><td>8</td><td>1,537</td><td>19</td></tr>
+<tr data-read="16 December 2026: 28 documents, 0 of 3 portals live."><th scope="row">16 December 2026</th><td>0</td><td>28</td><td>45</td><td>8</td><td>1,601</td><td>22</td></tr>
+<tr data-read="17 December 2026: 304 documents, 0 of 3 portals live."><th scope="row">17 December 2026</th><td>0</td><td>304</td><td>45</td><td>8</td><td>1,725</td><td>30</td></tr>
+<tr data-read="18 December 2026: 304 documents, 0 of 3 portals live."><th scope="row">18 December 2026</th><td>0</td><td>304</td><td>46</td><td>9</td><td>1,768</td><td>31</td></tr>
+<tr data-read="19 December 2026: 46,400 documents, 0 of 3 portals live."><th scope="row">19 December 2026</th><td>0</td><td>46,400</td><td>46</td><td>9</td><td>1,775</td><td>34</td></tr>
+<tr data-read="20 December 2026: 56,296 documents, 0 of 3 portals live."><th scope="row">20 December 2026</th><td>0</td><td>56,296</td><td>46</td><td>9</td><td>1,775</td><td>35</td></tr>
+<tr data-read="21 December 2026: 65,858 documents, 1 of 3 portals live."><th scope="row">21 December 2026</th><td>1</td><td>65,858</td><td>46</td><td>9</td><td>1,858</td><td>44</td></tr>
+<tr data-read="22 December 2026: 66,175 documents, 1 of 3 portals live."><th scope="row">22 December 2026</th><td>1</td><td>66,175</td><td>46</td><td>9</td><td>1,910</td><td>46</td></tr>
+<tr data-read="23 December 2026: 89,736 documents, 1 of 3 portals live."><th scope="row">23 December 2026</th><td>1</td><td>89,736</td><td>46</td><td>9</td><td>1,934</td><td>48</td></tr>
+<tr data-read="24 December 2026: 153,352 documents, 2 of 3 portals live."><th scope="row">24 December 2026</th><td>2</td><td>153,352</td><td>46</td><td>9</td><td>1,980</td><td>51</td></tr>
+<tr data-read="25 December 2026: 153,354 documents, 2 of 3 portals live."><th scope="row">25 December 2026</th><td>2</td><td>153,354</td><td>46</td><td>9</td><td>2,003</td><td>53</td></tr>
+<tr data-read="26 December 2026: 153,276 documents, 2 of 3 portals live."><th scope="row">26 December 2026</th><td>2</td><td>153,276</td><td>46</td><td>9</td><td>2,061</td><td>56</td></tr>
+<tr data-read="27 December 2026: 177,010 documents, 2 of 3 portals live."><th scope="row">27 December 2026</th><td>2</td><td>177,010</td><td>46</td><td>9</td><td>2,154</td><td>62</td></tr>
+<tr data-read="28 December 2026: 177,011 documents, 2 of 3 portals live."><th scope="row">28 December 2026</th><td>2</td><td>177,011</td><td>46</td><td>9</td><td>2,536</td><td>73</td></tr>
+<tr data-read="29 December 2026: 181,407 documents, 2 of 3 portals live."><th scope="row">29 December 2026</th><td>2</td><td>181,407</td><td>46</td><td>9</td><td>2,718</td><td>80</td></tr>
+<tr data-read="30 December 2026: 181,870 documents, 3 of 3 portals live."><th scope="row">30 December 2026</th><td>3</td><td>181,870</td><td>50</td><td>9</td><td>2,927</td><td>94</td></tr>
+<tr data-read="31 December 2026: 182,033 documents, 3 of 3 portals live."><th scope="row">31 December 2026</th><td>3</td><td>182,033</td><td>51</td><td>9</td><td>3,410</td><td>103</td></tr>
+<tr data-read="1 January 2027: 182,383 documents, 3 of 3 portals live."><th scope="row">1 January 2027</th><td>3</td><td>182,383</td><td>51</td><td>9</td><td>3,663</td><td>114</td></tr>
+</tbody>
+</table></div>
+</details><p class="cov-note">Counted on 1 January 2027. <a href="/guides/coverage/">See the coverage guide</a> for every source, its licence and how each number is counted.</p></div>
+</div>
+</main>
+<footer class="lp-foot">
+  <p>Constanto is in an invite-only beta. Accounts are by invitation.</p>
+  <p>Every text comes from an official source. <a href="/guides/provenance/">Read about provenance</a>.</p>
+</footer>
+</div>
+  </div>
+  <p class="lc-lang">Nederlands, a visitor</p>
+  <div class="lc-frame" lang="nl">
+<div class="lp-wrap">
+<header class="lp-top">
+  <a class="lp-name" href="/?lang=nl">Constanto</a>
+  <div class="lp-tools">
+    <nav class="lp-nav" aria-label="Hoofdmenu">
+      <a href="/how-it-works?lang=nl">Zo werkt het</a>
+      <a href="/updates?lang=nl" aria-current="page">Updates</a>
+      <a href="/docs">API-referentie (Engels)</a>
+      <a href="/guides/">Handleidingen (Engels)</a>
+    </nav>
+    <div class="lp-switch" role="group" aria-label="Taal"><a href="/updates?lang=en" lang="en" hreflang="en"><span aria-hidden="true">EN</span><span class="lp-sr">English</span></a><a href="/updates?lang=nl" lang="nl" hreflang="nl" aria-current="true"><span aria-hidden="true">NL</span><span class="lp-sr">Nederlands</span></a></div>
+    <a class="lp-btn lp-btn--primary" href="/app/" data-account data-signed-in="Open je account">Inloggen</a>
+  </div>
+</header>
+<main id="nl-main">
+<section class="lp-hero" aria-labelledby="nl-hero-h">
+  <p class="lp-kicker">Updates</p>
+  <h1 id="nl-hero-h">Nederlands en Europees recht, en het groeit snel</h1>
+  <p class="lp-lead">Drie officiële portalen, elke bron één keer per dag opgehaald. Van een lege database naar <strong>182.383 documenten</strong> in 18 dagen.</p>
+</section>
+<div class="cov">
+<div class="cov-card"><h2>Documenten in onze collectie</h2>
+<p class="cov-note" data-cov-note>De dag waarop elk portaal live ging: 1. Nederlandse wetten, 21&nbsp;december. 2. Publicatiebladen, 24&nbsp;december. 3. EU-recht, 30&nbsp;december.</p>
+<ul class="cov-legend"><li class="cov-key cov-key--ink">Nederlandse wetten <span>47.473</span></li><li class="cov-key cov-key--soft">Publicatiebladen <span>88.001</span></li><li class="cov-key cov-key--bar">EU-recht <span>46.909</span></li></ul>
+<div class="cov-climb" data-cov-climb><svg class="cov-plot" role="img" aria-label="Documenten in onze collectie, per portaal: van 0 op 14 december 2026 naar 182.383 op 1 januari 2027"><line class="cov-grid" x1="0" x2="100%" y1="75%" y2="75%"/><line class="cov-grid" x1="0" x2="100%" y1="50%" y2="50%"/><line class="cov-grid" x1="0" x2="100%" y1="25%" y2="25%"/><line class="cov-grid" x1="0" x2="100%" y1="0%" y2="0%"/><svg viewBox="0 0 1000 1000" preserveAspectRatio="none" width="100%" height="100%"><path class="cov-layer cov-layer--ink" d="M0.0 1000.0H55.6V1000.0H111.1V999.9H166.7V999.9H222.2V999.9H277.8V861.3H333.3V811.8H388.9V764.1H444.4V764.1H500.0V764.1H555.6V764.0H611.1V764.0H666.7V764.0H722.2V764.0H777.8V764.0H833.3V763.9H888.9V763.9H944.4V763.9H1000.0V762.6V1000.0V1000.0H944.4V1000.0H888.9V1000.0H833.3V1000.0H777.8V1000.0H722.2V1000.0H666.7V1000.0H611.1V1000.0H555.6V1000.0H500.0V1000.0H444.4V1000.0H388.9V1000.0H333.3V1000.0H277.8V1000.0H222.2V1000.0H166.7V1000.0H111.1V1000.0H55.6V1000.0H0.0Z"/><path class="cov-layer cov-layer--soft" d="M0.0 1000.0H55.6V1000.0H111.1V999.9H166.7V999.9H222.2V999.9H277.8V861.3H333.3V811.8H388.9V764.1H444.4V762.5H500.0V644.7H555.6V326.6H611.1V326.6H666.7V327.0H722.2V327.5H777.8V327.5H833.3V326.1H888.9V325.1H944.4V324.4H1000.0V322.6V762.6V763.9H944.4V763.9H888.9V763.9H833.3V764.0H777.8V764.0H722.2V764.0H666.7V764.0H611.1V764.0H555.6V764.1H500.0V764.1H444.4V764.1H388.9V811.8H333.3V861.3H277.8V999.9H222.2V999.9H166.7V999.9H111.1V1000.0H55.6V1000.0H0.0Z"/><path class="cov-layer cov-layer--bar" d="M0.0 1000.0H55.6V1000.0H111.1V999.9H166.7V998.5H222.2V998.5H277.8V768.0H333.3V718.5H388.9V670.7H444.4V669.1H500.0V551.3H555.6V233.2H611.1V233.2H666.7V233.6H722.2V115.0H777.8V114.9H833.3V93.0H888.9V90.6H944.4V89.8H1000.0V88.1V322.6V324.4H944.4V325.1H888.9V326.1H833.3V327.5H777.8V327.5H722.2V327.0H666.7V326.6H611.1V326.6H555.6V644.7H500.0V762.5H444.4V764.1H388.9V811.8H333.3V861.3H277.8V999.9H222.2V999.9H166.7V999.9H111.1V1000.0H55.6V1000.0H0.0Z"/></svg><text class="cov-tick" x="0%" y="75%">50.000</text><text class="cov-tick" x="0%" y="50%">100.000</text><text class="cov-tick" x="0%" y="25%">150.000</text><text class="cov-tick" x="0%" y="0%">200.000</text><text class="cov-strong cov-end" x="100%" y="88.13%">Nederlandse wetten</text><text class="cov-end cov-end--two" x="100%" y="88.13%">47.473</text><text class="cov-strong cov-end" x="100%" y="54.26%">Publicatiebladen</text><text class="cov-end cov-end--two" x="100%" y="54.26%">88.001</text><text class="cov-strong cov-end" x="100%" y="20.54%">EU-recht</text><text class="cov-end cov-end--two" x="100%" y="20.54%">46.909</text><svg class="cov-pin" x="38.89%" y="67.07%"><line y2="-10"/><circle cy="-20" r="11"/><text y="-15.5">1</text></svg><svg class="cov-pin" x="55.56%" y="23.32%"><line y2="-10"/><circle cy="-20" r="11"/><text y="-15.5">2</text></svg><svg class="cov-pin" x="88.89%" y="9.06%"><line y2="-10"/><circle cy="-20" r="11"/><text y="-15.5">3</text></svg><line class="cov-base" x1="0" x2="100%" y1="100%" y2="100%"/><text class="cov-from" x="0%" y="100%">14 dec</text><text class="cov-to" x="100%" y="100%">1 jan</text><line class="cov-hair" x1="0" x2="0" y1="0" y2="100%"/></svg></div>
+</div>
+<div class="cov-two">
+<div class="cov-card"><h2>Portalen die we elke dag ophalen</h2><div class="cov-stairs"><svg class="cov-plot" role="img" aria-label="Portalen die we elke dag ophalen: 3 op 1 januari 2027. Hierna gepland: Verenigd Koninkrijk"><line class="cov-grid" x1="0" x2="100%" y1="75%" y2="75%"/><line class="cov-grid" x1="0" x2="100%" y1="50%" y2="50%"/><line class="cov-grid" x1="0" x2="100%" y1="25%" y2="25%"/><line class="cov-grid" x1="0" x2="100%" y1="0%" y2="0%"/><svg viewBox="0 0 1000 1000" preserveAspectRatio="none" width="100%" height="100%"><path class="cov-fill" d="M0.0 1000.0H55.6V1000.0H111.1V1000.0H166.7V1000.0H222.2V1000.0H277.8V1000.0H333.3V1000.0H388.9V750.0H444.4V750.0H500.0V750.0H555.6V500.0H611.1V500.0H666.7V500.0H722.2V500.0H777.8V500.0H833.3V500.0H888.9V250.0H944.4V250.0H1000.0V250.0V1000.0V1000.0H944.4V1000.0H888.9V1000.0H833.3V1000.0H777.8V1000.0H722.2V1000.0H666.7V1000.0H611.1V1000.0H555.6V1000.0H500.0V1000.0H444.4V1000.0H388.9V1000.0H333.3V1000.0H277.8V1000.0H222.2V1000.0H166.7V1000.0H111.1V1000.0H55.6V1000.0H0.0Z"/><path class="cov-stroke" d="M0.0 1000.0H55.6V1000.0H111.1V1000.0H166.7V1000.0H222.2V1000.0H277.8V1000.0H333.3V1000.0H388.9V750.0H444.4V750.0H500.0V750.0H555.6V500.0H611.1V500.0H666.7V500.0H722.2V500.0H777.8V500.0H833.3V500.0H888.9V250.0H944.4V250.0H1000.0V250.0"/></svg><text class="cov-tick" x="0%" y="100%">0</text><text class="cov-tick" x="0%" y="75%">1</text><text class="cov-tick" x="0%" y="50%">2</text><text class="cov-tick" x="0%" y="25%">3</text><text class="cov-tick" x="0%" y="0%">4</text><circle class="cov-point" cx="38.89%" cy="75%" r="5.5"/><circle class="cov-point" cx="55.56%" cy="50%" r="5.5"/><circle class="cov-point" cx="88.89%" cy="25%" r="5.5"/><svg class="cov-next" x="100%" y="0" width="64" height="25%"><line x1="0" x2="0" y1="0" y2="100%"/><line x1="0" x2="100%" y1="0" y2="0"/></svg><g class="cov-names"><text class="cov-strong cov-after" x="38.89%" y="75%">Nederlandse wetten</text><text class="cov-after cov-after--two" x="38.89%" y="75%">21 dec</text><text class="cov-strong cov-before" x="55.56%" y="50%">Publicatiebladen</text><text class="cov-before cov-before--two" x="55.56%" y="50%">24 dec</text><text class="cov-strong cov-before" x="88.89%" y="25%">EU-recht</text><text class="cov-before cov-before--two" x="88.89%" y="25%">30 dec</text></g><g class="cov-names cov-names--long"><text class="cov-strong cov-after" x="38.89%" y="75%">Nederlandse wetten en regels</text><text class="cov-after cov-after--two" x="38.89%" y="75%">21 dec</text><text class="cov-strong cov-before" x="55.56%" y="50%">Publicatiebladen en Kamerstukken</text><text class="cov-before cov-before--two" x="55.56%" y="50%">24 dec</text><text class="cov-strong cov-before" x="88.89%" y="25%">EU-recht en Publicatieblad</text><text class="cov-before cov-before--two" x="88.89%" y="25%">30 dec</text></g><text class="cov-strong cov-before" x="100%" y="0%">Verenigd Koninkrijk</text><text class="cov-before cov-before--two" x="100%" y="0%">gepland</text><line class="cov-base" x1="0" x2="100%" y1="100%" y2="100%"/><text class="cov-from" x="0%" y="100%">14 dec</text><text class="cov-to" x="100%" y="100%">1 jan</text></svg></div></div>
+<div class="cov-tiles">
+<div class="cov-card"><span class="cov-num">51</span><h2>Metadatavelden</h2><p class="cov-note">over een wet, de versies en de artikelen. 10 op dag één.</p><svg class="cov-spark" aria-hidden="true"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none" width="100%" height="100%"><path class="cov-stroke" d="M0.0 803.9H55.6V117.6H111.1V117.6H166.7V117.6H222.2V98.0H277.8V98.0H333.3V98.0H388.9V98.0H444.4V98.0H500.0V98.0H555.6V98.0H611.1V98.0H666.7V98.0H722.2V98.0H777.8V98.0H833.3V98.0H888.9V19.6H944.4V0.0H1000.0V0.0"/></svg><line class="cov-grid" x1="0" x2="100%" y1="100%" y2="100%"/><circle class="cov-point" cx="100%" cy="0%" r="4"/></svg></div>
+<div class="cov-card"><span class="cov-num">9</span><h2>Controles vóór publicatie</h2><p class="cov-note">voor alles wat we op een dag ophalen. 8 op dag één.</p><svg class="cov-spark" aria-hidden="true"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none" width="100%" height="100%"><path class="cov-stroke" d="M0.0 111.1H55.6V111.1H111.1V111.1H166.7V111.1H222.2V0.0H277.8V0.0H333.3V0.0H388.9V0.0H444.4V0.0H500.0V0.0H555.6V0.0H611.1V0.0H666.7V0.0H722.2V0.0H777.8V0.0H833.3V0.0H888.9V0.0H944.4V0.0H1000.0V0.0"/></svg><line class="cov-grid" x1="0" x2="100%" y1="100%" y2="100%"/><circle class="cov-point" cx="100%" cy="0%" r="4"/></svg></div>
+<div class="cov-card"><span class="cov-num">3.663</span><h2>Automatische tests</h2><p class="cov-note">van de dienst zelf. 864 op dag één.</p><svg class="cov-spark" aria-hidden="true"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none" width="100%" height="100%"><path class="cov-stroke" d="M0.0 764.1H55.6V580.4H111.1V562.9H166.7V529.1H222.2V517.3H277.8V515.4H333.3V515.4H388.9V492.8H444.4V478.6H500.0V472.0H555.6V459.5H611.1V453.2H666.7V437.3H722.2V412.0H777.8V307.7H833.3V258.0H888.9V200.9H944.4V69.1H1000.0V0.0"/></svg><line class="cov-grid" x1="0" x2="100%" y1="100%" y2="100%"/><circle class="cov-point" cx="100%" cy="0%" r="4"/></svg></div>
+<div class="cov-card"><span class="cov-num">114</span><h2>Updates uitgebracht</h2><p class="cov-note">sinds 14 december 2026.</p><svg class="cov-spark" aria-hidden="true"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none" width="100%" height="100%"><path class="cov-stroke" d="M0.0 912.3H55.6V833.3H111.1V807.0H166.7V736.8H222.2V728.1H277.8V701.8H333.3V693.0H388.9V614.0H444.4V596.5H500.0V578.9H555.6V552.6H611.1V535.1H666.7V508.8H722.2V456.1H777.8V359.6H833.3V298.2H888.9V175.4H944.4V96.5H1000.0V0.0"/></svg><line class="cov-grid" x1="0" x2="100%" y1="100%" y2="100%"/><circle class="cov-point" cx="100%" cy="0%" r="4"/></svg></div>
+</div>
+</div>
+<dl class="cov-depth">
+<div><dt>451.792 teksten</dt><dd>Elke versie van een document, in elke taal die we hebben.</dd></div>
+<div><dt>29 soorten documenten</dt><dd>Van wetten en verdragen tot Kamervragen.</dd></div>
+<div><dt>4 talen</dt><dd>EU-recht in het Nederlands, Engels, Duits en Frans.</dd></div>
+<div><dt>1 formaat</dt><dd>Dezelfde velden voor elke bron en elk land.</dd></div>
+</dl>
+<div><details class="cov-data"><summary>Toon als tabel</summary>
+<div class="cov-scroll" role="region" aria-label="Documenten in onze collectie" tabindex="0"><table>
+<thead><tr><th scope="col">Dag</th><th scope="col">Portalen</th><th scope="col">Documenten</th><th scope="col">Metadatavelden</th><th scope="col">Controles</th><th scope="col">Tests</th><th scope="col">Updates</th></tr></thead>
+<tbody>
+<tr data-read="14 december 2026: 0 documenten, 0 van 3 portalen live."><th scope="row">14 december 2026</th><td>0</td><td>0</td><td>10</td><td>8</td><td>864</td><td>10</td></tr>
+<tr data-read="15 december 2026: 0 documenten, 0 van 3 portalen live."><th scope="row">15 december 2026</th><td>0</td><td>0</td><td>45</td><td>8</td><td>1.537</td><td>19</td></tr>
+<tr data-read="16 december 2026: 28 documenten, 0 van 3 portalen live."><th scope="row">16 december 2026</th><td>0</td><td>28</td><td>45</td><td>8</td><td>1.601</td><td>22</td></tr>
+<tr data-read="17 december 2026: 304 documenten, 0 van 3 portalen live."><th scope="row">17 december 2026</th><td>0</td><td>304</td><td>45</td><td>8</td><td>1.725</td><td>30</td></tr>
+<tr data-read="18 december 2026: 304 documenten, 0 van 3 portalen live."><th scope="row">18 december 2026</th><td>0</td><td>304</td><td>46</td><td>9</td><td>1.768</td><td>31</td></tr>
+<tr data-read="19 december 2026: 46.400 documenten, 0 van 3 portalen live."><th scope="row">19 december 2026</th><td>0</td><td>46.400</td><td>46</td><td>9</td><td>1.775</td><td>34</td></tr>
+<tr data-read="20 december 2026: 56.296 documenten, 0 van 3 portalen live."><th scope="row">20 december 2026</th><td>0</td><td>56.296</td><td>46</td><td>9</td><td>1.775</td><td>35</td></tr>
+<tr data-read="21 december 2026: 65.858 documenten, 1 van 3 portalen live."><th scope="row">21 december 2026</th><td>1</td><td>65.858</td><td>46</td><td>9</td><td>1.858</td><td>44</td></tr>
+<tr data-read="22 december 2026: 66.175 documenten, 1 van 3 portalen live."><th scope="row">22 december 2026</th><td>1</td><td>66.175</td><td>46</td><td>9</td><td>1.910</td><td>46</td></tr>
+<tr data-read="23 december 2026: 89.736 documenten, 1 van 3 portalen live."><th scope="row">23 december 2026</th><td>1</td><td>89.736</td><td>46</td><td>9</td><td>1.934</td><td>48</td></tr>
+<tr data-read="24 december 2026: 153.352 documenten, 2 van 3 portalen live."><th scope="row">24 december 2026</th><td>2</td><td>153.352</td><td>46</td><td>9</td><td>1.980</td><td>51</td></tr>
+<tr data-read="25 december 2026: 153.354 documenten, 2 van 3 portalen live."><th scope="row">25 december 2026</th><td>2</td><td>153.354</td><td>46</td><td>9</td><td>2.003</td><td>53</td></tr>
+<tr data-read="26 december 2026: 153.276 documenten, 2 van 3 portalen live."><th scope="row">26 december 2026</th><td>2</td><td>153.276</td><td>46</td><td>9</td><td>2.061</td><td>56</td></tr>
+<tr data-read="27 december 2026: 177.010 documenten, 2 van 3 portalen live."><th scope="row">27 december 2026</th><td>2</td><td>177.010</td><td>46</td><td>9</td><td>2.154</td><td>62</td></tr>
+<tr data-read="28 december 2026: 177.011 documenten, 2 van 3 portalen live."><th scope="row">28 december 2026</th><td>2</td><td>177.011</td><td>46</td><td>9</td><td>2.536</td><td>73</td></tr>
+<tr data-read="29 december 2026: 181.407 documenten, 2 van 3 portalen live."><th scope="row">29 december 2026</th><td>2</td><td>181.407</td><td>46</td><td>9</td><td>2.718</td><td>80</td></tr>
+<tr data-read="30 december 2026: 181.870 documenten, 3 van 3 portalen live."><th scope="row">30 december 2026</th><td>3</td><td>181.870</td><td>50</td><td>9</td><td>2.927</td><td>94</td></tr>
+<tr data-read="31 december 2026: 182.033 documenten, 3 van 3 portalen live."><th scope="row">31 december 2026</th><td>3</td><td>182.033</td><td>51</td><td>9</td><td>3.410</td><td>103</td></tr>
+<tr data-read="1 januari 2027: 182.383 documenten, 3 van 3 portalen live."><th scope="row">1 januari 2027</th><td>3</td><td>182.383</td><td>51</td><td>9</td><td>3.663</td><td>114</td></tr>
+</tbody>
+</table></div>
+</details><p class="cov-note">Geteld op 1 januari 2027. <a href="/guides/coverage/" hreflang="en">Lees de handleiding (Engels)</a> voor elke bron, de licentie en hoe elk getal is geteld.</p></div>
+</div>
+</main>
+<footer class="lp-foot">
+  <p>Tijdens de bèta krijg je een account op uitnodiging.</p>
+  <p>Elke tekst komt van een officiële bron. <a href="/guides/provenance/" hreflang="en">Lees meer over herkomst (Engels)</a>.</p>
+</footer>
+</div>
+  </div>
+</div>
+</body>
+</html>

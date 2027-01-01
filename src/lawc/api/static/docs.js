@@ -13,5 +13,6 @@ Scalar.createApiReference('#app', {
   persistAuth: false,
   authentication: { preferredSecurityScheme: 'apiKey' },
   defaultOpenAllTags: true,
-  metaData: { title: 'law-collector API reference' },
+  // The page's own <title>, which has the product's name (lawc.product).
+  metaData: { title: document.title },
 })

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Constanto: Dutch and EU law, as data</title>
+<meta name="description" content="Constanto collects Dutch and EU legislation and gazettes from the official sources every day and serves them through an API.">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="landing.css">
+<link rel="stylesheet" href="cov.css">
+<script src="theme.js"></script>
+</head>
+<body>
+<a class="lp-skip" href="#main">Skip to content</a>
+<div class="lp-wrap">
+<header class="lp-top">
+  <a class="lp-name" href="/?lang=en">Constanto</a>
+  <div class="lp-tools">
+    <nav class="lp-nav" aria-label="Main">
+      <a href="/how-it-works?lang=en">How it works</a>
+      <a href="/docs">API reference</a>
+      <a href="/guides/">Guides</a>
+    </nav>
+    <div class="lp-switch" role="group" aria-label="Language"><a href="/?lang=en" lang="en" hreflang="en" aria-current="true"><span aria-hidden="true">EN</span><span class="lp-sr">English</span></a><a href="/?lang=nl" lang="nl" hreflang="nl"><span aria-hidden="true">NL</span><span class="lp-sr">Nederlands</span></a></div>
+    <a class="lp-btn lp-btn--primary" href="/app/" data-account data-signed-in="Open your account">Sign in</a>
+  </div>
+</header>
+<main id="main">
+<section class="lp-hero" aria-labelledby="hero-h">
+  <p class="lp-kicker">Invite-only beta</p>
+  <h1 id="hero-h">Dutch and EU law, as data</h1>
+  <p class="lp-lead">We collect Dutch and EU legislation and gazettes from the official sources every day. We keep every version, track what changed article by article, and serve it all through an API.</p>
+  <p><a class="lp-more" href="/how-it-works?lang=en">How Constanto works</a></p>
+</section>
+<section class="cov" aria-labelledby="cover-h">
+<div class="cov-head"><h2 id="cover-h">A law library that restocks every day</h2><div class="cov-big" data-n="docs"></div><p>laws and publications from the official Dutch and EU portals, collected once a day, every source. Drag the date to see the shelves fill.</p></div>
+<div class="cov-panel"><div class="cov-date"><div class="cov-date-row"><output for="cov-day" data-date></output><button class="cov-btn" type="button" id="cov-play">Play from day one</button></div>
+  <input type="range" id="cov-day" min="0" max="18" value="18" aria-label="Show our coverage as of a day">
+  <div class="cov-ends cov-note"><span>14 December 2026</span><span>1 January 2027</span></div></div>
+<div class="cov-shelf"><div class="cov-shelf-head"><h3>Dutch laws and regulations</h3><span class="n" data-n="b"></span></div><div class="cov-books" role="img" data-books="b"></div><p class="cov-note">Acts, decrees, ministerial regulations and treaties, with every version we hold. <span data-live="b">Collected every day since 21 December 2026.</span></p></div>
+<div class="cov-shelf"><div class="cov-shelf-head"><h3>Dutch gazettes and parliamentary papers</h3><span class="n" data-n="o"></span></div><div class="cov-books" role="img" data-books="o"></div><p class="cov-note">Staatsblad, Staatscourant, Tractatenblad and papers of the Tweede Kamer. <span data-live="o">Collected every day since 24 December 2026.</span></p></div>
+<div class="cov-shelf"><div class="cov-shelf-head"><h3>EU legislation and the Official Journal</h3><span class="n" data-n="e"></span></div><div class="cov-books" role="img" data-books="e"></div><p class="cov-note">Regulations, directives, decisions and consolidated texts. <span data-live="e">Collected every day since 30 December 2026.</span></p></div>
+<div class="cov-key cov-note"><span>One book is 1,000 documents</span><span class="new" data-added></span></div></div>
+<div class="cov-two"><div class="cov-card"><h3>Portals collected every day</h3><div data-tall data-draw="portals"></div></div><div class="cov-tiles cov-tiles--two"><div class="cov-card"><span class="cov-num" data-n="fields"></span><h3>Metadata fields</h3><p class="cov-note">on a law, its versions and its articles. 10 on day one.</p><div class="cov-spark" data-spark="fields"></div></div><div class="cov-card"><span class="cov-num" data-n="checks"></span><h3>Checks before publishing</h3><p class="cov-note">passed by each day’s collection. 8 on day one.</p><div class="cov-spark" data-spark="checks"></div></div><div class="cov-card"><span class="cov-num" data-n="tests"></span><h3>Automated tests</h3><p class="cov-note">on the service itself. 864 on day one.</p><div class="cov-spark" data-spark="tests"></div></div><div class="cov-card"><span class="cov-num" data-n="updates"></span><h3>Updates shipped</h3><p class="cov-note">since 14 December 2026.</p><div class="cov-spark" data-spark="updates"></div></div></div></div>
+<dl class="cov-depth">
+  <div><dt>451,792 texts</dt><dd>Each version of a document, in each language we hold.</dd></div>
+  <div><dt>29 kinds of document</dt><dd>From acts and treaties to parliamentary questions.</dd></div>
+  <div><dt>4 languages</dt><dd>EU law in Dutch, English, German and French.</dd></div>
+  <div><dt>1 format</dt><dd>The same fields for every source and country.</dd></div>
+</dl>
+<div class="cov-head"><h3>The first 18 days</h3></div><ol class="cov-miles"></ol>
+<div><details><summary>Show as a table</summary><div class="cov-scroll" data-table></div></details><p class="cov-note">Counted on 1 January 2027. <a href="/guides/coverage/">See the coverage guide</a> for every source, its licence and how each number is counted.</p></div>
+</section>
+<section class="lp-section" aria-labelledby="start-h">
+  <h2 id="start-h">Start here</h2>
+  <ul class="lp-grid">
+    <li><a class="lp-card" href="/docs"><h3>API reference <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Every endpoint, parameter and response.</p><span class="lp-path">/docs</span></a></li>
+    <li><a class="lp-card" href="/guides/"><h3>Guides <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Your first requests, then versions, changes, webhooks and where each text comes from.</p><span class="lp-path">/guides</span></a></li>
+    <li><a class="lp-card" href="/app/"><h3>Your account <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Sign in to manage your API keys, see your usage and choose the laws you follow.</p><span class="lp-path">/app</span></a></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="get-h">
+  <h2 id="get-h">What you get</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>Every version</h3><p>Read a law as it stood on any date we hold, with <code>as_of</code>.</p></li>
+    <li class="lp-fact"><h3>Changes by article</h3><p>Follow the change feed, or have each change sent to your webhook.</p></li>
+    <li class="lp-fact"><h3>Where each text came from</h3><p>Every answer names its official source and its licence, and links to the original.</p></li>
+  </ul>
+</section>
+</main>
+<footer class="lp-foot">
+  <p>Constanto is in an invite-only beta. Accounts are by invitation.</p>
+  <p>Every text comes from an official source, and every answer says which. <a href="/guides/provenance/">Read about provenance</a>.</p>
+</footer>
+</div>
+<script src="data.js"></script>
+<script src="cov.js"></script>
+</body>
+</html>
+

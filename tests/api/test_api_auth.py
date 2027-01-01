@@ -9,6 +9,7 @@ whether some other key exists. The local demo key has its own file,
 import hashlib
 import logging
 import re
+from datetime import UTC
 from typing import TYPE_CHECKING
 
 import pytest
@@ -263,7 +264,7 @@ async def test_a_revoked_key_gets_its_own_401_at_once(
     assert revoked["detail"] != missing["detail"]
     assert revoked["title"] != missing["title"]
     detail = str(revoked["detail"])
-    assert "revoked on 2026-" in detail
+    assert f"revoked on {result.revoked_at.astimezone(UTC).date()} " in detail
     assert issued.prefix in detail
     assert "new key" in detail
     assert response.headers["www-authenticate"] == (

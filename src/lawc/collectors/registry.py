@@ -15,9 +15,14 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Self
+from typing import Self, final
 
-from lawc.collectors.base import BaseCollector, SourceHttp
+from lawc.collectors.base import (
+    BaseCollector,
+    CollectorWithoutReader,
+    ReadsStoredText,
+    SourceHttp,
+)
 from lawc.collectors.source_config import SourceConfig, SourceConfigError, load_source_config
 
 COLLECTORS_PACKAGE = "lawc.collectors"
@@ -49,6 +54,13 @@ class RegisteredSource:
     def create(self, http: SourceHttp | None = None) -> BaseCollector:
         """A collector for one run. Without `http` it is offline: any fetch raises."""
         return self.collector_class(self.config, http or SourceHttp.offline())
+
+    @final
+    def reader(self) -> ReadsStoredText | None:
+        """The source's own collector, offline, when it can read a stored file again. A run that
+        wraps the source (`create` then gives another collector) has the same reader."""
+        collector = self.collector_class(self.config, SourceHttp.offline())
+        return collector if isinstance(collector, ReadsStoredText) else None
 
 
 def _import_package(path: Path) -> ModuleType:
@@ -101,6 +113,13 @@ def load_source_package(path: Path, *, check_key: bool = True) -> RegisteredSour
         raise RegistryError(msg)
     if not (isinstance(collector_class, type) and issubclass(collector_class, BaseCollector)):
         msg = f"{path}: COLLECTOR must be a subclass of BaseCollector, got {collector_class!r}"
+        raise RegistryError(msg)
+    if issubclass(collector_class, CollectorWithoutReader) and config.is_public:
+        msg = (
+            f"{path}: {collector_class.__name__} has no reader, so its source cannot publish: "
+            "write the reader (BaseCollector.parse), or set collect_only = true in source.toml, "
+            "without read_copies"
+        )
         raise RegistryError(msg)
     return RegisteredSource(
         key=config.key,
@@ -167,6 +186,12 @@ class Registry:
     def enabled(self) -> list[RegisteredSource]:
         """The sources the worker schedules (`enabled = true` in source.toml)."""
         return [source for source in self._sources.values() if source.config.enabled]
+
+    def public(self) -> Self:
+        """The sources that clients may see: not those that only keep daily copies, until these
+        are read and published. Use it for every list, filter and count that a client gets
+        (docs/collectors.md §6.6)."""
+        return type(self)(s for s in self._sources.values() if s.config.is_public)
 
     def __iter__(self) -> Iterator[RegisteredSource]:
         return iter(self._sources.values())

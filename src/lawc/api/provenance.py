@@ -3,12 +3,11 @@
 Every response that carries law text, a work, an expression or a provision, attaches a
 `Provenance`: the source and the URL law-collector fetched, when, the SHA-256 of the
 bytes it got (the raw snapshot kept in object storage), the source's licence and the
-attribution clients must show, and whether a legally authentic version exists and where.
+attribution clients must show, and the publication with legal force, when there is one.
 
-law-collector is a copy. Its text is never the authentic one; `authoritative` repeats
-what the source says of its own document, and `authentic_url` links to the authentic
-publication when the source names one. Licence and attribution come from the source's
-`source.toml`, so they change in one place.
+`authoritative` repeats what the source says of its own document, and `authentic_url`
+links to the publication with legal force when the source names one. Licence and
+attribution come from the source's `source.toml`, so they change in one place.
 
 `integrity` says whether the bytes matched the hash the source declared for them (W34):
 `verified`, `unverified` (the source's declared size and hash both describe another,
@@ -25,6 +24,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from lawc.collectors.source_config import SourceConfig
 from lawc.db.models import Expression
+from lawc.product import PRODUCT
 
 IntegrityStatus = Literal["verified", "unverified", "none"]
 
@@ -57,8 +57,8 @@ class Licence(BaseModel):
 class Provenance(BaseModel):
     """Where this document came from, when, and on what terms.
 
-    law-collector's copy is never the authentic text: for legal certainty, rely on the
-    authentic version the source designates (`authentic_url`, when there is one).
+    `source_url` and `sha256` trace the text to the exact file the official source served;
+    `authentic_url` links to the publication with legal force, when the source names one.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -67,26 +67,27 @@ class Provenance(BaseModel):
         description="The key of the source the document came from, such as `nl_bwb`. "
         "`GET /v1/sources` describes each source."
     )
-    source_url: str = Field(description="The URL law-collector fetched the document from.")
+    source_url: str = Field(description=f"The URL {PRODUCT} fetched the document from.")
     retrieved_at: AwareDatetime = Field(
-        description="When law-collector fetched the document (UTC, RFC 3339)."
+        description=f"When {PRODUCT} fetched the document (UTC, RFC 3339)."
     )
     sha256: str = Field(
         pattern=r"^[0-9a-f]{64}$",
         description="SHA-256 (lowercase hex) of the exact bytes fetched from `source_url`; "
-        "law-collector keeps those bytes, so the copy can be checked against them.",
+        f"{PRODUCT} keeps those bytes, so the copy can be checked against them.",
     )
     licence: Licence = Field(description="The licence the source publishes the document under.")
     attribution: str = Field(
         description="The attribution the source asks for. Show it wherever the text is shown."
     )
     authoritative: bool = Field(
-        description="Whether the source declares its own document legally authentic. Even "
-        "then, law-collector's copy is not: follow `authentic_url`."
+        description="Whether the source gives its own publication legal force: true for an "
+        "act in the Official Journal, for example, and false for a consolidated text, which "
+        "its publisher provides for information."
     )
     authentic_url: str | None = Field(
-        description="The legally authentic publication (an official journal, say), when the "
-        "source names one; null otherwise."
+        description="A link to the publication with legal force (an official journal, say), "
+        "when the source names one; null otherwise."
     )
     integrity: IntegrityStatus = Field(
         description="Whether the fetched bytes matched the hash the source declared for "
@@ -94,7 +95,7 @@ class Provenance(BaseModel):
         "and the file it serves matches neither: its record is stale, describing an older "
         "rendering of the file, so the text is what the source serves now but no declared "
         "hash vouches for it); `none` (the source declares no hash, or this copy was "
-        "collected before law-collector recorded the check)."
+        f"collected before {PRODUCT} recorded the check)."
     )
 
     @classmethod

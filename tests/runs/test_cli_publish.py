@@ -159,6 +159,8 @@ async def test_publish_refuses_a_run_past_the_staging_retention(
             .values(finished_at=func.now() - timedelta(days=days, minutes=1))
         )
     assert await cli.main_async(["publish", str(run_id)]) == cli.EXIT_USAGE
-    assert "staging retention" in capsys.readouterr().err
+    refusal = capsys.readouterr().err
+    assert "staging retention" in refusal
+    assert "`lawc backfill` with the same window or works" in refusal
     run = await _run(cli_env, run_id)
     assert run.verdict is None and PUBLISH_RECOVERIES not in run.stats

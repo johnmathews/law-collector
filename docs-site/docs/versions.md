@@ -1,6 +1,6 @@
 # Versions and `as_of`
 
-A law changes over time, and law-collector keeps every version of it. This guide
+A law changes over time, and Constanto keeps every version of it. This guide
 explains how a version is dated, which version a date selects, and the traps that catch
 clients most often: exclusive end dates and what "today" means.
 
@@ -8,7 +8,7 @@ clients most often: exclusive end dates and what "today" means.
 
 | Term | Means |
 | --- | --- |
-| **Work** | a law or a publication, such as one Dutch act. Its `id` is law-collector's own number, never reused. |
+| **Work** | a law or a publication, such as one Dutch act. Its `id` is Constanto's own number, never reused. |
 | **Version** | one text of the work in one language, valid for a period. A work has many. |
 | **Provision** | an article or another unit of a version, under a `path` such as `/Hoofdstuk1/Artikel1` that stays the same from version to version. |
 
@@ -24,10 +24,10 @@ Every `version` object carries four kinds of date, because legal sources need al
 | Validity | `valid_from`, `valid_to` | when this text is the law. `valid_to` is null while it still is. |
 | Efficacy | `efficacy_from`, `efficacy_to` | when it applies, where the source states that apart from validity. Null means the same as validity. |
 | Publication | `published_on`, `gazette_ref` | when and where an official gazette published it. |
-| Observed | `observed_at` | when law-collector first saw this version. |
+| Observed | `observed_at` | when Constanto first saw this version. |
 
-`source_declared` is false when law-collector worked out the validity dates itself
-because the source gave none. When law-collector last fetched the text is
+`source_declared` is false when Constanto worked out the validity dates itself
+because the source gave none. When Constanto last fetched the text is
 `provenance.retrieved_at`, a fifth date that belongs to the copy and not to the law.
 
 ## 3. Every end date is exclusive
@@ -56,7 +56,7 @@ curl -s -H "Authorization: Bearer $LAWC_KEY" \
   the one observed latest. The Netherlands closes an old version only after the new one
   exists, so for a while both are open-ended, and the newer one is the law.
 - **Versions dated in the future are kept.** An EU consolidation valid from 2030 is
-  stored the day law-collector sees it and served for dates from 2030.
+  stored the day Constanto sees it and served for dates from 2030.
 - **A date before the first version** gets a `404` of type
   `/problems/no-version-on-date`. Its detail gives the languages the work has and the
   first date it holds from.
@@ -85,8 +85,8 @@ response states the `as_of` it used, so log that value along with the text.
 `lang` takes an ISO 639-1 code such as `nl` or `en`. Without it, a work's text is in
 English when the work has an English version valid on the date, and otherwise in the
 first language, by code, that has one. The Dutch sources publish in Dutch. The EU
-source, being built, keeps metadata in all 24 official languages and full text in
-Dutch, English, German and French.
+source keeps metadata in all 24 official languages and full text in Dutch, English,
+German and French.
 
 ## 7. Laws not yet up to date
 
@@ -95,9 +95,16 @@ knows of but has not yet applied to the text. A text with unapplied effects is n
 law as it stands. The current sources declare none, so the list is empty today. Read it
 anyway, because sources added later fill it.
 
+The same answers carry `missing_versions`: versions that Constanto knows of and does not
+have. Each gives the `language`, the first day it is valid, the version's `name` (for EU law its
+CELEX number, so you can look it up on EUR-Lex) and the `reason`. When the list is not empty,
+the text you see is not the newest: read that version at the source.
+
+An empty list means that Constanto knows of none.
+
 ## 8. Withdrawn works
 
-A work its source withdrew, or that law-collector took down, answers `410` of type
+A work its source withdrew, or that Constanto took down, answers `410` of type
 `/problems/work-withdrawn` on every path under `/v1/works/<work-id>`, and drops out of
 every list and every search. The change feed keeps its `withdrawn` event
 ([changes and cursors](changes.md#4-withdrawals)).

@@ -1,6 +1,6 @@
 # Pipeline: staging, verdicts, versions, change events and tombstones
 
-**Status:** active. **Last updated:** 2026-12-16. **Last verified:** 2026-12-16 ([the end-to-end tests](../tests/e2e/test_no_false_changes.py), [the restore tests](../tests/pipeline/test_apply_restore.py), [publish memory](../tests/pipeline/test_publish_memory.py), [dead publishes](../tests/runs/test_dead_publish.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([reader](../tests/pipeline/test_read_again.py)); before ([marks](../tests/health/test_health_triage.py), [left out](../tests/pipeline/test_apply_unstated.py), [holds](../tests/pipeline/test_verdicts.py), [refusals](../tests/runs/test_refused_documents.py), [e2e](../tests/e2e/test_no_false_changes.py), [restores](../tests/pipeline/test_apply_restore.py), [memory](../tests/pipeline/test_publish_memory.py)). **Covers:** `src/lawc/pipeline/**`, `src/lawc/db/models/staging.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -14,15 +14,19 @@
 ## 1. Stage, judge, publish
 
 A run never publishes while it runs. Every scheduled run, `lawc run` and `lawc
-backfill` goes through `lawc.pipeline.run_pipeline`:
+backfill` goes through `lawc.pipeline.run_pipeline`. Only the runs of a source that keeps daily copies and
+publishes nothing do not: they are never staged or judged
+([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)). The steps are:
 
 1. **Stage.** `run_source` hands each parsed document and each withdrawal to
    `StagingSink`, which writes one `staged_item` row per item, in order, in its own
    short transaction. Nothing else is written.
-2. **Judge.** When the run ends, `publish_run` opens one transaction, takes the run's
-   row (`FOR UPDATE`) and the source's publish lock, and applies every staged item, in
-   order, inside a savepoint. That computes the run's change set against the state
-   published at that moment. It then asks a **verdict provider** for the verdict.
+2. **Judge.** When the run ends, `publish_run` opens one transaction and takes the run's
+   row (`FOR UPDATE`) and the source's publish lock. It first asks the **verdict
+   provider** whether the run's own statistics are enough to reject it (section 2.1). If
+   they are, nothing is applied. Otherwise it applies every staged item, in order, inside
+   a savepoint, which computes the run's change set against the state published at that
+   moment, and asks the provider for the verdict.
 3. **Publish or discard.** For `publishable` it keeps the savepoint's writes, writes
    the verdict, and only then appends the change events, at the end of the
    transaction. For any other verdict it rolls the savepoint back and writes only the
@@ -31,6 +35,30 @@ backfill` goes through `lawc.pipeline.run_pipeline`:
 Because the change set is computed at publish time, a held run released days later is
 compared with the state current then, never with a diff computed before another run
 published.
+
+**What staging refuses.** One document never ends a run (W54). It counts as failed at
+`invalid_document`, with the reason, and the run goes on, when:
+
+- **Postgres refuses its row:** bad data (SQLSTATE class 22), such as a NUL character or half
+  a surrogate pair, or a limit of its own (class 54);
+- **the publish could not store it**, which would quarantine the whole run after its last
+  document: an id, type or path over 2,000 bytes, more than 5,000 provisions or aliases, or
+  a provision too large for the full-text index. The publish looks provisions up in one
+  statement, and Postgres runs out of stack at about 7,250 (our largest document has 2,561).
+  The index holds 1 MB of different words and their places. Provisions of 100,000
+  characters and more are tried with the function the publish uses, and the reason names
+  the provision and the size.
+
+The reason holds the database's message without the values it quotes, because a document may
+name private people. So does the `error` of a run that a database error ended.
+
+A withdrawal the database refuses **ends the run**: published without it, the withdrawn text
+would stay public. Only its note is mended first, with U+FFFD for a character Postgres
+cannot store.
+
+Every other error of the database ends the run: a lost connection, a full disk, no memory.
+That also holds during a download, which reads and writes `fetch_state`. The run can then be
+reused ([collectors §6.3](collectors.md#63-running-a-dead-backfill-again-with-its-files---reuse-run)).
 
 **What staging keeps.** Each `staged_item` holds the `DocRef` as JSON, the raw
 snapshot's SHA-256 (a foreign key into `raw_snapshot`, so the bytes stay in Garage),
@@ -47,6 +75,11 @@ the fetch layer stamps `retrieved_at` with, so the two compare (section 7).
   `provision_version`. A daily run is small. A large backfill adds gigabytes, so
   the worker's hourly retention job deletes staging rows of finished runs after
   `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` ([operations](operations.md)).
+
+**After the publish** `run_pipeline` compares the source's open texts with their files again, unless the
+run is a backfill, for at most three minutes and outside the source's run lock
+([health §9](health.md#9-does-our-text-say-the-same-as-the-file)). A fault or a stop there changes
+nothing about the run: it is published and its job ends as done.
 
 **The code.** `lawc.pipeline` holds `normalize` (section 4), `align` (section 5),
 `staging` (`StagingSink`, `stream_staged`, `load_staged`), `verdicts` (section 2),
@@ -74,14 +107,55 @@ one list first. Now:
   and an item that cannot be applied still quarantines the run.
 
 What still grows with the run is that small per-change state, and the pending events
-above all. Each holds ids and a `details` dict, never provision text: about 0.8 kB per
-provision event (measured), one `added` per new work, and one event per changed
+above all. Each holds ids and a `details` dict, never provision text: up to 2.3 kB per
+provision event (measured on 2026-12-31), one `added` per new work, and one event per changed
 provision of a new version. A daily run's few thousand events are a few MB. A backfill
 whose window holds many versions of each work emits one event per changed provision of
-every version, so collect a large history in windows: a million events would take about
-800 MB. `tests/pipeline/test_publish_memory.py` publishes runs of 8 and 80 documents,
+every version, so collect a large history in windows: a million events would take
+about 2.3 GB. `tests/pipeline/test_publish_memory.py` publishes runs of 8 and 80 documents,
 each with 40 provisions of 1.5 kB, and compares the heap's peaks (tracemalloc): before
 W26 they were 1.41 MB and 8.26 MB; now they are 0.78 MB and 0.87 MB.
+
+### 1.2 Publishing with few disk writes
+
+The full-text index on provision text (`ix_provision_version_text_search`) is several
+times larger than Postgres's cache: 732 MB against 128 MB on 2026-12-24. Each provision
+adds an entry for every distinct word in it, all over the index. Postgres first collects
+new entries in the index's *pending list* and merges them when the list is full. With
+Postgres's defaults (a 4 MB list, merged with 4 MB of `work_mem`) a large run rewrote the
+same index pages many times, and wrote up to 42 GB to the home server's disk in an hour
+(issue #81). So:
+
+- **Two settings are raised to 64 MB for the transaction that applies a run**
+  (`WRITE_SETTINGS` in `lawc.pipeline.publish`): `gin_pending_list_limit` and `work_mem`.
+  `publish_run` (which `republish_run` uses) and `release_run` set them with
+  `set_config(..., true)`, so they end with the transaction. Every other connection keeps
+  the defaults, the API's included. Both are needed: in a benchmark the larger list alone
+  saved 1% and `work_mem` alone 41%, together 81%.
+- **The list is merged right after that transaction ends** (`gin_clean_pending_list`, in a
+  transaction of its own), whether the run was published, held or could not be applied: a
+  rollback leaves its entries in the list. If the merge fails, the verdict stands and a
+  warning is logged. Then, and when the process dies while publishing, autovacuum merges
+  the list later.
+- **Searches slow down a little while a large run publishes,** because every search reads
+  the whole list, uncommitted entries included. With a full 64 MB list a search took 18
+  to 23 ms (median), against 1 ms with a 4 MB list and under 1 ms after the merge, which
+  took 3 s. Measured on 2026-12-24 in a scratch Postgres with production's cache size.
+
+**Measured** on 2026-12-25 with production's own data: run 28 (18,258 gazette documents)
+published by the old and by the new code, from identical copies of a scratch database with
+production's tables and memory settings.
+
+| | Before | After |
+| --- | --- | --- |
+| Table and index pages written | 13.5 GB | 3.7 GB |
+| Write-ahead log | 3.3 GB | 2.2 GB |
+| Total per published document | 0.92 MB | 0.32 MB (65% less) |
+| Time | 345 s | 299 s |
+
+Production's figure before the change was the same: 42.3 GB for the 46,282 documents of
+runs 28 and 29, or 0.91 MB each. The saving is smaller than the benchmark's because a
+publish also writes the tables and their other indexes, which these settings do not help.
 
 ## 2. Verdicts
 
@@ -100,8 +174,8 @@ rule that returns a verdict wins; if neither does, the run is `publishable`.
 
 | Rule | Function | Verdict |
 | --- | --- | --- |
-| The run did not succeed (status `failed` or `cancelled`) | `completion_rule` | `quarantined` |
-| The changed share is above `health.change_threshold` | `hold_rule` | `held` |
+| The run did not succeed (status `failed`; a `cancelled` run is never judged, section 8) | `completion_rule` | `quarantined` |
+| The changed share is above `health.change_threshold`, or the run corrects published documents (`stats.corrects`, [collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions)) | `hold_rule` | `held` |
 
 **The changed share** is `works changed or withdrawn by the run / the source's works
 published before the run`, and 0 when nothing was published yet. It is measured
@@ -133,7 +207,15 @@ fails closed: the run is `quarantined` and the reason names the error.
 `run.verdict`, `run.verdict_reason`, `run.changed_count` (changed documents plus
 withdrawals applied) and
 `run.stats["publish"]` (the change summary) are written for every verdict, so a held
-run shows what it would change.
+run shows what it would change. `run.stats["publish"]["computed"]` says whether the
+summary covers the whole run. It is `false` for a run that was not applied, whose
+counts are 0 because they are not known (`published_works` still is), and for one whose
+apply failed part-way. Runs judged before this
+was added on 2026-12-25 have no `computed`.
+
+A verdict can also carry `marks`: what else the run's row must say, as keys of `run.stats`.
+The publish writes them with the verdict. The health rules use them for short runs and for
+starts ([health §4](health.md#4-did-the-run-get-everything)).
 
 Metrics follow the stored verdict. After the transaction commits, and only then,
 `publish_run` and `release_run` count the verdict (`lawc_pipeline_verdicts_total`) and
@@ -141,6 +223,26 @@ hand it to `lawc.health` (`record_judged`, `record_released`), which sets the
 `lawc_health_*` gauges from it, a fail-closed `quarantined` included
 ([health checks §7.1](health.md#71-the-health-evaluators-metrics)). A transaction that
 fails moves no metric.
+
+### 2.1 Rejecting a run before it is applied
+
+Applying a run writes all of it, and rolling it back does not take the disk writes back.
+Four gazette runs quarantined for an undeclared schema version wrote about 73 GB for
+nothing (issue #82). So a provider that also has `async screen(screening: RunScreening)
+-> Verdict | None` (`lawc.pipeline.verdicts.ScreeningProvider`) is asked first:
+
+- `RunScreening` is a `RunReview` without `changes`, so the type checker refuses a rule
+  that needs the change summary.
+- A verdict of `quarantined` or `blocked` is final: nothing is applied, `judge` is not
+  asked, and the full-text index has nothing to merge.
+- None means the run is applied and `judge` decides, as section 1 says.
+- `screen` can only reject. Any other verdict, or an exception, quarantines the run.
+
+The health evaluator screens with its first three rules ([health
+§3](health.md#3-checks-and-the-order-of-the-rules)), and `DefaultVerdictProvider` with
+`completion_rule`. A `held` run is still applied and rolled back, because its change
+summary is what the owner reviews before `lawc release`. When a run is rejected here and
+also has an item that cannot be applied, the verdict and reason are the rejecting rule's.
 
 ## 3. Publishing a staged document
 
@@ -151,7 +253,7 @@ and never recreates them.
 | --- | --- |
 | belongs to a work the source withdrew, and was retrieved after the withdrawal was staged | the work is **restored** (section 7), then the document is applied by the rows below |
 | belongs to a withdrawn work, or is itself withdrawn, in any other case | skipped (`skipped_withdrawn`) |
-| matches a stored one that was retrieved later than this copy | skipped (`stale`): an older observation never overwrites a newer one |
+| matches a stored one that was retrieved later than this copy, or, in a correction ([collectors §6.4](collectors.md#64-correcting-published-documents-lawc-reparse---expressions)), one that a later run wrote | skipped (`stale`): an older observation never overwrites a newer one |
 | matches a stored one, same provisions and metadata | only `retrieved_at` and `run_id` move to this later observation (`unchanged`) |
 | matches a stored one, same provisions, other metadata or order | updated in place, no new expression, no events (`metadata_updates`) |
 | matches a stored one, different provisions | corrected in place: links rewritten, metadata updated, provision events with `correction: true` |
@@ -166,6 +268,18 @@ A skipped document changes nothing at all, its work's fields and aliases include
 document stored as history adds its aliases but leaves the work's fields (type,
 jurisdiction, metadata) alone: they follow the current text, not an old version's.
 
+- **What the source left out stays (W78).** A source whose answers are incomplete for a time (only
+  eu_cellar) names the fields that an answer left out (`NormalizedDocument.unstated`). The published
+  value of such a field is kept, maps and lists are joined with the new values first, and a document
+  that differs in nothing else is `unchanged`. So there is no event for it. `stats.publish.kept` counts
+  the documents per field, and `kept_works` the works. `lost` counts, for every source, what the new
+  document no longer has: an entry of a metadata list, a metadata field, an end date that went away or
+  moved to a later day, and the law's type. It does not count the other columns, such as the title.
+  Three fields have a rule of their own. The earlier `published_on` stays, and `valid_from` follows it.
+  A text (`expression.text`) stays when the new one was read from another format, with all that says
+  which file it came from, `retrieved_at` included. So a newer text still replaces it, whenever it is
+  published. `kept_texts` names up to 1,000 such documents, for the look-back. An end that does not fit the final start is not stored. The price: a value that the source really takes away stays until a
+  person removes it. The other sources name nothing, so there a missing value is removed.
 - **Matching.** By `(work, language, native_id)`. An expression without a native id
   is matched by `(work, language, valid_from)`, so collectors should set version ids.
 - **Predecessor.** The visible expression of the work in the same language with the
@@ -198,6 +312,18 @@ jurisdiction, metadata) alone: they follow the current text, not an old version'
   nothing precedes it; otherwise the earlier one takes it). The pending events of the
   run's later versions in the language move after the earlier one's, so the feed lists
   them by start date.
+- **A reader that changed** (W86). A new version is read by today's reader, the published one
+  before it perhaps by an older one. Not every difference is then a change of the law. So
+  staging reads the file of the version before again and keeps what it found with the staged
+  document (`before`; `lawc.pipeline.read_again`): one hash of the whole published text, and the
+  paths that did not change, those that did and those that the law took away. A difference that the
+  second reading has already gets `correction: true`. One that it does not have, or has only in
+  part, stays a change. So does one where nobody can say whether the law or the reader made it, and
+  every difference when the file cannot be read again or gives no text. A removal is a change
+  only when the law took the provision away or no other event tells what it did.
+  `stats.read_again` counts what is unclear or unread, and what the law changed to words that were
+  published already (`already_shown`), which has no event. When the published text changed after staging, the second reading is not used. It works for
+  a source whose collector has `stored_provisions` (`eu_cellar`), in every kind of run.
 - **Two versions of one date in one run** (BWB's `_0` and its correction `_1`): the
   newer, retrieved later (on a tie, staged later), is the current one and is diffed
   against the version current before the run; the older is history. Staged order does
@@ -226,6 +352,11 @@ jurisdiction, metadata) alone: they follow the current text, not an old version'
   distinct `(provision, language, hash)`, shared by every expression that contains
   it. A new version's `predecessor_id` is the version it replaced: at the same path
   for `modified` and for a renumbering in place, at the old path for `renumbered`.
+
+**The versions it could not collect.** In the same transaction, a publishable or released run writes
+`missing_version` from its record ([data model §6](data-model.md#6-change-withdrawal-and-quarantine),
+`lawc.db.missing`): a row for each failed document that the source dates, and none for a document
+the database holds. No change event tells of it.
 
 ## 4. Normalisation and the hash
 
@@ -258,13 +389,27 @@ means the normalised heading and text, without the number. Four passes, in order
 4. **Fuzzy fallback:** among what is left, pairs whose word-level
    `difflib.SequenceMatcher` ratio of content is at least **0.7**
    (`SIMILARITY_THRESHOLD`) are taken greedily, best ratio first, ties by old then new
-   position: `renumbered` with `text_changed: true`. If more than 100,000 pairs would
-   need comparing (`MAX_FUZZY_PAIRS`), the pass is skipped and logged.
+   position: `renumbered` with `text_changed: true`. The pass is bounded, see below.
 
 Whatever is left is `removed` (old) or `added` (new). Uniqueness keeps boilerplate,
 such as several articles that read "Vervallen.", from being taken for moves. One case
 stays ambiguous: a lone boilerplate text that moves while both its paths get new text
 is reported as a renumbering plus an addition and a removal.
+
+**The bound on the fuzzy pass (W58).** Without one, a publish could stand still on a single
+act: 22026A02548 has annexes of about 200,000 words with tables, and comparing two of them
+had not ended after 30 seconds.
+
+- **Pairs:** with more than 100,000 to compare (`MAX_FUZZY_PAIRS`), the pass is skipped.
+- **Steps:** the pass takes at most 20 million (`MAX_FUZZY_STEPS`) to check quickly which
+  pairs could be alike, and as many to compare those. Steps are counted, never timed, so
+  the result is the same on every machine.
+- **Cheapest first:** the pairs that no longer fit are the ones of long, repetitive texts.
+  They are not compared, so such a provision becomes `removed` plus `added`. A warning in
+  the log says how many pairs were left out.
+- **What it costs:** in 11,932 comparisons of stored EU texts (28 December 2026) only that
+  act went over the bound, and it took 1.9 seconds. No other comparison took more than 6.1
+  million steps, and each gave the same result as without the bound.
 
 ## 6. Change events
 
@@ -292,12 +437,13 @@ holds what the columns do not:
 | `path`, `number` | provision events | the provision's path and number (the old ones for `removed`) |
 | `previous_path`, `previous_number` | `modified`, `renumbered` | the old path and number (`previous_path` equals `path` for a renumbering in place) |
 | `text_changed`, `similarity` | `renumbered` | whether heading or text changed too; the content ratio (1.0 for an exact move) |
-| `correction` | provision events | true when an expression's own text was corrected in place, else false |
+| `correction` | provision events | true when an expression's own text was corrected in place, by the source or by reading its file again, and for a difference with the version before that only the reader made (section 3); else false |
+| `deleted_by` | `added`, `modified`, `renumbered` | the act that deleted the provision, when the expression's metadata names one for its path (`deleted`); absent otherwise |
 | `reason`, `note` | `withdrawn` | `source_withdrawn` or `takedown`, and the source's remark |
 | `restored` | `added` of a restored work | true; absent from every other event |
 
-Events are written in staged order: per document, the new text's provisions in document
-order, then the removed ones in old order. `lawc_pipeline_change_events_total{source,
+Events are written in staged order: per document, the removed provisions in their old order,
+then the new text's in document order. `lawc_pipeline_change_events_total{source,
 kind}` counts them and `lawc_pipeline_verdicts_total{source, verdict}` counts judged runs.
 
 ## 7. Withdrawals and tombstones
@@ -403,13 +549,18 @@ consumer that validates kinds.
 - **Held** (too much changed): nothing is published until the owner looks.
   `lawc release <run_id> [--reason TEXT]` applies the staged items against the state
   current at release, sets the verdict to `publishable` with the reason, and appends
-  the events, in one transaction. The hold rule is not applied again. If an item
+  the events, in one transaction. One that nobody needs can be closed with `lawc runs close
+  <run_id> --reason TEXT`: that publishes nothing, and it can still be released. The hold rule is not applied again. If an item
   cannot be applied, nothing is published, the run stays held, and the error names the
   staged item. Release refuses, and says why, a run that is unknown, still running,
-  already published, quarantined, blocked, or never judged.
-- **Never judged.** A run cancelled mid-way (the worker stopped) keeps verdict NULL and
-  its staged rows; nothing is published from it. The next run discovers its items again.
-- **A publish that died.** A run `succeeded` with verdict NULL had its publish die:
+  already published, quarantined, blocked, or never judged, and a correction older than a
+  published one of its source.
+- **Never judged.** A run cancelled mid-way (the worker stopped, or a person used `lawc runs
+  cancel`) keeps verdict NULL and its staged rows; nothing is published from it, and
+  `publish_run` refuses it (`RunCancelledError`). The next run discovers its items again.
+- **A run that only keeps copies** is `succeeded` with verdict NULL for good: it has `stats.copies`. No job
+  publishes it, and `lawc publish`, `release`, `reparse` and `runs cancel` refuse it and say what to do instead.
+- **A publish that died.** Any other run `succeeded` with verdict NULL had its publish die:
   the process was killed (out of memory), or the transaction failed. Publishing is one
   transaction, so it wrote nothing and publishing it again is safe. The worker's
   five-minute maintenance job (`lawc.recover_stalled_jobs`,
@@ -442,7 +593,7 @@ consumer that validates kinds.
   has published for the source's threshold.
 
   **Past the staging retention.** The retention job deletes a never-judged run's staged
-  items once it finished more than `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` (14) ago,
+  items once it finished more than `LAWC_WORKER_STAGED_ITEM_RETENTION_DAYS` (3) ago,
   so what is left of them is not the run. The sweep, the publish job and `lawc publish`
   use the retention job's own cutoff (`staging_cutoff`, on `run.finished_at`), so they
   never publish such a run, and the retention job deletes nothing of a source whose run
@@ -458,9 +609,11 @@ consumer that validates kinds.
   retention, 3 the source busy),
   for a hand run with no worker to sweep it.
 - **Rediscovery.** `run_pipeline` starts discovery from the start of the source's last
-  *published* run, minus `overlap_hours` (or `initial_lookback_days` ago before the
-  first), not from the last run that merely succeeded. Items of a quarantined or held
-  run are therefore discovered again until a run publishes.
+  *published* run on its primary route, minus `overlap_hours` (or
+  `initial_lookback_days` ago before the first), not from the last run that merely
+  succeeded. Items of a quarantined or held run are therefore discovered again until a
+  run publishes, and so is what a fallback route could not see
+  ([collectors §6](collectors.md#6-runs)).
 
 **Concurrency.** Publishing takes `pg_advisory_xact_lock(PUBLISH_LOCK_CLASS,
 source_id)`, so two publishes of one source (a scheduled run and a release) take turns
@@ -535,6 +688,16 @@ publishes (W26) on 2026-12-16:
   publishing 80 documents stays within 1.5 times that of 8 (0.87 MB against 0.78 MB;
   1.41 MB against 8.26 MB before), and no ORM object is carried from one item to the
   next
+- rejecting before applying (`test_publish_screen.py`, 2026-12-25): for a blocked run, a
+  failed run and each health check, `provision_version` stays at 0 bytes, no work or
+  event exists, the staged items stay, and triage runs once; an `unverified` run is still
+  applied and held with its summary; a screening that raises, or gives another verdict,
+  quarantines the run
+- few disk writes (`test_publish_writes.py`, 2026-12-25): both settings read 64 MB while a
+  publish and a release apply their items, and the defaults afterwards on the same
+  connection and during a takedown; the pending list is empty after a publish, a held run,
+  a release and a release that fails; a merge that fails leaves the run published and logs
+  a warning. The figures in section 1.2 come from a one-off measurement
 - dead publishes (W26, `tests/runs/test_dead_publish.py`, `tests/runs/test_cli_publish.py`):
   the maintenance job queues a run left `succeeded` with no verdict and staged items, and
   the publish job publishes it and counts the attempt; it finds nothing while a session

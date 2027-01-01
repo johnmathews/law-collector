@@ -8,8 +8,10 @@ Docker client that fails the test if it is ever called.
 """
 
 import asyncio
+import contextlib
 import importlib.util
-from collections.abc import AsyncIterator, Callable, Sequence
+import tempfile
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -26,6 +28,7 @@ from sqlalchemy.pool import NullPool
 
 from lawc.config import Settings
 from lawc.db.models.healer import AgentSession, AgentSessionStatus
+from lawc.healer import wire
 from lawc.healer.budget import (
     AgentBudget,
     BudgetExhaustedError,
@@ -34,8 +37,7 @@ from lawc.healer.budget import (
 )
 from lawc.healer.sandbox import (
     AgentDisabledError,
-    DockerCLI,
-    DockerResult,
+    GateRefusedError,
     Sandbox,
     SandboxConfig,
     SessionRequest,
@@ -119,21 +121,30 @@ async def rows(sessions: async_sessionmaker[AsyncSession]) -> Sequence[AgentSess
         return (await session.scalars(select(AgentSession).order_by(AgentSession.id))).all()
 
 
-class NoDocker(DockerCLI):
-    """A Docker client that fails the test if the sandbox ever uses it."""
+class Asked:
+    """A gate's socket that says no and keeps what it was asked."""
 
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, ...]] = []
+    def __init__(self, socket: Path) -> None:
+        self.socket, self.asked = socket, 0
 
-    async def run(
-        self, args: Sequence[str], *, timeout: float = 60, check: bool = True
-    ) -> DockerResult:
-        self.calls.append(tuple(args))
-        raise AssertionError(f"docker was called: {args}")
+    async def __aenter__(self) -> "Asked":
+        self.server = await asyncio.start_unix_server(self._no, path=self.socket)
+        return self
 
-    async def start(self, args: Sequence[str]) -> asyncio.subprocess.Process:
-        self.calls.append(tuple(args))
-        raise AssertionError(f"docker was called: {args}")
+    async def _no(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self.asked += 1
+        await wire.receive(reader)
+        await wire.send_json(writer, wire.EVENT, {"event": "refused", "why": "the test says no"})
+        writer.close()
+
+    async def __aexit__(self, *_: object) -> None:
+        self.server.close()
+
+
+@pytest.fixture
+def gate_socket() -> Iterator[Path]:
+    with tempfile.TemporaryDirectory(prefix="lawcgate") as folder:  # short, for its path
+        yield Path(folder, "gate.sock")
 
 
 class NoTools:
@@ -141,12 +152,10 @@ class NoTools:
         raise AssertionError("no tool may be called")
 
 
-def enabled_settings(tmp_path: Path, **overrides: Any) -> Settings:
-    key_file = tmp_path / "anthropic_api_key"
-    key_file.write_text("not-a-real-key-never-read\n", encoding="utf-8")
+def enabled_settings(gate_socket: Path, **overrides: Any) -> Settings:
     values: dict[str, Any] = {
         "healer_enabled": True,
-        "healer_api_key_file": str(key_file),
+        "healer_gate_socket": str(gate_socket),
         "healer_monthly_cap_usd": Decimal(10),
         "healer_session_cap_usd": Decimal(4),
         **overrides,
@@ -167,25 +176,26 @@ async def test_a_session_past_the_monthly_cap_does_not_start(
     make_budget: Callable[..., AgentBudget],
     sessions: async_sessionmaker[AsyncSession],
     metrics: HealerMetrics,
+    gate_socket: Path,
     tmp_path: Path,
 ) -> None:
-    settings = enabled_settings(tmp_path)
+    settings = enabled_settings(gate_socket)
     budget = make_budget()  # $10 a month, $4 a session
     # This month: one session settled at $5, one still running with its $4 reserved.
     settled = await budget.reserve(source_key="toy_source", model="claude-opus-5-5")
     await budget.settle(settled, spent_usd=Decimal("5"), failed=False)
     await budget.reserve(source_key="nl_bwb", model="claude-opus-5-5")
     assert gauge(metrics) == 0  # $5 settled + one more $4 session still fits in $10
-    docker = NoDocker()
-    sandbox = Sandbox(SandboxConfig.from_settings(settings), docker=docker)
+    sandbox = Sandbox(SandboxConfig.from_settings(settings))
 
-    # $5 + $4 reserved + $4 for this one = $13 > $10: refused before any container.
-    with pytest.raises(BudgetExhaustedError) as refused:
-        await run_budgeted_session(
-            request(tmp_path), NoTools(), settings=settings, budget=budget, sandbox=sandbox
-        )
+    # $5 + $4 reserved + $4 for this one = $13 > $10: refused before the gate is asked.
+    async with Asked(gate_socket) as gate:
+        with pytest.raises(BudgetExhaustedError) as refused:
+            await run_budgeted_session(
+                request(tmp_path), NoTools(), settings=settings, budget=budget, sandbox=sandbox
+            )
 
-    assert docker.calls == []
+    assert gate.asked == 0
     assert gauge(metrics) == 1
     assert refused.value.month_spend_usd == Decimal(9)
     assert refused.value.monthly_cap_usd == Decimal(10)
@@ -205,17 +215,49 @@ async def test_a_session_past_the_monthly_cap_does_not_start(
 async def test_the_kill_switch_stops_a_session_before_the_budget(
     make_budget: Callable[..., AgentBudget],
     sessions: async_sessionmaker[AsyncSession],
+    gate_socket: Path,
     tmp_path: Path,
 ) -> None:
-    settings = enabled_settings(tmp_path, healer_enabled=False)
-    docker = NoDocker()
-    sandbox = Sandbox(SandboxConfig.from_settings(settings), docker=docker)
-    with pytest.raises(AgentDisabledError, match="LAWC_HEALER_ENABLED"):
-        await run_budgeted_session(
-            request(tmp_path), NoTools(), settings=settings, budget=make_budget(), sandbox=sandbox
-        )
-    assert docker.calls == []
+    settings = enabled_settings(gate_socket, healer_enabled=False)
+    sandbox = Sandbox(SandboxConfig.from_settings(settings))
+    async with Asked(gate_socket) as gate:
+        with pytest.raises(AgentDisabledError, match="LAWC_HEALER_ENABLED"):
+            await run_budgeted_session(
+                request(tmp_path),
+                NoTools(),
+                settings=settings,
+                budget=make_budget(),
+                sandbox=sandbox,
+            )
+    assert gate.asked == 0
     assert list(await rows(sessions)) == []
+
+
+@pytest.mark.parametrize("there", [True, False], ids=["it says no", "it is not there"])
+async def test_a_session_that_the_gate_does_not_start_costs_nothing(
+    make_budget: Callable[..., AgentBudget],
+    sessions: async_sessionmaker[AsyncSession],
+    gate_socket: Path,
+    tmp_path: Path,
+    there: bool,
+) -> None:
+    settings = enabled_settings(gate_socket)
+    sandbox = Sandbox(SandboxConfig.from_settings(settings))
+    async with contextlib.AsyncExitStack() as stack:
+        if there:
+            await stack.enter_async_context(Asked(gate_socket))
+        with pytest.raises(GateRefusedError, match="says no" if there else "does not answer"):
+            await run_budgeted_session(
+                request(tmp_path),
+                NoTools(),
+                settings=settings,
+                budget=make_budget(),
+                sandbox=sandbox,
+            )
+    (row,) = await rows(sessions)
+    assert row.status is AgentSessionStatus.FAILED
+    assert (row.spent_usd, row.spent_is_cap) == (Decimal(0), False)
+    assert row.ended_detail is not None and "agent gate" in row.ended_detail
 
 
 # --- reservations and settlement ------------------------------------------------- #
@@ -280,6 +322,26 @@ async def test_spend_past_the_point_of_one_more_session_raises_the_gauge(
     assert await budget.refresh() is True
     with pytest.raises(BudgetExhaustedError):
         await budget.reserve(source_key="toy_source", model="claude-opus-5-5")
+
+
+async def test_a_session_refused_for_held_money_keeps_the_gauge_up_until_the_money_is_free(
+    make_budget: Callable[..., AgentBudget], metrics: HealerMetrics, clock: Clock
+) -> None:
+    budget = make_budget(monthly="10", session="4")
+    first = await budget.reserve(source_key="nl_bwb", model="m")
+    await budget.settle(first, spent_usd=Decimal(3), failed=False)
+    running = await budget.reserve(source_key="nl_bwb", model="m")
+    # 3 spent and 4 held: another would not fit, but none was refused, and 4 may come back.
+    assert not await budget.refresh()
+    assert gauge(metrics) == 0
+    clock.now += timedelta(minutes=1)
+    with pytest.raises(BudgetExhaustedError):
+        await budget.reserve(source_key="nl_op", model="m")
+    assert await budget.refresh()  # as the worker does every 30 seconds
+    assert gauge(metrics) == 1
+    await budget.settle(running, spent_usd=Decimal(1), failed=False)
+    assert not await budget.refresh()
+    assert gauge(metrics) == 0
 
 
 async def test_a_new_month_starts_from_nothing(

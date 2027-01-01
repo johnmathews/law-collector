@@ -1,7 +1,7 @@
 [project]
 name = "lawc"
 version = "0.1.0"
-description = "law-collector (working name): collects law documents from official portals, tracks their changes and serves them through an API."
+description = "Constanto (the law-collector project): collects law documents from official portals, tracks their changes and serves them through an API."
 readme = "README.md"
 requires-python = ">=3.13"
 license = "LicenseRef-Proprietary"

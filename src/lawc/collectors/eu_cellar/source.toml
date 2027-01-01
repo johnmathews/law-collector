@@ -5,18 +5,32 @@
 key = "eu_cellar"
 name = "EU legislation and the Official Journal (CELLAR)"
 jurisdiction = "EU"
-# Enable after a backfill, so the hold rule measures a day's changes against the
-# collection, not against a few days of it. The backfill the owner approved (W32) is three
-# runs, one per route: `lawc backfill eu_cellar --route R --from D1 --to D2` with R
-# sparql-consolidated-in-force and sparql-acts-in-force (both ignore the window: give
-# today for D1 and D2), and sparql-oj-by-date (D1 two years ago, D2 today). Routes are
-# the collector's (`routes()`), not keys here; docs/sources/eu-cellar.md §4.1.
-enabled = false
+# Enabled after the backfill (W32: everything in force and two years of the Official
+# Journal) and a hand run from 2026-12-29, so the hold rule measures a day's changes against
+# the collection, not against a few days of it. docs/sources/eu-cellar.md §4.6.
+enabled = true
 description = "OJ L and C acts, sector-3 legislation and consolidated texts from CELLAR: metadata in all 24 languages, text in Dutch, English, German and French."
-# The Formex schema families the main XML declares (formex-02.xx and formex-03.xx in acts
-# of 2005 and 2006, formex-05.xx, formex-06.xx), and the XHTML fallback (F15).
+# The Formex schema families the main XML declares (formex-01.xx to formex-04.xx in acts of
+# 2004 to 2009, formex-05.xx, formex-06.xx), and the XHTML fallback (F15).
 # docs/sources/eu-cellar.md §5.
-schema_versions = ["formex-02", "formex-03", "formex-05", "formex-06", "xhtml"]
+schema_versions = ["formex-01", "formex-02", "formex-03", "formex-04", "formex-05", "formex-06", "xhtml"]
+
+# What the owner's dashboards say about the source (docs/collectors.md §2.1). The API never
+# returns this table: it keeps `name` above.
+[about]
+name = "EU legislation and the Official Journal"
+country = "European Union"
+holds = "Regulations, directives, decisions, Official Journal"
+description = "EU regulations, directives and decisions, their consolidated texts, and the Official Journal (L and C series)."
+publisher = "Publications Office of the EU (CELLAR)"
+languages = ["Dutch", "English", "German", "French"]
+website = "https://eur-lex.europa.eu"
+
+# Every class of classify.py (a test checks it), in English.
+[about.types]
+resource_legal = "EU act: regulation, directive or decision"
+official-journal-act = "Official Journal act or notice"
+act_consolidated = "Consolidated text"
 
 [endpoints]
 # The ingestion notification feed (Atom, 1,000 work notifications a page).
@@ -31,10 +45,16 @@ cellar = "https://publications.europa.eu/resource/cellar"
 # included (F1).
 [hosts."publications.europa.eu"]
 accept = "application/xml"
-# W37: halved after the AWS WAF block of 2026-12-19. The owner chose 0.5 requests a
-# second, no burst, one request at a time, for every run.
-rate_per_second = 0.5
+# W55: the owner chose one request every 1.5 seconds on 2026-12-28, after 0.5 a second
+# since the AWS WAF block of 2026-12-19 (W37). No burst, one request at a time, for every
+# run, redirects included. The delay holds the gap exactly: a rate cannot, because 1/1.5
+# has no exact decimal. The rate is a backstop, just above it. The way back:
+# docs/sources/eu-cellar.md section 2.1.
+crawl_delay_seconds = 1.5
+rate_per_second = 0.67
 burst = 1
+# The most `lawc rates set` accepts: run 7 ran at up to 60 for 41 hours with no refusal.
+ceiling_per_minute = 60
 max_concurrency = 1
 
 [hosts."publications.europa.eu".timeouts]
@@ -55,6 +75,11 @@ cron = "15 7 * * *"
 timezone = "Europe/Amsterdam"
 overlap_hours = 48
 initial_lookback_days = 2
+# W71: a work's text formats or CELEX number can be missing from CELLAR's answers for days,
+# and its modification date does not move when they return. So each run also reads the works
+# changed in these days again, and collects the documents that are not stored yet
+# (docs/sources/eu-cellar.md §3.1). The longest gap seen was 5 days.
+look_back_days = 14
 
 [health]
 volume_min = 0
@@ -62,8 +87,10 @@ volume_max = 5000
 required_fields = ["work.type", "expression.title", "provisions", "provisions.text"]
 change_threshold = 0.02
 
+# Customers read this name, in every answer and in the guides. What is still open about the
+# licence is in docs/sources/eu-cellar.md.
 [licence]
-name = "Commission Decision 2011/833/EU on the reuse of Commission documents (commercial reuse with attribution); EUR-Lex reuse exceptions unconfirmed (F11)"
+name = "Commission Decision 2011/833/EU on the reuse of Commission documents (commercial reuse with attribution)"
 url = "http://data.europa.eu/eli/dec/2011/833/oj"
 attribution = "© European Union, https://eur-lex.europa.eu (source: Publications Office of the European Union, CELLAR)"
 takedown = "CELLAR has no withdrawal signal the collector trusts: a delete notification is counted, never applied; the owner takes a work down with lawc.pipeline.takedown."

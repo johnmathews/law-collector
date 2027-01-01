@@ -10,7 +10,8 @@ no test touches the network.
 import asyncio
 import importlib.util
 import json
-from collections.abc import AsyncIterator, Callable
+import logging
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -18,7 +19,8 @@ from typing import Any
 
 import httpx2
 import pytest
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from lawc.blobstore import InMemoryBlobStore
@@ -30,6 +32,18 @@ TESTS = Path(__file__).resolve().parents[1]
 TOY_DIR = TESTS / "collectors" / "toy_source"
 TOY_FIXTURES = TOY_DIR / "fixtures"
 TOY_HOST = "toy.example.test"
+
+
+@pytest.fixture(autouse=True)
+def restored_logging() -> Iterator[None]:
+    """Undo the log set-up of a one-off command (`lawc run` and the like): its handler
+    writes to the test's own stderr, which is closed when the test ends."""
+    root, client = logging.getLogger(), logging.getLogger("httpx2")
+    handlers, level, client_level = list(root.handlers), root.level, client.level
+    yield
+    root.handlers[:] = handlers
+    root.setLevel(level)
+    client.setLevel(client_level)
 
 
 def _load_db_conftest() -> ModuleType:
@@ -56,7 +70,13 @@ def toy() -> RegisteredSource:
     return load_source_package(TOY_DIR)
 
 
-def toy_document(native_id: str, *, schema: str = "toy-1", text: str = "Tekst.") -> bytes:
+def toy_document(
+    native_id: str,
+    *,
+    schema: str = "toy-1",
+    text: str = "Tekst.",
+    aliases: dict[str, str] | None = None,
+) -> bytes:
     """A toy document's bytes."""
     body: dict[str, Any] = {
         "schema": schema,
@@ -65,6 +85,7 @@ def toy_document(native_id: str, *, schema: str = "toy-1", text: str = "Tekst.")
         "language": "nl",
         "title": f"Wet {native_id}",
         "valid_from": "2026-01-01",
+        "aliases": aliases or {},
     }
     if schema == "toy-2":
         body["sections"] = [{"nr": "1", "kop": None, "body": text}]
@@ -79,7 +100,8 @@ class ToyApi:
 
     `feed_gate`, when set, makes the feed wait until the test opens it (to hold a run
     open while a second one starts). `requests` records every request; `etags` answers
-    conditional requests for a document with 304.
+    conditional requests for a document with 304; `last_modified` sends a document's
+    Last-Modified header.
     """
 
     items: list[dict[str, Any]] = field(default_factory=list)
@@ -87,6 +109,7 @@ class ToyApi:
     statuses: dict[str, int] = field(default_factory=dict)
     feed_status: int = 200
     etags: dict[str, str] = field(default_factory=dict)
+    last_modified: dict[str, str] = field(default_factory=dict)
     feed_gate: asyncio.Event | None = None
     feed_entered: asyncio.Event = field(default_factory=asyncio.Event)
     requests: list[httpx2.Request] = field(default_factory=list)
@@ -120,6 +143,8 @@ class ToyApi:
         headers = {"Content-Type": "application/json"}
         if etag is not None:
             headers["ETag"] = etag
+        if native_id in self.last_modified:
+            headers["Last-Modified"] = self.last_modified[native_id]
         return httpx2.Response(200, content=self.documents[native_id], headers=headers)
 
     def transport(self) -> httpx2.MockTransport:
@@ -136,6 +161,43 @@ def blobstore() -> InMemoryBlobStore:
     return InMemoryBlobStore()
 
 
+class NoNetwork(httpx2.AsyncBaseTransport):
+    """A run's transport that records every request and fails it."""
+
+    def __init__(self) -> None:
+        self.calls: list[httpx2.Request] = []
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        self.calls.append(request)
+        msg = f"a request was sent: {request.method} {request.url}"
+        raise AssertionError(msg)
+
+
+@pytest.fixture
+def real_network(monkeypatch: pytest.MonkeyPatch) -> list[httpx2.Request]:
+    """Every request that reaches httpx's real network transport, recorded, then failed.
+
+    A re-parse swaps the run's transport for `StoredResponses`, so a request that leaves
+    the process could only go through httpx's own network transport. Raising alone is not
+    enough to see it: a run counts an exception in a fetch as a fetch failure and goes on.
+    So the request is recorded first; a test asserts the list is empty after the run."""
+    calls: list[httpx2.Request] = []
+
+    async def record(self: object, request: httpx2.Request) -> httpx2.Response:
+        calls.append(request)
+        msg = f"a request reached the network: {request.method} {request.url}"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", record)
+    return calls
+
+
+@pytest.fixture
+def no_network(real_network: list[httpx2.Request]) -> NoNetwork:
+    """`NoNetwork`, for a re-parse's environment; httpx's real network is recorded too."""
+    return NoNetwork()
+
+
 MakeEnvironment = Callable[..., RunEnvironment]
 
 
@@ -144,7 +206,7 @@ async def run_env(
     fresh_database_url: str, toy_api: ToyApi, blobstore: InMemoryBlobStore
 ) -> AsyncIterator[RunEnvironment]:
     """A run environment on a private migrated database, the toy API and an in-memory store."""
-    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    engine = create_async_engine(fresh_database_url)  # a pool, as in production
     env = RunEnvironment(
         engine=engine,
         session_factory=create_session_factory(engine),
@@ -155,3 +217,52 @@ async def run_env(
         yield env
     finally:
         await engine.dispose()
+
+
+# --- the turns of a pace ------------------------------------------------------------- #
+
+_NOTE_TURNS = (
+    "CREATE TABLE turn_log (id bigint GENERATED ALWAYS AS IDENTITY, counts_from timestamptz, "
+    "given timestamptz, closed boolean)",
+    "CREATE FUNCTION note_turn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+    "INSERT INTO turn_log (counts_from, given, closed) "
+    "VALUES (new.last_at, clock_timestamp(), new.closed_at IS NOT NULL); "
+    "RETURN NULL; END $$",
+    "CREATE TRIGGER note_turn AFTER UPDATE OF last_at ON fetch_host "
+    "FOR EACH ROW EXECUTE FUNCTION note_turn()",
+)
+
+
+class TurnLog:
+    """Every turn that a pace takes in this test's database, written down by Postgres (W61).
+
+    A test on a busy machine cannot measure the distance between two requests with its own
+    clock. A trigger notes when each turn counts from (`last_at`), and when it was given."""
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+
+    async def counts_from(self) -> list[float]:
+        return await self._times("SELECT extract(epoch FROM counts_from) FROM turn_log ORDER BY id")
+
+    async def given(self) -> list[float]:
+        return await self._times("SELECT extract(epoch FROM given) FROM turn_log ORDER BY id")
+
+    async def at_a_closed_host(self) -> int:
+        async with self._engine.connect() as connection:
+            count = await connection.scalar(text("SELECT count(*) FROM turn_log WHERE closed"))
+        return count or 0
+
+    async def _times(self, query: str) -> list[float]:
+        async with self._engine.connect() as connection:
+            return [float(time) for time in await connection.scalars(text(query))]
+
+
+@pytest.fixture
+async def turn_log(fresh_database_url: str) -> AsyncIterator[TurnLog]:
+    engine = create_async_engine(fresh_database_url, poolclass=NullPool)
+    async with engine.begin() as connection:
+        for statement in _NOTE_TURNS:
+            await connection.execute(text(statement))
+    yield TurnLog(engine)
+    await engine.dispose()

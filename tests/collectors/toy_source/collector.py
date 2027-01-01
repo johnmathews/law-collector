@@ -10,6 +10,7 @@ from lawc.collectors.base import (
     BaseCollector,
     DocRef,
     DocRefKind,
+    KnownVersion,
     NormalizedDocument,
     ParseError,
     RawSnapshot,
@@ -61,12 +62,21 @@ class ToyCollector(BaseCollector):
                 )
             else:
                 yield DocRef(
-                    native_id=item["id"],
+                    native_id=item.get("work", item["id"]),
                     url=item["url"],
                     expression_native_id=item.get("version"),
+                    language=item.get("language"),
+                    hints={key: item[key] for key in ("starts", "name") if key in item},
                     sha256=item.get("sha256"),
+                    source_modified=item.get("modified"),
                     route=route,
                 )
+
+    def version_of(self, ref: DocRef) -> KnownVersion | None:
+        starts, name = ref.hints.get("starts"), ref.hints.get("name")
+        if not isinstance(starts, str):
+            return None
+        return KnownVersion(date.fromisoformat(starts), name if isinstance(name, str) else None)
 
     def declared_schema_version(self, raw: RawSnapshot) -> str | None:
         try:

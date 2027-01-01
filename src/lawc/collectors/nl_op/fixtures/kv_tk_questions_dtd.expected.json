@@ -1,0 +1,174 @@
+{
+  "work": {
+    "jurisdiction": "NL",
+    "native_id": "kv-tk-2011Z11755",
+    "type": "kamervragen",
+    "aliases": [
+      {
+        "scheme": "op",
+        "value": "kv-tk-2011Z11755"
+      }
+    ],
+    "metadata": {
+      "collection": "kv-tk",
+      "publication_name": "Kamervragen zonder antwoord",
+      "document_types": {
+        "OVERHEIDop.KamervraagTypen": "Schriftelijke vragen",
+        "OVERHEIDop.Parlementair": "Kamervragen zonder Antwoord"
+      },
+      "vraagnummer": "2011Z11755",
+      "vergaderjaar": "2010-2011",
+      "creator": "Tweede Kamer der Staten-Generaal"
+    }
+  },
+  "expression": {
+    "native_id": "kv-tk-2011Z11755",
+    "language": "nl",
+    "title": "De Hanzelijn",
+    "valid_from": "2011-06-06",
+    "valid_to": null,
+    "efficacy_from": null,
+    "efficacy_to": null,
+    "published_on": "2011-06-06",
+    "gazette_ref": "kv-tk-2011Z11755",
+    "source_declared": false,
+    "authoritative": false,
+    "authentic_url": "https://zoek.officielebekendmakingen.nl/kv-tk-2011Z11755.html",
+    "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/kv-tk/2011/kv-tk-2011Z11755/1/xml/kv-tk-2011Z11755.xml",
+    "retrieved_at": "2026-12-22T12:30:58.969932Z",
+    "raw_sha256": "f08fe213a246e7d1da61891b53917cea3cc5d63714783998b03cb70081871248",
+    "source_format": "op-xml",
+    "schema_version": "op-dtd/offpublicatie-1.0",
+    "metadata": {
+      "issued": "2011-06-06",
+      "available": "2011-06-06",
+      "group": "2011",
+      "version": "1",
+      "document_status": "Onopgemaakt",
+      "record": [
+        [
+          "OVERHEIDop.documentStatus",
+          "",
+          "Onopgemaakt"
+        ],
+        [
+          "DC.title",
+          "",
+          "De Hanzelijn"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "Y.J. van Hijum"
+        ],
+        [
+          "OVERHEIDop.indiener",
+          "",
+          "S. de Rouwe"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Kamervragen zonder antwoord"
+        ],
+        [
+          "OVERHEIDop.vergaderjaar",
+          "",
+          "2010-2011"
+        ],
+        [
+          "OVERHEIDop.vraagnummer",
+          "",
+          "2011Z11755"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2011-06-06"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2011-06-06"
+        ],
+        [
+          "OVERHEIDop.datumIndiening",
+          "DCTERMS.W3CDTF",
+          "2011-06-06"
+        ],
+        [
+          "DC.type",
+          "OVERHEID.Informatietype",
+          "officiële publicatie"
+        ],
+        [
+          "OVERHEID.organisationType",
+          "OVERHEID.Organisatietype",
+          "staten generaal"
+        ],
+        [
+          "DC.creator",
+          "OVERHEID.StatenGeneraal",
+          "Tweede Kamer der Staten-Generaal"
+        ],
+        [
+          "OVERHEID.category",
+          "OVERHEID.TaxonomieBeleidsagenda",
+          "Verkeer | Spoor"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.KamervraagTypen",
+          "Schriftelijke vragen"
+        ],
+        [
+          "DC.type",
+          "OVERHEIDop.Parlementair",
+          "Kamervragen zonder Antwoord"
+        ],
+        [
+          "DC.identifier",
+          "OVERHEIDop.ParlID",
+          "kv-tk-2011Z11755"
+        ]
+      ]
+    }
+  },
+  "provisions": [
+    {
+      "path": "tekst-1",
+      "number": null,
+      "heading": null,
+      "text": "Vergaderjaar 2010-2011\nTweede Kamer der Staten-Generaal\n2\nKamervragen\nVragen gesteld door de leden der Kamer\n2011Z11755\nVragen van de leden Van Hijum en De Rouwe (beiden CDA) aan de minister van Infrastructuur en Milieu over de Hanzelijn (ingezonden 6 juni 2011)."
+    },
+    {
+      "path": "vraag-1",
+      "number": "1",
+      "heading": null,
+      "text": "Is het waar dat de beoogde tijdwinst voor een reis van Amsterdam naar Zwolle (of andersom) van 15 minuten, die het gevolg zou moeten zijn van de aanleg van de Hanzelijn, wellicht niet wordt bereikt?\nnoot 1: de Stentor, 28 mei 2011."
+    },
+    {
+      "path": "vraag-2",
+      "number": "2",
+      "heading": null,
+      "text": "Van welke factoren is het afhankelijk of de beoogde reistijd van 55 minuten ook daadwerkelijk zal worden bereikt?"
+    },
+    {
+      "path": "vraag-3",
+      "number": "3",
+      "heading": null,
+      "text": "Bent u met ons van mening dat de investering in de Hanzelijn van ruim 1 miljard euro een zo groot mogelijk maatschappelijk rendement moet opleveren, onder meer in de vorm van een snellere verbinding van de regio Zwolle en het Noorden met de Randstad? Welk effect heeft een langere reistijd op de kosten-batenverhouding van de investering in de Hanzelijn?"
+    },
+    {
+      "path": "vraag-4",
+      "number": "4",
+      "heading": null,
+      "text": "Op welke wijze gaat u bevorderen dat de beoogde reistijd van 55 minuten ook daadwerkelijk wordt bereikt? Wanneer kan de Kamer hierover duidelijkheid verwachten?"
+    }
+  ]
+}

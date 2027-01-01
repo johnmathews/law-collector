@@ -176,12 +176,12 @@ async def test_a_new_version_emits_one_event_per_changed_provision(
     v2 = (await _expressions(harness))[1]
     events = await harness.events(after=first[-1].id)
     assert [(e.kind, e.details["path"]) for e in events] == [
+        (ChangeKind.REMOVED, "art3"),
         (ChangeKind.MODIFIED, "art2"),
         (ChangeKind.ADDED, "art5"),
-        (ChangeKind.REMOVED, "art3"),
     ]
     assert {(e.expression_id, e.previous_expression_id) for e in events} == {(v2.id, v1.id)}
-    modified, new, removed = events
+    removed, modified, new = events
     assert modified.previous_provision_version_id == v1_links[1][2]
     assert modified.details["previous_path"] == "art2"
     assert new.previous_provision_version_id is None

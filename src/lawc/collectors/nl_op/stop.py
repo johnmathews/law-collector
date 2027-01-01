@@ -5,7 +5,15 @@ Omgevingswet and for ministerial regulations, reaches the repository in STOP (St
 Officiële Publicaties), not in the `officiele-publicatie` format. The root
 `<OfficielePublicatie schemaversie="…">` (namespace `lvbb/stop/uitlevering`) holds IMOP
 metadata and, in the `stop/imop/tekst` namespace, an `<OfficielePublicatie>` with the text:
-a masthead (`Bladaanduiding`) and a `Kennisgeving`, a `BesluitKlassiek` or the like.
+a masthead (`Bladaanduiding`) and a `Kennisgeving`, a `BesluitKlassiek`, a
+`BesluitCompact` or the like. A `BesluitKlassiek` wraps the decision's parts in a
+`RegelingKlassiek`; a `BesluitCompact` holds them directly (`RegelingOpschrift`, `Aanhef`,
+`Lichaam`, `Sluiting`, then `WijzigBijlage` and `Motivering`). The renaming does not
+depend on the text model, so both read the same way. What an annex (`WijzigBijlage`)
+gives depends on its content: free text (`RegelingVrijetekst`) stays in the block after
+the closing, while a regulation with articles turns each `Artikel` into a unit between
+the decision's own articles and the motivation, `artikel@<position>` where its number
+repeats one already taken.
 
 The text elements correspond to the `officiele-publicatie` ones (`Artikel` to `artikel`,
 `Al` to `al`, `Noot` to `noot`...), so `to_publication_body` renames them and the
@@ -17,8 +25,9 @@ is a unit.
 delivery's `schemaversie`, then the text's root element (the first child of the gazette
 after the masthead) with its own `schemaversie` when it carries one, as
 `stop-uitlevering/1.2.0/Kennisgeving-1.3.0` or `stop-uitlevering/1.2.0/BesluitKlassiek`
-(run 3's `BesluitKlassiek` declares no version). A missing layer is `<none>`. So a new
-delivery version, a new text-model version and a new text model are each drift.
+(run 3's `BesluitKlassiek` declares no version, nor does the `BesluitCompact` of W39). A
+missing layer is `<none>`. So a new delivery version, a new text-model version and a new
+text model are each drift.
 
 **Renvooi** (`VerwijderdeTekst`, `NieuweTekst`: deleted and inserted words shown in place)
 is refused. Read as plain text, the deleted words would sit beside the new ones and the
@@ -72,11 +81,13 @@ RENAMES: "Mapping[str, str]" = {
     # Inline: these continue a line.
     "i": "nadruk",
     "b": "nadruk",
+    "strong": "nadruk",
     "u": "nadruk",
     "strike": "nadruk",
     "ExtRef": "extref",
     "IntRef": "intref",
     "IntIoRef": "intref",
+    "ExtIoRef": "extref",
     "Contact": "extref",
 }
 MASTHEAD = "Bladaanduiding"

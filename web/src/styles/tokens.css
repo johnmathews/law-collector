@@ -1,5 +1,5 @@
 /* Copied from brand/design-system/tokens.css by `npm run tokens`; do not edit. */
-/* law-collector — generated from tokens.json */
+/* Constanto — generated from tokens.json */
 :root, [data-theme="light"] {
   --canvas: #fbfaf7;
   --panel: #ffffff;
@@ -14,6 +14,10 @@
   --link: #2b4fb3;
   --changed-surface: #fbe58a;
   --changed-edge: #9a7300;
+  --added-surface: #d5f0dc;
+  --added-edge: #2b7a45;
+  --removed-surface: #fbdedb;
+  --removed-ink: #a3211b;
   --chart-bar: #8c7f6a;
   --shadow-pop: 0 12px 32px rgba(34, 33, 31, 0.14), 0 2px 6px rgba(34, 33, 31, 0.06);
 }
@@ -31,6 +35,10 @@
   --link: #9db4f5;
   --changed-surface: #6b5512;
   --changed-edge: #d9b13f;
+  --added-surface: #1d4a2d;
+  --added-edge: #5fbf82;
+  --removed-surface: #58241f;
+  --removed-ink: #ffb3aa;
   --chart-bar: #a39a8a;
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55);
 }
