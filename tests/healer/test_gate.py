@@ -187,19 +187,28 @@ async def until(true: Callable[[], object], seconds: float = 20) -> None:
 
 
 async def say(socket: Path, *messages: tuple[bytes, Any]) -> dict[str, Any]:
-    """Send these messages as anybody could who holds the socket, and return the last answer."""
+    """Send these messages as anybody could who holds the socket, and return the last answer.
+
+    The rest goes out once the gate has accepted the first, as the worker does it. A gate that
+    refuses the first hangs up, and sending more then loses the answer that has already come."""
     reader, writer = await asyncio.open_unix_connection(socket)
     answer: dict[str, Any] = {}
-    try:
+
+    async def send(*some: tuple[bytes, Any]) -> None:
         with contextlib.suppress(ConnectionError):
-            for kind, payload in messages:
+            for kind, payload in some:
                 data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
                 await wire.send(writer, kind, data)
+
+    try:
+        await send(messages[0])
         async with asyncio.timeout(10):
             while (message := await wire.receive(reader)) is not None:
                 if message[0] != wire.EVENT:
                     continue
                 answer = json.loads(message[1])
+                if answer["event"] == "accepted":
+                    await send(*messages[1:])
                 if answer["event"] in {"refused", "ended"}:
                     break
         return answer
@@ -1094,7 +1103,8 @@ async def test_no_container_is_left_when_the_worker_or_the_gate_is_killed(
         assert here.ledger.month_usd() == 0  # it asked the model nothing
 
         # A look at whether the gate is free: a request that it refuses for its own sake.
-        while "another" in (await say(here.socket, (wire.REQUEST, ask), A_LINK)).get("why", ""):
+        # No answer at all would say nothing about that, so it fails here.
+        while "another" in (await say(here.socket, (wire.REQUEST, ask), A_LINK))["why"]:
             await asyncio.sleep(0.1)
 
         # The gate is killed: nobody is left to clean up.
