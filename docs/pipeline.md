@@ -459,25 +459,30 @@ Every class is published the same way: nothing is hidden or filtered.
 | `correction` | the event has `correction: true`. The texts are not compared |
 | `added`, `removed` | the event's kind |
 | `moved` | `renumbered`, with the same heading and text |
-| `repealed` | all that the text says now is that it is gone: "Vervallen", "(deleted)", "Deleted by ..." |
+| `repealed` | all that the text says now is that it is gone: "Vervallen", "(deleted)", or "Deleted by" and the name of an act, with nothing after it. A new heading beside it makes it `text` |
 | `formatting` | only the style of quotation marks, dashes and bullets, or a space beside a mark |
 | `punctuation` | only a full stop, comma or semicolon at the end of a list item or of the text, a colon before a list, or a colon in a heading |
-| `reference` | only numbers, each in its place, and all of them of an article, a law or a publication |
-| `figures` | only numbers or months in dates, each in its place |
+| `reference` | only numbers, each in its place, and every one of them follows the word that refers ("artikel 5", "Stb. 2012, 432"), and is followed by what can come after a reference |
+| `figures` | only numbers or months in dates, each in its place, and every space the same |
 | `text` | everything else |
 
 - **In doubt it is `text`.** `formatting` and `punctuation` hold only what is on their short list. Another
   capital ("de Wet" can be a defined term), a comma inside a sentence, a list mark, a line break, and a
   hyphen or space inside a word are `text`.
 - **There is no class for a corrected typo.** Without a dictionary, "form" that became "from" looks the same.
-- **A small change with a new number is `text`,** because "only the formatting" would hide the new number.
+- **A limit is never a `reference`.** "Article 5, 30 working days" and "onder 7 °C" are `figures`. So is a reference that
+  the rules do not know, which does no harm.
+- **A provision with a new number and another change is `text`,** because any other class would hide the new number.
   The kind stays `renumbered`.
+- **A list mark counts when the one before it is there too:** "b." after "a.". Without it, a full stop could close the
+  sentence that introduces the list.
 - **A number that came or went is `text`,** as in "3 en 4" to "3, 4 en 5". So is a new list mark.
 - **No class** for an event about a whole work or version, and for a kind that the rules do not know.
+- **A class never stops publishing.** When the rules fail, the error is logged and the event has no class.
 - **Cost:** linear in the length. Two texts of more than 1,000,000 characters together (`MAX_LENGTH`) are `text` without
   being compared. Measured on 2027-01-01: 0.07 ms for a median article, 31 ms for the longest Dutch one (636,000
-  characters in the two), 0.3 seconds for the worst pair made up at the cap.
-- **Checked on 1,396 real Dutch changes:** 1,031 `text`, 141 `added`, 90 `repealed`, 55 `figures`, 32 `moved`, 17
+  characters in the two), about one second for the worst pair made up at the cap.
+- **Checked on 1,396 real Dutch changes:** 1,035 `text`, 141 `added`, 90 `repealed`, 54 `figures`, 32 `moved`, 14
   `reference`, 16 `punctuation`, 10 `removed`, 3 `correction` and 1 `formatting`. All in `formatting`, `punctuation`,
   `moved`, `figures` and `reference` were read, and no change of the law was among the first three. For
   English there is one real pair, the GDPR and its corrected text (10 changes, all `text`). German and

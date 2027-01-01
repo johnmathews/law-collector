@@ -4,19 +4,22 @@
 after, and needs no dictionary and no language. The safe answer is `text`. `formatting` and
 `punctuation` are only given where every difference between the two is on a short list of
 differences that cannot change a rule; everything else is `text`, or `figures` or `reference`
-when nothing but numbers changed, each in its own place.
+when nothing but numbers changed, each in its own place. `reference` is the narrow one of the
+two: a reference that is called `figures` does no harm, and a limit called `reference` does.
 
 So these are `text`, also where a reader would call them trivial: another capital ("de Wet"
 is often a defined term and "de wet" is not), a hyphen or space inside a word, a comma inside
 a sentence, a list mark, a line break, quotation marks that come or go. There is no class for
 a corrected spelling: without a dictionary "form" and "from" cannot be told from a typo.
+A provision whose number changed as well is `text`, unless nothing else changed (`moved`).
 
 The work is linear in the length of the texts, and a pair over `MAX_LENGTH` is `text` without
 being compared.
 """
 
 import re
-from collections.abc import Sequence
+from bisect import bisect_right
+from collections.abc import Sequence, Set
 from enum import StrEnum
 from typing import Final
 
@@ -60,15 +63,15 @@ def classify(
         return ChangeClass.TEXT
     if (old.heading, old.text) == (new.heading, new.text):
         return ChangeClass.MOVED if kind == ChangeOp.RENUMBERED else ChangeClass.TEXT
+    if old.number != new.number:
+        return ChangeClass.TEXT  # any other class would hide the new number
     if old.text and _is_repealed(new.text) and not _is_repealed(old.text):
-        return ChangeClass.REPEALED
+        # A new heading can say what still applies.
+        quiet = new.heading in (None, "", old.heading) or _is_repealed(new.heading)
+        return ChangeClass.REPEALED if quiet else ChangeClass.TEXT
     if sum(len(item.heading or "") + len(item.text) for item in (old, new)) > MAX_LENGTH:
         return ChangeClass.TEXT
-    small = _small_change(old, new)
-    if small is not None:
-        # Its number changed too, and "only the punctuation" would hide that.
-        return small if old.number == new.number else ChangeClass.TEXT
-    return _numbers_changed(old, new) or ChangeClass.TEXT
+    return _small_change(old, new) or _numbers_changed(old, new) or ChangeClass.TEXT
 
 
 _KINDS: Final = frozenset(
@@ -80,11 +83,15 @@ _KINDS: Final = frozenset(
 _REPEALED: Final = re.compile(
     r"""[\[(]?(?:vervallen|geschrapt|deleted|repealed|aufgehoben|weggefallen|gestrichen
         |abrogée?|supprimée?)[\])]?\.?
-    |(?:Deleted\ by|Geschrapt\ bij|Gestrichen\ durch|Supprimé\ par)\ [^\n]{1,300}""",
+    |(?:Deleted\ by|Geschrapt\ bij|Gestrichen\ durch|Supprimé\ par)\ (?:
+        (?:[^\d:;,()\n]|\([^\d()\n]{1,60}\)){3,80}\ \d{1,5}/\d{1,5}
+            (?:/[^\W\d_]{1,12}(?:,\ ?[^\W\d_]{1,12}){0,3})?
+        |\d{5}[A-Z]{1,2}[\d/A-Z()]{3,20})""",
     re.IGNORECASE | re.VERBOSE,
 )
 """All that a provision says once it is repealed: the publisher's word, or the line that
-`eu_cellar` puts in its place."""
+`eu_cellar` puts in its place (`changes.Acts`): the name of an act up to its number, or its
+CELEX number, and nothing after it."""
 
 
 def _is_repealed(text: str) -> bool:
@@ -103,7 +110,9 @@ _STYLE: Final = str.maketrans(
 )
 """One sign for each dash and each quotation mark. The minus sign and the primes (feet,
 minutes) are not among them."""
-_BULLET: Final = re.compile(r"(^|\n)[\u2022\u00b7\u25aa\u25e6\u2023] ")
+_BULLET: Final = re.compile(r"([:;,.]\n)[\u2022\u25aa\u25e6\u2023] ")
+"""A bullet that starts a line, after the end of another. The middle dot is no bullet here: it
+also multiplies, and so can the line before end in a formula."""
 _SPACED: Final = frozenset('()[],;:.!?%§€$£°"')
 """Signs beside which a space can come or go."""
 _ENDING: Final = re.compile(r"([^\n|]*?)([.,;]?)(\n?)")
@@ -122,19 +131,21 @@ def _small_change(old: ProvisionItem, new: ProvisionItem) -> ChangeClass | None:
         olds, news = _WORD.split(before), _WORD.split(after)
         if olds[1::2] != news[1::2]:
             return None
+        marks: set[str] = set()  # the list marks before this gap
         for at in range(0, len(olds), 2):
-            if olds[at] == news[at]:
-                continue
-            if (small := _gap_change(olds, news, at, heading=heading)) is None:
-                return None
-            found.add(small)
+            if olds[at] != news[at]:
+                if (small := _gap_change(olds, news, at, marks, heading=heading)) is None:
+                    return None
+                found.add(small)
+            if (at == 0 or "\n" in olds[at]) and _marks_item(olds, at):
+                marks.add(olds[at + 1])
     if ChangeClass.PUNCTUATION in found:
         return ChangeClass.PUNCTUATION
     return ChangeClass.FORMATTING if found else None
 
 
 def _gap_change(
-    olds: Sequence[str], news: Sequence[str], at: int, *, heading: bool
+    olds: Sequence[str], news: Sequence[str], at: int, marks: Set[str], *, heading: bool
 ) -> ChangeClass | None:
     """What changed between two words, when it cannot change a rule."""
     previous = olds[at - 1] if at else ""
@@ -142,8 +153,9 @@ def _gap_change(
     old, new = (_styled(gap, previous, following) for gap in (olds[at], news[at]))
     if old == new or _only_spaces(old, new, previous, following):
         return ChangeClass.FORMATTING
-    if heading and {old, new} == {" ", ": "} and not (previous + following).isdecimal():
-        return ChangeClass.PUNCTUATION if previous and following else None
+    if heading and {old, new} == {" ", ": "}:
+        words = previous and following and not any(c.isnumeric() for c in previous + following)
+        return ChangeClass.PUNCTUATION if words else None
     if {old, new} == {"\n", ":\n"}:  # the words that introduce a list
         opens = following in ("a", "1") and all(_marks_item(side, at) for side in (olds, news))
         return ChangeClass.PUNCTUATION if opens and not previous.isdecimal() else None
@@ -152,41 +164,62 @@ def _gap_change(
         return None
     if not following:  # the end of the heading or the text
         return ChangeClass.PUNCTUATION
-    # Between two items of a list. Before its first item the mark can close the sentence that
-    # introduces the list, and "i" can be the first or the ninth.
-    sibling = before[3] and following not in ("a", "1", "i")
-    if sibling and all(_marks_item(side, at) for side in (olds, news)):
-        return ChangeClass.PUNCTUATION
-    return None
+    # Between two items of a list: the mark before this one is there too. Without it the line
+    # can be the first item, and the sign can close the sentence that introduces the list.
+    if not before[3] or _mark_before(following) not in marks:
+        return None
+    if not all(_marks_item(side, at) for side in (olds, news)):
+        return None
+    # "2 De" is a mark in Dutch law, and "2 Jahre" is not: there only one sign for another.
+    bare = olds[at + 2].startswith(" ")
+    return None if bare and not (before[2] and after[2]) else ChangeClass.PUNCTUATION
 
 
 def _marks_item(parts: Sequence[str], at: int) -> bool:
     """Whether the word after the gap `at` is a list mark: `b.`, `2°`, or `2 De` of Dutch law."""
+    if at + 2 >= len(parts):
+        return False
     mark, after = parts[at + 1], parts[at + 2]
     if re.fullmatch(r"[0-9]{1,3}|[a-z]{1,2}", mark) is None:
         return False
     if after.startswith((".", ")", "°")):
         return True
-    return mark.isdecimal() and after == " " and parts[at + 3][:1].isupper()
+    return mark.isdecimal() and after == " " and "".join(parts[at + 3 : at + 4])[:1].isupper()
+
+
+def _mark_before(mark: str) -> str | None:
+    """The list mark that comes before `mark`: "a" before "b", "aa" before "bb" and "ab"."""
+    if re.fullmatch(r"[0-9]{1,3}", mark):
+        return str(int(mark) - 1) if int(mark) > 1 else None
+    if re.fullmatch(r"[a-z]{1,2}", mark) is None or mark in ("a", "i", "aa"):
+        return None  # a first item; and "i" can be the first or the ninth
+    if mark[-1] == "a":
+        return f"{chr(ord(mark[0]) - 1)}z"
+    last = chr(ord(mark[-1]) - 1)
+    return last * len(mark) if len(set(mark)) == 1 else f"{mark[0]}{last}"
 
 
 def _styled(gap: str, previous: str, following: str) -> str:
     """`gap` with one style of dash, bullet and quotation mark."""
     gap = gap.translate(_STYLE)
-    if not following[:1].isdecimal():  # "- 5" can be minus five
+    # "- 5", "- ½" and "- x" can be a minus.
+    if len(following) > 1 and not following[0].isnumeric():
         gap = _BULLET.sub(r"\1- ", gap)
     if "'" not in gap:
         return gap
     around = f"{previous[-1:] or ' '}{gap}{following[:1] or ' '}"
     return "".join(
-        '"' if sign == "'" and _quotes(around[i], around[i + 2]) else sign
+        '"' if sign == "'" and _quotes(around[i], around[i + 2], previous) else sign
         for i, sign in enumerate(gap)
     )
 
 
-def _quotes(left: str, right: str) -> bool:
-    """Whether a `'` between these is a quotation mark: no apostrophe, and no minutes or feet."""
-    return not left.isnumeric() and left.isalnum() != right.isalnum()
+def _quotes(left: str, right: str, previous: str) -> bool:
+    """Whether a `'` between these is a quotation mark: no apostrophe, and no prime as in 5',
+    (a') and f'(x)."""
+    if left.isalnum():  # a closing mark, after the word `previous`
+        return len(previous) > 2 and previous.isalpha() and not right.isalnum() and right != "("
+    return right.isalnum()
 
 
 def _only_spaces(old: str, new: str, previous: str, following: str) -> bool:
@@ -198,10 +231,17 @@ def _only_spaces(old: str, new: str, previous: str, following: str) -> bool:
     if signs != [sign for _, sign in afters]:
         return False
     signs = ["", *signs, ""]
-    return all(
-        before == after or ("\n" not in (before, after) and _space_is_free(signs, at))
+    moved = {
+        at
         for at, ((before, _), (after, _)) in enumerate(zip(befores, afters, strict=True))
-    )
+        if before != after
+    }
+    for at in moved:
+        if "\n" in (befores[at][0], afters[at][0]) or not _space_is_free(signs, at):
+            return False
+        if signs[at] == '"' and at - 1 in moved:
+            return False  # a quotation mark that changed sides: what it quotes is another text
+    return True
 
 
 def _space_is_free(signs: Sequence[str], at: int) -> bool:
@@ -213,78 +253,89 @@ def _space_is_free(signs: Sequence[str], at: int) -> bool:
         return False
     if (left.isalpha() and right in "([") or (left in ")]" and right.isalpha()):
         return False  # "bedrag(en)" is a plural
-    # "1,5" is one number and "1, 5" two; "1.a" is not always "1. a".
-    if left in ".,:" and signs[at - 1].isnumeric() and right.isalnum():
+    # "1,5" is one number and "1, 5" two; "1.a" is not always "1. a", nor "B.5" "B. 5".
+    if left in ".,:" and right.isalnum() and (signs[at - 1].isnumeric() or right.isnumeric()):
         return False
     return not (right in ".,:" and at + 2 < len(signs) and signs[at + 2].isnumeric())
 
 
 # -- figures and references -- #
 
-
-def _words(text: str) -> frozenset[str]:
-    return frozenset(text.split())
-
-
 _TOKEN: Final = re.compile(r"\d\w*(?:[.,:/]\d\w*)*|\w+|\n|[^\w\s]")
 _DIGITS: Final = re.compile(r"[\d.,:/]+")
-_MONTHS: Final = _words(
+_MONTHS: Final = frozenset(
     """januari februari maart april mei juni juli augustus september oktober november december
     January February March April May June July August September October November December
     Januar Jänner Februar März Mai Juni Juli Oktober Dezember
-    janvier février mars avril mai juin juillet août septembre octobre novembre décembre"""
+    janvier février mars avril mai juin juillet août septembre octobre novembre décembre""".split()  # noqa: SIM905
 )
-_REFERS: Final = _words(
-    """artikel artikelen art article articles artikels artikeln lid leden onderdeel onderdelen
-    paragraaf paragrafen paragraph paragraphs paragraphe paragraphes absatz absätze abs unterabsatz
-    subparagraph alinéa alinéas point points punt punten nummer nummers nr nrs section sections
-    regulation regulations schedule schedules hoofdstuk hoofdstukken chapter chapters kapitel
-    chapitre afdeling titel title titre bijlage bijlagen annex annexes annexe anhang tabel table
-    tableau tabelle verordening verordeningen richtlijn richtlijnen besluit directive directives
-    decision règlement règlements décision verordnung richtlinie beschluss
-    stb stcrt trb pb pbeu pbeg oj abl jo nen npr iso din"""
+
+_ENDS: Final = r"""(?=\Z|\n|[.;:,)\]"'\u201d\u2019\u00bb](?!\d)|[ ](?:
+    van|der|des|du|de|het|lid|onder|onderdeel|aanhef|bis|ter|quater|is|zijn|wordt|worden|geldt|gelden
+    |bedoelde|genoemde|Absatz|Abs|Unterabsatz|Satz|paragraph|subparagraph|point|section|alinéa
+    |shall|applies|apply|of[ ](?:the|this|that|[A-Z]\w+))\b)"""
+"""What can follow a reference. A word that is not here can be what the number counts, as in
+"Article 5, 30 working days"."""
+_NUMBER: Final = r"(?>[1-9]\w*(?:[./]\d\w*)*(?:/[A-Z]\w{1,11})?)"
+_REFERENCE: Final = re.compile(
+    rf"""
+    (?:\b(?i:artikel(?:en|s|n)?|articles?|onderde(?:el|len)|paragra(?:af|fen|phs?|phes?)|abs(?:atz|ätze)
+        |lid|unterabsatz|subparagraph|alinéas?|point|punt|nummer|sections?|regulations?|schedules?
+        |hoofdstuk(?:ken)?|chapters?|kapitel|chapitre|afdeling|tit(?:el|le|re)|bijlagen?|annex(?:es|e)?
+        |anhang|tabel(?:le)?|table|tableau|verordening(?:en)?|richtlijn(?:en)?|besluit|directives?
+        |decision|règlements?|décision|verordnung|richtlinie|beschluss)
+      |\b(?:[Aa]rt|[Nn]rs?|[Aa]bs|Stb|Stcrt|Trb|ABl)\.
+      |\b(?:PB|PbEU|PbEG|OJ|JO|NEN|NPR|ISO|DIN))
+    (?:[ ]\([A-Z][\w, ]{{1,20}}\))?(?:[ ][Nn](?:os?|rs?|°)\.?)?[ ](?:[LC][ ])?
+    (?P<numbers>{_NUMBER}(?:[ ]?\((?:\d{{1,3}}|[a-z]{{1,4}})\))*
+        (?:(?:,[ ]|[-\u2013]
+            |,?[ ](?:en|of|and|or|to|und|oder|bis|et|ou|à|tot|tot[ ]en[ ]met|t/m)[ ])
+            (?:[LC][ ])?{_NUMBER}(?:[ ]?\((?:\d{{1,3}}|[a-z]{{1,4}})\))*){{0,40}})
+    {_ENDS}
+    |\b(?:[A-Z]\w*(?:wet|wetboek|besluit|regeling|gesetz)|Act|Order|Regulations|Rules)[ ]
+    (?P<year>(?:1[89]|2[01])\d\d){_ENDS}
+    |,[ ]onder[ ](?P<item>\d{{1,3}})°{_ENDS}""",
+    re.VERBOSE,
 )
-_ABBREVIATED: Final = _words("art nr nrs abs stb stcrt trb")
-_BETWEEN: Final = _words(
-    """, / ( ) - \u2013 ° § en of and or to und oder bis et ou à tot met t m
-    L C EU EG EC EEG EEC CE CEE EWG Euratom No Nr"""
-)
-"""What can stand between the word that refers and a later number: "artikelen 3, 4 en 5"."""
-_UNITS: Final = _words(
-    """% ‰ euro eur procent percent prozent jaar jaren maand maanden week weken dag dagen uur uren
-    year years month months weeks day days hour hours jahr jahre jahren monat monate monaten
-    woche wochen tag tage tagen stunden ans mois semaine semaines jour jours heures
-    kg mg ml mm cm km ha m2 m3 kwh mw kw"""
-)
-_YEAR: Final = re.compile(r"(?:1[89]|2[01])\d\d")
-_NAMED_BY_YEAR: Final = re.compile(
-    r".*(?:wet|wetboek|besluit|regeling|act|order|regulations|rules|gesetz)", re.IGNORECASE
-)
-_LOOK_BACK: Final = 40  # tokens: a longer list of articles is called figures
+"""A reference from the word that refers to what comes after it. Its numbers follow the word at
+once, or each other in a list: "artikelen 3, 4 en 5 van". Everything else is called figures."""
 
 
 def _numbers_changed(old: ProvisionItem, new: ProvisionItem) -> ChangeClass | None:
     """`reference` when only numbers changed, each in its place, and every one of them stands
-    in a reference; `figures` when one does not; None when anything else changed."""
-    only_references = True
+    in a reference; `figures` when one does not; None when anything else changed, a space too."""
+    references, figures = True, True
     for before, after in ((old.heading or "", new.heading or ""), (old.text, new.text)):
         if before == after:
             continue
         olds, news = _TOKEN.findall(before), _TOKEN.findall(after)
-        if len(olds) != len(news):
+        if len(olds) != len(news) or _TOKEN.split(before) != _TOKEN.split(after):
             return None
         changed = [at for at, pair in enumerate(zip(olds, news, strict=True)) if len(set(pair)) > 1]
         for at in changed:
             if not _is_number(olds, at) or not _is_number(news, at) or _starts_line(olds, at):
                 return None
-            if _refers(olds, at) and _refers(news, at):
-                continue
-            # "5mg" to "5kg" is no change of a number.
+            # "5mg" to "5kg" is no change of a figure. "Article 5a" to "Article 5b" is one of a
+            # reference.
             months = _month(olds, at) and _month(news, at)
-            if not months and _DIGITS.sub("", olds[at]) != _DIGITS.sub("", news[at]):
-                return None
-            only_references = False
-    return ChangeClass.REFERENCE if only_references else ChangeClass.FIGURES
+            figures &= months or _DIGITS.sub("", olds[at]) == _DIGITS.sub("", news[at])
+        references = references and _all_refer(before, changed) and _all_refer(after, changed)
+    if references:
+        return ChangeClass.REFERENCE
+    return ChangeClass.FIGURES if figures else None
+
+
+def _all_refer(text: str, changed: Sequence[int]) -> bool:
+    """Whether each of these tokens of `text` is a number in a reference."""
+    spans = [found.span(found.lastgroup or 0) for found in _REFERENCE.finditer(text)]
+    starts = [start for start, _ in spans]
+    wanted = set(changed)
+    for at, token in enumerate(_TOKEN.finditer(text)):
+        if at in wanted:
+            nearest = bisect_right(starts, token.start()) - 1
+            if nearest < 0 or token.end() > spans[nearest][1]:
+                return False
+    return True
 
 
 def _is_number(tokens: Sequence[str], at: int) -> bool:
@@ -302,26 +353,3 @@ def _starts_line(tokens: Sequence[str], at: int) -> bool:
     if at and tokens[at - 1] in "([":
         at -= 1
     return at == 0 or tokens[at - 1] == "\n"
-
-
-def _refers(tokens: Sequence[str], at: int) -> bool:
-    """Whether the number at `at` is that of an article, a law or a publication."""
-    if not tokens[at][0].isdecimal():
-        return False
-    after = tokens[at + 1] if at + 1 < len(tokens) else ""
-    if after.casefold() in _UNITS:
-        return False
-    if at and _YEAR.fullmatch(tokens[at]) and _NAMED_BY_YEAR.fullmatch(tokens[at - 1]):
-        return True  # "Politiewet 2012"
-    if at and after == "°" and tokens[at - 1] == "onder":
-        return True
-    for back in range(at - 1, max(at - 1 - _LOOK_BACK, -1), -1):
-        word = tokens[back]
-        if word.casefold() in _REFERS:
-            return True
-        if word == ".":  # the end of a sentence, or of "art." in "art. 5"
-            if back == 0 or tokens[back - 1].casefold() not in _ABBREVIATED:
-                return False
-        elif word not in _BETWEEN and not word[0].isdecimal():
-            return False
-    return False

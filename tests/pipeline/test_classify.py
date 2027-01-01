@@ -49,17 +49,20 @@ def test_the_same_text_under_another_number_is_moved() -> None:
     assert classify("renumbered", old, new, correction=False) is ChangeClass.MOVED
 
 
-def test_a_moved_provision_with_another_text_has_the_class_of_its_text() -> None:
-    old = item("Een boete van ten hoogste € 5.278.", number="3")
-    higher = item("Een boete van ten hoogste € 5.514.", number="4")
-    assert classify("renumbered", old, higher, correction=False) is ChangeClass.FIGURES
-
-
 @pytest.mark.parametrize("kind", ["renumbered", "modified"])
-def test_a_new_number_is_not_hidden_behind_a_small_change(kind: str) -> None:
-    old = item("Als „klein gevaarlijk afval”.", number="3")
-    new = item("Als “klein gevaarlijk afval”.", number="4")
-    assert classify(kind, old, new, correction=False) is ChangeClass.TEXT
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("Als „klein gevaarlijk afval”.", "Als “klein gevaarlijk afval”."),
+        ("De minister beslist", "De minister beslist."),
+        ("Een boete van ten hoogste € 5.278.", "Een boete van ten hoogste € 5.514."),
+        ("Bedoeld in artikel 5.", "Bedoeld in artikel 6."),
+        ("De minister beslist.", "Vervallen"),
+    ],
+)
+def test_a_new_number_is_not_hidden_behind_another_change(kind: str, old: str, new: str) -> None:
+    before, after = item(old, number="3"), item(new, number="4")
+    assert classify(kind, before, after, correction=False) is ChangeClass.TEXT
 
 
 @pytest.mark.parametrize("kind", ["added", "removed", "modified", "renumbered"])
@@ -96,9 +99,12 @@ def test_a_change_without_a_before_or_an_after_is_text(kind: str) -> None:
         "(weggefallen)",
         "(abrogé)",
         "Deleted by Council Decision 2013/760/CFSP",  # the line of eu_cellar
-        "Geschrapt bij Besluit 2013/760/GBVB van de Raad",
-        "Gestrichen durch Beschluss 2013/760/GASP des Rates",
-        "Supprimé par la décision 2013/760/PESC du Conseil",
+        "Geschrapt bij Besluit 2013/760/GBVB",
+        "Gestrichen durch 22010A0428(01)",
+        "Supprimé par règlement (CECA, CEE, Euratom) no 2615/76",
+        "Deleted by Decision of the EEA Joint Committee No 225/2025",
+        "Deleted by Corrigendum to Regulation (EU) 2015/2446",
+        "Deleted by 12012J/TXT",
     ],
 )
 def test_an_article_that_only_says_it_is_gone_is_repealed(new: str) -> None:
@@ -116,10 +122,25 @@ def test_an_article_that_only_says_it_is_gone_is_repealed(new: str) -> None:
         ),
         ("De regeling geldt.", "Deze regeling vervalt op een bij besluit te bepalen tijdstip."),
         ("De minister stelt regels.", "Gereserveerd"),
+        ("The rule.", "Deleted by Regulation 5/2020, except for paragraph 2, which still applies."),
+        ("The rule.", "Deleted by Regulation 5/2020 with effect from 1 January 2035"),
+        ("The rule.", "Deleted by the controller, data shall be restored within 5 days."),
+        ("Die Regel.", "Gestrichen durch Verordnung 5/2020, ausgenommen Absatz 2"),
+        ("De regel.", "Vervallen, behalve het tweede lid."),
     ],
 )
 def test_other_texts_about_an_end_are_not_repealed(old: str, new: str) -> None:
     assert modified(old, new) is not ChangeClass.REPEALED
+
+
+def test_a_heading_that_changes_with_it_can_say_what_still_applies() -> None:
+    def gone(before: str | None, after: str | None) -> ChangeClass | None:
+        old, new = item("De minister stelt regels.", before), item("Vervallen", after)
+        return classify(ChangeOp.MODIFIED, old, new, correction=False)
+
+    assert gone("Boete", "Uitzondering: lid 2 blijft gelden") is ChangeClass.TEXT
+    for after in ("Boete", None, "Vervallen", "[Vervallen]"):
+        assert gone("Boete", after) is ChangeClass.REPEALED
 
 
 # --- figures and references ------------------------------------------------------------- #
@@ -164,6 +185,30 @@ def test_other_texts_about_an_end_are_not_repealed(old: str, new: str) -> None:
         ("bedoeld in artikel 3. 500 stuks", "bedoeld in artikel 3. 600 stuks"),
         ("bedoeld in het eerste lid. 500 stuks", "bedoeld in het eerste lid. 600 stuks"),
         ("bedoeld in artikel 3 ten hoogste 5 stuks", "bedoeld in artikel 4 ten hoogste 6 stuks"),
+        # a limit or an amount beside a word that can refer
+        ("vlees wordt onder 7 °C bewaard", "vlees wordt onder 9 °C bewaard"),
+        ("bewaard onder 7°C.", "bewaard onder 4°C."),
+        ("bewaard onder 7°.", "bewaard onder 4°."),
+        ("pursuant to Article 5, 30 working days", "pursuant to Article 5, 10 working days"),
+        ("op grond van artikel 5, 10 werkdagen", "op grond van artikel 5, 30 werkdagen"),
+        ("nach Artikel 5 30 Arbeitstage", "nach Artikel 5 10 Arbeitstage"),
+        ("referred to in Article 3, 10 000 EUR", "referred to in Article 3, 90 000 EUR"),
+        ("bedoeld in artikel 3, 5 miljoen euro", "bedoeld in artikel 3, 9 miljoen euro"),
+        ("bedoeld in artikel 3, 5 of meer leden", "bedoeld in artikel 3, 9 of meer leden"),
+        ("in de zin van artikel 3 en 50 werknemers", "in de zin van artikel 3 en 10 werknemers"),
+        ("under section 5 and 10 persons", "under section 5 and 90 persons"),
+        ("under Article 3, 5-year periods", "under Article 3, 9-year periods"),
+        ("article 5 (5 euros)", "article 5 (9 euros)"),
+        ("la viande visée au point 3, 5 kilogrammes", "la viande visée au point 3, 9 kilogrammes"),
+        ("een factor als in artikel 3, 0,5.", "een factor als in artikel 3, 0,9."),
+        ("exact 2000 stuks", "exact 1900 stuks"),
+        ("the contract 2026 applies", "the contract 2027 applies"),
+        ("de regeling 2000 personen", "de regeling 1900 personen"),
+        ("von jeder Art 10 Stück", "von jeder Art 50 Stück"),
+        ("een gehalte aan Pb 0,5", "een gehalte aan Pb 0,9"),
+        ("lead (Pb) 10 ppm", "lead (Pb) 90 ppm"),
+        ("bestaat uit leden, 5 in getal", "bestaat uit leden, 3 in getal"),
+        ("a total of points 50", "a total of points 90"),
     ],
 )
 def test_only_numbers_changed(old: str, new: str) -> None:
@@ -199,6 +244,10 @@ def test_only_numbers_changed(old: str, new: str) -> None:
         ("visé à l'article 5, point 2", "visé à l'article 6, point 3"),
         ("(Stb. 2012, 432)", "(Stb. 2013, 15)"),
         ("de artikelen 3 t/m 5 gelden", "de artikelen 3 t/m 6 gelden"),
+        ("de artikelen 3, 4 en 5, eerste lid", "de artikelen 3, 4 en 6, eerste lid"),
+        ("Articles 3 and 5 of the Regulation", "Articles 3 and 6 of the Regulation"),
+        ("Artikel 5 der Verordnung", "Artikel 6 der Verordnung"),
+        ("(PB 2016, L 119, blz. 1)", "(PB 2017, L 120, blz. 1)"),
     ],
 )
 def test_only_references_changed(old: str, new: str) -> None:
@@ -244,7 +293,10 @@ def test_only_the_look_changed(old: str, new: str) -> None:
             id="BWBR0051453",
         ),
         ("a. het register,\nb. de minister", "a. het register;\nb. de minister"),
-        ("b. het register;\n2 De minister meldt", "b. het register.\n2 De minister meldt"),
+        ("1 Hij meldt dat;\n2 De minister meldt", "1 Hij meldt dat.\n2 De minister meldt"),
+        ("aa) Schiff,\nbb) Boot", "aa) Schiff;\nbb) Boot"),
+        ("aa. schip,\nab. boot", "aa. schip;\nab. boot"),
+        ("z. schip,\naa. boot,\nba. vlot", "z. schip,\naa. boot,\nba. vlot."),
         ("De minister stelt regels", "De minister stelt regels."),
         ("In this Act\n(a) “ship” means", "In this Act\n(a) “ship” means."),
         (
@@ -334,15 +386,36 @@ NEVER_SMALL = [
     ("5% - 3%", "5% -3%"),
     ("5% + 3%", "5% +3%"),
     ("in- en uitvoer", "in en uitvoer"),
+    # only a space, and a sign that is a minus, a product or a prime
+    ("5 - 10 Grad", "5 -10 Grad"),
+    ("5 -10 Grad", "6 - 10 Grad"),
+    ("B.5", "B. 5"),
+    ("van .5", "van . 5"),
+    ("een waarde 5· x", "een waarde 5- x"),
+    ("L = a\n· b", "L = a\n- b"),
+    ("L = a\n- b", "L = a\n• b"),
+    ("waarde:\n- ½ graad", "waarde:\n• ½ graad"),
+    ("waarde:\n- x", "waarde:\n• x"),
+    ("punt (a')", 'punt (a")'),
+    ("f'(x)", 'f"(x)'),
+    ("punt A' en", 'punt A" en'),
+    ('het "schip', 'het" schip'),
+    # a line that only looks like the next item of a list
+    ("Het is verboden\naa) te varen", "Het is verboden.\naa) te varen"),
+    ("Het is verboden\n0. te varen", "Het is verboden.\n0. te varen"),
+    ("Het is verboden\nb. te varen", "Het is verboden.\nb. te varen"),
+    ("De wijziging geldt niet\n2 Jahre danach", "De wijziging geldt niet.\n2 Jahre danach"),
+    ("1 Die Frist ist\n2 Jahre", "1 Die Frist ist.\n2 Jahre"),
+    ("bedoeld in\nnr. 5", "bedoeld in.\nnr. 5"),
 ]
 
 
 @pytest.mark.parametrize(("old", "new"), NEVER_SMALL)
-def test_what_can_matter_is_never_formatting_or_punctuation(old: str, new: str) -> None:
+def test_what_can_matter_is_text_or_figures(old: str, new: str) -> None:
     around = "De regels gelden voor {} in dit besluit."
     for before, after in ((old, new), (around.format(old), around.format(new))):
-        assert modified(before, after) not in SMALL
-        assert modified(after, before) not in SMALL
+        assert modified(before, after) in (ChangeClass.TEXT, ChangeClass.FIGURES)
+        assert modified(after, before) in (ChangeClass.TEXT, ChangeClass.FIGURES)
 
 
 @pytest.mark.parametrize(

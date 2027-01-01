@@ -223,6 +223,24 @@ async def test_an_event_stores_the_class_of_its_change(
     assert event.details["change_class"] == change_class
 
 
+async def test_an_event_goes_out_without_a_class_when_the_rules_fail(
+    harness: "PipelineHarness", monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*args: object, **kwargs: object) -> None:
+        raise IndexError("list index out of range")
+
+    await harness.publish_items(harness.document("A", version="A@1", articles=(ART1, ART2)))
+    first = await harness.events()
+    monkeypatch.setattr("lawc.pipeline.apply.classify", broken)
+    await harness.publish_items(
+        harness.document("A", version="A@2", valid_from="2027-01-01", articles=(ART1,))
+    )
+    [event] = await harness.events(after=first[-1].id)
+    assert event.kind is ChangeKind.REMOVED
+    assert event.details["change_class"] is None
+    assert "no class for the change of" in caplog.text
+
+
 async def test_a_new_version_with_the_same_text_emits_nothing(harness: "PipelineHarness") -> None:
     await harness.publish_items(harness.document("A", version="A@1", articles=(ART1, ART2)))
     before = await harness.events()

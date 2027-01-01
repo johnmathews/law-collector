@@ -14,7 +14,20 @@ Nothing is hidden: the feed and webhooks carry every class. The rules are in
 - **A small change with a new number is `text`.** "Only the formatting" would hide the new number.
 - **No migration:** the class is in the event's `details`. Older events give null.
 
-## 2. What we measured
+## 2. What the review found
+
+A second reader tried to get a change of the law into a small class, and did so with made-up pairs:
+
+- A longer list of units would never end, so `reference` was turned round. It now needs a known word in front and a
+  known end behind, and every other number is `figures`.
+- A pair that differed only in a space was called `reference`, because the comparison dropped spaces.
+- "Deleted by Regulation 5/2020, except for paragraph 2" was `repealed`. Now nothing may follow the act.
+- A middle dot, a minus and a prime looked like a bullet, a dash and a quotation mark.
+- An error in the rules would have stopped a run. Now the event goes out without a class.
+
+Each pair is in the tests. Of the 1,396 real changes, five got another class: four became `text` and one `figures`.
+
+## 3. What we measured
 
 On 1,396 real Dutch changes, 49 are in a class that will get no summary (`moved`, `punctuation`, `formatting`), and 3 are
 corrections. All 49 were read, and none is a change of the law. 15 of the 16 in `punctuation` are one edit: "(melding
@@ -23,7 +36,7 @@ lozing" became "(melding: lozing" in the headings of one law.
 The sketch had 57 in those three classes. The eight that left are two commas inside a sentence, four
 capitals and two words that were joined or split.
 
-## 3. What is not checked
+## 4. What is not checked
 
 - German and French have no real pairs in the repository, so their cases are made up. English has one, the GDPR.
 - UK law is not collected yet. Its words for a repealed provision need a look when it is.
