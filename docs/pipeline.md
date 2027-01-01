@@ -470,7 +470,8 @@ Every class is published the same way: nothing is hidden or filtered.
   capital ("de Wet" can be a defined term), a comma inside a sentence, a list mark, a line break, and a
   hyphen or space inside a word are `text`.
 - **There is no class for a corrected typo.** Without a dictionary, "form" that became "from" looks the same.
-- **A second number after a reference is `figures`:** "Article 5, 30 working days", and also "Articles 3 and 5". A
+- **A second number after a reference is `figures`:** "Article 5, 30 working days", and also "Articles 3 and 5". So is a
+  number after a word that already has one, as in "het eerste lid 500". A
   reference that is called `figures` does no harm, and a limit that is called `reference` does.
 - **A provision with a new number and another change is `text`,** because any other class would hide the new number.
   The kind stays `renumbered`.

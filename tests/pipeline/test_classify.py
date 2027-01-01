@@ -225,6 +225,28 @@ def test_a_heading_that_changes_with_it_can_say_what_still_applies() -> None:
         ("volgens artikel 3, 10mg.", "volgens artikel 3, 50mg."),
         ("nach Artikel 5, 31.12.2027.", "nach Artikel 5, 31.12.2029."),
         ("artikel 5, 18 onder toezicht", "artikel 5, 16 onder toezicht"),
+        # the word before it already says which one
+        (
+            "bij overtreding van het eerste lid 500, van het tweede lid 1000 euro",
+            "bij overtreding van het eerste lid 900, van het tweede lid 1000 euro",
+        ),
+        (
+            "in het geval van het tweede lid 3 van de 5",
+            "in het geval van het tweede lid 4 van de 5",
+        ),
+        (
+            "of the first subparagraph 3 of the members",
+            "of the first subparagraph 4 of the members",
+        ),
+        ("under this Article 3 of the members", "under this Article 4 of the members"),
+        ("du premier alinéa 3 des membres", "du premier alinéa 4 des membres"),
+        ("nach diesem Artikel 3 der Mitglieder", "nach diesem Artikel 4 der Mitglieder"),
+        ("volgens dit artikel 3 van de leden", "volgens dit artikel 4 van de leden"),
+        ("volgens het vorige lid 3 van de leden", "volgens het vorige lid 4 van de leden"),
+        ("under the preceding paragraph 3 of the", "under the preceding paragraph 4 of the"),
+        # a unit
+        ("a section 50mm.", "a section 60mm."),
+        ("a section 50km.", "a section 60km."),
         ("de artikelen 3 t/m 5 gelden", "de artikelen 3 t/m 6 gelden"),
         ("Articles 3 and 5 of the Regulation", "Articles 3 and 6 of the Regulation"),
         ("visé à l'article 5, point 2", "visé à l'article 5, point 3"),
@@ -257,6 +279,8 @@ def test_only_numbers_changed(old: str, new: str) -> None:
         ("gemäß Art. 5 Abs. 2", "gemäß Art. 6 Abs. 3"),
         ("visé à l'article 5, point 2", "visé à l'article 6, point 2"),
         ("Article 5a.", "Article 5b."),
+        ("artikel 5aa, eerste lid", "artikel 5bb, eerste lid"),
+        ("in het eerste lid, in artikel 5, en", "in het eerste lid, in artikel 6, en"),
         ("volgens de NEN 1010:2015.", "volgens de NEN 1010:2020."),
         ("Besluit 2013/760/GBVB", "Besluit 2014/801/GBVB"),
         ("(Stb. 2012, 432)", "(Stb. 2013, 15)"),

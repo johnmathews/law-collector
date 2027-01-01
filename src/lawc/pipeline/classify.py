@@ -267,6 +267,8 @@ _ENDS: Final = r"""(?=\Z|\n|[.;:,)\]"'\u201d\u2019\u00bb](?!\d)|[ ](?:
     |bedoelde|genoemde|Absatz|Abs|Unterabsatz|Satz|paragraph|subparagraph|point|section|alinéa
     |shall|applies|apply|of[ ](?:the|this|that|[A-Z]\w+))\b)"""
 """What can follow a reference. A word that is not here can be what the number counts."""
+_LETTER: Final = f"(?:{'|'.join(f'{c}{c}?' for c in 'abcdefghijklnopqrstuvwxyz')}|m)?"
+"""The letter of an article: 5a, 5aa. Two other letters, or "mm", are a unit."""
 _REFERENCE: Final = re.compile(
     rf"""
     (?:\b(?i:artikel(?:en|s|n)?|articles?|onderde(?:el|len)|paragra(?:af|fen|phs?|phes?)
@@ -274,7 +276,7 @@ _REFERENCE: Final = re.compile(
         |hoofdstuk|chapter|kapitel|chapitre|afdeling|tit(?:el|le|re)|bijlage|annex|annexe|anhang
         |tabel(?:le)?|table|tableau)
       |\b(?:[Aa]rt|[Nn]r|[Aa]bs)\.)[ ]
-    (?P<number>(?>[1-9]\d*[a-z]{{0,2}}(?:[.:]\d+[a-z]{{0,2}})?)(?:\((?:\d{{1,3}}|[a-z]{{1,4}})\))*){_ENDS}
+    (?P<number>(?>[1-9]\d*{_LETTER}(?:[.:]\d+{_LETTER})?)(?:\((?:\d{{1,3}}|[a-z]{{1,4}})\))*){_ENDS}
     |\b(?i:regulation|directive|decision|verordening|richtlijn|besluit|verordnung|richtlinie|beschluss
         |règlement|décision)(?:[ ]\([A-Z][\w, ]{{1,20}}\))?(?:[ ][Nn](?:o|r|°)\.?)?[ ]
     (?P<act>(?>\d{{1,5}}/(?:19|20)\d\d|(?:19|20)\d\d/\d{{1,5}})(?:/[A-Z]\w{{1,11}})?){_ENDS}
@@ -289,6 +291,19 @@ _REFERENCE: Final = re.compile(
 """A number that stands directly after the word that refers, or the whole number of an act, a
 gazette or a standard. A later number of a list is not one: in "artikel 5, 10 van de leden" it
 counts something, and a reference that is called figures does no harm."""
+_POINTS: Final = re.compile(
+    r"""\b(?:dit|deze|dat|die|ieder|elk|this|that|each|every|said|same|last|preceding|following
+    |(?:vorig|volgend|laatst|vorenstaand)e?|diese[mnrs]?|jene[mnrs]?|jede[mnrs]?
+    |(?:vorig|vorstehend|folgend|letzt|vorhergehend)e[mnrs]?|cet|cette|ce|présente?|dernière?
+    |dernier|précédente?|suivante?
+    |eerste|tweede|derde|vierde|vijfde|zesde|zevende|achtste|negende|tiende|elfde|twaalfde
+    |first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth
+    |(?:erst|zweit|dritt|viert|fünft|sechst|siebt|siebent|acht|neunt|zehnt)e[mnrs]?
+    |premier|première|seconde?|\w+ième|\d+(?:e|de|ste|st|nd|rd|th|er|re))[ ]$""",
+    re.IGNORECASE | re.VERBOSE,
+)
+"""A word that already says which article or paragraph: in "het eerste lid 500" the number is an
+amount."""
 
 
 def _numbers_changed(old: ProvisionItem, new: ProvisionItem) -> ChangeClass | None:
@@ -317,7 +332,11 @@ def _numbers_changed(old: ProvisionItem, new: ProvisionItem) -> ChangeClass | No
 
 def _all_refer(text: str, changed: Sequence[int]) -> bool:
     """Whether each of these tokens of `text` is a number in a reference."""
-    spans = [found.span(found.lastgroup or 0) for found in _REFERENCE.finditer(text)]
+    spans = [
+        found.span(found.lastgroup or 0)
+        for found in _REFERENCE.finditer(text)
+        if not _POINTS.search(text[max(found.start() - 20, 0) : found.start()])
+    ]
     starts = [start for start, _ in spans]
     wanted = set(changed)
     for at, token in enumerate(_TOKEN.finditer(text)):
