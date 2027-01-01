@@ -30,6 +30,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from lawc.api.app import GUIDES_CSP, GUIDES_DIR, create_app
+from lawc.api.landing.coverage import FIGURES, number, portals_chart
 from lawc.collectors.registry import Registry, load_source_package
 from lawc.config import Settings
 
@@ -140,6 +141,28 @@ def test_every_registered_source_has_a_coverage_page_with_its_licence_and_attrib
     index = (site / "coverage" / "index.html").read_text(encoding="utf-8")
     for source in registry:
         assert f'href="{source.key}/"' in index, source.key
+
+
+def test_the_coverage_guide_shows_the_landing_pages_figures_and_chart(
+    build: ModuleType, site: Path
+) -> None:
+    """One file of figures, two pages: what the landing page says is what the guide says."""
+    page = (site / "coverage" / "index.html").read_text(encoding="utf-8")
+    today = FIGURES.today
+    for value in (today.documents, sum(FIGURES.texts.values()), today.tests, today.updates):
+        assert number(value) in page, value
+    for key in FIGURES.live:
+        assert f"<td>{number(today.by_source[key])}</td>" in page, key
+    assert portals_chart(FIGURES) in page, "the chart reaches the page as it was drawn"
+
+
+def test_the_coverage_guide_has_the_charts_styles_in_the_light_theme(site: Path) -> None:
+    page = (site / "coverage" / "index.html").read_text(encoding="utf-8")
+    assert 'href="../assets/coverage.css"' in page
+    styles = (site / "assets" / "coverage.css").read_text(encoding="utf-8")
+    assert "--chart-bar: #" in styles and "--space-6:" in styles
+    assert ".cov-stairs" in styles
+    assert "\n.dark {" not in styles and "@font-face" not in styles
 
 
 def test_the_coverage_check_fails_when_a_page_is_missing(

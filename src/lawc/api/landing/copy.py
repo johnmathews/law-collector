@@ -1,10 +1,11 @@
-"""The words of the landing page and the how-it-works page, one dictionary per language
+"""The words of the landing, how-it-works and updates pages, one dictionary per language
 (docs/landing-page.md §2).
 
 The owner approved the landing page's English on 2026-12-17 (the words on provenance changed
 on 2027-01-01, at the owner's request: docs/landing-page.md §2) and the how-it-works page's
 (the `how_` keys) on 2026-12-21, without naming AI, and its Dutch on the live page the same
-day. The Dutch follows the design system's voice
+day. The updates page's words (`updates_`, `coverage_` and `portal_`) were approved in both
+languages on 2027-01-01. The Dutch follows the design system's voice
 (`brand/design-system/project/voice.md`): "je", and "(Engels)" beside every link to the
 English-only guides and reference. The values are trusted, fixed HTML: a few carry a
 `<code>` element or a link, and the page puts them in as they are.
@@ -64,6 +65,64 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         ),
         "cover_eu": "European Union",
         "cover_eu_text": "Legislation and the Official Journal",
+        # The updates page (docs/landing-page.md §7): `coverage.py` fills in the numbers.
+        "coverage_title": "Dutch and EU law, and growing fast",
+        "coverage_intro": (
+            "{portals} official portals, collected once a day, every source. From an empty "
+            "database to <strong>{documents} documents</strong> in {days} days."
+        ),
+        "coverage_documents": "Documents we hold",
+        "coverage_documents_label": (
+            "Documents we hold, by portal: from 0 on {start} to {documents} on {end}"
+        ),
+        "coverage_pins": "The day each portal went live:",
+        "coverage_reading": "{day}: {documents} documents, {portals} of {all} portals live.",
+        "coverage_portals": "Portals collected every day",
+        "coverage_portals_label": (
+            "Portals collected every day: {portals} on {day}. Planned next: {country}"
+        ),
+        "coverage_planned": "planned",
+        "coverage_planned_country": "United Kingdom",
+        "coverage_fields": "Metadata fields",
+        "coverage_fields_text": "on a law, its versions and its articles. {first} on day one.",
+        "coverage_checks": "Checks before publishing",
+        "coverage_checks_text": "passed by each day's collection. {first} on day one.",
+        "coverage_tests": "Automated tests",
+        "coverage_tests_text": "on the service itself. {first} on day one.",
+        "coverage_updates": "Updates shipped",
+        "coverage_updates_text": "since {start}.",
+        "coverage_texts": "{texts} texts",
+        "coverage_texts_text": "Each version of a document, in each language we hold.",
+        "coverage_kinds": "{kinds} kinds of document",
+        "coverage_kinds_text": "From acts and treaties to parliamentary questions.",
+        "coverage_languages": "4 languages",
+        "coverage_languages_text": "EU law in Dutch, English, German and French.",
+        "coverage_format": "1 format",
+        "coverage_format_text": "The same fields for every source and country.",
+        "coverage_table": "Show as a table",
+        "coverage_col_day": "Day",
+        "coverage_col_portals": "Portals",
+        "coverage_col_documents": "Documents",
+        "coverage_col_checks": "Checks",
+        "coverage_col_tests": "Tests",
+        "coverage_col_updates": "Updates",
+        "coverage_counted": (
+            'Counted on {counted}. <a href="/guides/coverage/">See the coverage guide</a> for '
+            "every source, its licence and how each number is counted."
+        ),
+        "portal_nl_bwb": "Dutch laws and regulations",
+        "portal_nl_bwb_short": "Dutch laws",
+        "portal_nl_op": "Dutch gazettes and papers",
+        "portal_nl_op_short": "Dutch gazettes",
+        "portal_eu_cellar": "EU law and Official Journal",
+        "portal_eu_cellar_short": "EU law",
+        "nav_updates": "Updates",
+        "updates_more": "See our latest updates",
+        "updates_title": f"{PRODUCT} updates",
+        "updates_description": (
+            "Dutch and EU law, and growing fast: the documents we hold, the portals we collect "
+            "every day and the updates we ship."
+        ),
         "nav_how": "How it works",
         "how_more": f"How {PRODUCT} works",
         "how_title": f"How {PRODUCT} works",
@@ -227,6 +286,63 @@ COPY: Final[dict[Language, dict[str, str]]] = {
         ),
         "cover_eu": "Europese Unie",
         "cover_eu_text": "Wetgeving en het Publicatieblad",
+        "coverage_title": "Nederlands en Europees recht, en het groeit snel",
+        "coverage_intro": (
+            "{portals} officiële portalen, elke bron één keer per dag opgehaald. Van een lege "
+            "database naar <strong>{documents} documenten</strong> in {days} dagen."
+        ),
+        "coverage_documents": "Documenten in onze collectie",
+        "coverage_documents_label": (
+            "Documenten in onze collectie, per portaal: van 0 op {start} naar {documents} op {end}"
+        ),
+        "coverage_pins": "De dag waarop elk portaal live ging:",
+        "coverage_reading": "{day}: {documents} documenten, {portals} van {all} portalen live.",
+        "coverage_portals": "Portalen die we elke dag ophalen",
+        "coverage_portals_label": (
+            "Portalen die we elke dag ophalen: {portals} op {day}. Hierna gepland: {country}"
+        ),
+        "coverage_planned": "gepland",
+        "coverage_planned_country": "Verenigd Koninkrijk",
+        "coverage_fields": "Metadatavelden",
+        "coverage_fields_text": "over een wet, de versies en de artikelen. {first} op dag één.",
+        "coverage_checks": "Controles vóór publicatie",
+        "coverage_checks_text": "voor alles wat we op een dag ophalen. {first} op dag één.",
+        "coverage_tests": "Automatische tests",
+        "coverage_tests_text": "van de dienst zelf. {first} op dag één.",
+        "coverage_updates": "Updates uitgebracht",
+        "coverage_updates_text": "sinds {start}.",
+        "coverage_texts": "{texts} teksten",
+        "coverage_texts_text": "Elke versie van een document, in elke taal die we hebben.",
+        "coverage_kinds": "{kinds} soorten documenten",
+        "coverage_kinds_text": "Van wetten en verdragen tot Kamervragen.",
+        "coverage_languages": "4 talen",
+        "coverage_languages_text": "EU-recht in het Nederlands, Engels, Duits en Frans.",
+        "coverage_format": "1 formaat",
+        "coverage_format_text": "Dezelfde velden voor elke bron en elk land.",
+        "coverage_table": "Toon als tabel",
+        "coverage_col_day": "Dag",
+        "coverage_col_portals": "Portalen",
+        "coverage_col_documents": "Documenten",
+        "coverage_col_checks": "Controles",
+        "coverage_col_tests": "Tests",
+        "coverage_col_updates": "Updates",
+        "coverage_counted": (
+            'Geteld op {counted}. <a href="/guides/coverage/" hreflang="en">Lees de handleiding '
+            "(Engels)</a> voor elke bron, de licentie en hoe elk getal is geteld."
+        ),
+        "portal_nl_bwb": "Nederlandse wetten en regels",
+        "portal_nl_bwb_short": "Nederlandse wetten",
+        "portal_nl_op": "Publicatiebladen en Kamerstukken",
+        "portal_nl_op_short": "Publicatiebladen",
+        "portal_eu_cellar": "EU-recht en Publicatieblad",
+        "portal_eu_cellar_short": "EU-recht",
+        "nav_updates": "Updates",
+        "updates_more": "Bekijk onze laatste updates",
+        "updates_title": f"Updates van {PRODUCT}",
+        "updates_description": (
+            "Nederlands en Europees recht, en het groeit snel: de documenten in onze collectie, "
+            "de portalen die we elke dag ophalen en de updates die we uitbrengen."
+        ),
         "nav_how": "Zo werkt het",
         "how_more": f"Zo werkt {PRODUCT}",
         "how_title": f"Zo werkt {PRODUCT}",

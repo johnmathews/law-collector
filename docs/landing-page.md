@@ -1,10 +1,10 @@
 # Landing page
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (the footer's words: [the API tests](#6-checks)); 2026-12-31 ([the browser spec against the local stack](#6-checks)). **Covers:** `src/lawc/api/landing/**`, `src/lawc/api/static/landing/**`, `web/e2e/landing.spec.ts`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the API tests, and the whole browser spec in CI](#6-checks)). **Covers:** `src/lawc/api/landing/**`, `src/lawc/api/static/landing/**`, `scripts/coverage_figures.py`, `web/e2e/landing.spec.ts`. **Supersedes:** none.
 
 > Purpose
 >
-> What the page at `/` and the how-it-works page at `/how-it-works` say and link to, how
+> What the public pages at `/`, `/how-it-works` and `/updates` say and link to, how
 > they pick English or Dutch, how their one action learns whether the visitor is signed
 > in, and the headers and files they are served with. Read it before changing the pages'
 > words, their look or their routes.
@@ -27,15 +27,18 @@ files as `/`. Its look is the `HowItWorks` card, and the owner picked its layout
 approved its English and, on the live page, its Dutch on 2026-12-21
 ([mockup record](../brand/design-system/mockups/261221-how-it-works-page/README.md)).
 
+A third page, `GET /updates`, shows how much Constanto holds and how fast it grows
+([§7](#7-the-updates-page)). It too shares the top row, languages, action, headers and files.
+
 ## 2. What it says
 
 | Part | English | Dutch |
 | --- | --- | --- |
-| Top row | the name, "How it works", "API reference", "Guides", the action | the name, "Zo werkt het", "API-referentie (Engels)", "Handleidingen (Engels)", the action |
+| Top row | the name, "How it works", "Updates", "API reference", "Guides", the action | the name, "Zo werkt het", "Updates", "API-referentie (Engels)", "Handleidingen (Engels)", the action |
 | Headline | Dutch and EU law, as data | Nederlands en Europees recht, als data |
 | Under the headline | a link, "How Constanto works" | "Zo werkt Constanto" |
 | Start here | three cards: API reference, Guides, Your account | three cards: API-referentie (Engels), Handleidingen (Engels), Je account |
-| Then | What you get (three facts), What we cover (the two jurisdictions) | Wat je krijgt, Wat we verzamelen |
+| Then | What you get (three facts), What we cover (the two jurisdictions, and a link, "See our latest updates") | Wat je krijgt, Wat we verzamelen ("Bekijk onze laatste updates") |
 | Footer | the invite-only beta, and that every text comes from an official source, with a link to provenance in the guides | the same |
 
 The how-it-works page:
@@ -101,7 +104,7 @@ whatever page started it. A `200` changes the action's words to "Open your accou
 
 ## 5. Headers and files
 
-`/` and `/how-it-works` answer `GET` and `HEAD`, which uptime checks and link previews use: the same
+`/`, `/how-it-works` and `/updates` answer `GET` and `HEAD`, which uptime checks and link previews use: the same
 status and headers, without a body. It is served with the web app's policy, the
 strictest on the origin:
 
@@ -121,6 +124,7 @@ Its files live in `src/lawc/api/static/landing/` and are served under
 | --- | --- |
 | `landing.css` | the page's styles, from the design system's roles only |
 | `landing.js` | puts `.dark` on `<html>` from `prefers-color-scheme`, and the session check of §4 |
+| `coverage.css`, `coverage.js` | the updates page's charts, whose styles the coverage guide shares, and the reading under the pointer ([§7](#7-the-updates-page)) |
 | `tokens.css` | generated from `brand/design-system/project/tokens.json` with `--font-base fonts` |
 | `fonts/` | copies of the design system's four font files, and beside them the three SIL Open Font License texts that must go with every copy (OFL 1.1, condition 2) |
 
@@ -141,5 +145,56 @@ A test fails when any copy differs from what these commands make.
 | Where | What it checks |
 | --- | --- |
 | `tests/api/test_api_landing.py` | `/` answers 200 HTML with the three links; the language order of §3, `Vary` and `lang`; that an unknown `lang` is not reflected; the headers, and `HEAD` answering like `GET`; no URL to another host in the page or its files; that the words in both languages have the same keys; that the token, font and licence copies are current; and that `/app`, `/app/api`, `/docs`, `/guides`, `/v1`, `/healthz`, `/metrics`, `/problems/*` and an unknown path answer as before; that `/how-it-works` answers in both languages with the same headers and nothing inline or from another host, that the two pages link to each other in the reader's language, and that it does not name AI |
-| `tests/api/test_product_voice.py` | that no public text carries a disclaimer, and only the provenance guide says that a text can be wrong |
-| `web/e2e/landing.spec.ts` (CI's `e2e` job) | in a browser: "Sign in" for a visitor and with scripts off, "Open your account" after signing in (then signing out), the Dutch page, axe in light and dark at 1280px and 375px in both languages with no serious finding, no sideways scroll, no CSP violation, and no request to another host; the same audit for the how-it-works page in both languages, reached by the link under the landing page's headline |
+| `tests/api/test_product_voice.py` | that no public text carries a disclaimer, or warns that a text can be wrong or late |
+| `tests/api/test_api_coverage.py` | that each portal called live is registered and enabled, and has its words; that the days run without a gap; that every figure is on the page in each language's notation; that the planned portal has no date; that a longer history and a falling total still draw |
+| `tests/scripts/test_coverage_figures.py` | that the counters agree with the real models, checks and registry; a day's end in Amsterdam time; what an update counts again; that the file is as the script writes it |
+| `web/e2e/landing.spec.ts` (CI's `e2e` job) | in a browser: "Sign in" for a visitor and with scripts off, "Open your account" after signing in (then signing out), the Dutch page, axe in light and dark at 1280px and 375px in both languages with no serious finding, no sideways scroll, no CSP violation, and no request to another host; the updates page with scripts off, and its reading under the pointer; the same audit for the how-it-works and updates pages in both languages, each reached by its link on the landing page |
+
+## 7. The updates page
+
+`GET /updates` shows how much Constanto holds and how fast it grows. The owner picked its
+look on 2027-01-01, first for the landing page, and then gave it a page of its own
+([mockup record](../brand/design-system/mockups/270101-coverage-section/README.md)). Its
+look is the `Updates` card, and the owner approved it and its words in both languages the
+same day.
+
+**One file of figures.** Every number comes from
+`src/lawc/api/landing/coverage_figures.json`, one line per Amsterdam day, and the page
+says on which day it was counted. The coverage guide (`/guides/coverage/`) is built from the
+same file and the same chart, so the two pages agree.
+
+| Figure | What is counted | From |
+| --- | --- | --- |
+| Documents | works that are not withdrawn, per source | `lawc_source_documents` in Prometheus |
+| Texts | versions of those works, in each language | `lawc_source_texts` |
+| Kinds | work types with at least one document | `lawc_source_documents` |
+| Portals | the first day that main held `enabled = true` in the source's `source.toml` | git |
+| Metadata fields | fields of the API's `Work`, `Version`, `Provenance`, `Licence`, `Identifier`, `Provision`, `UnappliedEffect` and `MissingVersion` | git |
+| Checks | members of `Check` in `lawc.health.checks` | git |
+| Automated tests | test functions in `tests/` and `web/` | git |
+| Updates shipped | pull requests merged into main, documentation included | git |
+
+A publisher withdraws documents too, so a day's total can be lower than the day before. The
+metric began on 2026-12-29. The documents of earlier days were counted once in the database,
+by the same rule.
+
+**To count again**, from a checkout with its full history and a network that reaches
+Prometheus:
+
+```bash
+uv run python scripts/coverage_figures.py --prometheus http://HOST:9090
+uv run python scripts/coverage_figures.py --check    # every day again, against git
+```
+
+Commit the file; the pages change with the next release. Do this when a portal goes live, a
+milestone passes, or the date on the page looks old.
+
+**When a new portal goes live**, `coverage.py` needs its two names in `copy.py`
+(`portal_<key>` and `portal_<key>_short`, in both languages) and a layer tone from the
+design system. Until it has them the page does not render, so the tests fail. If it was the
+planned one, change `coverage_planned_country` too.
+
+**The drawing.** `coverage.py` draws the charts as SVG on the server, with positions in
+percent and text in pixels, so a chart fits any width and reads the same with scripts off.
+`coverage.js` only moves a line to the day under the pointer and shows that day's sentence,
+which it takes from the table's rows.

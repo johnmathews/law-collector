@@ -1,4 +1,4 @@
-<!-- @dsCard group="Layout" height=2700 subtitle="The public page at /: what Constanto is, three links, and Sign in or Open your account" -->
+<!-- @dsCard group="Layout" height=2800 subtitle="The public page at /: what Constanto is, three links, and Sign in or Open your account" -->
 <!doctype html>
 <html lang="en">
 <head>
@@ -87,6 +87,7 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
 
 @media (prefers-reduced-motion: no-preference) { .lp-btn, .lp-card, a { transition: background-color .12s, text-decoration-thickness .12s; } }
 
+@media (max-width: 1000px) { .lp-tools { column-gap: var(--space-4); } .lp-nav { column-gap: var(--space-3); } }
 @media (max-width: 860px) { .lp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 @media (max-width: 640px) {
@@ -117,6 +118,7 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
   <div class="lp-tools">
     <nav class="lp-nav" aria-label="Main">
       <a href="/how-it-works?lang=en">How it works</a>
+      <a href="/updates?lang=en">Updates</a>
       <a href="/docs">API reference</a>
       <a href="/guides/">Guides</a>
     </nav>
@@ -153,6 +155,7 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
     <dt>Netherlands</dt><dd>Consolidated legislation (BWB), the national gazettes and the parliamentary papers</dd>
     <dt>European Union</dt><dd>Legislation and the Official Journal</dd>
   </dl>
+  <p><a class="lp-more" href="/updates?lang=en">See our latest updates</a></p>
 </section>
 </main>
 <footer class="lp-foot">
@@ -169,6 +172,7 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
   <div class="lp-tools">
     <nav class="lp-nav" aria-label="Hoofdmenu">
       <a href="/how-it-works?lang=nl">Zo werkt het</a>
+      <a href="/updates?lang=nl">Updates</a>
       <a href="/docs">API-referentie (Engels)</a>
       <a href="/guides/">Handleidingen (Engels)</a>
     </nav>
@@ -205,6 +209,7 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
     <dt>Nederland</dt><dd>Geconsolideerde wetgeving (BWB), de landelijke publicatiebladen en de Kamerstukken</dd>
     <dt>Europese Unie</dt><dd>Wetgeving en het Publicatieblad</dd>
   </dl>
+  <p><a class="lp-more" href="/updates?lang=nl">Bekijk onze laatste updates</a></p>
 </section>
 </main>
 <footer class="lp-foot">

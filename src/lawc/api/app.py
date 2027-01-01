@@ -2,7 +2,7 @@
 
 What it serves:
 
-- `/`: the landing page, and `/how-it-works`, in English or Dutch (`lawc.api.landing`,
+- `/`, `/how-it-works` and `/updates`: the public pages, in English or Dutch (`lawc.api.landing`,
   docs/landing-page.md), under the web app's policy; their files are under `/static/landing/`.
 - `/v1/...`: the data endpoints. Every module in `lawc.api.routes` that defines `router`
   or `routers` is included, in module-name order; build them with
@@ -63,7 +63,14 @@ from lawc.api.errors import (
     problem_page,
     status_problem,
 )
-from lawc.api.landing import HOW_IT_WORKS_PAGES, HOW_IT_WORKS_PATH, PAGES, choose_language
+from lawc.api.landing import (
+    HOW_IT_WORKS_PAGES,
+    HOW_IT_WORKS_PATH,
+    PAGES,
+    UPDATES_PAGES,
+    UPDATES_PATH,
+    choose_language,
+)
 from lawc.api.metering import RateLimitHeaders
 from lawc.api.readiness import DatabaseProbe, Readiness, conninfo_of
 from lawc.api.routes.account import NoStore, create_web_api
@@ -505,6 +512,17 @@ def create_app(
         )
         return HTMLResponse(
             HOW_IT_WORKS_PAGES[language],
+            headers={**LANDING_HEADERS, "Content-Language": language},
+        )
+
+    # The updates page: the same headers and languages (docs/landing-page.md §7).
+    @app.api_route(UPDATES_PATH, methods=["GET", "HEAD"], include_in_schema=False)
+    def updates(request: Request) -> HTMLResponse:
+        language = choose_language(
+            request.query_params.get("lang"), request.headers.get("accept-language")
+        )
+        return HTMLResponse(
+            UPDATES_PAGES[language],
             headers={**LANDING_HEADERS, "Content-Language": language},
         )
 

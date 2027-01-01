@@ -30,7 +30,7 @@ In this system the name is in `tokens.json` (`name` and `meta.productName`), the
 - `link` (a quiet blue) is for text links only, always underlined.
 - **The marker means one thing.** `changed-surface` with its `changed-edge` underline marks words of a law that changed (ChangeHighlight), and nothing else: not search hits, not selection, not warnings, not the cover.
 - `error-ink` is for errors and the danger button only, always with an icon and words. Success has no colour of its own: a done Notice is `tile` with a check icon.
-- `chart-bar` is the usage chart's bars only. The quota line is `ink`.
+- `chart-bar` is for charts only: the usage chart's bars, and the lines and one layer of the updates page's charts. The quota line is `ink`.
 - The dialog's scrim is `rgba(28, 27, 25, 0.45)` in both themes (a colour token can't carry alpha here).
 - Every pair is measured, not eyeballed. `checks.json` beside this system lists the pairs the gate checks in both themes.
 

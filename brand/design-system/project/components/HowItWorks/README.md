@@ -13,7 +13,7 @@ The how-it-works page at `/how-it-works`: a plain-language page for a business r
 ## States
 
 - **Visitor, and scripts off:** "Sign in". **Signed in:** "Open your account". Both go to `/app/`, as on the Landing card (the same script).
-- **Languages:** chosen on the server, the same way as for `/`. Links between the two pages carry `?lang=`, so a reader stays in the language they are reading.
+- **Languages:** chosen on the server, the same way as for `/`. Links between the public pages carry `?lang=`, so a reader stays in the language they are reading.
 - Light and dark follow the system setting, as on the Landing card.
 
 ## You provide

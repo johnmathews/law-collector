@@ -1,5 +1,5 @@
-// The landing page at / and the how-it-works page (docs/landing-page.md §6): the action's
-// words for a visitor, with scripts off and after signing in; both pages in both languages
+// The landing, how-it-works and updates pages (docs/landing-page.md §6): the action's words
+// for a visitor, with scripts off and after signing in; the pages in both languages
 // audited with axe in light and dark at 1280px and 375px; no sideways scroll, no CSP
 // violation, no request to another host.
 // It creates no key and no watch, and the one sign-in runs in its own browser context and
@@ -65,6 +65,61 @@ for (const lang of ['en', 'nl'] as const) {
     expect(problems).toEqual([])
   })
 }
+
+for (const lang of ['en', 'nl'] as const) {
+  const words =
+    lang === 'en'
+      ? { more: 'See our latest updates', headline: 'Dutch and EU law, and growing fast' }
+      : { more: 'Bekijk onze laatste updates', headline: 'Nederlands en Europees recht, en het groeit snel' }
+
+  test(`the ${lang} updates page opens from the landing page and passes the audit`, async ({ page, baseURL }) => {
+    const problems = watchConsole(page)
+    const requests = watchRequests(page)
+    await page.goto(`/?lang=${lang}`)
+    await page.locator('main').getByRole('link', { name: words.more }).click()
+    await expect(page).toHaveURL(new RegExp(`/updates\\?lang=${lang}$`))
+    await expect(page.locator('html')).toHaveAttribute('lang', lang)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(words.headline)
+    await expect(page.getByRole('navigation').getByRole('link', { name: 'Updates' })).toHaveAttribute('aria-current', 'page')
+    await audit(page, `updates-${lang}`)
+    const origin = new URL(baseURL ?? '').origin
+    expect(requests.filter((url) => new URL(url).origin !== origin)).toEqual([])
+    expect(problems).toEqual([])
+  })
+}
+
+test('the updates page is complete with scripts off', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false })
+  try {
+    const page = await context.newPage()
+    await page.goto('/updates?lang=en')
+    const section = page.locator('main')
+    await expect(section.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(section.getByRole('img', { name: /^Documents we hold, by portal/ })).toBeVisible()
+    await expect(section.getByRole('img', { name: /^Portals collected every day/ })).toBeVisible()
+    await section.getByText('Show as a table').click()
+    await expect(section.getByRole('row').nth(1)).toBeVisible()
+  } finally {
+    await context.close()
+  }
+})
+
+test("pointing at the documents chart reads out that day, and leaving it restores the line", async ({ page }) => {
+  await page.goto('/updates?lang=en')
+  const plot = page.locator('[data-cov-climb] .cov-plot')
+  const note = page.locator('[data-cov-note]')
+  const resting = (await note.textContent()) ?? ''
+  const rows = page.locator('.cov-data [data-read]')
+  await plot.hover({ position: { x: 1, y: 100 } })
+  await expect(note).toHaveText((await rows.first().getAttribute('data-read')) ?? '')
+  const width = (await plot.boundingBox())?.width ?? 0
+  await plot.hover({ position: { x: width - 1, y: 100 } })
+  await expect(note).toHaveText((await rows.last().getAttribute('data-read')) ?? '')
+  await expect(page.locator('.cov-hair')).toHaveClass(/is-on/)
+  await page.getByRole('heading', { level: 1 }).hover()
+  await expect(note).toHaveText(resting)
+  await expect(page.locator('.cov-hair')).not.toHaveClass(/is-on/)
+})
 
 test('the language switch is a plain link that works without the browser setting', async ({ page }) => {
   await page.goto('/')
