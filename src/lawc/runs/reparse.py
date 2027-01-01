@@ -17,7 +17,8 @@ staged, judged by the usual rules and published only if publishable.
   in a private registry, so `lawc_fetch_*` on `/metrics` never shows them as requests to
   the source. Pacing runs on a `VirtualClock`: there is no source to be polite to, so
   the replay takes seconds, not the host's pace.
-- **Only run N's parse failures** (`ReparsePlan.wanted`). When `stats.failed_snapshots`
+- **Only run N's parse failures** (`ReparsePlan.wanted`), and with them the stored files that
+  a reader took for a web page: they can be a new format. When `stats.failed_snapshots`
   names every one, exactly those expressions (`selection` `recorded`). Otherwise (a run
   from before W38, or past the cap) by elimination (`key`): every reference except
   those run N staged, those published by run N (`expression.run_id` is N) or with a
@@ -88,6 +89,7 @@ run of the source goes.
 """
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import contextmanager
@@ -118,12 +120,16 @@ from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, FetchState, Run, RunKind, RunStatus, RunVerdict, Source, Work
 from lawc.db.models import RawSnapshot as RawSnapshotRow
 from lawc.db.models.staging import StagedItem, StagedItemKind
+from lawc.fetch import request_key
+from lawc.fetch.classify import REFUSED_BY
 from lawc.fetch.fetcher import verify_body
 from lawc.fetch.metrics import FetchMetrics
 from lawc.fetch.result import Integrity, IntegrityMismatch
 from lawc.pipeline.publish import PublishOutcome
 from lawc.pipeline.service import PipelineOutcome, run_pipeline
 from lawc.pipeline.verdicts import CORRECTS, VerdictProvider
+from lawc.runs.copies import READ_COPIES, kept_copies, what_to_do
+from lawc.runs.failures import WEB_PAGE
 from lawc.runs.service import (
     MAX_FAILED_SNAPSHOTS,
     PARSE_STAGES,
@@ -259,12 +265,27 @@ def _complete(stats: dict[str, Any], parse_failures: int) -> bool:
     )
 
 
+def _refused_pages(stats: dict[str, Any], parse_failures: int) -> int:
+    """How many files a reader took for a web page: `failed_snapshots` names them too. The web
+    pages that the fetch layer knew were never stored."""
+    snapshots = stats.get("failed_snapshots")
+    named = len(snapshots) if isinstance(snapshots, list) else 0
+    pages = int((stats.get("failures") or {}).get(WEB_PAGE, 0))
+    return min(max(0, named - parse_failures), pages)
+
+
+def _of_a_reader(item: dict[str, Any]) -> bool:
+    """Whether a named failure is a stored file that a reader refused."""
+    stage = item.get("stage")
+    return stage in PARSE_STAGES or (stage == WEB_PAGE and item.get("raw_sha256") is not None)
+
+
 def _other_failures(stats: dict[str, Any]) -> frozenset[str]:
     return frozenset(
         item["expression_native_id"]
         for item in stats.get("failed_documents") or ()
         if isinstance(item, dict)
-        and item.get("stage") not in PARSE_STAGES
+        and not _of_a_reader(item)
         and isinstance(item.get("expression_native_id"), str)
     )
 
@@ -275,7 +296,7 @@ def _recorded(stats: dict[str, Any]) -> dict[str, frozenset[str]]:
         if isinstance(item, list) and len(item) == 2:
             pairs.append((item[0], item[1]))
     for item in stats.get("failed_documents") or ():
-        if isinstance(item, dict) and item.get("stage") in PARSE_STAGES:
+        if isinstance(item, dict) and _of_a_reader(item):
             pairs.append((item.get("expression_native_id"), item.get("raw_sha256")))
     recorded: dict[str, set[str]] = {}
     for expression, sha in pairs:
@@ -287,7 +308,7 @@ def _recorded(stats: dict[str, Any]) -> dict[str, frozenset[str]]:
 def _named(stats: dict[str, Any]) -> dict[str, tuple[str, str | None]]:
     named: dict[str, tuple[str, str | None]] = {}
     for item in stats.get("failed_documents") or ():
-        if not (isinstance(item, dict) and item.get("stage") in PARSE_STAGES):
+        if not (isinstance(item, dict) and _of_a_reader(item)):
             continue
         expression, native_id, url = (
             item.get("expression_native_id"),
@@ -331,10 +352,12 @@ async def _staged_documents(env: RunEnvironment, run_id: int) -> int:
     return (await _staged_counts(env, run_id)).get(StagedItemKind.DOCUMENT, 0)
 
 
-def _carried(stats: dict[str, Any]) -> dict[str, int]:
+def _carried(stats: dict[str, Any], refused_pages: int) -> dict[str, int]:
     """Run N's failure counts at every stage other than parsing (fetch, integrity, ...),
-    from `stats.failures`, as the health rules read them."""
-    failures = stats.get("failures") or {}
+    from `stats.failures`, as the health rules read them, without the pages read again."""
+    failures = dict(stats.get("failures") or {})
+    if refused_pages:
+        failures[WEB_PAGE] -= refused_pages
     return {
         stage: int(count)
         for stage, count in sorted(failures.items())
@@ -347,9 +370,7 @@ def _carried_named(stats: dict[str, Any]) -> tuple[dict[str, Any], ...]:
     return tuple(
         item
         for item in stats.get("failed_documents") or ()
-        if isinstance(item, dict)
-        and isinstance(item.get("stage"), str)
-        and item["stage"] not in PARSE_STAGES
+        if isinstance(item, dict) and isinstance(item.get("stage"), str) and not _of_a_reader(item)
     )
 
 
@@ -366,8 +387,8 @@ def _refuse_blocked_for_all(run_id: int, stats: dict[str, Any]) -> None:
     if isinstance(blocked, int) and blocked > 0:
         requests = "request" if blocked == 1 else "requests"
         msg = (
-            f"run {run_id}: the source refused {blocked} {requests} (a WAF, a bot challenge "
-            "or HTTP 403), so the run is incomplete and --all cannot re-read it. Never work "
+            f"run {run_id}: the source refused {blocked} {requests} ({REFUSED_BY}), "
+            "so the run is incomplete and --all cannot re-read it. Never work "
             "around a block: `lawc rates` shows whether the portal is still closed, and only "
             "the owner opens it. Then collect the window again"
         )
@@ -558,6 +579,16 @@ async def load_past_run(
     if key != source.key:
         msg = f"run {run_id} is a run of {key}, not of {source.key}"
         raise ReparseRefusedError(msg)
+    if kept_copies(stats):
+        msg = f"run {run_id} cannot be parsed again: {what_to_do(source.key)}"
+        raise ReparseRefusedError(msg)
+    if (reading := stats.get(READ_COPIES)) is not None:
+        msg = (
+            f"run {run_id} read the daily copy of {reading['day']}, not a window of the portal's. "
+            f"`lawc read-copies {source.key} --day {reading['day']}` reads that copy again, as "
+            "long as it is not published"
+        )
+        raise ReparseRefusedError(msg)
     if run.finished_at is None:
         msg = f"run {run_id} has not finished; re-parse it once it has"
         raise ReparseRefusedError(msg)
@@ -595,6 +626,8 @@ async def load_past_run(
         raise ReparseRefusedError(msg)
     failures = stats.get("failures") or {}
     parse_failures = sum(int(failures.get(stage, 0)) for stage in PARSE_STAGES)
+    refused_pages = _refused_pages(stats, parse_failures)
+    parse_failures += refused_pages
     complete = _complete(stats, parse_failures)
     if all_documents:
         _refuse_blocked_for_all(run_id, stats)
@@ -602,8 +635,10 @@ async def load_past_run(
         if parse_failures and not complete:
             named = stats.get("failed_snapshots")
             count = len(named) if isinstance(named, list) else 0
+            # Past the cap nothing tells how many more of the web pages a reader refused.
+            least = "at least " if count >= MAX_FAILED_SNAPSHOTS else ""
             msg = (
-                f"run {run_id} has {parse_failures} parse failures, and its "
+                f"run {run_id} has {least}{parse_failures} parse failures, and its "
                 f"failed_snapshots names {count} of them (a run from before W38, or past "
                 f"the {MAX_FAILED_SNAPSHOTS:,} cap): --all needs every failure named. "
                 f"`lawc reparse {source.key} --run {run_id}` (without --all) re-parses its "
@@ -670,7 +705,7 @@ async def load_past_run(
         other_failures=_other_failures(stats),
         named=_named(stats),
         all_documents=all_documents,
-        carried=_carried(stats) if all_documents else {},
+        carried=_carried(stats, refused_pages) if all_documents else {},
         carried_named=_carried_named(stats) if all_documents else (),
         staged_rows=run.parsed_count if all_documents else 0,
         versions=tuple(
@@ -692,11 +727,27 @@ class _Stored:
     created_at: datetime
 
 
+def _stored_under(request: httpx2.Request) -> str:
+    """The key of the request's stored state, or NotStoredError for one that never has any."""
+    url = str(request.url)
+    if request.method == "GET":
+        return request_key(url)
+    if request.method != "POST":
+        msg = f"a re-parse sends no requests; refusing {request.method} {url}"
+        raise NotStoredError(msg)
+    try:
+        return request_key(url, json.loads(request.content))
+    except ValueError as error:
+        msg = f"no stored response for POST {url}: its body is no JSON"
+        raise NotStoredError(msg) from error
+
+
 class StoredResponses(httpx2.AsyncBaseTransport):
-    """An HTTP transport that answers a GET with the body stored for its exact URL.
+    """An HTTP transport that answers a GET with the body stored for its exact URL, and a
+    POST with the one stored for its URL and its JSON body (`lawc.fetch.request_key`).
 
     The stored body is `fetch_state(source, url).raw_sha256`'s blob, with its
-    `raw_snapshot` media type. Any other method, a URL without a stored body, or a blob
+    `raw_snapshot` media type. Any other method, a request without a stored body, or a blob
     missing from the store raises NotStoredError: nothing is ever sent anywhere. A body
     stored, or a URL fetched, after `not_after` (run N's finish) is still served, and
     counted in `newer` (the first `MAX_NAMED` URLs named in `newer_urls`).
@@ -705,7 +756,8 @@ class StoredResponses(httpx2.AsyncBaseTransport):
     is answered with the raw file run N recorded instead, and every other URL is a
     companion of the document (nl_op's `metadata.xml`): served from `fetch_state` as
     above, but counted in `companion_served` and `companion_newer`, apart from
-    discovery's.
+    discovery's. Two different requests to the document's URL raise NotStoredError: run N
+    did not record which of the two its file answers.
     """
 
     def __init__(
@@ -724,6 +776,7 @@ class StoredResponses(httpx2.AsyncBaseTransport):
         # discovery yields the next reference), so no other fetch, and no discovery
         # request, runs while a pin is set. Concurrent fetches would need a pin per task.
         self._pin: tuple[str, _Stored] | None = None
+        self._pin_asked: str | None = None
         self.served = 0
         self.newer = 0
         self.newer_urls: list[str] = []
@@ -735,26 +788,30 @@ class StoredResponses(httpx2.AsyncBaseTransport):
     def pinned(self, url: str, stored: _Stored) -> Iterator[None]:
         """Answer `url` with `stored`'s bytes, and count every other URL as a companion,
         until the block ends."""
-        self._pin = (str(httpx2.URL(url)), stored)
+        self._pin, self._pin_asked = (str(httpx2.URL(url)), stored), None
         try:
             yield
         finally:
             self._pin = None
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
-        url = str(request.url)
-        if request.method != "GET":
-            msg = f"a re-parse sends no requests; refusing {request.method} {url}"
-            raise NotStoredError(msg)
+        url, key = str(request.url), _stored_under(request)
         if self._pin is not None and url == self._pin[0]:
             stored = self._pin[1]
+            if self._pin_asked not in (None, key):
+                msg = (
+                    f"two different requests went to {url} for one document, and the run did not "
+                    "record which of them its file answers"
+                )
+                raise NotStoredError(msg)
+            self._pin_asked = key
             try:
                 body = await self._store.get(stored.sha256)
             except BlobNotFoundError as error:
                 msg = f"the recorded raw file for {url} ({stored.sha256}) is not in the blob store"
                 raise NotStoredError(msg) from error
             headers = {"Content-Type": stored.media_type} if stored.media_type else {}
-            if (modified := await self.last_modified(url, stored.sha256)) is not None:
+            if (modified := await self.last_modified(key, stored.sha256)) is not None:
                 headers["Last-Modified"] = modified
             return httpx2.Response(200, content=body, headers=headers, request=request)
         companion = self._pin is not None
@@ -769,27 +826,27 @@ class StoredResponses(httpx2.AsyncBaseTransport):
                         FetchState.last_modified,
                     )
                     .join(RawSnapshotRow, RawSnapshotRow.sha256 == FetchState.raw_sha256)
-                    .where(FetchState.source_id == self._source_id, FetchState.url == url)
+                    .where(FetchState.source_id == self._source_id, FetchState.url == key)
                 )
             ).one_or_none()
         if row is None:
-            msg = f"no stored response for {url}; a re-parse sends no requests"
+            msg = f"no stored response for {key}; a re-parse sends no requests"
             raise NotStoredError(msg)
         sha256, fetched_at, media_type, created_at, last_modified = row
         try:
             body = await self._store.get(sha256)
         except BlobNotFoundError as error:
-            msg = f"the stored response for {url} ({sha256}) is not in the blob store"
+            msg = f"the stored response for {key} ({sha256}) is not in the blob store"
             raise NotStoredError(msg) from error
         if fetched_at > self._not_after or created_at > self._not_after:
             if companion:
                 self.companion_newer += 1
                 if len(self.companion_newer_urls) < MAX_NAMED:
-                    self.companion_newer_urls.append(url)
+                    self.companion_newer_urls.append(key)
             else:
                 self.newer += 1
                 if len(self.newer_urls) < MAX_NAMED:
-                    self.newer_urls.append(url)
+                    self.newer_urls.append(key)
         if companion:
             self.companion_served += 1
         else:
@@ -799,15 +856,15 @@ class StoredResponses(httpx2.AsyncBaseTransport):
             headers["Last-Modified"] = last_modified
         return httpx2.Response(200, content=body, headers=headers, request=request)
 
-    async def last_modified(self, url: str, sha256: str) -> str | None:
-        """The `Last-Modified` header the source sent with `sha256` at `url`, from
+    async def last_modified(self, key: str, sha256: str) -> str | None:
+        """The `Last-Modified` header the source sent with `sha256` for the request `key`, from
         `fetch_state`; None when that row now names another file (a later fetch) or the
         source sent none. The fetch layer takes `source_last_modified` from this header."""
         async with self._sessions() as session:
             modified: str | None = await session.scalar(
                 select(FetchState.last_modified).where(
                     FetchState.source_id == self._source_id,
-                    FetchState.url == str(httpx2.URL(url)),
+                    FetchState.url == key,
                     FetchState.raw_sha256 == sha256,
                 )
             )
@@ -1421,7 +1478,9 @@ class ReparsePlan:
             integrity=checked.integrity,
             mismatch=checked.mismatch,
             source_last_modified=(
-                await self.transport.last_modified(ref.url, stored.sha256) if ref.url else None
+                await self.transport.last_modified(str(httpx2.URL(ref.url)), stored.sha256)
+                if ref.url
+                else None
             ),
         )
 
@@ -1638,6 +1697,7 @@ async def reparse_run(
         blobstore=ReadOnlyBlobStore(env.blobstore),
         transport=transport,
         clock=VirtualClock(),  # no source to pace for
+        sends_nothing=True,
         fetch_state_store=NoFetchState(),
         fetch_metrics=FetchMetrics(CollectorRegistry()),  # never on /metrics
         extra_stats=plan.stats,

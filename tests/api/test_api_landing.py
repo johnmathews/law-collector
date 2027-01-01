@@ -21,7 +21,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from lawc.api.app import DOCS_CSP, GUIDES_CSP, STATIC_DIR, WEBAPP_CSP, create_app
-from lawc.api.landing import COPY, HOW_IT_WORKS_PAGES, LANGUAGES, PAGES, choose_language
+from lawc.api.landing import (
+    COPY,
+    HOW_IT_WORKS_PAGES,
+    LANGUAGES,
+    PAGES,
+    UPDATES_PAGES,
+    choose_language,
+)
 from lawc.config import Settings
 
 REPO = Path(__file__).resolve().parents[2]
@@ -261,11 +268,15 @@ def test_the_page_runs_no_inline_script_or_style(client: TestClient) -> None:
 def test_the_page_and_its_files_load_nothing_from_another_host(client: TestClient) -> None:
     for language in LANGUAGES:
         page = _parse(client.get(f"/?lang={language}").text)
-        for url in page.urls:
+        # Two links leave the site: the example's official page and its licence. A link loads
+        # nothing.
+        outside = {COPY[language][key] for key in ("example_link", "example_licence_link")}
+        assert outside <= set(page.urls)
+        for url in set(page.urls) - outside:
             assert url.startswith(("/", "#")) and not url.startswith("//"), url
     texts = {
         name: (LANDING_STATIC / name).read_text(encoding="utf-8")
-        for name in ("landing.css", "landing.js", "tokens.css")
+        for name in ("landing.css", "landing.js", "coverage.css", "coverage.js", "tokens.css")
     }
     for name, text in texts.items():
         assert not ABSOLUTE_URL.search(text), (name, ABSOLUTE_URL.search(text))
@@ -464,3 +475,183 @@ def test_the_how_it_works_page_has_every_word_and_does_not_name_ai() -> None:
         assert "$" not in html, language
         text = re.sub(r"<[^>]+>", " ", html)
         assert not re.search(r"\bAI\b|\bKI\b|artificial|kunstmatig", text), language
+
+
+# --- 7. The updates page --------------------------------------------------------------------
+
+UPDATES = "/updates"
+
+
+@pytest.mark.parametrize(
+    ("language", "headline"),
+    [
+        ("en", "Dutch and EU law, and growing fast"),
+        ("nl", "Nederlands en Europees recht, en het groeit snel"),
+    ],
+)
+def test_the_updates_page_answers_in_each_language(
+    client: TestClient, language: str, headline: str
+) -> None:
+    response = client.get(UPDATES, params={"lang": language})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/html; charset=utf-8"
+    assert response.headers["content-language"] == language
+    assert response.headers["vary"] == "Accept-Language"
+    assert f'<h1 id="hero-h">{headline}</h1>' in response.text
+    page = _parse(response.text)
+    assert page.lang == language
+    assert page.action is not None
+    assert page.action["href"] == "/app/"
+    assert page.inline_scripts == 0
+    assert page.inline_styles == 0
+    for url in page.urls:
+        assert url.startswith(("/", "#")) and not url.startswith("//"), url
+    files = [url for url in page.urls if url.startswith("/static/")]
+    assert len(files) == 5
+    for url in files:
+        assert client.get(url).status_code == 200, url
+
+
+def test_the_updates_page_follows_the_browser_and_never_reflects_lang(client: TestClient) -> None:
+    dutch = client.get(UPDATES, headers={"Accept-Language": "nl-NL,nl;q=0.9"})
+    assert dutch.text == UPDATES_PAGES["nl"]
+    response = client.get(UPDATES, params={"lang": "zz<b>probe</b>"})
+    assert response.text == UPDATES_PAGES["en"]
+
+
+def test_the_updates_page_sends_the_landing_pages_headers(client: TestClient) -> None:
+    get = client.get(UPDATES)
+    head = client.head(UPDATES)
+    assert head.status_code == 200
+    assert head.content == b""
+    assert get.headers["content-security-policy"] == WEBAPP_CSP
+    assert get.headers["cache-control"] == "no-cache"
+    for name in ("content-type", "content-length", "content-language", "vary", "cache-control"):
+        assert head.headers.get(name) == get.headers.get(name), name
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_updates_page_is_linked_from_the_others(client: TestClient, language: str) -> None:
+    """The landing page links to it twice: the top row, and under "What we cover", which is
+    the one phones see. The page marks its own link, and its switch stays on the page."""
+    link = f'href="{UPDATES}?lang={language}"'
+    assert client.get("/", params={"lang": language}).text.count(link) == 2
+    assert client.get(HOW, params={"lang": language}).text.count(link) == 1
+    updates = client.get(UPDATES, params={"lang": language}).text
+    assert f'<a {link} aria-current="page">' in updates
+    assert updates.count('aria-current="page"') == 1
+    for other in LANGUAGES:
+        assert f'<a href="{UPDATES}?lang={other}" lang="{other}"' in updates
+
+
+# --- 8. The four sections at the bottom of the landing page -------------------------------------
+
+FCA_NEW = (
+    "Subject to compliance with Article 2, payment service providers shall be allowed not to "
+    "apply strong customer authentication where the payer initiates a contactless electronic "
+    "payment transaction identified by the payment service provider as posing a low level of risk."
+)
+FCA_OLD = (
+    "payment service providers shall be allowed not to apply strong customer authentication, "
+    "subject to compliance with the requirements laid down in Article 2, where the payer "
+    "initiates a contactless electronic payment transaction provided that the following "
+    "conditions are met: (a) the individual amount of the contactless electronic payment "
+    "transaction does not exceed £100; and …"
+)
+
+
+def _without(html: str, tag: str) -> str:
+    return re.sub(rf"<{tag}>.*?</{tag}>", "", html)
+
+
+def _words(html: str) -> str:
+    """The text a sighted reader sees: no hidden words, no tags, single spaces."""
+    seen = re.sub(r'<span class="lp-sr">.*?</span>', "", html)
+    return " ".join(re.sub(r"<[^>]+>", "", seen).split())
+
+
+@pytest.mark.parametrize(
+    ("language", "headings"),
+    [
+        (
+            "en",
+            [
+                "Start here",
+                "What you get",
+                "What we cover",
+                "What you can count on",
+                "What the data looks like",
+                "Who it's for",
+                "What a change looks like",
+            ],
+        ),
+        (
+            "nl",
+            [
+                "Begin hier",
+                "Wat je krijgt",
+                "Wat we verzamelen",
+                "Waar je op kunt rekenen",
+                "Hoe de data eruitziet",
+                "Voor wie",
+                "Hoe een wijziging eruitziet",
+            ],
+        ),
+    ],
+)
+def test_the_sections_stand_in_the_owners_order(
+    client: TestClient, language: str, headings: list[str]
+) -> None:
+    html = client.get("/", params={"lang": language}).text
+    assert re.findall(r"<h2 id=[^>]+>([^<]+)</h2>", html) == headings
+
+
+@pytest.mark.parametrize(
+    ("language", "names"),
+    [
+        ("en", {"ins": "Added", "del": "Removed", "mark": "Changed"}),
+        ("nl", {"ins": "Toegevoegd", "del": "Vervallen", "mark": "Gewijzigd"}),
+    ],
+)
+def test_the_example_shows_and_names_all_three_kinds_of_change(
+    client: TestClient, language: str, names: dict[str, str]
+) -> None:
+    """The colours are not the only sign: each run opens with a hidden word for its kind."""
+    html = client.get("/", params={"lang": language}).text
+    for tag, name in names.items():
+        runs = re.findall(rf"<{tag}>(.*?)</{tag}>", html)
+        assert runs, tag
+        assert all(run.startswith(f'<span class="lp-sr">{name}: </span>') for run in runs), tag
+
+
+def test_the_english_example_holds_the_fcas_old_and_new_words() -> None:
+    """FCA 2025/62, page 4. Without the removed words the text is the new article; with the
+    old words in place of the added and replaced ones, it is the start of the old article."""
+    example = COPY["en"]["example_text"]
+    before = re.search(r"<q>(.*)</q>", COPY["en"]["example_before"])
+    assert before is not None
+    assert _words(_without(example, "del")) == FCA_NEW
+    old = re.sub(r"<mark>.*?</mark>", before[1], _without(example, "ins"))
+    assert _words(old) == FCA_OLD
+
+
+@pytest.mark.parametrize(
+    ("language", "source", "licence", "host"),
+    [
+        (
+            "en",
+            "Financial Conduct Authority (FCA)",
+            "Open Government Licence v3.0",
+            "https://api-handbook.fca.org.uk/",
+        ),
+        ("nl", "Nederlandse wetgeving (BWB)", "CC0 1.0", "https://wetten.overheid.nl/"),
+    ],
+)
+def test_the_example_names_its_source_and_licence_and_links_to_the_official_page(
+    client: TestClient, language: str, source: str, licence: str, host: str
+) -> None:
+    """The FCA's terms ask every copy to name it as the source (docs/landing-page.md §2.1)."""
+    html = client.get("/", params={"lang": language}).text
+    assert f"<dd>{source}</dd>" in html
+    assert re.search(rf'<dd><a href="https://[^"]+">{re.escape(licence)}</a></dd>', html)
+    assert re.search(rf'<dd><a href="{re.escape(host)}[^"]+">[^<]+</a></dd>', html)

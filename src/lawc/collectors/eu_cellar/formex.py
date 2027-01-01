@@ -40,14 +40,33 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import ClassVar
 
 from lawc.collectors.base import ParseError
 from lawc.collectors.eu_cellar._xml import check_elements, count_elements, local, read_xml
+from lawc.collectors.eu_cellar.changes import (
+    CAME,
+    CUT,
+    DELETED,
+    MAX_REMARKS,
+    WENT,
+    Acts,
+    full_celex,
+    has_deletions,
+    read_in_force,
+)
 from lawc.collectors.eu_cellar.formulas import FORMULAS
-from lawc.collectors.eu_cellar.text import INLINE, Units, has_loose_text, render, render_notes
+from lawc.collectors.eu_cellar.text import (
+    INLINE,
+    METADATA,
+    Life,
+    Units,
+    has_loose_text,
+    render,
+    render_notes,
+)
 
 log = logging.getLogger("lawc.collectors.eu_cellar")
 
@@ -86,18 +105,6 @@ _READ_ERRORS = (
 _SCHEMA_ATTR = "{http://www.w3.org/2001/XMLSchema-instance}noNamespaceSchemaLocation"
 _SCHEMA_FILE = re.compile(r"(formex-(\d+)[0-9.]*(?:-\d+)?)")
 _ROMAN_OR_NUMBER = re.compile(r"^(?:[IVXLCDM]+|\d+[a-z]?)$")
-_METADATA = frozenset(
-    {
-        "BIB.INSTANCE",
-        "BIB.DATA",
-        "BIB.DOC",
-        "FAM.COMP",
-        "INFO.CONSLEG",
-        "INFO.PROD",
-        "PUBLICATION.REF",
-        "DOCUMENT.REF",
-    }
-)
 _DESCRIPTOR_SUFFIXES = (".doc.xml", ".doc.fmx.xml")
 _CONTENTS_SUFFIXES = (".toc.fmx.xml", ".toc.xml")
 _SKIPPED_SUFFIXES = (*_DESCRIPTOR_SUFFIXES, *_CONTENTS_SUFFIXES)
@@ -138,6 +145,14 @@ class FormexText:
     title: str | None
     units: Units
     consolidation: dict[str, str] = field(default_factory=dict)
+    remarks: list[str] = field(default_factory=list)
+    """What the reader decided and a person should look at."""
+
+    @property
+    def deleted(self) -> dict[str, str]:
+        """The articles, recitals and annexes that are gone, by path, and the act that
+        deleted each: its CELEX number."""
+        return {path: full_celex(act) for path, act in self.units.deleted().items()}
 
 
 class BoundedZip:
@@ -238,7 +253,10 @@ class BoundedZip:
         body = self.read(name)
         self._elements += count_elements(body)
         check_elements(self._elements, f"{self.what} ZIP")
-        return read_xml(body, f"{self.what} file {name}", allow_doctype=self.allow_doctype)
+        return self._tree(body, f"{self.what} file {name}")
+
+    def _tree(self, body: bytes, what: str) -> ET.Element:
+        return read_xml(body, what, allow_doctype=self.allow_doctype)
 
     def _is_read(self, name: str) -> bool:
         return name.lower().endswith(self.suffix)
@@ -296,10 +314,29 @@ class FormexZip(BoundedZip):
         self._kinds: dict[str, str | None] = {}
         self._by_file_name: dict[str, str] = {}  # those with a file name of their own
         self._chosen: frozenset[str] | None = None
+        # The texts that the sheet does not list, by their own numbers, if names are wrong.
+        self._numbered: dict[Number, str] = {}
+        self._texts: list[str] | None = None  # and all of them, whatever their names
+        self._file_names: frozenset[str] = frozenset()  # those of all members, if names are wrong
         self._read: set[str] = set()  # the texts read so far
         self.missing: list[str] = []
         """The files the ZIP's own files name but that it does not hold."""
+        self.remarks: list[str] = []
+        """What a person should look at in the changes of the text (`changes.py`)."""
+        self.remarked = 0  # how many there are; `remarks` has the first
         super().__init__(body)
+
+    def _tree(self, body: bytes, what: str) -> ET.Element:
+        """Without what a later act deleted (`changes.py`)."""
+        if has_deletions(body):
+            return read_xml(body, what, build=self._in_force)
+        return super()._tree(body, what)
+
+    def _in_force(self, body: bytes) -> ET.Element:
+        root, remarks, remarked = read_in_force(body)
+        self.remarks += remarks[: MAX_REMARKS - len(self.remarks)]
+        self.remarked += remarked
+        return root
 
     def _look(self) -> None:
         names = [name for name in self.names() if super(FormexZip, self)._is_read(name)]
@@ -358,21 +395,55 @@ class FormexZip(BoundedZip):
                 f"the Formex file {name} is a {local(root.tag)} file, which holds no text of an act"
             )
             raise ParseError(msg)
-        for element in list(_includes(root)):
+        includes = [
+            e for e in _includes(root) if e.get("FILEREF", "").lower().endswith(self.suffix)
+        ]
+        for place, element in enumerate(includes, start=1):  # without the pictures
             given = element.get("FILEREF", "")
-            if not given.lower().endswith(self.suffix):
-                continue  # a picture
-            if self._chosen is not None:
-                msg = f"the Formex ZIP's names are on the wrong files, and {name} includes {given}"
-                raise ParseError(msg)
-            if (included := self.resolve(given, name)) is None:
+            wrong = self._chosen is not None
+            included = self._by_place(name, place, given) if wrong else self.resolve(given, name)
+            if included is None:
                 self.missing.append(given)
                 continue
             tree = self.text(included, depth + 1)
-            for block in [child for child in tree if child.tag in _METADATA]:
+            for block in [child for child in tree if child.tag in METADATA]:
                 tree.remove(block)
             element.append(tree)
         return root
+
+    def _by_place(self, name: str, place: int, given: str) -> str:
+        """The file that stands at this place among those that `name` includes, when names are on
+        the wrong files: the third in annex 2 of act 18 has the number `0018.0002.0003`. A name
+        that is on no file at all is of one that is not there, so the next numbers are others."""
+        if posixpath.basename(given) not in self._file_names:
+            msg = (
+                "the Formex ZIP's names are on the wrong files, and it holds no file of the name "
+                f"{given} that {name} includes"
+            )
+            raise ParseError(msg)
+        number = self.own_number(name)
+        # Of an act the next numbers are its annexes, so what an act includes is not known.
+        annex = number is not None and len(number) > 1
+        included = self._numbered.get((*number, place)) if number and annex else None
+        if included is None:
+            msg = (
+                "the Formex ZIP's names are on the wrong files, and none of them has the number "
+                f"of file {place} that {name} includes, or its sheet lists that one by itself"
+            )
+            raise ParseError(msg)
+        return included
+
+    def number_texts(
+        self, names: Sequence[str], listed: Sequence[Number | None]
+    ) -> dict[Number, str] | None:
+        """The texts by the numbers they give themselves, or None when one has none or two have
+        the same. From here on they decide which file another one includes: never one that the
+        sheet lists, which is a text of its own."""
+        numbered = {number: name for name in names if (number := self.own_number(name))}
+        if len(numbered) != len(names):
+            return None
+        self._numbered = {n: name for n, name in numbered.items() if n not in listed}
+        return numbered
 
     def is_read(self, name: str) -> bool:
         """Whether `text` has read the file."""
@@ -382,9 +453,15 @@ class FormexZip(BoundedZip):
         """Refuse a ZIP with a text that was not read. A ZIP can hold several acts of an OJ
         issue, each with its own descriptor: texts numbered as another act's are left out,
         also when that act's descriptor is not there (32012D0826)."""
-        left = [
+        if self._texts is not None:  # no name is a reason to leave one out
+            by_name = []
+            left = [name for name in self._texts if name not in self._read]
+        else:
+            by_name = list(self._kinds.items())
+            left = []
+        left += [
             name
-            for name, kind in self._kinds.items()
+            for name, kind in by_name
             if self._is_read(name)
             and name not in self._read
             and kind not in (*_NO_TEXT, _PACKING_LIST)
@@ -399,6 +476,9 @@ class FormexZip(BoundedZip):
             files = "1 text file" if len(left) == 1 else f"{len(left)} text files"
             msg = f"the Formex ZIP holds {files} that nothing lists or includes ({left[0]})"
             raise ParseError(msg)
+
+    def kind(self, name: str) -> str | None:
+        return self._kinds.get(name)
 
     def own_number(self, name: str) -> Number | None:
         """The number an act or annex file gives itself. A consolidation gives none."""
@@ -418,7 +498,8 @@ class FormexZip(BoundedZip):
                 raise ParseError(msg)
         descriptors = [name for name, kind in kinds.items() if kind == _DESCRIPTOR]
         texts = [n for n, kind in kinds.items() if kind not in _NO_TEXT and kind != _PICTURE]
-        self._chosen = frozenset((*descriptors, *texts))
+        self._chosen, self._texts = frozenset((*descriptors, *texts)), texts
+        self._file_names = frozenset(map(posixpath.basename, names))
         self._unpacked = self._elements = 0  # what was read by name is read again
         self._read.clear()
         self.missing.clear()
@@ -433,7 +514,7 @@ def _includes(element: ET.Element) -> Iterator[ET.Element]:
     for child in element:
         if child.tag == _INCLUDE:
             yield child
-        elif child.tag not in _METADATA:
+        elif child.tag not in METADATA:
             yield from _includes(child)
 
 
@@ -463,27 +544,33 @@ def _listed(descriptor: ET.Element) -> list[tuple[Number | None, str]]:
 def _by_number(
     archive: FormexZip, listed: list[tuple[Number | None, str]], texts: list[str]
 ) -> list[str] | None:
-    """`texts` in the order the descriptor lists their numbers, or None unless the numbers
-    of the two match one for one."""
-    own = {archive.own_number(name): name for name in texts}
+    """The texts that the descriptor lists, in its order, or None unless each has a number of its
+    own there. One that is not listed must have the number of a file that an annex includes; that
+    the annex does include it is seen when all are read (`check_all_read`)."""
     numbers = [number for number, _ in listed]
-    if None in own or len(own) != len(texts) or len(numbers) != len(texts):
+    own = archive.number_texts(texts, numbers)
+    if own is None or len(set(numbers)) != len(numbers):
         return None
-    if set(numbers) != set(own):
+    if any(number not in own for number in numbers):
         return None
-    return [own[number] for number in numbers]
+    if any(len(number) < 3 or number[:-1] not in own for number in own.keys() - set(numbers)):
+        return None
+    return [own[number] for number in numbers if number is not None]
 
 
 def _open(archive: FormexZip) -> tuple[ET.Element, list[str]]:
     """The act's tree, and the names of the act's file and its annex files in order."""
     if (why := archive.misnamed()) is None:
         files, why = _files_by_name(archive)
+    # Seen at its start, before it is read: the files that it includes have wrong names as well.
+    if why is None and archive.kind(files[0]) == _ANNEX:
+        why = f"{files[0]}, listed as the act, is an ANNEX file"
     if why is None:
         act = archive.text(files[0])
-        if local(act.tag) != _ANNEX:
-            return act, files
-        why = f"{files[0]}, listed as the act, is an ANNEX file"
-        del act  # the bounds start again, so its tree may not be held any longer
+        if local(act.tag) == _ANNEX:
+            msg = f"{files[0]}, listed as the act, is an ANNEX file, and its start does not show it"
+            raise ParseError(msg)
+        return act, files
     descriptor, files = _files_by_content(archive, why)
     act = archive.text(files[0])
     _check_same_act(descriptor, act)
@@ -523,7 +610,7 @@ def _files_by_content(archive: FormexZip, why: str) -> tuple[ET.Element, list[st
         raise ParseError(msg)
     descriptor = archive.xml(descriptors[0])
     listed = _listed(descriptor)
-    if len(listed) != len(texts) or not texts:
+    if len(listed) > len(texts) or not texts or not listed:
         msg = f"{names_wrong}; its sheet lists {len(listed)} texts and it holds {len(texts)}"
         raise ParseError(msg)
     if len(texts) > 1:
@@ -574,8 +661,8 @@ def read_formex(body: bytes) -> FormexText:
     main, files = _open(archive)
     schema_file, family = schema_of(main)
     language = _first_text(main, "LG.DOC")
-    units = Units()
-    title_element = next((e for e in _own_titles(main) if not _inside_metadata(main, e)), None)
+    units = Units(Acts(main, language).line)
+    title_element = next(_own_titles(main), None)
     title = " ".join(render(title_element)) if title_element is not None else None
     _walk(main, units, _Inside())
     # A file that is listed and was included by one before it has had its place.
@@ -596,13 +683,19 @@ def read_formex(body: bytes) -> FormexText:
         for attribute, key in (("START.DATE", "start"), ("END.DATE", "end")):
             if value := info.get(attribute):
                 consolidation[key] = value
-    return FormexText(language, schema_file, family, title or None, units, consolidation)
+    remarks = list(archive.remarks)
+    if more := archive.remarked - len(remarks):
+        remarks.append(f"a corrigendum in a deletion: {more} more")
+    return FormexText(language, schema_file, family, title or None, units, consolidation, remarks)
 
 
 def _own_titles(root: ET.Element) -> Iterator[ET.Element]:
-    """The `TITLE` elements of the file itself, in document order. That of a file it includes
-    is text: a replacement annex says the number it has in the act it goes into."""
+    """The `TITLE` elements of the file itself, in document order, without those in its metadata.
+    That of a file it includes is text: a replacement annex says the number it has in the act it
+    goes into."""
     for child in root:
+        if child.tag in METADATA:
+            continue
         if child.tag == "TITLE":
             yield child
         if child.tag != _INCLUDE:
@@ -616,15 +709,19 @@ def _first_text(root: ET.Element, tag: str) -> str | None:
     return None
 
 
-def _inside_metadata(root: ET.Element, target: ET.Element) -> bool:
-    for block in root.iter():
-        if block.tag in _METADATA and any(e is target for e in block.iter()):
-            return True
-    return False
-
-
 _UNITS = frozenset({"ARTICLE", "CONSID", "CONS.ANNEX", "ANNEX"})
 _IN_A_SENTENCE = INLINE | FORMULAS
+_INSIDE_AN_ACT = frozenset(
+    {"ENACTING.TERMS", "DIVISION", "PREAMBLE", "GR.CONSID", "CONTENTS", "GR.SEQ", "FINAL"}
+)
+"""What only divides an act, annex or protocol: its articles are numbered on through it."""
+
+
+def _life(element: ET.Element, place: ET.Element) -> Life:
+    came, went = int(element.get(CAME, "0")), element.get(WENT)
+    if went is None:
+        return Life(place, came)
+    return Life(place, min(came, int(went)), int(went))  # its number can be corrected later
 
 
 class _Inside:
@@ -647,7 +744,7 @@ class _Inside:
         for child in element:
             if child.tag in _UNITS:
                 return True
-            if child.tag == "QUOT.S" or child.tag in _METADATA:
+            if child.tag == "QUOT.S" or child.tag in METADATA:
                 continue
             if loose and child.tag == _INCLUDE:
                 continue
@@ -663,31 +760,39 @@ def _walk(
     *,
     included: bool = False,
     loose: bool = False,
+    place: ET.Element | None = None,
 ) -> None:
     """Units for the articles, recitals and annexes; everything else to `txt`, also the text
-    between them. `loose` is that of `_Inside`."""
+    between them. `loose` is that of `_Inside`; `place` is the act, annex or protocol."""
     included = included or element.tag == _INCLUDE
+    if place is None or element.tag not in _INSIDE_AN_ACT:
+        place = element
     loose = loose or has_loose_text(element)
     between = _Between(element.text, units)
     for child in element:
-        if child.tag not in _UNITS and child.tag not in _METADATA:
+        if child.tag not in _UNITS and child.tag not in METADATA:
             part_of_text = loose and child.tag == _INCLUDE
             if part_of_text or not inside.has_units(child, loose=loose):
                 between.append(child)
                 continue
         between.end()
-        if child.tag in _METADATA:
+        if child.tag in METADATA:
             pass
         elif child.tag == "ARTICLE":
-            _article(child, units, included=included)
+            _article(child, units, _life(child, place), included=included)
+        elif child.tag == "CONSID" and (act := child.get(DELETED, child.get(CUT))) is not None:
+            number, life = _recital_number(child), _life(child, place)
+            units.delete("rct", number, act, included=included, life=life)
         elif child.tag == "CONSID":
             lines, notes = render_notes(child)
             number = _recital_number(child)
-            units.add("rct", number, None, lines, notes, included=included)
+            life = _life(child, place)
+            units.add("rct", number, None, lines, notes, included=included, life=life)
         elif child.tag in ("CONS.ANNEX", "ANNEX"):
-            _annex(child, units, units.count("anx", included=included) + 1, included=included)
+            position = units.count("anx", included=included) + 1
+            _annex(child, units, position, _life(child, place), included=included)
         else:
-            _walk(child, units, inside, included=included, loose=loose)
+            _walk(child, units, inside, included=included, loose=loose, place=place)
         between = _Between(child.tail, units)
     between.end()
 
@@ -756,7 +861,9 @@ def _words_of_label(label: str) -> list[str]:
     return [label if in_front.startswith("(") else rest]
 
 
-def _article(element: ET.Element, units: Units, *, included: bool) -> None:
+def _article(
+    element: ET.Element, units: Units, life: Life | None = None, *, included: bool
+) -> None:
     identifier = (element.get("IDENTIFIER") or "").strip().lstrip("0")
     label = element.find("TI.ART")
     if label is not None and any(len(include) for include in _includes(label)):
@@ -769,18 +876,30 @@ def _article(element: ET.Element, units: Units, *, included: bool) -> None:
     if not identifier:
         tokens = " ".join(label_lines).split()
         identifier = tokens[-1] if tokens else ""
+    if (act := element.get(DELETED)) is not None:
+        units.delete("art", identifier or None, act, included=included, life=life)
+        return
     body = [child for child in element if child.tag not in ("TI.ART", "STI.ART")]
     lines: list[str] = []
     for child in body:
         child_lines, child_notes = render_notes(child)
         lines += child_lines
         notes += child_notes
-    if words := _words_of_label(" ".join(label_lines)):
+    words = _words_of_label(" ".join(label_lines))
+    if (act := element.get(CUT)) is not None and not lines and not notes:
+        heading = " ".join([*words, *heading_lines])  # in force, though nothing under it is
+        units.delete(
+            "art", identifier or None, act, heading=heading or None, included=included, life=life
+        )
+        return
+    if words:
         if not (lines or notes or heading):  # an article without a text is no provision
             units.text(label_lines, [])
             return
         heading = " ".join([*words, *heading_lines])
-    units.add("art", identifier or None, heading or None, lines, notes, included=included)
+    units.add(
+        "art", identifier or None, heading or None, lines, notes, included=included, life=life
+    )
 
 
 def _recital_number(element: ET.Element) -> str | None:
@@ -790,21 +909,34 @@ def _recital_number(element: ET.Element) -> str | None:
     return number.text.strip().strip("()").strip() or None
 
 
-def _annex(element: ET.Element, units: Units, position: int, *, included: bool = False) -> None:
+def _annex(
+    element: ET.Element,
+    units: Units,
+    position: int,
+    life: Life | None = None,
+    *,
+    included: bool = False,
+) -> None:
     title_element = element.find("TITLE")
     if title_element is None:
         title_element = next(_own_titles(element), None)
     title_lines, title_notes = render_notes(title_element)
     numeral = title_lines[0].split()[-1] if title_lines and title_lines[0].split() else ""
     number = numeral if _ROMAN_OR_NUMBER.match(numeral) else str(position)
+    if (act := element.get(DELETED)) is not None:
+        units.delete("anx", number, act, included=included, life=life)
+        return
     lines: list[str] = []
     # A title deeper in the annex is part of its text too, and its notes come with that.
     notes = title_notes if title_element in list(element) else []
     for child in element:
-        if child is title_element or child.tag in _METADATA:
+        if child is title_element or child.tag in METADATA:
             continue
         child_lines, child_notes = render_notes(child)
         lines += child_lines
         notes += child_notes
     heading = " ".join(title_lines) or None
-    units.add("anx", number, heading, lines, notes, included=included)
+    if (act := element.get(CUT)) is not None and not lines and not notes:
+        units.delete("anx", number, act, heading=heading, included=included, life=life)
+        return
+    units.add("anx", number, heading, lines, notes, included=included, life=life)

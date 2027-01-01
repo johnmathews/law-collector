@@ -1,18 +1,23 @@
 """What Prometheus and the alerts see of each portal's pace (W61)."""
 
+import base64
+import json
+import logging
 import re
 import shlex
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from prometheus_client import REGISTRY
+from pydantic import SecretStr
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from lawc import cli
+from lawc.config import Settings
 from lawc.db.models.fetch import (
     FetchHost,
     FetchHostEvent,
@@ -396,3 +401,52 @@ async def test_the_result_of_a_trial_is_shown_for_three_hours_or_until_the_next_
         )
     await show_pace(sessions, POLICIES)
     assert series("lawc_fetch_trial_result") == {}
+
+
+# --- when a key ends ------------------------------------------------------------------------ #
+
+KEYED = {EU: HostPolicy(accept="*/*", bearer_setting="uk_fca_handbook_api_key")}
+VARIABLE = "LAWC_UK_FCA_HANDBOOK_API_KEY"
+
+
+def _token(claims: dict[str, Any]) -> str:
+    return f"x.{base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip('=')}.x"
+
+
+@pytest.fixture
+def key_ends() -> Iterator[Callable[[str], None]]:
+    """Read a key as the worker does when it starts."""
+
+    def show(key: str) -> None:
+        settings = Settings(_env_file=None, uk_fca_handbook_api_key=SecretStr(key))
+        rates_metrics.show_key_ends(KEYED | {"www.example.test": POLICY}, settings)
+
+    yield show
+    rates_metrics.KEY_END.clear()
+
+
+def test_the_worker_shows_when_a_portals_key_ends(key_ends: Callable[[str], None]) -> None:
+    ends = datetime(2027, 4, 1, 12, 13, tzinfo=UTC)
+    key_ends(_token({"exp": int(ends.timestamp())}))
+    labels = (("ends", "1 Apr 2027 14:13 CEST"), ("setting", VARIABLE))
+    assert series("lawc_fetch_key_end_timestamp_seconds") == {labels: ends.timestamp()}
+
+
+@pytest.mark.parametrize(
+    ("key", "said"),
+    [
+        ("", f"its key is missing. Set {VARIABLE}"),
+        ("MADE UP KEY", f"the text in {VARIABLE} is no key"),
+        ("MADE-UP-KEY-0123", f"the key in {VARIABLE} does not say when it ends"),
+        (_token({"exp": 253402300799}), "does not say when it ends"),
+    ],
+)
+def test_a_key_without_an_end_is_a_line_in_the_log_and_stops_no_worker(
+    key_ends: Callable[[str], None], caplog: pytest.LogCaptureFixture, key: str, said: str
+) -> None:
+    caplog.set_level(logging.INFO)
+    key_ends(key)
+    assert series("lawc_fetch_key_end_timestamp_seconds") == {}
+    [record] = caplog.records
+    assert said in record.getMessage()
+    assert "MADE" not in caplog.text

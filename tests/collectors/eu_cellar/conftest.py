@@ -219,6 +219,8 @@ class CellarApi:
     - `sweeps`: `(start, after)` -> body for the sweep query, `start` as in the query
       (`2026-12-11T00:00:00+00:00`), `after` the work URI the page starts after (`FIRST`,
       empty, for the first page); unscripted sweeps answer no rows.
+    - `day_sweeps`: `(start, after)` -> body for a sweep of one day, before `sweeps`.
+    - `sweep_statuses`: `(start, whether it is of one day)` -> the status of those sweeps.
     - `scoped`: `(pattern, after)` -> body for a page of a scoped backfill part, `pattern`
       the part's `where(start, end)`, `after` as for the sweep; unscripted pages answer
       no rows.
@@ -238,6 +240,8 @@ class CellarApi:
     feed: dict[int, bytes] = field(default_factory=dict)
     rows: list[dict[str, Any]] = field(default_factory=list)
     sweeps: dict[tuple[str, str], bytes] = field(default_factory=dict)
+    day_sweeps: dict[tuple[str, str], bytes] = field(default_factory=dict)
+    sweep_statuses: dict[tuple[str, bool], int] = field(default_factory=dict)
     scoped: dict[tuple[str, str], bytes] = field(default_factory=dict)
     counts: dict[str, bytes] = field(default_factory=dict)
     sparql_headers: dict[str, str] = field(default_factory=dict)
@@ -301,6 +305,11 @@ class CellarApi:
         start = re.search(r'\?modified >= "([^"]+)"', query)
         assert start is not None, query
         key = (start.group(1), after.group(1) if after else FIRST)
+        a_day = "?modified < " in query
+        if sweep_status := self.sweep_statuses.get((start.group(1), a_day)):
+            return httpx2.Response(sweep_status, text="unavailable")
+        if a_day and key in self.day_sweeps:
+            return httpx2.Response(200, content=self.day_sweeps[key])
         return httpx2.Response(200, content=self.sweeps.get(key, EMPTY_SWEEP))
 
     def _content(self, request: httpx2.Request, rest: str) -> httpx2.Response:

@@ -25,6 +25,7 @@ _REJECTED = (
     (PROVIDER_ERROR, r"the verdict provider failed \("),
     (PUBLISH_DIED, r"its publish died \d+ times "),
 )
+_FAILED = "health checks failed: "
 _UNVERIFIED = r"\d+ of \d+ fetched documents \(.+?\) are unverified: "
 _CHANGED = r"\d+ of \d+ published works changed or withdrawn "
 
@@ -55,5 +56,12 @@ def cause(verdict: RunVerdict, reason: str | None, *, corrects: bool) -> str:
         if re.match(_CHANGED, text):
             return CORRECTION if corrects else TOO_MANY_CHANGES
         return OTHER
-    text = text.removeprefix("health checks failed: ")
+    text = text.removeprefix(_FAILED)
     return next((str(word) for word, start in _REJECTED if re.match(start, text)), OTHER)
+
+
+def failed_checks(reason: str | None) -> tuple[str, ...]:
+    """Every check that a rejected run's reason names, in its order; none for other texts."""
+    parts = (reason or "").removeprefix(_FAILED).split("; ")
+    words = (str(word) for part in parts for word, start in _REJECTED if re.match(start, part))
+    return tuple(dict.fromkeys(words))

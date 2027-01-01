@@ -80,6 +80,7 @@ from lawc.api.schemas.diff import (
     WorkDiff,
 )
 from lawc.api.schemas.works import Provision, ProvisionDocument, VersionList, WorkDocument
+from lawc.collectors.base import DELETED_KEY
 from lawc.collectors.source_config import SourceConfig
 from lawc.db import models as db
 from lawc.db.models import missing as db_missing
@@ -91,6 +92,7 @@ from lawc.db.repository import (
     work_is_visible,
 )
 from lawc.pipeline.align import ChangeOp, ProvisionItem, align
+from lawc.product import PRODUCT
 
 log = logging.getLogger("lawc.api")
 
@@ -109,14 +111,14 @@ UNKNOWN_WORK = problem_type(
     404,
     "Unknown work",
     "No work has this id, or no work is named by the identifier given to /v1/resolve. A "
-    "work's id is law-collector's own number: GET /v1/resolve?id= finds it from a source's "
+    f"work's id is {PRODUCT}'s own number: GET /v1/resolve?id= finds it from a source's "
     "identifier, and GET /v1/works lists the works.",
 )
 WORK_WITHDRAWN = problem_type(
     "work-withdrawn",
     410,
     "Work withdrawn",
-    "The work was withdrawn by its source, or taken down on request, so law-collector no "
+    f"The work was withdrawn by its source, or taken down on request, so {PRODUCT} no "
     "longer serves it. The change feed (GET /v1/changes) carries its `withdrawn` event: "
     "delete any copy you keep. The body adds `work_id`, `withdrawn_at` and `reason`.",
 )
@@ -140,7 +142,7 @@ QUERY_TIMEOUT = problem_type(
     503,
     "Query took too long",
     f"A database query of the request ran longer than a read may take "
-    f"({READ_STATEMENT_TIMEOUT_MS / 1000:g} seconds), so law-collector stopped it. This "
+    f"({READ_STATEMENT_TIMEOUT_MS / 1000:g} seconds), so {PRODUCT} stopped it. This "
     "usually means the server was busy: retry after the Retry-After delay. A search that "
     "matches a large share of the law can reach the limit every time: narrow it with more "
     "words, a phrase or a filter.",
@@ -254,7 +256,7 @@ def holds_on(
 def query_timeout(hint: str | None = None) -> ProblemError:
     """The 503 for a read whose query the statement timeout cancelled."""
     detail = (
-        f"law-collector stopped a database query of this request after "
+        f"{PRODUCT} stopped a database query of this request after "
         f"{READ_STATEMENT_TIMEOUT_MS / 1000:g} seconds, the most a read may take, so it "
         "could not answer. This usually means the server is busy: try again in "
         f"{RETRY_AFTER_SECONDS} seconds (the Retry-After header)."
@@ -307,7 +309,7 @@ def withdrawn(tombstone: db.Tombstone) -> ProblemError:
     )
     return ProblemError(
         WORK_WITHDRAWN,
-        f"Work {work_id} was {how} on {when.date().isoformat()}, so law-collector no longer "
+        f"Work {work_id} was {how} on {when.date().isoformat()}, so {PRODUCT} no longer "
         "serves it. Its `withdrawn` event is in the change feed (GET /v1/changes): delete "
         "any copy you keep.",
         work_id=work_id,
@@ -326,7 +328,7 @@ async def served_work(repository: Repository, work_id: int) -> db.Work:
         raise withdrawn(tombstone)
     raise ProblemError(
         UNKNOWN_WORK,
-        f"No work has the id {work_id}. Ids are law-collector's own numbers: find a work's "
+        f"No work has the id {work_id}. Ids are {PRODUCT}'s own numbers: find a work's "
         "id from a source's identifier with GET /v1/resolve?id=, or list works with GET "
         "/v1/works.",
     )
@@ -557,12 +559,12 @@ def jurisdiction_filter(context: ApiContext, value: str | None) -> str | None:
     if value is None:
         return None
     code = value.upper()
-    known = sorted({source.config.jurisdiction for source in context.registry})
+    known = sorted({source.config.jurisdiction for source in context.registry.public()})
     if code not in known:
         invalid(
             "query.jurisdiction",
             "unknown jurisdiction",
-            f"law-collector has no source for the jurisdiction {value!r}. The jurisdictions "
+            f"{PRODUCT} has no source for the jurisdiction {value!r}. The jurisdictions "
             f"it covers are: {', '.join(known) or 'none'} (GET /v1/jurisdictions).",
         )
     return code
@@ -572,7 +574,7 @@ def source_filter(context: ApiContext, value: str | None) -> str | None:
     """A `source` filter; a 422 for a key that is not a source."""
     if value is None:
         return None
-    known = sorted(context.registry.keys())
+    known = sorted(context.registry.public().keys())
     if value not in known:
         invalid(
             "query.source",
@@ -651,13 +653,15 @@ async def version_on(
     return expression
 
 
-def provision_out(provision: ProvisionText) -> Provision:
+def provision_out(provision: ProvisionText, expression: db.Expression) -> Provision:
     return Provision(
         path=provision.path,
         number=provision.number,
         heading=provision.heading,
         text=provision.text,
         sha256=provision.text_sha256,
+        # An act without a number is None here, as in the events.
+        deleted_by=(expression.source_metadata.get(DELETED_KEY) or {}).get(provision.path) or None,
     )
 
 
@@ -667,7 +671,7 @@ WorkId = Annotated[
         alias="id",
         ge=1,
         le=2**63 - 1,
-        description="The work's id (law-collector's own number; `GET /v1/resolve` finds it).",
+        description=f"The work's id ({PRODUCT}'s own number; `GET /v1/resolve` finds it).",
     ),
 ]
 
@@ -862,7 +866,7 @@ async def get_work(
             as_of=on,
             language=expression.language,
             version=Version.of(expression, config_of(context, out.source)),
-            provisions=[provision_out(provision) for provision in provisions],
+            provisions=[provision_out(provision, expression) for provision in provisions],
             unapplied_effects=effects[work.id],
             missing_versions=newer_than(missing, expression, on),
         )
@@ -958,7 +962,7 @@ async def get_provision(
             as_of=on,
             language=expression.language,
             version=Version.of(expression, config_of(context, out.source)),
-            provision=provision_out(found),
+            provision=provision_out(found, expression),
             unapplied_effects=effects[work.id],
             missing_versions=newer_than(missing, expression, on),
         )

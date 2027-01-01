@@ -32,6 +32,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 from starlette.types import HTTPExceptionHandler
 
+from lawc.product import PRODUCT
+
 log = logging.getLogger("lawc.api")
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
@@ -102,14 +104,14 @@ INTERNAL_ERROR = problem_type(
     "internal-error",
     500,
     "Internal error",
-    "law-collector hit an unexpected error while handling the request. It was logged with "
+    f"{PRODUCT} hit an unexpected error while handling the request. It was logged with "
     "the `request_id` in the body; quote it when reporting the problem.",
 )
 SERVICE_UNAVAILABLE = problem_type(
     "service-unavailable",
     503,
     "Service unavailable",
-    "law-collector could not reach its database. This is on law-collector's side and "
+    f"{PRODUCT} could not reach its database. This is on {PRODUCT}'s side and "
     "usually passes within minutes: retry after the Retry-After delay.",
 )
 
@@ -143,7 +145,7 @@ class Problem(BaseModel):
                     "type": "/problems/missing-api-key",
                     "title": "API key missing",
                     "status": 401,
-                    "detail": "This request has no API key, so law-collector cannot tell who "
+                    "detail": f"This request has no API key, so {PRODUCT} cannot tell who "
                     "is calling. Send your key in the Authorization header: "
                     "`Authorization: Bearer <your key>`.",
                     "instance": "/v1/sources",
@@ -297,8 +299,8 @@ async def _database_unreachable(request: Request, error: Exception) -> JSONRespo
         extra={"request_id": request_id, "path": request.url.path, "error": type(error).__name__},
     )
     detail = (
-        "law-collector could not reach its database, so it could not handle this request. "
-        "This is on law-collector's side and usually passes within minutes: try again in 30 "
+        f"{PRODUCT} could not reach its database, so it could not handle this request. "
+        f"This is on {PRODUCT}'s side and usually passes within minutes: try again in 30 "
         f"seconds. If it lasts, report the reference {request_id}."
     )
     return problem_response(
@@ -318,7 +320,7 @@ async def _unexpected(request: Request, error: Exception) -> JSONResponse:
         extra={"request_id": request_id, "path": request.url.path},
     )
     detail = (
-        "law-collector failed to handle this request because of an unexpected error on its "
+        f"{PRODUCT} failed to handle this request because of an unexpected error on its "
         f"side. It was logged with the reference {request_id}. Try again later; if it keeps "
         "failing, report that reference."
     )
@@ -381,7 +383,7 @@ def problem_page(slug: str) -> HTMLResponse | None:
     title = html.escape(kind.title)
     body = (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
-        f"<title>{title} - law-collector API</title>\n</head>\n<body>\n"
+        f"<title>{title} - {PRODUCT} API</title>\n</head>\n<body>\n"
         f"<h1>{title}</h1>\n"
         f"<p>HTTP status {kind.status}. Problem type <code>{html.escape(kind.uri)}</code>.</p>\n"
         f"<p>{html.escape(kind.description)}</p>\n"

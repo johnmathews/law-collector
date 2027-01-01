@@ -267,9 +267,15 @@ async def test_a_refusal_stops_a_run_that_waits_for_its_turn(sessions: Sessions)
     assert len(clock.sleeps) == 1
 
 
-async def test_a_403_to_the_repair_agent_ends_its_own_session_only(sessions: Sessions) -> None:
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [(403, "HTTP 403 Forbidden"), (401, "HTTP 401"), (402, "HTTP 402"), (200, "a login page")],
+)
+async def test_a_refusal_to_the_repair_agent_ends_its_own_session_only(
+    sessions: Sessions, status: int, reason: str
+) -> None:
     agent = make(sessions, picks_addresses=True)
-    await ask(agent, FORBIDDEN)
+    await ask(agent, answer(status, outcome=FetchOutcome.BLOCKED, reason=reason))
     with pytest.raises(HostClosedError):
         await ask(agent)
     assert await ask(make(sessions)) == 60

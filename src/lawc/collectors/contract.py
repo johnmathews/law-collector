@@ -19,6 +19,12 @@ class ContractError(AssertionError):
     """A source package breaks the collector contract."""
 
 
+def _has_no_reader_yet(source: RegisteredSource) -> bool:
+    """A source that only keeps daily copies needs no reader and no fixtures until these are read.
+    The other checks hold for it as well: its requests are as real as any source's."""
+    return not source.config.is_public
+
+
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise ContractError(message)
@@ -53,6 +59,8 @@ def check_discovery_is_streamed(source: RegisteredSource) -> None:
 def check_fixtures(source: RegisteredSource) -> None:
     """At least one fixture parses to a document, each declared schema version has one, and
     each refused schema version has a `parse_error` fixture that the sniff names with it."""
+    if _has_no_reader_yet(source):
+        return
     collector = source.create()
     refused = set(source.config.refused_schema_versions)
     seen: set[str | None] = set()
@@ -76,6 +84,8 @@ def check_fixtures(source: RegisteredSource) -> None:
 
 def check_golden_replay(source: RegisteredSource) -> None:
     """Every fixture parses, purely and deterministically, to exactly its expected values."""
+    if _has_no_reader_yet(source):
+        return
     results = replay_source(source)
     _require(all(result.ok for result in results), "\n" + format_report(results))
 
@@ -93,6 +103,8 @@ async def check_offline_collectors_cannot_fetch(source: RegisteredSource) -> Non
 
 def check_types_are_named(source: RegisteredSource) -> None:
     """Every work type that a fixture parses to has an English name in `[about.types]`."""
+    if _has_no_reader_yet(source):
+        return
     collector = source.create()
     types = set()
     for fixture in fixtures_of(source):

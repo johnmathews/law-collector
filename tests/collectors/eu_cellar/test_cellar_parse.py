@@ -498,13 +498,13 @@ def test_a_repeated_article_number_gets_a_unique_path() -> None:
     assert [p.path for p in document.provisions] == ["art_4a", "art_4a@2"]
 
 
-def test_a_table_row_joins_its_cells_and_leaves_empty_ones_out() -> None:
+def test_a_table_row_joins_its_cells_and_keeps_the_place_of_an_empty_one() -> None:
     body = (
         '<ARTICLE IDENTIFIER="001"><ALINEA><TBL><CORPUS><ROW><CELL>a</CELL><CELL><IE/></CELL>'
         "<CELL>b</CELL></ROW></CORPUS></TBL></ALINEA></ARTICLE>"
     )
     document = parse("oj_c_notice_en", _act(body))
-    assert document.provisions[0].text == "a | b"
+    assert document.provisions[0].text == "a | | b"
 
 
 def test_an_unknown_formex_family_is_refused_and_declared() -> None:

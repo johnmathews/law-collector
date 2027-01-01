@@ -1,11 +1,13 @@
 """Triage: what should happen after a verdict. A pure function of the assessment."""
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from lawc.db.models import RunStatus, RunVerdict
+from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.health import Action, Baseline, TriageDecision, assess, triage
+from lawc.health.known_again import KnownAgain
 from lawc.pipeline.verdicts import RunReview
 
 if TYPE_CHECKING:
@@ -49,10 +51,85 @@ def test_drift_quarantines_tries_the_fallback_and_opens_an_incident(
 ) -> None:
     blank = make_stats(blank={"provisions.text": 500})
     assert _actions(make_review(stats=blank)) == DRIFT
-    assert _actions(make_review(volume=50)) == DRIFT
+    assert _actions(make_review(volume=50, volume_min=60)) == DRIFT
     assert _actions(make_review(stats=make_stats(schema_drift={"toy-3": 1}))) == DRIFT
     crashed = make_review(status=RunStatus.FAILED, error="KeyError: 'items'")
     assert _actions(crashed) == DRIFT
+
+
+SHORT_BASELINE = Baseline(
+    volumes=(100, 98, 102, 100),
+    weekday=0,
+    known=KnownAgain(30, tuple(f"W{number}" for number in range(10)), short_for=1),
+)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "outcomes", "actions"),
+    [
+        ({}, {"ok": 101}, (Action.RETRY,)),
+        ({}, {"ok": 101, "error": 2, "not_found": 1}, (Action.RETRY,)),
+        ({}, {"ok": 101, "throttled": 1}, ()),  # it was asked to slow down: not again today
+        ({"kind": RunKind.MANUAL}, {"ok": 101}, ()),  # a person looks at it
+        ({"volume": 0}, {"ok": 1}, (Action.RETRY,)),  # nothing, where 30 were due
+        ({"changed": 900}, {"ok": 101}, (Action.AWAIT_RELEASE,)),
+    ],
+    ids=["daily", "errors", "throttled", "by-hand", "empty", "held"],
+)
+def test_a_daily_run_that_misses_known_documents_is_made_again(
+    make_review: "MakeReview",
+    make_stats: "MakeStats",
+    arguments: dict[str, Any],
+    outcomes: dict[str, int],
+    actions: tuple[Action, ...],
+) -> None:
+    review = make_review(**arguments, stats=make_stats(outcomes=outcomes))
+    decision = triage(assess(review, SHORT_BASELINE), review)
+    assert decision.short
+    assert decision.actions == actions
+
+
+def test_a_run_that_moves_the_start_after_a_week_is_still_short(make_review: "MakeReview") -> None:
+    """No retry: the next run moves on. But it proves nothing about an open incident."""
+    known = replace(SHORT_BASELINE.known, short_for=7)
+    review = make_review()
+    decision = triage(assess(review, replace(SHORT_BASELINE, known=known)), review)
+    assert (decision.short, decision.actions) == (True, ())
+    assert not triage(assess(review, BASELINE), review).short
+
+
+def test_a_whole_run_that_only_names_what_unpublished_runs_listed_is_not_short(
+    make_review: "MakeReview",
+) -> None:
+    """The list of a wrong run would keep its own incident open."""
+    review = make_review()
+    assessment = assess(review, replace(BASELINE, known=KnownAgain(unpublished=("X",))))
+    assert assessment.verdict.marks == {"unpublished": {"count": 1, "missing": ["X"]}}
+    assert not triage(assessment, review).short
+
+
+@pytest.mark.parametrize(
+    ("weekday", "actions"),
+    [(4, (Action.RETRY,)), (5, ()), (6, ())],
+    ids=["friday", "saturday", "sunday"],
+)
+def test_an_empty_answer_is_asked_for_again_on_a_weekday(
+    make_review: "MakeReview", weekday: int, actions: tuple[Action, ...]
+) -> None:
+    """Also when little was due; an empty weekend is ordinary."""
+    review = make_review(volume=0)
+    decision = triage(assess(review, replace(BASELINE, weekday=weekday)), review)
+    assert (decision.short, decision.actions) == (True, actions)
+
+
+@pytest.mark.parametrize("volume", [0, 100])
+def test_a_run_that_was_made_once_more_is_not_made_again(
+    make_review: "MakeReview", make_stats: "MakeStats", volume: int
+) -> None:
+    """Whatever the clock says: a retry that waited past midnight is still one."""
+    review = make_review(volume=volume, stats=make_stats() | {"again_after": 41})
+    decision = triage(assess(review, SHORT_BASELINE), review)
+    assert (decision.short, decision.actions) == (True, ())
 
 
 def test_transient_errors_are_retried(make_review: "MakeReview", make_stats: "MakeStats") -> None:
@@ -110,9 +187,10 @@ def stopped(make_review: "MakeReview", make_stats: "MakeStats") -> Any:
 
 LOCK, DATABASE = {"stopped": "lock"}, {"stopped": "database"}
 PAUSE = {"stopped": "pause", "stopped_host": "files.example"}
+KEY = {"stopped": "key"}
 
 
-@pytest.mark.parametrize("why", [LOCK, DATABASE, PAUSE])
+@pytest.mark.parametrize("why", [LOCK, DATABASE, PAUSE, KEY])
 def test_a_stopped_run_is_run_again_whatever_was_missing(stopped: Any, why: dict[str, str]) -> None:
     """A missing document is ordinary, and says nothing about why the run stopped."""
     assert stopped(why, outcomes={"ok": 5}).actions == TRANSIENT

@@ -168,7 +168,7 @@ class SharedPace:
 
     - `who` names the caller in the record ("run 52"), and `run_id` its run.
     - `picks_addresses=True` is for the repair agent, which can ask for addresses no run
-      would. A 403 then ends its session and closes the host for nobody else, and its server
+      would. A refusal then ends its session and closes the host for nobody else, and its server
       errors are recorded but slow nobody down. A bot check closes the host for everyone, as
       always, and a 429 or a Retry-After counts for everyone too.
     - `before_turn` is asked before each turn, with the host. It raises a FetchStoppedError

@@ -8,10 +8,10 @@ person releases it (`lawc release`), and only then does the text change, all in 
 
 - **No request leaves.** The run has the re-parse's transport (`StoredResponses`), which has no
   network code. It writes no `fetch_state`, no raw file and no raw file row.
-- **Only the text changes.** A correction takes the provisions from the parser and every other
-  field of the document and its work from the published rows, and adds no alias. Where the
-  parser reads another field differently, the published value is kept, and the difference is
-  counted and named (`kept`).
+- **Only the text changes.** A correction takes the provisions from the parser, with the list of
+  those that a later act deleted (`DELETED_KEY`). Every other field of the document and its work
+  comes from the published rows, and it adds no alias. Where the parser reads another field
+  differently, the published value is kept, and the difference is counted and named (`kept`).
 - **The source's metadata** of the work is needed to parse at all. Its answers are stored, one
   for each question: a document is read with the newest answer about its work that was stored
   before the run that published it had finished. It need not be the one it was published with
@@ -39,6 +39,7 @@ from sqlalchemy import func, select
 
 from lawc.blobstore import BlobNotFoundError
 from lawc.collectors.base import (
+    DELETED_KEY,
     INTEGRITY_KEY,
     BaseCollector,
     CollectorError,
@@ -230,10 +231,14 @@ class CorrectedDocuments(BaseCollector):
         if different := _differences(document, published):
             self.plan.kept[name] = different
         self.plan.read.add(name)
+        expression = {**published.expression}
+        if DELETED_KEY in document.expression.metadata:  # what is gone belongs to the text
+            deleted = document.expression.metadata[DELETED_KEY]
+            expression["metadata"] = {**expression["metadata"], DELETED_KEY: deleted}
         return document.model_copy(
             update={
                 "work": document.work.model_copy(update={**published.work, "aliases": ()}),
-                "expression": document.expression.model_copy(update=published.expression),
+                "expression": document.expression.model_copy(update=expression),
             }
         )
 
@@ -274,7 +279,8 @@ def _differences(document: NormalizedDocument, published: _Fields) -> list[str]:
 
     def same(name: str, new: Any, old: Any) -> bool:
         if name == "metadata":  # the run adds the integrity of a download
-            return {**new, INTEGRITY_KEY: None} == {**old, INTEGRITY_KEY: None}
+            apart = {INTEGRITY_KEY: None, DELETED_KEY: None}  # and the text's own list is taken
+            return {**new, **apart} == {**old, **apart}
         return bool(new == old)
 
     found = [
@@ -464,6 +470,7 @@ async def correct_expressions(
         blobstore=ReadOnlyBlobStore(env.blobstore),
         transport=StoredResponses(env.session_factory, source_id, env.blobstore, now),
         clock=VirtualClock(),  # no source to pace for
+        sends_nothing=True,
         fetch_state_store=NoFetchState(),
         fetch_metrics=FetchMetrics(CollectorRegistry()),  # never on /metrics
         extra_stats=plan.stats,

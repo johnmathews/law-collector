@@ -2,7 +2,7 @@
   "v": 3,
   "layout": "files",
   "createdOnFiles": { "v": 1, "at": "2026-12-15T19:36:47Z" },
-  "title": "law-collector",
+  "title": "Constanto",
   "namespace": "LawCollector",
   "libraries": [],
   "sections": {},
@@ -12,8 +12,8 @@
   "docs": { "sections": [] },
   "lastChange": {
     "by": "John",
-    "at": "2026-12-21T16:00:00Z",
+    "at": "2026-12-31T22:29:48Z",
     "via": "Claude Code",
-    "note": "Added the HowItWorks card (the public page at /how-it-works, mockup 261221-how-it-works-page, option B), and the Landing card's two links to it."
+    "note": "The product is called Constanto: the title, the brand book, the voice, and the AppShell, SignIn, Landing and HowItWorks cards."
   }
 }

@@ -25,13 +25,14 @@ from collections.abc import Mapping
 from itertools import product
 from pathlib import Path
 from xml.etree import ElementTree as ET
+from xml.parsers import expat
 
 import pytest
 
 from lawc.collectors.base import NormalizedProvision, ParseError
 from lawc.collectors.eu_cellar import _xml, formex
 from lawc.collectors.eu_cellar.formex import FormexZip, declared_family, read_formex
-from lawc.collectors.eu_cellar.text import has_loose_text
+from lawc.collectors.eu_cellar.text import METADATA, has_loose_text
 
 RECORDED = Path(__file__).with_name("recorded")
 FIXTURES = Path(formex.__file__).with_name("fixtures")
@@ -151,15 +152,36 @@ def test_a_file_both_listed_and_included_is_read_where_it_is_included() -> None:
     assert "Declaration by the Community" in provisions(BOTH)[-1].heading  # type: ignore[operator]
 
 
-def _runs(element: ET.Element) -> list[str]:
-    """Every run of text outside the metadata, in document order."""
-    if element.tag in formex._METADATA:
-        return []
-    runs = [element.text or ""]
-    for child in element:
-        runs += _runs(child)
-        runs.append(child.tail or "")
-    return runs
+def _in_force(data: bytes) -> str:
+    """The text of a file outside its metadata and outside the passages that an act deleted,
+    read by another way than the reader's: from the stream, without a tree."""
+    text: list[str] = []
+    metadata: list[str] = []
+    deletions: set[str] = set()
+
+    def start(tag: str, _: dict[str, str]) -> None:
+        if metadata or tag in METADATA:
+            metadata.append(tag)
+
+    def end(_: str) -> None:
+        if metadata:
+            metadata.pop()
+
+    def words(piece: str) -> None:
+        if not metadata and not deletions:
+            text.append(piece)
+
+    def mark(target: str, piece: str) -> None:
+        if target == "CLG.MDFO" and 'ACTION="DELETED"' in piece:
+            deletions.update(re.findall(r'\bID="([^"]*)"', piece))
+        elif target == "CLG.MDFC":
+            deletions.difference_update(re.findall(r'\bIDREF="([^"]*)"', piece))
+
+    parser = expat.ParserCreate()
+    parser.StartElementHandler, parser.EndElementHandler = start, end
+    parser.CharacterDataHandler, parser.ProcessingInstructionHandler = words, mark
+    parser.Parse(data, True)
+    return "".join(text)
 
 
 def _letters(text: str) -> str:
@@ -184,11 +206,14 @@ def test_every_character_of_the_text_files_is_in_the_output_once(path: Path) -> 
             data = archive.read(name)
             if formex._kind(data[: formex.HEAD]) in (None, "DOC", "PUBLICATION", formex._PICTURE):
                 continue
-            source.update(_letters("".join(_runs(ET.fromstring(data)))))  # noqa: S314 - our fixtures
+            source.update(_letters(_in_force(data)))
     output: Counter[str] = Counter()
+    deleted = formex.read_formex(body).deleted
     for provision in provisions(body):
-        # The reader's own words: `note 1:` before a note.
+        # The reader's own words: `note 1:` before a note, and the line of a deleted unit.
         text = re.sub(r"(?m)^note \d+: ", "", provision.text)
+        if provision.path in deleted:
+            text = ""
         output.update(_letters(text))
         if provision.heading and provision.heading != provision.text:
             output.update(_letters(provision.heading))

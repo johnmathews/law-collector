@@ -77,7 +77,19 @@ class LookedBack:
     other_work: list[str] = field(default_factory=list)
     documents_waiting: int = 0
     works_waiting: int = 0
+    unlisted: str | None = None
+    """What the collector says of the lists it could not read."""
     error: str | None = None
+    """What ended the look-back early."""
+
+    def listed(self, works: int, unlisted: str | None) -> None:
+        """What came of the source's lists (`lawc.collectors.base.Listed`)."""
+        self.works_waiting, self.unlisted = works, unlisted
+
+    @property
+    def not_whole(self) -> str | None:
+        """Why it is not complete, whatever ended it: the lists come first."""
+        return "; ".join(filter(None, (self.unlisted, self.error))) or None
 
 
 Handle = Callable[[DocRef], Awaitable[bool | None]]
@@ -117,10 +129,10 @@ async def look_back(
         looked.error = f"{type(error).__name__}: {error}"
         if _ends_the_run(collector, error):
             raise
-    if looked.error is not None:
+    if looked.not_whole is not None:
         log.warning(
-            "the look-back ended early, and the run goes on without the rest: %s",
-            looked.error,
+            "the look-back is not complete, and the run goes on without the rest: %s",
+            looked.not_whole,
             extra={"source": collector.config.key},
         )
 
@@ -174,7 +186,7 @@ async def _look(
         before = await tried_before(session, source_id, since - REMEMBER_LONGER)
         texts = await _texts_to_read_again(session, source_id, since - REMEMBER_LONGER)
     last: list[tuple[int, DocRef]] = []
-    async for batch in collector.look_back(since):
+    async for batch in collector.look_back(since, trying.may_go_on, looked.listed):
         looked.works += batch.works
         looked.works_waiting = batch.left
         async with sessions() as session:

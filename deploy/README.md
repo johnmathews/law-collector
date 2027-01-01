@@ -30,7 +30,7 @@ without one stops and names it):
 | `GARAGE_ADMIN_TOKEN`, `GARAGE_METRICS_TOKEN` | Garage's admin and metrics tokens |
 | `LAWC_S3_ACCESS_KEY_ID`, `LAWC_S3_SECRET_ACCESS_KEY` | the app's S3 key: `GK` and 24 hex digits, and 64 hex digits |
 | `LAWC_WEBHOOK_SIGNING_KEY` | the webhook signing key, `whsk_...` (`python -m lawc.webhooks keygen`) |
-| `LAWC_PUBLIC_HOSTNAME` | the API's public hostname, chosen by the owner; never a webhook target |
+| `LAWC_PUBLIC_HOSTNAME` | the API's main public hostname, chosen by the owner; never a webhook target |
 | `LAWC_API_ACCESS_CONTACT` | who to ask for a key or more quota, named in the API's refusals |
 | `LAWC_BIND_ADDRESS` | the VM's LAN address: the only address the API and both metrics ports listen on |
 
@@ -44,7 +44,11 @@ Optional:
 | `LAWC_WORKER_METRICS_HOST_PORT` | `9100` | the worker's `/metrics` port on `LAWC_BIND_ADDRESS` |
 | `LAWC_S3_BUCKET` | `lawc-raw` | the bucket |
 | `LAWC_HOME_PUBLIC_IP` | empty | the home's public address, refused as a webhook target too |
-| `LAWC_EXTRA_REFUSED_HOSTS` | empty | every other hostname the tunnel and Traefik serve (Grafana's and the rest), comma-separated, or the zone apex, which covers every name under it: refused as webhook targets too, since a Cloudflare-proxied name resolves to a public address ([webhooks §6](../docs/webhooks.md#6-requests-only-to-the-public-internet)) |
+| `LAWC_DIGEST_RESEND_API_KEY`, `LAWC_DIGEST_FROM`, `LAWC_DIGEST_TO` | empty | the daily email: Resend's key (sending access for one domain only), the sender and the recipient. Only the worker gets them; without all three there is no email ([daily email §7](../docs/daily-email.md#7-set-it-up)) |
+| `LAWC_DIGEST_GRAFANA_URL` | empty | Grafana's address on the home network, where the worker reads the day's alerts; without it the email says that they are missing |
+| `LAWC_FETCH_CONTACT` | empty | the e-mail or web address where a person answers, which every portal sees in our requests; without it they see the project's page. Only the worker gets it ([operations §2.3](../docs/operations.md#23-a-portals-key)) |
+| `LAWC_UK_FCA_HANDBOOK_API_KEY` | empty | the key for the FCA Handbook's API. Only the worker gets it, and only from `.env`: the API reads `lawc.env` too. Without it only the source that needs it fails ([operations §2.3](../docs/operations.md#23-a-portals-key)) |
+| `LAWC_EXTRA_REFUSED_HOSTS` | empty | every other hostname the tunnel and Traefik serve (old addresses, redirect-only domains, Grafana's and the rest), comma-separated, or the zone apex, which covers every name under it: refused as webhook targets too, since a Cloudflare-proxied name resolves to a public address ([webhooks §6](../docs/webhooks.md#6-requests-only-to-the-public-internet)) |
 
 Only for `compose.agent-gate.yml`:
 

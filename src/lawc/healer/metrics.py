@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import defer
 
@@ -52,7 +52,14 @@ OUTCOME_CODES = {
     "refused": 7,
     "working": 8,
     "no outcome": 9,  # it finished; its patch is being checked, or that was cut off
+    "report, no fix": 10,  # `lawc agent show` prints the report
 }
+
+ONLY_A_REPORT = and_(
+    AgentSession.proposal["report"].is_not(None), AgentSession.proposal["diff"].is_(None)
+)
+"""Whether a session left a report without a patch (`report_findings`), for a query that leaves
+the report itself in the database."""
 
 READ_AT = "lawc_healer_read_timestamp_seconds"
 READ: Metrics = {
@@ -102,14 +109,19 @@ def stale_after(settings: Settings) -> timedelta:
     return timedelta(seconds=2 * settings.healer_session_timeout_seconds)
 
 
-def outcome_of(row: AgentSession, now: datetime, stale: timedelta) -> str:
-    """What came of a session, as one of `OUTCOME_CODES`."""
+def outcome_of(
+    row: AgentSession, now: datetime, stale: timedelta, *, only_a_report: bool | None
+) -> str:
+    """What came of a session, as one of `OUTCOME_CODES`. `only_a_report`: `ONLY_A_REPORT` of
+    its row."""
     if row.status is AgentSessionStatus.REFUSED:
         return "refused"
     if row.outcome is IncidentState.FIX_PROPOSED:
         return "fix proposed"
     if row.outcome is IncidentState.PARTLY_HEALED:
         return "part of a fix"
+    if only_a_report and row.outcome is not None:
+        return "report, no fix"  # also of a session that ran out of time after it
     if row.ended is SessionEnd.TIMEOUT:
         return "out of time"
     if row.ended is SessionEnd.STOPPED:
@@ -131,8 +143,10 @@ def tokens_of(row: AgentSession) -> int | None:
     return sum(known) if known else None
 
 
-def _figures(row: AgentSession, now: datetime, stale: timedelta) -> Iterator[tuple[str, float]]:
-    outcome = outcome_of(row, now, stale)
+def _figures(
+    row: AgentSession, now: datetime, stale: timedelta, only_a_report: bool | None
+) -> Iterator[tuple[str, float]]:
+    outcome = outcome_of(row, now, stale, only_a_report=only_a_report)
     yield "started", row.started_at.timestamp()
     yield "outcome", OUTCOME_CODES[outcome]
     if outcome not in {"refused", "worker stopped"}:
@@ -223,7 +237,7 @@ async def show_agent(
         }
         rows = (
             await session.execute(
-                select(AgentSession, Incident.key)
+                select(AgentSession, Incident.key, ONLY_A_REPORT)
                 .outerjoin(Incident, Incident.id == AgentSession.incident_id)
                 .options(defer(AgentSession.proposal), defer(AgentSession.replay))
                 .order_by(AgentSession.id.desc())
@@ -261,11 +275,11 @@ async def show_agent(
             samples.append(("lawc_healer_sessions", (f"{when:%Y-%m}",), count))
             if spent is not None:
                 samples.append(("lawc_healer_spent_usd", (f"{when:%Y-%m}",), float(spent)))
-    for place, (row, incident) in enumerate(rows, start=1):
+    for place, (row, incident, only_a_report) in enumerate(rows, start=1):
         nth = f"{place:02}"
         samples.append(("lawc_healer_recent_id", (nth, row.source_key, incident or "none"), row.id))
         samples += [
             ("lawc_healer_recent", (nth, figure), value)
-            for figure, value in _figures(row, now, stale)
+            for figure, value in _figures(row, now, stale, only_a_report)
         ]
     figures.show(samples, now.timestamp())

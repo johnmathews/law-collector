@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from prometheus_client import REGISTRY, CollectorRegistry
 from sqlalchemy import func, select
 
-from lawc.collectors.base import DocRef, NoFetchState
+from lawc.collectors.base import DocRef, NoFetchState, SourceHttp
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import FetchState, Run
 from lawc.fetch.metrics import FetchMetrics
@@ -130,6 +130,8 @@ async def test_a_document_unavailable_names_its_own_stage(toy: RegisteredSource)
     ref = DocRef(native_id="A", url="https://toy.example.test/docs/A.json")
 
     class Unavailable:
+        http = SourceHttp.offline()
+
         async def fetch(self, ref: DocRef) -> None:
             raise DocumentUnavailableError("snapshot_missing", "no stored file")
 

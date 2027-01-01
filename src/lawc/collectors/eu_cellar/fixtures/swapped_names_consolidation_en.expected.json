@@ -121,6 +121,7 @@
         "32015R1114"
       ],
       "schema_file": "formex-05.51-20130501",
+      "deleted": {},
       "consolidation_period": {
         "start": "20150730",
         "end": "99999999"
@@ -186,7 +187,7 @@
       "path": "anx_1",
       "number": "1",
       "heading": "ANNEX",
-      "text": "Identification number of the additive | Name of the holder of authorisation | Additive | Composition, chemical formula, description, analytical method | Species or category of animal | Maximum age | Minimum content | Maximum content | Other provisions | End of period of authorisation\nmg/kg of complete feedingstuff with a moisture content of 12 %\nCategory of nutritional additives. Functional group: amino acids and their salts and analogues\n3c370 | - | L-valine | Additive composition: L-valine with a purity of at least of 98 % (on dry matter) produced by Escherichia coli (K-12 AG314) FERM ABP-10640 Characterisation of the active substance: L-valine (C5H11NO2) Analytical method: Community method for the determination of amino acids (Commission Regulation (EC) No 152/2009) | All species | - | - | - | The moisture content shall be indicated. Where voluntary declaration of the additive is made on the labelling of feed materials and compound feed, the following shall be included: name and identification number of the additive, added amount of the additive. | 3 June 2019\nnote 1: OJ L 54, 26.2.2009, p. 1."
+      "text": "Identification number of the additive | Name of the holder of authorisation | Additive | Composition, chemical formula, description, analytical method | Species or category of animal | Maximum age | Minimum content | Maximum content | Other provisions | End of period of authorisation\n| | | | | | mg/kg of complete feedingstuff with a moisture content of 12 %\nCategory of nutritional additives. Functional group: amino acids and their salts and analogues\n3c370 | - | L-valine | Additive composition: L-valine with a purity of at least of 98 % (on dry matter) produced by Escherichia coli (K-12 AG314) FERM ABP-10640 Characterisation of the active substance: L-valine (C5H11NO2) Analytical method: Community method for the determination of amino acids (Commission Regulation (EC) No 152/2009) | All species | - | - | - | The moisture content shall be indicated. | 3 June 2019\nnote 1: OJ L 54, 26.2.2009, p. 1."
     }
   ],
   "unstated": [

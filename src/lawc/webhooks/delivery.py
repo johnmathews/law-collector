@@ -62,6 +62,7 @@ from lawc.db.models.webhooks import (
     WebhookAttempt,
     WebhookDelivery,
 )
+from lawc.product import PRODUCT
 from lawc.webhooks.dispatch import Defer, served_events
 from lawc.webhooks.metrics import (
     ATTEMPTS,
@@ -96,6 +97,7 @@ MAX_RETRY_AFTER = timedelta(hours=24)
 # timeout (at most 30 seconds).
 LEASE = timedelta(minutes=2)
 CONNECT_TIMEOUT_SECONDS = 5.0
+# An identifier, not the product's name: receivers may filter their traffic on it.
 USER_AGENT = f"law-collector-webhooks/{__version__}"
 # The breaker: after this many failed requests in a row a watch is paused, first for
 # BREAKER_FIRST_PAUSE, doubling with each further failure up to BREAKER_MAX_PAUSE (each
@@ -317,11 +319,11 @@ async def _claim(runtime: WebhookRuntime, delivery_id: int) -> _ClaimResult:
                 now,
                 reason=(
                     f"All {MAX_ATTEMPTS} attempts were used; the last did not finish "
-                    "(law-collector stopped while sending it)."
+                    f"({PRODUCT} stopped while sending it)."
                 ),
                 disabled_because=(
                     f"none of the {MAX_ATTEMPTS} attempts of delivery {delivery.id} to "
-                    f"{watch.url} succeeded (the last did not finish: law-collector stopped "
+                    f"{watch.url} succeeded (the last did not finish: {PRODUCT} stopped "
                     "while sending it)."
                 ),
             )
@@ -397,7 +399,7 @@ async def _send(runtime: WebhookRuntime, claim: _Claim) -> _Sent:
             },
         )
         error = (
-            f"law-collector could not make this request because of an unexpected error on "
+            f"{PRODUCT} could not make this request because of an unexpected error on "
             f"its own side ({name}), not because of the receiver."
         )
         return _Sent("failed", None, error, elapsed(), timestamp, attempted_at)
@@ -480,7 +482,7 @@ async def _attempt(
             )
         return _Sent("failed", None, error, elapsed(), timestamp, attempted_at)
     except httpx2.HTTPError as failure:
-        error = f"law-collector could not connect to or talk to {host} ({type(failure).__name__})."
+        error = f"{PRODUCT} could not connect to or talk to {host} ({type(failure).__name__})."
         return _Sent("failed", None, error, elapsed(), timestamp, attempted_at)
 
     code = response.status_code
@@ -490,12 +492,12 @@ async def _attempt(
     if 300 <= code < 400:
         location = _short(response.headers.get("location", "(none given)"))
         error = (
-            f"The receiver answered HTTP {code}, a redirect to {location}; law-collector does "
+            f"The receiver answered HTTP {code}, a redirect to {location}; {PRODUCT} does "
             "not follow redirects. Update the watch's URL to the final address."
         )
         return _Sent("failed", code, error, duration, timestamp, attempted_at)
     if code == 410:
-        error = "The receiver answered HTTP 410 Gone, which asks law-collector to stop sending."
+        error = f"The receiver answered HTTP 410 Gone, which asks {PRODUCT} to stop sending."
         return _Sent("failed", code, error, duration, timestamp, attempted_at, gone=True)
     error = f"The receiver answered HTTP {code}."
     return _Sent(
@@ -599,7 +601,7 @@ async def _record(runtime: WebhookRuntime, claim: _Claim, sent: _Sent) -> Attemp
                     watch,
                     now,
                     f"Disabled on {day}: {watch.url} answered 410 Gone, which asks "
-                    "law-collector to stop sending. Create a new watch to start again.",
+                    f"{PRODUCT} to stop sending. Create a new watch to start again.",
                     "gone",
                 )
                 await cancel_pending(

@@ -6,15 +6,20 @@ The annotation rules come from the home server's own alerting (its grafana-alert
 unguarded `$values.A.Value` sends the raw template text to the phone.
 """
 
+import base64
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 from prometheus_client import CollectorRegistry, Gauge
+from pydantic import SecretStr
 
+from lawc.collectors.registry import Registry
 from lawc.config import Settings
+from lawc.fetch import HostPolicy
 from lawc.healer.metrics import OUTCOME_CODES, READ
 from lawc.healer.metrics import STATES as AGENT_STATES
 from lawc.health import HealthMetrics
@@ -23,6 +28,7 @@ from lawc.runs import rates_metrics
 from lawc.runs.machine_metrics import READ as READ_OF_THE_MACHINE
 from lawc.runs.rates_metrics import LONG_PAUSE_SECONDS
 from lawc.runs.source_metrics import (
+    ALERTED,
     KIND_CODES,
     METRICS,
     PUBLISHED_BEFORE,
@@ -39,6 +45,7 @@ ALERTS = GRAFANA / "alerts"
 DASHBOARDS = GRAFANA / "dashboards"
 HEALTH_DOC = ROOT / "docs" / "health.md"
 METRIC = re.compile(r"\blawc_[a-z0-9_]*[a-z0-9]")
+LAST_RESORT = "lawc_source_copies_since_timestamp_seconds"
 # The home server's Prometheus adds these to every series. A metric's own label of the same
 # name arrives as `exported_<name>`, so `by (host)` groups by the server.
 SCRAPE_LABELS = {"host", "hostname", "instance", "job", "role"}
@@ -49,7 +56,15 @@ REQUIRED_RULES = {
     "law-collector: portal asked for a long pause",
     "law-collector: trial of a rate finished",
     "law-collector: portals not read",
+    "law-collector: portal key ends soon",
+    "law-collector: daily copy missed",
     "law-collector: run quarantined",
+    "law-collector: known documents missing",
+    "law-collector: nothing found for three weekdays",
+    "law-collector: start stands still",
+    "law-collector: moved on without documents",
+    "law-collector: published without documents",
+    "law-collector: web page in place of a document",
     "law-collector: incident unhealed",
     "law-collector: agent budget exhausted",
     "law-collector: repair agent at half of its month's money",
@@ -183,16 +198,24 @@ def test_the_closed_portal_alert_reads_both_names_of_the_label(labels: dict[str,
     assert labels["portal"] == "portal.example"
 
 
-@pytest.mark.parametrize("uid", ["lawc-fetch-long-pause", "lawc-fetch-trial-result"])
+@pytest.mark.parametrize(
+    "uid", ["lawc-fetch-long-pause", "lawc-fetch-trial-result", "lawc-fetch-key-ends"]
+)
 def test_a_missed_reading_does_not_send_a_message_twice(uid: str) -> None:
     """Prometheus drops a series at a failed scrape, and the worker restarts at a deploy."""
     (rule,) = [r for r in _rules() if r["uid"] == uid]
     [query] = _queries(rule)
-    assert re.search(r"\(max_over_time\(lawc_fetch_\w+\[10m\]\)\)$", query)
+    assert re.search(r"\(max_over_time\(lawc_fetch_\w+\[10m\]\)\)( - time\(\)\) / 86400)?$", query)
 
 
 @pytest.mark.parametrize(
-    "uid", ["lawc-fetch-host-closed", "lawc-fetch-long-pause", "lawc-fetch-trial-result"]
+    "uid",
+    [
+        "lawc-fetch-host-closed",
+        "lawc-fetch-long-pause",
+        "lawc-fetch-trial-result",
+        "lawc-fetch-key-ends",
+    ],
 )
 def test_each_portal_has_a_push_of_its_own(uid: str) -> None:
     """Pushover cuts a message at 1,024 characters, and with it the last portals' commands."""
@@ -220,6 +243,95 @@ def test_the_long_pause_alert_starts_where_a_run_stops_waiting() -> None:
     [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
     [condition] = threshold["conditions"]
     assert condition["evaluator"] == {"params": [LONG_PAUSE_SECONDS], "type": "gt"}
+
+
+@pytest.mark.parametrize(
+    ("days", "fires"), [(15, False), (14.01, False), (13.99, True), (13, True), (-2, True)]
+)
+def test_the_key_alert_fires_from_14_days_before_the_end(days: float, fires: bool) -> None:
+    """With the reading that the worker makes of a made-up key, and the rule's own numbers."""
+    now = time.time()
+    claims = json.dumps({"exp": now + days * 86400}).encode()
+    key = f"x.{base64.urlsafe_b64encode(claims).decode().rstrip('=')}.x"
+    policy = HostPolicy(accept="*/*", bearer_setting="uk_fca_handbook_api_key")
+    settings = Settings(_env_file=None, uk_fca_handbook_api_key=SecretStr(key))
+    try:
+        rates_metrics.show_key_ends({"api.example.test": policy}, settings)
+        [sample] = next(iter(rates_metrics.KEY_END.collect())).samples
+    finally:
+        rates_metrics.KEY_END.clear()
+    (rule,) = [r for r in _rules() if r["uid"] == "lawc-fetch-key-ends"]
+    [query] = _queries(rule)
+    inner = f"max by (portal, setting, ends) (max_over_time({sample.name}[10m]))"
+    assert query == f"({inner} - time()) / 86400"
+    assert set(sample.labels) == {"portal", "setting", "ends"}
+    left = (sample.value - now) / 86400
+    [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
+    [condition] = threshold["conditions"]
+    assert condition["evaluator"] == {"params": [14], "type": "lt"}
+    assert (left < condition["evaluator"]["params"][0]) is fires
+
+
+def _hours_without_a_copy(last: float | None, since: float | None, now: float) -> float | None:
+    """What the query of the rule gives for one source: `last or since`, in hours."""
+    shown = last if last is not None else since
+    return None if shown is None else (now - shown) / 3600
+
+
+@pytest.mark.parametrize(
+    ("last", "since", "fires"),
+    [
+        (25.0, None, False),  # today's copy is an hour late: the worker still tries
+        (31.0, None, True),  # one day was missed
+        (None, 20.0, False),  # a first copy that takes a day
+        (None, 31.0, True),  # and one that never comes
+        (None, None, False),  # a source that publishes, or never ran
+    ],
+)
+def test_the_copy_alert_fires_after_one_missed_day(
+    last: float | None, since: float | None, fires: bool
+) -> None:
+    """`test_source_metrics.py` shows that the worker gives these figures from the tables."""
+    (rule,) = [r for r in _rules() if r["uid"] == "lawc-source-copy-missed"]
+    [query] = _queries(rule)
+    figures = ("lawc_source_last_copy_timestamp_seconds", LAST_RESORT)
+    either = " or ".join(f"max by (source) (max_over_time({name}[10m]))" for name in figures)
+    assert query == f"(time() - ({either})) / 3600"
+    [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
+    [condition] = threshold["conditions"]
+    assert condition["evaluator"] == {"params": [30], "type": "gt"}
+    now = 1_800_000_000.0
+    hours = _hours_without_a_copy(
+        None if last is None else now - last * 3600,
+        None if since is None else now - since * 3600,
+        now,
+    )
+    assert (hours is not None and hours > condition["evaluator"]["params"][0]) is fires
+    # Without a figure there is no source that keeps copies, which is no problem.
+    assert (rule["noDataState"], rule["execErrState"]) == ("OK", "KeepLast")
+    # A daily run comes every 24 hours and the worker's own tries end within one, so a copy that
+    # was missed shows the same day, and one that is only late does not.
+    assert 24 + 1 < condition["evaluator"]["params"][0] < 48
+
+
+def test_the_copy_alert_says_what_is_lost_and_what_to_do() -> None:
+    (rule,) = [r for r in _rules() if r["uid"] == "lawc-source-copy-missed"]
+    summary = rule["annotations"]["summary"]
+    assert "{{ $labels.source }}" in summary
+    assert "lost" in summary
+    assert "`lawc run {{ $labels.source }}`" in summary
+    assert "docs/operations.md section 2.4" in rule["annotations"]["description"]
+    assert rule["notification_settings"]["group_by"] == ["grafana_folder", "alertname", "source"]
+
+
+def test_a_source_that_is_only_copied_is_never_called_late_or_without_a_run() -> None:
+    """Its state stays `none`, and its runs label does not begin with "daily"."""
+    for file in (EVERY, ONE):
+        for panel in _panels(file):
+            assert "no run yet" not in json.dumps(panel), panel["title"]
+    [target] = _panel("What needs a look")["targets"]
+    assert "copied" not in target["expr"]
+    assert re.fullmatch("daily.*", "copied at 06:30") is None
 
 
 def test_every_rule_queries_one_prometheus_data_source() -> None:
@@ -459,10 +571,53 @@ def _shown(panel: dict[str, Any], column: str) -> dict[str, str]:
     return {value: said["text"] for m in mappings for value, said in m["options"].items()}
 
 
-def test_no_alert_reads_the_figures_of_every_source() -> None:
-    """They also exist for a source without a schedule, which would alert for nothing."""
+def test_an_alert_reads_only_figures_of_sources_with_a_schedule() -> None:
+    """The others exist for every source: one without a schedule would alert for nothing."""
     read = {name for rule in _rules() for q in _queries(rule) for name in METRIC.findall(q)}
-    assert not read & set(METRICS)
+    assert read & set(METRICS) == set(ALERTED)
+
+
+@pytest.mark.parametrize(
+    ("title", "metric", "limit"),
+    [
+        ("known documents missing", "lawc_source_lacking", 0),
+        ("nothing found for three weekdays", "lawc_source_empty_weekdays", 2),
+        ("start stands still", "lawc_source_start_timestamp_seconds", 14),
+        ("moved on without documents", "lawc_source_never_came_back", 0),
+        ("published without documents", "lawc_source_new_failures", 0),
+        ("web page in place of a document", "lawc_health_run_web_pages", 0),
+        ("text differs from its file", "lawc_source_differing_texts", 0),
+        ("texts could not be compared", "lawc_source_uncompared_texts", 0),
+        ("unknown names in the files", "lawc_source_unknown_names", 0),
+    ],
+)
+def test_the_alerts_about_a_sources_lists(title: str, metric: str, limit: int) -> None:
+    (rule,) = [r for r in _rules() if r["title"] == f"law-collector: {title}"]
+    [query] = _queries(rule)
+    # Ten minutes back, so that a deploy or a missed reading does not send a message twice.
+    assert f"max_over_time({metric}[10m])" in query
+    [threshold] = [d["model"] for d in rule["data"] if d["model"].get("type") == "threshold"]
+    assert threshold["conditions"][0]["evaluator"] == {"params": [limit], "type": "gt"}
+    # A figure that falls only when a text is settled says nothing when it is away: the alert stays
+    # as it was, and the daily email does not call it resolved.
+    settled = {
+        "text differs from its file",
+        "texts could not be compared",
+        "unknown names in the files",
+    }
+    assert rule["noDataState"] == ("KeepLast" if title in settled else "OK")
+    assert "{{ $labels.source }}" in rule["annotations"]["summary"]
+
+
+def test_the_start_alert_comes_well_before_a_dutch_source_loses_days() -> None:
+    """Its event files reach 31 days back, and a run reads two days before the start."""
+    (rule,) = [r for r in _rules() if r["title"] == "law-collector: start stands still"]
+    [query] = _queries(rule)
+    assert query.endswith("/ 86400")  # in days
+    for key in ("nl_bwb", "nl_op"):
+        source = Registry.discover().get(key)
+        overlap = source.config.schedule.overlap_hours / 24
+        assert 14 + overlap < 31 - 7, key
 
 
 def test_every_figure_of_the_sources_is_documented_and_read_by_a_panel() -> None:
@@ -854,3 +1009,9 @@ def test_the_alert_at_half_of_the_cap_comes_once() -> None:
     assert rule["notification_settings"]["repeat_interval"] == "1d"
     assert rule["notification_settings"]["group_by"] == ["grafana_folder", "alertname"]
     assert rule["noDataState"] == "OK"
+
+
+def test_the_web_page_alert_names_every_place_where_a_run_keeps_its_address() -> None:
+    [rule] = [r for r in _rules() if r["title"].endswith("web page in place of a document")]
+    for place in ("error", "failed_documents", "look_back.failed_documents", "look_back.error"):
+        assert place in rule["annotations"]["summary"]

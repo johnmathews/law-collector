@@ -87,8 +87,10 @@ volume_max = 5000
 required_fields = ["work.type", "expression.title", "provisions", "provisions.text"]
 change_threshold = 0.02
 
+# Customers read this name, in every answer and in the guides. What is still open about the
+# licence is in docs/sources/eu-cellar.md.
 [licence]
-name = "Commission Decision 2011/833/EU on the reuse of Commission documents (commercial reuse with attribution); EUR-Lex reuse exceptions unconfirmed (F11)"
+name = "Commission Decision 2011/833/EU on the reuse of Commission documents (commercial reuse with attribution)"
 url = "http://data.europa.eu/eli/dec/2011/833/oj"
 attribution = "© European Union, https://eur-lex.europa.eu (source: Publications Office of the European Union, CELLAR)"
 takedown = "CELLAR has no withdrawal signal the collector trusts: a delete notification is counted, never applied; the owner takes a work down with lawc.pipeline.takedown."

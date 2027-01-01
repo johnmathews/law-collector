@@ -38,6 +38,7 @@ SCALAR_DIR = STATIC_DIR / "scalar" / SCALAR_VERSION
 PUBLIC = {
     "/",
     "/how-it-works",
+    "/updates",
     "/healthz",
     "/readyz",
     "/metrics",

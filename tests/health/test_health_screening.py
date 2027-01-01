@@ -35,7 +35,7 @@ REJECTED: dict[Check, tuple[dict[str, Any], dict[str, Any]]] = {
         {"fetched": 70, "parsed": 70, "failed": 30},
         {"documents": 70, "outcomes": {"ok": 71, "error": 30}, "failures": {"fetch": 30}},
     ),
-    Check.VOLUME: ({"volume": 40}, {"documents": 40}),
+    Check.VOLUME: ({"volume": 40, "volume_min": 60}, {"documents": 40}),
 }
 
 
@@ -60,7 +60,7 @@ def test_screening_keeps_the_order_and_names_every_failed_check(
     make_review: "MakeReview", make_stats: "MakeStats"
 ) -> None:
     drifted = make_stats(documents=40, schema_drift={"toy-3": 40}, blank={"provisions": 40})
-    review = make_review(volume=40, stats=drifted)
+    review = make_review(volume=40, volume_min=60, stats=drifted)
     early = screen(_screening(review), BASELINE)
     assert early is not None
     assert early.verdict == assess(review, BASELINE).verdict

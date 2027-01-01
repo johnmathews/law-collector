@@ -57,6 +57,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from lawc import __version__
 from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.config import Settings
+from lawc.digest.jobs import DIGEST_QUEUE, DigestFactory, restore_last_sent
+from lawc.digest.service import DigestService
 from lawc.fetch import HostPolicy
 from lawc.healer.incidents import IncidentTracker
 from lawc.healer.metrics import AGENT, show_agent
@@ -75,7 +77,7 @@ from lawc.runs.jobs import (
 )
 from lawc.runs.machine_metrics import MACHINE, show_machine
 from lawc.runs.rates import policies_by_host
-from lawc.runs.rates_metrics import PORTALS_READ, show_closed, show_pace
+from lawc.runs.rates_metrics import PORTALS_READ, show_closed, show_key_ends, show_pace
 from lawc.runs.service import RunEnvironment
 from lawc.runs.source_metrics import (
     DOCUMENT_COUNTS,
@@ -146,11 +148,27 @@ def queue_workers(settings: Settings) -> list[dict[str, Any]]:
         {"name": "webhook-dispatch", "queues": [DISPATCH_QUEUE], "concurrency": 1},
         {"name": "healer-triage", "queues": [TRIAGE_QUEUE], "concurrency": 1},
         {"name": "healer", "queues": [HEAL_QUEUE], "concurrency": 1},
+        {"name": "digest", "queues": [DIGEST_QUEUE], "concurrency": 1},
     ]
     for options in workers:
         # After this, procrastinate cancels the jobs still in hand (reason: shutdown).
         options["shutdown_graceful_timeout"] = settings.worker_shutdown_grace_seconds
     return workers
+
+
+def daily_email(
+    settings: Settings, sessions: async_sessionmaker[AsyncSession], registry: Registry
+) -> DigestFactory | None:
+    """What sends the daily email, or None when its settings are not complete. Some without the
+    others is a mistake, so the log names what is missing; the worker collects all the same."""
+    if not settings.digest_configured:
+        missing = settings.digest_missing
+        some = bool(settings.digest_grafana_url) or len(missing) < 3
+        level = logging.WARNING if some else logging.INFO  # none at all: it is switched off
+        log.log(level, "no daily email is sent: %s not set", ", ".join(missing))
+        return None
+    service = DigestService(settings, sessions, registry)
+    return lambda: service
 
 
 async def sweep_lost_sessions(tracker: IncidentTracker) -> None:
@@ -546,6 +564,7 @@ async def run_worker(
         ),
         healer=lambda: healer,
         maintenance=Maintenance(settings=settings, sessions=environment.session_factory),
+        digest=daily_email(settings, environment.session_factory, registry),
         schedule_sources=schedule_sources,
     )
     for what in ("closed", "pace"):  # nothing read yet, also while it waits for Postgres
@@ -554,7 +573,10 @@ async def run_worker(
     DOCUMENT_COUNTS.show([], read_at=0)
     AGENT.show([], read_at=0)
     MACHINE.show([], read_at=0)
-    show_facts(registry)  # from the settings, so also while the database is away
+    # Both from the settings, so also while the database is away.
+    show_facts(registry)
+    policies = policies_by_host(registry)
+    show_key_ends(policies, settings)
     server = start_metrics_server(settings.metrics_port)
     try:
         log.info(
@@ -576,10 +598,12 @@ async def run_worker(
         await wait_for_queue_schema(conninfo_from_url(settings.database_url))
         await sweep_lost_sessions(healer.tracker)
         await refresh_incident_metrics(healer.tracker)
-        enabled = [source.key for source in registry.enabled()]
+        # Those whose daily runs publish: of any other the age of a verdict says nothing.
+        enabled = [s.key for s in registry.enabled() if not s.config.collect_only]
         await restore_last_good_gauges(environment.session_factory, enabled)
         await restore_verdict_gauges(environment.session_factory, enabled)
-        policies = policies_by_host(registry)
+        if settings.digest_configured:
+            await restore_last_sent(environment.session_factory)
         async with (
             health_shown(environment.session_factory, enabled),
             portals_shown(environment.session_factory, policies),

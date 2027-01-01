@@ -3,7 +3,7 @@
 `assess` is pure: given a run, its change summary, a baseline and the limits, it composes
 five rules with W6's `first_verdict`, and the first that objects decides:
 
-1. `blocked`: a fetch was refused by a WAF, a bot challenge or a 403 -> `blocked`;
+1. `blocked`: a portal refused a request (`lawc.fetch.classify.REFUSED_BY`) -> `blocked`;
 2. W6's `completion_rule`: the run did not succeed -> `quarantined`;
 3. the health checks (schema drift, parse failures, null rates, fetch failures, low
    volume), as one rule -> `quarantined`, naming every check that failed;
@@ -18,12 +18,14 @@ exactly when `hold_rule` says so and no earlier rule objects.
 """
 
 import calendar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Self
 
 from lawc.config import Settings, get_settings
 from lawc.db.models import RunKind, RunVerdict
+from lawc.fetch.classify import REFUSED_BY
+from lawc.health.known_again import described, marks
 from lawc.health.signals import Baseline, Signals, VolumeBasis, VolumeSignal, measure
 from lawc.health.thresholds import HealthThresholds
 from lawc.pipeline.verdicts import (
@@ -103,6 +105,8 @@ class Assessment:
     signals: Signals
     findings: tuple[Finding, ...]
     causes: tuple[Finding, ...]
+    weekday: int | None = None
+    """The run's, in the source's timezone (0 is Monday)."""
 
 
 # --- the health checks -------------------------------------------------------------- #
@@ -113,14 +117,20 @@ def _blocked(signals: Signals) -> list[Finding]:
     if not count:
         return []
     requests = "request" if count == 1 else "requests"
+    what, host = f"({signals.refusal})", signals.closed_host or "HOST"
+    if signals.refusal is None:
+        what = (
+            f"({REFUSED_BY}), or its portal was closed already (`lawc rates` shows by whom and why)"
+        )
     return [
         Finding(
             Check.BLOCKED,
             RunVerdict.BLOCKED,
-            f"the source refused {count} {requests} (a WAF, a bot challenge or HTTP 403), or "
-            "its portal was closed already (`lawc rates` shows by whom and why), so the run is "
-            "incomplete and nothing is published. No process asks that portal until the owner "
-            "opens it (docs/operations.md section 2.1). Never work around a block",
+            f"the source refused {count} {requests} {what}, so the run is incomplete and nothing "
+            "is published. No process asks that portal until the owner opens it: first look at "
+            f"the page that it sent (`lawc rates show {host}` gives the address), then "
+            f"`lawc rates open {host} --rate N --by WHO --why WHY` (docs/operations.md section "
+            "2.1). Never work around a block",
         )
     ]
 
@@ -137,27 +147,14 @@ def _thin(volume: VolumeSignal, baseline: Baseline, thresholds: HealthThresholds
     )
 
 
-def _volume(
-    review: RunScreening, signals: Signals, baseline: Baseline, thresholds: HealthThresholds
-) -> list[Finding]:
+def _volume(review: RunScreening, signals: Signals) -> list[Finding]:
+    """Only `source.toml` says how few documents are too few. A comparison with earlier days
+    cannot: it stopped ordinary quiet days, and let half a day pass (docs/health.md §4)."""
     volume = signals.volume
     key = review.run.source_key
-    if volume.basis is VolumeBasis.BAND and volume.volume < volume.band[0]:
-        reason = (
-            f"volume {volume.volume} is below {key}'s volume_min of {volume.band[0]} "
-            f"({_thin(volume, baseline, thresholds)})"
-        )
-        return [Finding(Check.VOLUME, RunVerdict.QUARANTINED, reason)]
-    if volume.basis is not VolumeBasis.BASELINE or volume.median is None:
+    if volume.basis is VolumeBasis.SKIPPED or volume.volume >= volume.band[0]:
         return []
-    score = volume.score if volume.score is not None else 0.0
-    if volume.volume >= thresholds.volume_min_ratio * volume.median or score > -thresholds.volume_z:
-        return []
-    reason = (
-        f"volume {volume.volume} is below {thresholds.volume_min_ratio:.0%} of the median "
-        f"{volume.median:g} of the last {volume.samples} {_weekday(baseline)} runs (robust "
-        f"score {score:.1f}, limit -{thresholds.volume_z:g})"
-    )
+    reason = f"volume {volume.volume} is below {key}'s volume_min of {volume.band[0]}"
     return [Finding(Check.VOLUME, RunVerdict.QUARANTINED, reason)]
 
 
@@ -177,7 +174,9 @@ def _health(
                 f"source.toml does not list: {versions}",
             )
         )
-    if signals.parse_failure_rate > thresholds.parse_failure_rate_max:
+    if signals.parse_failure_rate > thresholds.parse_failure_rate_max and (
+        review.run.kind is RunKind.BACKFILL or not signals.few_unreadable
+    ):
         found.append(
             Finding(
                 Check.PARSE_FAILURES,
@@ -199,17 +198,18 @@ def _health(
             )
     if signals.fetch_failure_rate > thresholds.fetch_failure_rate_max:
         outcomes = ", ".join(f"{name} {count}" for name, count in sorted(signals.outcomes.items()))
+        often = f", most often: {signals.fetch_reason}" if signals.fetch_reason else ""
         found.append(
             Finding(
                 Check.FETCH_FAILURES,
                 quarantine,
                 f"{signals.fetch_failures} of {signals.fetch_attempts} documents could not be "
                 f"fetched ({signals.fetch_failure_rate:.0%}, limit "
-                f"{thresholds.fetch_failure_rate_max:.0%}), with fetch outcomes {outcomes}",
+                f"{thresholds.fetch_failure_rate_max:.0%}), with fetch outcomes {outcomes}{often}",
                 transient=signals.transient,
             )
         )
-    found += _volume(review, signals, baseline, thresholds)
+    found += _volume(review, signals)
     return found
 
 
@@ -271,8 +271,20 @@ def _publishable(
     return Verdict(
         RunVerdict.PUBLISHABLE,
         f"the run passed its health checks ({_volume_note(review, signals, baseline, thresholds)}"
-        f"); {_share(review)}, within the change threshold of {threshold:.0%}",
+        f"); {_share(review)}, within the change threshold of {threshold:.0%}{_refused(signals)}",
     )
+
+
+def _refused(signals: Signals) -> str:
+    """How many documents a published run leaves out, for the end of its reason, and the web
+    pages that came in place of one: a page is no document, and can come back each day."""
+    counts = ((signals.fetch_failures, "fetched"), (signals.parse_failures, "read"))
+    parts = [f"{count} could not be {what}" for count, what in counts if count]
+    left_out = f"; documents left out: {' and '.join(parts)}" if parts else ""
+    if not (pages := signals.web_pages):
+        return left_out
+    came = f"{pages} web {'page' if pages == 1 else 'pages'} in place of a document or a list"
+    return f"{left_out}; {came}" + (f", such as: {signals.web_page}" if signals.web_page else "")
 
 
 def _as_finding(check: Check, verdict: Verdict | None, *, transient: bool = False) -> list[Finding]:
@@ -309,7 +321,7 @@ def _rejecting(
 ) -> list[tuple[ScreeningRule, list[Finding]]]:
     """Rules 1 to 3, in order, each with its findings: those that need no change summary."""
     blocked = _blocked(signals)
-    passing = signals.transient or signals.stop_is_passing
+    passing = signals.failed_in_passing or signals.stop_is_passing
     completion = _as_finding(Check.COMPLETION, completion_rule(review), transient=passing)
     health = _health(review, signals, baseline, thresholds)
     return [
@@ -369,9 +381,11 @@ def assess(
         verdict = _publishable(review, signals, baseline, thresholds)
     else:
         causes = next(found for rule, found in rules if rule(review) == verdict)
+    short = marks(review.run, baseline.known, thresholds)
     return Assessment(
-        verdict=verdict,
+        verdict=replace(verdict, reason=verdict.reason + described(short), marks=short),
         signals=signals,
         findings=tuple(finding for _, found in rules for finding in found),
         causes=tuple(causes),
+        weekday=baseline.weekday,
     )

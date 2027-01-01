@@ -1,6 +1,6 @@
 # Onboarding a new source
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([the eu_cellar source-config pins](../../tests/collectors/eu_cellar/test_cellar_source_config.py)); 2026-12-27 ([the window rule](../../tests/runs/test_run_service.py), [the scaffold test](../../tests/collectors/test_scaffold.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins); the M1 collectors (W7 to W9) are built and each passes the contract suite. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2026-12-31 (§5: [the start](../../tests/health/test_health_short_runs.py)); 2026-12-30 ([the eu_cellar source-config pins](../../tests/collectors/eu_cellar/test_cellar_source_config.py)); 2026-12-27 ([the window rule](../../tests/runs/test_run_service.py), [the scaffold test](../../tests/collectors/test_scaffold.py), [the nl_bwb](../../tests/collectors/nl_bwb/test_bwb_source_config.py) and [nl_op](../../tests/collectors/nl_op/test_op_source_config.py) source-config pins). **Supersedes:** none.
 
 > Purpose
 >
@@ -18,11 +18,15 @@
 Settle these first. A portal that fails here is not onboarded, however good its data.
 
 1. **Find the official machine interface:** an API, a bulk download, a change feed or
-   a SPARQL endpoint. Collectors use official interfaces only
-   ([ADR-0005](../adr/0005-httpx-fetch-layer-official-apis.md)).
+   a SPARQL endpoint. The official interface comes first. Web pages are a fallback for a
+   portal with no interface or an inconsistent one, under
+   [ADR-0022](../adr/0022-web-pages-as-a-fallback.md). No code for a page route exists yet
+   ([issue #154](https://github.com/johnmathews/law-collector/issues/154)).
 2. **Probe the HTML site once with a plain client** and record what comes back. A
    bot challenge there (as on EUR-Lex and wetten.overheid.nl) rules out any HTML
-   fallback.
+   fallback. An answer without a challenge is no licence to read the pages: that takes
+   the conditions of [ADR-0022](../adr/0022-web-pages-as-a-fallback.md) and a person's
+   decision.
 3. **Read `robots.txt` on every API host,** and the portal's terms of use.
 4. **Find the reuse licence** and confirm that it allows commercial resale. Record
    the attribution text the licence requires.
@@ -131,9 +135,12 @@ The 28-day baseline takes over once the source has history.
      re-read finished and published: for nl_op, runs 26 to 29; for eu_cellar, run 43, which
      read the 415 failures of run 7's window again
      ([eu_cellar §4.6](eu-cellar.md#46-the-backfill-and-the-switch-on-w74)).
+   - Enable it only once that run is published. A held or quarantined first run leaves no start: the first
+     daily run then reads only `initial_lookback_days`, and nothing says what the hand run had listed.
    - After a backfill, give the hand run `--since` the backfill's last day. The first
      scheduled run reads from the last publishable run on the primary route, backfills
-     excluded, less `overlap_hours`; with none, from the first one on any other route. With
+     excluded, less `overlap_hours`; with none, or after a hand run that found nothing, from the
+     `since` of the source's first run. With
      no such run at all it reads only `initial_lookback_days`, and what changed in between
      is never collected. nl_op's catch-up run 32 (`event-files`) was that anchor
      ([nl_op §4.1](nl-op.md#41-the-backfill-and-the-switch-on)), and eu_cellar's was

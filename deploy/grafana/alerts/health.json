@@ -160,7 +160,7 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: the source refused law-collector's requests in its latest run (a WAF, a bot challenge or HTTP 403), or its portal was closed already, so nothing was published. Never work around it: read the run's verdict_reason. `lawc rates` shows the closed portal, and only the owner opens it",
+            "summary": "{{ $labels.source }}: the source refused law-collector's requests in its latest run (a bot check, a login page, or HTTP 401, 402 or 403), or its portal was closed already, so nothing was published. Never work around it: read the run's verdict_reason and look at the page that the portal sent. `lawc rates show HOST` gives its address. Only the owner opens the portal again, with `lawc rates open`",
             "description": "lawc_health_run_verdict is 1 for the verdict of the source's latest judged run. Fires while that verdict is blocked, and resolves when a later run is not. No process asks the portal until `lawc rates open`, so the next scheduled run does not clear this by itself. law-collector docs/operations.md section 2.1 and docs/health.md sections 3 and 6."
           },
           "notification_settings": {
@@ -240,7 +240,7 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.portal }}: law-collector sends this portal no request any more, after a bot check, a 403 or `lawc rates close`. Never work around it. `lawc rates` says why; only the owner opens it again, with `lawc rates open`",
+            "summary": "{{ $labels.portal }}: law-collector sends this portal no request any more, after a bot check, a login page, HTTP 401, 402 or 403, or `lawc rates close`. Never work around it. `lawc rates` says why. A person looks at the page first; then only the owner opens the portal again, with `lawc rates open`",
             "description": "lawc_fetch_host_closed is 1 while the portal is closed in fetch_host. The worker reads it every 30 seconds, so a portal that a backfill container closed shows up too. The query looks ten minutes back, so a deploy does not end the alert; it resolves ten minutes after the portal is opened. Every process stops asking it, and a run that needs it stops as failed. Its collected files stay for --reuse-run. law-collector docs/fetch-layer.md section 3 and docs/operations.md section 2."
           },
           "notification_settings": {
@@ -663,6 +663,856 @@
           }
         },
         {
+          "uid": "lawc-source-lacking",
+          "title": "law-collector: known documents missing",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (max_over_time(lawc_source_lacking[10m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: the source's list lacked {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents that earlier runs had listed, so the run got too little. What it found is published, and nothing is lost: the next run reads the same days again, and a daily run is made once more after three hours",
+            "description": "lawc_source_lacking counts the documents that earlier runs listed in the hours that two runs read and that the latest short run did not. Fires when 20 or more were due and under 80% came back; resolves when a run is whole again. law-collector docs/health.md section 4."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-source-empty-weekdays",
+          "title": "law-collector: nothing found for three weekdays",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (max_over_time(lawc_source_empty_weekdays[10m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        2
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: its runs found nothing on {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} weekdays in a row. In a year of real days that never happened, so look whether the source still answers as it did. The next runs read the same days again",
+            "description": "lawc_source_empty_weekdays counts the weekdays in a row, up to the latest run, on which every published run of the source found no document. In 2026 no source had more than two (EU, Easter Monday and the Tuesday after). law-collector docs/health.md section 4."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-source-start-still",
+          "title": "law-collector: start stands still",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "(time() - max by (source) (max_over_time(lawc_source_start_timestamp_seconds[10m]))) / 86400",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        14
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: for {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} days no run was whole and published, so every run reads all those days again. For nl_bwb and nl_op withdrawals are lost after 29 days: their event files reach 31 days back. Look at the held, quarantined and short runs. A run by hand with a later --since does not move the start",
+            "description": "lawc_source_start_timestamp_seconds is when the run started that the next daily run looks back from. A run that is held, quarantined, empty or short leaves it where it is, and so does a run by hand whose --since is later. law-collector docs/health.md section 4."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-source-moved-on",
+          "title": "law-collector: moved on without documents",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source, days) (max_over_time(lawc_source_never_came_back[10m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents that earlier runs listed did not come back in the lists of {{ $labels.days }} days, so the next run moves on without them. Their ids are in the run's stats, under start_moved. Look whether the source still has them",
+            "description": "lawc_source_never_came_back exists while the run that last moved the source's start did so because its lists had been short on seven days. It resolves at the next whole run, which means nothing more. law-collector docs/health.md section 4."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-source-new-failures",
+          "title": "law-collector: published without documents",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (max_over_time(lawc_source_new_failures[10m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: the latest run published without {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} documents: it could not collect or read them and they had not failed before, or a run that was not published had listed them and they did not come back. Which ones: failed_documents and unpublished in the run's stats",
+            "description": "lawc_source_new_failures counts only documents that the source's published runs since the last whole one had not named, so a document that fails every day sends one message. An id under unpublished did not come back after a held, quarantined or failed run listed it: a document that nobody has, or a published one that may have changed again. The list of such a run can be wrong: look first whether the ids exist. It resolves at the next run without a new failure, which does not mean that the document came. law-collector docs/health.md section 8."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-source-copy-missed",
+          "title": "law-collector: daily copy missed",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "(time() - (max by (source) (max_over_time(lawc_source_last_copy_timestamp_seconds[10m])) or max by (source) (max_over_time(lawc_source_copies_since_timestamp_seconds[10m])))) / 3600",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        30
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: no complete copy for {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} h (limit 30 h). We only keep daily copies of this source, and its portal does not serve an earlier day again: what it changes before the next copy is lost. Today, run `lawc run {{ $labels.source }}`: it goes on from today's run, and says what is missing",
+            "description": "Hours since the source's last complete copy ended (lawc_source_last_copy_timestamp_seconds), or before its first one since its first run started (lawc_source_copies_since_timestamp_seconds). A copy is not complete when a request got no answer, a document failed or the run was cut short. The worker tries an incomplete one again on the same day, three times at most, so this comes after its last try. A first copy that takes more than 30 hours raises it once. It resolves with the next complete copy. law-collector docs/operations.md section 2.4."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-health-web-pages",
+          "title": "law-collector: web page in place of a document",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (max_over_time(lawc_health_run_web_pages[10m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: in its latest run {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} downloads brought a web page in place of a document or a list, such as a notice of maintenance or a page that asks for payment. None is taken as a document. The next runs ask again only for what changed in the days that they read. Look at the page: its address and title are in the run's error, failed_documents, look_back.failed_documents or look_back.error",
+            "description": "lawc_health_run_web_pages counts every web page that came in place of a document or a list in the source's latest judged run, also in its look-back. It resolves at the next run without one. A login page is a refusal: \"source blocked\" and \"portal closed\" speak then. law-collector docs/fetch-layer.md section 4.2 and docs/health.md section 8."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-health-text-differences",
+          "title": "law-collector: text differs from its file",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (max_over_time(lawc_source_differing_texts[10m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "KeepLast",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} published texts do not say the same as the source's file. `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts {{ $labels.source }} --open` names them, shows what differs and gives the official page. Look at each one: our reader has a fault, the comparison is wrong, or the source's file lacks a text that it names (absent_file)",
+            "description": "lawc_source_differing_texts counts the live texts of all published runs whose second reading differs and that are not settled, so it does not end by itself after a day. It resolves when each text is right, which every daily run looks at again, or when a person has said with --right that ours is. law-collector docs/health.md sections 8 and 9."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-health-texts-failed",
+          "title": "law-collector: texts could not be compared",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (max_over_time(lawc_source_uncompared_texts[10m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "KeepLast",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} published texts could not be compared with the source's file, so nobody knows whether they are right. `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts {{ $labels.source }} --open` gives the reason for each",
+            "description": "lawc_source_uncompared_texts counts the live texts of all published runs whose second reading ended with an error and that are not settled. A fault in it never stops a run. It resolves when a later comparison of each text works and finds no difference, or when a person has compared it by hand and said so with --right. law-collector docs/health.md sections 8 and 9."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-health-unknown-names",
+          "title": "law-collector: unknown names in the files",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "max by (source) (max_over_time(lawc_source_unknown_names[10m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "KeepLast",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.source }}: files of published runs have {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} marks or elements that our code does not know. The texts can be right, but look what the names mean: `docker compose -f compose.prod.yml run --rm --name lawc-check-texts worker check-texts {{ $labels.source }} --unknown` gives each one and the first document that has it",
+            "description": "lawc_source_unknown_names counts the kinds of change and the elements, in the files of all published runs, that are not on the lists in second_reading.py. The reader may leave out what they hold. It resolves when the lists have each name: add it when it is known what it means. law-collector docs/health.md sections 8 and 9."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "source"
+            ]
+          }
+        },
+        {
           "uid": "lawc-health-incident-unhealed",
           "title": "law-collector: incident unhealed",
           "condition": "T",
@@ -735,7 +1585,7 @@
             "service": "law-collector"
           },
           "annotations": {
-            "summary": "{{ $labels.source }}: {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} incident(s) the repair agent could not heal; the collector needs a fix by hand",
+            "summary": "{{ $labels.source }}: {{ with $values.A }}{{ printf \"%.0f\" .Value }}{{ else }}[no data]{{ end }} incident(s) the repair agent could not heal; the collector needs a fix by hand. `lawc agent list` shows the sessions, and `lawc agent show N` prints what the agent reported",
             "description": "lawc_healer_incidents counts the source's incidents in each state; W12 emits it (the contract is in law-collector docs/health.md section 7.3). Fires while any is unhealed. No data (the healer is not running yet) is OK."
           },
           "notification_settings": {
@@ -817,6 +1667,171 @@
           "annotations": {
             "summary": "law-collector's repair agent has spent its monthly budget: no repair sessions until next month, unless the cap is raised (ADR-0010)",
             "description": "lawc_healer_agent_budget_exhausted is 1 once this month's agent spend reaches the cap ($50 a month); W11 emits it (law-collector docs/health.md section 7.3). No data (the healer is not running yet) is OK."
+          },
+          "notification_settings": {
+            "receiver": "Pushover"
+          }
+        },
+        {
+          "uid": "lawc-fetch-key-ends",
+          "title": "law-collector: portal key ends soon",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "(max by (portal, setting, ends) (max_over_time(lawc_fetch_key_end_timestamp_seconds[10m])) - time()) / 86400",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        14
+                      ],
+                      "type": "lt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "{{ $labels.portal }}: our key for this portal ends on {{ $labels.ends }}. After that the portal refuses us, and its source gets nothing new. Ask the portal for a new key, put it in {{ $labels.setting }}, and recreate the worker",
+            "description": "lawc_fetch_key_end_timestamp_seconds is the end that the key itself states, read when the worker starts. Fires from 14 days before the end, also after it, and resolves ten minutes after the worker started with a key that ends later. law-collector docs/operations.md section 2.3."
+          },
+          "notification_settings": {
+            "receiver": "Pushover",
+            "group_by": [
+              "grafana_folder",
+              "alertname",
+              "portal"
+            ]
+          }
+        },
+        {
+          "uid": "lawc-digest-not-sent",
+          "title": "law-collector: daily email not sent",
+          "condition": "T",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 3600,
+                "to": 0
+              },
+              "datasourceUid": "cethp6u3gnwg0b",
+              "model": {
+                "editorMode": "code",
+                "expr": "(time() - max(max_over_time(lawc_digest_last_sent_timestamp_seconds[1h]))) / 3600",
+                "instant": true,
+                "intervalMs": 1000,
+                "legendFormat": "__auto",
+                "maxDataPoints": 43200,
+                "range": false,
+                "refId": "A"
+              }
+            },
+            {
+              "refId": "T",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        26
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "T"
+                      ]
+                    },
+                    "reducer": {
+                      "params": [],
+                      "type": "last"
+                    },
+                    "type": "query"
+                  }
+                ],
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "expression": "A",
+                "intervalMs": 1000,
+                "maxDataPoints": 43200,
+                "refId": "T",
+                "type": "threshold"
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "KeepLast",
+          "isPaused": false,
+          "labels": {
+            "service": "law-collector"
+          },
+          "annotations": {
+            "summary": "no daily email was sent for more than 26 hours, or no worker answers. The worker tries every 15 minutes from 11:00 to 14:45. Its log says why a try failed: a line of lawc.digest.send",
+            "description": "lawc_digest_last_sent_timestamp_seconds is when the worker last sent the daily email. It is read from the job table when a worker starts, and is 0 when no email is known, so the alert fires then too. The query takes the last hour, so a deploy sends nothing. Without any data for an hour it fires as well: a worker that is gone sends no email. Load this rule only after the first email was sent. law-collector docs/daily-email.md section 6."
           },
           "notification_settings": {
             "receiver": "Pushover"

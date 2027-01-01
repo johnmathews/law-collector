@@ -10,7 +10,7 @@ local stack's `.env` sets `LAWC_ENV=local` and a deployment that forgets it cann
 import re
 from decimal import Decimal
 from functools import lru_cache
-from typing import Literal, Self
+from typing import Final, Literal, Self
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -27,6 +27,11 @@ LOCAL_S3_SECRET_ACCESS_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef01
 # `whsk_` form). Public, so anything signed with it proves nothing: only a process with
 # LAWC_ENV=local set explicitly signs with it (`lawc.webhooks.signing.signing_key_refusal`).
 LOCAL_WEBHOOK_SIGNING_KEY = "whsk_xuVdLwDaAGNh9HOM53tDkGhlnN6Je857b1qQ4kw7bb4="
+# The settings that a `source.toml` may name as a host's `bearer_setting`: each holds the key of
+# one portal. No other secret is among them, so no source can send one to a portal. The hosts
+# that may get the key are here and not only in `source.toml`, which a repair can change. A key
+# without a host goes nowhere.
+PORTAL_KEYS: Final[dict[str, frozenset[str]]] = {"uk_fca_handbook_api_key": frozenset()}
 _WEBHOOK_KEY_PATTERN = re.compile(r"^whsk_[A-Za-z0-9+/]{43}=$")
 # An origin as a browser sends it: scheme, host and an optional port, nothing else.
 _ORIGIN_PATTERN = re.compile(r"^https?://[a-z0-9.-]+(:[0-9]{1,5})?$")
@@ -48,6 +53,8 @@ class GateSettings(BaseSettings):
         env_file_encoding="utf-8",
         # `.env` also holds Compose-only keys (POSTGRES_*, GARAGE_*): skip them.
         extra="ignore",
+        # An error names the setting and the rule. What was given can be a secret.
+        hide_input_in_errors=True,
     )
 
     log_level: LogLevel = "INFO"
@@ -134,11 +141,19 @@ class Settings(GateSettings):
     # Compose's stop_grace_period stays above it (deploy/compose.prod.yml).
     worker_shutdown_grace_seconds: int = Field(default=30, ge=1, le=600)
 
+    # The portals (docs/fetch-layer.md §2.2 and §2.3). Nothing here checks the contact or a key:
+    # a wrong one costs the contact or that portal's source, never the worker or the API.
+    fetch_contact: str = ""
+    uk_fca_handbook_api_key: SecretStr = SecretStr("")
+
     # Health checks (W10): what makes a run quarantined. docs/health.md §4 and §5 explain each.
     health_baseline_days: int = Field(default=28, ge=1)
     health_baseline_min_runs: int = Field(default=3, ge=1)
-    health_volume_min_ratio: float = Field(default=0.6, gt=0, lt=1)
     health_volume_z: float = Field(default=3.5, gt=0)
+    # A run must list again what earlier runs listed in the hours it reads twice (W77).
+    health_known_again_due_min: int = Field(default=20, ge=1)
+    health_known_again_ratio_min: float = Field(default=0.8, gt=0, le=1)
+    health_start_days_max: int = Field(default=7, ge=1)
     health_null_rate_max: float = Field(default=0.2, ge=0, lt=1)
     health_parse_failure_rate_max: float = Field(default=0.05, ge=0, lt=1)
     health_fetch_failure_rate_max: float = Field(default=0.2, ge=0, lt=1)
@@ -243,6 +258,15 @@ class Settings(GateSettings):
     # loop back through the tunnel (hairpin NAT). Comma-separated host names (each also
     # covers the names under it) and IP addresses or CIDR networks; empty: none.
     webhook_refused_hosts: str = ""
+
+    # The daily email to the owner (W89): docs/daily-email.md. Off while the key, the sender or
+    # the recipient is empty. An incomplete set is a warning in the worker's log and never an
+    # error: a worker that does not start collects nothing. Without Grafana's address the email
+    # says that alerts are missing.
+    digest_resend_api_key: SecretStr = SecretStr("")
+    digest_from: str = ""
+    digest_to: str = ""
+    digest_grafana_url: str = ""
 
     @field_validator("database_url")
     @classmethod
@@ -366,6 +390,21 @@ class Settings(GateSettings):
     def github_app_configured(self) -> bool:
         """Whether the healer's GitHub App is set up (`_github_app_complete` checks all three)."""
         return bool(self.healer_github_app_id)
+
+    @property
+    def digest_missing(self) -> list[str]:
+        """The settings that the daily email still needs, by their names."""
+        needed = {
+            "LAWC_DIGEST_RESEND_API_KEY": self.digest_resend_api_key.get_secret_value(),
+            "LAWC_DIGEST_FROM": self.digest_from,
+            "LAWC_DIGEST_TO": self.digest_to,
+        }
+        return [name for name, value in needed.items() if not value.strip()]
+
+    @property
+    def digest_configured(self) -> bool:
+        """Whether the daily email is sent."""
+        return not self.digest_missing
 
     @property
     def web_allowed_origin_set(self) -> frozenset[str]:

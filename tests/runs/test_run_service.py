@@ -10,6 +10,9 @@ import asyncio
 import json
 import re
 import shlex
+from collections import Counter
+from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -157,6 +160,22 @@ async def test_document_failures_are_counted_and_the_run_still_succeeds(
     assert failed["BAD_HASH"]["stage"] == "hash_mismatch"
 
 
+async def test_the_laws_with_an_unreadable_document_are_counted_once_each(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    for language in ("nl", "en", "de"):
+        toy_api.add(f"A-{language}", b"{not json", work="A", version=f"A.{language}")
+    toy_api.add("B", b"{not json")
+    toy_api.add("GONE")
+    toy_api.statuses["GONE"] = 404  # not delivered: that says nothing about the format
+
+    await run_source(run_env, toy, kind=RunKind.MANUAL)
+
+    run = await _the_run(run_env)
+    assert run.stats["failures"] == {"fetch": 1, "parse": 4}
+    assert run.stats["unreadable_works"] == 2
+
+
 async def test_an_unverified_document_is_counted_but_not_failed(
     run_env: RunEnvironment,
     toy: RegisteredSource,
@@ -218,6 +237,29 @@ async def test_a_discovery_failure_fails_the_run(
     assert run.finished_at is not None
     assert run.error is not None and "blocked" in run.error
     assert run.stats["fetch_outcomes"] == {"blocked": 1}
+
+
+async def test_a_run_that_fails_in_discovery_says_what_it_skipped(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """The count can be the reason that it failed: works without a date, say."""
+    plain: Any = toy.collector_class
+
+    class Skips(plain):  # type: ignore[misc]
+        skipped: Counter[str]
+
+        async def discover(
+            self, since: datetime, *, route: str | None = None
+        ) -> AsyncIterator[DocRef]:
+            self.skipped = Counter(no_celex=2)
+            async for ref in super().discover(since, route=route):
+                yield ref
+
+    toy_api.feed_status = 500
+    outcome = await run_source(run_env, replace(toy, collector_class=Skips), kind=RunKind.MANUAL)
+
+    assert outcome.status == "failed"
+    assert (await _the_run(run_env)).stats["skipped"] == {"no_celex": 2}
 
 
 async def test_duplicate_refs_are_fetched_once(
@@ -293,17 +335,18 @@ async def test_a_backfill_does_not_move_since(
     assert after.since == now - timedelta(days=5) - timedelta(hours=48)
 
 
-async def test_without_a_primary_run_since_follows_the_first_run_on_any_route(
+async def test_without_a_primary_run_the_first_runs_days_are_read_again(
     run_env: RunEnvironment, toy: RegisteredSource
 ) -> None:
-    """W46: a source whose primary never succeeded reads from its earliest run, so days
-    that only another route has read are read again."""
+    """W46: a source whose primary never succeeded reads from the `since` of its earliest run,
+    so days that only another route has read are read again."""
     now = datetime.now(UTC)
     for days in (6, 1):
-        run = await run_source(run_env, toy, kind=RunKind.MANUAL, route="all")
+        since = now - timedelta(days=days + 3)
+        run = await run_source(run_env, toy, kind=RunKind.MANUAL, since=since, route="all")
         await _started(run_env, run.run_id, now - timedelta(days=days))
     first = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
-    assert first.since == now - timedelta(days=6) - timedelta(hours=48)
+    assert first.since == now - timedelta(days=9)
 
 
 async def test_the_run_counts_its_fetch_outcomes_per_host(

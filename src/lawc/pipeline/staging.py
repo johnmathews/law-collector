@@ -24,6 +24,8 @@ tests. docs/pipeline.md §1 explains why the parsed document is stored rather th
 again at publish time.
 """
 
+import logging
+from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -34,12 +36,14 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lawc.collectors.base import DocRef, NormalizedDocument, RawSnapshot
+from lawc.blobstore import BlobStore
+from lawc.collectors.base import DocRef, NormalizedDocument, RawSnapshot, ReadsStoredText
 from lawc.config import Settings
 from lawc.db.models.core import TEXT_SEARCH_SQL
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.db.search import search_config_for
 from lawc.pipeline.normalize import normalize_text
+from lawc.pipeline.read_again import ReadCounts, read_version_before
 from lawc.runs.service import DocumentRefusedError, refusal, storable
 
 
@@ -87,6 +91,10 @@ class _StagedRow(Protocol):
     def created_at(self) -> datetime: ...
 
 
+log = logging.getLogger("lawc.pipeline")
+
+MAX_REMARKS = 50
+"""How many remarks of the reader the run's stats hold; the count is whole."""
 MAX_ID_BYTES = 2000
 """The longest id, type or path a document may have. Each is in an index of the published
 tables, whose rows Postgres limits to 2,704 bytes."""
@@ -132,13 +140,44 @@ class StagingSink:
     """The pipeline's `DocumentSink`: every document and withdrawal goes to `staged_item`.
 
     `now` stamps each row's `created_at` (default: the wall clock, as the fetch layer).
+    With `blobstore` and the source's `reader`, a new version is staged with the published
+    one before it as today's reader reads it (`lawc.pipeline.read_again`).
     """
 
     session_factory: async_sessionmaker[AsyncSession]
     now: Callable[[], datetime] = field(default=_utc_now)
+    blobstore: BlobStore | None = None
+    reader: ReadsStoredText | None = None
+    read_again: ReadCounts = field(default_factory=ReadCounts)
+    remarks: list[str] = field(default_factory=list)  # the first `MAX_REMARKS`
+    remarked: Counter[str] = field(default_factory=Counter)  # by kind
+
+    def stats(self) -> dict[str, Any]:
+        """For the run's stats: the versions read again, and what a person should look at."""
+        remarks = {"kinds": dict(self.remarked), "first": list(self.remarks)}
+        return {"read_again": self.read_again.stats(), "remarks": remarks}
+
+    def _remark(self, document: NormalizedDocument) -> None:
+        for remark in document.remarks:
+            self.remarked[remark.partition(":")[0]] += 1
+            line = f"{document.expression.native_id}: {remark}"
+            log.warning("a person should look at %s", line)
+            if len(self.remarks) < MAX_REMARKS:
+                self.remarks.append(line[:300])
 
     async def document(self, run_id: int, raw: RawSnapshot, document: NormalizedDocument) -> None:
         expression = document.expression
+        self._remark(document)
+        if self.blobstore is not None and self.reader is not None:
+            before = await read_version_before(
+                self.session_factory,
+                self.blobstore,
+                self.reader,
+                run_id,
+                document,
+                self.read_again,
+            )
+            document = document.model_copy(update={"before": before})
         _check_ids(document)
         await self._check_search_index(document)
         await self._add(

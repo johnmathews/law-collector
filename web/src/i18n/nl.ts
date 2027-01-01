@@ -1,13 +1,13 @@
 // Nederlandse teksten, met dezelfde sleutels als en.ts (het type controleert dat).
 // Stem: brand/design-system/project/voice.md. We spreken de lezer aan met "je", nooit
-// "u"; "we" is het team van law-collector. Een watch heet hier een volgopdracht, het
+// "u"; "we" is ons team. Een watch heet hier een volgopdracht, het
 // dagquotum een daglimiet.
 
-import type { MessageSchema } from './en'
+import en, { type MessageSchema } from './en'
 
 const nl: MessageSchema = {
   app: {
-    name: 'law-collector',
+    name: en.app.name,
     cancel: 'Annuleren',
   },
   lang: {
@@ -64,9 +64,9 @@ const nl: MessageSchema = {
       'Deze sleutel heeft 25 volgopdrachten, het maximum. Verwijder er een die je niet meer nodig hebt, of kies een andere sleutel.',
     webhooksUnavailable: 'Volgopdrachten staan uit op deze server. De wijzigingenfeed werkt wel.',
     invalidRequest: 'Niet alles klopt. Controleer de gemarkeerde velden hieronder.',
-    serviceUnavailable: 'law-collector is even niet bereikbaar. Probeer het over een minuut opnieuw.',
+    serviceUnavailable: "@:{'app.name'} is even niet bereikbaar. Probeer het over een minuut opnieuw.",
     internalError: 'Er ging bij ons iets mis. Probeer het opnieuw, en laat het ons weten als het blijft gebeuren.',
-    network: 'We konden law-collector niet bereiken. Controleer je verbinding en probeer het opnieuw.',
+    network: "We konden @:{'app.name'} niet bereiken. Controleer je verbinding en probeer het opnieuw.",
     generic: 'Er ging iets mis. Probeer het zo opnieuw.',
   },
   overview: {
@@ -91,7 +91,7 @@ const nl: MessageSchema = {
   },
   keys: {
     title: 'API-sleutels',
-    lead: 'Met een sleutel leest je code Nederlands en Europees recht uit law-collector. Houd hem geheim, net als een wachtwoord.',
+    lead: "Met een sleutel leest je code Nederlands en Europees recht uit @:{'app.name'}. Houd hem geheim, net als een wachtwoord.",
     create: 'Sleutel maken',
     loading: 'Je sleutels laden…',
     listTitle: 'Je sleutels',

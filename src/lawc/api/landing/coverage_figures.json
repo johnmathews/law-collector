@@ -1,0 +1,27 @@
+{
+  "counted_at": "2027-01-01T19:28+01:00",
+  "live": {"nl_bwb": "2026-12-21", "nl_op": "2026-12-24", "eu_cellar": "2026-12-30"},
+  "texts": {"eu_cellar": 212969, "nl_bwb": 150822, "nl_op": 88001},
+  "kinds": {"eu_cellar": 3, "nl_bwb": 19, "nl_op": 7},
+  "days": [
+    {"day": "2026-12-14", "documents": {}, "fields": 10, "checks": 8, "tests": 864, "updates": 10},
+    {"day": "2026-12-15", "documents": {}, "fields": 45, "checks": 8, "tests": 1537, "updates": 19},
+    {"day": "2026-12-16", "documents": {"nl_bwb": 28}, "fields": 45, "checks": 8, "tests": 1601, "updates": 22},
+    {"day": "2026-12-17", "documents": {"eu_cellar": 276, "nl_bwb": 28}, "fields": 45, "checks": 8, "tests": 1725, "updates": 30},
+    {"day": "2026-12-18", "documents": {"eu_cellar": 276, "nl_bwb": 28}, "fields": 46, "checks": 9, "tests": 1768, "updates": 31},
+    {"day": "2026-12-19", "documents": {"eu_cellar": 18653, "nl_bwb": 27747}, "fields": 46, "checks": 9, "tests": 1775, "updates": 34},
+    {"day": "2026-12-20", "documents": {"eu_cellar": 18653, "nl_bwb": 37643}, "fields": 46, "checks": 9, "tests": 1775, "updates": 35},
+    {"day": "2026-12-21", "documents": {"eu_cellar": 18681, "nl_bwb": 47177}, "fields": 46, "checks": 9, "tests": 1858, "updates": 44},
+    {"day": "2026-12-22", "documents": {"eu_cellar": 18681, "nl_bwb": 47179, "nl_op": 315}, "fields": 46, "checks": 9, "tests": 1910, "updates": 46},
+    {"day": "2026-12-23", "documents": {"eu_cellar": 18681, "nl_bwb": 47186, "nl_op": 23869}, "fields": 46, "checks": 9, "tests": 1934, "updates": 48},
+    {"day": "2026-12-24", "documents": {"eu_cellar": 18681, "nl_bwb": 47192, "nl_op": 87479}, "fields": 46, "checks": 9, "tests": 1980, "updates": 51},
+    {"day": "2026-12-25", "documents": {"eu_cellar": 18681, "nl_bwb": 47204, "nl_op": 87469}, "fields": 46, "checks": 9, "tests": 2003, "updates": 53},
+    {"day": "2026-12-26", "documents": {"eu_cellar": 18681, "nl_bwb": 47204, "nl_op": 87391}, "fields": 46, "checks": 9, "tests": 2061, "updates": 56},
+    {"day": "2026-12-27", "documents": {"eu_cellar": 42508, "nl_bwb": 47204, "nl_op": 87298}, "fields": 46, "checks": 9, "tests": 2154, "updates": 62},
+    {"day": "2026-12-28", "documents": {"eu_cellar": 42508, "nl_bwb": 47205, "nl_op": 87298}, "fields": 46, "checks": 9, "tests": 2536, "updates": 73},
+    {"day": "2026-12-29", "documents": {"eu_cellar": 46632, "nl_bwb": 47210, "nl_op": 87565}, "fields": 46, "checks": 9, "tests": 2718, "updates": 80},
+    {"day": "2026-12-30", "documents": {"eu_cellar": 46900, "nl_bwb": 47218, "nl_op": 87752}, "fields": 50, "checks": 9, "tests": 2927, "updates": 94},
+    {"day": "2026-12-31", "documents": {"eu_cellar": 46907, "nl_bwb": 47224, "nl_op": 87902}, "fields": 51, "checks": 9, "tests": 3410, "updates": 103},
+    {"day": "2027-01-01", "documents": {"eu_cellar": 46909, "nl_bwb": 47473, "nl_op": 88001}, "fields": 51, "checks": 9, "tests": 3663, "updates": 114}
+  ]
+}

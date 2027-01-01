@@ -80,7 +80,9 @@ async def test_of_two_runs_started_together_exactly_one_proceeds(
         asyncio.create_task(run_source(run_env, toy, kind=RunKind.SCHEDULED)) for _ in range(2)
     ]
     await asyncio.wait_for(toy_api.feed_entered.wait(), timeout=10)
-    # Whichever lost the race has already failed; let the winner finish.
+    # The winner is inside. It may finish once the other has been refused: a run that is slow
+    # to connect would otherwise take the lock after it, and both would succeed.
+    await asyncio.wait(tasks, timeout=10, return_when=asyncio.FIRST_COMPLETED)
     toy_api.feed_gate.set()
     results = await asyncio.gather(*tasks, return_exceptions=True)
 

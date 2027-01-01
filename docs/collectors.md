@@ -1,6 +1,6 @@
 # Collector framework, runs and scheduling
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W61c: [the cancelled runs](../tests/runs/test_cli_cancel.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py); W64: [the comparison](../tests/collectors/eu_cellar/test_cellar_compare.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([`check-texts`](../tests/runs/test_text_check.py)); 2026-12-31 (`parse`: [a refused page](../tests/collectors/eu_cellar/test_cellar_xhtml.py); §6.5: [the look-back](../tests/runs/test_look_back.py)); 2026-12-30 (§7: [the worker](../tests/runs/test_worker.py)); 2026-12-29 (W67: [the about table](../tests/collectors/test_source_config.py); W59: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)). **Covers:** `src/lawc/collectors/**`, `src/lawc/runs/**`, `src/lawc/cli.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -26,6 +26,9 @@
 | `lawc.runs.reparse` | `lawc reparse`: a backfill's parse failures, or with `--all` every document of a quarantined backfill, re-parsed from storage as a new run (section 6.1) |
 | `lawc.runs.correct` | `lawc reparse --expressions`: published documents, read again from storage as a new run (section 6.4) |
 | `lawc.runs.reuse` | `lawc backfill --reuse-run`: a backfill that died, run again with the files it stored (section 6.3) |
+| `lawc.runs.copies` | the table `fetch_copy`: who writes it, and which copies a source has (section 6.6) |
+| `lawc.runs.collect_only` | the run of a source that only keeps daily copies (section 6.6) |
+| `lawc.runs.read_copies` | `lawc read-copies`: reads a day's copies with today's reader, as a new run (section 6.7) |
 | `lawc.runs.rates` | what `lawc rates` shows and changes, and the gauge of closed portals (section 8) |
 | `lawc.runs.compare` | `lawc compare`: a route's list against what is published (section 8) |
 | `lawc.runs.look_back` | a daily run's second look at works that changed some time ago (section 6.5) |
@@ -60,6 +63,8 @@ key = "nl_bwb"
 name = "Basiswettenbestand"
 jurisdiction = "NL"
 enabled = false                    # the worker schedules enabled sources only
+collect_only = false               # true: keep each day's answers and publish nothing (section 6.6)
+read_copies = false                # true, only beside collect_only: the copies are read and published (section 6.7)
 schema_versions = ["bwb-1.0"]      # every file format version parse understands (F15)
 refused_schema_versions = []       # versions named only to be refused: parse failures, not drift
 
@@ -75,6 +80,7 @@ rate_per_second = 1                # the start rate; `lawc rates` changes it whi
 crawl_delay_seconds = 0
 ceiling_per_minute = 60            # the most `lawc rates set` accepts; default: the start rate
 max_concurrency = 1
+# bearer_setting = "..."           # only for a host that asks for a key: the setting that holds it, never the key
 
 [schedule]
 cron = "0 3 * * *"                 # five fields, checked by croniter
@@ -98,7 +104,8 @@ takedown = "Withdrawn regulations become tombstones in the next run."
 
 Every endpoint's host must have a `[hosts]` policy, and the fetch layer refuses any
 other host. Sources that share a host must agree about its rate, ceiling and concurrency (a test
-checks). `refused_schema_versions` (default empty) lists versions the collector names
+checks). `bearer_setting` takes only a name from `lawc.config.PORTAL_KEYS`; any other is an error at load, which does not
+repeat the value, in case somebody put the key itself there ([fetch layer §2.2](fetch-layer.md#22-a-key-for-a-portal)). `refused_schema_versions` (default empty) lists versions the collector names
 but refuses on purpose, such as nl_op's editing-tool export
 ([nl-op §5](sources/nl-op.md#5-from-a-publication-to-a-document)): `parse` raises for
 them, so such a file counts as a parse failure, not as schema drift. A name in both
@@ -152,7 +159,13 @@ fetch-layer result and the body. `require_body()` gives the body, or raises
 `incomplete_if`, the response headers that mark an answer as cut short (eu_cellar:
 `X-SQL-State` on a partial SPARQL answer): the fetch layer retries it under the host's
 retry policy and, cut on every try, returns an `error`, counted so in the run's fetch
-outcomes ([the fetch layer](fetch-layer.md)). `self.route(name)` resolves a route name and raises `UnknownRouteError` (a `ValueError`)
+outcomes ([the fetch layer](fetch-layer.md)).
+
+`self.http.post_json(url, body)` asks a question with a JSON body and returns a `Fetched` too
+([fetch layer §2.1](fetch-layer.md#21-a-post-that-only-reads)). `Fetched.snapshot(ref)` makes the `RawSnapshot` of a
+document from either, so a collector whose documents come by POST overrides `fetch` in one line.
+
+`self.route(name)` resolves a route name and raises `UnknownRouteError` (a `ValueError`)
 for an unknown one.
 
 A collector may implement `CollectsNamedWorks`: it can then collect works named by their
@@ -172,9 +185,10 @@ by page, what a run would collect of each work, and why a work is not in the lis
 eu_cellar's two in-force routes can be compared
 ([eu_cellar §4.4](sources/eu-cellar.md#44-comparing-a-list-with-what-is-published-w64)).
 
-A collector may implement `LooksBack`: `look_back(since)` yields the works changed since a day, in
+A collector may implement `LooksBack`: `look_back(since, may_go_on, listed)` yields the works changed since a day, in
 batches, without those its `discover` read already, and an alias that names each document's work also
-when the source moves it. The run then collects what is not stored yet
+when the source moves it. It asks `may_go_on` before each list of works, and tells `listed` how many works they
+named and which of them failed. The run then collects what is not stored yet
 (section 6.5). Only eu_cellar does.
 
 `version_of(ref)` gives a reference's start date and name from the reference alone, so the API can
@@ -258,6 +272,9 @@ on every source package, the template, and a toy source that lives in
    `NetworkDisabledError`;
 7. every type that a fixture parses to has a name in `[about.types]`.
 
+Checks 4, 5 and 7 need a reader, so a source with `collect_only = true` passes without them until it has
+`read_copies = true`. The others stay.
+
 `lawc new-source <key>` copies `_template` into a new package that passes all seven;
 replace its endpoints, parser and fixtures with the source's own, keeping the suite
 green.
@@ -306,7 +323,7 @@ of a scoped backfill, and only logs an error of that count. A refusal there clos
 but the run can end `succeeded`. Its verdict is `blocked` all the same, so nothing is published.
 
 `run_source` leaves `verdict` NULL and writes no expressions, provisions or change
-events. Without a sink, parsed documents are counted and dropped. Scheduled jobs,
+events. So does the run of a source that only keeps copies, and nothing judges it later (section 6.6). Without a sink, parsed documents are counted and dropped. Scheduled jobs,
 `lawc run` and `lawc backfill` call `lawc.pipeline.run_pipeline` instead, which passes
 `StagingSink` as the sink (each document and withdrawal becomes a `staged_item` row),
 then judges the run, writes `verdict` and publishes only a `publishable` run
@@ -318,11 +335,14 @@ run's items are discovered again.
 Another route can miss what only the primary lists: `nl_op`'s `event-files` misses a
 change to the metadata alone. So a fallback run, or a hand run with another `--route`,
 publishes what it finds, and the next primary run still reads from the last primary run.
-After a long outage that window is long, and most of it comes back unchanged. A backfill
+After a long outage that window is long, and most of it comes back unchanged. A run that got
+too little does not move it either, until lists were short on seven days; a run that found nothing never does, nor
+one with a later `--since` than its start would have been
+([health §4](health.md#4-did-the-run-get-everything)). A backfill
 never moves the start, and a run without a recorded route counts as primary. Until a
-primary run has succeeded, the source's first run on any route is the anchor. Renaming
-the primary route, or putting another first, has the same effect: until a run on the new
-primary succeeds, the window starts at the source's first run ever.
+primary run has moved the start, a run reads again from the `since` of the source's first run, on any route.
+Renaming the primary route, or putting another first, has the same effect until a run on the new primary
+succeeds.
 
 `run.stats` holds:
 
@@ -334,21 +354,38 @@ primary succeeds, the window starts at the source's first run ever.
 | `fetch_outcomes_by_host` | the same per host, by the host that gave the final answer. Triage reads the failing host from it ([health §6](health.md#6-triage)) |
 | `withdrawn`, `duplicates` | withdrawals seen; repeated `DocRef`s skipped |
 | `unverified` | documents fetched and kept as `unverified` (a stale declared size and hash); not failures. Health holds a run with too many ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
-| `failures` | failed documents by stage: `fetch`, `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
+| `failures` | failed documents by stage: `fetch`, `web_page` (a page for people came in its place), `host_not_allowed`, `hash_mismatch`, `parse`, `invalid_document`; a re-parse also `snapshot_missing`, `snapshot_ambiguous` and `not_rediscovered` (section 6.1) |
+| `unreadable_works` | how many works had a document that was fetched and could not be read ([health §3](health.md#3-checks-and-the-order-of-the-rules)) |
+| `listed` | not for a backfill: the ids of what the run listed, each by its `expression_native_id`, else its `native_id`. `again`: those that changed in the last `overlap_hours`, which the next run must list too; `other`: the rest; up to 5,000 of each, and `cut` when there were more |
+| `starts_late` | only for a run whose `--since` is later than its start would have been; never for a source's first run |
+| `again_after` | only for a daily run made once more: the id of the run that got too little |
+| `short`, `start_moved` | only for a run that got too little: what it lacked, or what the source moved on without ([health §4](health.md#4-did-the-run-get-everything)) |
+| `unpublished` | only when some did not come back: the documents that a held, quarantined or failed run had listed, as `count` and up to 1,000 ids under `missing` ([health §4](health.md#4-did-the-run-get-everything)) |
 | `failed_documents` | the first 50 failures: native id, URL, stage, reason, `raw_sha256`. A character Postgres cannot store is written as `\ufffd` |
-| `failed_snapshots` | every `parse` and `invalid_document` failure, up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
+| `failed_snapshots` | every `parse` and `invalid_document` failure, and each stored file that a reader took for a web page (`web_page`), up to 10,000: `[expression_native_id, raw_sha256]`, so a re-parse pairs it with its stored file by hash (section 6.1) |
+| `failed_refs` | the first 5 files that could not be read (`parse` and `invalid_document`): `raw_sha256` and what a golden fixture's `.meta.json` holds, with the whole reference and its hints. The repair agent makes a fixture from it ([repair agent §5](repair-agent.md#5-the-agents-tools)) |
 | `failed_expressions` | every failure of a document with an `expression_native_id`, up to 10,000: `[expression_native_id, stage, digest]`. The stage is `too_large` for a file over the download limit. The digest is of what was read: the format and the source's description (section 6.5) |
 | `failed_versions` | the same failures, up to 10,000, when the collector can say which version it is (`version_of`): `[expression_native_id, native_id, language, valid_from, name, reason]`. Publishing writes them to `missing_version` ([data model §6](data-model.md#6-change-withdrawal-and-quarantine)) |
-| `skipped` | works that discovery left out, per reason. Only for a collector that counts them (`BaseCollector.skipped`; eu_cellar), so a missing key does not mean none |
+| `skipped` | works that discovery left out, per reason. Also for a run that failed in discovery, whose count can be the reason. Only for a collector that counts them (`BaseCollector.skipped`; eu_cellar), so a missing key does not mean none |
 | `look_back` | only when the source looks back: what it did (section 6.5) |
 | `reparse_of`, `reparse` | only for a re-parse: the run it re-parsed, and its pairing and `--all` counts (section 6.1) |
 | `reuse` | only for a rerun with `--reuse-run`: the run whose files it took, and how many (section 6.3) |
+| `copies` | only for a run that keeps copies and publishes nothing: whether its copy is complete, and why not (section 6.6) |
+| `read_copies` | only for a run that read a day's copies: the run that made them, their day and when it began (section 6.7) |
 | `corrects` | only for a correction with `--expressions`: how many documents and stored answers it read, and what it could not read (section 6.4) |
+| `read_again` | the versions whose file was read a second time ([pipeline §3](pipeline.md#3-publishing-a-staged-document)): `versions`; `differ`, those that read differently; `unclear`, the provisions of which nobody can say whether the law or the reader changed them; `unread`, the versions that could not be read, with up to 100 `names` |
+| `remarks` | what a reader decided and a person should look at: how many of each of the `kinds`, and the `first` 50 with the document's id and the place |
+| `second_reading` | only for a source with a second way of reading its files ([health §9](health.md#9-does-our-text-say-the-same-as-the-file)), its look-back included: how many texts were `checked`, and of those `differs`; `failed` and `not_checked`; `contradicts`, the files that are at odds with themselves; `other_number`, the texts with an annex or recital that we give another number than its title has; `signs_by_name`, the texts with a sign of a formula that we show by its name (`[IE]`); `settled_before`, the rows that a person had found right already; `unsaved`, the document, file and state of each row that could not be written, which the next daily run or `lawc check-texts --open` writes; `kinds`, the texts with each kind of difference; `unknown`, up to 50 names with their number of files and the first document, and `unknown_left_out`, how often a text had another one. The documents are in `text_check` |
 | `required_fields` | per `health.required_fields` path: `{"blank": n, "total": n}` over parsed documents |
 | `schema_drift` | only when present: `{"undeclared": {version: count}, "declared": [...]}` |
+| `web_pages` | only when one came: the web pages in place of a document or a list, also in the look-back ([fetch layer §4.2](fetch-layer.md#42-a-web-page-in-place-of-a-document)) |
+| `outcomes_set_aside` | of `fetch_outcomes`, the failed requests that were not a document's last one, and the last one too when it brought a web page. Triage leaves them out ([health §6](health.md#6-triage)) |
+| `not_acceptable` | only when above 0: the documents whose last answer was a 406. Triage counts them with the 404s |
+| `refused` | only when a portal refused a request: its answer |
 | `closed_host` | only when a host refused a request or was closed: that host. The run's staged documents stay until it is open again |
-| `stopped`, `stopped_host` | only for a run that ended early through no fault of its collector: `lock`, `database` or `pause`, and for a pause the host that asked for it. Triage counts it as passing and runs the source again, except for a backfill: that one waits for `--reuse-run` ([health §6](health.md#6-triage)) |
+| `stopped`, `stopped_host` | only for a run that ended early through no fault of its collector: `lock`, `database`, `pause` or `key` (a portal's key is missing or is no key), and for a pause the host that asked for it. Triage counts it as passing and runs the source again, except for a backfill: that one waits for `--reuse-run` ([health §6](health.md#6-triage)) |
 | `cancelled` | only for a run cancelled by hand: `{"by": "operator", "reason", "at"}` (`lawc runs cancel`) |
+| `closed` | only for a run that was not published and that nobody needs any more: `{"by": "operator", "reason", "at"}` (`lawc runs close`) |
 
 **Progress.** `stats` is written when the run ends. Until then a run logs one INFO line
 every 1,000 discovered documents, with the failures by stage:
@@ -381,7 +418,7 @@ checks and the hold) and published only if publishable.
    an unknown run, a run of another source, a run that has not finished or did not
    succeed (its discovery broke off, so it cannot be replayed), a run with no
    window (a daily run: its discovery depends on the day it ran), a run with no `parse`
-   or `invalid_document` failure (without `--all`, section 6.2), and a re-parse
+   or `invalid_document` failure and no stored `web_page` (without `--all`, section 6.2), and a re-parse
    (`stats.reparse_of` set; re-parse the original run instead). Both modes also refuse
    on withdrawals (below). A backfill started without `--route` records the source's
    primary route; when that route cannot backfill, the re-parse uses the collector's
@@ -422,7 +459,8 @@ checks and the hold) and published only if publishable.
    requests takes seconds. Real runs keep their pacing.
 3. **Only run N's parse failures.** The source's collector is wrapped
    (`StoredDocuments`), and its backfill skips withdrawals and yields only run N's
-   `parse` and `invalid_document` failures (`stats.reparse.selection`):
+   `parse` and `invalid_document` failures, and the stored files that a reader took for a
+   web page, so a new format is read once the reader knows it (`stats.reparse.selection`):
    - `recorded`: when `stats.failed_snapshots` names every one (one entry per parse
      failure, under the 10,000 cap), exactly those expressions; the rest count as
      `skipped_not_failed`.
@@ -570,7 +608,7 @@ itself is not touched and stays quarantined (`lawc release` still refuses it).
   replay no longer lists it. A run with no parse failure does **no replay** at all.
 - **Run N's other failures are carried.** A document run N could not fetch, or that
   failed an integrity check (`fetch`, `hash_mismatch`, `host_not_allowed`: every stage
-  of `stats.failures` other than `parse` and `invalid_document`), has nothing staged to
+  of `stats.failures` other than `parse`, `invalid_document` and a stored `web_page`), has nothing staged to
   re-read. Each one comes back as a reference whose fetch fails at its original stage,
   so the new run counts it in `failures`, names it in `failed_documents` (with the work
   and expression ids, URL and reason run N named, for its first 50; a placeholder id
@@ -727,7 +765,8 @@ the pipeline's own rule, so a publish that the worker takes up after a crash is 
 - **Checked first.** Each document must be published, in one work and not withdrawn, and have
   stored metadata of its time (below). Otherwise the command exits `2`, names the documents and
   writes nothing.
-- **Only the text changes.** The provisions come from the parser. Every other field of the
+- **Only the text changes.** The provisions come from the parser, with the list of those that a
+  later act deleted (`deleted` in the expression's metadata, `eu_cellar`). Every other field of the
   document and its work keeps its published value, and no alias is added. Where the parser reads
   such a field differently, the difference is counted and named (`kept`, `kept_in`): a title
   that a parser fix would change needs another way. Aliases are not compared.
@@ -748,7 +787,8 @@ the pipeline's own rule, so a publish that the worker takes up after a crash is 
 
 A corrected document gets events with `correction: true` and carries the correction's `run_id`,
 so `lawc compare` calls it `not listed` when it leaves the list, not `gone`: compare before
-correcting. A document that reads the same gets no event and keeps its `run_id`.
+correcting. A document that reads the same gets no event. It keeps its `run_id`, unless the reader now
+records more about it, as the list of deleted provisions of a consolidated Formex text.
 
 The hold's reason says how many documents could not be read and how many read differently in
 another field. `stats.corrects` holds `documents`, `answers` (the stored answers read),
@@ -796,7 +836,7 @@ all others, the one tried longest ago first.
 **It ends early** at the first of these, and the rest waits for the next run:
 
 - **1,000 documents**, about an hour at the EU's pace;
-- **90 minutes**, checked before each download;
+- **90 minutes**, checked before each download, and before each list of a source with several;
 - **10 failed downloads in a row**, an outage: each can take many seconds of retries, and the day's
   documents wait for the look-back. An answer that the file does not exist (404, 406 or 410) neither
   counts nor starts the count again.
@@ -806,7 +846,9 @@ fields and schema versions stay apart, so it can neither hide a quiet feed nor k
 the share of changed works counts, because its documents are published with the rest.
 
 **When it fails**, or the source asks for a long pause, the run goes on with what it has, says why in
-`look_back.error` and logs a warning. A document whose data the database refuses fails alone. Four things end the run as they always do: a refusal or bot check
+`look_back.error` and logs a warning. A source with several lists reads what the others name when one
+fails. The error names that list first, however the look-back or the run ends, and `works_waiting` counts what
+the lists had named by then (`Listed`). A document whose data the database refuses fails alone. Four things end the run as they always do: a refusal or bot check
 (nothing is published), a lost lock, an absent database and a stop by hand. It does not start when the
 normal part broke off.
 
@@ -827,7 +869,134 @@ are released, the second changes nothing: a document with the same text is not p
 | `fetch_outcomes` | its requests by outcome. A refusal (`blocked`) counts for the run too |
 | `failed_documents`, `failed_snapshots`, `failed_expressions`, `failed_versions` | as for the run itself |
 | `schema_drift` | only when it left out files for it: the undeclared versions, counted |
-| `error` | only when it ended early: why. Also there when it ended the run |
+| `error` | only when it ended early or could not read a list: why. Also there when it ended the run |
+
+### 6.6 Keeping daily copies without publishing (`collect_only`)
+
+Some portals serve only today's text, or refuse a question about an earlier day. What changes between two copies is
+then lost for good. With `collect_only = true` in `source.toml`, a source is collected every day before its reader
+exists: each answer is kept, and nothing is published (`lawc.runs.collect_only.collect`).
+
+**What a run does.** It discovers and fetches as any run, with the same pace, conditional requests and locks. It never
+calls `parse`, a second reader or the look-back. It stages nothing, gets no verdict, and never opens an incident. Its
+row has `stats.copies`, from its first moment on, so a run that was killed says too what it is. `run_pipeline` refuses
+such a source, and a backfill is refused: its days could not be told from a daily copy later.
+
+**The rows.** Each request writes one row of `fetch_copy` ([data model §7](data-model.md#7-tables)): discovery's as well
+as a document's, an answer that did not change, and one without a file (404, 410). The same request twice in one run
+leaves the later answer, but a failed try never replaces an answer. The row is written in the transaction that writes
+the `raw_snapshot` row. Runs that publish write none.
+
+**Which request a row is of.** Its key is the address in the form in which it is sent, so a space, an `é`, a capital in
+the host or `:443` makes no other request; for a POST also its body. A request that asks for another form of a document
+than the host's own settings do, with `Accept` or `Accept-Language`, has that in its key too: two languages at one address
+are two rows, and a document that is listed in two formats is fetched in both. Such a request is never conditional,
+because the validators are kept per address. So give a host the `accept` that most of its requests need. `final_url` says
+where a redirect ended.
+
+**A complete copy** is a run that
+
+- reached its end (`succeeded`), through the primary route;
+- has an answer to each request. An answer is the file, "not changed", or a statement that there is no file: a 404,
+  410, 406 or 204. A network error, a 5xx, 401, 402, 403 or 429, a bot check and a web page in place of a document are
+  none, whatever the status of the bot check;
+- has no failed document: a declared hash that does not fit, a host without a policy, or a 204 in place of a
+  document, also counts as failed. One that answered 404, 406 or 410 is `without_file`, not failed;
+- did not start later than it was due (`--since`).
+
+Only what the [fetch layer](fetch-layer.md) recognises counts as a bot check or a web page. A page that a reader would refuse is kept as
+an answer, because nothing reads it yet.
+
+A 404 does not make a copy incomplete, because the portal has answered: asking again gives the same, and one removed
+document would keep every later copy incomplete. `stats.copies` holds `complete`, `why` (the reasons against it),
+`requests`, `failed` (those without an answer), `without_file`, `new_files` and `new_bytes` (files that we did not have yet), `taken_over`,
+`goes_on_from` and `began`.
+
+**The start of the next run** is `began` of the last complete copy, less `overlap_hours`. `began` is when the first run
+of that copy started, so a copy made in several runs leaves no gap. A source that published before it was switched to
+this mode starts from its last published run when that is later. Before the first complete copy, every run starts from
+the `since` of the first one. A run that is not complete never moves the start.
+
+**Again on the same day.** When a run of the worker's gives no complete copy, the same run is queued again after 5, 10
+and 20 minutes, within the limits of any other run (`LAWC_HEALER_RETRY_*`), and only while that is still the same day.
+Not after a refusal (the portal is closed then; only the owner opens it), and not after `lawc runs cancel`. Nor is a
+queued run with another route or a later `--since` than was due: it can never be complete.
+
+**Going on.** A run goes on from the one before, and asks nothing again that one has, when that run is not complete and
+
+- its last answer is of today; or
+- the source has no complete copy yet, and that run was cut short. So a first copy of days survives a restart. Make it
+  beside the worker ([operations §2.4](operations.md#24-a-source-that-only-keeps-copies)): the worker makes one run at a time.
+
+A run through another route, and one that a person gave a later `--since` than was due, is passed over, and the one before
+it counts. Whoever went on from a late one would leave out the same days.
+
+It asks the lists again, from the same `since`, and takes a document's answers from the earlier rows. Those rows stay
+where they are: `goes_on_from` names their runs, the newest first, and `lawc.runs.copies.answers_of` gives the whole
+copy. Each answer has to be of the day on which the new run started. So after a run over midnight, what came before
+midnight is asked again: an answer of yesterday is not today's. Only while the source has no complete copy does an answer
+of any day count.
+
+`lawc run <key> --reuse-run N` names a run to go on from, with the same rule for the day. One whose last answer is of an
+earlier day is refused once the source has a complete copy.
+
+**A damaged file** in the store (its bytes do not fit its hash) is asked for again without validators, and the good bytes
+are written over it ([fetch layer §5](fetch-layer.md#5-raw-snapshot-store)). One that the store no longer has is asked
+for again too.
+
+**Which day.** A copy belongs to the day on which its run started, in the schedule's own `timezone`.
+
+**Without a reader** a collector subclasses `CollectorWithoutReader` in place of `BaseCollector` and has no `parse`;
+`schema_versions` may be empty. Loading such a class without `collect_only = true` is an error, so a source is never
+switched to publishing without its reader.
+
+**Clients do not see the source** (`Registry.public`): it is not in `GET /v1/sources`, in a filter, in a count or in the
+guides, until its copies are read (`read_copies = true`, section 6.7). `lawc sources` and `lawc run` show it, with its
+mode.
+
+### 6.7 Reading the copies later (`lawc read-copies`)
+
+`lawc read-copies <key> [--day D] [--skip-earlier]` (`lawc.runs.read_copies.read_copy`) reads one copy with the
+source's reader, as a new `backfill` run through the pipeline: staged, judged and published as any run. It sends no
+request. Discovery runs again from the `since` of the copy's run, and each request gets the answer of that day. When it
+failed that day, it gets the one that a run before it in the same copy had, with the time of that one. A
+document was seen when its answer came, so `retrieved_at`, `observed_at` and the time of a withdrawal are the copy's. A
+change event's `recorded_at` stays the time of its publish, because clients read the change feed from there.
+
+**It needs `read_copies = true`** beside `collect_only = true` in `source.toml`: the copies are being read and published.
+Clients then see the source as any other, in each list, filter and guide, and the contract suite asks for its reader and
+its fixtures. Its daily runs still only keep copies. Without the setting `read-copies` is refused, as it would publish
+documents and events of a source that no client can find. The setting alone, or with a `CollectorWithoutReader`, is an
+error at load.
+
+**Which copies.** Each whose run reached its end, also one that is not complete: a document without an answer is then a
+counted failure, and the health rules judge the run. That holds too for a run that a later one went on from: it can have
+listed a document that the later one did not. It is read before that one. A run that was cut short is never read by
+itself, only as part of the run that went on from it.
+
+**Oldest first.** Without `--day` it takes the oldest copy that is not read yet. A copy counts as read once its
+reading is published. A reading that was quarantined or cancelled leaves its copy to be read again, for example after the
+reader was mended.
+
+**Giving a copy up.** `lawc runs close N`, with N the run that read it, leaves the copy out, and the next one is read. The
+command lists such copies under `given_up`. `--day D` reads one all the same, as long as nothing newer is published.
+
+Refused, with exit `2` and nothing written:
+
+- a day with an earlier copy that is not read, unless `--skip-earlier` says to leave those out for ever;
+- a day before one that is read or published already: its texts would come after newer ones;
+- while an earlier reading is held or waits for its publish: `lawc release N`, `lawc publish N` or `lawc runs close N`;
+- a source without a reader or without `read_copies = true`, and a day without a copy (the message names the days that
+  there are).
+
+**It works while the source still has `collect_only = true`, and that is the order to use:** ship the reader with
+`read_copies = true`, read every copy, and only then take both lines away. The first daily run that publishes ends the
+reading of older copies. It starts from the last complete copy that was read.
+
+**What a collector must keep to** so that its copies can be read: its requests depend only on `since`, the route and
+earlier answers, never on the clock; and it takes all it needs from an answer's body and its final address, because
+headers are not kept. A redirect is played again, so `final_url` and `source_url` are those of that day. Keep the host's
+`accept` and its policy for each host as they were until the copies are read: a request is found by what it asked.
 
 ## 7. Scheduling, locking and the job queue
 
@@ -849,7 +1018,8 @@ three tasks on the `runs` queue:
   source, and its own `queueing_lock` `lawc.publish:<run_id>`, so it never stops a
   scheduled run from being queued.
 
-The first two run the source through `lawc.pipeline.run_pipeline`. The verdict provider is the
+The first two run the source through `lawc.pipeline.run_pipeline`, or for a source that only keeps copies through
+`lawc.runs.collect_only.collect` (section 6.6). The verdict provider is the
 `verdicts` argument of `create_app`, by default W10's health evaluator
 (`lawc.pipeline.default_verdict_provider()`).
 
@@ -864,7 +1034,8 @@ reruns the run's day through `discover`; a route that discovers and also backfil
 (eu_cellar's `sparql`) stays a fallback. A route whose `history_days` does not reach the
 run's window is skipped, and after a repeated transient failure so is a route that
 contacts the failing host ([health §6](health.md#6-triage)). Retries and
-fallbacks are bounded per source and window; heal jobs go to the `healer` queue, only
+fallbacks are bounded per source and window, and a daily run that got too little is made once more
+after three hours; heal jobs go to the `healer` queue, only
 with `LAWC_HEALER_ENABLED=true`
 ([repair agent §9.1](repair-agent.md#91-how-the-worker-wires-it)). Before it acts, each
 triage and heal job moves any incident whose repair session was lost (`investigating`
@@ -875,15 +1046,16 @@ The same app also holds the webhook tasks, on two queues of their own: the dispa
 `lawc.webhooks.dispatch` (a periodic job, every minute) on `webhook-dispatch`, and
 `lawc.webhooks.deliver` (one attempt of one delivery; first attempts at priority 10,
 retries at 0) on `webhooks`. `run_worker` passes `create_app` a `webhooks` factory and
-runs five procrastinate workers in one process on that app (`queue_workers`):
+runs six procrastinate workers in one process on that app (`queue_workers`):
 
 | Queue | Jobs at a time | Holds |
 | --- | --- | --- |
 | `runs` | 1 | run jobs (up to an hour each) |
 | `webhooks` | `LAWC_WEBHOOK_CONCURRENCY` (4) | webhook deliveries |
 | `webhook-dispatch` | 1 | the webhook dispatcher |
-| `healer-triage` | 1 | W12's triage jobs, and the worker's housekeeping (all short) |
+| `healer-triage` | 1 | W12's triage jobs, the wait before a short run is made once more (`lawc.run_again`), and the worker's housekeeping (all short) |
 | `healer` | 1 | heal sessions (up to 30 minutes each) |
+| `digest` | 1 | [the daily email](daily-email.md#5-how-it-is-sent) and the look whether it was sent (both short) |
 
 So a slow webhook receiver never holds up a run or the dispatcher, nor a long run the
 webhooks ([webhooks §3](webhooks.md#3-from-a-published-event-to-a-delivery)), and
@@ -913,7 +1085,7 @@ recover. Both are short, so triage waits seconds behind them at most.
   at once, and the next tick, within 5 minutes, recovers them.)
 
   Then, in the same job (W26), the runs whose publish died: `succeeded`, verdict NULL,
-  with staged items, finished within the staging retention (the retention job's own
+  no run that only keeps copies, with staged items, finished within the staging retention (the retention job's own
   cutoff), no session holding the source's run lock (read from `pg_locks`, never
   taken), and no run job of the source `doing` with a heartbeat younger than
   `LAWC_WORKER_STALLED_AFTER_SECONDS`. Elapsed time plays no part, so a slow publish,
@@ -1001,8 +1173,9 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | --- | --- |
 | `lawc api` | serves the HTTP API: the `/v1` endpoints, the reference at `/docs` and `/healthz`, and its `/metrics` on `LAWC_API_METRICS_PORT` (9102; [the API](api.md)) |
 | `lawc worker` | runs scheduled and queued jobs until stopped |
-| `lawc sources` | lists sources: key, enabled, cron, timezone, routes |
-| `lawc run <key> [--since T] [--route R] [--defer]` | runs a source now through the pipeline and prints the outcome, verdict and change summary as JSON; `--defer` queues it |
+| `lawc sources` | lists sources: key, enabled, cron, timezone, routes, and `only keeps copies` for one that publishes nothing |
+| `lawc run <key> [--since T] [--route R] [--defer]` | runs a source now through the pipeline and prints the outcome, verdict and change summary as JSON; `--defer` queues it. For a source that only keeps copies: whether the copy is complete, and `--reuse-run N` goes on from run N (section 6.6) |
+| `lawc read-copies <key> [--day D] [--skip-earlier]` | reads the oldest copy that is not read yet, or that of day D, and publishes it as any run, with no request to the source (section 6.7); exit `2` for a copy it refuses, `3` while the source is busy |
 | `lawc backfill <key> --from D --to D [--route R] [--defer]` | collects a date window (inclusive); with `--reuse-run N`, runs dead backfill N again with the files it stored (section 6.3) |
 | `lawc backfill <key> --route R --works ID [ID ...]` | collects only the named works, in place of a window ([eu_cellar §4.3](sources/eu-cellar.md#43-collecting-named-works-w51)); not with `--defer` or `--reuse-run`; exit `2` for a list it refuses |
 | `lawc discover <key> --date D [--route R]` | runs discovery alone, from the start of day D (UTC) to now, through the real fetch layer with the source's host policies: prints each reference (kind, native id, version id) and the counts; downloads no document and writes nothing to the database or the blob store |
@@ -1013,23 +1186,26 @@ raise `QUEUE_SCHEMA_VERSION`, and run the up/down/up tests. The model-drift test
 | `lawc publish <run_id>` | publishes a finished run that was never judged, because its publish died (the worker was killed mid-publish); the maintenance sweep does this on its own, at most twice ([held and quarantined runs](pipeline.md#8-held-and-quarantined-runs)); exit `3` while the source is busy |
 | `lawc reparse <key> --run N [--all]` | re-parses backfill N's parse failures from the stored raw files, with no request to the source, as a new backfill run through the pipeline, and prints its outcome as `backfill` does (section 6.1); with `--all`, every document of quarantined backfill N, its staged documents from their rows (section 6.2); exit `2` for a run it refuses, `3` while the source is busy |
 | `lawc reparse <key> --expressions FILE` | reads the published documents named in FILE again from storage, as a new run that is always held for `lawc release` (section 6.4); exit `2` for a list it refuses, `3` while the source is busy |
+| `lawc check-texts <key> DOCUMENT ... \| --open \| --contradicts \| --other-number \| --not-checked \| --unknown` | compares published texts with their stored files a second time, with no request to the source, and writes down which differ; `--right --by WHO --why TEXT` settles one that is right, or that a person compared by hand because the comparison fails; `--unknown` compares nothing and lists the names in the files that the code does not know ([health §9](health.md#9-does-our-text-say-the-same-as-the-file)); prints a JSON line each; exit `1` when one is not right, `2` when nothing is open for `--right` |
 | `lawc runs cancel <run_id> [--reason TEXT]` | marks a run stopped by hand `cancelled`, so the dead-publish sweep never publishes it (section 7); exit `1` while the source's run lock is held (nothing changes), `2` for an unknown run or one that already has a verdict; a run already cancelled is left as it is |
+| `lawc runs close <run_id> --reason TEXT` | says that nobody needs the work of a run that was not published, so [the daily email](daily-email.md#4-what-counts-and-when-it-is-resolved) leaves it out; writes `stats.closed` and changes nothing else ([operations §2](operations.md#2-deploying-and-upgrading)); exit `1` while the source's run lock is held, `2` for an unknown or published run or one to cancel instead; a run already closed keeps its first reason |
 | `lawc replay <key> [--case C] [--update]` | replays golden fixtures (section 4) |
 | `lawc new-source <key> [--dest DIR]` | scaffolds a source package |
 | `lawc keys create --owner O [--label L] [--quota N]` | issues an API key and prints it once; `lawc keys list` lists keys without their secrets, `lawc keys revoke <prefix>` revokes one at once ([keys from the command line](api.md#9-keys-from-the-command-line)) |
 | `lawc keys demo` | seeds the local demo API key once and prints it; refused unless `LAWC_ENV=local` is set explicitly ([the demo key](api.md#9-keys-from-the-command-line)) |
 | `lawc openapi [--output FILE]` | writes the API's OpenAPI description (stdout by default); CI runs it so a description that cannot be built fails the build ([the API](api.md#8-the-reference-at-docs-and-openapijson)) |
 
-`run`, `backfill`, `release`, `reparse` and `publish` log their work on stderr as the
+`run`, `backfill`, `release`, `reparse`, `read-copies`, `check-texts` and `publish` log their work on stderr as the
 JSON lines the worker writes; stdout carries the outcome alone.
 
-`--since` takes a date (midnight UTC) or an ISO date-time with a timezone. A held run
+`--since` takes a date (midnight UTC) or an ISO date-time with a timezone. A later one than the automatic
+start publishes what it finds, and the next daily run still reads all the days. A held run
 also prints, on stderr, why it is held and the `lawc release <run_id>` that publishes
 it; a quarantined one why it is quarantined. Exit codes:
-`0` success (for `run`: the run was published or held); `1` a failed or quarantined
-run, a replay mismatch, a discovery or count that broke off, a release that could
-not publish, or a `runs cancel` while the source's run lock is held; `2` a usage error,
-such as an unknown source or run id, a route that cannot count, a `lawc run` through a
-backfill-only route, a run that `release` cannot release, `runs cancel` cannot cancel
+`0` success (for `run`: the run was published or held, or its copy is complete); `1` a failed or quarantined
+run, a copy that is not complete, a replay mismatch, a discovery or count that broke off, a release that could
+not publish, or a `runs cancel` or `runs close` while the source's run lock is held; `2` a usage error,
+such as an unknown source or run id, a missing key for a portal (`discover`, `count`, `compare`), a route that cannot count, a `lawc run` through a
+backfill-only route, a run that `release` cannot release, `runs cancel` cannot cancel, `runs close` cannot close
 or `reparse` cannot re-parse, or that `--reuse-run` cannot reuse (the message says why and what to do); `3` the source is busy; `143` SIGTERM stopped `run`, `backfill` or `compare`. A run that a person cancelled while it ran ends with `1`. In the image the entry point is
 `python -m lawc`, so `docker compose run --rm worker run nl_bwb` works too.

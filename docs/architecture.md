@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-15: §5 against the healer and triage code ([incident lifecycle](../src/lawc/healer/incidents.py), [triage](../src/lawc/health/triage.py), [heal-status alerts](../deploy/grafana/alerts/healer.json)); §6 against [its Compose file's tests](../tests/deploy/test_compose_prod.py), and 2026-12-30 for the repair agent ([the second file's tests](../tests/deploy/test_compose_agent_gate.py)); the rest describes the M1 design and was not re-verified. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2026-12-15: §5 against the healer and triage code ([incident lifecycle](../src/lawc/healer/incidents.py), [triage](../src/lawc/health/triage.py), [heal-status alerts](../deploy/grafana/alerts/healer.json)); §6 against [its Compose file's tests](../tests/deploy/test_compose_prod.py), and 2026-12-30 for the repair agent ([the second file's tests](../tests/deploy/test_compose_agent_gate.py)); the rest describes the M1 design and was not re-verified. **Supersedes:** none.
 
 > Purpose
 >
@@ -24,8 +24,9 @@ and EU legislation and the Official Journal (CELLAR).
 
 Three rules shape everything below:
 
-- **Official machine interfaces only.** Collectors never scrape HTML and never get
-  around bot protection ([ADR-0005](adr/0005-httpx-fetch-layer-official-apis.md)).
+- **Official machine interfaces first.** Web pages are a fallback that a person decides
+  on, and collectors never get around bot protection
+  ([ADR-0022](adr/0022-web-pages-as-a-fallback.md)). No source reads web pages today.
 - **Nothing reaches a client unless the run that produced it is healthy.** A broken
   run is quarantined ([ADR-0007](adr/0007-change-detection-content-hash.md)).
 - **The repair agent proposes and the owner approves.** It never merges or deploys
@@ -51,7 +52,7 @@ worker or API.
 | Guides site | Built: the API guides, a static site built by Zensical from `docs-site/` with a coverage page per source generated from its `source.toml`, shipped in the image and served by the API under `/guides` with nothing loaded from another host ([API §8.1](api.md#81-the-guides-at-guides), [ADR-0016](adr/0016-guides-site.md)). | W16 |
 | Landing page | Built: a static page at `/`, in English and Dutch, that says what law-collector is and links to `/docs`, `/guides` and `/app`; its action reads "Sign in" or "Open your account" from the web app's session endpoint ([landing page](landing-page.md)). | W33 |
 | Subscriber web app | Vue app for sign-in, API keys, usage and watches, served by the API at `/app`. Built: accounts created by the operator, argon2id passwords, server-side sessions in an `HttpOnly` cookie with CSRF checks, sign-in throttling, and the app's own endpoints under `/app/api`, outside the `/v1` contract; the Vue app in `web/` (English and Dutch, on the design system's tokens), built into the image by its own Node stage ([web app](web-app.md), [ADR-0017](adr/0017-web-sign-in-server-side-sessions.md)). | W17 |
-| Observability | Prometheus metrics, JSON logs to Loki, Grafana dashboards and alert rules to Pushover ([health checks §7–8](health.md#7-metrics)). | W10, W18 |
+| Observability | Prometheus metrics, JSON logs to Loki, Grafana dashboards and alert rules to Pushover ([health checks §7–8](health.md#7-metrics)), and a daily email to the owner through Resend ([daily email](daily-email.md)). | W10, W18, W89 |
 
 ## 3. The newer tools, in plain words
 
@@ -116,6 +117,9 @@ A daily run of one source goes through these steps:
    Withdrawn items become tombstones and emit a `withdrawn` event.
 8. **Deliver.** Change events feed the API's change cursor and the webhook jobs.
 
+A source that only keeps daily copies stops after step 4
+([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)).
+
 A quarantined or held run stops after step 6. Its staged and raw data are kept,
 nothing is published, and the API keeps serving the last good data. A held run is
 published by `lawc release` ([pipeline](pipeline.md#8-held-and-quarantined-runs)).
@@ -128,13 +132,15 @@ it, and tells the owner what it could not fix.
 1. **Signals.** Each run records volume, null rate per required field, parse and
    schema failures, the mix of HTTP status classes, the share of documents changed
    (unless step 6 rejected the run first), and any change in the declared schema version.
-2. **Detection.** Rules plus a robust z-score (median and MAD) against a 28-day
-   baseline flag a run that is off trend.
+2. **Detection.** Rules judge the run. A run that lacks documents which earlier runs
+   listed is published, and the next run reads the same days again
+   ([health §4](health.md#4-did-the-run-get-everything)).
 3. **Triage.** Transient errors are retried. A `blocked` source backs off and alerts.
    Drift quarantines the run, and triage asks for a fallback run and an incident
    together.
 4. **Fallback.** The collector tries its next API route, for example SRU only when
-   the NL event files fail. It never falls back to scraping.
+   the NL event files fail. Only a person adds a route
+   that reads web pages ([ADR-0022](adr/0022-web-pages-as-a-fallback.md)).
 5. **Investigation.** The incident opens on the first drift, alongside the fallback
    run, and the repair agent receives a bundle: the failing raw file, the last good
    one, the collector code, its fixtures and the logs. If the source publishes again
@@ -151,8 +157,8 @@ it, and tells the owner what it could not fix.
 | `open` | Waiting for a repair session | none |
 | `investigating` | A repair session is running | only if it lasts over an hour (the session was lost) |
 | `fix_proposed` | A fix pull request waits for review | yes |
-| `partly_healed` | The fix passes for some fixtures and fields only | yes |
-| `unhealed` | The agent gave up, or its budget is spent | yes |
+| `partly_healed` | The fix passes for some fixtures only, or is not proven | yes |
+| `unhealed` | The agent gave up, often with a report for the owner, or its budget is spent | yes |
 | `healed` | The source published again, whoever fixed it (final) | none |
 
 Grafana also alerts on a source with no good run for 36 hours, a blocked source, a
@@ -168,14 +174,15 @@ is a patch. The budget cap is $50 a month ([ADR-0010](adr/0010-agent-budget-cap.
 
 M1 runs on the owner's Proxmox home server, in a VM of its own, under Docker Compose
 (W18): Postgres, Garage, a one-shot migration, the worker and the API, from
-[`deploy/compose.prod.yml`](../deploy/compose.prod.yml). The repair agent is off at
-first. The worker never has Docker access: a small service, the agent gate, starts the
-agent's containers for it, from a second Compose file that the owner adds to switch the
-agent on ([ADR-0021](adr/0021-agent-gate.md), [operations §7](operations.md#7-the-repair-agent)).
+[`deploy/compose.prod.yml`](../deploy/compose.prod.yml). The repair agent
+runs there too, since 2026-12-30. The worker never has Docker access: a small service, the
+agent gate, starts the agent's containers for it, from a second Compose file that switches
+the agent on ([ADR-0021](adr/0021-agent-gate.md), [operations §7](operations.md#7-the-repair-agent)).
 The API is reached through a Cloudflare Tunnel into Traefik. Prometheus scrapes the
 metrics on the VM's LAN address, on ports of their own (the API's port answers 404 at
 `/metrics`), Alloy ships the logs to Loki, and Grafana routes
-alerts to Pushover. What's Up Docker pulls new images from `ghcr.io`, and Proxmox
+alerts to Pushover. What's Up Docker deploys the image that `latest` names on `ghcr.io`, which
+a merge moves only while `AUTO_DEPLOY` is `true` ([ADR-0023](adr/0023-deploy-on-request.md)), and Proxmox
 Backup Server backs up the VM with its Postgres and Garage volumes. The runbook is
 [operations](operations.md).
 

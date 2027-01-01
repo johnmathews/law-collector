@@ -1,6 +1,6 @@
 # EU legislation and the Official Journal (CELLAR)
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 (§3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py); §4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py); §4.4: [the comparison](../../tests/collectors/eu_cellar/test_cellar_compare.py); §2.1: [the rate](../../tests/collectors/eu_cellar/test_cellar_hosts.py); §4.1, §7: [the count](../../tests/collectors/eu_cellar/test_cellar_count.py)); on 2026-12-27 §4.3; on 2026-12-21 other §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§5: [second reading](../../tests/collectors/eu_cellar/test_cellar_second_reading.py)); 2026-12-31 (§5: [the mark](../../tests/collectors/eu_cellar/test_cellar_xhtml.py), [deletions](../../tests/collectors/eu_cellar/test_cellar_deleted.py); §3.1: [the look-back](../../tests/collectors/eu_cellar/test_cellar_look_back.py)); on 2026-12-30 (§4.5: [the correction](../../tests/collectors/eu_cellar/test_cellar_correct.py)); before that §4, §7. **Covers:** `src/lawc/collectors/eu_cellar/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -215,7 +215,8 @@ expression is created without text. A work with none of the four languages is sk
 A run's row holds the same counts per reason (`stats.skipped`).
 
 **An act without a date is no failure (W78).** Before, the reader refused it, and a run in which more
-than 5% of the documents fail is quarantined: on a quiet day one act in four languages was enough. The
+than 5% of the documents failed was quarantined: on a quiet day one act in four languages was enough
+(since W77 a daily run needs three works for that, [health §3](../health.md#3-checks-and-the-order-of-the-rules)). The
 log names the acts, at most 50 a line. **More than 10 of them, and more than a quarter of the acts,
 end discovery with an error:** CELLAR's search is then not well, or names the date otherwise.
 
@@ -251,7 +252,9 @@ were incomplete when run 51 read them and complete a day later. The longest gap 
 
 **A list lacks works for a time too.** On 2026-12-30 the lists per day named 850 works changed since
 16 December; the look-back's one list, an hour later, lacked 204 of them, all of 22 and 23 December. The
-list for 22 December gave 173 works at 13:49 CET and 60 at 15:14.
+list for 22 December gave 173 works at 13:49 CET and 60 at 15:14. Asked together, for 22 to 24 December,
+the lists per day named 198 works and the one list 107, 2 of which the lists per day lacked. So the
+look-back asks for both.
 
 **What an answer leaves out never replaces what is published (W78).** On that day answers in part took
 titles from 5 published laws (24 titles became 8 for 32023D0740). So the reader names the fields that
@@ -288,7 +291,10 @@ A run skips such a work, and 48 hours after its date neither the feed nor the sw
 each daily run, after its normal documents:
 
 1. lists the works of the three classes changed in the last 14 days (`look_back_days`), with the
-   sweep's query;
+   sweep's query: one list for all days, then one for each day (UTC), 16 in all. A work counts once.
+   When a list fails, the works of the others are read, and `look_back.error` names it, however the
+   look-back ends. After three failures in a row, an outage, no more lists are asked for, and none
+   after the 90 minutes. A refusal ends the run, as everywhere;
 2. reads the metadata of those it did not read a moment ago, 40 at a time, the oldest change first;
 3. collects each document that is not stored yet: of a skipped work, a language that came later, or a
    download that failed. And each whose text stayed for want of its Formex, when that is listed now.
@@ -298,8 +304,9 @@ happens when it fails are the same for every source: [collectors §6.5](../colle
 out for longer than 14 days. `lawc compare` can (section 4.4), except in the OJ C series, which is in
 neither of its lists.
 
-**The cost** is one metadata request per 40 works changed in the 14 days, and the downloads of what it
-finds: 15 requests in run 64 for 524 works, and 72 in run 68 for 728 works and 52 documents.
+**The cost** is the 16 lists, one metadata request per 40 works changed in the 14 days, and the downloads
+of what it finds. For 524 works, as in run 64, that is 30 requests before the downloads. It is more when a
+list has a second page or a request is tried again.
 
 ## 4. Routes and backfill
 
@@ -510,10 +517,10 @@ shows):
   already published (`unchanged`).
 
 So a restart costs that part's time again, up to about 5.7 days for the acts in force; the OJ
-part can be cut into windows (a quarter at a time) to bound it. Where What's Up Docker
-deploys each new `latest` image ([operations §8](../operations.md)), a merge to `main`
-restarts the worker and with it the running backfill: merge nothing (or pause the
-watcher) while one runs. Making a backfill resume is a follow-up of its own.
+part can be cut into windows (a quarter at a time) to bound it. A deploy
+restarts the worker and with it the running backfill. Merging is safe while `AUTO_DEPLOY` is
+`false`: deploy between backfills
+([operations §2](../operations.md#2-deploying-and-upgrading)). Making a backfill resume is a follow-up of its own.
 
 ### 4.2 Re-parsing failures from storage (W38)
 
@@ -666,6 +673,9 @@ is `<CELLAR work id>.<language>`.
   Its URL holds the whole query, so the works it describes are read from there. An answer is used
   only while today's query for the same works is the same text: after a change of
   `metadata_query`, older documents cannot be corrected this way and are refused by name.
+- **All versions of a law go in one correction,** those that read the same too: they get the list of
+  what is deleted (`deleted`, §5), and without the list of the version before, the API cannot
+  say since when an article is deleted.
 - **The format** is the one of the stored file, as for a re-parse (§4.2): a document that fell back
   to XHTML stays XHTML.
 
@@ -682,9 +692,8 @@ is `<CELLAR work id>.<language>`.
 
 Run 55 (2026-12-30) then corrected 27,700 published documents after the reader's fixes
 (section 4.5). A recount that day read 158,036 Formex files from before run 51 again with the
-corrected reader. 158,024 documents are equal, provision by provision. The other 12, of 3 acts
-(32017R1486, 32015R0523 and 32015R0864), keep an older text, because the reader now refuses their
-files.
+corrected reader: the texts that it gives are equal, provision by provision. When a corrected reader
+refuses a file that an older one read, the published text stays until a run can read the file again.
 
 **The catch-up.** The parts end on different days, so these runs read what changed since:
 
@@ -751,6 +760,16 @@ the URL is the same for all four languages, so a stored ETag of one language mus
 answer for another. The raw snapshot is the ZIP or the XHTML, byte for byte; its
 `source_url` is the manifestation the redirect reached.
 
+**A second reading (W88).** [`second_reading.py`](../../src/lawc/collectors/eu_cellar/second_reading.py)
+compares each Formex text with its file and shares no code with the reader
+([health §9](../health.md#9-does-our-text-say-the-same-as-the-file)). It has the lists of the kinds of
+change and the elements that stored files had by 2026-12-31. Some files contradict themselves: an
+article's title and its `IDENTIFIER` disagree. We show the number of the `IDENTIFIER`; the comparison
+names the article and raises no alarm (`contradicts`). Nor does an annex or recital whose title has another
+number than the reader gives it (`other_number`). In one act of 1987, of 179,082 files compared, the ZIP's
+list and the files' own numbers put the annexes in a different order. That one does raise an alarm (`order`);
+a person can settle it with `--right`.
+
 **XHTML in several files (W50).** For some acts CELLAR stores a language's XHTML as
 several files: in the one read in full, a Council decision and the agreement it signs. It answers the XHTML
 request with `300` and a page that lists the files. `fetch` then asks once more, for the
@@ -792,7 +811,7 @@ grouped into series (below).
 | `authoritative` | **true** for an OJ act and a sector-3 act: the Official Journal is the publication with legal force, and since 1 July 2013 its electronic edition is the authentic one (Regulation (EU) No 216/2013 on the electronic publication of the Official Journal). **False** for a consolidation, which has no legal value (F17). True or not, the text served is the Formex or XHTML rendering; the authentic edition is the OJ's signed PDF, which `authentic_url` names |
 | `authentic_url` | the OJ PDF through ELI, `<ELI of the act as published>/<language>/pdf` (for a consolidation, its base act's); a link, never requested |
 | `source_format`, `schema_version` | `formex` and `formex-01` to `formex-06` (the family of the schema file the main XML declares), or `xhtml` and `xhtml` |
-| `metadata` | `schema_file` (the full Formex schema name); for a consolidation also which one it is: `cellar`, `celex` (`02016R0679-20160504`), `eli`, `consolidation_number`, `consolidation_date`, `date_document`, `dates_entry_into_force`, `amending_acts` (the CELEX of every act it merges, besides the base act) and the `consolidation_period` Formex states |
+| `metadata` | `schema_file` (the full Formex schema name); for a consolidation also `deleted` (what a later act deleted, below) and which one it is: `cellar`, `celex` (`02016R0679-20160504`), `eli`, `consolidation_number`, `consolidation_date`, `date_document`, `dates_entry_into_force`, `amending_acts` (the CELEX of every act it merges, besides the base act) and the `consolidation_period` Formex states |
 
 **Consolidation series.** CELLAR makes every consolidated version a work of its own,
 with its own UUID. law-collector groups them by base act: all consolidations of
@@ -863,13 +882,16 @@ Text is one line per paragraph, list item, table row and title line. Inline mark
 continues the line; numbers of paragraphs and points stay in front, also when a point of
 its own or a dash comes first (`2. (a) ...`). A number has a line of its own before a table,
 and when its point or paragraph ends without text (a picture) before the next number (W57);
-table cells are joined with ` | `; quotation marks are restored from `QUOT.START`/`QUOT.END`. A mark whose
+table cells are joined with ` | `, each at the place of its column, so an empty cell stays empty
+(`a | | b`) and only those behind the last text go; quotation marks are restored from `QUOT.START`/`QUOT.END`. A mark whose
 `CODE` names no character XML allows becomes `"`: the French Directive 2005/36/EC has one
-closing mark with code `00` (seen 2026-12-27). Footnotes
+closing mark with code `00` (seen 2026-12-27). The data that a file holds about
+itself (`BIB.INSTANCE`, `FAM.COMP`, `INFO.CONSLEG` and their like) is never text. Footnotes
 are taken out of the running text and follow the provision's text as `note <n>: <text>`:
 first those of its heading, then those of its text, its table cells and its notes (W57).
 In XHTML the consolidation markers (`►B`, `►M1`, `◄`) and the page furniture (the OJ
-header, the disclaimer) are left out. A file with no text is refused (`ParseError`).
+header, the disclaimer) are left out. The heading of a table's column (`hd-column`) is text, though its
+class begins as those of the header do (W94). A file with no text is refused (`ParseError`).
 
 **Formulas (W60).** Formex gives a formula as a tree (`FORMULA`), with its signs as codes.
 The reader writes it as one line that keeps the order of calculation:
@@ -882,6 +904,7 @@ The reader writes it as one line that keeps the order of calculation:
 | an index or exponent: `IND`, `EXPONENT` | `x_i`, `x^2`; `10^(n + 1)` when it has more than one term, `x_(1,2)` when it is a decimal or a list |
 | `SUM`, `PRODUCT`, `INTEGRAL` with limits | `∑_(i = 1)^n x_i`, `∏`, `∫` |
 | a root, a bar above | `√(x)`, `√[3](x)`, `overline(x)` |
+| a function sign, alone or with empty limits: `FUNCTION` | `f` |
 
 A formula in a sentence stays in its line; one that is a block has a line of its own. A
 displayed formula (`TYPE="OUTLINE"`) in a sentence has a space on both sides, and no formula
@@ -892,6 +915,51 @@ and `^` get this meaning inside formulas only.
 What the reader does not know keeps its text and shows its name in square brackets (`[IE]`),
 with a line in the log. So does a fraction of another form, and a root or bar whose reach is
 not clear: 79 places in some 35,000 formulas of the stored files.
+
+**What a later act deleted (W86).** A consolidated Formex file keeps a deleted passage with its
+text, between two processing instructions that name the act:
+`<?CLG.MDFO ID="O028001M006000" ACTION="DELETED" ACTIVE.DOC="32025D1096" ...?>` and
+`<?CLG.MDFC IDREF="O028001M006000"?>` (`changes.py`).
+
+| What is deleted | What the text has |
+| --- | --- |
+| an article, recital or annex | its number, and one line in the text's language: "Deleted by Council Decision (CFSP) 2025/1096", "Geschrapt bij ...", "Gestrichen durch ...", "Supprimé par ...". Its title only when that is still in force |
+| one whose number is in use again | only the new one, on the path of the old one |
+| a paragraph, point, row, value or word | nothing: the numbers around it show the gap |
+| a note | nothing, unless text in force refers to it |
+
+- **The act's name** is the start of its title in the same file, up to its number. The act's own
+  number can also stand in brackets at the end: "Decision of the EEA Joint Committee No 225/2025
+  ... [2026/41]". Where the title has the act's own number in neither place (a decision without
+  one, most corrigenda and agreements), the line has the CELEX number.
+- **As data:** the expression's metadata has `deleted`, the CELEX number of the act by the
+  provision's path. It is empty when nothing is deleted. A file that says nothing of changes
+  (XHTML, and every text that is no consolidation) has no such key.
+- **A deletion that begins in one element and ends in another** takes only what is between the marks.
+- **A change inside a deletion** is in force only when a later act filled the place: its mark
+  stands in the same element as the deletion, and it is later. The mark's id begins with the step of
+  the consolidation (`028`); within a step the file's list of acts decides. A deeper mark
+  changed a word of what is gone.
+- **A corrigendum counts from the act that it corrects,** by the first step of that act, also one
+  that deletes. Only when
+  that is later than the deletion can it fill the place. When the file does not say where the act
+  stands, the text stays deleted. Each corrigendum in a deletion is a remark of the document: the run
+  counts them (`stats.remarks`) and the log names the place, for a person to look at. Those of an
+  unknown act, and of an act with several steps, are counted apart.
+- **The act of a unit deleted in pieces** is that of the last piece to go. A piece deleted twice
+  went with its first deletion.
+- **Paths.** Articles of one number that followed each other in time share one path, so deleting
+  one, or using its number again, moves no other. Two that were in force together keep two paths
+  (`art_5`, `art_5@2`). A unit came with the mark around it, or later with the mark that gave it its
+  number: Annex 6 that became Annex 5 follows the deleted Annex 5.
+- **Refused, because nobody can tell:** a deletion that never ends, a mark of an unknown kind or
+  without a step where the order matters, a later act that changed all of a deleted passage
+  from inside, and an act that fills a place in the step of a deletion whose act the file's list
+  does not name, and a mark of more than 500 characters. Several later acts that together changed
+  all of a passage are a remark. So is a change in a deletion by an act that the list does not
+  name, in the step of an act that it does: the text stays deleted.
+- The other marks (`REPLACED`, `INSERTED`, `RENUMBERED`, `REPEALED`) hold the text in force, and
+  change nothing.
 
 **Schema versions.** `source.toml` lists `formex-01` to `formex-06` and `xhtml`. The Formex schema file changes with each minor release
 (`formex-05.55-20141201`, `formex-06.02.3-20250123`, `formex-06.02.4-20260721` were all
@@ -933,6 +1001,23 @@ act's tree is still held while its annexes are read. The count comes from the ta
 | an XHTML act of 72 MB, refused | 856,000 | 909 MB |
 | an XHTML act of 130 MB, refused | 1,550,000 | about 1,560 MB; it had the backfill killed at 1 GiB |
 
+**The mark of an EU document (W80).** An XHTML page is read only when it has one of these marks:
+
+| Mark | Stored pages it is the first mark of |
+| --- | --- |
+| the OJ header's language line (class `oj-hd-lg`, or `hd-lg` before about 2013) | 4,682 |
+| the comment of the Publications Office's converter (`<!-- CONVEX # converter_version:`) | 572 |
+| a consolidation's reference line (class `reference`, with its dashes) | 67 |
+| the reference line as the page's title: `Consolidated TEXT: 32004D0003(02) — EN — 03.11.2004` | 8 |
+| a document's container (class `eli-container`) | 0: these pages have the header too |
+
+The counts are of all 5,329 pages stored by 2026-12-31; none is without a mark. A page without one
+is a `WebPageError` that gives its title: a web page in place of a document, or a format the
+EU has not used before. It is not published, `stats.failures` counts it at the stage `web_page`, and
+an alert names the source ([health §6](../health.md#6-triage)). Common class names
+(`normal`) and an act's number alone are no marks. The files of an XHTML ZIP need none: their names
+must be the EU's own, all of one OJ issue ("Order of the files", below).
+
 **XHTML byte bound (W47).** An XHTML file over 40 MiB is a `ParseError` too: a page of few
 elements and much text passes the element bound. The largest page accepted is 34.7 MB. A
 synthetic 40 MiB page of one text node peaks at 452 MB, or 654 MB when it holds a
@@ -966,10 +1051,15 @@ compares the start of every `.xml` member with its name:
 - **The sheet lists an `ANNEX` file as the act:** the names are wrong as well, though each
   file looks right by itself. The same rules apply.
 - **Two annexes under each other's names** are not noticed: the names decide.
-- **A text includes another file:** refused, because the name it gives says nothing here.
+- **An annex includes other files:** the name it gives says nothing here, so the numbers decide.
+  The files that annex `0001.0001` includes state `0001.0001.0001`, `0001.0001.0002` and so on,
+  in the order of its includes. All of them must be there, and each must be read. A name that is on
+  no file of the ZIP is of a file that is not there, and then the next number can be that of another
+  text, such as an appendix that the sheet lists: refused. What an act
+  itself includes is not known this way, as its next numbers are its annexes: refused.
 
 With wrong names any doubt is a `ParseError`, never a guess: more or fewer than one sheet,
-another number of texts than the sheet lists, numbers that do not match one for one, a member
+a listed number that no text has, a text that is neither listed nor included, a member
 that is neither UTF-8 XML nor a TIFF picture, two members of one name, or a sheet and an act
 that state a different number, language or CELEX number. A sheet or a table of contents is
 never read as text, whatever its name. Consolidations state no number of their own; all 54
@@ -1094,9 +1184,12 @@ refused both consolidations.
 - In a formula, a bar above two letters is shown as `AB^—`, as its reach is not clear. A document
   with more than about 140 roots inside each other is refused; the deepest stored formula has 13
   levels.
+- An article whose label was changed can keep the old and the new number in one label; the first
+  one counts.
+- The cells of a table row are shown in the order of the file, also where their column numbers go
+  back.
 - Documents published before W60 keep their text until they are read again: signs of formulas
   and quotation marks in front of a point's number are missing there.
-- A consolidated agreement (`CONS.OTH`) starts with some of its metadata as text (13 files).
 - Images are not text. A formula, a character the OJ typesets as an image (the
   consolidation of Regulation (EU) No 36/2012 has 696 such inline references) or a
   figure is an `INCL.ELEMENT` pointing at a TIFF in the ZIP; the text has nothing in its
@@ -1125,6 +1218,10 @@ reference's `hints`, as discovery builds it):
 | `xhtml_decision_with_agreement_en` | Decision 2006/914/EC, `32006D0914`, English XHTML of three documents: the decision, the agreement with Norway (`doc_1`) and its annex (`anx_1`) |
 | `xhtml_zip_decision_with_agreement_nl` | Decision 2010/652/EU, `32010D0652`, Dutch XHTML in a ZIP of two files: the decision (`txt`) and the agreement with Norway (`doc_1`) |
 | `swapped_names_consolidation_en` | `02009R0403-20150730`, a consolidation (`formex-05`) in a ZIP whose description sheet and act carry each other's names: 6 recitals, 2 articles and an annex |
+| `deleted_annex_consolidation_en` | `02003R1216-20070305`, a consolidation (`formex-04`) in which a later act deleted Annex III, and a table with empty cells in its first column |
+
+`deleted_annex_consolidation_en` was added on 2026-12-31 (W86) from a copy of the stored file without its
+pictures. Its reference is rebuilt from the published document.
 
 `swapped_names_consolidation_en` was added on 2026-12-28 (W56) from the file and the
 reference that the consolidated backfill stored that night. Two more real ZIPs with wrong
@@ -1204,8 +1301,8 @@ about 300,000 works in the three classes.
 | `required_fields` | `work.type`, `expression.title`, `provisions`, `provisions.text` | every expression has a class, a title (SPARQL gives one in every language) and text; `provisions.text` makes a parser that blanks the text quarantine |
 | `change_threshold` | 0.02 | see below |
 
-**The volume band.** It applies until the source has three publishable runs on the same
-weekday. Volume is the run's discovered references, one per work and language: 3.9 per
+**The volume band.** `volume_min` always applies; a volume above `volume_max` is noted until the
+source has three publishable runs on the same weekday. Volume is the run's discovered references, one per work and language: 3.9 per
 work on average (most works have all four languages). A daily run reads about three days
 (48 hours of overlap): the busiest three weekdays above, 8 to 10 December, hold 426 works,
 about 1,700 references. The live discovery from Friday 2026-12-11 to Monday evening found

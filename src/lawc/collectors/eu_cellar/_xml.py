@@ -17,6 +17,7 @@ A tree costs about 900 bytes an element, whatever the file's size, so a file of 
 
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 
 from lawc.collectors.base import ParseError
 
@@ -40,8 +41,19 @@ def check_elements(elements: int, what: str) -> None:
         raise ParseError(msg)
 
 
-def read_xml(body: bytes, what: str, *, allow_doctype: bool = False) -> ET.Element:
-    """The root element of `body`, or ParseError. `what` names the file in messages."""
+def _tree(body: bytes) -> ET.Element:
+    return ET.fromstring(body)  # noqa: S314 - no DOCTYPE or ENTITY, so nothing to expand
+
+
+def read_xml(
+    body: bytes,
+    what: str,
+    *,
+    allow_doctype: bool = False,
+    build: Callable[[bytes], ET.Element] = _tree,
+) -> ET.Element:
+    """The root element of `body`, or ParseError. `what` names the file in messages, and
+    `build` makes the tree once the file has passed the checks."""
     check_elements(count_elements(body), what)
     if b"\0" in body:
         msg = f"refusing the {what}: it holds a NUL byte, so it is not UTF-8 text"
@@ -55,7 +67,7 @@ def read_xml(body: bytes, what: str, *, allow_doctype: bool = False) -> ET.Eleme
         msg = f"refusing the {what}: it has a DOCTYPE declaration, which it never has"
         raise ParseError(msg)
     try:
-        return ET.fromstring(body)  # noqa: S314 - no DOCTYPE or ENTITY, so nothing to expand
+        return build(body)
     except ET.ParseError as error:
         msg = f"the {what} is not well-formed XML: {error}"
         raise ParseError(msg) from error

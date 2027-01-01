@@ -92,7 +92,7 @@ def test_a_quarantined_run_counts_each_failed_check_and_its_actions(
     health_metrics: HealthMetrics,
 ) -> None:
     stats = make_stats(documents=50, blank={"expression.title": 50})
-    _record(health_metrics, make_review(volume=50, stats=stats))
+    _record(health_metrics, make_review(volume=50, volume_min=60, stats=stats))
     source = {"source": "toy_source"}
     assert _value(registry, "lawc_health_run_verdict", verdict="quarantined", **source) == 1
     assert _value(registry, "lawc_health_run_verdict", verdict="publishable", **source) == 0

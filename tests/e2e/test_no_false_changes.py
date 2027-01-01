@@ -17,15 +17,11 @@ recorded shape); each manifest lists them with the file's real SHA-512, which th
 layer checks, and the recorded `tijdstip_laatste_wijziging`. No event file (a 301 to the
 repository root, as on a weekend), so SRU is the signal.
 
-**The baseline.** Run 1 publishes the seven documents. W10 compares a run's volume with
-the source's earlier publishable runs on the same weekday, but only once there are 3
-(`health_baseline_min_runs`); until then nl_bwb's `source.toml` band applies, whose
-`volume_min` is 0, so half the documents missing would pass. The test therefore seeds
-three earlier runs, copies of run 1's row (its volume, counts and statistics), started
-one, two and three weeks before it at the same Amsterdam wall-clock time: what three
-weeks of the same recorded day would have left. Fault 3 then meets a real baseline of
-four runs of 7 (run 1 and the three copies). `test_without_a_baseline_...` shows what
-the band does instead.
+**The baseline.** Run 1 publishes the seven documents. W10 describes a run's volume against
+the source's earlier publishable runs on the same weekday, once there are 3
+(`health_baseline_min_runs`). The test therefore seeds three earlier runs, copies of run 1's
+row (its volume, counts and statistics), started one, two and three weeks before it at the
+same Amsterdam wall-clock time: what three weeks of the same recorded day would have left.
 
 **Counting.** `change_event` rows written by the fault's run (all rows, so a row without
 a run would count too), and webhook jobs. Webhooks (W15) are not on main yet, so "webhook
@@ -352,31 +348,18 @@ async def test_fault_2_a_metadata_only_reingest_changes_nothing(scenario: Scenar
     assert_nothing_published(tally)
 
 
-async def test_fault_3_half_the_documents_missing_is_quarantined(scenario: Scenario) -> None:
+async def test_fault_3_half_the_documents_missing_changes_nothing(scenario: Scenario) -> None:
+    """It publishes: a quiet day looks the same, and four missing documents prove nothing
+    (docs/health.md §4). No event is written, because W6 never reads a missing document as
+    removed. A list that lacks many known documents is in `test_health_short_runs.py`."""
     await scenario.baseline()
     scenario.list_in_sru(sru_rows(without=OUTAGE))
     tally = await scenario.fault("3-partial-outage")
     assert tally.outcome.run.discovered == 3, tally.line  # 4 of 7 missing
-    assert_quarantined(tally)
-    assert "volume" in tally.outcome.publish.reason, tally.line
-    assert_nothing_published(tally)
-    # Nothing withdrawn either: a missing document is never read as a removal.
-    async with scenario.env.session_factory() as session:
-        assert (await session.scalars(select(Tombstone))).all() == []
-
-
-async def test_without_a_baseline_a_partial_outage_publishes_but_changes_nothing(
-    scenario: Scenario,
-) -> None:
-    """What fault 3 meets in a source's first three weeks: the band (`volume_min = 0`)
-    lets the run publish. It still writes no event: W6 never reads a missing document as
-    removed. The baseline is what makes fault 3 a test of the volume check."""
-    await scenario.baseline(weeks=0)
-    scenario.list_in_sru(sru_rows(without=OUTAGE))
-    tally = await scenario.fault("3-partial-outage-no-baseline")
-    assert tally.outcome.run.discovered == 3, tally.line
     assert tally.verdict is RunVerdict.PUBLISHABLE, tally.line
     assert_nothing_published(tally)
+    async with scenario.env.session_factory() as session:
+        assert (await session.scalars(select(Tombstone))).all() == []
 
 
 # --- nl_op: a replacement read half-way is not a withdrawal -------------------------- #

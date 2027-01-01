@@ -57,6 +57,17 @@ async def test_events_route_finds_documents_from_both_signals_and_the_withdrawal
     assert {ref.route for ref in refs} == {"events"}
 
 
+async def test_every_request_says_who_asks(
+    online: "MakeCollector", day_api: "OpApi", pin_today: Callable[[date], None]
+) -> None:
+    async with online(day_api) as collector:
+        assert [ref async for ref in collector.discover(SINCE)]
+    assert len(day_api.requests) > 1
+    for request in day_api.requests:
+        assert request.headers["user-agent"].startswith("Constanto/")
+        assert "(+https://constanto.eu; " in request.headers["user-agent"]
+
+
 async def test_out_of_scope_and_text_less_publications_never_become_references(
     online: "MakeCollector", day_api: "OpApi", pin_today: Callable[[date], None]
 ) -> None:

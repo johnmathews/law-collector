@@ -1,15 +1,32 @@
-# law-collector (working name)
+# law-collector
 
-A service that collects law documents from official public portals in several
-countries, monitors them for changes, and serves them through a paid API.
+The code behind [Constanto](https://constanto.eu), a service that collects law documents
+from official public portals in several countries, monitors them for changes, and serves
+them through a paid API.
 
 Status: milestone M1 (Dutch and EU legislation and gazettes), an invite-only beta. The
 collectors, the API, webhooks, the health checks and the subscriber web app run on the
-owner's home server, where What's Up Docker deploys each new image
-([operations §11](docs/operations.md#11-verification)). The repair agent is built and
-runs on the local stack, but is switched off on the home server for now
+owner's home server, where What's Up Docker deploys the image tagged `latest`
+([operations §11](docs/operations.md#11-verification)). The repair agent
+runs there too, since 2026-12-30
 ([operations §7](docs/operations.md#7-the-repair-agent)). Design documents live in `docs/`, and
 the development log in `journal/`.
+
+## What we sell
+
+**Reliability, as a service.** Customers pay us so they don't have to deal with dozens of
+inconsistent sources themselves. We are the one place that handles every source's
+formats, outages, quirks and changes, and we hide all of that behind one stable API with
+guarantees they can rely on: complete coverage, fresh data, every version kept, and
+clear warning when something is wrong.
+
+The scope grows beyond law. It starts with legislation and gazettes, then covers law
+from jurisdictions worldwide, and then other public documents: press releases, terms and
+conditions, warranty documents, consultation papers and more.
+
+When choosing between a new feature and making existing coverage more dependable, choose
+dependability. A source that is complete, current and honest about its health is worth
+more than a new source that is not.
 
 ## What it is
 
@@ -73,7 +90,8 @@ Government portals break often, so the system tries to fix itself
 3. **Triage.** A transient error is retried. A `blocked` source backs off and alerts. Drift
    quarantines the run, tries a fallback and opens an incident.
 4. **Fallback.** Try the source's next API route, for example SRU when the Dutch event
-   files fail. It never falls back to scraping.
+   files fail. Only a person adds a route that reads web
+   pages ([ADR-0022](docs/adr/0022-web-pages-as-a-fallback.md)).
 5. **Investigation.** The repair agent gets a bundle: the failing raw file, the last good
    one, the collector's code, its fixtures and the logs.
 6. **Patch.** The agent replays the fixtures offline and proposes a patch with an evidence
@@ -160,7 +178,9 @@ and replays sources (`uv run lawc --help`; [the collector framework](docs/collec
 - `.github/workflows/docs.yml` checks links, doc status stamps and the ADR digest
   (`docs-ok`). It reports on every change but does not block a merge.
 - `.github/workflows/release.yml` builds the image on every push to `main` that changes
-  more than docs, and pushes it to `ghcr.io/johnmathews/law-collector` as `latest` and
-  `sha-<short sha>`.
+  more than docs, and pushes it to `ghcr.io/johnmathews/law-collector` as `main` and
+  `sha-<short sha>`. It deploys only while the repository variable `AUTO_DEPLOY` is `true`.
+- `.github/workflows/deploy.yml` deploys on request: it moves `latest` to a published build
+  ([operations §2](docs/operations.md#2-deploying-and-upgrading)).
 
 Changes land by pull request; see `CLAUDE.md` for the project rules.

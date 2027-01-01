@@ -2,7 +2,8 @@
 
 `lawc release`, `lawc run` and a backfill container are processes that nothing scrapes, and a
 counter of a run a day does not survive a deploy. So the worker reads what the runs stored, for
-every registered source, scheduled or not (docs/health.md §7.2). No alert reads these metrics.
+every registered source, scheduled or not (docs/health.md §7.2). An alert reads only
+those in `ALERTED`.
 
 There are three readings, each with its own metrics: what `source.toml` says of a source
 (`FACTS`), the runs and requests, every 30 seconds (`READ`), and the documents, which take
@@ -13,15 +14,31 @@ that has left the window is gone. No label holds a text from the database: a rea
 document (`lawc.health.causes`), and a work type without a name in `source.toml` is "other".
 """
 
+import logging
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
 
 from prometheus_client import REGISTRY, CollectorRegistry
 from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
 from prometheus_client.registry import Collector
-from sqlalchemy import Date, Row, and_, cast, exists, func, literal, or_, select, true, union_all
+from sqlalchemy import (
+    BigInteger,
+    Date,
+    Row,
+    and_,
+    cast,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    true,
+    union_all,
+)
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.collectors.registry import RegisteredSource
@@ -36,17 +53,27 @@ from lawc.db.models import (
     Tombstone,
     Work,
 )
+from lawc.db.models.copies import FetchCopy
 from lawc.db.models.fetch import FetchHost, FetchSlot
 from lawc.db.models.staging import StagedItem
+from lawc.db.models.text_check import CheckState
+from lawc.db.text_check import count_open, count_unread, unknown_names, unsaved
 from lawc.health import last_good_runs
 from lawc.health.causes import NONE, cause
+from lawc.health.known_again import START_MOVED, UNPUBLISHED, listed_ids
 from lawc.pipeline.verdicts import CORRECTS
+from lawc.runs.close import CLOSED
+from lawc.runs.copies import COPIES
 from lawc.runs.jobs import run_lock_held
 from lawc.runs.rates import AMSTERDAM
 from lawc.runs.reparse import REPARSE_OF
-from lawc.runs.service import ABANDONED
+from lawc.runs.service import ABANDONED, SHORT, on_primary_route
+from lawc.runs.text_check import second_reader
+
+log = logging.getLogger("lawc.runs")
 
 DAYS = 14
+SATURDAY = 5
 RECOUNT = timedelta(minutes=10)
 """Rows of one run can commit out of order, so now and then all of them are counted again."""
 PUBLISHING = timedelta(days=1)
@@ -78,6 +105,8 @@ RESULT_CODES = {
 KIND_CODES = {"scheduled": 1, "manual": 2, "backfill": 3, CORRECTION: 4}
 UNKNOWN = 9
 """The code of a kind or result that has none, so that it never reads as another one."""
+MAX_COMPARED = 20
+"""How many published runs are read for the failures since the last whole one."""
 PUBLISHED_BEFORE = 10
 """Added to the code of a day whose last run was not published, when an earlier one was."""
 
@@ -86,10 +115,76 @@ COUNT_TIMEOUT_MS = 50_000
 
 READ_AT = "lawc_source_read_timestamp_seconds"
 Metrics = Mapping[str, tuple[str, tuple[str, ...]]]
+ALERTED: Metrics = {
+    "lawc_source_start_timestamp_seconds": (
+        "When the run started that the next daily run looks back from. A run that got too "
+        "little, or that was not published, does not move it.",
+        ("source",),
+    ),
+    "lawc_source_lacking": (
+        "Documents that earlier runs listed and that the latest short run did not. 0 when a "
+        "whole run came after it.",
+        ("source",),
+    ),
+    "lawc_source_empty_weekdays": (
+        "Weekdays in a row, up to the latest run, on which the source's runs found nothing.",
+        ("source",),
+    ),
+    "lawc_source_never_came_back": (
+        "Documents that did not come back in so many days, after which the latest whole run "
+        "moved on. Absent when it lacked none.",
+        ("source", "days"),
+    ),
+    "lawc_source_new_failures": (
+        "Documents that the latest published run could not collect or read, or that an "
+        "unpublished run had listed, and that no run since the last whole one had named.",
+        ("source",),
+    ),
+    "lawc_source_differing_texts": (
+        "Live texts that do not say the same as the source's file and are not settled.",
+        ("source",),
+    ),
+    "lawc_source_uncompared_texts": (
+        "Live texts of which the comparison with the source's file failed and that are not "
+        "settled.",
+        ("source",),
+    ),
+    "lawc_source_unknown_names": (
+        "Marks and elements in the files of published runs that the code does not know. A run "
+        "keeps 50 names at most.",
+        ("source",),
+    ),
+    "lawc_source_last_copy_timestamp_seconds": (
+        "For a source that only keeps daily copies: when its last complete copy ended. Absent "
+        "before the first.",
+        ("source",),
+    ),
+    "lawc_source_copies_since_timestamp_seconds": (
+        "When the first run of such a source started, until it has a complete copy.",
+        ("source",),
+    ),
+}
+"""What the alerts read, so only for a source with a schedule."""
 READ: Metrics = {
+    **ALERTED,
     READ_AT: (
         "When the worker last read the sources from the tables. 0 until its first reading.",
         (),
+    ),
+    "lawc_source_unread_texts": (
+        "Live texts whose file nothing read a second time, as it is too large or of another "
+        "kind, and that nobody compared by hand.",
+        ("source",),
+    ),
+    "lawc_source_copy_failed_requests": (
+        "For a source that only keeps daily copies: the requests of its latest run that got no "
+        "answer.",
+        ("source",),
+    ),
+    "lawc_source_copies": (
+        "What the copies grew by on each of the last 14 days in Amsterdam: requests, and the bytes "
+        "of the files that were new (new_bytes).",
+        ("source", "figure", "day"),
     ),
     "lawc_source_state": (
         "1 for each source: when it is collected, what became of its latest judged run "
@@ -206,6 +301,7 @@ class SourceFigures(Collector):
         self._families: list[_Family] = []
         self._read_at = 0.0
         self.counted: dict[int, _Counted] = {}
+        self.texts: dict[str, list[Sample]] = {}
         if registry is not None:
             registry.register(self)
 
@@ -318,6 +414,14 @@ async def show_sources(
             *await _recent(session, by_key, figures, now),
             *await _requests(session, list(hosts), days),
         ]
+        for source in by_key.values():
+            if source.config.enabled and source.config.collect_only:
+                samples += await _copies(session, source, days)
+            elif source.config.enabled:
+                samples += await _lists(session, source)
+                samples += await _new_failures(session, source)
+            if source.config.enabled and source.config.is_public:
+                samples += await _texts_or_before(session, source, figures)
     figures.show(samples, now.timestamp())
 
 
@@ -326,15 +430,17 @@ def _start(days: list[date]) -> datetime:
 
 
 def _collected(source: RegisteredSource) -> str:
-    """When the worker collects the source, in words."""
+    """When the worker collects the source, in words. Only "daily at" names a source that has to
+    publish every day, which the dashboard calls late when it does not."""
+    copied = "copied " if source.config.collect_only else ""
     if not source.config.enabled:
-        return "by hand"
+        return f"{copied}by hand"
     schedule = source.config.schedule
     minute, hour, *rest = schedule.cron.split()
     plain = minute.isdigit() and hour.isdigit() and rest == ["*"] * 3
     if plain and schedule.timezone == AMSTERDAM.key:
-        return f"daily at {int(hour):02}:{int(minute):02}"
-    return "on a schedule"
+        return f"{copied or 'daily '}at {int(hour):02}:{int(minute):02}"
+    return f"{copied}on a schedule"
 
 
 @dataclass(frozen=True, slots=True)
@@ -352,18 +458,22 @@ class _Judged:
     route: str | None
     since: str | None
     window: list[str] | None
+    lacks: bool
+    """Its list lacked documents that earlier runs had listed."""
 
     def overtakes(self, held: "_Judged") -> bool:
         """This run published what `held` waits with: it is a later one that read all of at
         least the same days on the same route, or for a correction, a later correction (which
         `release_run` refuses to go behind). When the tables cannot tell, it did not.
 
-        A re-parse has the route and window of its run and reads only what had failed there."""
+        A re-parse has the route and window of its run and reads only what had failed there. A
+        run that got too little can lack just what the held one found, and so can one that lacks
+        a few documents (`_came_back`)."""
         if self.id < held.id or self.verdict is not RunVerdict.PUBLISHABLE:
             return False
         if self.corrects or held.corrects:
             return self.corrects and held.corrects
-        if self.reparses or self.failed or self.route != held.route:
+        if self.reparses or self.failed or self.lacks or self.route != held.route:
             return False
         if self.window and held.window:
             return self.window[0] <= held.window[0] and self.window[-1] >= held.window[-1]
@@ -374,14 +484,34 @@ class _Judged:
         return datetime.fromisoformat(self.since) <= datetime.fromisoformat(held.since)
 
 
+async def _came_back(session: AsyncSession, held: int, later: Collection[int]) -> bool:
+    """Whether one of the `later` runs listed every document that the held run had listed. A
+    row from before W77 and that of a backfill have no list, so there the days decide."""
+    lists = select(Run.stats["listed"])
+    listed = await session.scalar(lists.where(Run.id == held))
+    if listed is None:
+        return True
+    if listed["cut"]:
+        return False
+    due = listed_ids(listed, "again", "other")
+    for run_id in later:  # one at a time: a list can hold 10,000 ids
+        its = await session.scalar(lists.where(Run.id == run_id))
+        if due <= listed_ids(its, "again", "other"):
+            return True
+    return False
+
+
 async def _judged(session: AsyncSession, keys: Collection[str]) -> dict[str, _Judged]:
     """The run that each source's state is about: the newest held run that still waits, else
-    the latest judged run. A held run waits until it is released, also behind a later run."""
-    latest = select(func.max(Run.id)).where(Run.verdict.is_not(None)).group_by(Run.source_id)
-    held = select(Run.id).where(Run.verdict == RunVerdict.HELD)
+    the latest judged run. A held run waits until it is released, also behind a later run, or
+    until a person closed it (`lawc runs close`): then it counts no more."""
+    waits = and_(Run.verdict == RunVerdict.HELD, ~Run.stats.has_key(CLOSED))
+    judged = or_(Run.verdict != RunVerdict.HELD, waits)
+    latest = select(func.max(Run.id)).where(judged).group_by(Run.source_id)
+    held = select(Run.id).where(waits)
     first_held = (
         select(Run.source_id, func.min(Run.id).label("id"))
-        .where(Run.verdict == RunVerdict.HELD)
+        .where(waits)
         .group_by(Run.source_id)
         .subquery()
     )
@@ -403,6 +533,7 @@ async def _judged(session: AsyncSession, keys: Collection[str]) -> dict[str, _Ju
             Run.stats["route"].astext,
             Run.stats["since"].astext,
             Run.stats["window"],
+            or_(Run.stats.has_key(SHORT), Run.stats.has_key(START_MOVED)),
         )
         .join(Source, Source.id == Run.source_id)
         .where(Run.id.in_(union_all(latest, held, published_since)), Source.key.in_(keys))
@@ -411,8 +542,10 @@ async def _judged(session: AsyncSession, keys: Collection[str]) -> dict[str, _Ju
     runs = [_Judged(*row) for row in found]
     shown = {run.source: run for run in runs}
     for run in runs:
-        later = (other for other in runs if other.source == run.source)
-        if run.verdict is RunVerdict.HELD and not any(other.overtakes(run) for other in later):
+        if run.verdict is not RunVerdict.HELD:
+            continue
+        later = [r.id for r in runs if r.source == run.source and r.overtakes(run)]
+        if not later or not await _came_back(session, run.id, later):
             shown[run.source] = run
     return shown
 
@@ -446,6 +579,210 @@ async def _states(session: AsyncSession, sources: Mapping[str, RegisteredSource]
         if finished is not None
     ]
     return samples
+
+
+async def _lists(session: AsyncSession, source: RegisteredSource) -> list[Sample]:
+    """What the source's lists lacked since the run that last moved its start; without one, since
+    the source's first run, which the start then counts from."""
+    key = source.key
+    published = (
+        select(Run.started_at, Run.stats[SHORT], Run.stats[START_MOVED], Run.discovered_count)
+        .join(Source, Source.id == Run.source_id)
+        .where(
+            Source.key == key,
+            Run.status == RunStatus.SUCCEEDED,
+            Run.verdict == RunVerdict.PUBLISHABLE,
+            Run.kind != RunKind.BACKFILL,
+            on_primary_route(source),
+        )
+    )
+    whole = published.where(Run.stats[SHORT].is_(None)).order_by(Run.started_at.desc()).limit(1)
+    if (last := (await session.execute(whole)).first()) is not None:
+        begun, _, moved, _ = last
+        after = published.where(Run.started_at > begun)
+    else:
+        oldest = published.order_by(Run.started_at).limit(1)
+        if (first := await session.scalar(oldest)) is None:
+            return []
+        begun, moved, after = first, None, published
+    zone = ZoneInfo(source.config.schedule.timezone)
+    lacking, empty = 0, set[date]()
+    for started, short, _, found in await session.execute(after.order_by(Run.started_at)):
+        if short["why"] == "late":
+            continue
+        if short["why"] == "missing":
+            lacking = short["due"] - short["back"]
+        if found:
+            empty.clear()
+        elif (day := started.astimezone(zone).date()).weekday() < SATURDAY:
+            empty.add(day)
+    samples: list[Sample] = [
+        ("lawc_source_start_timestamp_seconds", (key,), begun.timestamp()),
+        ("lawc_source_lacking", (key,), lacking),
+        ("lawc_source_empty_weekdays", (key,), len(empty)),
+    ]
+    if moved is not None:
+        never = ("lawc_source_never_came_back", (key, str(moved["days"])), moved["count"])
+        samples.append(never)
+    return samples
+
+
+async def _copies(
+    session: AsyncSession, source: RegisteredSource, days: list[date]
+) -> list[Sample]:
+    """What a source has that only keeps daily copies, since it last published: a switch from
+    publishing to copying misses no copy of before. A run that was killed wrote no counts."""
+    key, copies = source.key, Run.stats[COPIES]
+    published = (
+        select(func.max(Run.started_at))
+        .join(Source, Source.id == Run.source_id)
+        .where(
+            Source.key == key,
+            Run.verdict == RunVerdict.PUBLISHABLE,
+            Run.kind != RunKind.BACKFILL,
+        )
+        .scalar_subquery()
+    )
+    runs = (
+        select(Run.started_at, Run.finished_at, copies["failed"].as_integer().label("failed"))
+        .join(Source, Source.id == Run.source_id)
+        .where(
+            Source.key == key,
+            Run.stats.has_key(COPIES),
+            or_(published.is_(None), Run.started_at > published),
+        )
+    )
+    newest = runs.order_by(Run.id.desc()).limit(1)
+    complete = copies["complete"].as_boolean()
+    samples: list[Sample] = []
+    if (whole := (await session.execute(newest.where(complete))).first()) is not None:
+        ended = whole.finished_at.timestamp()
+        samples.append(("lawc_source_last_copy_timestamp_seconds", (key,), ended))
+    elif (first := (await session.execute(runs.order_by(Run.id).limit(1))).first()) is not None:
+        began = first.started_at.timestamp()
+        samples.append(("lawc_source_copies_since_timestamp_seconds", (key,), began))
+    counted = (await session.execute(newest.where(copies.has_key("failed")))).first()
+    if counted is None:
+        return samples
+    samples.append(("lawc_source_copy_failed_requests", (key,), counted.failed))
+    figures = ("requests", "new_bytes")
+    day = cast(func.timezone(AMSTERDAM.key, Run.finished_at), Date).label("day")
+    grown = {
+        row.day: row
+        for row in await session.execute(
+            select(
+                day,
+                *(func.sum(cast(copies[name].astext, BigInteger)).label(name) for name in figures),
+            )
+            .join(Source, Source.id == Run.source_id)
+            .where(Source.key == key, Run.stats.has_key(COPIES), Run.finished_at >= _start(days))
+            .group_by(day)
+        )
+    }
+    samples += [
+        (
+            "lawc_source_copies",
+            (key, name, each.isoformat()),
+            (getattr(grown[each], name) or 0) if each in grown else 0,
+        )
+        for name in figures
+        for each in days
+    ]
+    return samples
+
+
+def _failed(*lists: list[Any] | None, named: list[Any] | None) -> set[str]:
+    """The documents that a run could not collect or read: `failed_expressions` of its normal
+    part and its look-back, and those without an expression id by the id of their work."""
+    found = {str(expression) for each in lists for expression, *_ in each or ()}
+    return found | {
+        str(document["native_id"])
+        for document in named or ()
+        if "native_id" in document and document.get("expression_native_id") is None
+    }
+
+
+async def _texts_or_before(
+    session: AsyncSession, source: RegisteredSource, figures: SourceFigures
+) -> list[Sample]:
+    """`_texts`. A fault in it may not stop the other figures: these keep their values then."""
+    try:
+        async with session.begin_nested():
+            figures.texts[source.key] = await _texts(session, source)
+    except Exception:
+        log.exception("the figures of the compared texts of %s cannot be read", source.key)
+    return figures.texts.get(source.key, [])
+
+
+async def open_text_figures(session: AsyncSession, source: RegisteredSource) -> dict[str, int]:
+    """How many published texts differ from their file, and how many could not be compared, by the
+    name of the metric. The daily email asks this too, so the two cannot differ. Empty for a source
+    that compares nothing."""
+    if second_reader(source) is None:
+        return {}
+    still_open = await count_open(session, source.key)
+    not_written = {
+        finding.native_id
+        for findings in (await unsaved(session, source.key)).values()
+        for finding in findings
+        if finding.state is CheckState.FAILED
+    }
+    return {
+        "lawc_source_differing_texts": still_open.get(CheckState.DIFFERS, 0),
+        "lawc_source_uncompared_texts": still_open.get(CheckState.FAILED, 0) + len(not_written),
+    }
+
+
+async def _texts(session: AsyncSession, source: RegisteredSource) -> list[Sample]:
+    """What the comparisons of the texts with their files say (`lawc.runs.text_check`), of all
+    published runs: each figure falls only when a text or a name is settled. None for a source
+    that compares nothing."""
+    reader = second_reader(source)
+    if reader is None:
+        return []
+    names, _ = await unknown_names(session, source.key)
+    unknown = [name for name in names if not reader.is_known(name)]
+    figures = await open_text_figures(session, source)
+    label = (source.key,)
+    return [
+        *((name, label, count) for name, count in figures.items()),
+        ("lawc_source_unread_texts", label, await count_unread(session, source.key)),
+        ("lawc_source_unknown_names", label, len(unknown)),
+    ]
+
+
+async def _new_failures(session: AsyncSession, source: RegisteredSource) -> list[Sample]:
+    """A document that cannot be collected fails again each day that it is in the window, so
+    only one that did not fail in the published runs since the last whole one counts: a run that
+    got too little may not have met it. A run in between that was held or quarantined set off no
+    alert about its documents."""
+    published = (
+        select(
+            Run.stats["failed_expressions"],
+            Run.stats["look_back"]["failed_expressions"],
+            Run.stats["failed_documents"],
+            Run.stats[UNPUBLISHED]["missing"],
+            Run.stats.has_key(SHORT),
+        )
+        .join(Source, Source.id == Run.source_id)
+        .where(
+            Source.key == source.key,
+            Run.verdict == RunVerdict.PUBLISHABLE,
+            Run.kind != RunKind.BACKFILL,
+        )
+        .order_by(Run.started_at.desc())
+        .limit(MAX_COMPARED)
+    )
+    runs = (await session.execute(published)).all()
+    if not runs:
+        return []
+    normal, look_back, named, gone, _ = runs[0]
+    new = _failed(normal, look_back, named=named).union(gone or ())
+    for normal, look_back, named, gone, short in runs[1:]:
+        new -= _failed(normal, look_back, named=named).union(gone or ())
+        if not short:
+            break
+    return [("lawc_source_new_failures", (source.key,), len(new))]
 
 
 def _result(run: Row[tuple[object, ...]], now: datetime) -> str | None:
@@ -495,7 +832,7 @@ async def _days(
             Run.stats.has_key(CORRECTS).label("corrects"),
         )
         .join(Source, Source.id == Run.source_id)
-        .where(Source.key.in_(keys), Run.finished_at >= _start(days))
+        .where(Source.key.in_(keys), Run.finished_at >= _start(days), ~Run.stats.has_key(COPIES))
         .order_by(Run.finished_at, Run.id)
     ):
         result, day = _result(run, now), run.finished_at.astimezone(AMSTERDAM).date()
@@ -542,7 +879,9 @@ async def _going_on(
     one counts only while the source's run lock is held.
     A correction is marked when it finishes, so until then it is a backfill here."""
     found = await session.execute(
-        select(Source.key, Run.id, Run.kind, Run.started_at)
+        select(
+            Source.key, Run.id, Run.kind, Run.started_at, Run.stats.has_key(COPIES).label("copies")
+        )
         .join(Source, Source.id == Run.source_id)
         .where(
             Source.key.in_(keys),
@@ -551,6 +890,7 @@ async def _going_on(
                 and_(
                     Run.status == RunStatus.SUCCEEDED,
                     Run.verdict.is_(None),
+                    ~Run.stats.has_key(COPIES),  # nothing publishes it
                     Run.finished_at > now - PUBLISHING,
                 ),
             ),
@@ -563,7 +903,12 @@ async def _going_on(
     for labels, run in newest.items():
         # Staged rows also while it is published: any other figure could be lower, and a gauge
         # that drops reads as a new run in the column of the last hour.
-        counted[run.id] = await _count(session, run.id, figures.counted.get(run.id), now)
+        before = figures.counted.get(run.id)
+        if run.copies:  # it stages nothing, and keeps a row for each answer
+            kept = select(func.count()).where(FetchCopy.run_id == run.id)
+            counted[run.id] = _Counted(await session.scalar(kept) or 0, 0, now)
+        else:
+            counted[run.id] = await _count(session, run.id, before, now)
         samples.append(("lawc_run_documents", labels, counted[run.id].documents))
         samples.append(("lawc_run_started_timestamp_seconds", labels, run.started_at.timestamp()))
     figures.counted = counted
@@ -596,7 +941,7 @@ async def _recent(
                 and_(Run.status == RunStatus.CANCELLED, ~Run.stats.has_key("route")),
             ).label("closed_later"),
         )
-        .where(Run.source_id == Source.id)
+        .where(Run.source_id == Source.id, ~Run.stats.has_key(COPIES))
         .order_by(Run.started_at.desc(), Run.id.desc())
         .limit(RECENT_RUNS)
         .lateral("newest")

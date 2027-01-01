@@ -12,8 +12,9 @@ A collector has four operations (`Collector`, implemented by subclassing `BaseCo
 - `parse(raw)` turns those bytes into a `NormalizedDocument`. It must be **pure**: no
   network, no database, no clock, no randomness. The same bytes always give the same
   document, so every repair can be replayed offline against golden fixtures.
-- `routes()` lists the source's official API routes in order of preference. Self-healing
-  switches between them; it never falls back to scraping.
+- `routes()` lists the source's routes in order of preference, the official interface first.
+  Self-healing switches between them. Only a person adds a route that reads web pages
+  (ADR-0022).
 
 A `NormalizedDocument` is one expression of one work: the work's identity and aliases,
 the expression's dates and provenance (field names match the `expression` table), and
@@ -21,10 +22,18 @@ its provisions in document order. W6 ingests it; parsers never write to the data
 """
 
 import hashlib
+import logging
 import re
 from abc import ABC, abstractmethod
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Collection, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from enum import StrEnum
@@ -33,13 +42,23 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
-from lawc.blobstore import BlobStore
-from lawc.fetch import ExpectedDigests, Fetcher, FetchOutcome, FetchResult, PriorSnapshot
+from lawc.blobstore import BlobIntegrityError, BlobStore
+from lawc.fetch import (
+    ExpectedDigests,
+    Fetcher,
+    FetchOutcome,
+    FetchResult,
+    PriorSnapshot,
+    request_key,
+)
+from lawc.fetch.classify import is_web_page
 from lawc.fetch.fetcher import verify_body
 from lawc.fetch.result import Integrity, IntegrityMismatch
 
 if TYPE_CHECKING:
     from lawc.collectors.source_config import SourceConfig
+
+log = logging.getLogger("lawc.collectors")
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
@@ -54,6 +73,11 @@ class CollectorError(Exception):
 
 class ParseError(CollectorError):
     """`parse` could not turn the raw bytes into a document (a broken or unexpected file)."""
+
+
+class WebPageError(ParseError):
+    """The file is a page for people in place of a document, such as a notice of maintenance.
+    No fault of the parser: a run counts it as a download that brought nothing."""
 
 
 class FetchFailedError(CollectorError):
@@ -364,6 +388,31 @@ KEEPABLE = frozenset(
 """The fields of an expression that `NormalizedDocument.unstated` may name, beside `TEXT`."""
 
 
+class ReadAgain(BaseModel):
+    """What the law changed since the published version before, when an older reader read that.
+
+    Publishing compares a new version with the published text, and then a part of the
+    differences is the reader's (`lawc.pipeline.read_again`)."""
+
+    model_config = _FROZEN
+
+    expression_id: int
+    text: str
+    """A hash of the published text that this was worked out with."""
+    unchanged: tuple[str, ...]
+    """The paths of the new version that the version before has already."""
+    gone: tuple[str, ...]
+    """The paths of the published text whose provision the law changed or took away, or may
+    have."""
+    removed: tuple[str, ...] = ()
+    """Those of `gone` whose removal tells what the law did: it took the provision away, or
+    no other event says what became of it."""
+    already_shown: int = 0
+    """How many provisions of the new version the law changed to what was published there."""
+    unclear: int = 0
+    """How many of `gone` only may have."""
+
+
 class NormalizedDocument(BaseModel):
     """What `parse` returns: one expression of one work, with its provisions in order.
 
@@ -378,6 +427,12 @@ class NormalizedDocument(BaseModel):
     value is the first of a list that may be short, so the earlier date stays.
     `expression.valid_from` (with `source_declared`) follows it. `expression.text` keeps a
     published text that was read from a file of another format.
+
+    `remarks` say what the reader decided and a person should look at, each a kind, a colon and
+    the place: the run's stats count each kind and the log names the document. They are not
+    published.
+
+    `before` is set in staging, never by `parse` (`lawc.pipeline.read_again`).
     """
 
     model_config = _FROZEN
@@ -386,6 +441,8 @@ class NormalizedDocument(BaseModel):
     expression: NormalizedExpression
     provisions: tuple[NormalizedProvision, ...]
     unstated: tuple[str, ...] = Field(default=(), exclude_if=lambda names: not names)
+    remarks: tuple[str, ...] = Field(default=(), exclude_if=lambda remarks: not remarks)
+    before: ReadAgain | None = Field(default=None, exclude_if=lambda before: before is None)
 
     @field_validator("unstated")
     @classmethod
@@ -414,6 +471,13 @@ class NormalizedDocument(BaseModel):
 
 INTEGRITY_KEY = "integrity"
 """The key of `NormalizedExpression.metadata` the run sets from the raw snapshot's integrity."""
+
+
+DELETED_KEY = "deleted"
+"""The key of `NormalizedExpression.metadata` for the provisions that a later act deleted, in
+a source that says so (eu_cellar): the act's number in the source by the provision's path. The
+text of such a provision is a line that says so. Empty when the file has none; without the key
+nobody has looked."""
 
 
 def with_integrity(document: NormalizedDocument, raw: RawSnapshot) -> NormalizedDocument:
@@ -495,9 +559,28 @@ class Fetched:
             raise FetchFailedError(self.result)
         return self.body
 
+    def snapshot(self, ref: DocRef) -> RawSnapshot:
+        """The answer as `ref`'s raw snapshot, or FetchFailedError when the fetch failed."""
+        body, result = self.require_body(), self.result
+        return RawSnapshot.from_bytes(
+            ref,
+            body,
+            source_url=result.final_url,
+            retrieved_at=result.fetched_at,
+            media_type=result.content_type,
+            blob_key=result.blob.key if result.blob is not None else None,
+            not_modified=result.outcome is FetchOutcome.NOT_MODIFIED,
+            integrity=result.integrity,
+            mismatch=result.mismatch,
+            source_last_modified=result.last_modified,
+        )
+
 
 class FetchStateStore(Protocol):
-    """Where a run keeps each URL's validators (W3's `fetch_state`) and raw snapshot rows."""
+    """Where a run keeps each request's validators (W3's `fetch_state`) and raw snapshot rows.
+
+    A GET is kept under its URL. A POST is kept under `FetchResult.request_key`, which is no
+    URL (docs/fetch-layer.md §2.1), and is never asked for with `prior`."""
 
     async def prior(self, url: str) -> PriorSnapshot | None:
         """The snapshot stored for `url` last time, for a conditional GET."""
@@ -518,15 +601,23 @@ class NoFetchState:
         return None
 
 
+KeptAnswers = Callable[[str, str, str, ExpectedDigests | None], Awaitable[Fetched | None]]
+"""Gives the answer to a request (its address, key and variant, and the declared hashes) that is
+stored already, or None to have it sent."""
+
+
 class SourceHttp:
     """The only HTTP a collector has: W4's Fetcher, plus fetch state and raw snapshots.
 
     `get` sends a conditional request when the URL has stored validators, records the
-    outcome, and returns the bytes (loading them from the blob store after a 304).
+    outcome, and returns the bytes (loading them from the blob store after a 304; when the
+    file there is damaged, it asks again without validators).
+    `post_json` asks a question with a JSON body, never conditionally.
     `outcomes` counts every fetch by outcome, for the run's statistics, and
     `outcomes_by_host` the same per host: the one that gave the final answer, after any
-    redirect. Built offline (`SourceHttp.offline()`), every request raises
-    NetworkDisabledError.
+    redirect. `web_pages` counts the web pages that came in place of a document or a list, and
+    `refusal` is what the portal answered when it last refused a request. Built offline
+    (`SourceHttp.offline()`), every request raises NetworkDisabledError.
     """
 
     def __init__(
@@ -540,6 +631,11 @@ class SourceHttp:
         self._state: FetchStateStore = state or NoFetchState()
         self.outcomes: Counter[str] = Counter()
         self.outcomes_by_host: defaultdict[str, Counter[str]] = defaultdict(Counter)
+        self.web_pages = 0
+        self.refusal: str | None = None
+        self.kept: KeptAnswers | None = None
+        """What an earlier run was answered. Such a request is not sent, and counts in no outcome.
+        Only `lawc.runs.copies` sets it."""
 
     @classmethod
     def offline(cls) -> Self:
@@ -561,21 +657,35 @@ class SourceHttp:
         fetch layer retries such an answer under the host's retry policy and, if every
         try is cut, returns it as an `error` (`Fetcher.fetch`). After a 304 the stored
         bytes are checked against `expected` by the fetch layer's rule (`verify_body`),
-        so the result's `integrity` describes them as it would a 200's."""
-        if self._fetcher is None or self._store is None:
-            msg = f"the network is disabled here; refusing to fetch {url}"
-            raise NetworkDisabledError(msg)
-        prior = await self._state.prior(url) if conditional else None
-        result = await self._fetcher.fetch(
+        so the result's `integrity` describes them as it would a 200's.
+
+        A request whose `headers` ask for another form of the document than the host's own do
+        (`FetchResult.variant`) is never conditional: the validators are kept per URL, and can
+        be those of another form."""
+        fetcher, store = self._online(url)
+        variant = fetcher.variant(url, headers)
+        if self.kept is not None:
+            had = await self.kept(url, request_key(url), variant, expected)
+            if had is not None:
+                return had
+        prior = await self._state.prior(url) if conditional and not variant else None
+        result = await fetcher.fetch(
             url, prior=prior, expected=expected, headers=headers, incomplete_if=incomplete_if
         )
-        self.outcomes[result.outcome.value] += 1
-        host = urlsplit(result.final_url).hostname or ""
-        self.outcomes_by_host[host][result.outcome.value] += 1
-        await self._state.record(result)
+        await self._note(result)
         body = result.body if result.outcome is FetchOutcome.OK else None
         if result.outcome is FetchOutcome.NOT_MODIFIED and result.blob is not None:
-            body = await self._store.get(result.blob.sha256)
+            try:
+                body = await store.get(result.blob.sha256)
+            except BlobIntegrityError as error:
+                log.warning("%s is downloaded again, as its stored file is damaged: %s", url, error)
+                return await self.get(
+                    url,
+                    expected=expected,
+                    headers=headers,
+                    conditional=False,
+                    incomplete_if=incomplete_if,
+                )
             checked = verify_body(result.final_url, body, expected)
             result = replace(
                 result,
@@ -585,6 +695,36 @@ class SourceHttp:
             )
         return Fetched(result=result, body=body)
 
+    async def post_json(self, url: str, body: object) -> Fetched:
+        """POST `body` as JSON to `url`, for a question that changes nothing at the portal: it
+        can be sent twice (`Fetcher.post_json`). Failures are results; check `Fetched.ok`.
+
+        `Fetched.snapshot(ref)` makes the answer a document's raw snapshot."""
+        fetcher, _ = self._online(url)
+        if self.kept is not None:
+            had = await self.kept(url, request_key(url, body), "", None)
+            if had is not None:
+                return had
+        result = await fetcher.post_json(url, body)
+        await self._note(result)
+        return Fetched(result, result.body if result.outcome is FetchOutcome.OK else None)
+
+    def _online(self, url: str) -> tuple[Fetcher, BlobStore]:
+        if self._fetcher is None or self._store is None:
+            msg = f"the network is disabled here; refusing to fetch {url}"
+            raise NetworkDisabledError(msg)
+        return self._fetcher, self._store
+
+    async def _note(self, result: FetchResult) -> None:
+        """Count a request's outcome for the run, and record it in the fetch state."""
+        self.outcomes[result.outcome.value] += 1
+        host = urlsplit(result.final_url).hostname or ""
+        self.outcomes_by_host[host][result.outcome.value] += 1
+        self.web_pages += is_web_page(result.reason)
+        if result.outcome is FetchOutcome.BLOCKED:
+            self.refusal = result.reason
+        await self._state.record(result)
+
     async def snapshot(self, ref: DocRef) -> RawSnapshot:
         """Fetch a document reference and return its raw snapshot (FetchFailedError if not)."""
         if ref.url is None:
@@ -592,20 +732,7 @@ class SourceHttp:
             raise CollectorError(msg)
         headers = {"Accept": ref.accept} if ref.accept else None
         fetched = await self.get(ref.url, expected=ref.expected_digests(), headers=headers)
-        body = fetched.require_body()
-        result = fetched.result
-        return RawSnapshot.from_bytes(
-            ref,
-            body,
-            source_url=result.final_url,
-            retrieved_at=result.fetched_at,
-            media_type=result.content_type,
-            blob_key=result.blob.key if result.blob is not None else None,
-            not_modified=result.outcome is FetchOutcome.NOT_MODIFIED,
-            integrity=result.integrity,
-            mismatch=result.mismatch,
-            source_last_modified=result.last_modified,
-        )
+        return fetched.snapshot(ref)
 
 
 # --- the collector ------------------------------------------------------------------- #
@@ -757,15 +884,24 @@ class LookBackBatch:
     does not replace a better one (`NormalizedDocument.unstated`, `expression.text`)."""
 
 
+Listed = Callable[[int, str | None], None]
+"""How a look-back tells how many works the source's lists named, and what to say in the run's
+row of the lists that it could not read."""
+
+
 @runtime_checkable
 class LooksBack(Protocol):
     """Optional: a collector that can read again the works that changed some time ago, for a
     source that may describe a work incompletely at first (`schedule.look_back_days`,
     `lawc.runs.look_back`)."""
 
-    def look_back(self, since: datetime) -> AsyncIterator[LookBackBatch]:
+    def look_back(
+        self, since: datetime, may_go_on: Callable[[], bool], listed: Listed
+    ) -> AsyncIterator[LookBackBatch]:
         """The documents of the works changed since `since`, the oldest change first, without
-        the works that this collector's `discover` read already. It withdraws nothing."""
+        the works that this collector's `discover` read already. It withdraws nothing.
+        `may_go_on` says whether there is time for one more list. `listed` hears
+        of the lists before the first batch, also when an error ends them."""
         ...
 
 
@@ -781,7 +917,8 @@ class DescribesFromStorage(Protocol):
 
     def described_works(self, url: str) -> Sequence[str]:
         """The works that the answer stored for this URL describes; none for any other
-        request, and for one that `described_documents` would not send again as it is."""
+        request, and for one that `described_documents` would not send again as it is.
+        For the stored answer to a POST, `url` is its `lawc.fetch.request_key`, no URL."""
         ...
 
     async def described_documents(self, works: Sequence[str]) -> list[DocRef]:
@@ -790,6 +927,18 @@ class DescribesFromStorage(Protocol):
 
     def stored_snapshot_ref(self, ref: DocRef, body: bytes) -> DocRef:
         """The reference as a fetch of this stored file would have left it."""
+        ...
+
+
+@runtime_checkable
+class ReadsStoredText(Protocol):
+    """Optional: a collector whose reader gives the provisions of a stored file without its
+    reference. Then a new version is not announced with changes that only the reader made
+    (`lawc.pipeline.read_again`)."""
+
+    def stored_provisions(self, body: bytes) -> Sequence[NormalizedProvision]:
+        """The provisions as `parse` gives them. Pure, as `parse` is; ParseError for a file
+        that it refuses."""
         ...
 
 
@@ -867,3 +1016,15 @@ class BaseCollector(ABC):
         known = ", ".join(r.name for r in routes)
         msg = f"{self.config.key} has no route {name!r} (routes: {known})"
         raise UnknownRouteError(msg)
+
+
+class CollectorWithoutReader(BaseCollector):
+    """Subclass this, in place of `BaseCollector`, for a source whose reader does not exist yet.
+
+    Only a source with `collect_only = true` may have such a collector (the registry checks): its
+    runs keep the answers, and the reader that comes later reads them (docs/collectors.md §6.6).
+    """
+
+    def parse(self, raw: RawSnapshot) -> NormalizedDocument:
+        msg = f"{self.config.key} has no reader yet, so {raw.ref.native_id} cannot be read"
+        raise CollectorError(msg)

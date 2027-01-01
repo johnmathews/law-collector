@@ -6,8 +6,8 @@ socket and sends the bundle along; the gate starts the containers, passes the li
 the runner and the worker, and says at the end what the session cost.
 
 The **tool channel** is the runner's standard input and output: one JSON object per line. The
-worker answers `fetch_page` and `propose_patch` calls through a `ToolHandler` and treats every
-line as hostile.
+worker answers `fetch_page`, `propose_patch` and `report_findings` calls through a `ToolHandler`
+and treats every line as hostile.
 
 `run_budgeted_session` wraps a session in the kill switch and the budget (lawc.healer.budget).
 """

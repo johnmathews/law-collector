@@ -7,6 +7,7 @@ headers when the caller's prior snapshot is still stored, classifies the respons
 (`classify`), verifies declared hashes (`verify_body`), stores successful bodies in the
 BlobStore, and records metrics. When a request may go out is the `Pace`'s decision
 (`lawc.fetch.pace`): after a bot challenge it closes the host, so nothing asks it again.
+A host's key (`lawc.fetch.keys`) is added here, and taken out of whatever comes back.
 """
 
 import asyncio
@@ -26,9 +27,9 @@ from typing import Self
 
 import httpx2
 
-from lawc import __version__
 from lawc.blobstore import BlobStore, StoredBlob, sha256_hex
-from lawc.fetch.classify import FORBIDDEN, SNIFF_BYTES, classify, refuses
+from lawc.config import Settings, get_settings
+from lawc.fetch.classify import SNIFF_BYTES, challenge, classify, refuses
 from lawc.fetch.clock import Clock, SystemClock
 from lawc.fetch.errors import (
     HashMismatchError,
@@ -36,9 +37,12 @@ from lawc.fetch.errors import (
     HostNotAllowedError,
     PauseTooLongError,
 )
+from lawc.fetch.identity import user_agent
+from lawc.fetch.keys import PortalKey, portal_keys
 from lawc.fetch.metrics import FetchMetrics, default_metrics
 from lawc.fetch.pace import Answer, MemoryPace, Pace
 from lawc.fetch.policy import HostPolicy
+from lawc.fetch.request import json_body, request_key, variant_of
 from lawc.fetch.result import (
     ExpectedDigests,
     FetchOutcome,
@@ -48,12 +52,12 @@ from lawc.fetch.result import (
     PriorSnapshot,
     Verification,
 )
+from lawc.logging import HIDDEN
 
 logger = logging.getLogger("lawc.fetch")
 
-PROJECT_URL = "https://github.com/johnmathews/law-collector"
-USER_AGENT = f"law-collector/{__version__} (+{PROJECT_URL})"
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
+_THIS_MACHINE = frozenset({"localhost", "127.0.0.1", "::1"})
 SPOOL_BYTES = 32 * 1024 * 1024
 """A body larger than this is gathered in a temporary file, not in memory."""
 _BYTE_COUNT = re.compile(r"[0-9]{1,18}")
@@ -65,6 +69,17 @@ MAX_PAUSE_SECONDS = 7 * 24 * 3600.0
 
 class _BodyRefusedError(Exception):
     """A body that is not taken: over the host's limit, or no room to gather it."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Ask:
+    """What is asked, the same for each try and each address on the way."""
+
+    headers: Mapping[str, str]
+    method: str = "GET"
+    content: bytes | None = None
+    conditional: bool = False
+    incomplete: frozenset[str] = frozenset()
 
 
 @dataclass(slots=True)
@@ -79,6 +94,7 @@ class _Response:
     outcome: FetchOutcome = FetchOutcome.ERROR
     reason: str = ""
     retryable: bool = False
+    bot_check: bool = False
     first_byte: float | None = None
     following: httpx2.URL | None = None
     """Where to go on, for a redirect that is followed."""
@@ -92,6 +108,9 @@ class Fetcher:
 
     `pace` decides when a request may go out. Every caller that asks a real portal gives the
     shared one (`lawc.fetch.shared.SharedPace`). The default knows this Fetcher alone.
+
+    `settings` (default: the process's) hold the contact in the User-Agent and the keys that
+    the policies name. Raises PortalKeyError when a host's key is missing or is no key.
     """
 
     def __init__(
@@ -105,9 +124,12 @@ class Fetcher:
         metrics: FetchMetrics | None = None,
         max_redirects: int = 5,
         pace: Pace | None = None,
+        settings: Settings | None = None,
     ) -> None:
+        settings = settings or get_settings()
         self._clock = clock or SystemClock()
         self._policies = {host.lower(): policy for host, policy in policies.items()}
+        self._keys = portal_keys(self._policies, settings)
         self._pace = pace or MemoryPace(self._clock)
         self._store = blobstore
         self._rng = rng
@@ -116,7 +138,7 @@ class Fetcher:
         self._client = httpx2.AsyncClient(
             transport=transport,
             follow_redirects=False,  # followed by hand, so every hop is checked and paced
-            headers={"User-Agent": USER_AGENT},
+            headers={"User-Agent": user_agent(settings)},
         )
 
     async def __aenter__(self) -> Self:
@@ -141,6 +163,39 @@ class Fetcher:
             raise HostNotAllowedError(msg)
         return host, policy
 
+    def _target(self, url: str) -> tuple[httpx2.URL, str]:
+        """The address a caller asks for, and its host. Raises for one that is not asked."""
+        target = httpx2.URL(url)
+        if target.userinfo:
+            # httpx2 would send it as an Authorization header. The message does not repeat it.
+            msg = f"an address with a user name or a password is refused (host {target.host})"
+            raise ValueError(msg)
+        if target.scheme not in {"http", "https"}:
+            msg = f"only http and https URLs can be fetched, got {url!r}"
+            raise ValueError(msg)
+        host, _ = self._policy(target)
+        if host in self._keys and target.scheme != "https" and host not in _THIS_MACHINE:
+            msg = f"{host} gets a key, which goes out over https only, got {url!r}"
+            raise ValueError(msg)
+        return target, host
+
+    def _without_keys(self, text: str) -> str:
+        """What a portal or a library said, without any key of ours."""
+        for key in self._keys.values():
+            text = key.hidden_in(text)
+        return text
+
+    def _shown_headers(self, answer: httpx2.Response) -> httpx2.Headers:
+        """The answer's headers, without any key of ours."""
+        raw = [*answer.headers.raw]
+        for key in self._keys.values():
+            raw = [(name, key.hidden_in_bytes(value)) for name, value in raw]
+        if raw == answer.headers.raw:
+            return answer.headers
+        # A cookie with the key in it would go along to the portal's other hosts.
+        self._client.cookies.clear()
+        return httpx2.Headers(raw)
+
     async def fetch(
         self,
         url: str,
@@ -159,25 +214,29 @@ class Fetcher:
           a mismatch raises HashMismatchError and nothing is stored, unless the declared
           size disagrees too, when the body is kept as `unverified` (a stale record).
         - `headers`: per-request headers (e.g. a different Accept for content
-          negotiation). They cannot set the User-Agent.
+          negotiation). They cannot set the User-Agent, or Authorization: a host's key
+          comes from the setting that its policy names.
         - `incomplete_if`: response header names that mark an answer as cut short (CELLAR's
           `X-SQL-State` on a partial SPARQL answer). A success carrying any of them is an
           `error`, retried as a server error is, under the host's retry policy; its body
           is kept as evidence and never stored.
 
         Raises HostNotAllowedError for a host without a policy, ValueError for a non-HTTP
-        URL or a User-Agent header, and FetchStoppedError when no request may go out now:
-        the host is closed, it asked for a longer pause than this caller waits, or its pace
-        cannot be read.
+        URL, one with a password in it, or a header that is not the caller's to set, and
+        FetchStoppedError when no request may go out now: the host is closed, it asked for a
+        longer pause than this caller waits, or its pace cannot be read.
         """
-        target = httpx2.URL(url)
-        if target.scheme not in {"http", "https"}:
-            msg = f"only http and https URLs can be fetched, got {url!r}"
-            raise ValueError(msg)
-        host, _ = self._policy(target)
+        target, host = self._target(url)
         extra = dict(headers or {})
-        if any(name.lower() == "user-agent" for name in extra):
+        names = {name.lower() for name in extra}
+        if "user-agent" in names:
             msg = "the User-Agent is set by the fetch layer and cannot be overridden"
+            raise ValueError(msg)
+        if "authorization" in names:
+            msg = (
+                "the Authorization header is set by the fetch layer, from the setting that the "
+                "host's bearer_setting names"
+            )
             raise ValueError(msg)
 
         prior_blob: StoredBlob | None = None
@@ -193,35 +252,53 @@ class Fetcher:
         )
 
         incomplete = frozenset(name.lower() for name in incomplete_if)
+        ask = _Ask(extra, conditional=conditional, incomplete=incomplete)
+        response = await self._answer_to(target, ask)
+        result = await self._finish(url, response, prior, prior_blob, expected)
+        self._metrics.result(host, result.outcome.value)
+        return replace(result, variant=self.variant(url, headers))
+
+    def variant(self, url: str, headers: Mapping[str, str] | None) -> str:
+        """`FetchResult.variant` of a request for `url` with these headers of its own. Raises what
+        `fetch` raises for an address that it does not ask."""
+        if not headers:
+            return ""
+        _, policy = self._policy(self._target(url)[0])
+        return variant_of({**policy.headers(), **headers}, policy.headers())
+
+    async def post_json(self, url: str, body: object) -> FetchResult:
+        """POST `body` as JSON to `url` and return the outcome, as `fetch` does for a GET.
+
+        For a question that only reads: after a server error or a broken connection it is sent
+        again, so the portal can get it twice. No redirect is followed, and no validators are
+        sent. `FetchResult.request_key` is the key of its stored state.
+
+        Raises what `fetch` raises, and ValueError or TypeError for a body JSON cannot hold.
+        """
+        target, host = self._target(url)
+        content = json_body(body)
+        ask = _Ask({"Content-Type": "application/json"}, method="POST", content=content)
+        result = await self._finish(url, await self._answer_to(target, ask), None, None, None)
+        self._metrics.result(host, result.outcome.value)
+        return replace(result, request_key=request_key(url, body))
+
+    async def _answer_to(self, url: httpx2.URL, ask: _Ask) -> _Response:
+        """The last answer on the way, counting a request that could not go out."""
         try:
-            response = await self._follow(
-                target, extra, conditional=conditional, incomplete=incomplete
-            )
+            return await self._follow(url, ask)
         except HostClosedError as error:
             self._metrics.result(error.host, FetchOutcome.BLOCKED.value)
             raise
         except PauseTooLongError as error:
             self._metrics.result(error.host, FetchOutcome.THROTTLED.value)
             raise
-        result = await self._finish(url, response, prior, prior_blob, expected)
-        self._metrics.result(host, result.outcome.value)
-        return result
 
-    async def _follow(
-        self,
-        url: httpx2.URL,
-        extra: dict[str, str],
-        *,
-        conditional: bool,
-        incomplete: frozenset[str] = frozenset(),
-    ) -> _Response:
+    async def _follow(self, url: httpx2.URL, ask: _Ask) -> _Response:
         """Fetch `url`, following redirects to hosts that have a policy."""
         attempts = 0
         redirects = 0
         while True:
-            response = await self._hop(
-                url, extra, conditional=conditional, incomplete=incomplete, redirects=redirects
-            )
+            response = await self._hop(url, ask, redirects)
             response.attempts += attempts
             attempts = response.attempts
             if response.following is None:
@@ -229,11 +306,19 @@ class Fetcher:
             redirects += 1
             url = response.following
 
-    def _redirect(self, response: _Response, redirects: int) -> None:
+    def _redirect(self, response: _Response, ask: _Ask, redirects: int) -> None:
         """Say on the response where its redirect leads, or why it is not followed."""
         location = response.headers.get("location")
+        if ask.method != "GET" or HIDDEN in (location or ""):
+            # Also for a status that the host declares as content.
+            response.outcome, response.retryable = FetchOutcome.ERROR, False
         if not location:
             response.reason = f"HTTP {response.status} redirect without a Location header"
+            return
+        if HIDDEN in location:
+            response.reason = (
+                f"HTTP {response.status}: redirect to an address with our key in it, not followed"
+            )
             return
         if redirects >= self._max_redirects:
             response.reason = f"too many redirects (more than {self._max_redirects})"
@@ -243,6 +328,12 @@ class Fetcher:
         except httpx2.InvalidURL as error:
             response.reason = f"redirect to an impossible address: {error}"
             return
+        if ask.method != "GET":
+            response.reason = (
+                f"HTTP {response.status}: the portal sends this POST on to {following}, and a POST "
+                "is not sent on. If the portal has moved, correct the address in source.toml"
+            )
+            return
         if following.host.lower() in self._policies:
             response.following = following
         else:
@@ -250,25 +341,16 @@ class Fetcher:
                 f"redirect to {following.host}, which has no fetch policy: {following}"
             )
 
-    async def _hop(
-        self,
-        url: httpx2.URL,
-        extra: dict[str, str],
-        *,
-        conditional: bool,
-        incomplete: frozenset[str],
-        redirects: int,
-    ) -> _Response:
+    async def _hop(self, url: httpx2.URL, ask: _Ask, redirects: int) -> _Response:
         """One URL, after `redirects` others, with retries. Returns the last response."""
         host, policy = self._policy(url)
-        request_headers = {**policy.headers(), **extra}
+        # Only to an address that we chose: after a redirect the portal did, also back here.
+        key = self._keys.get(host) if redirects == 0 else None
         retry = policy.retry
         attempt = 0
         while True:
             attempt += 1
-            response = await self._exchange(
-                url, host, policy, request_headers, conditional, incomplete, redirects
-            )
+            response = await self._exchange(url, host, policy, ask, key, redirects)
             response.attempts = attempt
             if attempt >= retry.max_attempts or not response.retryable:
                 return response
@@ -298,9 +380,8 @@ class Fetcher:
         url: httpx2.URL,
         host: str,
         policy: HostPolicy,
-        headers: dict[str, str],
-        conditional: bool,
-        incomplete: frozenset[str],
+        ask: _Ask,
+        key: PortalKey | None,
         redirects: int,
     ) -> _Response:
         """One HTTP request at the host's pace. The pace hears of the answer before the place
@@ -310,9 +391,9 @@ class Fetcher:
             async def tell(response: _Response) -> None:
                 await self._pace.answered(host, policy, turn, _answer(response))
 
-            response = await self._send(url, host, policy, headers, conditional, incomplete, tell)
+            response = await self._send(url, host, policy, ask, key, tell)
             if response.outcome is not FetchOutcome.BLOCKED and response.status in _REDIRECTS:
-                self._redirect(response, redirects)
+                self._redirect(response, ask, redirects)
             await tell(response)
         return response
 
@@ -321,9 +402,8 @@ class Fetcher:
         url: httpx2.URL,
         host: str,
         policy: HostPolicy,
-        headers: dict[str, str],
-        conditional: bool,
-        incomplete: frozenset[str],
+        ask: _Ask,
+        key: PortalKey | None,
         tell: Callable[[_Response], Awaitable[None]],
     ) -> _Response:
         """Send the request and read its body, up to the host's size limit.
@@ -331,33 +411,59 @@ class Fetcher:
         A refusal counts from its status and headers, or from the start of its page, and so
         does an answer that asks for less (a 429, a Retry-After). What happens to the rest of
         the body does not matter. `tell` is called here only when the fetch is cancelled
-        meanwhile; the caller reports every answer that is returned."""
+        meanwhile; the caller reports every answer that is returned.
+
+        `key` goes along, and no key of ours is in what comes back: `judged` takes it out
+        before anything reads the answer, since a reason quotes an answer and can cut it."""
         started = self._clock.monotonic()
+        headers = {**policy.headers(), **ask.headers}
+        accept = httpx2.Headers(headers).get("accept")
+        if key is not None:
+            headers["Authorization"] = key.header
         raw: httpx2.Response | None = None
         first_byte: float | None = None
         start = bytearray()
 
+        def judged(answer: httpx2.Response, page: bytes) -> _Response:
+            shown, held = self._shown_headers(answer), False
+            for known in self._keys.values():
+                if known.is_in(page):
+                    page, held = known.hidden_in_bytes(page), True
+            status = answer.status_code
+            outcome, reason = classify(
+                status, shown, page, policy, conditional=ask.conditional, accept=accept
+            )
+            bot_check = challenge(shown, page) is not None
+            refused = outcome is FetchOutcome.BLOCKED
+            if refused and key is not None and status == 401 and not bot_check:
+                reason = f"HTTP 401: the key has expired or is refused ({key.setting})"
+            retryable = not refused and status in policy.retry.retry_statuses
+            if outcome is FetchOutcome.OK and held:
+                outcome, retryable = FetchOutcome.ERROR, False
+                reason = f"HTTP {status}: the answer holds our key, so it is not stored"
+            return _Response(
+                url=url,
+                attempts=0,
+                status=status,
+                headers=shown,
+                first_byte=first_byte,
+                body=page,
+                outcome=outcome,
+                reason=reason,
+                # Never retry a challenge: that is hammering a WAF.
+                retryable=retryable,
+                bot_check=bot_check,
+            )
+
         def said_so_far(broken_by: BaseException) -> _Response | None:
             if raw is None:
                 return None
-            outcome, reason = classify(
-                raw.status_code, raw.headers, bytes(start), policy, conditional=conditional
-            )
-            if half := outcome.is_success:  # the host declares this status: not with half a body
-                outcome = FetchOutcome.ERROR
-                reason = f"HTTP {raw.status_code} broke off in its body: {_named(broken_by)}"
-            said = _Response(
-                url=url,
-                attempts=0,
-                status=raw.status_code,
-                headers=raw.headers,
-                first_byte=first_byte,
-                body=bytes(start),
-                outcome=outcome,
-                reason=reason,
-                retryable=outcome is not FetchOutcome.BLOCKED
-                and (half or raw.status_code in policy.retry.retry_statuses),
-            )
+            said = judged(raw, bytes(start))
+            outcome = said.outcome
+            if outcome.is_success:  # the host declares this status: not with half a body
+                said.outcome, said.retryable = FetchOutcome.ERROR, True
+                broken = self._without_keys(_named(broken_by))
+                said.reason = f"HTTP {raw.status_code} broke off in its body: {broken}"
             if not (outcome is FetchOutcome.BLOCKED or _answer(said).asks_for_less):
                 return None
             self._metrics.exchange(host, raw.status_code, self._clock.monotonic() - started)
@@ -366,7 +472,11 @@ class Fetcher:
         body, refusal = b"", None
         try:
             async with self._client.stream(
-                "GET", url, headers=headers, timeout=policy.timeouts.as_httpx()
+                ask.method,
+                url,
+                content=ask.content,
+                headers=headers,
+                timeout=policy.timeouts.as_httpx(),
             ) as raw:
                 first_byte = self._clock.monotonic() - started
                 evidence_only = refuses(raw.status_code, raw.headers)
@@ -379,54 +489,31 @@ class Fetcher:
             if (said := said_so_far(error)) is not None:
                 return said
             self._metrics.exchange(host, None, self._clock.monotonic() - started)
-            return _Response(url=url, attempts=0, reason=_named(error), retryable=True)
+            reason = self._without_keys(_named(error))
+            return _Response(url=url, attempts=0, reason=reason, retryable=True)
         except asyncio.CancelledError as stop:
             if (said := said_so_far(stop)) is not None:
                 await tell(said)
             raise
         self._metrics.exchange(host, raw.status_code, self._clock.monotonic() - started)
-        outcome, reason = classify(
-            raw.status_code, raw.headers, body or bytes(start), policy, conditional=conditional
-        )
+        response = judged(raw, body or bytes(start))
         if refusal is not None:
-            blocked = outcome is FetchOutcome.BLOCKED  # its headers say so, whatever its size
-            return _Response(
-                url=url,
-                attempts=0,
-                status=raw.status_code,
-                headers=raw.headers,
-                first_byte=first_byte,
-                outcome=outcome if blocked else FetchOutcome.ERROR,
-                reason=reason if blocked else refusal,
-            )
+            response.body, response.retryable = None, False
+            # Its headers say so, whatever its size.
+            if response.outcome is not FetchOutcome.BLOCKED:
+                response.outcome, response.reason = FetchOutcome.ERROR, refusal
+            return response
         marked = [
-            f"{name}: {raw.headers[name]}" for name in sorted(incomplete) if name in raw.headers
+            f"{name}: {response.headers[name]}"
+            for name in sorted(ask.incomplete)
+            if name in response.headers
         ]
-        if outcome is FetchOutcome.OK and marked:
-            return _Response(
-                url=url,
-                attempts=0,
-                status=raw.status_code,
-                headers=raw.headers,
-                first_byte=first_byte,
-                body=body,
-                outcome=FetchOutcome.ERROR,
-                reason=f"HTTP {raw.status_code} answer marked incomplete ({'; '.join(marked)})",
-                retryable=True,
+        if response.outcome is FetchOutcome.OK and marked:
+            response.outcome, response.retryable = FetchOutcome.ERROR, True
+            response.reason = (
+                f"HTTP {raw.status_code} answer marked incomplete ({'; '.join(marked)})"
             )
-        return _Response(
-            url=url,
-            attempts=0,
-            status=raw.status_code,
-            headers=raw.headers,
-            first_byte=first_byte,
-            body=body,
-            outcome=outcome,
-            reason=reason,
-            # Never retry a challenge: that is hammering a WAF.
-            retryable=outcome is not FetchOutcome.BLOCKED
-            and raw.status_code in policy.retry.retry_statuses,
-        )
+        return response
 
     async def _finish(
         self,
@@ -516,7 +603,7 @@ def _answer(response: _Response) -> Answer:
         status=response.status,
         outcome=outcome,
         reason=reason,
-        bot_check=refused and response.reason != FORBIDDEN,
+        bot_check=response.bot_check,
         first_byte=response.first_byte,
         # A refusal closes the host. No other header may get in the way of that.
         retry_after=None if refused else _retry_after(response),

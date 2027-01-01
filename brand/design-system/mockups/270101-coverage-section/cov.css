@@ -1,0 +1,94 @@
+/* The coverage section (mockup). Colours, spaces, radii and type are the system's tokens.
+   The one candidate: chart-bar and ink used for charts outside the usage chart. */
+.cov { padding-block: var(--space-12); border-top: 1px solid var(--line); display: grid; gap: var(--space-8); }
+.cov > *, .cov-two > *, .cov-tiles > * { min-width: 0; }
+.cov-head { display: grid; gap: var(--space-3); max-width: 46rem; }
+.cov-head h2 { font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.02em; }
+.cov-head p { font-size: 17px; line-height: 27px; color: var(--ink-secondary); }
+.cov-big { font-size: 72px; line-height: 76px; font-weight: 600; letter-spacing: -0.035em; }
+.cov-panel { background: var(--tile); border-radius: var(--radius-lg); padding: var(--space-8); display: grid; gap: var(--space-6); }
+.cov-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-6); display: grid; gap: var(--space-3); align-content: start; }
+.cov h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.cov-note { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.cov-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); }
+.cov-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); }
+.cov-tiles .cov-card { padding: var(--space-5); gap: var(--space-1); }
+.cov-tiles--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cov-num { font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.02em; }
+.cov-spark { margin-top: var(--space-2); }
+.cov svg { display: block; overflow: visible; }
+.cov svg text { font: 400 13px/20px var(--font-sans); fill: var(--ink-secondary); font-variant-numeric: tabular-nums; }
+.cov svg text.strong { font-weight: 600; fill: var(--ink); }
+
+/* The depth row: what sits behind the count. */
+.cov-depth { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-6); margin: 0; }
+.cov-depth div { display: grid; gap: 2px; align-content: start; }
+.cov-depth dt { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.cov-depth dd { margin: 0; color: var(--ink-secondary); }
+
+/* Milestones: a dated line. */
+.cov-miles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-4); }
+.cov-miles li { border-top: 2px solid var(--chart-bar); padding-top: var(--space-3); position: relative; display: grid; gap: 2px; align-content: start; }
+.cov-miles li::before { content: ""; position: absolute; top: -7px; left: 0; width: 12px; height: 12px; border-radius: var(--radius-full); background: var(--ink); }
+.cov-miles b { font-weight: 600; }
+.cov-miles li.off { opacity: .4; }
+
+/* The date control. */
+.cov-date { display: grid; gap: var(--space-3); }
+.cov-date-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.cov-date output { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.cov-btn { font: 600 15px/20px var(--font-sans); min-height: 44px; padding: 0 18px; border-radius: var(--radius-md); border: 1px solid var(--control-border); background: var(--panel); color: var(--ink); cursor: pointer; }
+.cov-btn:hover { background: var(--canvas); }
+.cov input[type=range] { appearance: none; -webkit-appearance: none; width: 100%; height: 44px; margin: 0; background: none; cursor: pointer; }
+.cov input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: var(--radius-full); background: var(--control-border); }
+.cov input[type=range]::-moz-range-track { height: 4px; border-radius: var(--radius-full); background: var(--control-border); }
+.cov input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -12px; border-radius: var(--radius-full); background: var(--ink); border: 3px solid var(--tile); }
+.cov input[type=range]::-moz-range-thumb { width: 24px; height: 24px; border-radius: var(--radius-full); background: var(--ink); border: 3px solid var(--tile); }
+.cov-ends { display: flex; justify-content: space-between; margin-top: calc(var(--space-3) * -1); }
+
+/* B: the shelves. One book is 1,000 documents. */
+.cov-shelf { display: grid; gap: var(--space-2); }
+.cov-shelf-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 var(--space-4); }
+.cov-shelf-head .n { font-weight: 600; }
+.cov-books { --book: 52px; --row: calc(var(--book) + 12px); display: flex; flex-wrap: wrap; column-gap: 2px; min-height: var(--row);
+  background: repeating-linear-gradient(to bottom, transparent 0 var(--book), var(--ink) var(--book) calc(var(--book) + 4px), transparent calc(var(--book) + 4px) var(--row)); }
+.cov-books i { display: flex; align-items: flex-end; width: 7.7px; height: var(--book); margin-bottom: 12px; }
+.cov-books i::before { content: ""; width: 100%; height: var(--h); background: var(--chart-bar); border-radius: 2px 2px 0 0; }
+.cov-books i.new::before { background: var(--ink); }
+.cov-key { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); }
+.cov-key span { display: inline-flex; align-items: center; gap: var(--space-2); }
+.cov-key span::before { content: ""; width: 8px; height: 18px; border-radius: 2px 2px 0 0; background: var(--chart-bar); }
+.cov-key span.new::before { background: var(--ink); }
+.cov-key span.none::before { display: none; }
+
+/* C: written like a law. */
+.cov-law { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-8); display: grid; gap: var(--space-4); align-content: start; }
+.cov-law h4 { margin: 0; font: 600 16px/24px var(--font-serif); }
+.cov-law p { font: 400 17px/28px var(--font-serif); }
+.cov-law article { display: grid; gap: var(--space-1); }
+.cov-law mark { background: var(--changed-surface); color: var(--ink); border-bottom: 2px solid var(--changed-edge); border-radius: var(--radius-sm) var(--radius-sm) 0 0; padding: 0 2px; }
+.cov-side { display: grid; gap: var(--space-6); align-content: start; }
+
+.cov details summary { cursor: pointer; font-weight: 600; font-size: 14px; line-height: 20px; padding-block: var(--space-3); }
+.cov-scroll { overflow-x: auto; }
+.cov table { border-collapse: collapse; width: 100%; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.cov th, .cov td { text-align: right; padding: var(--space-1) var(--space-3); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.cov th:first-child, .cov td:first-child { text-align: left; padding-left: 0; }
+
+@media (max-width: 860px) {
+  .cov-two { grid-template-columns: minmax(0, 1fr); }
+  .cov-tiles, .cov-depth { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cov-miles { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .cov-miles li { border-top: 0; border-left: 2px solid var(--chart-bar); padding: 0 0 var(--space-5) var(--space-5); }
+  .cov-miles li::before { top: 4px; left: -7px; }
+}
+@media (max-width: 640px) {
+  .cov { padding-block: var(--space-8); }
+  .cov-head h2 { font-size: 26px; line-height: 32px; }
+  .cov-big { font-size: 48px; line-height: 52px; }
+  .cov-panel, .cov-law { padding: var(--space-5); }
+  .cov-tiles { gap: var(--space-3); }
+  .cov-tiles .cov-card { padding: var(--space-4); }
+  .cov-books { --book: 40px; }
+  .cov-books i { width: 6px; }
+}

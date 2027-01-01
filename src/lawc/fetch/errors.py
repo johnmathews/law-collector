@@ -20,7 +20,7 @@ class FetchStoppedError(FetchError):
 
 
 class HostClosedError(FetchStoppedError):
-    """The host refused a request (a bot check or a 403) or the owner closed it."""
+    """The host refused a request (`classify.REFUSED_BY`) or the owner closed it."""
 
 
 class PauseTooLongError(FetchStoppedError):
@@ -33,6 +33,10 @@ class PaceUnavailableError(FetchStoppedError):
 
 class CallerReplacedError(FetchStoppedError):
     """The caller may not go on: something else may be doing its work now."""
+
+
+class PortalKeyError(FetchStoppedError):
+    """The host asks for a key (`HostPolicy.bearer_setting`), and there is none that can be sent."""
 
 
 class HashMismatchError(FetchError):

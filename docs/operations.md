@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the deploy tests](../tests/deploy/), not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (the database's disk: §4, §10.2, §10.6, §10.8, as §11 says; the raw share's cap: §10.7); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -26,7 +26,7 @@ command below runs in that directory.
 | `garage` | Garage, the raw snapshot store; volumes `garage-meta`, `garage-data` (the blocks, on a NAS share, §10) | 512 MiB |
 | `garage-init` | once per `up`: node layout, S3 key, bucket ([`init.py`](../deploy/garage/init.py)) | none |
 | `migrate` | once per `up`: `alembic upgrade head` from the new image | none |
-| `worker` | `lawc worker`: schedules, runs, webhooks, triage, housekeeping | 1 GiB |
+| `worker` | `lawc worker`: schedules, runs, webhooks, triage, housekeeping, [the daily email](daily-email.md) | 1 GiB |
 | `api` | `lawc api`: the API, `/guides`, `/healthz`, `/readyz`; its `/metrics` on a port of its own | 512 MiB |
 
 Three ports are published, all on the VM's LAN address (`LAWC_BIND_ADDRESS`): the API
@@ -38,8 +38,8 @@ metrics whatever Traefik routes; only the local stack (`LAWC_ENV=local`, publish
 `production` in the file itself; the setting's default is also `production`, so a
 container that lost it would still refuse the local stack's credentials. (The local
 stack gets `LAWC_ENV=local` from `.env`, which `make up` copies from `.env.example`.)
-The repair agent is off, and
-its `agent-gate` service (128 MiB) is in a Compose file of its own (§7).
+The repair agent's
+`agent-gate` service (128 MiB) is in a Compose file of its own (§7).
 
 **Housekeeping** runs inside the worker, on the `healer-triage` queue: stalled-job
 recovery every five minutes, and staged-item retention every hour, at most 20,000 rows
@@ -63,8 +63,45 @@ docker compose -f compose.prod.yml ps --all   # garage-init and migrate: Exited 
 the API and the worker. Name `api worker`: `--wait` counts a one-shot's exit as a failure.
 Then issue the first API keys (§5) and switch sources on (§6).
 
-**Upgrades.** Each push to `main` publishes `ghcr.io/johnmathews/law-collector:latest`.
-Run `migrate` on its own first, and recreate the API and the worker only if it succeeds:
+**Merging and deploying are two steps** ([ADR-0023](adr/0023-deploy-on-request.md)). Each push to
+`main` that changes more than docs publishes the three images as `main` and `sha-<short sha>`.
+The home server deploys what `latest` names, and the repository variable `AUTO_DEPLOY` decides
+who moves that tag:
+
+| `AUTO_DEPLOY` | A merge to `main` | To deploy |
+| --- | --- | --- |
+| `false`, or not set (`false` since 2027-01-01, while backfills run) | builds the images and deploys nothing | run `deploy.yml` |
+| `true` | builds the images and moves `latest` | nothing to do |
+
+To deploy, first see what a deploy would interrupt (on the VM, in the app directory):
+
+```bash
+docker compose -f compose.prod.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+select r.id, s.key, r.kind, r.started_at
+from run r join source s on s.id = r.source_id
+where r.status = 'running' order by r.id;
+SQL
+```
+
+A run listed there starts again from its beginning if the worker has it. One in a container of its
+own ("Long backfills", below) goes on. Then, from any machine with `gh`:
+
+```bash
+gh workflow run deploy.yml                  # the newest build of main
+gh workflow run deploy.yml -f sha=b487e16   # one commit's build
+```
+
+The workflow moves `latest` of all three images to the same commit, which must be on `main`, or
+moves nothing when one of them has no build of it. Its summary links to what changed. A docs-only commit has no build, nor
+has one whose release was cancelled because another merge followed at once: the newest build
+contains both. Pushover reports whether the home server's deploy worked. A deploy that carries several
+merges carries all their migrations, and fixes wait for it too, those of the repair agent included.
+
+To change the switch: `gh variable set AUTO_DEPLOY --body true`. That deploys nothing by itself: the
+next merge does, or `deploy.yml`.
+
+**Upgrades by hand.** Run `migrate` on its own first, and recreate the API and the worker only if it
+succeeds:
 
 ```bash
 docker compose -f compose.prod.yml pull
@@ -76,7 +113,7 @@ A plain `up` recreates the API and the worker on the new image before `migrate` 
 If `migrate` then fails (a bad migration, or settings the new image refuses, such as a
 missing `LAWC_WEB_CLIENT_IP_HEADER`), the new containers stay `Created` and the API is
 down. Run first, `migrate` fails while the old API and worker are still serving. What's
-Up Docker (WUD) watches the image. The home server's deploy script, which WUD triggers,
+Up Docker (WUD) watches the image's `latest`. The home server's deploy script, which WUD triggers,
 runs `migrate` on its own before `up` in the same way. The home server's role adds
 WUD's labels and that trigger; this repository has none. A trigger that recreates one
 container on the new image skips `migrate`.
@@ -118,7 +155,7 @@ docker compose -f compose.prod.yml run --rm worker \
 The source's lock keeps the worker's scheduled runs of that source out meanwhile (they
 end `busy`). A run outside the worker is not triaged, so no incident follows from it. A held or
 rejected one sends a Pushover notification only while it is the latest judged run of an enabled
-source ([health §9](health.md#9-known-limits)). So watch its log and its run's verdict.
+source ([health §10](health.md#10-known-limits)). So watch its log and its run's verdict.
 
 **A run that goes quiet** may be waiting because the source asked it to. A run waits up
 to an hour at a time and three hours in all ([fetch layer §3.3](fetch-layer.md#33-pauses)),
@@ -174,6 +211,21 @@ break off the run in the few milliseconds in which the run's row is closed queue
 worker then collects it as a new run. Its staged items go with the staging retention (§10.5). To collect the
 window after all, start the backfill again.
 
+**A run that nobody needs any more.** A held, rejected or refused backfill or correction stays in
+[the daily email](daily-email.md) until its work is done and published. Close it when nobody wants that
+work, such as a trial or a wrong window:
+
+```bash
+docker compose -f compose.prod.yml exec worker lawc runs close <run id> --reason '<why>'
+```
+
+It writes `stats["closed"]` (`by`, `reason`, `at`) and changes nothing else: the run keeps its status, verdict
+and staged rows, and a held run that was closed can still be released. A run that ended as `failed` without a
+verdict can be closed too. It refuses a published run, and one that is `running`, or `succeeded` without a
+verdict: `lawc runs cancel` is for those two (exit 2). Like that command it takes the source's run lock (exit 1
+while another run goes on). The dashboard no longer shows a closed held run as the source's state. A phone alert
+about the run goes on until a later run of the source is judged.
+
 **A backfill that died.** When its container was killed (`docker inspect` says `OOMKilled`),
 the VM went down, or the run ended as `failed`, run it again with the files it stored
 ([collectors §6.3](collectors.md#63-running-a-dead-backfill-again-with-its-files---reuse-run)).
@@ -201,8 +253,8 @@ docker logs lawc-backfill-again 2>&1 | grep '"progress: ' | tail -1
 - **A run that failed** (status `failed`): read its `error` first
   (`select verdict, error from run where id = <id>`). A rerun that meets the same fault stops
   at the same place.
-- **Verdict `blocked`:** the source refused a request (a 403 or a bot challenge), and the
-  portal is closed. A rerun stops at once until the owner opens it (§2.1). Never work around
+- **Verdict `blocked`:** the source refused a request (a bot check, a login page, or a 401, 402
+  or 403), and the portal is closed. A rerun stops at once until the owner opens it (§2.1). Never work around
   the block.
 - **Disk**: allow 8 GB for 100,000 EU documents, staged and published, on top of what the
   dead run holds. Check the database's disk first (§10.6). The dead run's rows need not go first
@@ -212,7 +264,9 @@ docker logs lawc-backfill-again 2>&1 | grep '"progress: ' | tail -1
 incident, as a publishable worker run does, except while a heal session is investigating it
 (then the next publishable run closes it); it prints the incident's key and state, or null.
 A release does not heal an incident a newer run opened or joined: that incident stays open,
-and the output's `left_open` names the newer failing run.
+and the output's `left_open` names the newer failing run. Nor does the release of a run that got too
+little ([health §4](health.md#4-did-the-run-get-everything)): it publishes what was collected and does
+not show that the fault is solved. `left_open` then says what the run lacked.
 
 **Before `lawc release` of a re-parse run** (a run whose `stats.reparse_of` is set, held
 by the unverified or hold rule), check that no later run of the source withdrew
@@ -257,6 +311,39 @@ withdrawal tombstoned (`publishable` with `unknown_withdrawals` 0), and when the
 itself withdrew works that way. It checks the later runs again under the source's
 run lock when it starts reading. Collect the window again instead
 ([collectors §6.1](collectors.md#61-re-parsing-a-runs-failures-lawc-reparse), step 1).
+
+**A text that differs from its file.** Every run of `eu_cellar` compares its texts with their files a
+second time ([health §9](health.md#9-does-our-text-say-the-same-as-the-file)). After the alert:
+
+```bash
+docker compose -f compose.prod.yml run --rm --name lawc-check-texts \
+  worker check-texts eu_cellar --open
+```
+
+In a container of its own, with its own 1 GB: with `exec worker` it would share the memory of a run. It
+runs beside the worker and takes the server's memory on top of it, so look at `free -m` first. The name
+lets only one go at a time.
+
+It names each text that is not settled, shows what differs and gives the address of the official page, or
+the document's number when it has none. Compare the two.
+
+- **Our text is wrong:** the reader needs a fix, and then a correction (below). After its release run the
+  command again: it settles every text that is right now.
+- **Our text is right**, or the comparison fails and you compared the text by hand:
+
+  ```bash
+  docker compose -f compose.prod.yml run --rm --name lawc-check-texts \
+    worker check-texts eu_cellar DOCUMENT --right --by WHO --why "HOW IT IS KNOWN"
+  ```
+
+  It holds for this file and this text only, and refuses when nothing is open.
+
+After the alert about unknown names, this lists them, each with the first document that has it:
+
+```bash
+docker compose -f compose.prod.yml run --rm --name lawc-check-texts \
+  worker check-texts eu_cellar --unknown
+```
 
 **Correcting published documents (`--expressions`).** After a parser fix, `lawc reparse
 <source> --expressions FILE` reads the named published documents again from storage, with no
@@ -341,7 +428,8 @@ docker compose -f compose.prod.yml run --rm --name lawc-reparse \
   cost disk only, never a publish, and go with the same owner-approved cleanup.
 
 **Rolling back.** Set `LAWC_IMAGE_TAG=sha-<short sha>` (a tag `release.yml` pushed) in
-`.env` and run `up` again. If the newer image added a migration, first downgrade with the
+`.env` and run `up` again. When the newer image added no migration, `deploy.yml` with the older
+commit's `sha` does the same. If the newer image added a migration, first downgrade with the
 newer image: `docker compose -f compose.prod.yml run --rm migrate downgrade <revision>`.
 Downgrading `0010` to `0009` turns each pause that a person ended into a note.
 Downgrading `0009` to `0008` drops every rate that was set, every closed portal and the record of
@@ -409,10 +497,11 @@ every change, newest first (`--last N`, 20 by default):
   30 or 60 seconds. A rate whose times are clearly longer than those of the rate below it is too fast.
 - **A rate that nobody set,** such as 24, is half speed.
 
-**The alert "portal closed"** means that a portal answered with a bot check or a 403, or that
-somebody closed it. Every process has stopped asking it.
+**The alert "portal closed"** means that a portal answered with a bot check, a login page, or
+a 401, 402 or 403, or that somebody closed it. Every process has stopped asking it.
 
-1. Read why: `lawc rates`, and the run's log.
+1. Read why: `lawc rates`, and the run's log. After a 401, a 402 or a login page, look at the address in a
+   browser: does the portal ask everybody for an account or for payment, or was it a mistake?
 2. Do not try again, and do not use another address or a VPN. That would work around the
    protection.
 3. The owner decides when to go on, if need be after asking the portal's owner.
@@ -470,6 +559,84 @@ command with `--remove-dropped` and the ids of those documents. Others keep thei
 It asks the EU about 400
 requests (consolidated texts, half an hour) or 1,150 (acts, 75 minutes), and holds the source's run
 lock: start it well after the daily run.
+
+### 2.3 A portal's key
+
+Some portals ask for a key ([fetch layer §2.2](fetch-layer.md#22-a-key-for-a-portal)). Only the worker has it, and
+the one-off containers started with `run worker`. It is a secret: give it to the secret store, never on a command line.
+
+| Setting | For |
+| --- | --- |
+| `LAWC_UK_FCA_HANDBOOK_API_KEY` | the FCA Handbook's API |
+
+**The alert "portal key ends soon"** fires from 14 days before the end, and goes on until the worker has a key that
+ends later. **A run that says `the key has expired or is refused`** met a 401, and the portal is closed. Both times:
+
+1. Ask the portal for a new key, on the page or at the address where the old one came from.
+2. Put it in the secret store, which writes `.env` (not in `lawc.env`: the API reads that file, and the
+   worker takes this key from `.env` only), and recreate the worker:
+   `docker compose -f compose.prod.yml up --detach --wait worker`. Nothing reads the key again before that.
+3. If the portal is closed, open it: `lawc-prod rates open <host> --rate <N> --by <who> --why '<why>'`.
+4. Start the run that failed: `lawc-prod run <source> --defer`.
+
+The alert resolves ten minutes after the worker has the new key.
+
+**A run that says `no request went to <host>`** found no usable key: the setting is empty, or its text is no key. It
+stopped before its first request, and nothing else is affected. Put the key in the store again, without quotes, then
+do steps 2 and 4. The worker says the same in its log when it starts.
+
+**The contact in every request.** `LAWC_FETCH_CONTACT` is the address that the portals see in our User-Agent
+([fetch layer §2.3](fetch-layer.md#23-who-we-say-we-are)), where a person answers them. Without it they see the
+project's page. A value that is no e-mail or web address is left out too, and the log of each run warns of it.
+
+### 2.4 A source that only keeps copies
+
+A source with `collect_only = true` in its `source.toml` is asked every day and publishes nothing
+([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)). Clients do not see it
+until its copies are read. It is for a portal that gives no earlier text: what changes between two copies is lost.
+
+**Start.** A first copy can take days, and the worker makes one run at a time: there it would hold up the daily runs of
+every other source. So make it beside the worker, and only then put the source on its schedule:
+
+1. Merge the source with `collect_only = true` and `enabled = false`, and deploy it.
+2. Make the first copy in a container of its own, which a deploy leaves alone:
+
+   ```bash
+   docker compose -f compose.prod.yml run --detach --name lawc-first-copy worker run <source>
+   docker logs --follow lawc-first-copy
+   ```
+
+   When it was cut short, remove the container (`docker rm lawc-first-copy`) and give the command again: it goes on from
+   what there is, and asks nothing again. Do the same when it ends with `"complete": false`, but on the same day: after
+   midnight add `--reuse-run <its run id>`, or it asks everything anew.
+3. When it says `"complete": true`, merge `enabled = true` and deploy it. The worker copies the source at each time of its schedule, and
+   the dashboard shows it under "Copied, not published".
+
+**The alert "daily copy missed"** says that there is no complete copy for 30 hours. The worker has tried again
+by then, three times at most. Act on the same day:
+
+1. `lawc rates` shows whether the portal is closed. Look at its page first, then open it (§2.1).
+2. `lawc-prod run <source>` goes on from today's run, and asks only for what is missing. It prints `why` when the copy is
+   still not complete: a request without an answer, or a document that could not be fetched.
+3. The same document without an answer day after day keeps every copy incomplete, and the alert goes on. The other
+   documents are kept all the same. The collector has to leave that one out.
+
+**Going on with a dead run.** The worker does this by itself on the same day, and for a first copy on any day. Later, what
+was answered before midnight is asked again. `lawc-prod run <source> --reuse-run N` names the run to go on from: for a first
+copy one of any day, after that one of today.
+
+**Reading the copies**, when the source has its reader ([collectors §6.7](collectors.md#67-reading-the-copies-later-lawc-read-copies)):
+
+1. Ship the reader with `read_copies = true`, and leave `collect_only = true`. From that deploy on, clients see the
+   source. Its daily runs still only keep copies.
+2. `lawc-prod read-copies <source>` reads the oldest copy and publishes it. It prints how many are `left`. Release a held one
+   (`lawc release`) before the next. After a quarantined one, mend the reader and give the command again. To leave a copy
+   out, close the run that read it (`lawc runs close N --reason TEXT`): it then stands under `given_up`. Go on until none
+   is left.
+3. Take both lines away. **Not before:** the first daily run that publishes ends the reading of older copies.
+
+**Room.** A row takes about 310 bytes: 1.6 million requests a year are 0.5 GB on the database's disk. The files go
+to Garage, each once. Nothing deletes a file or a row of a copy.
 
 ## 3. Migrations
 
@@ -576,10 +743,14 @@ Change the value there, let it write the file, then `up --detach --wait api work
 - **Garage's tokens** (`GARAGE_ADMIN_TOKEN`, `GARAGE_METRICS_TOKEN`, `GARAGE_RPC_SECRET`):
   change them in `.env`; `up` restarts Garage.
 - **The repair agent's keys** are files, never variables (§7).
+- **Resend's key** (`LAWC_DIGEST_RESEND_API_KEY`): make a new one in Resend, put it in the secret store,
+  recreate the worker, then delete the old one. Only the worker has it ([daily email §7](daily-email.md#7-set-it-up)).
+- **A portal's key** (`LAWC_UK_FCA_HANDBOOK_API_KEY`): §2.3. Only the worker has it.
 
 ## 6. Disabling a source
 
-A source runs on schedule only with `enabled = true` in its `source.toml`. To stop one,
+A source runs on schedule only with `enabled = true` in its `source.toml`. Once a new source
+is live, count the public figures again ([landing page §7](landing-page.md#7-the-updates-page)). To stop one,
 set `enabled = false` in a pull request; once merged, the next image's worker no longer
 schedules it, and a run in progress finishes. To stop all collection at once, without a
 release: `docker compose -f compose.prod.yml stop worker`. That stops webhook deliveries
@@ -591,7 +762,8 @@ withdrawal of a work never published, the re-parse refuses them for good (§2,
 
 ## 7. The repair agent
 
-It is off. Triage still runs and records incidents, and their alerts fire; no heal job is queued.
+It is on, on the home server, since 2026-12-30. While it is off, triage still runs and records incidents, and
+their alerts fire, but no heal job is queued.
 
 What it needs is in [`deploy/compose.agent-gate.yml`](../deploy/compose.agent-gate.yml), a second file
 beside `compose.prod.yml`. It adds the **agent gate**, the only service with access to Docker, and gives
@@ -668,6 +840,10 @@ Only the owner can do these; nothing in this repository does them.
   the address check lets it through, and a webhook to it would come back in through the
   tunnel ([webhooks §6](webhooks.md#6-requests-only-to-the-public-internet)). The apex
   also refuses receivers anywhere else under it.
+- **Several public names.** `LAWC_PUBLIC_HOSTNAME` is the main address. List every other
+  name that reaches this deployment in `LAWC_EXTRA_REFUSED_HOSTS`, such as an old address
+  that still serves or a domain that only redirects. A zone apex covers `www.` and the
+  other names under it. After a move, keep the old address in the list.
 - **Traefik and the tunnel.** Route the hostname through the Cloudflare Tunnel to
   `http://<VM LAN address>:8000`, with a rate-limit middleware (the API has no burst
   limit of its own). The API answers 404 at `/metrics` there (§1); never route a
@@ -684,9 +860,10 @@ Only the owner can do these; nothing in this repository does them.
   `migrate` first (§2, as the home server's deploy script does) stops there, and the old
   API keeps serving. A plain `up` recreates the API and the worker first, so the API
   stays down until the header is set.
-- **Cloudflare Access.** In Cloudflare Zero Trust, give the API hostname's Access
-  application a **Bypass** policy for everyone, by hand: API clients send a key, not a
-  browser login.
+- **Cloudflare Access.** `constanto.eu` needs no step: no Access application covers it,
+  so requests reach the API without a login (seen from outside on 2026-12-31). The old address is under an Access
+  application and keeps its **Bypass** policy for everyone, set by hand in Cloudflare
+  Zero Trust, for as long as it serves the API: API clients send a key, not a browser login.
 - **Secrets as files.** The secret store writes `.env` and `lawc.env` (mode 0600) and the
   agent's key files. Generate them once: `openssl rand -hex 32` for each Garage secret
   and token, `openssl rand -hex 24` for `POSTGRES_PASSWORD`, `GK` plus
@@ -695,7 +872,9 @@ Only the owner can do these; nothing in this repository does them.
   for the signing key.
 - **The firewall.** The VM may reach the internet and its gateway's DNS, not the home
   network; Traefik may reach port 8000 and Prometheus the two metrics ports
-  ([webhooks §6](webhooks.md#6-requests-only-to-the-public-internet)).
+  ([webhooks §6](webhooks.md#6-requests-only-to-the-public-internet)). There is one exception, for the daily
+  email: the VM may reach Grafana's address and port, and nothing else there
+  ([daily email §3](daily-email.md#3-the-alerts-from-grafana)). Without it the email says that alerts are missing.
 - **Prometheus** scrapes two targets: `<VM LAN address>:9102/metrics` (the API) and
   `<VM LAN address>:9100/metrics` (the worker). Port 8000 answers 404 there.
 - **Grafana.** Load `deploy/grafana/dashboards/` and `deploy/grafana/alerts/` through
@@ -703,6 +882,8 @@ Only the owner can do these; nothing in this repository does them.
   ([health §8](health.md#8-grafana-dashboard-and-alert-rules)). To see the stale alert
   fire without waiting 36 hours, test it on a temporary copy of the rule, as health §8
   describes; never ship a shorter threshold.
+- **The daily email.** The Resend domain and key, four variables in `.env` (the role writes it), and the alert
+  rule after the first email ([daily email §7](daily-email.md#7-set-it-up)).
 - **Garage's blocks on the NAS.** The dataset and its share, the home server's mount and
   alert, and the one-time move (§10.4); the staging retention's `lawc.env` line, which
   now repeats the default (§10.5); growing either of the VM's disks when it runs short (§10.6).

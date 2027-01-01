@@ -186,6 +186,7 @@
     "expression.metadata.format",
     "expression.metadata.schema_file",
     "expression.metadata.consolidation_period",
+    "expression.metadata.deleted",
     "expression.published_on",
     "expression.valid_from",
     "expression.gazette_ref"

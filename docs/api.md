@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2026-12-30. **Last verified:** 2026-12-30 ([the API tests](../tests/api/) against Postgres 17, with `missing_versions`; §10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies re-read against `app.py`; [the landing and route-table tests](#12-verification), for `/` and `/how-it-works`); 2026-12-18 ([the provenance tests](../tests/api/test_api_provenance.py), with `integrity`); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the API tests](../tests/api/) against Postgres 17; §8.1: [guides](../tests/api/test_api_guides.py); [sources that only keep copies](../tests/api/test_api_copied_sources.py)); 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 (§10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies; [the landing and route-table tests](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -49,6 +49,7 @@ and what to do.
 | `GET /v1/openapi.json` | no | no | the OpenAPI 3.1 description |
 | `GET /` | no | no | the landing page, in English or Dutch, with links to the reference, the guides and the web app ([landing page](landing-page.md)) |
 | `GET /how-it-works` | no | no | the how-it-works page, in English or Dutch: what the service does and how it stays reliable, in plain words ([landing page](landing-page.md)) |
+| `GET /updates` | no | no | the updates page, in English or Dutch: how much Constanto holds and how fast it grows ([landing page §7](landing-page.md#7-the-updates-page)) |
 | `GET /docs` | no | no | the Scalar reference |
 | `GET /static/...` | no | no | the pages' files: Scalar and `docs.js` for `/docs`, and `landing/` for `/` |
 | `GET /guides/...` | no | no | the API guides, a static site ([section 8.1](#81-the-guides-at-guides)) |
@@ -252,7 +253,7 @@ never holds a stack trace, SQL or a secret.
   "type": "/problems/missing-api-key",
   "title": "API key missing",
   "status": 401,
-  "detail": "This request has no API key, so law-collector cannot tell who is calling. Send your key in the Authorization header: `Authorization: Bearer <your key>`. law-collector is in an invite-only beta: to get a key, ask the person who invited you to the beta.",
+  "detail": "This request has no API key, so Constanto cannot tell who is calling. Send your key in the Authorization header: `Authorization: Bearer <your key>`. Constanto is in an invite-only beta: to get a key, ask the person who invited you to the beta.",
   "instance": "/v1/sources"
 }
 ```
@@ -268,9 +269,9 @@ never holds a stack trace, SQL or a secret.
 ```
 
 **Why relative type URLs.** RFC 9457 wants a `type` to be a stable URI that, when
-opened, documents the problem. The product name and hostname are still open, so an
-absolute URL would change at launch and break clients that match on it. A relative
-URL is the same on every host and resolves to that host's `GET /problems/{type}` page.
+opened, documents the problem. The API answers at more than one address
+([brand §1.1](brand.md#11-the-name-and-the-taglines)), so an absolute URL would tie the
+clients that match on it to one of them. A relative URL is the same on every host and resolves to that host's `GET /problems/{type}` page.
 
 | Type | Status | When |
 | --- | --- | --- |
@@ -297,7 +298,7 @@ Each `detail` names what failed, why, and the next step.
 
 ## 6. Provenance
 
-Publishers disclaim accuracy, and law-collector is never the authentic source, so
+Every text comes from an official source, and customers must be able to show which, so
 every response that carries a document's data carries its provenance
 (`lawc.api.provenance.Provenance`):
 
@@ -309,8 +310,8 @@ every response that carries a document's data carries its provenance
 | `sha256` | the SHA-256 of the original bytes, kept in the raw snapshot store |
 | `licence` | the source's licence: `name` and `url` |
 | `attribution` | the text a client must show with the data |
-| `authoritative` | whether the source says this text has legal force (the Official Journal does; consolidations are for information only). Even when true, the API's copy is not the authentic version |
-| `authentic_url` | the authentic version, such as the Official Journal PDF, when there is one |
+| `authoritative` | whether the source gives its own publication legal force (the Official Journal does; consolidations are for information only). It describes the source's publication, not the API's copy |
+| `authentic_url` | the publication with legal force, such as the Official Journal PDF, when the source names one |
 | `integrity` | whether the bytes matched the hash the source declared for them: `verified`, `unverified` or `none` (below) |
 
 The first four, `authoritative`, `authentic_url` and `integrity` come from the
@@ -340,10 +341,10 @@ provision, both sides of a diff, each list item and each search hit. A change ev
 carries the provenance of the version it reports, except a `withdrawn` event, whose
 version is no longer served.
 
-**Not an official source.** `provenance` is how a response says so (F17): the
-`attribution` to show, `authoritative` (what the source says of its own text) and the
-link to the authentic publication. law-collector's copy is never the authentic one,
-even when `authoritative` is true.
+**How public text describes it.** `provenance` is how a response names its official source
+(F17). Customer-facing text presents that as a strength and carries no disclaimer (the
+owner's rule, 2027-01-01: [voice](../brand/design-system/project/voice.md#limits-and-disclaimers));
+legal exclusions belong in the terms of service.
 
 **The coverage endpoints carry no document provenance:** their data is
 law-collector's own description of its sources, not a document. `GET /v1/sources`
@@ -358,7 +359,10 @@ Section 7.1 describes law-collector's coverage; the rest serve the law it collec
 
 They read the registry (each source's `source.toml`), so a source appears as soon as
 its package exists, before its first run; `enabled: false` means it does not collect
-yet. Lists are wrapped as `{"data": [...]}`.
+yet. One that only keeps daily copies is left out
+([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)),
+until its copies are read and published (`read_copies = true`).
+Lists are wrapped as `{"data": [...]}`.
 
 - **`GET /v1/jurisdictions`:** each jurisdiction code, its name, and its sources' keys.
 - **`GET /v1/sources`:** key, name, jurisdiction, description, `enabled`, licence,
@@ -367,7 +371,7 @@ yet. Lists are wrapped as `{"data": [...]}`.
 
 | Member | The run it describes |
 | --- | --- |
-| `last_run` | the latest run, maybe still running |
+| `last_run` | the latest run that is made to publish, maybe still running |
 | `last_judged_run` | the latest run with a verdict |
 | `last_published_run` | the latest `publishable` run, by when it finished: the data clients see is from it (the rule `lawc.health.last_good_runs` uses) |
 
@@ -533,7 +537,8 @@ work with no version left to serve.
   "version": {"id": 3, "valid_from": "2026-12-05", "valid_to": null, "provenance": {...}},
   "provisions": [
     {"path": "/Artikel1", "number": "1", "heading": "Begripsomschrijving",
-     "text": "In deze regeling wordt verstaan onder: ...", "sha256": "5c0e..."}
+     "text": "In deze regeling wordt verstaan onder: ...", "sha256": "5c0e...",
+     "deleted_by": null}
   ],
   "unapplied_effects": [],
   "missing_versions": []
@@ -643,6 +648,7 @@ inserted behind it. Only runs that passed their health checks publish events
 | `cursor` | where to continue: a `next_cursor`, or an event's `cursor` |
 | `start` | without `cursor`: `earliest` (default), the first event; or `latest`, the end of the feed (an empty page whose `next_cursor` follows only new events) |
 | `jurisdiction`, `source`, `type`, `work` | only events of works that match; `work` is a work's `id` |
+| `corrections` | `false` leaves out the events with `correction: true`; default `true` |
 | `limit` | events per page, 1 to 1,000, default 100 |
 
 **The cursor never repeats or skips an event, even while runs publish.** The database
@@ -664,6 +670,9 @@ filters.)
   each event's own `cursor` resumes the feed right after it (for example, after the
   last event a webhook delivered, W15). A cursor ahead of the feed (not issued by this
   deployment) gets a 422.
+- **Apply the events of one version together, removals first.** A path can go and be in use again in
+  one version, as when Article 5 becomes Article 4: the events come with the removals first, and a
+  `renumbered` one takes its text from `previous_path` in the version before.
 - **A withdrawn work** keeps only its `withdrawn` events in the feed, which tell
   clients to delete their copies: one for the work, and one for each version withdrawn
   before it. Its earlier events are no longer served
@@ -685,7 +694,8 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
               "valid_from": "2027-01-01"},
   "previous_version_id": 12,
   "provision": {"path": "/Artikel4", "number": "4", "previous_path": "/Artikel3",
-                "previous_number": "3", "text_changed": false, "similarity": 1.0},
+                "previous_number": "3", "text_changed": false, "similarity": 1.0,
+                "deleted_by": null, "deleted_since": null},
   "correction": false,
   "withdrawal": null,
   "provenance": {...}
@@ -697,10 +707,21 @@ An event (`lawc.api.schemas.changes.ChangeEvent`):
 | `kind`, `scope` | what happened, and to what: `work` (a new or withdrawn work), `expression` (a new or withdrawn language or version), `provision` |
 | `version` | the version the event is about: the new one, or the withdrawn one (its ids stay in the event; its text is no longer served) |
 | `previous_version_id` | the version it was compared with; equal to `version.id` for an in-place correction |
-| `provision` | provision events: `path`/`number` after the change (null for `removed`), `previous_path`/`previous_number` before it (null for `added`); `text_changed` and `similarity` for `renumbered` |
-| `correction` | a version's own text was corrected in place: the source changed it without a new version, or we read the same file better. The second says nothing new about the law |
+| `provision` | provision events: `path`/`number` after the change (null for `removed`), `previous_path`/`previous_number` before it (null for `added`); `text_changed` and `similarity` for `renumbered`; `deleted_by` and `deleted_since` for a deletion (below) |
+| `correction` | the text was corrected and the law did not change: the source changed a version in place, or we read the same file better. The second can also come with a new version, for what was in the version before already |
 | `withdrawal` | for `withdrawn`: `reason`, `source_withdrawn` or `takedown` |
 | `provenance` | the version's provenance; null for `withdrawn` |
+
+**A deleted article** (`eu_cellar`, [§5](sources/eu-cellar.md#5-from-a-formex-or-xhtml-file-to-a-document))
+keeps its path and number, and its text says which act deleted it. So its event is `modified`, with:
+
+- `deleted_by`: the act's number in the source, such as the CELEX number `32025D1096`; null
+  when the source does not name the act. The
+  provision itself has it too, in every version from then on (§7.2).
+- `deleted_since`: the start of the first version with the deletion. It is null when that cannot
+  be told: we do not have the version just before it, one between the two is known to be missing or
+  was withdrawn, or the one before was not read for deletions. It is worked out for each request, so it can
+  appear later.
 
 ### 7.7 Publications: `GET /v1/publications?date=`
 
@@ -815,7 +836,8 @@ The API guides are a static site built by Zensical from `docs-site/`
 
 - **Build:** `uv run python docs-site/build.py` writes the site to
   `src/lawc/api/guides/` (git-ignored). It generates each source's coverage page from
-  its `source.toml`, runs `zensical build --strict`, and fails (exit 1) if a registered
+  its `source.toml`, puts the updates page's figures and portals chart on the coverage page
+  ([landing page §7](landing-page.md#7-the-updates-page)), runs `zensical build --strict`, and fails (exit 1) if a registered
   source lacks its page, licence or attribution, or a page loads a file from another
   host. It moves every inline script the theme writes into a file under
   `assets/javascripts/inline/`, named by its SHA-256, and fails on an inline script it
@@ -825,6 +847,13 @@ The API guides are a static site built by Zensical from `docs-site/`
   `/guides/`). Every file gets a Content-Security-Policy that allows only this origin,
   so no inline script runs (`script-src 'self'`; styles may be inline), plus `nosniff` and
   `Cache-Control: no-cache`. A missing page is a `404 not-found` problem.
+- **Addresses:** a page is at `/guides/<page>/`, such as `/guides/provenance/`; without the
+  last slash it redirects there (307). The `.html` addresses used before 2027-01-01
+  redirect too (301), so old links keep working. Each redirect names no host or scheme and
+  keeps the query.
+- **Look:** the theme's own, with system fonts. `docs-site/docs/assets/guides.css` holds our
+  one change to it: a darker blue for the current page in the menu, as the theme's is too
+  light to read (3.75:1, now 6.06:1). A test measures it in the built styles.
 - **Without a build** (a fresh checkout), the API still starts, and every `/guides`
   path answers `404 not-found` with a detail that says how to build the guides.
 - **Tests:** `tests/api/test_api_guides.py` builds the real site and checks the

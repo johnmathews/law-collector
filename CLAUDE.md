@@ -1,9 +1,25 @@
 # law-collector: project rules
 
-law-collector (working name; package `lawc`) collects law documents daily from official
-portals (M1: Dutch and EU legislation and gazettes), tracks changes at article level, and
-serves them through a paid API. The global rules in `~/.claude/CLAUDE.md` apply; these add
-to them.
+law-collector (package `lawc`; the product is called Constanto) collects law documents
+daily from official portals (M1: Dutch and EU legislation and gazettes), tracks changes at
+article level, and serves them through a paid API. The global rules in
+`~/.claude/CLAUDE.md` apply; these add to them.
+
+## What we sell (read this first)
+
+Customers pay for **reliability**: one place that handles the complexity of many document
+sources and hides it behind a stable API with service guarantees (coverage, freshness,
+every version kept, honest health status). The scope grows from Dutch and EU law to law
+worldwide, then to other public documents (press releases, terms and conditions, warranty
+documents, consultation papers). So:
+
+- Prefer making existing coverage dependable over adding features or sources.
+- Never trade correctness or completeness for speed, and never publish data the health
+  checks have not passed. Serving the last good data with a clear status beats serving
+  doubtful data.
+- Keep source-specific complexity inside collectors. The API and the data model stay
+  general enough for new jurisdictions and document types; don't hard-code "law" or
+  Dutch/EU assumptions outside a collector.
 
 ## Stack
 
@@ -35,13 +51,17 @@ to them.
 | `uv run lawc sources` | the registered sources and their schedules |
 | `uv run lawc run <key>` / `backfill <key> --from D --to D` | run a source now (`--defer` queues it for the worker) |
 | `uv run lawc compare <key> --route R` | compare a route's list with the published documents, read-only (`docs/sources/eu-cellar.md` §4.4) |
+| `uv run lawc check-texts <key> DOCUMENT ...` or `--open` | compare published texts with their stored files a second time (`docs/health.md` §9) |
 | `uv run lawc reparse <key> --expressions FILE` | read published documents again from their stored files, as a run that is always held (`docs/collectors.md` §6.4) |
+| `uv run lawc read-copies <key> [--day D]` | read a day's copies of a `collect_only` source with its reader, and publish them (`docs/collectors.md` §6.7) |
 | `uv run lawc rates [show\|set\|close\|open\|resume\|note]` | each portal's request rate, and changing it while runs collect (`docs/operations.md` §2.1) |
 | `uv run lawc agent list` / `agent show <n> [--full] [--patch]` | the repair agent's sessions: outcome, cost, every step (`docs/repair-agent.md` §7.1) |
 | `uv run lawc replay <key> [--update]` | re-parse a source's golden fixtures and compare every field |
 | `uv run lawc new-source <key>` | scaffold a source package from `collectors/_template` |
 | `uv run lawc accounts create\|set-password\|disable\|list\|demo\|prune` | subscriber accounts for the web app (`docs/web-app.md` §2) |
+| `uv run lawc digest preview [--at TIME] --out DIR` | write the daily email to files and send nothing (`docs/daily-email.md` §8) |
 | `uv run lawc keys create\|list\|revoke\|demo` | API keys from the command line (`docs/api.md` §9) |
+| `uv run python scripts/coverage_figures.py --prometheus URL` or `--check` | count the updates page's figures again, or compare them with git (`docs/landing-page.md` §7) |
 
 ## Layout
 
@@ -72,7 +92,8 @@ to them.
   it is built from (`docs/brand.md`).
 - `docs/` (architecture, ADRs) and `journal/` (dated `yymmdd-name.md` entries).
 - `.github/workflows/`: `ci.yml` (changes, then lint, types, test, web, e2e and
-  docker-build in parallel, then `ci-ok`), `docs.yml` (docs gates, `docs-ok`), `release.yml`.
+  docker-build in parallel, then `ci-ok`), `docs.yml` (docs gates, `docs-ok`), `release.yml`
+  (builds the images), `deploy.yml` (deploys one on request).
 
 ## Rules
 
@@ -80,14 +101,22 @@ to them.
   the design-system skill.
 - **A visual change starts as a mockup** in `brand/design-system/mockups/` and waits for the
   owner's pick before any code.
+- **Customer-facing text sells what we deliver:** reliable access to official documents and
+  their history. No disclaimers about what Constanto is not, no warnings to check our work
+  elsewhere, and no warnings that a text can be wrong or late. Stay truthful: never promise
+  complete or error-free data. The rule and examples:
+  `brand/design-system/project/voice.md`, "Limits and disclaimers".
 - **Collectors keep `parse` pure** (no network, database, clock or randomness) and every
   source passes the contract suite (`tests/collectors`) with golden fixtures that compare
   field values. A parser change updates the expected files with `lawc replay --update`,
   reviewed in the diff.
-- **Official APIs only; never scrape.** Collect only through a source's documented machine
-  interfaces (SRU, event files, CELLAR SPARQL and content negotiation). Never parse a
-  portal's HTML pages and never work around bot protection or a WAF. Self-healing means
-  switching between API routes, never falling back to scraping.
+- **Official interfaces first; web pages only as a fallback.** Collect through a source's
+  documented machine interfaces (SRU, event files, CELLAR SPARQL and content negotiation).
+  Web pages only when there is none or it is inconsistent, under
+  `docs/adr/0022-web-pages-as-a-fallback.md`: never work around bot protection, a login, a
+  captcha or a WAF, follow `robots.txt`, collect nothing that a licence or terms forbid,
+  and on a block stop with that host and tell the owner. A person decides on each page
+  route; self-healing and the repair agent never add one.
 - **`ci-ok` is the one required check** on `main` (branch protection, admins included);
   `docs-ok` reports but does not block. So `ci.yml` has no path filter: its `changes` job
   runs `scripts/change_scope.py`, and a docs-only change (`docs/`, `journal/`, root `*.md`,
@@ -124,11 +153,19 @@ to them.
   - local: `make up` (Docker Compose on the developer's machine).
     Check: `docker compose ps`
   - image: every push to `main` builds and pushes `ghcr.io/johnmathews/law-collector`
-    (`latest` and `sha-<short sha>`) through `.github/workflows/release.yml`.
+    (`main` and `sha-<short sha>`) through `.github/workflows/release.yml`. It deploys nothing
+    while the repository variable `AUTO_DEPLOY` is not `true` (`gh variable list`).
     Check: `gh run list --workflow release.yml --branch main --limit 1`
   - home server: `deploy/compose.prod.yml` on the home server's `law_collector_vm`
-    (VM 122), running since 2026-12-16 and public at `https://law.itsa-pizza.com`. What's Up Docker
-    deploys each new `latest` on its own, a minute or so after the release build
-    (2026-12-21: release done 21:11 CET, the new policy live 21:11 CET).
-    Check: `uv run pytest tests/deploy --no-cov -q` checks the file anywhere; on the VM,
+    (VM 122), running since 2026-12-16 and public at `https://constanto.eu`. The old
+    `https://law.itsa-pizza.com` still serves the API. What's Up Docker
+    deploys whatever `latest` names, within a few minutes. **A merge is not a deploy:**
+    `AUTO_DEPLOY` is `false` since 2027-01-01, while long backfills run, so `latest` moves only
+    through `gh workflow run deploy.yml` (`-f sha=<sha>` for one commit). A deploy restarts the
+    worker and the runs in it (ADR-0023, `docs/operations.md` §2). The coordinating session may
+    start a deploy for planned changes that passed every check, never during a long run, and
+    tells the owner each time. Any other session deploys only when the owner asks. Only the
+    owner changes `AUTO_DEPLOY`.
+    Check: `gh run list --workflow deploy.yml --limit 1` is the last deploy asked for;
+    `uv run pytest tests/deploy --no-cov -q` checks the file anywhere; on the VM,
     `docker compose -f compose.prod.yml ps --all`

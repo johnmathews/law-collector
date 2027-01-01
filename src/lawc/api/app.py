@@ -2,7 +2,7 @@
 
 What it serves:
 
-- `/`: the landing page, and `/how-it-works`, in English or Dutch (`lawc.api.landing`,
+- `/`, `/how-it-works` and `/updates`: the public pages, in English or Dutch (`lawc.api.landing`,
   docs/landing-page.md), under the web app's policy; their files are under `/static/landing/`.
 - `/v1/...`: the data endpoints. Every module in `lawc.api.routes` that defines `router`
   or `routers` is included, in module-name order; build them with
@@ -43,7 +43,7 @@ from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.datastructures import Headers
@@ -63,7 +63,14 @@ from lawc.api.errors import (
     problem_page,
     status_problem,
 )
-from lawc.api.landing import HOW_IT_WORKS_PAGES, HOW_IT_WORKS_PATH, PAGES, choose_language
+from lawc.api.landing import (
+    HOW_IT_WORKS_PAGES,
+    HOW_IT_WORKS_PATH,
+    PAGES,
+    UPDATES_PAGES,
+    UPDATES_PATH,
+    choose_language,
+)
 from lawc.api.metering import RateLimitHeaders
 from lawc.api.readiness import DatabaseProbe, Readiness, conninfo_of
 from lawc.api.routes.account import NoStore, create_web_api
@@ -72,8 +79,9 @@ from lawc.collectors.registry import Registry
 from lawc.config import Settings, get_settings
 from lawc.db.session import create_engine, create_session_factory
 from lawc.metrics import render_metrics
+from lawc.product import PRODUCT
 
-TITLE = "law-collector API"
+TITLE = f"{PRODUCT} API"
 OPENAPI_URL = "/v1/openapi.json"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 # The built API guides (docs-site/build.py writes them here; ADR-0016).
@@ -97,16 +105,16 @@ WEBAPP_NOT_BUILT = (
 SCALAR_VERSION = "1.88.0"
 MAX_BODY_BYTES = 1024 * 1024
 TOO_LARGE = (
-    "The request body is larger than law-collector accepts (1 MiB). Send a smaller body; "
+    f"The request body is larger than {PRODUCT} accepts (1 MiB). Send a smaller body; "
     "no endpoint needs a large one."
 )
 
-DESCRIPTION = """\
+DESCRIPTION = f"""\
 Dutch and EU legislation, collected from the official sources, with the provenance of
 every document.
 
 **Keys.** Every `/v1` endpoint needs an API key, sent as `Authorization: Bearer <key>`.
-law-collector is in an invite-only beta; keys are issued by its operator.
+{PRODUCT} is in an invite-only beta; keys are issued by its operator.
 
 **Quotas.** Each key may make a fixed number of requests per UTC day. Every response
 to a keyed request carries `RateLimit-Limit`, `RateLimit-Remaining` and
@@ -116,9 +124,9 @@ to a keyed request carries `RateLimit-Limit`, `RateLimit-Remaining` and
 **Errors** are RFC 9457 problem details (`application/problem+json`). Match on `type`;
 `detail` says what went wrong and what to do.
 
-**Provenance.** law-collector's text is a copy, never the authentic one. Responses that
-carry law text say where it came from, under which licence, and where the authentic
-version is.
+**Provenance.** Every text comes from an official source. Responses that carry law text
+say which one, link to the original file, and give its licence and the attribution to
+show.
 """
 
 # Scalar injects its styles at run time, so styles need 'unsafe-inline'; everything else
@@ -226,12 +234,35 @@ class _StaticFiles(StaticFiles):
         return response
 
 
+def _html_addresses(guides: Path) -> dict[str, str]:
+    """Each built page's `.html` addresses, under `/guides/`, and the address it has now:
+    `provenance.html` and `provenance/index.html` are both `provenance/`."""
+    moved = {"index.html": ""}
+    for page in guides.rglob("index.html"):
+        folder = page.parent.relative_to(guides).as_posix()
+        if folder != ".":
+            moved[f"{folder}.html"] = moved[f"{folder}/index.html"] = f"{folder}/"
+    return moved
+
+
+def _redirect_within_guides(path: str, scope: Scope, status: int) -> RedirectResponse:
+    """A redirect to `path` on this host, with the request's query. The address has no host or
+    scheme: behind the TLS proxy this app sees `http`, and would send a reader there."""
+    query = scope["query_string"].decode("latin-1")
+    return RedirectResponse(f"{path}?{query}" if query else path, status, GUIDES_HEADERS)
+
+
 class _GuideFiles(StaticFiles):
-    """The built guides, under the origin-only policy; a missing page is a 404 problem."""
+    """The built guides, under the origin-only policy; a missing page is a 404 problem.
+
+    A page's address is its folder, `/guides/provenance/`. The addresses with `.html` that
+    the guides had before 2027-01-01 redirect there, so old links keep working.
+    """
 
     def __init__(self, directory: Path) -> None:
         super().__init__(directory=directory, html=True, check_dir=False)
         self.built = (directory / "index.html").is_file()
+        self.moved = _html_addresses(directory)
 
     async def check_config(self) -> None:
         # StaticFiles refuses a missing folder at the first request; without a build,
@@ -242,6 +273,8 @@ class _GuideFiles(StaticFiles):
     async def get_response(self, path: str, scope: Scope) -> StarletteResponse:
         if not self.built:
             raise ProblemError(NOT_FOUND, GUIDES_NOT_BUILT)
+        if path in self.moved and scope["method"] in {"GET", "HEAD"}:
+            return _redirect_within_guides(f"{scope['root_path']}/{self.moved[path]}", scope, 301)
         try:
             response = await super().get_response(path, scope)
         except StarletteHTTPException as error:
@@ -252,6 +285,8 @@ class _GuideFiles(StaticFiles):
                 detail=f"There is no guide page at {scope['path']}. The guides start at "
                 "/guides/, and the reference at /docs lists the endpoints.",
             ) from None
+        if isinstance(response, RedirectResponse):  # a page's address without its last slash
+            return _redirect_within_guides(f"{scope['path']}/", scope, 307)
         response.headers.update(GUIDES_HEADERS)
         return response
 
@@ -354,7 +389,7 @@ def _openapi_schema(app: FastAPI) -> dict[str, Any]:
         description=app.description,
         routes=app.routes,
         tags=[
-            {"name": "Coverage", "description": "What law-collector covers, and how fresh it is."},
+            {"name": "Coverage", "description": f"What {PRODUCT} covers, and how fresh it is."},
             {"name": "Usage", "description": "Your key's quota and usage."},
         ],
     )
@@ -477,6 +512,17 @@ def create_app(
         )
         return HTMLResponse(
             HOW_IT_WORKS_PAGES[language],
+            headers={**LANDING_HEADERS, "Content-Language": language},
+        )
+
+    # The updates page: the same headers and languages (docs/landing-page.md §7).
+    @app.api_route(UPDATES_PATH, methods=["GET", "HEAD"], include_in_schema=False)
+    def updates(request: Request) -> HTMLResponse:
+        language = choose_language(
+            request.query_params.get("lang"), request.headers.get("accept-language")
+        )
+        return HTMLResponse(
+            UPDATES_PAGES[language],
             headers={**LANDING_HEADERS, "Content-Language": language},
         )
 

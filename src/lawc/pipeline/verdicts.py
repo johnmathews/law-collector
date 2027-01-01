@@ -20,7 +20,7 @@ docs/pipeline.md §2 explains the changed share and the seam.
 """
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
@@ -40,6 +40,8 @@ class Verdict:
 
     verdict: RunVerdict
     reason: str
+    marks: Mapping[str, Any] = field(default_factory=dict)
+    """What else the run's row must say, as keys of `run.stats` (`lawc.health.known_again`)."""
 
 
 @dataclass(frozen=True, slots=True)

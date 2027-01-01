@@ -6,7 +6,7 @@ response.
 
 ## 1. What you need
 
-- **An API key.** law-collector is in an invite-only beta, and its operator issues the
+- **An API key.** Constanto is in an invite-only beta, and its operator issues the
   keys. A key looks like `lawc_k3v9q2m8x1ab_V7cK...` and is shown to you once.
 - **The API's address,** written `https://<api-host>` below.
 - **curl,** or any HTTP client.
@@ -41,7 +41,7 @@ A `401` means the key was not accepted: the body says why ([keys and quotas](aut
 
 ## 3. Find a law by its official identifier
 
-Paths take law-collector's own work `id`. `GET /v1/resolve` finds it from any identifier
+Paths take Constanto's own work `id`. `GET /v1/resolve` finds it from any identifier
 a source uses, such as a BWB id, a CELEX number or an ELI:
 
 ```bash
@@ -105,12 +105,12 @@ which (`fine` or `coarse`).
 ## 6. Follow every change
 
 To keep a copy up to date, read the change feed, `GET /v1/changes`, with a cursor
-([changes and cursors](changes.md)), or let law-collector push each change to you
+([changes and cursors](changes.md)), or let Constanto push each change to you
 ([webhooks](webhooks.md)).
 
 ## 7. Before you show a text to anyone
 
 - Show the source's attribution text, which every version carries in
   `provenance.attribution`.
-- Say that the text is a copy: the authentic version is the official publication
-  ([provenance](provenance.md)).
+- To link to the original, use `provenance.source_url`, or `provenance.authentic_url`
+  where it is set ([provenance](provenance.md)).
