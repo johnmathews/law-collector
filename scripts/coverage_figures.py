@@ -6,8 +6,8 @@ grows (docs/landing-page.md §7). Every number on them comes from
 `src/lawc/api/landing/coverage_figures.json`, and this script writes that file:
 
 - **From git, per day:** the metadata fields, the checks, the automated tests, the updates
-  shipped, and the day each portal was switched on. A day is an Amsterdam day, and its
-  figure is what main held at the end of it.
+  shipped, the day each portal was first switched on, and the portals that are off now. A
+  day is an Amsterdam day, and its figure is what main held at the end of it.
 - **From Prometheus:** the documents of each source per day, and the texts and the kinds of
   document today. Withdrawn documents are not counted, so a total can go down.
 
@@ -182,9 +182,9 @@ def _days(first: date, last: date) -> Iterator[date]:
         first += timedelta(days=1)
 
 
-def update(figures: dict[str, Any], *, prometheus: str, ref: str, now: datetime) -> frozenset[str]:
+def update(figures: dict[str, Any], *, prometheus: str, ref: str, now: datetime) -> None:
     """Count from the last recorded day up to `now`. That day was counted before it ended,
-    so it is counted again. Returns the portals that are switched on now."""
+    so it is counted again. A portal that is off now is marked, and keeps its first day."""
     code = CodeCounts(0, 0, 0, frozenset())
     rows: dict[str, dict[str, Any]] = {row["day"]: row for row in figures["days"]}
     for day in _days(date.fromisoformat(max(rows)), now.date()):
@@ -200,11 +200,11 @@ def update(figures: dict[str, Any], *, prometheus: str, ref: str, now: datetime)
         }
         for key in sorted(code.enabled - figures["live"].keys()):
             figures["live"][key] = day.isoformat()
+    figures["off"] = sorted(figures["live"].keys() - code.enabled)
     figures["counted_at"] = now.isoformat(timespec="minutes")
     figures["texts"] = _by_source(prometheus, "sum by (source) (lawc_source_texts)", now)
     figures["kinds"] = _by_source(prometheus, "count by (source) (lawc_source_documents > 0)", now)
     figures["days"] = [rows[day] for day in sorted(rows)]
-    return code.enabled
 
 
 def differences(figures: Mapping[str, Any], ref: str) -> list[str]:
@@ -255,14 +255,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         problems = differences(figures, args.ref)
         print("\n".join(problems) or f"OK: {len(figures['days']) - 1} days agree with git")
         return 1 if problems else 0
-    enabled = update(figures, prometheus=args.prometheus, ref=args.ref, now=datetime.now(ZONE))
+    update(figures, prometheus=args.prometheus, ref=args.ref, now=datetime.now(ZONE))
     FIGURES.write_text(dump(figures), encoding="utf-8")
     held = figures["days"][-1]["documents"]
     for key, documents in held.items():
         state = "" if key in figures["live"] else ", not on the page: not switched on yet"
+        if key in figures["off"]:
+            state = ", switched off: the page counts its documents and no longer calls it live"
         print(f"{key}: {documents:,} documents{state}")
-    for key in sorted(figures["live"].keys() - enabled):
-        print(f"WARNING: {key} is switched off, and the page still calls it live")
     return 0
 
 

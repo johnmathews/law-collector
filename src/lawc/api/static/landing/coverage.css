@@ -90,8 +90,8 @@
   .cov-tiles { gap: var(--space-3); }
   .cov-tiles .cov-card { padding: var(--space-4); }
   .cov-legend { display: grid; gap: var(--space-1); }
-  .cov-climb { padding: 34px 0 30px; }
+  .cov-climb { padding: 34px 0 30px 56px; }
   .cov-climb .cov-plot { height: 236px; }
   .cov-climb .cov-end { display: none; }
-  .cov-climb .cov-tick { text-anchor: start; transform: translate(0, -5px); }
+  .cov-climb .cov-tick { transform: translate(-6px, 5px); }
 }

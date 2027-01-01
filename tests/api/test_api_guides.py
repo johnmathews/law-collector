@@ -157,6 +157,21 @@ def test_the_coverage_guide_shows_the_landing_pages_figures_and_chart(
     assert portals_chart(FIGURES) in page, "the chart reaches the page as it was drawn"
 
 
+def test_the_coverage_guide_keeps_the_documents_of_a_portal_that_is_switched_off(
+    build: ModuleType,
+) -> None:
+    """They can still be read, so the totals and the rows agree. Only the day is left out."""
+    live = {key: day for key, day in FIGURES.live.items() if key != "nl_op"}
+    stopped = replace(FIGURES, live=live)
+    assert build._totals(stopped) == build._totals(FIGURES)
+    rows, before = (
+        build._holdings(figures, Registry.discover()).splitlines() for figures in (stopped, FIGURES)
+    )
+    [(row, was)] = [pair for pair in zip(rows, before, strict=True) if pair[0] != pair[1]]
+    assert "(nl_op.md)" in row
+    assert row == was.replace("24&nbsp;December 2026", "")
+
+
 def test_the_coverage_guide_has_the_charts_styles_in_the_light_theme(site: Path) -> None:
     page = (site / "coverage" / "index.html").read_text(encoding="utf-8")
     assert 'href="../assets/coverage.css"' in page

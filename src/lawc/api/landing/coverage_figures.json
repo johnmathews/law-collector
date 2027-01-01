@@ -1,6 +1,7 @@
 {
   "counted_at": "2027-01-01T19:28+01:00",
   "live": {"nl_bwb": "2026-12-21", "nl_op": "2026-12-24", "eu_cellar": "2026-12-30"},
+  "off": [],
   "texts": {"eu_cellar": 212969, "nl_bwb": 150822, "nl_op": 88001},
   "kinds": {"eu_cellar": 3, "nl_bwb": 19, "nl_op": 7},
   "days": [

@@ -160,17 +160,18 @@ def _table(sources: Sequence[RegisteredSource]) -> str:
 def _totals(figures: Figures) -> str:
     return (
         f"**{number(figures.today.documents)} documents, in "
-        f"{number(sum(figures.texts.values()))} texts, from {len(figures.live)} official "
+        f"{number(sum(figures.texts.values()))} texts, from {len(figures.held)} official "
         f"portals**, counted on {long_date(figures.counted)}.\n"
     )
 
 
 def _holdings(figures: Figures, registry: Registry) -> str:
-    """What each portal that is collected every day holds, in the order they went live."""
+    """What the collection holds of each portal, in the order they went live. One that is
+    switched off keeps its row, as its documents can still be read, without a day."""
     rows = ""
-    for key, since in figures.live.items():
+    for key, since in figures.held.items():
         about = registry.get(key).config.about
-        day = long_date(since).replace(" ", "&nbsp;", 1)
+        day = long_date(since).replace(" ", "&nbsp;", 1) if key in figures.live else ""
         rows += (
             f"| [{_md(about.name)}]({key}.md) | {number(figures.today.by_source[key])} "
             f"| {number(figures.texts[key])} | {figures.kinds[key]} "

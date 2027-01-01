@@ -124,6 +124,23 @@ test("pointing at the documents chart reads out that day, and leaving it restore
   await expect(page.locator('.cov-hair')).not.toHaveClass(/is-on/)
 })
 
+test("on a phone the documents chart's numbers stay beside it, where no day can cover them", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 })
+  for (const lang of ['en', 'nl']) {
+    await page.goto(`/updates?lang=${lang}`)
+    const climb = page.locator('[data-cov-climb]')
+    const axis = (await climb.locator('.cov-base').boundingBox())?.x ?? 0
+    const card = (await page.locator('.cov-card', { has: climb }).boundingBox())?.x ?? 0
+    const ticks = await climb.locator('.cov-tick').all()
+    expect(ticks.length).toBeGreaterThan(1)
+    for (const tick of ticks) {
+      const box = await tick.boundingBox()
+      expect(box?.x).toBeGreaterThan(card)
+      expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThan(axis)
+    }
+  }
+})
+
 test('the language switch is a plain link that works without the browser setting', async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')

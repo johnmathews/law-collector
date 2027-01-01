@@ -40,7 +40,7 @@ def _text(html: str) -> str:
 
 def test_every_portal_that_the_page_calls_live_is_a_source_and_not_the_planned_one() -> None:
     """Not that it is switched on: that would hold up the pull request that switches a
-    source off (docs/operations.md §6). The recount says so instead."""
+    source off (docs/operations.md §6). The next recount takes it off the page."""
     registry = Registry.discover()
     countries = set()
     for key in FIGURES.live:
@@ -56,8 +56,8 @@ def test_the_days_run_without_a_gap_to_the_day_of_the_count() -> None:
     assert days[-1] == FIGURES.counted
 
 
-def test_each_live_portal_has_documents_texts_kinds_and_its_words() -> None:
-    for key in FIGURES.live:
+def test_each_portal_on_the_page_has_documents_texts_kinds_and_its_words() -> None:
+    for key in FIGURES.held:
         assert FIGURES.today.by_source[key] > 0, key
         assert FIGURES.texts[key] >= FIGURES.today.by_source[key], key
         assert FIGURES.kinds[key] > 0, key
@@ -67,7 +67,7 @@ def test_each_live_portal_has_documents_texts_kinds_and_its_words() -> None:
 
 def test_the_languages_on_the_page_are_the_sources_languages() -> None:
     registry = Registry.discover()
-    held = {name for key in FIGURES.live for name in registry.get(key).config.about.languages}
+    held = {name for key in FIGURES.held for name in registry.get(key).config.about.languages}
     assert COPY["en"]["coverage_languages"] == f"{len(held)} languages"
     assert COPY["nl"]["coverage_languages"] == f"{len(held)} talen"
     for name in held:
@@ -203,6 +203,48 @@ def test_a_portal_waits_until_it_is_switched_on_and_has_documents(figures: Figur
     """Filled but not switched on, or switched on with nothing published yet: the recount
     records it, and the page is the same as without it."""
     assert figures == FIGURES
+
+
+def _without(*stopped: str) -> Figures:
+    """The file's figures after a recount that found these portals switched off."""
+    data = json.loads(
+        (Path(coverage.__file__).parent / "coverage_figures.json").read_text(encoding="utf-8")
+    )
+    return Figures.read(data | {"off": list(stopped)})
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("stopped", ["nl_bwb", "nl_op", "eu_cellar"])
+def test_a_portal_that_is_switched_off_is_no_longer_called_live(
+    stopped: str, language: Language
+) -> None:
+    """The owner's call, 2027-01-01: the page promotes, so the portal leaves it in silence.
+    Its documents are still served, so they still count (docs/landing-page.md §7)."""
+    figures, words = _without(stopped), COPY[language]
+    assert list(figures.live) == [key for key in FIGURES.live if key != stopped]
+    assert figures.today.portals == 2
+    stairs = portals_chart(figures, language)
+    assert words[f"portal_{stopped}"] not in stairs
+    assert words[f"portal_{stopped}_short"] not in stairs
+    assert stairs.count('class="cov-point"') == 2
+
+    html = render_coverage(language, figures)
+    [note] = re.findall(r"<p class=\"cov-note\" data-cov-note>(.*?)</p>", html)
+    assert words[f"portal_{stopped}_short"] not in note
+    assert html.count('class="cov-pin"') == 2
+    assert {"en": "Two official portals", "nl": "Twee officiële portalen"}[language] in html
+    assert all(day.portals <= 2 for day in figures.days), "no day reads '3 of 2 portals live'"
+
+
+def test_the_documents_of_a_portal_that_is_switched_off_still_count() -> None:
+    figures = _without("nl_op")
+    assert figures.held == FIGURES.held
+    assert [day.by_source for day in figures.days] == [day.by_source for day in FIGURES.days]
+    assert (figures.texts, figures.kinds) == (FIGURES.texts, FIGURES.kinds)
+    html = render_coverage("en", figures)
+    assert html.count('class="cov-layer ') == 3
+    assert html.count('class="cov-key ') == 3
+    assert number(FIGURES.today.documents) in html
 
 
 def test_the_names_beside_the_chart_never_overlap(monkeypatch: pytest.MonkeyPatch) -> None:

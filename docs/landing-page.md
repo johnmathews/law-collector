@@ -214,7 +214,7 @@ same file and the same chart, so the two pages agree.
 | Documents | works that are not withdrawn, per source | `lawc_source_documents` in Prometheus |
 | Texts | versions of those works, in each language | `lawc_source_texts` |
 | Kinds | work types with at least one document | `lawc_source_documents` |
-| Portals | the first day that main held `enabled = true` in the source's `source.toml`, without `collect_only = true` | git |
+| Portals | the first day that main held `enabled = true` in the source's `source.toml`, without `collect_only = true`, unless it is off at the count | git |
 | Metadata fields | fields of the API's `Work`, `Version`, `Provenance`, `Licence`, `Identifier`, `Provision`, `UnappliedEffect` and `MissingVersion` | git |
 | Checks | members of `Check` in `lawc.health.checks` | git |
 | Automated tests | test functions in `tests/` and `web/` | git |
@@ -240,8 +240,16 @@ A day that ended while the metric was missing takes its last value of that day.
 
 **A portal appears on the page** once it is switched on and holds documents. Until then the
 count records it and the page leaves it out, so a recount is safe while a portal is being
-filled. A portal that is switched off stays on the page as live: the count prints a warning,
-and how the page should show it is not decided yet ([#178](https://github.com/johnmathews/law-collector/issues/178)).
+filled.
+
+**A portal that is switched off** leaves the page in silence, because the page promotes the
+service and keeps no record (the owner, 2027-01-01,
+[mockup record](../brand/design-system/mockups/270101-updates-page-two-choices/README.md)).
+The next count lists it under `off` in the file. From then on it has no step, no pin and no
+place in the number of portals. Its documents are still served, so they stay in the totals
+and in the documents chart, and its row in the coverage guide has no day. A stop that starts
+and ends between two counts never shows. Once the portal is on again, the next count puts it
+back with its first day.
 
 **When a new portal goes live**, `coverage.py` needs its two names in `copy.py`
 (`portal_<key>` and `portal_<key>_short`, in both languages) and a layer tone from the
