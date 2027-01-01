@@ -1,6 +1,6 @@
 # The daily email
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([its tests](../tests/digest/), against Postgres 17; the emails of past days, made from the home server's own rows). No email was sent yet. **Covers:** `src/lawc/digest/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([its tests](../tests/digest/), against Postgres 17; the first scheduled email, sent on 2027-01-01 at 11:01 CET, and the same email made again from the home server's own rows). **Covers:** `src/lawc/digest/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -197,3 +197,5 @@ that it needs the owner. Grafana's part goes back as far as its history.
 - One test lets each alert fire in thousands of made-up days and checks that it is never hidden.
 - One test gives every command to the parser of `lawc`, and compares their shapes with operations §2.
 - One test compares `RULES` with the files in `deploy/grafana/alerts/`: a new alert rule needs words here.
+- No test can tell whether the email is still clear. So a new source, or a feature that can go wrong in a new
+  way, comes with a look at [the preview](#8-see-one-without-sending-it) of a day that has it.

@@ -1,6 +1,6 @@
 # Brand and design system
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([the gate, renders at 375px and 1,000px, and axe on the landing and how-it-works pages](#5-verification)). **Covers:** `brand/**`, `scripts/check_design_system.py`, `scripts/design_preview.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the gate, the name test and the addresses; the renders and axe are of 2026-12-31](#5-verification)). **Covers:** `brand/**`, `scripts/check_design_system.py`, `scripts/design_preview.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -43,13 +43,14 @@ What each address does (the `www.` name of each `constanto` domain redirects too
 | `constanto.nl`, `constanto.co.uk`, `constanto.uk` | Redirect to `constanto.eu` |
 | `law.itsa-pizza.com` (the old address) | Redirects its pages to `constanto.eu` and still serves the API, with no end date |
 
-The redirects are temporary ones (302). API requests to the old address aren't redirected,
+The redirects are temporary ones (302, or 307 for a request that isn't a GET). API requests to the old address aren't redirected,
 because many clients drop their `Authorization` header when a redirect changes the host.
 
 The product shows the name Constanto. The name lives in these places, and
 [`test_product_name.py`](../tests/api/test_product_name.py) fails when they differ:
 
-- [`src/lawc/product.py`](../src/lawc/product.py), for the API and its pages;
+- [`src/lawc/product.py`](../src/lawc/product.py), for the API, its pages, the
+  webhooks and the daily email;
 - `app.name` in [`web/src/i18n/en.ts`](../web/src/i18n/en.ts), which the Dutch texts link
   to, and the page title in `web/index.html`;
 - `name` and `meta.productName` in `tokens.json`, and the title in `design-system.json`;
@@ -145,6 +146,14 @@ copy is behind. Fixes go to the skill, then are copied here.
   stale ([landing page §5](landing-page.md#5-headers-and-files)).
 
 ## 5. Verification
+
+On 2027-01-01, after the switch to `constanto.eu`. No card or token changed, so the renders
+and axe of the day before still hold:
+
+- The gate with `--complete` and `test_product_name.py` pass, and `tokens.css` is what
+  `tokens.json` gives.
+- Every address in [§1.1](#11-the-name-and-the-taglines), and the `www.` name of each
+  `constanto` domain, answers from outside as the table says.
 
 On 2026-12-31, after the cards took the name Constanto:
 

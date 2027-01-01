@@ -169,10 +169,10 @@ is a patch. The budget cap is $50 a month ([ADR-0010](adr/0010-agent-budget-cap.
 
 M1 runs on the owner's Proxmox home server, in a VM of its own, under Docker Compose
 (W18): Postgres, Garage, a one-shot migration, the worker and the API, from
-[`deploy/compose.prod.yml`](../deploy/compose.prod.yml). The repair agent is off at
-first. The worker never has Docker access: a small service, the agent gate, starts the
-agent's containers for it, from a second Compose file that the owner adds to switch the
-agent on ([ADR-0021](adr/0021-agent-gate.md), [operations §7](operations.md#7-the-repair-agent)).
+[`deploy/compose.prod.yml`](../deploy/compose.prod.yml). The repair agent
+runs there too, since 2026-12-30. The worker never has Docker access: a small service, the
+agent gate, starts the agent's containers for it, from a second Compose file that switches
+the agent on ([ADR-0021](adr/0021-agent-gate.md), [operations §7](operations.md#7-the-repair-agent)).
 The API is reached through a Cloudflare Tunnel into Traefik. Prometheus scrapes the
 metrics on the VM's LAN address, on ports of their own (the API's port answers 404 at
 `/metrics`), Alloy ships the logs to Loki, and Grafana routes

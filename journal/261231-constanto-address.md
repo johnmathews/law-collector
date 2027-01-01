@@ -21,6 +21,27 @@ lists what each address does.
 - **No webhook goes to the product's own addresses.** Every one of them is on the refusal
   list ([operations §8](../docs/operations.md#8-owner-steps)).
 
+## The switch, the same evening
+
+The owner moved the switch forward from Friday to this evening. Times are CET.
+
+- 23:08 the routes, 23:11 the tunnel: `constanto.eu` answers from outside. Every public site
+  on the server was gone for 31 seconds.
+- 23:21 the refusal list on the API and the worker, then the old address's page redirects.
+- 23:25 the API and the worker run the commit with the name Constanto.
+
+Checked from outside: the pages, the web app's sign-in page, `/healthz` and the API's own 401
+at `constanto.eu`; `/metrics` is a 404; the other names redirect to the same path; the old
+address answers the API without a redirect. Six pages opened in a browser one at a time gave
+no error except the expected 401 of a visitor who isn't signed in.
+
+Two surprises:
+
+- **The uptime check failed at first.** The name had been looked up on the home network before
+  it existed, and the resolver remembers that for up to 30 minutes.
+- **Six pages opened at once from one address hit the rate limit** (429), and some of their
+  styles didn't load. One page at a time makes 4 to 8 requests and never came near it.
+
 ## What keeps the old name
 
 The repository, the `lawc` package, the image, the metrics, the authentication realm and the
@@ -30,5 +51,7 @@ and the web app still recognises them.
 
 ## Left open
 
+- A sign-in with a real account and an API call with a real key at `constanto.eu`: not
+  checked in this switch. Both worked on 1 January 2027, with a new account.
 - Dutch versions of the taglines, which the owner approves first.
 - Developer pages on `constanto.dev`.

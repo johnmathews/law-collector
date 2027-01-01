@@ -13,14 +13,14 @@
 > this file in the same pull request.
 
 Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016 and 0017, and
-2026-12-28 for 0020, and
-2026-12-29 for 0021.
+2026-12-28 for 0020,
+2026-12-29 for 0021, and 2026-12-31 for the product's name (0013).
 
 ## 1. Toolchain and code
 
 - **Python 3.13, uv, ruff, mypy strict on `src/`, pytest and coverage.** ([0001](0001-python-and-uv-toolchain.md))
 - **SQLAlchemy 2 in async mode, Alembic migrations with tested downgrades, psycopg 3.** One linear chain of migrations. ([0002](0002-sqlalchemy-and-alembic.md))
-- **The package and CLI are `lawc`.** The repository and image use the working name law-collector until the product has a name. ([0013](0013-package-name-lawc.md))
+- **The package and CLI are `lawc`.** The repository and image keep the working name law-collector. The product has been called Constanto since 2026-12-31, and renaming them has not been decided. ([0013](0013-package-name-lawc.md))
 
 - **In force:** 0001, 0002, 0013
 

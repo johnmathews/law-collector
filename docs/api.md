@@ -268,9 +268,9 @@ never holds a stack trace, SQL or a secret.
 ```
 
 **Why relative type URLs.** RFC 9457 wants a `type` to be a stable URI that, when
-opened, documents the problem. The product name and hostname are still open, so an
-absolute URL would change at launch and break clients that match on it. A relative
-URL is the same on every host and resolves to that host's `GET /problems/{type}` page.
+opened, documents the problem. The API answers at more than one address
+([brand §1.1](brand.md#11-the-name-and-the-taglines)), so an absolute URL would tie the
+clients that match on it to one of them. A relative URL is the same on every host and resolves to that host's `GET /problems/{type}` page.
 
 | Type | Status | When |
 | --- | --- | --- |
