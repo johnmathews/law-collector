@@ -30,8 +30,8 @@ general: the samples are articles on military aviation and rules for exams.
 **Left out:** `guidance` (25,539), `guide` (862), calls for evidence (756), `government_response` (642) and `statutory_instrument`
 (361).
 
-**Not switched on** (`enabled = false`). The owner has not confirmed the types, the rate and the time yet. Each is one place in
-`source.toml`.
+**Not switched on** (`enabled = false`). It waits for a first copy by hand (§7). The owner approved the types and the rate on
+1 January 2027. Each is one place in `source.toml`.
 
 ## 2. Access and rights
 

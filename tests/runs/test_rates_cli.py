@@ -70,20 +70,18 @@ def test_sources_that_share_a_host_agree_about_its_pace() -> None:
 
 def test_the_approved_start_rates_and_ceilings() -> None:
     """The owner approved these on 2026-12-28 (docs/specs/261228-request-rates.md §6), and the
-    FCA's on 2027-01-01. A higher ceiling needs the evidence in its pull request."""
+    FCA's and GOV.UK's on 2027-01-01. A higher ceiling needs the evidence in its pull request."""
     paces = {
         name: (policy.start_per_minute, policy.ceiling)
         for name, policy in policies_by_host(Registry.discover()).items()
     }
-    # Not confirmed yet: GOV.UK's own limit. Its source is switched off until the owner says yes.
-    waiting = {"www.gov.uk": (600, 600)}
-    assert not Registry.discover().get("uk_govuk").config.enabled
-    assert paces == waiting | {
+    assert paces == {
         EU: (40, 60),
         DUTCH: (120, 180),
         "zoekservice.overheid.nl": (60, 60),
         "repository.overheid.nl": (60, 60),
         "api.handbook.fca.org.uk": (60, 60),
+        "www.gov.uk": (600, 600),
     }
 
 

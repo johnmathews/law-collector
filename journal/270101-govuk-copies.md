@@ -1,7 +1,8 @@
 # Daily copies of GOV.UK
 
 GOV.UK serves only today's text, so the copies start before there is a reader (W6). The facts, the rules and the costs are in
-`docs/sources/uk-govuk.md`. The source is not switched on: the owner has still to confirm the types, the rate and the time.
+`docs/sources/uk-govuk.md`. The owner approved the
+types and the rate of 600 requests a minute on 1 January. The source is not switched on: it waits for a first copy by hand.
 
 ## Decisions
 
