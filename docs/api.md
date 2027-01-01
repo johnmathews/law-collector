@@ -1,6 +1,6 @@
 # API
 
-**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 (§8.1: [guides](../tests/api/test_api_guides.py)); 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 ([the API tests](../tests/api/) against Postgres 17, with `missing_versions`; §10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies; [the landing and route-table tests](#12-verification)); 2026-12-17 ([the API, read-endpoint and watch tests against Postgres 17](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the API tests](../tests/api/) against Postgres 17; §8.1: [guides](../tests/api/test_api_guides.py); [sources that only keep copies](../tests/api/test_api_copied_sources.py)); 2026-12-31 (§7.6: [deletions](../tests/api/routes/test_deleted.py)); 2026-12-30 (§10: [the requests](../tests/api/test_api_traffic.py)); 2026-12-21 (§8's policies; [the landing and route-table tests](#12-verification)). **Covers:** `src/lawc/api/**`. **Supersedes:** none.
 
 > Purpose
 >
@@ -359,7 +359,9 @@ Section 7.1 describes law-collector's coverage; the rest serve the law it collec
 
 They read the registry (each source's `source.toml`), so a source appears as soon as
 its package exists, before its first run; `enabled: false` means it does not collect
-yet. Lists are wrapped as `{"data": [...]}`.
+yet. One that only keeps daily copies is left out
+([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)).
+Lists are wrapped as `{"data": [...]}`.
 
 - **`GET /v1/jurisdictions`:** each jurisdiction code, its name, and its sources' keys.
 - **`GET /v1/sources`:** key, name, jurisdiction, description, `enabled`, licence,
@@ -368,7 +370,7 @@ yet. Lists are wrapped as `{"data": [...]}`.
 
 | Member | The run it describes |
 | --- | --- |
-| `last_run` | the latest run, maybe still running |
+| `last_run` | the latest run that is made to publish, maybe still running |
 | `last_judged_run` | the latest run with a verdict |
 | `last_published_run` | the latest `publishable` run, by when it finished: the data clients see is from it (the rule `lawc.health.last_good_runs` uses) |
 

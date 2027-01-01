@@ -83,12 +83,19 @@ Pace, retries, outcomes, the size limit, metrics and storage are those of a GET.
 - **Its stored state has a key of its own.** `fetch_state.url` holds the address for a GET. For a POST it
   holds `POST <address> sha256:<hash>`, with the hash of the body as it is sent: JSON with sorted keys
   and no spaces. So two bodies at one address have two states, and the order of the keys does not
-  matter. `lawc.fetch.request_key(url, body)` makes the key, and `FetchResult.request_key` carries it.
-  The form is no address, so code that takes it for one fails at once.
+  matter, nor whether a key is the number 1 or the text "1", which JSON sends alike.
+  `lawc.fetch.request_key(url, body)` makes the key, and `FetchResult.request_key` carries it.
+  That form is no address, so code that takes it for one fails at once.
+- **The key does not know the form that a GET asked for.** Two requests to one address with different `Accept` or
+  `Accept-Language` share one state. `SourceHttp.get` therefore sends no validators with a request for another form than
+  the host's own. A source that publishes and asks for both has to ask for the usual form with `conditional=False` too:
+  otherwise "not changed" can be said of the other one. Daily copies have a key of their own
+  ([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)).
 - **A re-parse finds the stored answer by that key**
   ([collectors §6.1](collectors.md#61-re-parsing-a-runs-failures-lawc-reparse)). A document's own recorded file
   answers the POST to its address. A `fetch` that sends two different ones there fails: nobody can tell which
-  of the two the file answers.
+  of the two the file answers. It looks for an address in the form in which it is sent, so a list or a second file whose
+  address the collector writes otherwise (with a space, say) is not found.
 
 ### 2.2 A key for a portal
 
@@ -404,7 +411,10 @@ has four operations: `put`, `head`, `get` and `key_for`.
   the key is the hash of the bytes.
 - **`get` re-hashes the bytes,** and raises `BlobIntegrityError` if they no longer
   match their key.
-- **Nothing in the package overwrites or deletes** an object.
+- **Nothing in the package deletes** an object, and only a damaged one is written over: one that `get` found to be
+  damaged, or whose size in the `HEAD` is not that of the bytes at hand. The bytes written are always those whose
+  hash is the key. A file that is damaged at the same size shows only when it is read.
+- **A damaged file behind a 304** is downloaded again, without validators (`SourceHttp.get`).
 - **`InMemoryBlobStore`** is the fake for tests. It follows the same rules, and counts
   the writes it makes.
 

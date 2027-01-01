@@ -195,6 +195,37 @@ async def test_a_held_reading_says_how_to_go_on(
     assert await cli.main_async(["read-copies", "toy_source"]) == cli.EXIT_USAGE
     assert "`lawc release 4`" in capsys.readouterr().err
 
+    assert await cli.main_async(["run", "toy_source"]) == cli.EXIT_OK  # one more day to read
+    assert await cli.main_async(["runs", "close", "4", "--reason", "x"]) == cli.EXIT_OK
+    capsys.readouterr()
+    assert await cli.main_async(["read-copies", "toy_source"]) == cli.EXIT_OK
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["read_copies"]["run"] == 5
+    assert [copy["run"] for copy in shown["given_up"]] == [2]
+
+
+async def test_a_quarantined_reading_says_how_to_go_on(
+    env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: Out,
+) -> None:
+    """A copy of a bad day can be one: without the way out, it stands before all later ones."""
+    toy_api.add("A")
+    assert await cli.main_async(["run", "toy_source"]) == cli.EXIT_OK
+    capsys.readouterr()
+
+    def broken(self: object, raw: Any) -> None:
+        msg = "the reader is not right yet"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(source.collector_class, "parse", broken)
+    assert await cli.main_async(["read-copies", "toy_source"]) == cli.EXIT_FAILED
+    *_, hint, reason = capsys.readouterr().err.splitlines()
+    assert "`lawc runs close 2 --reason TEXT` leaves it out" in hint
+    assert "run 2 of toy_source is quarantined" in reason
+
 
 async def test_publish_says_that_a_copy_is_not_to_be_published(
     env: RunEnvironment, capsys: Out

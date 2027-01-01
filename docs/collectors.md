@@ -885,12 +885,19 @@ as a document's, an answer that did not change, and one without a file (404, 410
 leaves the later answer, but a failed try never replaces an answer. The row is written in the transaction that writes
 the `raw_snapshot` row. Runs that publish write none.
 
+**Which request a row is of.** Its key is the address in the form in which it is sent, so a space, an `é`, a capital in
+the host or `:443` makes no other request; for a POST also its body. A request that asks for another form of a document
+than the host's own settings do, with `Accept` or `Accept-Language`, has that in its key too: two languages at one address
+are two rows, and a document that is listed in two formats is fetched in both. Such a request is never conditional,
+because the validators are kept per address. So give a host the `accept` that most of its requests need. `final_url` says
+where a redirect ended.
+
 **A complete copy** is a run that
 
 - reached its end (`succeeded`), through the primary route;
 - has an answer to each request. An answer is the file, "not changed", or a statement that there is no file: a 404,
   410, 406 or 204. A network error, a 5xx, 401, 402, 403 or 429, a bot check and a web page in place of a document are
-  none;
+  none, whatever the status of the bot check;
 - has no failed document: a declared hash that does not fit, a host without a policy, or a 204 in place of a
   document, also counts as failed. One that answered 404, 406 or 410 is `without_file`, not failed;
 - did not start later than it was due (`--since`).
@@ -910,7 +917,8 @@ the `since` of the first one. A run that is not complete never moves the start.
 
 **Again on the same day.** When a run of the worker's gives no complete copy, the same run is queued again after 5, 10
 and 20 minutes, within the limits of any other run (`LAWC_HEALER_RETRY_*`), and only while that is still the same day.
-Not after a refusal (the portal is closed then; only the owner opens it), and not after `lawc runs cancel`.
+Not after a refusal (the portal is closed then; only the owner opens it), and not after `lawc runs cancel`. Nor is a
+queued run with another route or a later `--since` than was due: it can never be complete.
 
 **Going on.** A run goes on from the one before, and asks nothing again that one has, when that run is not complete and
 
@@ -918,10 +926,21 @@ Not after a refusal (the portal is closed then; only the owner opens it), and no
 - the source has no complete copy yet, and that run was cut short. So a first copy of days survives a restart. Make it
   beside the worker ([operations §2.4](operations.md#24-a-source-that-only-keeps-copies)): the worker makes one run at a time.
 
+A run through another route, and one that a person gave a later `--since` than was due, is passed over, and the one before
+it counts. Whoever went on from a late one would leave out the same days.
+
 It asks the lists again, from the same `since`, and takes a document's answers from the earlier rows. Those rows stay
 where they are: `goes_on_from` names their runs, the newest first, and `lawc.runs.copies.answers_of` gives the whole
-copy. A file that the store no longer has, or that does not fit its hash, is asked for again. Otherwise a run asks
-everything anew: an answer of yesterday is not today's. `lawc run <key> --reuse-run N` names a run to go on from.
+copy. Each answer has to be of the day on which the new run started. So after a run over midnight, what came before
+midnight is asked again: an answer of yesterday is not today's. Only while the source has no complete copy does an answer
+of any day count.
+
+`lawc run <key> --reuse-run N` names a run to go on from, with the same rule for the day. One whose last answer is of an
+earlier day is refused once the source has a complete copy.
+
+**A damaged file** in the store (its bytes do not fit its hash) is asked for again without validators, and the good bytes
+are written over it ([fetch layer §5](fetch-layer.md#5-raw-snapshot-store)). One that the store no longer has is asked
+for again too.
 
 **Which day.** A copy belongs to the day on which its run started, in the schedule's own `timezone`.
 
@@ -936,15 +955,24 @@ guides. `lawc sources` and `lawc run` show it, with its mode.
 
 `lawc read-copies <key> [--day D] [--skip-earlier]` (`lawc.runs.read_copies.read_copy`) reads one copy with the
 source's reader, as a new `backfill` run through the pipeline: staged, judged and published as any run. It sends no
-request. Discovery runs again from the `since` of the copy's run, and each request gets the answer of that day. A
+request. Discovery runs again from the `since` of the copy's run, and each request gets the answer of that day. When it
+failed that day, it gets the one that a run before it in the same copy had, with the time of that one. A
 document was seen when its answer came, so `retrieved_at`, `observed_at` and the time of a withdrawal are the copy's. A
 change event's `recorded_at` stays the time of its publish, because clients read the change feed from there.
 
 **Which copies.** Each whose run reached its end, also one that is not complete: a document without an answer is then a
-counted failure, and the health rules judge the run. A copy that a later run went on from is left to that run.
+counted failure, and the health rules judge the run. That holds too for a run that a later one went on from: it can have
+listed a document that the later one did not. It is read before that one. A run that was cut short is never read by
+itself, only as part of the run that went on from it.
 
 **Oldest first.** Without `--day` it takes the oldest copy that is not read yet. A copy counts as read once its
-reading is published. Refused, with exit `2` and nothing written:
+reading is published. A reading that was quarantined or cancelled leaves its copy to be read again, for example after the
+reader was mended.
+
+**Giving a copy up.** `lawc runs close N`, with N the run that read it, leaves the copy out, and the next one is read. The
+command lists such copies under `given_up`. `--day D` reads one all the same, as long as nothing newer is published.
+
+Refused, with exit `2` and nothing written:
 
 - a day with an earlier copy that is not read, unless `--skip-earlier` says to leave those out for ever;
 - a day before one that is read or published already: its texts would come after newer ones;
@@ -956,7 +984,9 @@ copy, and only then take `collect_only` away. The first daily run that publishes
 starts from the last complete copy that was read.
 
 **What a collector must keep to** so that its copies can be read: its requests depend only on `since`, the route and
-earlier answers, never on the clock; and it takes all it needs from an answer's body, because headers are not kept.
+earlier answers, never on the clock; and it takes all it needs from an answer's body and its final address, because
+headers are not kept. A redirect is played again, so `final_url` and `source_url` are those of that day. Keep the host's
+`accept` and its policy for each host as they were until the copies are read: a request is found by what it asked.
 
 ## 7. Scheduling, locking and the job queue
 

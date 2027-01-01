@@ -26,6 +26,7 @@ from lawc.runs.service import (
     RunEnvironment,
     RunOutcome,
     check_arguments,
+    discovery_start,
     holding_source,
     run_source,
 )
@@ -87,17 +88,20 @@ async def collect(
         raise CollectOnlyError(no_backfill(source.key))
     chosen = check_arguments(source, kind, since, None, route)
     async with holding_source(env, source) as lock:
+        due = await _due(env, source)
         async with env.session_factory() as session:
             had = await copies_of(session, source)
             if reuse_run is None:
-                before = await _to_go_on_from(session, source, had, chosen)
+                before = await _to_go_on_from(session, source, had, chosen, due)
             else:
                 before = await _named(session, source, had, chosen, reuse_run)
         copies = Copying(
             env.session_factory,
             lock.source_id,
             env.blobstore,
-            primary=chosen == source.create().routes()[0].name,
+            source=source,
+            primary=chosen == _primary(source),
+            first_copy=_is_first(had),
             goes_on_from=before.runs if before is not None else (),
             began=before.began if before is not None else None,
         )
@@ -107,7 +111,9 @@ async def collect(
                 before.run_id,
                 extra={"source": source.key, "goes_on_from": list(before.runs)},
             )
-            since = since or before.since  # the same questions, so the same answers fit
+            # The same questions, so the same answers fit. But not a start that is later than due,
+            # which one that a person named can have: the days before it would be left out again.
+            since = since or min(before.since or due, due)
         run = await run_source(
             replace(env, copies=copies, progress=copies.progress),
             source,
@@ -128,26 +134,54 @@ async def collect(
     return outcome
 
 
+async def _due(env: RunEnvironment, source: RegisteredSource) -> datetime:
+    """Where a run has to start at the latest for a complete copy, as `run_source` judges it."""
+    return await discovery_start(env.session_factory, source, published=True)
+
+
+def _primary(source: RegisteredSource) -> str:
+    return source.create().routes()[0].name
+
+
+def _is_late(copy: Copy, due: datetime) -> bool:
+    """Whether a person gave the run a later start than was due: it leaves days out."""
+    return copy.since is not None and copy.since > due
+
+
+def _is_first(had: list[Copy]) -> bool:
+    """Whether the source still has to get its first complete copy."""
+    return not any(copy.complete for copy in had)
+
+
+async def _last_answer(session: AsyncSession, copy: Copy) -> datetime | None:
+    answered: datetime | None = await session.scalar(
+        select(func.max(FetchCopy.fetched_at)).where(FetchCopy.run_id.in_(copy.runs))
+    )
+    return answered
+
+
 async def _to_go_on_from(
-    session: AsyncSession, source: RegisteredSource, had: list[Copy], route: str
+    session: AsyncSession, source: RegisteredSource, had: list[Copy], route: str, due: datetime
 ) -> Copy | None:
     """The run before this one, when this one can take its answers over, or None.
 
-    Yesterday's answers are not today's, so only a run that was still answered today counts. The
-    exception is a source's first copy, which can take days and has to outlive each restart of the
-    worker. It too is asked anew once a run has reached its end: one document that always fails
-    would otherwise keep the old answers of all others for ever."""
-    if not had or had[-1].complete or had[-1].route != route:
+    Runs of another route, and those that a person gave a later start than was due, are passed
+    over. Who goes on from such a start leaves the same days out, and so would every run after it.
+
+    Yesterday's answers are not today's, so only a run that was still answered today counts, and
+    of its answers only today's (`Copying`). The exception is a source's first copy, which can
+    take days and has to outlive each restart of the worker. It too is asked anew once a run has
+    reached its end: one document that always fails would otherwise keep the old answers of all
+    others for ever."""
+    fits = (copy for copy in reversed(had) if copy.route == route and not _is_late(copy, due))
+    last = next(fits, None)
+    if last is None or last.complete:
         return None
-    last = had[-1]
-    answered = await session.scalar(
-        select(func.max(FetchCopy.fetched_at)).where(FetchCopy.run_id.in_(last.runs))
-    )
-    if answered is None:
+    if (answered := await _last_answer(session, last)) is None:
         return None
     today = day_in(source, answered) == day_in(source, datetime.now(UTC))
-    first = not any(copy.complete for copy in had) and last.status is not RunStatus.SUCCEEDED
-    return last if today or first else None
+    cut_short = last.status is not RunStatus.SUCCEEDED
+    return last if today or (_is_first(had) and cut_short) else None
 
 
 async def _named(
@@ -178,6 +212,14 @@ async def _named(
             "the answers of one do not fit the other"
         )
         raise CollectOnlyError(msg)
+    answered = await _last_answer(session, copy)
+    day = day_in(source, answered) if answered is not None else copy.day
+    if not _is_first(had) and day != day_in(source, datetime.now(UTC)):
+        msg = (
+            f"run {run_id} cannot be gone on from: its last answer is of {day}, and today's copy "
+            f"needs today's answers. `lawc run {source.key}` asks for all of them"
+        )
+        raise CollectOnlyError(msg)
     return copy
 
 
@@ -201,7 +243,9 @@ async def again_in(
 
     `delay_after` is the rule of every automatic run (`lawc.runs.jobs.rerun_delay`): it gets the
     number of incomplete runs in `window` since the last complete one. A run that was cancelled is
-    no failed try. After a refusal the portal is closed, and only the owner opens it."""
+    no failed try. Nor is one that a person gave another route or a later start than was due: it
+    can never be complete, and is not made again. After a refusal the portal is closed, and only
+    the owner opens it."""
     if outcome.complete:
         return None
     now = datetime.now(UTC)
@@ -210,13 +254,15 @@ async def again_in(
             select(Run.stats.has_key("closed_host")).where(Run.id == outcome.run.run_id)
         )
         had = await copies_of(session, source)
-    if refused:
+    due, primary = await _due(env, source), _primary(source)
+    in_part = {copy.run_id for copy in had if copy.route != primary or _is_late(copy, due)}
+    if refused or outcome.run.run_id in in_part:
         return None
     tries = 0
     for copy in reversed(had):
         if copy.complete or copy.started_at < now - window:
             break
-        tries += copy.status is not RunStatus.CANCELLED
+        tries += copy.status is not RunStatus.CANCELLED and copy.run_id not in in_part
     delay = delay_after(tries)
     if delay is None or not same_day(source, now, now + timedelta(seconds=delay)):
         return None

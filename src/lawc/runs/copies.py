@@ -9,12 +9,13 @@ fetch state, which also writes one row for each request. `copies_of` lists a sou
 import logging
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Uuid, case, cast, func, or_, select
+import httpx2
+from sqlalchemy import ColumnElement, Uuid, and_, case, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -48,17 +49,33 @@ _ANSWERS = (
     DbFetchOutcome.NO_CONTENT,
 )
 _NOT_ACCEPTABLE = 406
-"""The portal has no file in the format asked for. The fetch layer counts it as an `error`."""
+"""The portal has no file in the format asked for. The fetch layer counts it as an `error`; a bot
+check with this status is `blocked`, and no answer."""
 
 
 def is_answer(row: Any = FetchCopy) -> ColumnElement[bool]:
     """Whether the portal answered: with a file, or by saying that there is none. Any other
     outcome says nothing about the document, so the copy lacks it."""
-    return or_(row.outcome.in_(_ANSWERS), func.coalesce(row.status, 0) == _NOT_ACCEPTABLE)
+    no_such_form = and_(
+        row.outcome == DbFetchOutcome.ERROR, func.coalesce(row.status, 0) == _NOT_ACCEPTABLE
+    )
+    return or_(row.outcome.in_(_ANSWERS), no_such_form)
 
 
 _BEST_FIRST = (case((is_answer(), 0), else_=1), FetchCopy.run_id.desc())
 """For the rows of several runs for one request."""
+
+
+def copy_key(url: str, request_key: str, variant: str) -> str:
+    """`fetch_copy.request_key`: what a request asked, the same for a run and for a reading.
+
+    `request_key` and `variant` are those of `FetchResult`. A GET stands under its address in the
+    form in which it is sent, as a reading sees no other. One that asks for another form of the
+    document than usual has that behind it: an address can have a file for each language."""
+    if request_key != url:  # a POST, which has no variant
+        return request_key
+    address = str(httpx2.URL(url))
+    return f"GET {address} {variant}" if variant else address
 
 
 def hash_of(request_key: str) -> ColumnElement[uuid.UUID]:
@@ -73,7 +90,8 @@ class Copying(DbFetchState):
     """One run that keeps copies: its fetch state, a row for each request, and its end.
 
     `goes_on_from` names the runs whose answers it takes over, the newest first. `began` is when
-    the first of those started.
+    the first of those started. Only for a `first_copy`, which can take days, does an answer of
+    another day than that of this run's start count.
     """
 
     def __init__(
@@ -82,16 +100,22 @@ class Copying(DbFetchState):
         source_id: int,
         blobstore: BlobStore,
         *,
+        source: RegisteredSource,
         primary: bool,
+        first_copy: bool = False,
         goes_on_from: Sequence[int] = (),
         began: datetime | None = None,
     ) -> None:
         super().__init__(session_factory, source_id)
         self._store = blobstore
+        self._source = source
         self._primary = primary
+        self._first_copy = first_copy
+        self._day: date | None = None
         self.goes_on_from = tuple(goes_on_from)
         self.began = began
         self.run_id = 0
+        self._listed: set[tuple[object, str | None]] = set()
         self.taken_over: set[str] = set()
         self.stats: dict[str, Any] = {}
 
@@ -100,33 +124,54 @@ class Copying(DbFetchState):
         killed never writes its end."""
         await session.refresh(run, ["started_at"])
         self.run_id, self.began = run.id, self.began or run.started_at
+        self._day = day_in(self._source, run.started_at)
         self.stats = {"goes_on_from": list(self.goes_on_from), "began": self.began.isoformat()}
         run.stats = {**run.stats, COPIES: self.stats}
 
     async def _write(self, session: AsyncSession, result: FetchResult) -> None:
-        await super()._write(session, result)
+        # The fetch state is kept per address. The validators of a variant would make the portal
+        # say "not changed" of it when the next request asks for the usual form.
+        known = replace(result, etag=None, last_modified=None) if result.variant else result
+        await super()._write(session, known)
         file = result.blob.sha256 if result.ok and result.blob is not None else None
+        redirected = result.final_url != str(httpx2.URL(result.url))
         new = pg_insert(FetchCopy).values(
             run_id=self.run_id,
             source_id=self._source_id,
             fetched_at=result.fetched_at,
             status=self._status(result),
             outcome=DbFetchOutcome(result.outcome.value),
-            request_key=result.request_key,
+            request_key=copy_key(result.url, result.request_key, result.variant),
             raw_sha256=file,
             media_type=result.content_type if file is not None else None,
+            final_url=result.final_url if redirected else None,
         )
         await session.execute(
             new.on_conflict_do_update(
                 index_elements=[FetchCopy.run_id, FetchCopy.request_hash],
                 set_={
                     name: new.excluded[name]
-                    for name in ("fetched_at", "status", "outcome", "raw_sha256", "media_type")
+                    for name in (
+                        "fetched_at",
+                        "status",
+                        "outcome",
+                        "raw_sha256",
+                        "media_type",
+                        "final_url",
+                    )
                 },
                 # The later answer counts, and a failed try never replaces an answer.
                 where=or_(is_answer(new.excluded), ~is_answer()),
             ).inline()
         )
+
+    def is_new(self, ref: DocRef) -> bool:
+        """Whether this is the first time that the run is to fetch the document in this format. A
+        run that publishes takes one format. A copy without the others would seem complete."""
+        listed = (ref.dedup_key, ref.accept)
+        new = listed not in self._listed
+        self._listed.add(listed)
+        return new
 
     async def fetch(self, collector: BaseCollector, ref: DocRef) -> RawFile:
         """The collector's own `fetch`, which gets the answers that an earlier run has. Lists are
@@ -139,15 +184,21 @@ class Copying(DbFetchState):
         finally:
             collector.http.kept = None
 
-    async def _kept(self, url: str, key: str, expected: ExpectedDigests | None) -> Fetched | None:
-        """An earlier run's answer, or None when the portal has to be asked: there is none, or its
-        file is missing, damaged or not the one that the source declares now."""
+    async def _kept(
+        self, url: str, request_key: str, variant: str, expected: ExpectedDigests | None
+    ) -> Fetched | None:
+        """An earlier run's answer, or None when the portal has to be asked: there is none, it is
+        of another day, or its file is missing, damaged or not the one that the source declares
+        now."""
+        key = copy_key(url, request_key, variant)
         async with self._sessions() as session:
             found = await answer_to(session, self.goes_on_from, key)
         if found is None or not found.is_answer:
             return None
+        if not self._first_copy and day_in(self._source, found.row.fetched_at) != self._day:
+            return None
         try:
-            had = await found.fetched(self._store, url, expected)
+            had = await found.fetched(self._store, url, request_key, expected)
         except (BlobStoreError, HashMismatchError) as error:
             log.warning("an answer of run %d is asked for again: %s", found.row.run_id, error)
             return None
@@ -290,22 +341,23 @@ class StoredAnswer:
     blob_key: str | None
 
     async def fetched(
-        self, store: BlobStore, url: str, expected: ExpectedDigests | None
+        self, store: BlobStore, url: str, request_key: str, expected: ExpectedDigests | None
     ) -> Fetched:
         """The answer as it came, at the time it came, with its file from the store. Raises what
         the store raises for a file that is missing or damaged, and HashMismatchError."""
         row, body, blob = self.row, None, None
+        final_url = row.final_url or str(httpx2.URL(url))
         checked = Verification(Integrity.NONE)
         if row.raw_sha256 is not None:
             body = await store.get(row.raw_sha256)
-            checked = verify_body(url, body, expected)
+            checked = verify_body(final_url, body, expected)
             key = self.blob_key or store.key_for(row.raw_sha256)
             blob = StoredBlob(row.raw_sha256, key, len(body), created=False)
         said = f"HTTP {row.status}" if row.status is not None else "no answer came"
         return Fetched(
             FetchResult(
                 url=url,
-                final_url=url,
+                final_url=final_url,
                 outcome=FetchOutcome(row.outcome.value),
                 status=row.status,
                 reason=f"{said} ({row.outcome.value}), as run {row.run_id} recorded it",
@@ -317,17 +369,15 @@ class StoredAnswer:
                 sha512=checked.sha512,
                 integrity=checked.integrity,
                 mismatch=checked.mismatch,
-                request_key=row.request_key,
+                request_key=request_key,
             ),
             body,
         )
 
 
-async def answer_to(
-    session: AsyncSession, runs: Sequence[int], request_key: str
-) -> StoredAnswer | None:
-    """What the runs of a copy (`Copy.runs`) got for one request: an answer before a failed try,
-    then the newest. None when none of them asked it."""
+async def answer_to(session: AsyncSession, runs: Sequence[int], key: str) -> StoredAnswer | None:
+    """What the runs of a copy (`Copy.runs`) got for one request (`copy_key`): an answer before a
+    failed try, then the newest. None when none of them asked it."""
     found = (
         await session.execute(
             select(
@@ -337,7 +387,7 @@ async def answer_to(
                 RawSnapshot.blob_key,
             )
             .outerjoin(RawSnapshot, RawSnapshot.sha256 == FetchCopy.raw_sha256)
-            .where(FetchCopy.run_id.in_(runs), FetchCopy.request_hash == hash_of(request_key))
+            .where(FetchCopy.run_id.in_(runs), FetchCopy.request_hash == hash_of(key))
             .order_by(*_BEST_FIRST)
             .limit(1)
         )
@@ -413,6 +463,7 @@ __all__ = [
     "answer_to",
     "answers_of",
     "copies_of",
+    "copy_key",
     "day_in",
     "hash_of",
     "is_answer",

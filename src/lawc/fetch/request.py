@@ -1,19 +1,33 @@
 """The name that a request's stored state goes under (docs/fetch-layer.md §2.1)."""
 
 import json
+from collections.abc import Mapping
 
 import httpx2
 
 from lawc.blobstore import sha256_hex
 
+NEGOTIATED = ("accept", "accept-language")
+"""The request headers that choose between the forms that one address has of a document."""
+
 
 def json_body(body: object) -> bytes:
     """`body` as a POST sends it: JSON with sorted keys and no spaces, so that two bodies that
     say the same are the same bytes. ValueError or TypeError for what JSON cannot hold."""
-    text = json.dumps(
-        body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    # JSON makes text of a key that is a number, and texts sort in another order than numbers.
+    as_sent = json.loads(json.dumps(body, allow_nan=False))
+    return json.dumps(as_sent, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def variant_of(sent: Mapping[str, str], usual: Mapping[str, str]) -> str:
+    """The form of a document that a request with the headers `sent` asks for, as
+    `accept=text/html`, or "" when it is the one that the host's `usual` headers ask for."""
+    asks, default = httpx2.Headers(sent), httpx2.Headers(usual)
+    return " ".join(
+        f"{name}={asks[name]}"
+        for name in NEGOTIATED
+        if name in asks and asks[name] != default.get(name)
     )
-    return text.encode()
 
 
 def request_key(url: str, body: object = None) -> str:

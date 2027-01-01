@@ -42,7 +42,7 @@ from lawc.fetch.keys import PortalKey, portal_keys
 from lawc.fetch.metrics import FetchMetrics, default_metrics
 from lawc.fetch.pace import Answer, MemoryPace, Pace
 from lawc.fetch.policy import HostPolicy
-from lawc.fetch.request import json_body, request_key
+from lawc.fetch.request import json_body, request_key, variant_of
 from lawc.fetch.result import (
     ExpectedDigests,
     FetchOutcome,
@@ -256,7 +256,15 @@ class Fetcher:
         response = await self._answer_to(target, ask)
         result = await self._finish(url, response, prior, prior_blob, expected)
         self._metrics.result(host, result.outcome.value)
-        return result
+        return replace(result, variant=self.variant(url, headers))
+
+    def variant(self, url: str, headers: Mapping[str, str] | None) -> str:
+        """`FetchResult.variant` of a request for `url` with these headers of its own. Raises what
+        `fetch` raises for an address that it does not ask."""
+        if not headers:
+            return ""
+        _, policy = self._policy(self._target(url)[0])
+        return variant_of({**policy.headers(), **headers}, policy.headers())
 
     async def post_json(self, url: str, body: object) -> FetchResult:
         """POST `body` as JSON to `url` and return the outcome, as `fetch` does for a GET.

@@ -40,6 +40,7 @@ def upgrade() -> None:
         sa.Column("request_key", sa.Text(), nullable=False),
         sa.Column("raw_sha256", sa.Text(), nullable=True),
         sa.Column("media_type", sa.Text(), nullable=True),
+        sa.Column("final_url", sa.Text(), nullable=True),
         sa.CheckConstraint(
             "outcome IN ('ok', 'not_modified', 'blocked', 'not_found', 'gone', 'throttled', "
             "'no_content', 'error')",

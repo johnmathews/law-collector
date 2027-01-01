@@ -12,6 +12,7 @@ from lawc.blobstore import sha256_hex
 from lawc.collectors.base import DocRef, FetchFailedError, NetworkDisabledError, SourceHttp
 from lawc.fetch import FetchOutcome, FetchResult, HostPolicy, PriorSnapshot, request_key
 from lawc.fetch.errors import HostClosedError
+from lawc.fetch.request import json_body
 
 if TYPE_CHECKING:
     from tests.fetch.conftest import Portals
@@ -147,6 +148,14 @@ def test_the_key_of_a_post_is_its_address_and_its_body() -> None:
     assert request_key(URL, {}) != request_key(URL)
     digest = sha256_hex('{"a":"é","b":[1,{"c":2,"d":1}]}'.encode())
     assert key == f"POST {URL} sha256:{digest}"
+
+
+def test_keys_that_are_numbers_sort_as_the_text_that_is_sent() -> None:
+    """Whoever reads the sent body back gets texts, and has to find the same request."""
+    body = {"part": {1: "a", 10: "b", 2: "c"}}
+    read_back = json.loads(json_body(body))
+    assert read_back == {"part": {"1": "a", "10": "b", "2": "c"}}
+    assert request_key(URL, read_back) == request_key(URL, body)
 
 
 async def test_the_key_of_a_post_is_no_address_that_can_be_asked(

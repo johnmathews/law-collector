@@ -621,17 +621,20 @@ by then, three times at most. Act on the same day:
 3. The same document without an answer day after day keeps every copy incomplete, and the alert goes on. The other
    documents are kept all the same. The collector has to leave that one out.
 
-**Going on with a dead run.** The worker does this by itself on the same day, and for a first copy on any day. After
-midnight a run asks everything anew. To take the answers of run N all the same: `lawc-prod run <source> --reuse-run N`.
+**Going on with a dead run.** The worker does this by itself on the same day, and for a first copy on any day. Later, what
+was answered before midnight is asked again. `lawc-prod run <source> --reuse-run N` names the run to go on from: for a first
+copy one of any day, after that one of today.
 
 **Reading the copies**, when the source has its reader ([collectors §6.7](collectors.md#67-reading-the-copies-later-lawc-read-copies)):
 
 1. Ship the reader and leave `collect_only = true`. From the first reading on, clients can read its documents.
 2. `lawc-prod read-copies <source>` reads the oldest copy and publishes it. It prints how many are `left`. Release a held one
-   (`lawc release`) before the next. Go on until none is left.
+   (`lawc release`) before the next. After a quarantined one, mend the reader and give the command again. To leave a copy
+   out, close the run that read it (`lawc runs close N --reason TEXT`): it then stands under `given_up`. Go on until none
+   is left.
 3. Take `collect_only` away. **Not before:** the first daily run that publishes ends the reading of older copies.
 
-**Room.** A row takes about 300 bytes: 1.6 million requests a year are 0.5 GB on the database's disk. The files go
+**Room.** A row takes about 310 bytes: 1.6 million requests a year are 0.5 GB on the database's disk. The files go
 to Garage, each once. Nothing deletes a file or a row of a copy.
 
 ## 3. Migrations

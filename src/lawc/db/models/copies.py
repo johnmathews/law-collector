@@ -31,11 +31,14 @@ class FetchCopy(Base):
     # NULL: no answer came.
     status: Mapped[int | None] = mapped_column(SmallInteger)
     outcome: Mapped[FetchOutcome] = mapped_column(text_enum(FetchOutcome, "outcome"))
-    # As in `fetch_state.url` (`lawc.fetch.request_key`).
+    # What was asked (`lawc.runs.copies.copy_key`): the address as it is sent, and a POST's body
+    # or the form of the document that was asked for.
     request_key: Mapped[str]
     # The file; NULL when the answer has none. The key keeps the file's row for the copy.
     raw_sha256: Mapped[str | None] = mapped_column(ForeignKey("raw_snapshot.sha256"))
     media_type: Mapped[str | None]
+    # Where a redirect ended; NULL when the address asked gave the answer itself.
+    final_url: Mapped[str | None]
 
     __table_args__ = (
         CheckConstraint("status IS NULL OR status BETWEEN 100 AND 599", name="http_status"),

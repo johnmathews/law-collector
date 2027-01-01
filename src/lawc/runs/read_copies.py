@@ -38,10 +38,11 @@ from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import FetchOutcome, Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.fetch import request_key
 from lawc.fetch.metrics import FetchMetrics
+from lawc.fetch.request import variant_of
 from lawc.pipeline.service import PipelineOutcome, run_pipeline
 from lawc.pipeline.verdicts import VerdictProvider
 from lawc.runs.close import CLOSED
-from lawc.runs.copies import READ_COPIES, Copy, answer_to, copies_of
+from lawc.runs.copies import READ_COPIES, Copy, StoredAnswer, answer_to, copies_of, copy_key
 from lawc.runs.reparse import NotStoredError, ReadOnlyBlobStore, VirtualClock
 from lawc.runs.service import RunEnvironment
 
@@ -57,19 +58,26 @@ class ReadRefusedError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class CopyRead:
-    """One copy that was read: the run that read it, and how many copies wait after it."""
+    """One copy that was read: the run that read it, how many copies wait after it, and those that
+    a person gave up."""
 
     copy: Copy
     outcome: PipelineOutcome
     left: int
+    given_up: tuple[Copy, ...] = ()
 
     def summary(self) -> dict[str, Any]:
         """As JSON-ready values (the CLI prints them)."""
         return {
             **self.outcome.summary(),
-            READ_COPIES: {"run": self.copy.run_id, "day": self.copy.day.isoformat()},
+            READ_COPIES: _named(self.copy),
             "left": self.left,
+            "given_up": [_named(copy) for copy in self.given_up],
         }
+
+
+def _named(copy: Copy) -> dict[str, Any]:
+    return {"run": copy.run_id, "day": copy.day.isoformat()}
 
 
 # --- which copy ---------------------------------------------------------------------------- #
@@ -81,6 +89,8 @@ class _Readings:
 
     read: frozenset[int]
     """The runs whose copy was read and published."""
+    given_up: frozenset[int]
+    """Those whose copy was not, and whose reading a person closed (`lawc runs close`)."""
     published_at: datetime | None
     """When the last published run started that asked the portal itself."""
     waits: str | None
@@ -112,29 +122,31 @@ async def _readings(session: AsyncSession, source: RegisteredSource) -> _Reading
         .where(*of_source, Run.stats.has_key(READ_COPIES))
         .order_by(Run.id)
     )
-    read, waits = set(), None
+    read, given_up, waits = set(), set(), None
     for row in found:
         named = f"run {row.id}, which read the copy of {row.day},"
         if row.verdict is RunVerdict.PUBLISHABLE:
             read.add(row.of_run)
-        elif row.verdict is RunVerdict.HELD and not row.closed:
+        elif row.closed:
+            given_up.add(row.of_run)
+        elif row.verdict is RunVerdict.HELD:
             waits = (
-                f"{named} is held. Publish it with `lawc release {row.id}`, or give it up with "
-                f"`lawc runs close {row.id} --reason TEXT`"
+                f"{named} is held. Publish it with `lawc release {row.id}`, or give that copy up "
+                f"with `lawc runs close {row.id} --reason TEXT`"
             )
         elif row.verdict is None and row.status is RunStatus.SUCCEEDED:
             waits = (
-                f"{named} waits for its verdict. Publish it with `lawc publish {row.id}`, or give "
-                f"it up with `lawc runs cancel {row.id}`"
+                f"{named} waits for its verdict. Publish it with `lawc publish {row.id}`, or end "
+                f"it with `lawc runs cancel {row.id}`: the copy can then be read again"
             )
-    return _Readings(frozenset(read), published_at, waits)
+    return _Readings(frozenset(read), frozenset(given_up - read), published_at, waits)
 
 
 def _readable(copies: Sequence[Copy]) -> list[Copy]:
-    """The copies of runs that reached their end, without those that a later one contains."""
-    ended = [copy for copy in copies if copy.status is RunStatus.SUCCEEDED]
-    contained = {run_id for copy in ended for run_id in copy.goes_on_from}
-    return [copy for copy in ended if copy.run_id not in contained]
+    """The copies of runs that reached their end. One that a later run went on from is no less a
+    copy: it can have listed a document that the later one did not. What a run that was cut short
+    got is read with the run that went on from it."""
+    return [copy for copy in copies if copy.status is RunStatus.SUCCEEDED]
 
 
 def _days(copies: Sequence[Copy]) -> str:
@@ -146,8 +158,9 @@ def _days(copies: Sequence[Copy]) -> str:
 
 async def _choose(
     session: AsyncSession, source: RegisteredSource, day: date | None, *, skip_earlier: bool
-) -> tuple[Copy, int]:
-    """The copy to read now and the number of copies after it, or ReadRefusedError."""
+) -> tuple[Copy, int, tuple[Copy, ...]]:
+    """The copy to read now, the number of copies after it and the others that were given up, or
+    ReadRefusedError."""
     key = source.key
     copies = _readable(await copies_of(session, source))
     if not copies:
@@ -160,22 +173,32 @@ async def _choose(
     if had.waits is not None:
         msg = f"the next copy of {key} cannot be read yet: {had.waits}"
         raise ReadRefusedError(msg)
-    waiting = [c for c in copies if c.run_id not in had.read and not had.is_late(c)]
+    unread = [c for c in copies if c.run_id not in had.read]
+    given_up = [c for c in unread if c.run_id in had.given_up]
+    left_over = [c for c in unread if c.run_id not in had.given_up]
+    waiting = [c for c in left_over if not had.is_late(c)]
     if day is None:
         if not waiting:
-            late = [c for c in copies if c.run_id not in had.read]
-            msg = f"every copy of {key} is read" + (
-                f", but for those of {_days(late)}: their texts would come after newer ones"
-                if late
-                else ""
-            )
+            msg = f"every copy of {key} is read"
+            if left_over:
+                msg += (
+                    f", but for those of {_days(left_over)}: their texts would come after newer "
+                    "ones"
+                )
+            if given_up:
+                msg += (
+                    f". Those of {_days(given_up)} were given up: `lawc runs close` closed the run "
+                    "that read them"
+                )
             raise ReadRefusedError(msg)
-        return waiting[0], len(waiting) - 1
+        return waiting[0], len(waiting) - 1, tuple(given_up)
     of_day = [c for c in copies if c.day == day]
     if not of_day:
         msg = f"{key} has no copy of {day}. It has copies of {_days(copies)}"
         raise ReadRefusedError(msg)
-    chosen = next((c for c in waiting if c.day == day), None)
+    # Whoever names the day can have a copy that was given up, while nothing newer is published.
+    again = [c for c in given_up if not had.is_late(c)]
+    chosen = next((c for c in [*waiting, *again] if c.day == day), None)
     if chosen is None:
         if all(c.run_id in had.read for c in of_day):
             msg = f"the copy of {key} of {day} is read already"
@@ -193,14 +216,16 @@ async def _choose(
             "leave them out for ever with --skip-earlier"
         )
         raise ReadRefusedError(msg)
-    return chosen, sum(c.run_id > chosen.run_id for c in waiting)
+    left = sum(c.run_id > chosen.run_id for c in waiting)
+    return chosen, left, tuple(c for c in given_up if c is not chosen)
 
 
 # --- the copy as the network ----------------------------------------------------------------- #
 
 
 class CopiedAnswers(httpx2.AsyncBaseTransport):
-    """An HTTP transport that answers each request as the portal did in one copy.
+    """An HTTP transport that answers each request as the portal did in one copy, a redirect
+    included: a collector can decide by the address at its end, and that one is published.
 
     Nothing is ever sent. A request that the copy does not have, or whose file the store has no
     more, raises NotStoredError: the document fails with that reason, and a list ends the run. A
@@ -208,11 +233,18 @@ class CopiedAnswers(httpx2.AsyncBaseTransport):
     """
 
     def __init__(
-        self, sessions: async_sessionmaker[AsyncSession], blobstore: BlobStore, copy: Copy
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        blobstore: BlobStore,
+        source: RegisteredSource,
+        copy: Copy,
     ) -> None:
         self._sessions = sessions
         self._store = blobstore
+        self._hosts = source.config.host_policies()
         self._copy = copy
+        self._sent_on: StoredAnswer | None = None
+        """What the request after a redirect gets."""
         self.newest = copy.began
         """When the latest answer came that was given so far: a withdrawal was seen then."""
         self.of_document: datetime | None = None
@@ -220,14 +252,19 @@ class CopiedAnswers(httpx2.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         address = str(request.url)
+        sent_on, self._sent_on = self._sent_on, None
         try:
             sent = json.loads(request.content) if request.content else None
         except ValueError:
             sent = None
-        key = request_key(address, sent)
+        usual = self._hosts[request.url.host].headers()  # the fetch layer found it there too
+        variant = variant_of(request.headers, usual)
+        key = copy_key(address, request_key(address, sent), variant)
         if request.method != ("GET" if sent is None else "POST"):
             msg = f"a reading of copies sends no requests: refusing {request.method} {address}"
             raise NotStoredError(msg)
+        if sent_on is not None and sent_on.row.final_url == address:
+            return await self._answer(request, sent_on, key)
         async with self._sessions() as session:
             found = await answer_to(session, self._copy.runs, key)
         if found is None:
@@ -236,6 +273,16 @@ class CopiedAnswers(httpx2.AsyncBaseTransport):
                 "the run never asked it"
             )
             raise NotStoredError(msg)
+        if found.is_answer and found.row.final_url is not None:
+            self._sent_on = found
+            to = {"Location": found.row.final_url}
+            return httpx2.Response(302, headers=to, request=request)
+        return await self._answer(request, found, key)
+
+    async def _answer(
+        self, request: httpx2.Request, found: StoredAnswer, key: str
+    ) -> httpx2.Response:
+        """What the portal said, at the time it did, or the failure that the run had."""
         row = found.row
         self.newest = max(self.newest, row.fetched_at)
         self.of_document = max(self.of_document or row.fetched_at, row.fetched_at)
@@ -273,7 +320,7 @@ class _Plan:
         """Under the source's run lock: nothing was read or published since the copy was chosen."""
         async with self.env.session_factory() as session:
             try:
-                chosen, _ = await _choose(
+                chosen, *_ = await _choose(
                     session, self.source, self.day, skip_earlier=self.skip_earlier
                 )
             except ReadRefusedError as error:
@@ -357,8 +404,8 @@ async def read_copy(
         )
         raise ReadRefusedError(msg)
     async with env.session_factory() as session:
-        copy, left = await _choose(session, source, day, skip_earlier=skip_earlier)
-    answers = CopiedAnswers(env.session_factory, env.blobstore, copy)
+        copy, left, given_up = await _choose(session, source, day, skip_earlier=skip_earlier)
+    answers = CopiedAnswers(env.session_factory, env.blobstore, source, copy)
     wrapped = _CopyReadingSource(
         **{
             **{item.name: getattr(source, item.name) for item in fields(source)},
@@ -391,7 +438,7 @@ async def read_copy(
         route=copy.route,
         verdicts=verdicts,
     )
-    return CopyRead(copy, outcome, left)
+    return CopyRead(copy, outcome, left, given_up)
 
 
 def reading_of(copy: Copy) -> dict[str, Any]:

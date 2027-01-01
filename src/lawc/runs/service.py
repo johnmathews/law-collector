@@ -597,7 +597,8 @@ class _Tally:
 
     async def handle(self, collector: BaseCollector, ref: DocRef) -> None:
         self.collector = collector
-        if ref.dedup_key in self.seen:
+        new = ref.dedup_key not in self.seen if self.copies is None else self.copies.is_new(ref)
+        if not new:
             self.duplicates += 1
             return
         self.seen.add(ref.dedup_key)
@@ -640,13 +641,14 @@ class _Tally:
                 self.fail(WEB_PAGE, error.ref or ref, str(error))
                 return
             self._set_aside(collector, before, but=result.outcome)
-            if self.copies is not None and result.status in NO_SUCH_FILE:
+            refused = result.outcome is FetchOutcome.BLOCKED
+            if self.copies is not None and result.status in NO_SUCH_FILE and not refused:
                 self.without_file += 1  # an answer, which the copy has
                 return
             self.fail("fetch", error.ref or ref, str(error))
             self.no_such_file += result.status in NO_SUCH_FILE
             self.not_acceptable += result.status == 406 and result.outcome is FetchOutcome.ERROR
-            if result.outcome is FetchOutcome.BLOCKED:  # the host is closed: stop at once
+            if refused:  # the host is closed: stop at once
                 host = urlsplit(result.final_url).hostname or ""
                 raise HostClosedError(host, str(error)) from error
             return

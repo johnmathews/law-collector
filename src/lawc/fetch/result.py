@@ -148,6 +148,9 @@ class FetchResult:
     stored bytes of a 304 itself.
     `request_key` is what the fetch state is stored under (`lawc.fetch.request_key`): `url`
     itself for a GET, and for a POST the address with a hash of the body.
+    `variant` is the form of the document that the request asked for with headers of its own
+    (`lawc.fetch.request.variant_of`): "" for the host's usual one. The fetch state does not
+    know it, so the validators of one form are those of every other.
     """
 
     url: str
@@ -167,6 +170,7 @@ class FetchResult:
     mismatch: IntegrityMismatch | None = None
     headers: Mapping[str, str] = field(default_factory=dict, compare=False, hash=False, repr=False)
     request_key: str = ""
+    variant: str = ""
 
     def __post_init__(self) -> None:
         if not self.request_key:

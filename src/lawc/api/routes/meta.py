@@ -31,6 +31,7 @@ from lawc.api.provenance import Licence
 from lawc.collectors.registry import RegisteredSource, UnknownSourceError
 from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
 from lawc.product import PRODUCT
+from lawc.runs.copies import COPIES
 
 UNKNOWN_SOURCE = problem_type(
     "unknown-source",
@@ -215,13 +216,16 @@ class SourceStatus(BaseModel):
 async def _latest(
     context: ApiContext, source_key: str, *conditions: ColumnElement[bool], by_finish: bool = False
 ) -> Run | None:
-    """The source's run that started (or, `by_finish`, finished) last, among `conditions`."""
+    """The source's run that started (or, `by_finish`, finished) last, among `conditions`.
+
+    A run that only kept copies, before the source published, is none of a client's: it never
+    gets a verdict, and nobody waits for one."""
     order = Run.finished_at.desc() if by_finish else Run.started_at.desc()
     async with context.session_factory() as session:
         return await session.scalar(
             select(Run)
             .join(Source, Source.id == Run.source_id)
-            .where(Source.key == source_key, *conditions)
+            .where(Source.key == source_key, ~Run.stats.has_key(COPIES), *conditions)
             .order_by(order, Run.id.desc())
             .limit(1)
         )

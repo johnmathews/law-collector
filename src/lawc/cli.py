@@ -721,6 +721,11 @@ async def _read_copies(args: argparse.Namespace, settings: Settings) -> int:
         return EXIT_USAGE
     finally:
         await environment.aclose()
+    if read.outcome.publish.verdict not in (RunVerdict.PUBLISHABLE, RunVerdict.HELD):
+        _error(
+            f"the copy of {read.copy.day} is not published. `lawc read-copies {source.key}` reads "
+            f"it again, and `lawc runs close {read.outcome.run.run_id} --reason TEXT` leaves it out"
+        )
     return _judged(source.key, read.summary(), read.outcome.run, read.outcome.publish)
 
 

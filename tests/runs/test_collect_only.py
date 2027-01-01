@@ -20,6 +20,8 @@ from sqlalchemy import func, insert, select, text
 from sqlalchemy.exc import IntegrityError
 
 from lawc.blobstore import InMemoryBlobStore
+from lawc.collectors.base import BaseCollector, DocRef
+from lawc.collectors.base import RawSnapshot as RawFile
 from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.config import Settings
 from lawc.db.models import (
@@ -310,6 +312,29 @@ async def test_no_answer_and_a_web_page_make_a_copy_incomplete(
     assert "2 requests got no answer" in " ".join(outcome.copies["why"])
 
 
+@pytest.mark.parametrize("status", NO_FILE)
+async def test_a_bot_check_is_no_answer_whatever_its_status(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi", status: int
+) -> None:
+    toy_api.add("A")
+    toy_api.add("B")
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/docs/A.json":
+            page = "<html><head><title>Even geduld</title></head></html>"
+            return httpx2.Response(status, text=page, headers={"Content-Type": "text/html"})
+        return await toy_api.handle(request)
+
+    outcome = await collect(through(run_env, handle), source)
+    run = await run_row(run_env, outcome.run.run_id)
+    assert answers(await rows(run_env))["A.json"] == ("blocked", status)
+    assert not outcome.complete
+    assert (outcome.copies["failed"], outcome.copies["without_file"]) == (1, 0)
+    assert run.status is RunStatus.FAILED
+    assert run.stats["closed_host"] == "toy.example.test"  # as after every refusal
+    assert "/docs/B.json" not in _asked(toy_api)
+
+
 async def test_a_file_that_is_not_the_declared_one_makes_a_copy_incomplete(
     run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
@@ -423,6 +448,71 @@ async def test_a_switch_from_publishing_to_copying_and_back_leaves_no_gap(
     assert await _since(run_env, source) == later - OVERLAP
 
 
+async def _ask_late(env: RunEnvironment, source: RegisteredSource) -> tuple[int, datetime]:
+    """A complete copy of three days ago, and a run by hand today that starts too late: its id,
+    and the start that is due."""
+    first = await collect(env, source)
+    due = await days_ago(env, first.run.run_id, 3) - OVERLAP
+    late = await collect(env, source, since=datetime.now(UTC) - timedelta(hours=1))
+    assert late.copies["why"] == ["its --since is later than the start that was due"]
+    return late.run.run_id, due
+
+
+async def test_no_run_goes_on_by_itself_from_one_that_started_too_late(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """Otherwise every run of that day takes the late start over, and X is lost for good."""
+    toy_api.add("A")
+    changed = datetime.now(UTC) - timedelta(hours=20)
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/changes":
+            listed = datetime.fromisoformat(request.url.params["since"]) <= changed
+            toy_api.items[1:] = []
+            if listed:
+                toy_api.add("X")
+        return await toy_api.handle(request)
+
+    env = through(run_env, handle)
+    _, due = await _ask_late(env, source)
+    outcome = await collect(env, source)
+    assert outcome.run.since == due
+    assert outcome.copies["goes_on_from"] == []
+    assert outcome.complete
+    assert "X.json" in answers(await rows(run_env, outcome.run.run_id))
+
+
+async def test_a_late_run_does_not_hide_the_first_copy_before_it(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    for name in "ABC":
+        toy_api.add(name)
+    dead = await _killed_after(run_env, source, toy_api, 2)
+    await days_ago(run_env, dead, 2)
+    start = datetime.fromisoformat((await run_row(run_env, dead)).stats["since"])
+    toy_api.statuses["C"] = 400
+    late = await collect(run_env, source, since=datetime.now(UTC))
+    assert not late.complete
+    toy_api.statuses.clear()
+    toy_api.requests.clear()
+    outcome = await collect(run_env, source)
+    assert outcome.run.since == start
+    assert outcome.copies["goes_on_from"] == [dead]
+    assert _asked(toy_api) == ["/changes", "/docs/C.json"]
+    assert outcome.complete
+
+
+async def test_going_on_from_a_late_run_by_name_starts_where_it_was_due(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("A")
+    late, due = await _ask_late(run_env, source)
+    toy_api.requests.clear()
+    outcome = await collect(run_env, source, reuse_run=late)
+    assert outcome.run.since == due
+    assert (outcome.complete, _asked(toy_api)) == (True, ["/changes"])
+
+
 # --- going on with a run that died ------------------------------------------------------------ #
 
 
@@ -505,6 +595,36 @@ async def test_an_answer_of_yesterday_is_not_todays(
     assert outcome.copies["requests"] == 3
 
 
+@pytest.mark.parametrize("first_copy", [False, True])
+async def test_after_midnight_only_a_first_copy_takes_an_answer_of_the_day_before(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi", first_copy: bool
+) -> None:
+    for name in "ABC":
+        toy_api.add(name)
+    if not first_copy:
+        await days_ago(run_env, (await collect(run_env, source)).run.run_id, 3)
+    over_midnight = await _killed_after(run_env, source, toy_api, 2)
+    async with run_env.session_factory.begin() as session:  # A before midnight, B after it
+        for change in (
+            "UPDATE run SET started_at = started_at - interval '25 hours' WHERE id = :run",
+            "UPDATE fetch_copy SET fetched_at = fetched_at - interval '25 hours' "
+            "WHERE run_id = :run AND request_key LIKE '%A.json'",
+        ):
+            await session.execute(text(change), {"run": over_midnight})
+    toy_api.documents["A"] = edition("A", "2026-02-01", "Van vandaag.")
+    toy_api.requests.clear()
+    outcome = await collect(run_env, source)
+    assert outcome.copies["goes_on_from"] == [over_midnight]
+    assert outcome.complete
+    again = [] if first_copy else ["/docs/A.json"]
+    assert _asked(toy_api) == ["/changes", *again, "/docs/C.json"]
+    async with run_env.session_factory() as session:
+        whole = await answers_of(session, (outcome.run.run_id, over_midnight))
+    [file] = [row.raw_sha256 for row in whole if "A.json" in row.request_key]
+    todays = await run_env.blobstore.get(file or "") == toy_api.documents["A"]
+    assert todays is not first_copy
+
+
 async def test_a_first_copy_that_reached_its_end_is_asked_anew_the_next_day(
     run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
@@ -536,8 +656,8 @@ async def test_a_file_that_the_store_lost_is_asked_for_again(
     dead = await _killed_after(run_env, source, toy_api, 1)
     [file] = [row.raw_sha256 for row in await rows(run_env, dead) if "A.json" in row.request_key]
     assert file is not None
-    if damaged:
-        blobstore.corrupt(file, b"?")
+    if damaged:  # at the same size, so only reading it shows the damage
+        blobstore.corrupt(file, b"?" * len(toy_api.documents["A"]))
     else:
         del blobstore._objects[blobstore.key_for(file)]
     toy_api.requests.clear()
@@ -545,6 +665,34 @@ async def test_a_file_that_the_store_lost_is_asked_for_again(
     assert _asked(toy_api) == ["/changes", "/docs/A.json", "/docs/B.json"]
     assert outcome.copies["taken_over"] == 0
     assert outcome.complete
+    assert await blobstore.get(file) == toy_api.documents["A"]
+
+
+@pytest.mark.parametrize("etag", [True, False])
+async def test_a_damaged_file_is_mended_by_the_next_copy(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    blobstore: InMemoryBlobStore,
+    etag: bool,
+) -> None:
+    """A file is stored once, so each later copy names the same one. Behind a 304 the damage
+    shows when the file is read. After a 200 only another size shows it."""
+    toy_api.add("A")
+    if etag:
+        toy_api.etags["A"] = '"1"'
+    first = await collect(run_env, source)
+    await days_ago(run_env, first.run.run_id, 1)
+    [file] = [row.raw_sha256 for row in await rows(run_env) if "A.json" in row.request_key]
+    assert file is not None
+    blobstore.corrupt(file, b"?" * (len(toy_api.documents["A"]) if etag else 1))
+    toy_api.requests.clear()
+    outcome = await collect(run_env, source)
+    assert await blobstore.get(file) == toy_api.documents["A"]
+    assert (outcome.complete, outcome.copies["why"]) == (True, [])
+    asked = [r.headers.get("if-none-match") for r in toy_api.requests if "docs" in r.url.path]
+    assert asked == (['"1"', None] if etag else [None])
+    assert answers(await rows(run_env, outcome.run.run_id))["A.json"] == ("ok", 200)
 
 
 async def test_a_person_can_name_the_run_to_go_on_from(
@@ -553,13 +701,16 @@ async def test_a_person_can_name_the_run_to_go_on_from(
     toy_api.add("A")
     toy_api.add("B")
     whole = await collect(run_env, source)
-    dead = await _killed_after(run_env, source, toy_api, 1)
-    await days_ago(run_env, dead, 1)
+    yesterdays = await _killed_after(run_env, source, toy_api, 1)
+    day = _day(source, await days_ago(run_env, yesterdays, 1))
     published = await run_pipeline(run_env, toy)
+    dead = await _killed_after(run_env, source, toy_api, 1)
     for run_id, why in {
         999: "there is no run 999",
         whole.run.run_id: "its copy is complete",
         published.run.run_id: "kept no copies",
+        # There is a complete copy, so this is no first one: none of these answers is today's.
+        yesterdays: f"last answer is of {day}",
     }.items():
         with pytest.raises(CollectOnlyError, match=why):
             await collect(run_env, source, reuse_run=run_id)
@@ -743,6 +894,37 @@ async def test_an_incomplete_copy_is_tried_again_three_times_and_opens_no_incide
     assert await _tries(app, run_env) == []
     assert (await newest(run_env)).stats["copies"]["complete"] is True
     assert await count(run_env, Run) == runs + 1
+
+
+@pytest.mark.usefixtures("at_noon")
+async def test_the_tries_after_a_late_run_by_hand_start_where_they_are_due(
+    app: RunApp, run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("A")
+    late, due = await _ask_late(run_env, source)
+    toy_api.statuses["A"] = 400
+    delays = await _tries(app, run_env)
+    async with run_env.session_factory() as session:
+        runs = list(await session.scalars(select(Run).where(Run.id > late).order_by(Run.id)))
+    assert [run.stats["since"] for run in runs] == [due.isoformat()] * 4
+    # The late run was no failed try of the worker's.
+    assert [round(delay) for delay in delays] == [5, 10, 20]
+
+
+@pytest.mark.usefixtures("at_noon")
+@pytest.mark.parametrize("asked", ["since", "route"])
+async def test_a_queued_run_that_can_never_be_complete_is_not_tried_again(
+    app: RunApp, run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi", asked: str
+) -> None:
+    toy_api.add("A")
+    await days_ago(run_env, (await collect(run_env, source)).run.run_id, 3)
+    if asked == "since":
+        await defer_run(app, "toy_source", since=datetime.now(UTC) - timedelta(hours=1))
+    else:
+        await defer_run(app, "toy_source", route="all")
+    await _work(app, QUEUE)
+    assert (await newest(run_env)).stats["copies"]["complete"] is False
+    assert await _waiting(app) == []
 
 
 @pytest.mark.usefixtures("at_noon")
@@ -984,20 +1166,246 @@ async def test_a_copy_in_parts_is_read_as_one(
     assert toy_api.requests == []
 
 
-async def test_a_run_that_was_gone_on_from_is_not_read_twice_and_one_cut_short_never(
+FORMS = ("", "nl", "en", "fr")
+"""How one address is asked: as the host's settings say, and in three forms of its own."""
+
+
+class Forms:
+    """A source whose document W has a file of its own for each value of one request header."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.asked: list[str] = []
+        self.dies_at: str | None = None
+
+    def sent(self, form: str) -> dict[str, str] | None:
+        value = f"application/json;l={form}" if self.name == "Accept" else form
+        return {self.name: value} if form else None
+
+    async def discover(
+        self, collector: BaseCollector, since: datetime, *, route: str | None = None
+    ) -> AsyncIterator[DocRef]:
+        await collector.http.get("https://toy.example.test/changes")
+        for form in FORMS:
+            name = f"W.{form or 'eigen'}"
+            yield DocRef(
+                native_id="W", url="https://toy.example.test/docs/W.json", expression_native_id=name
+            )
+
+    async def fetch(self, collector: BaseCollector, ref: DocRef) -> RawFile:
+        form = (ref.expression_native_id or "").removeprefix("W.").replace("eigen", "")
+        return (await collector.http.get(ref.url or "", headers=self.sent(form))).snapshot(ref)
+
+    async def handle(self, request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/changes":
+            return httpx2.Response(200, json={"items": []})
+        value = request.headers.get(self.name, "")
+        form = value[-2:] if value[-2:] in FORMS else ""
+        if form == self.dies_at:
+            raise KilledError
+        self.asked.append(form)
+        if "if-modified-since" in request.headers:  # a portal that compares only the time
+            return httpx2.Response(304)
+        body = json.loads(edition("W", "2026-01-01", f"Tekst {form}"))
+        body |= {"language": form or "de", "version": f"W.{form or 'eigen'}"}
+        headers = {"Last-Modified": "Thu, 01 Jan 2026 00:00:00 GMT"}
+        return httpx2.Response(200, json=body, headers=headers)
+
+
+@pytest.fixture(params=["Accept", "Accept-Language"])
+def forms(
+    request: pytest.FixtureRequest, source: RegisteredSource, monkeypatch: pytest.MonkeyPatch
+) -> Forms:
+    forms = Forms(request.param)
+
+    def discover(self: BaseCollector, since: datetime, **more: Any) -> AsyncIterator[DocRef]:
+        return forms.discover(self, since, **more)
+
+    async def fetch(self: BaseCollector, ref: DocRef) -> RawFile:
+        return await forms.fetch(self, ref)
+
+    monkeypatch.setattr(source.collector_class, "discover", discover)
+    monkeypatch.setattr(source.collector_class, "fetch", fetch)
+    return forms
+
+
+async def test_each_form_of_one_address_has_its_own_answer(
+    run_env: RunEnvironment, source: RegisteredSource, forms: Forms
+) -> None:
+    env = through(run_env, forms.handle)
+    forms.dies_at = "fr"
+    with pytest.raises(KilledError):
+        await collect(env, source)
+    assert forms.asked == ["", "nl", "en"]
+    forms.dies_at = None
+    forms.asked.clear()
+    outcome = await collect(env, source)
+    assert forms.asked == ["fr"]
+    assert (outcome.complete, outcome.copies["taken_over"]) == (True, 3)
+
+    forms.asked.clear()
+    read = await read_copy(run_env, source)
+    assert forms.asked == []
+    assert read.outcome.publish.verdict is RunVerdict.PUBLISHABLE
+    async with run_env.session_factory() as session:
+        found = await session.execute(select(Expression.native_id, Expression.language))
+    assert {(name, language) for name, language in found} == {
+        ("W.eigen", "de"),
+        ("W.nl", "nl"),
+        ("W.en", "en"),
+        ("W.fr", "fr"),
+    }
+
+
+async def test_not_changed_is_never_said_of_another_form(
+    run_env: RunEnvironment, source: RegisteredSource, forms: Forms
+) -> None:
+    """The validators of an address are those of the form that was asked last."""
+    env = through(run_env, forms.handle)
+    first = await collect(env, source)
+    await days_ago(run_env, first.run.run_id, 1)
+    second = await collect(env, source)
+    before, after = [
+        {row.request_key: row.raw_sha256 for row in await rows(run_env, run.run.run_id)}
+        for run in (first, second)
+    ]
+    assert len(before) == len(set(before.values())) == 5  # the list and four forms
+    assert after == before
+
+
+async def test_a_document_listed_in_two_formats_is_kept_in_both(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run that publishes takes the first. A copy without the second would seem complete."""
+    formats = ("application/json", "application/pdf")
+
+    async def discover(self: BaseCollector, since: datetime, **more: Any) -> AsyncIterator[DocRef]:
+        for accept in (*formats, formats[0]):
+            yield DocRef(native_id="A", url="https://toy.example.test/docs/A.json", accept=accept)
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, text=request.headers["accept"])
+
+    monkeypatch.setattr(source.collector_class, "discover", discover)
+    outcome = await collect(through(run_env, handle), source)
+    files = [row.raw_sha256 or "" for row in await rows(run_env)]
+    assert {(await run_env.blobstore.get(file)).decode() for file in files} == set(formats)
+    assert outcome.copies["requests"] == 2
+
+
+async def test_the_hosts_own_form_asked_by_name_is_the_same_request(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """So a reference that names the usual `accept` stays conditional, under its address."""
+    toy_api.add("A")
+    toy_api.etags["A"] = '"1"'
+
+    async def fetch(self: BaseCollector, ref: DocRef) -> RawFile:
+        return await self.http.snapshot(ref.model_copy(update={"accept": "application/json"}))
+
+    monkeypatch.setattr(source.collector_class, "fetch", fetch)
+    await days_ago(run_env, (await collect(run_env, source)).run.run_id, 1)
+    again = await rows(run_env, (await collect(run_env, source)).run.run_id)
+    assert answers(again)["A.json"] == ("not_modified", 304)
+    assert "https://toy.example.test/docs/A.json" in {row.request_key for row in again}
+
+
+@pytest.mark.parametrize(
+    ("name", "address"),
+    [
+        ("A wet", "https://toy.example.test/docs/A wet.json"),
+        ("Né", "https://toy.example.test/docs/Né.json"),
+        ("C", "https://TOY.example.test:443/docs/oud/../C.json"),
+    ],
+)
+async def test_an_address_is_found_however_the_collector_writes_it(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi", name: str, address: str
+) -> None:
+    """A reading sees the address as it goes out, and not the collector's text."""
+    toy_api.add(name)
+    toy_api.items[0]["url"] = address
+    toy_api.add("B")
+    await _killed_after(run_env, source, toy_api, 1)
+    outcome = await collect(run_env, source)
+    assert (outcome.complete, outcome.copies["taken_over"]) == (True, 1)
+    read = await read_copy(run_env, source)
+    run = await run_row(run_env, read.outcome.run.run_id)
+    assert run.stats.get("failed_documents", []) == []
+    assert set(await _versions(run_env)) == {f"{name}@2026-01-01", "B@2026-01-01"}
+
+
+async def test_a_redirect_ends_where_it_ended_on_that_day(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Collectors decide by the final address, and it is the `source_url` that is published."""
+    for number in range(12):
+        toy_api.add(f"D{number}")
+    seen: list[str] = []
+    dies = [True]
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        if path == "/docs/D4.json" and dies.pop():
+            raise KilledError
+        if path in {"/docs/D0.json", "/docs/D1.json"}:
+            to = path.replace("/docs/", "/v/2027-01-01/")
+            return httpx2.Response(302, headers={"Location": to})
+        if path == "/v/2027-01-01/D0.json":
+            return httpx2.Response(200, content=toy_api.documents["D0"])
+        return await toy_api.handle(request)  # 404 for D1
+
+    async def fetch(self: BaseCollector, ref: DocRef) -> RawFile:
+        fetched = await self.http.get(ref.url or "")
+        seen.append(fetched.result.final_url)
+        return fetched.snapshot(ref)
+
+    monkeypatch.setattr(source.collector_class, "fetch", fetch)
+    with pytest.raises(KilledError):
+        await collect(through(run_env, handle), source)
+    live, seen[:] = seen[:3], []
+    dies.append(False)
+    outcome = await collect(through(run_env, handle), source)
+    assert outcome.copies["taken_over"] == 4
+    taken_over, seen[:] = seen[:3], []
+    await read_copy(run_env, source)
+    ended = [f"https://toy.example.test/v/2027-01-01/D{number}.json" for number in (0, 1)]
+    expected = [*ended, "https://toy.example.test/docs/D2.json"]
+    assert (live, taken_over, seen[:3]) == (expected, expected, expected)
+    async with run_env.session_factory() as session:
+        urls = select(Expression.source_url).where(Expression.native_id == "D0@2026-01-01")
+        assert await session.scalar(urls) == ended[0]
+    named = {row.final_url for row in await rows(run_env)}
+    assert named == {*ended, None}  # only where it is another address
+
+
+async def test_a_run_that_was_gone_on_from_is_read_too_and_one_cut_short_never(
     run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
-    toy_api.add("A")
-    toy_api.add("B")
-    toy_api.statuses["B"] = 400
+    """This test said the opposite once: that the later run holds all of the earlier one. It holds
+    its answers, but a reading asks only for what the later list names. X was listed once."""
+    for name in ["X", *(f"D{number}" for number in range(11))]:
+        toy_api.add(name)
+    toy_api.statuses["D0"] = 400
     broken = await collect(run_env, source)
     toy_api.statuses.clear()
+    del toy_api.items[0]
     whole = await collect(run_env, source)
     assert whole.copies["goes_on_from"] == [broken.run.run_id]
     cut = await _killed_after(run_env, source, toy_api, 1)
-    read = await read_copy(run_env, source)
-    assert (read.copy.run_id, read.left) == (whole.run.run_id, 0)
-    assert cut not in read.copy.runs
+    reads = [await read_copy(run_env, source) for _ in range(2)]
+    assert [read.copy.run_id for read in reads] == [broken.run.run_id, whole.run.run_id]
+    assert [read.left for read in reads] == [1, 0]
+    assert {"X@2026-01-01", "D0@2026-01-01"} <= set(await _versions(run_env))
+    assert all(cut not in read.copy.runs for read in reads)
 
 
 async def test_a_copy_with_a_failed_document_can_be_read(
@@ -1107,6 +1515,78 @@ async def test_a_held_reading_waits_for_a_person(
         await read_copy(run_env, source, skip_earlier=True)
     await release_run(run_env.session_factory, run_id)
     assert (await read_copy(run_env, source)).left == 0
+
+
+async def _three_copies(env: RunEnvironment, source: RegisteredSource, api: "ToyApi") -> list[int]:
+    """Copies of three days; on the second day every text is another one."""
+    made = []
+    for ago, words in ((3, "Eerst."), (2, "Anders."), (1, "Anders.")):
+        api.items.clear()
+        for number in range(4):
+            name = f"D{number}"
+            api.add(name, edition(name, "2026-01-01" if ago == 3 else "2026-02-01", words))
+        made.append((await collect(env, source)).run.run_id)
+        await days_ago(env, made[-1], ago)
+    return made
+
+
+async def test_closing_a_held_reading_gives_its_copy_up(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    _, second, third = await _three_copies(run_env, source, toy_api)
+    await read_copy(run_env, source)
+    held = await read_copy(run_env, source)
+    assert (held.copy.run_id, held.outcome.publish.verdict) == (second, RunVerdict.HELD)
+    run_id = held.outcome.run.run_id
+    await close_run(run_env.engine, run_env.session_factory, run_id, reason="not this day")
+    read = await read_copy(run_env, source)
+    assert (read.copy.run_id, read.left) == (third, 0)
+    day = held.copy.day.isoformat()
+    assert read.summary()["given_up"] == [{"run": second, "day": day}]
+
+
+async def test_a_quarantined_reading_is_made_again_until_it_is_closed(
+    run_env: RunEnvironment,
+    source: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first, second, _ = await _three_copies(run_env, source, toy_api)
+
+    def broken(self: object, raw: Any) -> None:
+        msg = "the reader is not right yet"
+        raise ValueError(msg)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(source.collector_class, "parse", broken)
+        reads = [await read_copy(run_env, source) for _ in range(2)]
+    assert [read.copy.run_id for read in reads] == [first, first]
+    assert {read.outcome.publish.verdict for read in reads} == {RunVerdict.QUARANTINED}
+    run_id = reads[-1].outcome.run.run_id
+    await close_run(run_env.engine, run_env.session_factory, run_id, reason="left out")
+    # A person can still ask for that day, as long as nothing newer is published.
+    day = reads[0].copy.day
+    again = await read_copy(run_env, source, day=day)
+    assert (again.copy.run_id, again.left, again.given_up) == (first, 2, ())
+    assert (await read_copy(run_env, source)).copy.run_id == second
+
+
+async def test_a_copy_that_was_given_up_is_named_when_all_others_are_read(
+    run_env: RunEnvironment, source: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    _, second, _ = await _three_copies(run_env, source, toy_api)
+    await read_copy(run_env, source)
+    held = await read_copy(run_env, source)
+    run_id = held.outcome.run.run_id
+    await close_run(run_env.engine, run_env.session_factory, run_id, reason="not this day")
+    last = await read_copy(run_env, source)
+    await release_run(run_env.session_factory, last.outcome.run.run_id)
+    with pytest.raises(ReadRefusedError, match=f"{held.copy.day} were given up") as refused:
+        await read_copy(run_env, source)
+    assert "would come after newer ones" not in str(refused.value)
+    with pytest.raises(ReadRefusedError, match="after newer ones"):
+        await read_copy(run_env, source, day=held.copy.day)
+    assert held.copy.run_id == second
 
 
 async def test_publishing_goes_on_from_the_last_copy_read_and_ends_the_reading(

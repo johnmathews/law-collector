@@ -22,6 +22,7 @@ its provisions in document order. W6 ingests it; parsers never write to the data
 """
 
 import hashlib
+import logging
 import re
 from abc import ABC, abstractmethod
 from collections import Counter, defaultdict
@@ -41,7 +42,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
-from lawc.blobstore import BlobStore
+from lawc.blobstore import BlobIntegrityError, BlobStore
 from lawc.fetch import (
     ExpectedDigests,
     Fetcher,
@@ -56,6 +57,8 @@ from lawc.fetch.result import Integrity, IntegrityMismatch
 
 if TYPE_CHECKING:
     from lawc.collectors.source_config import SourceConfig
+
+log = logging.getLogger("lawc.collectors")
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
@@ -598,16 +601,17 @@ class NoFetchState:
         return None
 
 
-KeptAnswers = Callable[[str, str, ExpectedDigests | None], Awaitable[Fetched | None]]
-"""Gives the answer to a request (its address, its key and the declared hashes) that is stored
-already, or None to have it sent."""
+KeptAnswers = Callable[[str, str, str, ExpectedDigests | None], Awaitable[Fetched | None]]
+"""Gives the answer to a request (its address, key and variant, and the declared hashes) that is
+stored already, or None to have it sent."""
 
 
 class SourceHttp:
     """The only HTTP a collector has: W4's Fetcher, plus fetch state and raw snapshots.
 
     `get` sends a conditional request when the URL has stored validators, records the
-    outcome, and returns the bytes (loading them from the blob store after a 304).
+    outcome, and returns the bytes (loading them from the blob store after a 304; when the
+    file there is damaged, it asks again without validators).
     `post_json` asks a question with a JSON body, never conditionally.
     `outcomes` counts every fetch by outcome, for the run's statistics, and
     `outcomes_by_host` the same per host: the one that gave the final answer, after any
@@ -653,20 +657,35 @@ class SourceHttp:
         fetch layer retries such an answer under the host's retry policy and, if every
         try is cut, returns it as an `error` (`Fetcher.fetch`). After a 304 the stored
         bytes are checked against `expected` by the fetch layer's rule (`verify_body`),
-        so the result's `integrity` describes them as it would a 200's."""
+        so the result's `integrity` describes them as it would a 200's.
+
+        A request whose `headers` ask for another form of the document than the host's own do
+        (`FetchResult.variant`) is never conditional: the validators are kept per URL, and can
+        be those of another form."""
         fetcher, store = self._online(url)
+        variant = fetcher.variant(url, headers)
         if self.kept is not None:
-            had = await self.kept(url, request_key(url), expected)
+            had = await self.kept(url, request_key(url), variant, expected)
             if had is not None:
                 return had
-        prior = await self._state.prior(url) if conditional else None
+        prior = await self._state.prior(url) if conditional and not variant else None
         result = await fetcher.fetch(
             url, prior=prior, expected=expected, headers=headers, incomplete_if=incomplete_if
         )
         await self._note(result)
         body = result.body if result.outcome is FetchOutcome.OK else None
         if result.outcome is FetchOutcome.NOT_MODIFIED and result.blob is not None:
-            body = await store.get(result.blob.sha256)
+            try:
+                body = await store.get(result.blob.sha256)
+            except BlobIntegrityError as error:
+                log.warning("%s is downloaded again, as its stored file is damaged: %s", url, error)
+                return await self.get(
+                    url,
+                    expected=expected,
+                    headers=headers,
+                    conditional=False,
+                    incomplete_if=incomplete_if,
+                )
             checked = verify_body(result.final_url, body, expected)
             result = replace(
                 result,
@@ -683,7 +702,7 @@ class SourceHttp:
         `Fetched.snapshot(ref)` makes the answer a document's raw snapshot."""
         fetcher, _ = self._online(url)
         if self.kept is not None:
-            had = await self.kept(url, request_key(url, body), None)
+            had = await self.kept(url, request_key(url, body), "", None)
             if had is not None:
                 return had
         result = await fetcher.post_json(url, body)
