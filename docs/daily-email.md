@@ -23,7 +23,8 @@ The owner picked this layout from two mockups on 2026-12-31. From top to bottom:
 1. **The answer:** "Nothing needs you", "2 things need you", or "Could not check everything". Above it is the
    period, with its time zone, and which days had no email.
 2. **A board** with a line for each source and one for the server. Green is good, grey is waiting or not
-   daily yet, red needs the owner. Red lines are last.
+   daily yet, red needs the owner. Red lines are last. When today's run of a source was published, its red line
+   says that too: "Published 07:47. 1 thing needs you". Else it names the oldest problem.
 3. **Needs you:** at most three problems, each with what to do: a command or a link. The commands are typed on
    the server, in the app's folder, and are whole: short ones run in the worker, and long collections in a
    container of their own, as in [operations §2](operations.md#2-deploying-and-upgrading). That container has no

@@ -15,3 +15,9 @@ say. The other way around would be a day's email that is silent about a fault th
 of the email as its start would be wrong for a text that is open for days.
 
 The alert itself stays as it is.
+
+## The overview says what went well too
+
+On the same preview the line "EU law" had only the problem, and not that the day's collection was published. The
+owner chose "Published 07:47. 1 thing needs you" on 1 January. The problem itself is told in full below the board.
+When the daily run was not published, the line still names the oldest problem.

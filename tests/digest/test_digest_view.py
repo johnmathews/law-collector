@@ -86,6 +86,35 @@ def test_a_line_of_the_board_that_needs_the_owner_is_red_and_last() -> None:
     assert line.text == "Daily run held for review since Mon 07:00, and 1 more"
 
 
+def test_the_board_says_also_what_went_well_of_a_source_that_needs_the_owner() -> None:
+    """The problem is told in full below. That today's run was published is told only here."""
+    texts = alert("texts could not be compared", 1, source="daily")
+    held = run(1, V.HELD, 3, kind=RunKind.BACKFILL)
+    good = run(2, V.PUBLISHABLE, 4)
+    going = (GoingOn("daily", RunKind.SCHEDULED, AT - HOUR / 2),)
+    for found, said in (
+        (facts(good, alerts=(texts,)), "Published 07:00. 1 thing needs you"),
+        (facts(good, held, alerts=(texts,)), "Published 07:00. 2 things need you"),
+        (
+            facts(good, alerts=(texts,), going_on=going),
+            "Published 07:00, next run still going since 10:30. 1 thing needs you",
+        ),
+    ):
+        assert _lines(found)["Dutch laws"] == (State.ACT, said)
+        assert "could not be compared" in text(build(found))
+
+
+def test_the_board_does_not_say_published_when_the_daily_run_was_not() -> None:
+    texts = alert("texts could not be compared", 1, source="daily")
+    for found in (
+        facts(run(1, V.PUBLISHABLE, 50), alerts=(texts,)),  # days ago
+        facts(run(1, V.PUBLISHABLE, 4, kind=RunKind.BACKFILL), alerts=(texts,)),
+        facts(run(1, V.PUBLISHABLE, 4), run(2, V.HELD, 3)),  # a newer one waits
+    ):
+        state, said = _lines(found)["Dutch laws"]
+        assert state is State.ACT and "ublished 0" not in said and " since " in said
+
+
 def test_a_grafana_that_did_not_answer_never_reads_as_a_quiet_day() -> None:
     quiet = facts(run(1, V.PUBLISHABLE, 4))
     silent = replace(quiet, alerts=Alerts(gap=SILENT))
