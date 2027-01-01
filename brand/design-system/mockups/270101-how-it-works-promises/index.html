@@ -1,0 +1,125 @@
+<title>How it works: what you get and can count on</title>
+<meta name="claude:search" content="A design mockup comparing three layouts for the how-it-works page of a law data service, which now says what customers get and can count on. Each option shows the full page at desktop and phone width in light and dark. A design review sheet, like a wireframe comparison.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="tokens.css">
+<style>
+  body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-sans); }
+  .mockup-page {
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: var(--space-8, 32px) var(--space-16, 64px);
+    max-width: 1200px; margin: 0 auto; display: grid; gap: var(--space-12, 48px);
+  }
+  .mockup-head { display: grid; gap: var(--space-2, 8px); max-width: 70ch; }
+  .mockup-head h1, .option h2 { margin: 0; text-wrap: balance; }
+  .mockup-head p, .option p { margin: 0; }
+  .mockup-meta { color: var(--ink-secondary); }
+  .option { display: grid; gap: var(--space-4, 16px); }
+  .option-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2, 8px) var(--space-3, 12px); }
+  .option-tag { color: var(--ink-secondary); }
+  .option[data-recommended] .option-tag::after { content: " · Recommended"; color: var(--ink); }
+  /* The same stage in light and in dark, side by side; stacked on a phone. Each pane is a
+     data-theme subtree, so the system's own tokens switch inside it. */
+  .panes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--space-4, 16px); }
+  .pane { min-width: 0; background: var(--canvas); color: var(--ink); border: 1px solid var(--line);
+          border-radius: var(--radius-lg, 10px); padding: var(--space-4, 16px); overflow-x: auto; }
+  .pane-label { color: var(--ink-secondary); margin: 0 0 var(--space-3, 12px); }
+  .measures { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); }
+  .measures li { border: 1px solid var(--line); border-radius: var(--radius-sm, 4px); padding: 2px var(--space-2, 8px); font-variant-numeric: tabular-nums; }
+  .measures li[data-pass="no"] { border-color: currentColor; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  /* ---- The options' own styles: build from var(--token) and the --candidate-* values. ----
+     Declare each candidate on the option AND its themed subtrees ("#a, #a [data-theme]"): a
+     custom property that names another resolves where it is declared, so declared on #a alone it
+     would keep the page theme's value inside the dark pane. A candidate with its own dark value
+     gets a second rule: #a [data-theme="dark"] { --candidate-pen: #f5c518; } */
+  /* Live frames: each option's real page, at desktop width scaled down and at phone width. */
+  .frames { display: flex; flex-wrap: wrap; gap: var(--space-4, 16px); align-items: flex-start; }
+  .frame { max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius-md, 10px); overflow: hidden; background: var(--canvas); }
+  .frame iframe { border: 0; display: block; transform-origin: 0 0; }
+  .frame.desk { width: 538px; height: 760px; }
+  .frame.desk iframe { width: 1280px; height: 1810px; transform: scale(0.42); }
+  .frame.phone { width: 300px; height: 760px; }
+  .frame.phone iframe { width: 375px; height: 950px; transform: scale(0.8); }
+  .frame.short { height: 300px; }
+  .mockup-page > *, .option > * { min-width: 0; }
+  .frames > div { min-width: 0; max-width: 100%; }
+  .frame-label { margin: 0 0 var(--space-2, 8px); color: var(--ink-secondary); }
+  .copy { max-width: 70ch; display: grid; gap: var(--space-2, 8px); }
+  .copy ul { margin: 0; padding-left: 1.2em; display: grid; gap: var(--space-1, 4px); }
+</style>
+
+<main class="mockup-page">
+  <header class="mockup-head">
+    <p class="caption mockup-meta">Mockup · 2027-01-01 · Constanto</p>
+    <h1 class="title-1">How it works: what you get and can count on</h1>
+    <p class="body">The page at <code>/how-it-works</code> now says what we collect, how often, in which form, and what a customer can count on. It no longer says how we collect. The address, the top row, the headline, the cards at the bottom and the colours stay as they are.</p>
+  </header>
+
+  <section class="copy" aria-labelledby="q-h">
+    <h2 class="title-2" id="q-h">Two questions</h2>
+    <ul class="body">
+      <li><strong>1. Which layout?</strong> A, B or C. A is recommended.</li>
+      <li><strong>2. Are the English words right?</strong> Comment on any sentence. The Dutch comes after your pick, and you read it before it goes live.</li>
+    </ul>
+    <p class="body">"Official sources, with a link" stays on the page in all three, because compliance teams need it. Summaries, topics and the UK are not named until they are live. "What we cover" shows today's words: the mockup of the coverage section decides them.</p>
+  </section>
+
+  <section class="option" id="a" data-recommended aria-labelledby="a-h">
+    <div class="option-head">
+      <h2 class="title-2" id="a-h">A. The promises, with a real change as the example</h2>
+      <span class="label option-tag">Option A</span>
+    </div>
+    <p class="body">Short answers first, then six promises in one panel, then one real change as a customer gets it: the amount in Article 25 of a Dutch decree that rose on 1 January 2027. It shows the form of the data to someone who does not read code. Open it full size: <a href="a.html?theme=light">light</a>, <a href="a.html?theme=dark">dark</a>.</p>
+    <div class="frames"><div><p class="caption frame-label">Desktop, 1280px, light</p><div class="frame desk"><iframe title="Option A, Desktop, 1280px, light" src="a.html?theme=light" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Phone, 375px, light</p><div class="frame phone"><iframe title="Option A, Phone, 375px, light" src="a.html?theme=light" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Desktop, 1280px, dark</p><div class="frame desk"><iframe title="Option A, Desktop, 1280px, dark" src="a.html?theme=dark" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Phone, 375px, dark</p><div class="frame phone"><iframe title="Option A, Phone, 375px, dark" src="a.html?theme=dark" tabindex="-1"></iframe></div></div></div>
+  </section>
+
+  <section class="option" id="b" aria-labelledby="b-h">
+    <div class="option-head">
+      <h2 class="title-2" id="b-h">B. The promises, with the data in four tiles</h2>
+      <span class="label option-tag">Option B</span>
+    </div>
+    <p class="body">The same page as A, but four tiles (laws, versions, articles, changes) say what the data looks like, without an example. Open it full size: <a href="b.html?theme=light">light</a>, <a href="b.html?theme=dark">dark</a>.</p>
+    <div class="frames"><div><p class="caption frame-label">Desktop, 1280px, light</p><div class="frame desk"><iframe title="Option B, Desktop, 1280px, light" src="b.html?theme=light" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Phone, 375px, light</p><div class="frame phone"><iframe title="Option B, Phone, 375px, light" src="b.html?theme=light" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Desktop, 1280px, dark</p><div class="frame desk"><iframe title="Option B, Desktop, 1280px, dark" src="b.html?theme=dark" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Phone, 375px, dark</p><div class="frame phone"><iframe title="Option B, Phone, 375px, dark" src="b.html?theme=dark" tabindex="-1"></iframe></div></div></div>
+  </section>
+
+  <section class="option" id="c" aria-labelledby="c-h">
+    <div class="option-head">
+      <h2 class="title-2" id="c-h">C. Today's page with new words</h2>
+      <span class="label option-tag">Option C</span>
+    </div>
+    <p class="body">The order of today's page: what we do for you, the four steps of a day, when a source breaks, what you can count on. The smallest change, but the promises come last and the steps still tell a part of how we work. Open it full size: <a href="c.html?theme=light">light</a>, <a href="c.html?theme=dark">dark</a>.</p>
+    <div class="frames"><div><p class="caption frame-label">Desktop, 1280px, light</p><div class="frame desk"><iframe title="Option C, Desktop, 1280px, light" src="c.html?theme=light" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Phone, 375px, light</p><div class="frame phone"><iframe title="Option C, Phone, 375px, light" src="c.html?theme=light" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Desktop, 1280px, dark</p><div class="frame desk"><iframe title="Option C, Desktop, 1280px, dark" src="c.html?theme=dark" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Phone, 375px, dark</p><div class="frame phone"><iframe title="Option C, Phone, 375px, dark" src="c.html?theme=dark" tabindex="-1"></iframe></div></div></div>
+  </section>
+</main>
+
+<script>
+  // Measures: for each <li data-fg data-bg data-min>, the WCAG contrast of the two colours in each
+  // theme, resolved inside the option (so --candidate-* values apply), written after the label.
+  (() => {
+    const rgb = (value, scope, theme) => {
+      const probe = document.createElement('span')
+      probe.dataset.theme = theme
+      probe.style.color = value
+      scope.append(probe)
+      const parts = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number)
+      probe.remove()
+      return parts.slice(0, 3)
+    }
+    const lum = ([r, g, b]) => [r, g, b]
+      .map((c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 })
+      .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
+    const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05) }
+    for (const li of document.querySelectorAll('.measures li[data-fg]')) {
+      const scope = li.closest('.option') || document.body
+      const min = Number(li.dataset.min || 0)
+      const results = ['light', 'dark'].map((theme) => {
+        const r = ratio(rgb(li.dataset.fg, scope, theme), rgb(li.dataset.bg, scope, theme))
+        return { theme, r, ok: !min || r >= min }
+      })
+      li.dataset.pass = results.every((x) => x.ok) ? 'yes' : 'no'
+      li.append(`: ${results.map((x) => `${x.theme} ${x.r.toFixed(1)}:1${x.ok ? '' : ' (below ' + min + ':1)'}`).join(', ')}`)
+    }
+  })()
+</script>

@@ -1,0 +1,29 @@
+/* Mockup only: the new parts of the how-it-works page, on top of landing.css, the page's own
+   stylesheet. Every value is a token from tokens.css, and no colour is new. */
+
+/* The page's short answers: one row per question, under the hero. */
+.hw-glance { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-3) var(--space-8); margin: 0; }
+.hw-glance dt { font-weight: 600; }
+.hw-glance dd { margin: 0; color: var(--ink-secondary); max-width: 40rem; }
+
+/* The promises, in the page's tile panel: three across, two on a tablet, one on a phone. */
+.hw-six { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-6) var(--space-8); }
+@media (max-width: 860px) { .hw-six { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .hw-six { grid-template-columns: minmax(0, 1fr); } .hw-glance { grid-template-columns: 1fr; gap: var(--space-1); } .hw-glance dd { margin-bottom: var(--space-3); } }
+
+/* Tiles without a number: the four things the data is made of. */
+.hw-plain li { gap: var(--space-1); }
+
+/* Option A: a real change, drawn as the ChangeHighlight card, with its facts beside it. */
+.hw-example { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-6); display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-8); }
+.hw-change { display: grid; gap: var(--space-3); align-content: start; }
+.hw-change h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.hw-caption { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.hw-law { font-family: var(--font-serif); font-size: 17px; line-height: 28px; max-width: 68ch; }
+.hw-law mark { background: var(--changed-surface); color: var(--ink); padding: 1px 3px; border-radius: var(--radius-sm); border-bottom: 2px solid var(--changed-edge); box-decoration-break: clone; -webkit-box-decoration-break: clone; white-space: nowrap; }
+.hw-caption q { font-family: var(--font-serif); font-size: 14px; white-space: nowrap; }
+.hw-facts { margin: 0; display: grid; gap: var(--space-3); align-content: start; }
+.hw-facts dt { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.hw-facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 860px) { .hw-example { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); } }
+@media (max-width: 640px) { .hw-example { padding: var(--space-5); } }
