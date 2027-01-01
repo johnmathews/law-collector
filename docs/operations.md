@@ -598,7 +598,7 @@ until its copies are read. It is for a portal that gives no earlier text: what c
 **Start.** A first copy can take days, and the worker makes one run at a time: there it would hold up the daily runs of
 every other source. So make it beside the worker, and only then put the source on its schedule:
 
-1. Merge the source with `collect_only = true` and `enabled = false`.
+1. Merge the source with `collect_only = true` and `enabled = false`, and deploy it.
 2. Make the first copy in a container of its own, which a deploy leaves alone:
 
    ```bash
@@ -609,7 +609,7 @@ every other source. So make it beside the worker, and only then put the source o
    When it was cut short, remove the container (`docker rm lawc-first-copy`) and give the command again: it goes on from
    what there is, and asks nothing again. Do the same when it ends with `"complete": false`, but on the same day: after
    midnight add `--reuse-run <its run id>`, or it asks everything anew.
-3. When it says `"complete": true`, merge `enabled = true`. The worker copies the source at each time of its schedule, and
+3. When it says `"complete": true`, merge `enabled = true` and deploy it. The worker copies the source at each time of its schedule, and
    the dashboard shows it under "Copied, not published".
 
 **The alert "daily copy missed"** says that there is no complete copy for 30 hours. The worker has tried again
