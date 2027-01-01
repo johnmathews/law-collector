@@ -388,7 +388,7 @@ def check_coverage(site: Path, registry: Registry) -> list[str]:
     for source in registry:
         name = f"{COVERAGE}/{source.key}/index.html"
         path = site / name
-        if source.config.collect_only:
+        if not source.config.is_public:
             if path.exists():
                 problems.append(f"{name}: {source.key} only keeps daily copies, so it has no page")
             continue

@@ -20,9 +20,9 @@ class ContractError(AssertionError):
 
 
 def _has_no_reader_yet(source: RegisteredSource) -> bool:
-    """A source that only keeps daily copies needs no reader and no fixtures. The other checks
-    hold for it as well: its requests are as real as any source's."""
-    return source.config.collect_only
+    """A source that only keeps daily copies needs no reader and no fixtures until these are read.
+    The other checks hold for it as well: its requests are as real as any source's."""
+    return not source.config.is_public
 
 
 def _require(condition: bool, message: str) -> None:

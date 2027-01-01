@@ -114,10 +114,11 @@ def load_source_package(path: Path, *, check_key: bool = True) -> RegisteredSour
     if not (isinstance(collector_class, type) and issubclass(collector_class, BaseCollector)):
         msg = f"{path}: COLLECTOR must be a subclass of BaseCollector, got {collector_class!r}"
         raise RegistryError(msg)
-    if issubclass(collector_class, CollectorWithoutReader) and not config.collect_only:
+    if issubclass(collector_class, CollectorWithoutReader) and config.is_public:
         msg = (
             f"{path}: {collector_class.__name__} has no reader, so its source cannot publish: "
-            "write the reader (BaseCollector.parse), or set collect_only = true in source.toml"
+            "write the reader (BaseCollector.parse), or set collect_only = true in source.toml, "
+            "without read_copies"
         )
         raise RegistryError(msg)
     return RegisteredSource(
@@ -187,9 +188,10 @@ class Registry:
         return [source for source in self._sources.values() if source.config.enabled]
 
     def public(self) -> Self:
-        """The sources that clients may see: not those that only keep daily copies. Use it for
-        every list, filter and count that a client gets (docs/collectors.md §6.6)."""
-        return type(self)(s for s in self._sources.values() if not s.config.collect_only)
+        """The sources that clients may see: not those that only keep daily copies, until these
+        are read and published. Use it for every list, filter and count that a client gets
+        (docs/collectors.md §6.6)."""
+        return type(self)(s for s in self._sources.values() if s.config.is_public)
 
     def __iter__(self) -> Iterator[RegisteredSource]:
         return iter(self._sources.values())

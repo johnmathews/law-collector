@@ -215,6 +215,13 @@ def test_a_source_that_only_keeps_copies_has_no_page(build: ModuleType, tmp_path
     [problem] = build.check_coverage(out, registry)
     assert f"{toy.key} only keeps daily copies" in problem
 
+    read = replace(hidden, config=hidden.config.model_copy(update={"read_copies": True}))
+    registry = Registry([*Registry.discover(), read])
+    shown = tmp_path / "shown"
+    build.build_site(shown, registry=registry)
+    assert build.check_coverage(shown, registry) == []
+    assert (shown / "coverage" / f"{toy.key}.html").exists()
+
 
 def test_the_build_fails_when_the_check_fails(
     build: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

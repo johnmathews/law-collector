@@ -8,7 +8,7 @@ import io
 import json
 import logging
 import traceback
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -374,6 +374,26 @@ async def test_an_error_of_the_connection_shows_no_key(
     async with portals.fetcher({KEYED: once}, with_key(KEY)) as fetcher:
         result = await fetcher.fetch(URL)
     assert result.reason == f"ConnectError: could not send b'Bearer {HIDDEN}'"
+
+
+@pytest.mark.parametrize(
+    ("status", "start"), [(200, ""), (429, "HTTP 429 broke off in its body: ")]
+)
+async def test_an_answer_that_breaks_off_shows_no_key(
+    portals: "Portals", policy: MakePolicy, status: int, start: str
+) -> None:
+    """The library's error can quote what it read. A 429 is kept, as it asks for less."""
+
+    async def broken() -> AsyncIterator[bytes]:
+        yield b"{"
+        raise httpx2.ReadError(f"peer closed after b'Bearer {KEY}'")
+
+    portals.answers = [httpx2.Response(status, content=broken())]
+    retry = RetryPolicy(max_attempts=1)
+    once = policy(bearer_setting=SETTING, retry=retry, accept_statuses=[429])
+    async with portals.fetcher({KEYED: once}, with_key(KEY)) as fetcher:
+        result = await fetcher.fetch(URL)
+    assert result.reason == f"{start}ReadError: peer closed after b'Bearer {HIDDEN}'"
 
 
 def test_nothing_about_the_key_prints_it(portals: "Portals", hosts: dict[str, HostPolicy]) -> None:

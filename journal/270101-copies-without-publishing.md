@@ -45,5 +45,8 @@ earlier days, so each day without a copy loses what changed. Copying starts now;
 - **Older copies cannot be read after newer ones.** Changes would appear in the wrong order. So the copies are read
   while the source is still in this mode, and publishing starts afterwards.
 - **A source without a reader** has a base class of its own, and loads only in this mode.
-
-The daily email does not know these runs yet. That is the next pull request.
+- **`read_copies = true` is a setting beside `collect_only`.** A reading publishes documents and events, so clients have
+  to find the source from then on, while its daily runs still only copy. Having a reader could have decided the same by
+  itself, but then merging the reader would show the source to clients before somebody chose to.
+- **In the daily email only a missing copy is a problem.** All runs since the last complete copy are one line, since one
+  complete copy settles them all. A run that fails on a day that has its copy has no line: nothing of that day is lost.

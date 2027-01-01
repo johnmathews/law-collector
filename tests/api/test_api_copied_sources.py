@@ -89,6 +89,30 @@ def test_a_watch_cannot_name_it(registry: Registry, field: str) -> None:
     assert checked_spec(body, settings=settings, registry=registry)
 
 
+async def test_a_source_whose_copies_are_read_is_as_any_other(
+    fresh_database_url: str, api_engine: AsyncEngine, registry: Registry, issue_key: "IssueKey"
+) -> None:
+    """Its documents and events are published, so a client has to find them."""
+    hidden = registry.get(HIDDEN)
+    read = replace(hidden, config=hidden.config.model_copy(update={"read_copies": True}))
+    both = Registry([registry.get("toy_source"), read])
+    settings = Settings(_env_file=None, database_url=fresh_database_url)
+    client = TestClient(create_app(settings, engine=api_engine, registry=both))
+    headers = {"Authorization": f"Bearer {(await issue_key()).key}"}
+    listed = client.get("/v1/sources", headers=headers).json()["data"]
+    assert [source["key"] for source in listed] == [HIDDEN, "toy_source"]
+    assert LAND in client.get("/v1/jurisdictions", headers=headers).text
+    for path in (
+        f"/v1/sources/{HIDDEN}/status",
+        f"/v1/works?source={HIDDEN}",
+        f"/v1/works?jurisdiction={LAND}",
+    ):
+        assert client.get(path, headers=headers).status_code == 200, path
+    for field, value in (("source", HIDDEN), ("jurisdiction", LAND)):
+        body = WatchCreate.model_validate({"url": "https://example.com/hook", field: value})
+        assert checked_spec(body, settings=Settings(_env_file=None), registry=both)
+
+
 def test_every_list_of_the_api_takes_the_public_sources() -> None:
     """A list that is added later has to say `registry.public()` too. Only `registry.get`, for the
     licence of a text that is published already, reads all of them."""

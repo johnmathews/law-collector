@@ -17,7 +17,7 @@ from lawc.collectors.base import (
     RawSnapshot,
     SourceHttp,
 )
-from lawc.collectors.contract import ASYNC_CHECKS, CHECKS, ContractError
+from lawc.collectors.contract import ASYNC_CHECKS, CHECKS, ContractError, check_fixtures
 from lawc.collectors.registry import (
     RegisteredSource,
     Registry,
@@ -162,10 +162,33 @@ def test_a_source_without_a_reader_cannot_publish(tmp_path: Path) -> None:
         load_source_package(without_reader(tmp_path, collect_only=False))
 
 
+def test_the_copies_of_a_source_without_a_reader_cannot_be_read(tmp_path: Path) -> None:
+    target = without_reader(tmp_path, collect_only=True)
+    toml = target / "source.toml"
+    text = toml.read_text().replace("schema_versions = []", 'schema_versions = ["toy-1"]')
+    toml.write_text(text.replace("collect_only = true", "collect_only = true\nread_copies = true"))
+    with pytest.raises(RegistryError, match=r"ToyCollector has no reader.*without read_copies"):
+        load_source_package(target)
+
+
+def test_a_source_whose_copies_are_read_needs_its_fixtures(tmp_path: Path) -> None:
+    """Clients get what its reader makes."""
+    target = _copy(tmp_path)
+    shutil.rmtree(target / "fixtures")
+    toml = target / "source.toml"
+    toml.write_text("collect_only = true\n" + toml.read_text())
+    check_fixtures(load_source_package(target))
+    toml.write_text("read_copies = true\n" + toml.read_text())
+    with pytest.raises(ContractError, match="needs at least one golden fixture"):
+        check_fixtures(load_source_package(target))
+
+
 def test_clients_do_not_see_a_source_that_only_keeps_copies(toy: RegisteredSource) -> None:
     hidden = replace(toy, config=toy.config.model_copy(update={"collect_only": True}))
     assert Registry([hidden]).keys() == ["toy_source"]
     assert Registry([hidden]).public().keys() == []
+    read = replace(hidden, config=hidden.config.model_copy(update={"read_copies": True}))
+    assert Registry([read]).public().keys() == ["toy_source"]
     assert Registry([toy]).public().keys() == ["toy_source"]
 
 

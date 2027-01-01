@@ -37,6 +37,19 @@ class SourceInfo:
     name: str
     hosts: tuple[str, ...] = ()
     enabled: bool = True
+    copies: bool = False
+    """Its daily runs only keep copies, and publish nothing (docs/collectors.md section 6.6)."""
+
+
+@dataclass(frozen=True, slots=True)
+class CopyFact:
+    """What a run that only keeps copies made."""
+
+    complete: bool
+    day: date
+    """The day that the copy is of, as the source counts days."""
+    why: tuple[str, ...] = ()
+    """Why it is not complete (`lawc.runs.copies`). Empty also for a run that was killed."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +97,10 @@ class RunFact:
     """What a backfill collected, in a few words: its route, and its days or its number of works."""
     documents: int = 0
     """How many documents it read."""
+    copy: CopyFact | None = None
+    """For a run that only keeps copies. It has no verdict for good, and nothing to publish."""
+    reads_copy: bool = False
+    """It read a copy of an earlier run, to publish it (`lawc read-copies`)."""
 
 
 @dataclass(frozen=True, slots=True)

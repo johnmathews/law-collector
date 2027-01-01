@@ -220,6 +220,28 @@ def test_only_a_source_without_a_reader_may_name_no_schema_version(tmp_path: Pat
     assert config.schema_versions == ()
 
 
+def test_copies_are_read_only_of_a_source_that_keeps_them_and_has_a_reader(tmp_path: Path) -> None:
+    with pytest.raises(SourceConfigError, match=r"read_copies = true.*collect_only = true"):
+        load_source_config(write(tmp_path, "read_copies = true\n" + VALID))
+    both = "collect_only = true\nread_copies = true\n"
+    assert load_source_config(write(tmp_path, both + VALID)).read_copies is True
+    empty = VALID.replace('schema_versions = ["demo-1"]', "schema_versions = []")
+    with pytest.raises(SourceConfigError, match="schema_versions is empty"):
+        load_source_config(write(tmp_path, both + empty))
+
+
+@pytest.mark.parametrize(
+    ("collect_only", "read_copies", "public"),
+    [(False, False, True), (True, False, False), (True, True, True)],
+)
+def test_clients_see_a_source_that_publishes_in_any_way(
+    tmp_path: Path, collect_only: bool, read_copies: bool, public: bool
+) -> None:
+    config = load_source_config(write(tmp_path, VALID))
+    changes = {"collect_only": collect_only, "read_copies": read_copies}
+    assert config.model_copy(update=changes).is_public is public
+
+
 def test_refused_schema_versions_default_to_none_and_load(tmp_path: Path) -> None:
     assert load_source_config(write(tmp_path, VALID)).refused_schema_versions == ()
     text = VALID.replace(

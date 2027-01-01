@@ -184,7 +184,10 @@ class SourceConfig(BaseModel):
     enabled: bool = True
     collect_only: bool = False
     """The source's runs keep each day's answers and publish nothing (`lawc.runs.collect_only`),
-    so it may come without a reader. Clients do not see it (`Registry.public`)."""
+    so it may come without a reader. Clients do not see it (`is_public`)."""
+    read_copies: bool = False
+    """Only beside `collect_only`: its copies are being read and published (`lawc read-copies`), so
+    clients see it. Its daily runs still only keep copies."""
     description: str | None = None
     schema_versions: tuple[str, ...]
     """What `parse` understands. Empty only for a source that is not read yet."""
@@ -215,12 +218,28 @@ class SourceConfig(BaseModel):
             raise ValueError(msg)
         return hosts
 
+    @property
+    def is_public(self) -> bool:
+        """Whether documents of it are published, by its daily runs or by reading its copies: it
+        has a reader and fixtures, and clients see it. `collect_only` says what a daily run does."""
+        return not self.collect_only or self.read_copies
+
+    @model_validator(mode="after")
+    def _copies_are_kept_before_they_are_read(self) -> Self:
+        if self.read_copies and not self.collect_only:
+            msg = (
+                "read_copies = true is only for a source with collect_only = true: one that "
+                "publishes what it collects keeps no copies. Take both lines away together"
+            )
+            raise ValueError(msg)
+        return self
+
     @model_validator(mode="after")
     def _a_source_that_publishes_is_read(self) -> Self:
-        if not self.schema_versions and not self.collect_only:
+        if not self.schema_versions and self.is_public:
             msg = (
                 "schema_versions is empty: name each file format that the reader understands. Only "
-                "a source with collect_only = true can come without"
+                "a source with collect_only = true and without read_copies can come without"
             )
             raise ValueError(msg)
         return self

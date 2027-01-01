@@ -393,14 +393,20 @@ async def read_copy(
 ) -> CopyRead:
     """Read the oldest copy of `source` that is not read yet, or that of `day`, and publish it.
 
-    Works while `collect_only` is still set, and that is the order to use: read every copy, and
-    only then let the source publish. Raises ReadRefusedError before anything is written, and what
-    `run_pipeline` raises (SourceBusyError).
+    Works while `collect_only` is still set, beside `read_copies`, and that is the order to use:
+    read every copy, and only then let the source publish. Raises ReadRefusedError before anything
+    is written, and what `run_pipeline` raises (SourceBusyError).
     """
     if issubclass(source.collector_class, CollectorWithoutReader):
         msg = (
             f"{source.key} has no reader yet, so its copies cannot be read. They stay stored "
             "until it has one"
+        )
+        raise ReadRefusedError(msg)
+    if not source.config.is_public:
+        msg = (
+            f"reading a copy publishes it, and clients do not see {source.key} yet. Set "
+            "read_copies = true in its source.toml, beside collect_only = true, and deploy that"
         )
         raise ReadRefusedError(msg)
     async with env.session_factory() as session:
@@ -409,7 +415,9 @@ async def read_copy(
     wrapped = _CopyReadingSource(
         **{
             **{item.name: getattr(source, item.name) for item in fields(source)},
-            "config": source.config.model_copy(update={"collect_only": False}),
+            "config": source.config.model_copy(
+                update={"collect_only": False, "read_copies": False}
+            ),
         },
         plan=_Plan(env, source, copy, answers, day, skip_earlier),
     )

@@ -41,6 +41,11 @@ READ_COPIES = "read_copies"
 """The `run.stats` key of a run that read a copy later (`lawc.runs.read_copies`): an ordinary run
 of the pipeline, which says what it read."""
 
+# Why a copy is not complete, in `stats.copies.why`. The daily email has its own words for these.
+NOT_ENDED = "the run did not reach its end"
+OTHER_ROUTE = "only the primary route lists everything, and it took another route"
+LATE_START = "its --since is later than the start that was due"
+
 _ANSWERS = (
     DbFetchOutcome.OK,
     DbFetchOutcome.NOT_MODIFIED,
@@ -242,16 +247,16 @@ class Copying(DbFetchState):
             new_files, new_bytes = (await session.execute(files)).one()
         why = []
         if not succeeded:
-            why.append("the run did not reach its end")
+            why.append(NOT_ENDED)
         if failed:
             why.append(f"{failed} request{'' if failed == 1 else 's'} got no answer")
         if count := sum(failures.values()):
             stages = ", ".join(f"{stage} {n}" for stage, n in sorted(failures.items()))
             why.append(f"{count} document{'' if count == 1 else 's'} failed ({stages})")
         if not self._primary:
-            why.append("only the primary route lists everything, and it took another route")
+            why.append(OTHER_ROUTE)
         if late:
-            why.append("its --since is later than the start that was due")
+            why.append(LATE_START)
         self.stats = {
             **self.stats,
             "complete": not why,
@@ -456,6 +461,9 @@ def what_to_do(source_key: str) -> str:
 
 __all__ = [
     "COPIES",
+    "LATE_START",
+    "NOT_ENDED",
+    "OTHER_ROUTE",
     "READ_COPIES",
     "Copy",
     "Copying",

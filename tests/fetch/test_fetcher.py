@@ -970,6 +970,15 @@ async def test_a_body_over_the_limit_is_an_error_and_is_not_stored() -> None:
     assert h.store.writes == 0
 
 
+async def test_a_body_over_the_limit_is_not_asked_for_again_whatever_its_status() -> None:
+    """A 503 is tried again, but not one that is too large: that is so each time."""
+    h = Harness(respond(503, b"x" * 11), {SRU: fast("*/*", max_body_bytes=10)})
+    async with h.fetcher:
+        result = await h.fetcher.fetch(SRU_URL)
+    assert (len(h.calls), result.attempts) == (1, 1)
+    assert "10 bytes" in result.reason
+
+
 async def test_metrics_per_host_status_class_and_outcome() -> None:
     h = Harness(
         sequence(httpx2.Response(503), httpx2.Response(200, content=b"<x/>"), httpx2.Response(404))

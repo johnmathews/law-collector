@@ -360,7 +360,8 @@ Section 7.1 describes law-collector's coverage; the rest serve the law it collec
 They read the registry (each source's `source.toml`), so a source appears as soon as
 its package exists, before its first run; `enabled: false` means it does not collect
 yet. One that only keeps daily copies is left out
-([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)).
+([collectors §6.6](collectors.md#66-keeping-daily-copies-without-publishing-collect_only)),
+until its copies are read and published (`read_copies = true`).
 Lists are wrapped as `{"data": [...]}`.
 
 - **`GET /v1/jurisdictions`:** each jurisdiction code, its name, and its sources' keys.

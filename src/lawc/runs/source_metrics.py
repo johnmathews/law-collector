@@ -420,6 +420,7 @@ async def show_sources(
             elif source.config.enabled:
                 samples += await _lists(session, source)
                 samples += await _new_failures(session, source)
+            if source.config.enabled and source.config.is_public:
                 samples += await _texts_or_before(session, source, figures)
     figures.show(samples, now.timestamp())
 

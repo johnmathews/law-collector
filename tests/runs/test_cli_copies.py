@@ -28,7 +28,8 @@ Out = pytest.CaptureFixture[str]
 
 @pytest.fixture
 def source(toy: RegisteredSource) -> RegisteredSource:
-    return replace(toy, config=toy.config.model_copy(update={"collect_only": True}))
+    changes = {"collect_only": True, "read_copies": True}
+    return replace(toy, config=toy.config.model_copy(update=changes))
 
 
 @pytest.fixture(autouse=True)
@@ -175,6 +176,16 @@ async def test_read_copies_reads_the_oldest_and_says_what_is_left(
     assert await cli.main_async(["read-copies", "toy_source", "--day", day]) == cli.EXIT_USAGE
     assert f"of {day} is read already" in capsys.readouterr().err
     assert await cli.main_async(["read-copies", "nope"]) == cli.EXIT_USAGE
+
+
+async def test_read_copies_says_what_to_set_first(
+    env: RunEnvironment, toy: RegisteredSource, monkeypatch: pytest.MonkeyPatch, capsys: Out
+) -> None:
+    hidden = replace(toy, config=toy.config.model_copy(update={"collect_only": True}))
+    monkeypatch.setattr(cli, "load_registry", lambda: Registry([hidden]))
+    assert await cli.main_async(["read-copies", "toy_source"]) == cli.EXIT_USAGE
+    assert "Set read_copies = true" in capsys.readouterr().err
+    assert await _count(env, Run) == 0
 
 
 async def test_a_held_reading_says_how_to_go_on(

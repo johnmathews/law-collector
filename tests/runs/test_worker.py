@@ -386,7 +386,9 @@ async def test_the_worker_restores_the_last_good_gauge_of_its_enabled_sources(
     assert REGISTRY.get_sample_value(LAST_GOOD, {"source": f"{key}_off"}) is None
 
 
+@pytest.mark.parametrize("read", [False, True], ids=["hidden", "its copies are read"])
 async def test_a_source_that_only_keeps_copies_has_no_gauge_about_published_runs(
+    read: bool,
     fresh_database_url: str,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -396,7 +398,8 @@ async def test_a_source_that_only_keeps_copies_has_no_gauge_about_published_runs
     raise "source stale" and "run held" for as long as it only keeps copies."""
     key = f"copied_{uuid.uuid4().hex[:8]}"  # this process's gauges are shared
     made = _toy_copy(toy.path, tmp_path / key, key, enabled=True)
-    copied = replace(made, config=made.config.model_copy(update={"collect_only": True}))
+    changes = {"collect_only": True, "read_copies": read}
+    copied = replace(made, config=made.config.model_copy(update=changes))
     finished = datetime(2026, 12, 14, 4, 40, 7, tzinfo=UTC)
     await _published_run(fresh_database_url, key, finished)
 

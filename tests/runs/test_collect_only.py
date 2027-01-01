@@ -76,8 +76,10 @@ class KilledError(BaseException):
     `running`, without counts."""
 
 
-def copying(source: RegisteredSource, *, on: bool = True) -> RegisteredSource:
-    return replace(source, config=source.config.model_copy(update={"collect_only": on}))
+def copying(source: RegisteredSource, *, on: bool = True, read: bool = True) -> RegisteredSource:
+    """The source while it only keeps copies. With `read` they may be read as well."""
+    changes = {"collect_only": on, "read_copies": on and read}
+    return replace(source, config=source.config.model_copy(update=changes))
 
 
 def through(env: RunEnvironment, handler: Handler) -> RunEnvironment:
@@ -1493,6 +1495,21 @@ async def test_what_cannot_be_read_is_refused_with_the_reason(
     day = _day(source, await days_ago(run_env, copied.run.run_id, 1))
     with pytest.raises(ReadRefusedError, match=f"no copy of 2026-01-05.*{day}"):
         await read_copy(run_env, source, day=date(2026, 1, 5))
+
+
+async def test_no_copy_is_read_while_clients_do_not_see_the_source(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """A reading publishes documents, events and webhooks of it."""
+    hidden = copying(toy, read=False)
+    toy_api.add("A")
+    await collect(run_env, hidden)
+    runs = await count(run_env, Run)
+    with pytest.raises(ReadRefusedError, match=r"read_copies = true.*collect_only = true"):
+        await read_copy(run_env, hidden)
+    assert await count(run_env, Run) == runs
+    assert await count(run_env, Expression) == await count(run_env, ChangeEvent) == 0
+    assert (await read_copy(run_env, copying(toy))).outcome.publish.published
 
 
 async def test_a_held_reading_waits_for_a_person(

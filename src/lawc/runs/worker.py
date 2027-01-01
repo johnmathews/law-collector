@@ -598,7 +598,8 @@ async def run_worker(
         await wait_for_queue_schema(conninfo_from_url(settings.database_url))
         await sweep_lost_sessions(healer.tracker)
         await refresh_incident_metrics(healer.tracker)
-        enabled = [source.key for source in registry.public().enabled()]  # those that publish
+        # Those whose daily runs publish: of any other the age of a verdict says nothing.
+        enabled = [s.key for s in registry.enabled() if not s.config.collect_only]
         await restore_last_good_gauges(environment.session_factory, enabled)
         await restore_verdict_gauges(environment.session_factory, enabled)
         if settings.digest_configured:

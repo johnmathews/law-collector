@@ -1258,6 +1258,30 @@ async def test_copies_count_in_no_figure_about_published_runs(
         assert seen(figures, name) == {}, name
 
 
+@pytest.mark.parametrize("read", [True, False], ids=["its copies are read", "hidden"])
+async def test_the_compared_texts_count_once_the_copies_are_read(
+    read: bool,
+    sessions: Sessions,
+    figures: SourceFigures,
+    toy: RegisteredSource,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reading publishes texts as any run does, and its daily runs are still copies."""
+    name = "lawc_source_differing_texts"
+
+    async def texts(session: AsyncSession, source: RegisteredSource) -> list[Any]:
+        return [(name, (source.key,), 2)]
+
+    monkeypatch.setattr("lawc.runs.source_metrics._texts", texts)
+    await _copy_run(sessions)
+    source = _copying(toy)
+    source = replace(source, config=source.config.model_copy(update={"read_copies": read}))
+    await show_sources(sessions, [source], [], figures, NOW)
+    assert seen(figures, name) == ({("daily",): 2} if read else {})
+    assert set(seen(figures, LAST_COPY)) == {("daily",)}
+    assert seen(figures, STATE) == {("daily", "copied at 06:30", "none", "none"): 1}
+
+
 @pytest.mark.parametrize("published", [True, False], ids=["published", "not yet"])
 async def test_a_source_that_publishes_has_no_figure_about_copies(
     published: bool, sessions: Sessions, figures: SourceFigures, toy: RegisteredSource

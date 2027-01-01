@@ -64,6 +64,7 @@ name = "Basiswettenbestand"
 jurisdiction = "NL"
 enabled = false                    # the worker schedules enabled sources only
 collect_only = false               # true: keep each day's answers and publish nothing (section 6.6)
+read_copies = false                # true, only beside collect_only: the copies are read and published (section 6.7)
 schema_versions = ["bwb-1.0"]      # every file format version parse understands (F15)
 refused_schema_versions = []       # versions named only to be refused: parse failures, not drift
 
@@ -271,7 +272,8 @@ on every source package, the template, and a toy source that lives in
    `NetworkDisabledError`;
 7. every type that a fixture parses to has a name in `[about.types]`.
 
-Checks 4, 5 and 7 need a reader, so a source with `collect_only = true` passes without them. The others stay.
+Checks 4, 5 and 7 need a reader, so a source with `collect_only = true` passes without them until it has
+`read_copies = true`. The others stay.
 
 `lawc new-source <key>` copies `_template` into a new package that passes all seven;
 replace its endpoints, parser and fixtures with the source's own, keeping the suite
@@ -949,7 +951,8 @@ for again too.
 switched to publishing without its reader.
 
 **Clients do not see the source** (`Registry.public`): it is not in `GET /v1/sources`, in a filter, in a count or in the
-guides. `lawc sources` and `lawc run` show it, with its mode.
+guides, until its copies are read (`read_copies = true`, section 6.7). `lawc sources` and `lawc run` show it, with its
+mode.
 
 ### 6.7 Reading the copies later (`lawc read-copies`)
 
@@ -959,6 +962,12 @@ request. Discovery runs again from the `since` of the copy's run, and each reque
 failed that day, it gets the one that a run before it in the same copy had, with the time of that one. A
 document was seen when its answer came, so `retrieved_at`, `observed_at` and the time of a withdrawal are the copy's. A
 change event's `recorded_at` stays the time of its publish, because clients read the change feed from there.
+
+**It needs `read_copies = true`** beside `collect_only = true` in `source.toml`: the copies are being read and published.
+Clients then see the source as any other, in each list, filter and guide, and the contract suite asks for its reader and
+its fixtures. Its daily runs still only keep copies. Without the setting `read-copies` is refused, as it would publish
+documents and events of a source that no client can find. The setting alone, or with a `CollectorWithoutReader`, is an
+error at load.
 
 **Which copies.** Each whose run reached its end, also one that is not complete: a document without an answer is then a
 counted failure, and the health rules judge the run. That holds too for a run that a later one went on from: it can have
@@ -977,11 +986,12 @@ Refused, with exit `2` and nothing written:
 - a day with an earlier copy that is not read, unless `--skip-earlier` says to leave those out for ever;
 - a day before one that is read or published already: its texts would come after newer ones;
 - while an earlier reading is held or waits for its publish: `lawc release N`, `lawc publish N` or `lawc runs close N`;
-- a source without a reader, and a day without a copy (the message names the days that there are).
+- a source without a reader or without `read_copies = true`, and a day without a copy (the message names the days that
+  there are).
 
-**It works while the source still has `collect_only = true`, and that is the order to use:** ship the reader, read every
-copy, and only then take `collect_only` away. The first daily run that publishes ends the reading of older copies. It
-starts from the last complete copy that was read.
+**It works while the source still has `collect_only = true`, and that is the order to use:** ship the reader with
+`read_copies = true`, read every copy, and only then take both lines away. The first daily run that publishes ends the
+reading of older copies. It starts from the last complete copy that was read.
 
 **What a collector must keep to** so that its copies can be read: its requests depend only on `since`, the route and
 earlier answers, never on the clock; and it takes all it needs from an answer's body and its final address, because

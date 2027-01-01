@@ -517,7 +517,8 @@ seconds, for every registered source, scheduled or not:
 - **Alerts read only eight of the last nine of `lawc_source_`** in the first table, from `start` to `unknown_names`
   (a test checks), and `last_copy` and `copies_since`: none reads `unread_texts`. All of these exist only for a source with a schedule; with the others, a source without one
   would alert for nothing.
-- **A source that only keeps copies** has its own four figures, 30 series, and none of the nine. Its copying runs count in
+- **A source that only keeps copies** has its own four figures, 30 series, and none of the nine; once its copies are
+  read (`read_copies = true`), also the four about compared texts. Its copying runs count in
   no figure about published runs, so its state stays `none` ("nothing published" on the dashboards) and its days stay empty. Its figures start at its last
   published daily run, so a switch from publishing to copying does not count the time before it as missed.
 - **No label holds text from the database.** A verdict's reason can quote a document, and some name
