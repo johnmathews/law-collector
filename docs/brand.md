@@ -1,6 +1,6 @@
 # Brand and design system
 
-**Status:** active. **Last updated:** 2026-12-31. **Last verified:** 2026-12-31 ([the gate, renders at 375px and 1,000px, and axe on the landing and how-it-works pages](#5-verification)). **Covers:** `brand/**`, `scripts/check_design_system.py`, `scripts/design_preview.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the gate, the name test and the addresses; the renders and axe are of 2026-12-31](#5-verification)). **Covers:** `brand/**`, `scripts/check_design_system.py`, `scripts/design_preview.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -146,6 +146,14 @@ copy is behind. Fixes go to the skill, then are copied here.
   stale ([landing page §5](landing-page.md#5-headers-and-files)).
 
 ## 5. Verification
+
+On 2027-01-01, after the switch to `constanto.eu`. No card or token changed, so the renders
+and axe of the day before still hold:
+
+- The gate with `--complete` and `test_product_name.py` pass, and `tokens.css` is what
+  `tokens.json` gives.
+- Every address in [§1.1](#11-the-name-and-the-taglines), and the `www.` name of each
+  `constanto` domain, answers from outside as the table says.
 
 On 2026-12-31, after the cards took the name Constanto:
 
