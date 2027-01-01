@@ -16,4 +16,4 @@ The updates page at `/updates`: how much Constanto holds and how fast it grows, 
 
 ## You provide
 
-The figures: every number comes from one counted file (`docs/landing-page.md` §7), never from the words. The preview shows those of 1 January 2027. A fourth live portal needs a fourth layer tone here first.
+The figures: every counted number comes from one file (`docs/landing-page.md` §7); only the number of languages and of formats is in the words. The preview shows those of 1 January 2027. A fourth live portal needs a fourth layer tone here first.

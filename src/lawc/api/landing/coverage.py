@@ -53,6 +53,9 @@ _PER_CHART: Final = frozenset(
 # The width of the portals chart's drawing where its labels are tightest: a 375px phone for
 # the short names, and the narrowest card that shows the long ones (coverage.css).
 _NARROW, _WIDE = 219, 416
+# The height of a portal's name and its number beside the documents chart (coverage.css), in
+# percent of that chart.
+_LABEL: Final = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,15 +97,22 @@ class Figures:
 
     @classmethod
     def read(cls, data: dict[str, Any]) -> "Figures":
-        live = {key: date.fromisoformat(day) for key, day in data["live"].items()}
+        """The file's figures for the portals the page shows: switched on, with documents to
+        show. One that is still being filled, or has published nothing yet, waits."""
+        held = data["days"][-1]["documents"]
+        live = {key: date.fromisoformat(day) for key, day in data["live"].items() if held.get(key)}
         live = dict(sorted(live.items(), key=lambda item: item[1]))
+
+        def shown(by_source: dict[str, int]) -> dict[str, int]:
+            return {key: value for key, value in by_source.items() if key in live}
+
         days = []
         for row in data["days"]:
             day = date.fromisoformat(row["day"])
             days.append(
                 Day(
                     day=day,
-                    by_source=row["documents"],
+                    by_source=shown(row["documents"]),
                     portals=sum(since <= day for since in live.values()),
                     fields=row["fields"],
                     checks=row["checks"],
@@ -113,8 +123,8 @@ class Figures:
         return cls(
             counted=datetime.fromisoformat(data["counted_at"]).date(),
             live=live,
-            texts=data["texts"],
-            kinds=data["kinds"],
+            texts=shown(data["texts"]),
+            kinds=shown(data["kinds"]),
             days=tuple(days),
         )
 
@@ -185,6 +195,19 @@ def _text(name: str, x: float, y: float, text: str) -> str:
     return f'<text class="{name}" x="{_percent(x)}" y="{_percent(y)}">{text}</text>'
 
 
+def _apart(ys: Sequence[float], gap: float) -> list[float]:
+    """Heights from the lowest label to the highest, moved as little as keeps them `gap` apart
+    and inside the chart."""
+    placed: list[float] = []
+    for y in ys:
+        placed.append(min(y, placed[-1] - gap) if placed else y)
+    highest = 0.0
+    for index in reversed(range(len(placed))):
+        placed[index] = max(placed[index], highest)
+        highest = placed[index] + gap
+    return placed
+
+
 def _time_axis(figures: Figures, language: Language) -> str:
     first, last = (_short_date(d.day, language) for d in (figures.first, figures.today))
     return (
@@ -203,16 +226,14 @@ def _documents_chart(figures: Figures, language: Language) -> str:
 
     floor = [0] * len(figures.days)
     layers = names = pins = ""
+    middles = []
     for index, (tone, key) in enumerate(zip(_TONES, figures.live, strict=True), start=1):
         top = [
             low + day.by_source.get(key, 0) for low, day in zip(floor, figures.days, strict=True)
         ]
         shape = _area(xs, [y(v) for v in top], [y(v) for v in floor])
         layers += f'<path class="cov-layer cov-layer--{tone}" d="{shape}"/>'
-        middle = y((floor[-1] + top[-1]) / 2)
-        held = number(figures.today.by_source[key], language)
-        names += _text("cov-strong cov-end", 100, middle, words[f"portal_{key}_short"])
-        names += _text("cov-end cov-end--two", 100, middle, held)
+        middles.append(y((floor[-1] + top[-1]) / 2))
         since = figures.live[key]
         total = next(day.documents for day in figures.days if day.day == since)
         at = f'x="{_percent(figures.position(since))}" y="{_percent(y(total))}"'
@@ -221,6 +242,10 @@ def _documents_chart(figures: Figures, language: Language) -> str:
             f'<line y2="-10"/><circle cy="-20" r="11"/><text y="-15.5">{index}</text></svg>'
         )
         floor = top
+    for key, at_y in zip(figures.live, _apart(middles, _LABEL), strict=True):
+        held = number(figures.today.by_source[key], language)
+        names += _text("cov-strong cov-end", 100, at_y, words[f"portal_{key}_short"])
+        names += _text("cov-end cov-end--two", 100, at_y, held)
     grid = "".join(_line("cov-grid", y(v)) for v in axis)
     ticks = "".join(_text("cov-tick", 0, y(v), number(v, language)) for v in axis)
     label = words["coverage_documents_label"].format(
@@ -335,8 +360,9 @@ def _rows(figures: Figures, language: Language) -> str:
 def render_coverage(language: Language, figures: Figures = FIGURES) -> str:
     """What the updates page says between its top row and its footer, in `language`."""
     words, today = COPY[language], figures.today
+    counted = _COUNTED[language]
     numbers = {
-        "portals": _COUNTED[language][today.portals],
+        "portals": counted[today.portals] if today.portals < len(counted) else today.portals,
         "documents": number(today.documents, language),
         "days": (today.day - figures.first.day).days,
         "texts": number(sum(figures.texts.values()), language),

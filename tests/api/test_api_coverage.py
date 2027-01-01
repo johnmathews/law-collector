@@ -5,15 +5,17 @@ figures, so no number on the page is typed by hand. What a browser adds (the rea
 the pointer, axe, phone width) is in `web/e2e/landing.spec.ts`.
 """
 
+import json
 import re
 from dataclasses import replace
 from datetime import timedelta
 from itertools import pairwise
+from pathlib import Path
 from typing import Final
 
 import pytest
 
-from lawc.api.landing import COPY, LANGUAGES, PAGES, UPDATES_PAGES, Language
+from lawc.api.landing import COPY, LANGUAGES, PAGES, UPDATES_PAGES, Language, coverage
 from lawc.api.landing.coverage import (
     FIGURES,
     Day,
@@ -36,11 +38,16 @@ def _text(html: str) -> str:
 # --- The figures ------------------------------------------------------------------------- #
 
 
-def test_every_portal_that_the_page_calls_live_is_collected_every_day() -> None:
+def test_every_portal_that_the_page_calls_live_is_a_source_and_not_the_planned_one() -> None:
+    """Not that it is switched on: that would hold up the pull request that switches a
+    source off (docs/operations.md §6). The recount says so instead."""
     registry = Registry.discover()
+    countries = set()
     for key in FIGURES.live:
         config = registry.get(key).config
-        assert config.enabled and not config.collect_only, key
+        assert not config.collect_only, f"{key} only keeps copies"
+        countries.add(config.about.country)
+    assert COPY["en"]["coverage_planned_country"] not in countries
 
 
 def test_the_days_run_without_a_gap_to_the_day_of_the_count() -> None:
@@ -159,11 +166,67 @@ def test_a_longer_history_still_fits_and_a_total_may_go_down() -> None:
         assert 0 <= float(value) <= 100
 
 
-def test_a_fourth_portal_needs_its_own_words_and_tone() -> None:
-    day = FIGURES.today.day
-    figures = replace(FIGURES, live={**FIGURES.live, "uk_x": day})
-    with pytest.raises((KeyError, ValueError)):
+def _with_a_fourth(documents: int, *, live: bool = True) -> Figures:
+    """The file's figures after a recount that also found `documents` of a new portal."""
+    data = json.loads(
+        (Path(coverage.__file__).parent / "coverage_figures.json").read_text(encoding="utf-8")
+    )
+    if live:
+        data["live"]["uk_x"] = data["days"][-1]["day"]
+    if documents:
+        data["days"][-1]["documents"]["uk_x"] = documents
+        data["texts"]["uk_x"] = documents
+        data["kinds"]["uk_x"] = 1
+    return Figures.read(data)
+
+
+def test_a_fourth_portal_needs_its_own_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(coverage, "_TONES", ("ink", "soft", "bar", "fourth"))
+    with pytest.raises(KeyError, match="portal_uk_x"):
+        render_coverage("en", _with_a_fourth(1_000))
+
+
+def test_a_fourth_portal_needs_its_own_tone(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("portal_uk_x", "portal_uk_x_short"):
+        monkeypatch.setitem(COPY["en"], name, "UK law")
+    figures = _with_a_fourth(1_000)
+    with pytest.raises(ValueError, match="zip"):
         render_coverage("en", figures)
+    with pytest.raises(ValueError, match="zip"):
+        coverage._documents_chart(figures, "en")
+    monkeypatch.setattr(coverage, "_TONES", ("ink", "soft", "bar", "fourth"))
+    assert "UK law" in render_coverage("en", figures)
+
+
+@pytest.mark.parametrize("figures", [_with_a_fourth(60_000, live=False), _with_a_fourth(0)])
+def test_a_portal_waits_until_it_is_switched_on_and_has_documents(figures: Figures) -> None:
+    """Filled but not switched on, or switched on with nothing published yet: the recount
+    records it, and the page is the same as without it."""
+    assert figures == FIGURES
+
+
+def test_the_names_beside_the_chart_never_overlap(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("portal_uk_x", "portal_uk_x_short"):
+        monkeypatch.setitem(COPY["en"], name, "UK law")
+    monkeypatch.setattr(coverage, "_TONES", ("ink", "soft", "bar", "fourth"))
+    for documents in (1, 1_000, 8_000, 600_000):
+        chart = coverage._documents_chart(_with_a_fourth(documents), "en")
+        ys = [
+            float(y) for y in re.findall(r'class="cov-strong cov-end" x="100%" y="([\d.]+)%', chart)
+        ]
+        assert len(ys) == 4
+        assert all(low - high >= 11.99 for low, high in pairwise(ys)), (documents, ys)
+        assert min(ys) >= 0 and max(ys) <= 100, (documents, ys)
+
+
+@pytest.mark.parametrize(
+    ("heights", "placed"),
+    [([80, 50, 20], [80, 50, 20]), ([60, 30, 28], [60, 30, 18]), ([30, 9, 4], [30, 12, 0])],
+)
+def test_labels_move_only_when_they_are_too_close(
+    heights: list[float], placed: list[float]
+) -> None:
+    assert coverage._apart(heights, 12) == placed
 
 
 @pytest.mark.parametrize(

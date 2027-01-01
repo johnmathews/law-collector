@@ -60,7 +60,7 @@ a person reviews (the owner's call, 2026-12-21; a test checks it).
 
 The words live in one place, `src/lawc/api/landing/copy.py`, one dictionary per
 language with the same keys (a test checks that); the how-it-works page's keys start
-with `how_`. The two pages share their top row and footer (`top.html`, `foot.html`). The guides and the API reference are
+with `how_`. The three pages share their top row and footer (`top.html`, `foot.html`). The guides and the API reference are
 in English only, so the Dutch page says "(Engels)" beside each link to them, as the
 [voice](../brand/design-system/project/voice.md) asks. Below 640px the two quiet links
 in the top row hide, because the cards repeat them.
@@ -110,11 +110,11 @@ goes live, "What we cover" gets its line.
 
 ## 3. The language
 
-The server picks the language for each request to either page, in this order:
+The server picks the language for each request to any of the pages, in this order:
 
 1. **`?lang=en` or `?lang=nl`** in the URL. The language switch in the top row is two
-   plain links to `/?lang=en` and `/?lang=nl` (on the how-it-works page, `/how-it-works?lang=en` and
-   `?lang=nl`), so it works without scripts. The links between the two pages, the name
+   plain links to `/?lang=en` and `/?lang=nl` (on the other two pages, `/how-it-works?lang=` and
+   `/updates?lang=`), so it works without scripts. The links between the pages, the name
    included, carry the page's own `?lang=`, so a reader stays in the language they are
    reading. Any other
    value is ignored, and the page never repeats the query back.
@@ -188,7 +188,7 @@ A test fails when any copy differs from what these commands make.
 
 | Where | What it checks |
 | --- | --- |
-| `tests/api/test_api_landing.py` | `/` answers 200 HTML with the three links; the language order of §3, `Vary` and `lang`; that an unknown `lang` is not reflected; the headers, and `HEAD` answering like `GET`; nothing loaded from another host by the page or its files, and the example's official page and its licence as the only links that leave the site; that the words in both languages have the same keys; that the token, font and licence copies are current; and that `/app`, `/app/api`, `/docs`, `/guides`, `/v1`, `/healthz`, `/metrics`, `/problems/*` and an unknown path answer as before; that `/how-it-works` answers in both languages with the same headers and nothing inline or from another host, that the two pages link to each other in the reader's language, and that it does not name AI |
+| `tests/api/test_api_landing.py` | `/` answers 200 HTML with the three links; the language order of §3, `Vary` and `lang`; that an unknown `lang` is not reflected; the headers, and `HEAD` answering like `GET`; nothing loaded from another host by the page or its files, and the example's official page and its licence as the only links that leave the site; that the words in both languages have the same keys; that the token, font and licence copies are current; and that `/app`, `/app/api`, `/docs`, `/guides`, `/v1`, `/healthz`, `/metrics`, `/problems/*` and an unknown path answer as before; that `/how-it-works` answers in both languages with the same headers and nothing inline or from another host, that the two pages link to each other in the reader's language, and that it does not name AI; that `/updates` answers in both languages with the same headers, and `HEAD` like `GET` |
 | `tests/api/test_api_landing.py`, section 8 | the order of the sections; that the example shows added, removed and changed words, each named for a screen reader; that the two texts inside the English example are the FCA's; that the source, the licence and the official link are on the page |
 | `tests/api/test_product_voice.py` | that no public text carries a disclaimer, or warns that a text can be wrong or late |
 | `tests/api/test_api_coverage.py` | that each portal called live is registered and enabled, and has its words; that the days run without a gap; that every figure is on the page in each language's notation; that the planned portal has no date; that a longer history and a falling total still draw |
@@ -203,9 +203,10 @@ look on 2027-01-01, first for the landing page, and then gave it a page of its o
 look is the `Updates` card, and the owner approved it and its words in both languages the
 same day.
 
-**One file of figures.** Every number comes from
+**One file of figures.** Every counted number comes from
 `src/lawc/api/landing/coverage_figures.json`, one line per Amsterdam day, and the page
-says on which day it was counted. The coverage guide (`/guides/coverage/`) is built from the
+says on which day it was counted. Only the number of languages and of formats is written in
+the words (`copy.py`), so a portal in a new language changes those by hand. The coverage guide (`/guides/coverage/`) is built from the
 same file and the same chart, so the two pages agree.
 
 | Figure | What is counted | From |
@@ -224,15 +225,23 @@ metric began on 2026-12-29. The documents of earlier days were counted once in t
 by the same rule.
 
 **To count again**, from a checkout with its full history and a network that reaches
-Prometheus:
+Prometheus (the count fetches main first, and refuses a shallow checkout):
 
 ```bash
 uv run python scripts/coverage_figures.py --prometheus http://HOST:9090
-uv run python scripts/coverage_figures.py --check    # every day again, against git
+uv run python scripts/coverage_figures.py --check    # every day but the last, against git
 ```
 
-Commit the file; the pages change with the next release. Do this when a portal goes live, a
+Commit the file; the pages change with the next deploy, as a merge alone may only build the
+image ([operations §2](operations.md#2-deploying-and-upgrading)). Do this when a portal goes live, a
 milestone passes, or the date on the page looks old.
+
+A day that ended while the metric was missing takes its last value of that day.
+
+**A portal appears on the page** once it is switched on and holds documents. Until then the
+count records it and the page leaves it out, so a recount is safe while a portal is being
+filled. A portal that is switched off stays on the page as live: the count prints a warning,
+and how the page should show it is not decided yet ([#178](https://github.com/johnmathews/law-collector/issues/178)).
 
 **When a new portal goes live**, `coverage.py` needs its two names in `copy.py`
 (`portal_<key>` and `portal_<key>_short`, in both languages) and a layer tone from the

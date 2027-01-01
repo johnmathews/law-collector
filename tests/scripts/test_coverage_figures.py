@@ -142,6 +142,31 @@ def test_a_day_before_the_history_stops_the_script(repo: Path) -> None:
         figures.count_git(date(2026, 12, 1), "main")
 
 
+def test_a_shallow_checkout_is_refused(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It has the newest commits, so it would count without a word and count too few."""
+    clone = tmp_path_factory.mktemp("shallow") / "clone"
+    subprocess.run(["git", "clone", "-q", "--depth=1", repo.as_uri(), str(clone)], check=True)  # noqa: S603, S607
+    monkeypatch.setattr(figures, "ROOT", clone)
+    with pytest.raises(SystemExit, match="unshallow"):
+        figures.prepare("origin/main", fetch=False)
+
+
+def test_a_count_fetches_main_first(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clone = tmp_path_factory.mktemp("full") / "clone"
+    subprocess.run(["git", "clone", "-q", repo.as_uri(), str(clone)], check=True)  # noqa: S603, S607
+    _commit(repo, "2026-12-21T10:00:00Z", "Third (#3)", {"tests/test_c.py": "def test_c(): ...\n"})
+    monkeypatch.setattr(figures, "ROOT", clone)
+    day = date(2026, 12, 21)
+    figures.prepare("origin/main", fetch=False)
+    assert figures.count_git(day, "origin/main")[1] == 2
+    figures.prepare("origin/main", fetch=True)
+    assert figures.count_git(day, "origin/main")[1] == 3
+
+
 def _row(day: str, **changed: int) -> dict[str, Any]:
     counts = {"fields": 0, "checks": 0, "tests": 1, "updates": 1}
     return {"day": day, "documents": {"nl_x": 5}, **counts, **changed}
@@ -160,7 +185,8 @@ def test_an_update_counts_the_last_day_again_and_every_day_since(
     data: dict[str, Any] = {"counted_at": "", "live": {}, "texts": {}, "kinds": {}}
     data |= {"days": [_row("2026-12-19"), _row("2026-12-20", tests=0)]}
     now = datetime(2026, 12, 21, 15, 0, tzinfo=figures.ZONE)
-    figures.update(data, prometheus="http://p", ref="main", now=now)
+    enabled = figures.update(data, prometheus="http://p", ref="main", now=now)
+    assert enabled == {"nl_x"}
     rows = data["days"]
     assert rows[0] == _row("2026-12-19"), "an earlier day stays as it was counted"
     assert [(r["day"], r["tests"], r["documents"]) for r in rows[1:]] == [
@@ -195,9 +221,21 @@ def test_prometheus_is_asked_for_one_moment(monkeypatch: pytest.MonkeyPatch) -> 
     at = datetime(2027, 1, 1, tzinfo=figures.ZONE)
     assert figures._by_source("http://p:9090/", "sum(x)", at) == {"nl_x": 12}
     assert asked == [f"http://p:9090/api/v1/query?query=sum%28x%29&time={at.timestamp()}"]
-    result.clear()
-    with pytest.raises(SystemExit, match="no value"):
-        figures._by_source("http://p:9090", "sum(x)", at)
+
+
+def test_a_moment_without_a_value_takes_the_last_one_of_the_day_before_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker that restarts at midnight must not stop every later count."""
+    answers: dict[str, dict[str, int]] = {"sum(last_over_time(lawc_source_texts[1d]))": {"a": 4}}
+    monkeypatch.setattr(figures, "_ask", lambda _url, query, _at: answers.get(query, {}))
+    at = datetime(2027, 1, 1, tzinfo=figures.ZONE)
+    assert figures._by_source("http://p", "sum(lawc_source_texts)", at) == {"a": 4}
+    answers["sum(lawc_source_texts)"] = {"a": 5}
+    assert figures._by_source("http://p", "sum(lawc_source_texts)", at) == {"a": 5}
+    answers.clear()
+    with pytest.raises(SystemExit, match="no value in the day before"):
+        figures._by_source("http://p", "sum(lawc_source_texts)", at)
 
 
 def test_the_file_is_written_as_the_script_writes_it() -> None:

@@ -53,6 +53,10 @@ critical WCAG 2.1 A/AA violation and the page must not scroll sideways at 375px.
 CSP violation or uncaught error in the console fails the test. Each screen is saved as
 a screenshot.
 
+`e2e/landing.spec.ts` checks the public pages (`/`, `/how-it-works` and `/updates`) in the same
+way; they are served by the API, not by this app
+([landing page §6](../docs/landing-page.md#6-checks)).
+
 You need the local stack with migrations applied, the demo account, and the API
 serving a fresh build:
 

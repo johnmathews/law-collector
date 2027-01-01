@@ -147,8 +147,8 @@ copy is behind. Fixes go to the skill, then are copied here.
 - Components follow the cards of the same name. Behaviour (Dialog, Select) comes from
   Reka UI, styled with the tokens.
 - The app's own section of [the web app document](web-app.md) describes the frontend.
-- The landing page at `/` and the how-it-works page are plain HTML on their own copy of
-  `tokens.css` and the fonts, served by the API from `src/lawc/api/static/landing/`; a test fails when the copy is
+- The landing page at `/`, the how-it-works page and the updates page are plain HTML on their
+  own copy of `tokens.css` and the fonts, served by the API from `src/lawc/api/static/landing/`; a test fails when the copy is
   stale ([landing page §5](landing-page.md#5-headers-and-files)).
 
 ## 5. Verification

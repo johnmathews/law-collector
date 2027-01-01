@@ -51,7 +51,7 @@ and what to do.
 | `GET /how-it-works` | no | no | the how-it-works page, in English or Dutch: what the service does and how it stays reliable, in plain words ([landing page](landing-page.md)) |
 | `GET /updates` | no | no | the updates page, in English or Dutch: how much Constanto holds and how fast it grows ([landing page §7](landing-page.md#7-the-updates-page)) |
 | `GET /docs` | no | no | the Scalar reference |
-| `GET /static/...` | no | no | the pages' files: Scalar and `docs.js` for `/docs`, and `landing/` for `/` |
+| `GET /static/...` | no | no | the pages' files: Scalar and `docs.js` for `/docs`, and `landing/` for the public pages |
 | `GET /guides/...` | no | no | the API guides, a static site ([section 8.1](#81-the-guides-at-guides)) |
 | `/app/api/...` | no (a session) | no | the web app's own endpoints, behind a session cookie; not in the OpenAPI description ([web app §8](web-app.md#8-the-appapi-endpoints)) |
 | `GET /app/...` | no | no | the subscriber web app, a single-page app ([web app §9](web-app.md#9-serving-the-web-app-at-app)) |
