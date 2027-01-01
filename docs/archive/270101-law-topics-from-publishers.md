@@ -1,12 +1,13 @@
-# Law topics: one list for every country
+# Law topics from the publishers' values
 
-**Status:** approved by the owner on 2027-01-01. Nothing is built. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the shares](#2-what-publishers-give-today), [how they were counted](#11-how-this-was-measured)). **Supersedes:** none.
+**Status:** superseded by [Law topics](../specs/270102-law-topics.md) (2027-01-02). The list here has 26 topics and the publishers' values fill it. The values failed their test, so nothing of this design is used. Its counts of what publishers give are still the only ones.
 
 > Purpose
 >
 > **Proposal:** one list of [26 topics](#3-the-list), filled from what publishers already give. No model.
 > **Share without a model:** all 22,399 Dutch laws in force, all 156 gazette texts in the sample, and 98% or more of
 > EU acts. In the UK: 98% of GOV.UK guidance, and few Acts of Parliament (6 of 30 in a sample).
+> **Tested:** the publishers' values [do not pass](#81-the-result), and a model does.
 > **Decided:** [the owner's answers](#10-what-the-owner-decided).
 
 ## 1. The design in short
@@ -28,7 +29,7 @@
 | Official Journal since 2024-12-16 | directory code | | 20,234 | 58%, and 98% with the rules of section 5 |
 | | EuroVoc | | the same | about 100% |
 
-The Dutch gazettes (`nl_op`) use `OVERHEID.category`, a list of 17 themes with 111 values. "Recent" means changed
+The Dutch gazettes (`nl_op`) use `OVERHEID.category`, a list of 17 themes with 112 narrower values. "Recent" means changed
 since 2024-09-17, the period that Constanto collects.
 
 | Gazette | Recent publications | With a theme | Whole collection |
@@ -122,10 +123,10 @@ The most specific value wins: "pensioenrecht" gives `social`, although its main 
 | `business` | ondernemingspraktijk, insolventierecht | Economie (other values) | 06, 13, 17 | Business and industry * |
 | `competition` | mededingingsrecht | Markttoezicht | 08, 0630 | Business and industry * |
 | `finance` | bank- en effectenrecht, verzekeringsrecht | Financieel toezicht | 0620 (banks, insurers, exchanges), 1040 | Money * |
-| `tax` | belastingrecht | Belasting | 09 | Money * |
+| `tax` | belastingrecht | Belasting, Internationaal: fiscaal | 09 | Money * |
 | `customs` | invoer en douane | Handel | 02, 1160 | Business and industry * |
 | `economy` | financieel en economisch recht | Financiën, Economie: beleid | 0107, 0160, 10, 14 | none |
-| `employment` | arbeidsrecht, ambtenarenrecht | Werk | 05 | Work |
+| `employment` | arbeidsrecht, ambtenarenrecht | Werk | 05, 05200510, 05200520 | Work |
 | `social` | sociaal zekerheidsrecht, pensioenrecht | Sociale zekerheid | 052005, 052040 | Welfare |
 | `health` | gezondheidsrecht | Zorg en gezondheid | 1530, 133015, 062050 | Health and social care |
 | `food` | agrarisch recht, levensmiddelenrecht | Landbouw, Voeding | 03, 04, 1540, 133014, 152020 | Environment * |
@@ -143,11 +144,14 @@ The most specific value wins: "pensioenrecht" gives `social`, although its main 
 
 **What does not map**
 
-- **No value at the publisher:** energy in Dutch laws, and products and intellectual property in the gazettes.
+- **No value at the publisher:** energy in Dutch laws, and products in the gazettes. Intellectual property is only in the
+  list for treaties.
 - **Too vague:** GOV.UK's "Corporate information" and "Life circumstances". They give no topic.
 - **"Arbitrage"** only marks treaties with such a clause. It counts as `courts` for the 32 Dutch laws with nothing else.
 - **Regional policy** (EU chapter 14) fits `economy` only loosely.
-- **Treaties** in the Tractatenblad also use a list of their own. T1 maps it.
+- **Treaties** in the Tractatenblad also use a list of their own, with 58 values. Some Staatscourant items use the general
+  government list, with 93. Both are mapped in `src/lawc/topics/nl_op.py`.
+- **Provisional data:** the EU marker `OP_DATPRO` stands for an act that is not filed yet, and gives no topic.
 
 ## 5. What fills the gaps
 
@@ -164,7 +168,7 @@ The most specific value wins: "pensioenrecht" gives `social`, although its main 
 
 The last two were tested against the publisher's own topics, and fail the mark of section 8.
 
-**No model now.** Only UK Acts would need one, and how many there are is not counted. It would read the title and the
+**No model, as designed before the test** ([the result](#81-the-result)). Only UK Acts would need one, and how many there are is not counted. It would read the title and the
 opening text, and could answer only with topics from the list. List prices, with an assumed 3,000 tokens in and 300 out:
 
 | Model | One document | Today's 181,548 works | All 300,000 UK documents |
@@ -237,6 +241,48 @@ live. An agent labels them from the text, without seeing the publisher's values.
 - 90% of the topics given are right, in each source and for each rule. A rule below that stays off.
 - Every value in a publisher's list is mapped or marked "no topic". A test in CI checks it.
 
+### 8.1 The result
+
+Two readers (Claude Opus 5.6 and Claude Sonnet 5.6) each labelled all 240 documents without seeing the other's labels or the
+publisher's values. They shared a topic on every document, and the main topic on 226. The table holds the
+mapping against the reader that was kinder to it.
+
+| Source | Documents with a right topic (mark 95%) | Topics that are right (mark 90%) | Without a topic |
+| --- | --- | --- | --- |
+| Dutch laws | 73 of 80, 91% | 76 of 95, 80% | 0 |
+| Gazettes and parliamentary papers | 63 of 80, 79% | 65 of 103, 63% | 0 |
+| EU | 68 of 80, 85% | 73 of 99, 74% | 0 |
+
+**The cause is mostly the publisher's own value.** In 34 documents neither reader agrees with any topic of the mapping.
+In 6 of them our table is at fault, such as short selling under `economy`. In 28 the publisher's value is about
+something else. With all 6 mended, the sources reach 93%, 81% and 91%, so mending alone does not pass.
+
+| Document | The publisher says | It is about |
+| --- | --- | --- |
+| Motion on breaking financial ties with UNRWA (`kst-36600-I`) | Financiën, Begroting | foreign affairs |
+| Committee on fipronil in eggs (`BWBR0040109`) | Ambtenarenrecht | food |
+| Inspection policy for electrical goods (`BWBR0049250`) | Levensmiddelenrecht, Bestuursrecht | product rules |
+| Future of legal aid lawyers (`kst-31753-N`) | Strafrecht | courts |
+| EU decision on animal health in the EEA (`22026D0960`) | external relations | food |
+
+### 8.2 The ways on
+
+Each model read the title and the first 3,000 characters, with one prompt that was written before the test and not changed after it.
+The ranges are over the three sources and both readers. Prices are list prices for the measured tokens.
+
+| Way | Right topic (95%) | Topics right (90%) | All 181,548 works of today | Passes |
+| --- | --- | --- | --- | --- |
+| Claude Sonnet 5.6, low effort | 98% to 100% | 91% to 96% | $877, or about $440 in batches | yes |
+| Claude Haiku 5.5, medium effort | 96% to 99% | 79% to 90% | $61, or about $30 in batches | no |
+| Mend the table | at most 81% to 93% | not measured | nothing | no |
+
+- **Advice:** Sonnet reads every document, and the publisher's values are kept beside it unchanged.
+- **Each month:** about $20, estimated from about 140 new documents a day with a text (112 in the gazettes, 27 from the EU).
+- **Time:** the 240 took 136 seconds, three at a time. At that pace all works take about 29 hours. Batches were not tried.
+- **UK Acts** would get a topic in the same way: about $1,450 for 300,000 documents, or half in batches. Not tested.
+- **What is still open:** both readers and the model are of one family, so they can share a mistake. The owner's own check of 20
+  documents is the test from outside, and comes before anything is switched on.
+
 ## 9. Building it
 
 T1 can start at once, because it has files of its own. The rest waits until W10 of the UK run is in `main`. The
@@ -254,8 +300,9 @@ coordinator gives the migration numbers.
 | T8 | GOV.UK, legislation.gov.uk and FCA | T1, each source live | M |
 
 T3, T4 and T5 can run side by side, after the coordinator's word for each. T4 and T5 change collectors that other work
-changes too. Filters go live when all three pass, with every rule on. Without the rule for court notices, `civil`
-would show about 108,600 gazette items, most of them notices.
+changes too. Filters go live when all three pass, with every rule on. The publisher files about 108,600 gazette
+items under `civil`, most of them court notices. Nearly all of those exist only as a PDF, which Constanto does not
+collect; the rule for court notices keeps the others out of `civil`.
 
 ## 10. What the owner decided
 

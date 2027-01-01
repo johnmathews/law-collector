@@ -14,7 +14,8 @@
 
 Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016 and 0017, and
 2026-12-28 for 0020,
-2026-12-29 for 0021, 2026-12-31 for the product's name (0013), and 2027-01-01 for 0022 and 0023.
+2026-12-29 for 0021, 2026-12-31 for the product's name (0013), 2027-01-01 for 0022 and 0023,
+and 2027-01-02 for 0024.
 
 ## 1. Toolchain and code
 
@@ -48,7 +49,9 @@ Written 2026-12-14 against ADRs 0001 to 0015; updated 2026-12-15 for 0016 and 00
 - **Own relational model on Akoma Ntoso concepts:** work, expression, provision, provision version, with validity, efficacy, publication and observed dates per expression. ([0006](0006-document-model-four-date-kinds.md))
 - **A change is a different hash of normalised provision text.** Source timestamps never decide it. Only `publishable` runs emit change events, and failing runs are quarantined. ([0007](0007-change-detection-content-hash.md))
 
-- **In force:** 0006, 0007
+- **Jev (`jev-1.16.0`, TypeSafe AI) gives each document its topics,** from one list of 31, at a cut-off of 0.90. Every probability is stored. A source shows topics only after a check on it has passed. Not built yet. ([0024](0024-law-topics-by-jev.md))
+
+- **In force:** 0006, 0007, 0024
 
 ## 5. API
 
