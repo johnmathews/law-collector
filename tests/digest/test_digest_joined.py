@@ -18,6 +18,7 @@ from lawc.digest.facts import (
     MissingDocument,
     RunFact,
     SourceInfo,
+    Why,
 )
 from lawc.digest.problems import RULES, Problem, problems
 
@@ -90,11 +91,14 @@ INCIDENTS = {
 }
 DOCUMENTS = {
     "none": (),
-    "came long ago": (MissingDocument("daily", "a", AT - 300 * HOUR, True, AT - 200 * HOUR),),
-    "came today": (MissingDocument("daily", "a", AT - 30 * HOUR, True, AT - HOUR),),
-    "gone for long": (MissingDocument("daily", "a", AT - 300 * HOUR, True),),
-    "gone since today": (MissingDocument("daily", "a", AT - 4 * HOUR, True),),
-    "an older version": (MissingDocument("daily", "a", AT - 4 * HOUR, True, older=True),),
+    "came long ago": (
+        MissingDocument("daily", "a", AT - 300 * HOUR, Why.UNREADABLE, AT - 200 * HOUR),
+    ),
+    "came today": (MissingDocument("daily", "a", AT - 30 * HOUR, Why.UNREADABLE, AT - HOUR),),
+    "gone for long": (MissingDocument("daily", "a", AT - 300 * HOUR, Why.UNREADABLE),),
+    "gone since today": (MissingDocument("daily", "a", AT - 4 * HOUR, Why.UNREADABLE),),
+    "one that we have": (MissingDocument("daily", "a", AT - 4 * HOUR, Why.UNREADABLE, held=True),),
+    "a newer version": (MissingDocument("daily", "a", AT - 4 * HOUR, Why.UNREADABLE, newer=True),),
 }
 SAID = {
     "source blocked": {"the portal refuses access", "one-time collection refused by the portal"},
@@ -119,7 +123,8 @@ SAID = {
     "repair session lost": {"a repair was cut off"},
     "published without documents": {
         "1 document missing",
-        "1 document not up to date",
+        "a newer version of 1 document is missing",
+        "1 document may have changed",
         "published without some documents",
     },
 }

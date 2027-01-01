@@ -7,10 +7,12 @@ same, and what came later is in the next one.
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from enum import StrEnum
 from zoneinfo import ZoneInfo
 
 from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.db.models.healer import IncidentState
+from lawc.digest.names import Named
 
 AMSTERDAM = ZoneInfo("Europe/Amsterdam")
 SOME = "ID"
@@ -118,6 +120,22 @@ class MissedRun:
     times: int = 1
 
 
+class Why(StrEnum):
+    """Why a document was not collected."""
+
+    TOO_LARGE = "too large"  # over a limit of ours
+    UNREADABLE = "unreadable"  # the file came, and our reader did not take it
+    NOT_DELIVERED = "not delivered"  # the portal gave no file, or a page for people
+    NOT_LISTED = "not listed"  # an unpublished run listed it, and no run after it did
+    UNKNOWN = "unknown"  # also a fault of ours
+
+    @property
+    def refused(self) -> bool:
+        """The file came and was not taken. It will not come until the portal changes the file, or
+        what it says about it, or our reader changes (`lawc.runs.failures.Failure.refused`)."""
+        return self in (Why.TOO_LARGE, Why.UNREADABLE)
+
+
 @dataclass(frozen=True, slots=True)
 class MissingDocument:
     """A document that a published run could not collect."""
@@ -125,13 +143,26 @@ class MissingDocument:
     source: str
     document: str
     since: datetime
-    unread: bool
-    """It was downloaded, and could not be read."""
+    why: Why
     arrived: datetime | None = None
-    older: bool = False
-    """We have the document, and only a newer version of it failed."""
+    held: bool = False
+    """We had the document when it failed. The portal listed it again, which does not say that its
+    text changed."""
     failed: datetime | None = None
     """The last time that it failed."""
+    law: str = ""
+    """The id of the law that it is a version of. Empty when it is the document itself."""
+    named: Named | None = None
+    """What a person calls the law."""
+    language: str | None = None
+    version: date | None = None
+    """When this version starts to apply, which can be a day to come."""
+    newer: bool = False
+    """It is newer than what else we have of the law: in its language, else in any."""
+    have: tuple[tuple[str, date], ...] = ()
+    """The start of the newest version that we have of the law, per language."""
+    asked: bool = False
+    """The next daily run is sure to ask the portal for it again. False also when not known."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +205,8 @@ class Facts:
     incidents: tuple[IncidentFact, ...] = ()
     missed: tuple[MissedRun, ...] = ()
     missing: tuple[MissingDocument, ...] = ()
+    missing_known: bool = True
+    """False when they could not be read: then `missing` is empty and says nothing."""
     closed: tuple[ClosedPortal, ...] = ()
     closed_known: bool = True
     """False for a day long ago: the table knows only which portals are closed now."""

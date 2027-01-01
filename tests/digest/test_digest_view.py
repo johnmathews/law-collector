@@ -11,7 +11,17 @@ import pytest
 
 from lawc.db.models import RunKind, RunVerdict
 from lawc.digest.commands import lawc
-from lawc.digest.facts import AMSTERDAM, Alerts, Facts, GoingOn, MissingDocument, day_before
+from lawc.digest.facts import (
+    AMSTERDAM,
+    Alerts,
+    Facts,
+    GoingOn,
+    MissingDocument,
+    SourceInfo,
+    Why,
+    day_before,
+)
+from lawc.digest.names import has_id, law_of, named
 from lawc.digest.problems import RULES, problems
 from lawc.digest.render import html, text
 from lawc.digest.service import start_of
@@ -211,7 +221,7 @@ class _Page(HTMLParser):
 
 
 def _busy() -> Facts:
-    nasty = MissingDocument("daily", "<img src=x>&'\"", AT - HOUR, unread=False)
+    nasty = MissingDocument("daily", "<img src=x>&'\"", AT - HOUR, Why.NOT_DELIVERED)
     return facts(
         run(1, V.HELD, 4),
         run(2, V.QUARANTINED, 3, source="eu", kind=RunKind.MANUAL),
@@ -225,9 +235,10 @@ def test_the_html_loads_nothing_and_has_no_style_sheet() -> None:
     page.feed(html(build(_busy())))
     assert {tag for tag, _ in page.tags} <= {
         *("html", "head", "meta", "title", "body", "h1"),
-        *("div", "span", "table", "tr", "td", "code"),
+        *("div", "span", "table", "tr", "td", "code", "a"),
     }
-    assert not any({"src", "href", "background"} & attrs.keys() for _, attrs in page.tags)
+    assert not any({"src", "background"} & attrs.keys() for _, attrs in page.tags)
+    assert {tag for tag, attrs in page.tags if "href" in attrs} <= {"a"}
     assert not re.search(r"url\(|<style|<script|<img", html(build(_busy())))
 
 
@@ -241,10 +252,67 @@ def test_both_copies_say_the_same() -> None:
     said += [part for line in email.board for part in (line.name, line.text)]
     for item in (*email.needs, *email.others):
         said += [item.title, item.status, item.when, item.text, *item.commands]
+        said += [part for entry in item.entries for part in (entry.name, entry.text)]
     assert len(email.needs) + len(email.others) == len(problems(found))
     for part in said:
         assert part in words and part in plain, part
     assert unescape("&lt;img src=x&gt;") in plain
+
+
+ID = "b52403d1-f4aa-11f1-a9c0-01aa75ed71a1"
+
+
+def _gone(source: str, document: str, number: str | None = None) -> MissingDocument:
+    law, language, _ = law_of(source, document)
+    called = named(source, law, number)
+    return MissingDocument(
+        source, document, AT - HOUR, Why.TOO_LARGE, law=law, named=called, language=language
+    )
+
+
+def test_each_document_is_a_link_and_no_id_for_machines_is_to_be_read() -> None:
+    """On 1 January 2027 a mail program made links of ids that end in ".nl", to other sites."""
+    sources = tuple(SourceInfo(key, key) for key in ("eu_cellar", "nl_bwb", "nl_op"))
+    missing = (
+        _gone("eu_cellar", f"{ID}.nl"),
+        _gone("eu_cellar", f"{ID[:-1]}2.de", "32027R0012"),
+        _gone("nl_bwb", "BWBR0030197_2011-07-01_0"),
+        _gone("nl_op", "stcrt-2026-46054"),
+    )
+    closed = run(
+        3,
+        V.QUARANTINED,
+        30,
+        source="nl_op",
+        kind=RunKind.MANUAL,
+        closed=AT - HOUR,
+        closed_why=f"{ID}.nl is not needed",
+    )
+    email = build(facts(closed, missing=missing, sources=sources))
+    page = _Page()
+    page.feed(html(email))
+    links = [attrs["href"] for tag, attrs in page.tags if tag == "a"]
+    assert links == [
+        f"https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=CELLAR:{ID}",
+        "https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=CELEX:32027R0012",
+        "https://wetten.overheid.nl/BWBR0030197",
+        "https://zoek.officielebekendmakingen.nl/stcrt-2026-46054.html",
+    ]
+    plain = text(email)
+    for read in (email.subject, " ".join(page.words), plain):
+        assert not has_id(read)
+    assert "a document without a number is not needed" in plain
+    assert [link for link in links if f"\n  {link}\n" in plain] == links[1:]
+    assert "\n  An EU document without a number: is too large for our reader." in plain
+
+
+def test_an_id_in_the_name_of_an_alert_is_not_to_be_read() -> None:
+    """Anyone can name a rule in Grafana, and its name is a title and a line of the board."""
+    email = build(facts(alerts=(alert(f"lost {ID}", 4),)))
+    (item,) = email.needs + email.others
+    assert "a document without a number" in item.title
+    assert any("a document without a number" in line.text for line in email.board)
+    assert not has_id(text(email)) and not has_id(html(email))
 
 
 def test_the_text_marks_the_board_without_colours() -> None:

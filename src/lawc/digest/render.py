@@ -7,7 +7,7 @@ on 2026-12-31 (docs/daily-email.md section 2).
 
 from html import escape
 
-from lawc.digest.view import Email, Item, Line, State
+from lawc.digest.view import Email, Entry, Item, Line, State
 from lawc.product import PRODUCT
 
 INK, GREY, LINE = "#22211f", "#5d5a53", "#e8e4dc"
@@ -42,6 +42,13 @@ def _board(lines: tuple[Line, ...]) -> str:
     return _table(rows)
 
 
+def _entry(entry: Entry) -> str:
+    name = escape(entry.name)
+    if entry.url:
+        name = f'<a href="{escape(entry.url)}" style="color:{INK};font-weight:600;">{name}</a>'
+    return f'<div style="font-size:14px;margin:4px 0 0;">{name}{escape(entry.text)}</div>'
+
+
 def _item(item: Item, *, last: bool) -> str:
     colour = GREEN if item.status == "Resolved" else RED if item.red else GREY
     parts = [
@@ -49,6 +56,7 @@ def _item(item: Item, *, last: bool) -> str:
         f'</span> <span style="color:{colour};font-weight:600;white-space:nowrap;">'
         f"{escape(item.status)}</span></div>",
         f'<div style="font-size:13px;color:{GREY};">{escape(item.when)}</div>',
+        *(_entry(entry) for entry in item.entries),
     ]
     for words, commands, space in (
         (item.text, item.commands, 0),
@@ -97,6 +105,10 @@ def html(email: Email) -> str:
 
 def _text_item(item: Item) -> str:
     lines = [f"{item.title} [{item.status}]", f"  {item.when}"]
+    for entry in item.entries:
+        lines.append(f"  {entry.name}{entry.text}")
+        if entry.url and entry.shown:
+            lines.append(f"  {entry.url}")
     said = (item.text, *item.commands, item.other_text, *item.others)
     lines += [f"  {line}" for line in said if line]
     return "\n".join(lines)

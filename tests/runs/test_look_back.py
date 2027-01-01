@@ -21,6 +21,10 @@ from sqlalchemy.exc import OperationalError
 from lawc.collectors.base import DocRef, Listed, LookBackBatch
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import ChangeEvent, Expression, Run, RunKind, RunStatus, RunVerdict, Work
+from lawc.digest.collect import collect as read_facts
+from lawc.digest.facts import Alerts, Why
+from lawc.digest.render import text
+from lawc.digest.view import build
 from lawc.fetch import ManualClock
 from lawc.fetch.errors import (
     CallerReplacedError,
@@ -633,6 +637,49 @@ async def test_a_missing_document_of_a_work_that_moved_is_named_and_not_collecte
     assert downloads(toy_api) == ["A"]
     assert (stats["found"], stats["other_work"]) == (1, 1)
     assert stats["other_work_documents"] == ["A@2026-01-01"]
+
+
+async def test_the_daily_email_reads_the_row_of_a_real_run(
+    env: RunEnvironment,
+    toy_api: "ToyApi",
+    older: Older,
+    collect: Collect,
+    source: RegisteredSource,
+) -> None:
+    """Nothing here writes a row by hand: the email once read a count as a list of ids."""
+    toy_api.documents["MOVED"] = toy_api.document("MOVED", aliases={"toy": "MOVED"})
+    for number in range(40):
+        toy_api.add(f"DAY-{number}")
+    older.batches = [["MOVED"]]
+    await collect(kind=RunKind.SCHEDULED)
+    async with env.session_factory.begin() as session:
+        ours = Expression.native_id == "MOVED@2026-01-01"
+        await session.execute(update(Expression).where(ours).values(native_id="MOVED@another"))
+    older.renamed = {"MOVED": "ANOTHER"}
+    older.batches = [["MOVED", "REFUSED", "LOST"]]
+    toy_api.documents["REFUSED"] = b"{"
+    toy_api.add("TODAY")
+    toy_api.statuses |= {"LOST": 404, "TODAY": 404}
+    outcome = await collect(kind=RunKind.SCHEDULED)
+    assert outcome.publish.verdict is RunVerdict.PUBLISHABLE
+    stats = await looked(env, outcome)
+    assert (stats["other_work"], stats["failures"]) == (1, {"parse": 1, "fetch": 1})
+    config = source.config.model_copy(update={"enabled": True})
+    at = datetime.now(UTC)
+    facts = await read_facts(
+        env.session_factory, [replace(source, config=config)], Alerts(), at - timedelta(days=1), at
+    )
+    assert facts.missing_known
+    assert {item.document.partition("@")[0]: (item.why, item.asked) for item in facts.missing} == {
+        "REFUSED": (Why.UNREADABLE, False),
+        "LOST": (Why.NOT_DELIVERED, False),
+        "TODAY": (Why.NOT_DELIVERED, True),
+    }
+    said = text(build(facts))
+    assert "3 documents missing" in said
+    assert "TODAY: was not delivered by the portal. We ask for it again.\n" in said
+    assert "LOST: was not delivered by the portal.\n" in said
+    assert "REFUSED: could not be read. It will not come until" in said
 
 
 # --- the verdict --------------------------------------------------------------------------- #

@@ -11,6 +11,7 @@ from enum import StrEnum
 from lawc.db.models import RunKind
 from lawc.digest.commands import WHERE, on_the_server
 from lawc.digest.facts import AMSTERDAM, Facts, SourceInfo, day_before, day_name
+from lawc.digest.names import without_ids
 from lawc.digest.problems import SERVER, Problem, problems
 from lawc.product import PRODUCT
 
@@ -36,6 +37,17 @@ class Line:
 
 
 @dataclass(frozen=True, slots=True)
+class Entry:
+    """One line about one document. Its name is a link to the portal's page about it."""
+
+    name: str
+    url: str
+    shown: bool
+    """False when the address is not for reading: then only the HTML has it, behind the name."""
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class Item:
     """One problem, in words."""
 
@@ -46,6 +58,8 @@ class Item:
     text: str
     commands: tuple[str, ...]
     """What to type or to open, each to be copied on its own."""
+    entries: tuple[Entry, ...] = ()
+    """The documents it is about, before `text`."""
     other_text: str = ""
     others: tuple[str, ...] = ()
     """The same for when nobody needs the work."""
@@ -112,14 +126,23 @@ def _item(problem: Problem, at: datetime, *, below: bool = False) -> Item:
     if problem.resolved:
         status = "Closed by you" if problem.closed else "Resolved"
     return Item(
-        title=f"{problem.name}: {problem.what}",
+        title=without_ids(f"{problem.name}: {problem.what}"),
         status=status,
         red=problem.needs,
         when=_when(problem, at),
-        text=problem.text,
+        text=without_ids(problem.text),
         commands=tuple(problem.command.splitlines()),
         other_text=problem.other_text if problem.other else "",
         others=tuple(problem.other.splitlines()),
+        entries=tuple(
+            Entry(
+                about.named.name,
+                about.named.url,
+                about.named.shown,
+                f", {about.named.about}: {about.text}" if about.named.about else f": {about.text}",
+            )
+            for about in problem.about
+        ),
     )
 
 
@@ -131,7 +154,7 @@ def _red(found: Sequence[Problem], at: datetime) -> str:
     """The oldest thing that needs the owner, and how many more there are."""
     oldest = min(found, key=lambda problem: problem.began)
     more = f", and {len(found) - 1} more" if len(found) > 1 else ""
-    return f"{_capital(oldest.what)} since {clock(oldest.began, at)}{more}"
+    return f"{_capital(without_ids(oldest.what))} since {clock(oldest.began, at)}{more}"
 
 
 def _source(source: SourceInfo, facts: Facts, found: Iterable[Problem]) -> Line:
@@ -177,7 +200,7 @@ def _server(facts: Facts, found: Iterable[Problem]) -> Line:
     open_ = [problem for problem in found if problem.source is None and not problem.resolved]
     parts = [_red(open_, facts.at)] if open_ else []
     if facts.alerts.gap is not None:
-        parts.append(f"Not known: {facts.alerts.gap}")
+        parts.append(without_ids(f"Not known: {facts.alerts.gap}"))
     if parts:
         red = facts.alerts.gap is not None or any(problem.needs for problem in open_)
         return Line(State.ACT if red else State.NONE, SERVER, ". ".join(parts))
