@@ -32,7 +32,21 @@ The owner picked this layout from two mockups on 2026-12-31. From top to bottom:
    below, as "Unresolved, needs you".
 4. **Problems** (or "Also"): the rest, open ones first.
 
-The email has a plain text copy that says the same. It loads no pictures, fonts or links.
+The email has a plain text copy that says the same. It loads nothing from anywhere.
+
+**A missing document has the name that a person knows:** "Regulation (EC) No 396/2005 (32005R0396)" or
+"Staatscourant 2026, 46054". The name is a link to the portal's own page about it, since we have no page of our
+own. A law is one line, however many versions and languages of it are missing. The line says:
+
+- which version, and in how many languages;
+- why we do not have it: too large for our reader, could not be read, or not delivered by the portal;
+- "It will not come by itself", when the file came and we refused it. The same file is refused again until our
+  reader or the file changes;
+- the date of the newest version that we do have, when it is an older one.
+
+No UUID can be read anywhere in the email. An EU act without a number is called that, and its id is only in the
+address behind the link, which the plain text leaves out. A command that needs such ids has `ID` in their place,
+and the line says where they are. The names are made in `src/lawc/digest/names.py`.
 
 ## 3. The alerts, from Grafana
 
@@ -99,8 +113,11 @@ when it tells that one too.
   command to start another is there, to use when that one has ended.
 - **A source that is not collected daily** never needs the owner for a daily run that failed.
 - **A source that is switched off** has its open runs in the email of the next day only, also one that is held.
-- **Every missing document stays in** until it arrives, in one line per source. Those of which we have an older
-  version have a line of their own. There is no limit in days.
+- **Every missing document stays in** until it arrives. Those of a source are one problem, with a line for each of
+  ten laws and the number of the others. Laws of which we have an older version are a problem of their own: "not
+  up to date". There is no limit in days.
+- **What a backfill could not collect is not in the email.** It reads years at once. The API says for each law
+  which versions are missing ([data model](data-model.md)).
 - **The period starts where the last email that was sent ended,** at least a day ago and at most seven. So a
   problem that came and went on a day without an email is still told. When no sent email is known, it is a day.
   The board always looks at the last day only.
@@ -196,6 +213,7 @@ that it needs the owner. Grafana's part goes back as far as its history.
 - One test checks that everything that needs the owner says what to do.
 - One test lets each alert fire in thousands of made-up days and checks that it is never hidden.
 - One test gives every command to the parser of `lawc`, and compares their shapes with operations §2.
+- One test asks for a name and a link for every source that we collect: a new source needs them in `names.py`.
 - One test compares `RULES` with the files in `deploy/grafana/alerts/`: a new alert rule needs words here.
 - No test can tell whether the email is still clear. So a new source, or a feature that can go wrong in a new
   way, comes with a look at [the preview](#8-see-one-without-sending-it) of a day that has it.

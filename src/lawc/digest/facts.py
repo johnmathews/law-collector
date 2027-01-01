@@ -7,10 +7,12 @@ same, and what came later is in the next one.
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from enum import StrEnum
 from zoneinfo import ZoneInfo
 
 from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.db.models.healer import IncidentState
+from lawc.digest.names import Named
 
 AMSTERDAM = ZoneInfo("Europe/Amsterdam")
 SOME = "ID"
@@ -118,6 +120,21 @@ class MissedRun:
     times: int = 1
 
 
+class Why(StrEnum):
+    """Why a document was not collected."""
+
+    TOO_LARGE = "too large"  # over a limit of ours
+    UNREADABLE = "unreadable"  # the file came, and our reader did not take it
+    NOT_DELIVERED = "not delivered"  # the portal gave no file, or not the right one
+    UNKNOWN = "unknown"
+
+    @property
+    def refused(self) -> bool:
+        """The file came and was not taken. Asking again gives the same answer until our code or
+        the file changes (`lawc.runs.failures.Failure.refused`)."""
+        return self in (Why.TOO_LARGE, Why.UNREADABLE)
+
+
 @dataclass(frozen=True, slots=True)
 class MissingDocument:
     """A document that a published run could not collect."""
@@ -125,13 +142,26 @@ class MissingDocument:
     source: str
     document: str
     since: datetime
-    unread: bool
-    """It was downloaded, and could not be read."""
+    why: Why
     arrived: datetime | None = None
     older: bool = False
     """We have the document, and only a newer version of it failed."""
     failed: datetime | None = None
     """The last time that it failed."""
+    law: str = ""
+    """The id of the law that it is a version of. Empty when it is the document itself."""
+    named: Named | None = None
+    """What a person calls the law."""
+    language: str | None = None
+    version: date | None = None
+    """When this version starts to apply."""
+    ours: date | None = None
+    """The start of the newest version that we have in this language, when that is an older one."""
+
+    @property
+    def behind(self) -> bool:
+        """We have an older version, so what we show is not up to date."""
+        return self.older or self.ours is not None
 
 
 @dataclass(frozen=True, slots=True)

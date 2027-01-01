@@ -1,6 +1,8 @@
 """What the email reads from the tables, as of one moment."""
 
+import io
 import shlex
+import zipfile
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
@@ -11,7 +13,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc import cli
-from lawc.collectors.base import CollectsNamedWorks
+from lawc.collectors.base import CollectsNamedWorks, ParseError
+from lawc.collectors.eu_cellar import _xml, formex, xhtml
 from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.db.models import (
     ChangeEvent,
@@ -23,14 +26,18 @@ from lawc.db.models import (
     RunStatus,
     RunVerdict,
     Source,
+    Tombstone,
+    TombstoneReason,
     Work,
 )
 from lawc.db.models.fetch import FetchHost
 from lawc.db.models.healer import Incident, IncidentState
+from lawc.db.models.missing import MissingReason, MissingVersion
 from lawc.digest.collect import (
     NAMES,
     _again,
     _Routes,
+    _why,
     _work,
     collect,
     missed_runs,
@@ -38,7 +45,7 @@ from lawc.digest.collect import (
     source_infos,
 )
 from lawc.digest.commands import lawc
-from lawc.digest.facts import Alerts, Facts
+from lawc.digest.facts import SOME, Alerts, Facts, Why
 from lawc.digest.problems import problems
 from lawc.digest.view import build
 from lawc.pipeline.publish import release_run
@@ -313,6 +320,7 @@ def test_a_route_that_reads_what_is_in_force_is_asked_for_today() -> None:
     assert _work(row, routes) == "sparql-acts-in-force"
     many = _row(1, works=[str(n) for n in range(11)])
     assert _again(many, ROUTES, AT) == "eu --route dates --works ID"
+    assert _again(_row(1, works=["a", WORK]), ROUTES, AT) == "eu --route dates --works ID"
     assert _work(_row(1, works=["a"]), ROUTES) == "dates, 1 named work"
 
 
@@ -334,7 +342,9 @@ def test_lawc_takes_the_command_that_starts_a_backfill_again(source: RegisteredS
         rows.append(_row(1, key=source.key, route="sparql", window=None, works=[WORK]))
     for row in rows:
         row.window = row.window and days
-        args = cli._parser().parse_args(["backfill", *shlex.split(_again(row, routes, AT))])
+        # The owner puts the works in the place of `SOME`: no UUID is in the email.
+        words = [WORK if word == SOME else word for word in shlex.split(_again(row, routes, AT))]
+        args = cli._parser().parse_args(["backfill", *words])
         window = (args.start, args.end) if args.works is None else None
         chosen = check_arguments(source, RunKind.BACKFILL, None, window, args.route, args.works)
         assert chosen == row.route
@@ -505,10 +515,150 @@ async def test_the_documents_that_published_runs_could_not_collect(
     found = {document.document: document for document in (await _read(sessions, source)).missing}
     assert found.keys() == {"v1", "v2", "v3", "v4", "w9", "old"}
     assert {name for name, document in found.items() if document.older} == {"old"}
-    assert {name for name, document in found.items() if document.unread} == {"v1"}
+    assert {name for name, document in found.items() if document.why is Why.UNREADABLE} == {"v1"}
     assert {document.since for document in found.values()} == {AT - 28.4 * HOUR}
     arrived = {name: document.arrived for name, document in found.items() if document.arrived}
     assert arrived == {"v2": AT - 2 * HOUR}
+
+
+LAW = "consolidated:32005R0396"
+NEW = "b52403d1-f4aa-11f1-a9c0-01aa75ed71a1"
+
+
+async def _add_law(sessions: Sessions, source_id: int, *versions: tuple[str, date]) -> None:
+    async with sessions.begin() as session:
+        await session.merge(RawSnapshot(sha256="a" * 64, blob_key="a", size_bytes=1))
+        work = Work(source_id=source_id, jurisdiction="eu", native_id=LAW, type="x")
+        session.add(work)
+        await session.flush()
+        for number, (language, start) in enumerate(versions):
+            session.add(
+                Expression(
+                    work_id=work.id,
+                    native_id=f"held-{number}.{language}",
+                    language=language,
+                    title=f"{language} {start.year}",
+                    valid_from=start,
+                    source_declared=True,
+                    authoritative=True,
+                    observed_at=AT - 90 * HOUR,
+                    source_url="https://x.test",
+                    retrieved_at=AT - 90 * HOUR,
+                    raw_sha256="a" * 64,
+                    source_format="x",
+                )
+            )
+
+
+async def test_a_missing_version_is_told_with_its_law_and_what_we_have_of_it(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    """The shape of the run of 1 January 2027: one law in more languages, over a limit."""
+    start, languages = "2027-01-29", ("nl", "en", "de")
+    reason = "ParseError: the Formex ZIP member X.xml unpacks to 78450389 bytes, more than 33554432"
+    stats: dict[str, Any] = {
+        "failed_expressions": [[f"{NEW}.{one}", "parse", "d"] for one in languages],
+        "failed_documents": [
+            {
+                "native_id": LAW,
+                "expression_native_id": f"{NEW}.{one}",
+                "stage": "parse",
+                "reason": reason,
+            }
+            for one in languages
+        ],
+        "failed_versions": [
+            [f"{NEW}.{one}", LAW, one, start, "02005R0396-20270129", "not_readable"]
+            for one in languages
+        ],
+    }
+    await _run(sessions, source_id, 4.5, stats=stats, failed_count=3)
+    held = [("nl", date(2006, 2, 22)), ("nl", date(2008, 4, 10)), ("en", date(2008, 4, 10))]
+    # In German we have one that is newer than the missing one.
+    await _add_law(sessions, source_id, *held, ("de", date(2027, 3, 1)))
+    found = {item.language: item for item in (await _read(sessions, source)).missing}
+    assert found.keys() == set(languages)
+    for item in found.values():
+        assert (item.law, item.version, item.why) == (LAW, date(2027, 1, 29), Why.TOO_LARGE)
+        assert item.named is not None and item.named.name == "en 2008"
+    assert found["nl"].ours == found["en"].ours == date(2008, 4, 10)
+    assert found["de"].ours is None and not found["de"].behind
+
+
+async def test_what_the_run_does_not_say_is_in_the_table_of_missing_versions(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    """A document that an unpublished run had listed is known by its id only."""
+    stats = {"unpublished": {"missing": [f"{NEW}.fr"]}}
+    await _run(sessions, source_id, 4.5, stats=stats)
+    async with sessions.begin() as session:
+        session.add(
+            MissingVersion(
+                source_id=source_id,
+                native_id=f"{NEW}.fr",
+                work_native_id=LAW,
+                language="fr",
+                valid_from=date(2027, 1, 29),
+                name="02005R0396-20270129",
+                reason=MissingReason.NOT_COLLECTED,
+            )
+        )
+    (item,) = (await _read(sessions, source)).missing
+    assert (item.law, item.language, item.version) == (LAW, "fr", date(2027, 1, 29))
+    assert item.why is Why.UNKNOWN and item.ours is None
+
+
+async def test_a_withdrawn_version_is_not_one_that_we_have(
+    sessions: Sessions, source: RegisteredSource, source_id: int
+) -> None:
+    versions = [[f"{NEW}.nl", LAW, "nl", "2027-01-29", None, "not_readable"]]
+    stats = {"failed_expressions": [[f"{NEW}.nl", "parse", "d"]], "failed_versions": versions}
+    await _run(sessions, source_id, 4.5, stats=stats, failed_count=1)
+    await _add_law(sessions, source_id, ("nl", date(2006, 2, 22)), ("nl", date(2008, 4, 10)))
+    async with sessions.begin() as session:
+        newest = select(Expression.id).where(Expression.valid_from == date(2008, 4, 10))
+        gone, why = await session.scalar(newest), TombstoneReason.SOURCE_WITHDRAWN
+        session.add(Tombstone(expression_id=gone, reason=why))
+    (item,) = (await _read(sessions, source)).missing
+    assert item.ours == date(2006, 2, 22)
+
+
+def test_the_readers_word_a_file_that_is_too_large_as_the_email_expects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_xml, "MAX_ELEMENTS", 1)
+    monkeypatch.setattr(xhtml, "MAX_BYTES", 1)
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, "w") as packed:
+        packed.writestr("a.xml", "<a/>")
+    monkeypatch.setattr(formex, "MAX_MEMBER_SIZE", 1)
+    for read in (
+        lambda: _xml.check_elements(2, "file"),
+        lambda: xhtml.read_xhtml(b"<html/>"),
+        lambda: formex.FormexZip(body.getvalue()),
+    ):
+        with pytest.raises(ParseError) as error:
+            read()
+        assert _why("parse", f"ParseError: {error.value}") is Why.TOO_LARGE
+
+
+@pytest.mark.parametrize(
+    ("stage", "reason", "why"),
+    [
+        ("parse", "the Formex ZIP member a.xml unpacks to 9 bytes, more than 8", Why.TOO_LARGE),
+        ("parse", "the Formex ZIP member a unpacks to more than 8 bytes", Why.TOO_LARGE),
+        ("parse", "the ZIP member a.tif expands 9 times (1 to 9 bytes), more than 8", "read"),
+        ("parse", "the files include each other more than 4 deep", "read"),
+        ("parse", "", "read"),
+        ("schema_drift", "", "read"),
+        ("too_large", "", Why.TOO_LARGE),
+        ("fetch", "the body is over the 8 bytes limit", Why.TOO_LARGE),
+        ("fetch", "fetch no_content", Why.NOT_DELIVERED),
+        ("hash_mismatch", "", Why.NOT_DELIVERED),
+    ],
+)
+def test_the_stage_and_the_reason_say_why(stage: str, reason: str, why: Why | str) -> None:
+    assert _why(stage, reason) is (Why.UNREADABLE if why == "read" else why)
 
 
 async def test_a_newer_version_that_failed_is_missing_until_we_have_it(
@@ -595,8 +745,7 @@ async def test_a_document_that_came_and_whose_newer_version_failed(
     failed = {"failed_expressions": [["late", "x"]]}
     first = await _run(sessions, source_id, 220.5, stats=failed, failed_count=1)
     await _store(sessions, source_id, "late", AT - 200 * HOUR, first)
-    (came,) = (await _read(sessions, source)).missing
-    assert (came.older, came.arrived) == (False, AT - 200 * HOUR)
+    assert (await _read(sessions, source)).missing == ()  # an email before this one told it
     await _run(sessions, source_id, 4.5, stats=failed, failed_count=1)
     (document,) = (await _read(sessions, source)).missing
     assert (document.older, document.arrived) == (True, None)

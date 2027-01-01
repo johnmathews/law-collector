@@ -28,7 +28,7 @@ from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from lawc.db.models import RunKind, RunStatus, RunVerdict
 from lawc.db.models.healer import IncidentState
@@ -44,9 +44,11 @@ from lawc.digest.facts import (
     MissingDocument,
     RunFact,
     SourceInfo,
+    Why,
     day_before,
     day_name,
 )
+from lawc.digest.names import Named, named
 from lawc.health.causes import (
     APPLY,
     CORRECTION,
@@ -66,12 +68,21 @@ Its time is that of its start, and an email made before its end still says that 
 the next one tells it when it may have been going on then, which can be twice. A slower release is
 told in neither, nor is one that changed nothing: the tables have no time for that one."""
 NAMED = 3
-"""So many missing documents are named; the others are counted."""
-MAX_ID = 80
+"""So many runs of one kind are named; the others are counted."""
+LAWS = 10
+"""So many laws with a missing document have a line; the others are counted."""
 _ALWAYS = datetime(9000, 1, 1, tzinfo=UTC)
 _NEVER = datetime(1000, 1, 1, tzinfo=UTC)
 
 _NUMBERS = re.compile(r"(?:health checks failed: )?(\d+) of (\d+) ")
+
+
+@dataclass(frozen=True, slots=True)
+class About:
+    """One line about one law or document: its name, which is a link, and what we say of it."""
+
+    named: Named
+    text: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +99,8 @@ class Problem:
     text: str = ""
     command: str = ""
     """What to type or to open. Of some commands each is a line."""
+    about: tuple[About, ...] = ()
+    """The documents it is about, before `text`."""
     source: str | None = None
     runs: frozenset[int] = field(default_factory=frozenset)
     verdict: RunVerdict | None = None
@@ -787,24 +800,32 @@ def _missed(missed: MissedRun, names: dict[str, str], *, going: bool) -> Problem
 
 def _documents(facts: Facts, names: dict[str, str]) -> list[Problem]:
     """The missing documents of a source are one problem, those of which we have an older version
-    another, and those that came a third."""
+    another, and those that came a third. In it each law is one line, whatever number of versions
+    and languages of it are missing."""
     groups: defaultdict[tuple[str, bool, bool], list[MissingDocument]] = defaultdict(list)
     for document in facts.missing:
         if document.arrived is None or document.arrived > facts.since:
-            groups[document.source, document.arrived is None, document.older].append(document)
+            groups[document.source, document.arrived is None, document.behind].append(document)
     found: list[Problem] = []
-    for (source, gone, older), documents in groups.items():
-        count = len(documents)
+    for (source, gone, behind), documents in groups.items():
+        laws: defaultdict[str, list[MissingDocument]] = defaultdict(list)
+        for document in sorted(documents, key=lambda document: document.since, reverse=True):
+            laws[document.law or document.document].append(document)
+        count = len(laws)
         some = "1 document" if count == 1 else f"{count:,} documents"
         arrivals = [document.arrived for document in documents if document.arrived]
         failed = max(document.failed or document.since for document in documents)
+        rest = [f"And {count - LAWS:,} more."] if count > LAWS else []
+        if gone and not behind:
+            rest.append("The rest is published.")
         found.append(
             Problem(
                 name=names[source],
-                what=f"{some} not up to date" if older else f"{some} missing",
+                what=f"{some} not up to date" if behind else f"{some} missing",
                 began=min(document.since for document in documents),
                 ended=None if gone else max(arrivals),
-                text=_which(documents, gone=gone, older=older),
+                about=tuple(_law(law, laws[law]) for law in list(laws)[:LAWS]),
+                text=" ".join(rest),
                 source=source,
                 daily=False,
                 says={"published without documents": failed},
@@ -813,25 +834,54 @@ def _documents(facts: Facts, names: dict[str, str]) -> list[Problem]:
     return found
 
 
-def _which(documents: list[MissingDocument], *, gone: bool, older: bool) -> str:
-    """The documents by name, the newest first."""
-    newest = sorted(documents, key=lambda document: document.since, reverse=True)
-    ids = [_short(document.document) for document in newest[:NAMED]]
-    if len(newest) > NAMED:
-        ids.append(f"{len(newest) - NAMED:,} more")
-    said = _and(ids)
-    version = "the newest version of " if older else ""
-    if not gone:
-        return f"We have {version}{said} now."
-    verb = "read" if all(document.unread for document in documents) else "collected"
-    if older:
-        return f"The newest version of {said} could not be {verb}. We still have an older one."
-    return f"{said} could not be {verb}. The rest is published."
+_LANGUAGES = {"nl": "Dutch", "en": "English", "de": "German", "fr": "French"}
+_SAID = {
+    Why.TOO_LARGE: ("is too large for our reader", "are too large for our reader"),
+    Why.UNREADABLE: ("could not be read",) * 2,
+    Why.NOT_DELIVERED: ("was not delivered by the portal", "were not delivered by the portal"),
+    Why.UNKNOWN: ("could not be collected",) * 2,
+}
 
 
-def _short(document: str) -> str:
-    plain = "".join(char if char.isprintable() else " " for char in document)
-    return plain if len(plain) <= MAX_ID else f"{plain[: MAX_ID - 1]}…"
+def _day(day: date) -> str:
+    return f"{day.day} {day:%B %Y}"
+
+
+def _law(law: str, documents: list[MissingDocument]) -> About:
+    """One law, and everything that we miss of it or got of it."""
+    first = documents[0]
+    called = first.named or named(first.source, law)
+    which, several = _which(documents)
+    if first.arrived is not None:
+        return About(called, f"we have {which or 'it'} now.")
+    reasons = {document.why for document in documents}
+    refused = all(why.refused for why in reasons)
+    why = first.why if len(reasons) == 1 else Why.UNREADABLE if refused else Why.UNKNOWN
+    said = [f"{which} {_SAID[why][several]}.".strip()]
+    if refused:
+        said.append(
+            "They will not come by themselves." if several else "It will not come by itself."
+        )
+    if ours := [document.ours for document in documents if document.ours is not None]:
+        # Of more languages the oldest: no reader has a text that is older than this.
+        said.append(f"The newest version that we have is of {_day(min(ours))}.")
+    elif first.older:
+        said.append("We still have an older version.")
+    return About(called, " ".join(said))
+
+
+def _which(documents: list[MissingDocument]) -> tuple[str, bool]:
+    """Which versions of a law, in which languages, and whether they are more than one."""
+    dates = sorted({document.version for document in documents if document.version is not None})
+    languages = sorted({document.language for document in documents if document.language})
+    spoken = f" in {len(languages)} languages" if len(languages) > 1 else ""
+    if len(languages) == 1 and (language := _LANGUAGES.get(languages[0])):
+        spoken = f" in {language}"
+    if len(dates) > 1:
+        return f"{len(dates):,} versions{spoken}, the newest of {_day(dates[-1])},", True
+    if dates:
+        return f"the version of {_day(dates[0])}{spoken}", False
+    return f"the newest version{spoken}" if documents[0].older else "", False
 
 
 @dataclass(frozen=True, slots=True)
