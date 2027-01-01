@@ -166,6 +166,20 @@ async def test_a_missing_key_stops_before_any_request_and_says_what_to_do(
     assert portals.calls == []
 
 
+async def test_a_key_goes_to_no_other_host_than_its_own_whatever_the_policy_says(
+    portals: "Portals", policy: MakePolicy
+) -> None:
+    """`source.toml` is data that a repair can change. Which portal gets a key is in the code."""
+    elsewhere = {"collect.example.org": policy(bearer_setting=SETTING)}
+    with pytest.raises(PortalKeyError) as caught:
+        portals.fetcher(elsewhere, with_key(KEY))
+    assert str(caught.value) == (
+        f"no request went to collect.example.org: {VARIABLE} holds the key of another portal. If "
+        "the portal has moved, a person adds its new address to PORTAL_KEYS in lawc/config.py"
+    )
+    assert portals.calls == []
+
+
 async def test_a_fetcher_without_such_a_host_needs_no_key(
     portals: "Portals", policy: MakePolicy
 ) -> None:
@@ -288,6 +302,39 @@ async def test_a_good_answer_with_the_key_in_it_is_not_stored(
     )
     assert portals.store.writes == 0
     assert not holds_the_key(result, result.body)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "utf-16-le", "utf-16-be"])
+@pytest.mark.parametrize(
+    "written",
+    [
+        KEY,
+        quote(KEY, safe=""),
+        KEY.replace("/", "\\/"),
+        KEY.replace("+", "\\u002b").replace("=", "\\u003D").replace("/", "\\u002F"),
+    ],
+)
+async def test_the_key_is_found_however_an_answer_writes_it(
+    portals: "Portals", hosts: dict[str, HostPolicy], encoding: str, written: str
+) -> None:
+    """As JSON may escape it, and in UTF-16, which the classification reads too."""
+    page = f'{{"token": "{written}", "kept": 1}}'.encode(encoding)
+    title = f"<html><title>Refused: {written}</title></html>".encode(encoding)
+    kind = {"content-type": f"text/html; charset={encoding}"}
+    portals.answers = [
+        httpx2.Response(200, content=page),
+        httpx2.Response(200, content=title, headers=kind),
+    ]
+    async with portals.fetcher(hosts, with_key(KEY)) as fetcher:
+        good, web = await fetcher.fetch(URL), await fetcher.fetch(URL)
+    assert good.reason == "HTTP 200: the answer holds our key, so it is not stored"
+    assert portals.store.writes == 0
+    assert "web page" in web.reason
+    for result in (good, web):
+        assert result.body is not None
+        body = result.body.decode(encoding)
+        assert HIDDEN in body
+        assert not holds_the_key(result.reason, body)
 
 
 async def test_a_cookie_with_the_key_in_it_goes_to_no_other_host(

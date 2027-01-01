@@ -95,7 +95,9 @@ Pace, retries, outcomes, the size limit, metrics and storage are those of a GET.
 A portal can ask for a key: `Authorization: Bearer <key>`. `source.toml` names the setting that holds it,
 never the key: `bearer_setting = "uk_fca_handbook_api_key"` under the host. Only the names in
 `lawc.config.PORTAL_KEYS` are accepted, so that no source can send the password of another system. A wrong
-name is refused when the file is loaded. `lawc.fetch.keys` reads the key:
+name is refused when the file is loaded. `PORTAL_KEYS` also lists the hosts that may get each key. Any other host
+stops the run before its first request, so a change in `source.toml` alone never sends a key somewhere else.
+`lawc.fetch.keys` reads the key:
 
 - **Spaces and line ends around the key are removed.** A key that is missing, shorter than 8 signs, or has a
   sign that no bearer key can have (RFC 6750: letters, digits and `-._~+/=`) gives a `PortalKeyError` when
@@ -109,8 +111,8 @@ name is refused when the file is loaded. `lawc.fetch.keys` reads the key:
 - **A portal that sends the key back,** for example in an error page, gets it no further. In the answer's headers, its
   body and every reason, `[key hidden]` stands in its place. An answer that would be stored is an `error`
   instead, a redirect to an address with the key in it is not followed, and a cookie with the key in it is
-  dropped. The key is recognised as it was sent and percent-encoded. A part of it, or another encoding, is
-  not.
+  dropped. The key is recognised as it was sent, percent-encoded and as JSON may escape it, in UTF-8 and
+  UTF-16. A part of it, or another encoding, is not.
 - **The log never shows it.** httpcore2 writes every header of an answer at DEBUG, so the log's formatter also puts
   `[key hidden]` in place of each key that this process has read (`lawc.logging.hide_in_logs`).
 - **Its end is known beforehand when it is a JWT.** Only `exp` is read, without a check of the signature. The

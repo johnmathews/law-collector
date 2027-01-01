@@ -669,7 +669,7 @@ async def test_a_portals_key_is_in_no_file_of_a_bundle(
     assert any(b"bearer_setting" in file.read_bytes() for file in files), "the setting's name is"
     assert [file for file in files if b"MADE-UP" in file.read_bytes()] == []
     # And the gate that starts the agent's containers has no such setting to give them.
-    assert PORTAL_KEYS.isdisjoint(GateSettings.model_fields)
+    assert PORTAL_KEYS.keys().isdisjoint(GateSettings.model_fields)
 
 
 async def test_the_builder_checks_its_inputs(toy: RegisteredSource, tmp_path: Path) -> None:

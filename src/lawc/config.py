@@ -28,8 +28,10 @@ LOCAL_S3_SECRET_ACCESS_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef01
 # LAWC_ENV=local set explicitly signs with it (`lawc.webhooks.signing.signing_key_refusal`).
 LOCAL_WEBHOOK_SIGNING_KEY = "whsk_xuVdLwDaAGNh9HOM53tDkGhlnN6Je857b1qQ4kw7bb4="
 # The settings that a `source.toml` may name as a host's `bearer_setting`: each holds the key of
-# one portal. No other secret is among them, so no source can send one to a portal.
-PORTAL_KEYS: Final = frozenset({"uk_fca_handbook_api_key"})
+# one portal. No other secret is among them, so no source can send one to a portal. The hosts
+# that may get the key are here and not only in `source.toml`, which a repair can change. A key
+# without a host goes nowhere.
+PORTAL_KEYS: Final[dict[str, frozenset[str]]] = {"uk_fca_handbook_api_key": frozenset()}
 _WEBHOOK_KEY_PATTERN = re.compile(r"^whsk_[A-Za-z0-9+/]{43}=$")
 # An origin as a browser sends it: scheme, host and an optional port, nothing else.
 _ORIGIN_PATTERN = re.compile(r"^https?://[a-z0-9.-]+(:[0-9]{1,5})?$")

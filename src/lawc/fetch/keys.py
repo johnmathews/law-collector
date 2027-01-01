@@ -15,7 +15,7 @@ from typing import Final, Self
 
 from pydantic import SecretStr
 
-from lawc.config import Settings
+from lawc.config import PORTAL_KEYS, Settings
 from lawc.fetch.errors import PortalKeyError
 from lawc.fetch.policy import HostPolicy
 from lawc.logging import HIDDEN, hide_in_logs
@@ -24,6 +24,25 @@ SHORTEST = 8
 """A shorter text is no key. Hiding one would also black out parts of ordinary words."""
 _TOKEN = re.compile(r"[A-Za-z0-9\-._~+/]+=*")
 """RFC 6750's form of a bearer token. Any other sign would break or split the header."""
+_ENCODINGS = ("utf-8", "utf-16-le", "utf-16-be")
+"""Those that a page is read in (`lawc.fetch.classify`): the key is looked for in each."""
+
+
+def _written(key: str, encoding: str) -> bytes:
+    """A pattern for the ways an answer can write the key: as it is, percent-encoded as in a
+    link, or escaped as JSON may."""
+
+    def sign(text: str) -> bytes:
+        return re.escape(text.encode(encoding))
+
+    def ways(char: str) -> bytes:
+        if char.isalnum():
+            return sign(char)
+        code = ord(char)
+        coded = (sign(f"%{code:02x}"), sign(f"\\u{code:04x}"))
+        return b"(?:%b|%b|(?i:%b|%b))" % (sign(char), sign(f"\\{char}"), *coded)
+
+    return b"".join(ways(char) for char in key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,17 +53,15 @@ class PortalKey:
     """The environment variable that holds it, for messages."""
     secret: SecretStr
     _shown: re.Pattern[str] = field(repr=False, compare=False)
-    _shown_in_bytes: re.Pattern[bytes] = field(repr=False, compare=False)
+    _shown_in_bytes: Mapping[str, re.Pattern[bytes]] = field(repr=False, compare=False)
+    """A pattern for each of `_ENCODINGS`."""
 
     @classmethod
     def of(cls, setting: str, key: str) -> Self:
         """`key` must match `_TOKEN`."""
-        # A portal can also show it percent-encoded, in a link or an address.
-        form = "".join(
-            sign if sign.isalnum() else f"(?:{re.escape(sign)}|%(?i:{ord(sign):02x}))"
-            for sign in key
-        )
-        return cls(setting, SecretStr(key), re.compile(form), re.compile(form.encode()))
+        in_bytes = {encoding: re.compile(_written(key, encoding)) for encoding in _ENCODINGS}
+        in_text = re.compile(_written(key, "utf-8").decode())
+        return cls(setting, SecretStr(key), in_text, in_bytes)
 
     @property
     def header(self) -> str:
@@ -55,13 +72,15 @@ class PortalKey:
         return key_end(self.secret.get_secret_value())
 
     def is_in(self, body: bytes) -> bool:
-        return self._shown_in_bytes.search(body) is not None
+        return any(shown.search(body) is not None for shown in self._shown_in_bytes.values())
 
     def hidden_in(self, text: str) -> str:
         return self._shown.sub(HIDDEN, text)
 
     def hidden_in_bytes(self, body: bytes) -> bytes:
-        return self._shown_in_bytes.sub(HIDDEN.encode(), body)
+        for encoding, shown in self._shown_in_bytes.items():
+            body = shown.sub(HIDDEN.encode(encoding), body)
+        return body
 
     def hide_in_logs(self) -> None:
         hide_in_logs(self._shown)
@@ -71,9 +90,16 @@ def portal_key(host: str, setting: str, settings: Settings) -> PortalKey:
     """`host`'s key from the setting that its policy names, without the spaces and line ends
     around it. From here on this process's log hides it.
 
-    Raises PortalKeyError when there is none, or when its text cannot be a key. The reason names
-    the setting, and says nothing about the text that a reader could guess the key from."""
+    Raises PortalKeyError when the key is another portal's, when there is none, or when its text
+    cannot be a key. The reason names the setting, and says nothing about the text that a reader
+    could guess the key from."""
     variable = f"LAWC_{setting.upper()}"
+    if host not in PORTAL_KEYS[setting]:
+        msg = (
+            f"no request went to {host}: {variable} holds the key of another portal. If the portal "
+            "has moved, a person adds its new address to PORTAL_KEYS in lawc/config.py"
+        )
+        raise PortalKeyError(host, msg)
     value: SecretStr = getattr(settings, setting)
     key = value.get_secret_value().strip()
     if not key:
