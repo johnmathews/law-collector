@@ -44,8 +44,18 @@ HEALER_TABLES = {"agent_session"}
 WEBHOOK_TABLES = {"watch", "webhook_delivery", "webhook_attempt", "webhook_dispatch_state"}
 # Migration 0007 adds the healer's incidents (W12).
 INCIDENT_TABLES = {"incident"}
+# Migration 0011 (W69): the repair agent's steps.
+AGENT_RECORD_TABLES = {"agent_step"}
+# Migration 0009 adds the pace of each portal and the record of its answers (W61).
+FETCH_PACE_TABLES = {"fetch_host", "fetch_host_event", "fetch_slot", "fetch_issue"}
 # Migration 0008 adds accounts, their web sessions and sign-in attempts (W17).
 ACCOUNT_TABLES = {"account", "account_session", "login_attempt"}
+# Migration 0012 (W75): versions that we know of and do not have.
+MISSING_TABLES = {"missing_version"}
+# Migration 0013 (W88): texts that do not say the same as their file.
+TEXT_CHECK_TABLES = {"text_check"}
+# Migration 0014 (W4): the answers of the runs that only keep daily copies.
+FETCH_COPY_TABLES = {"fetch_copy"}
 M1_FUNCTIONS = {
     "lawc_append_only",
     "lawc_change_event_serialize",
@@ -110,7 +120,9 @@ def test_offline_sql_creates_the_extension_and_every_table(
     sql = config.output_buffer.getvalue()
     assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
     tables = M1_TABLES | STAGING_TABLES | API_TABLES | HEALER_TABLES | WEBHOOK_TABLES
-    for table in tables | INCIDENT_TABLES | ACCOUNT_TABLES:
+    tables |= INCIDENT_TABLES | ACCOUNT_TABLES | FETCH_PACE_TABLES | AGENT_RECORD_TABLES
+    tables |= MISSING_TABLES | TEXT_CHECK_TABLES | FETCH_COPY_TABLES
+    for table in tables:
         assert f"CREATE TABLE {table} " in sql, table
 
 
@@ -124,7 +136,9 @@ def test_upgrade_downgrade_upgrade(
     # Migration 0002 adds procrastinate's queue tables (W5), 0003 the staging table (W6),
     # 0004 the API's keys and usage (W13), 0005 the agent's budget record (W11), 0006
     # watches and webhook deliveries (W15), 0007 the healer's incidents (W12), 0008
-    # accounts (W17).
+    # accounts (W17), 0009 the pace of each portal (W61), 0011 the agent's steps (W69),
+    # 0012 the versions we do not have (W75), 0013 the texts that differ (W88),
+    # 0014 the daily copies (W4).
     assert upgraded["tables"] == (
         M1_TABLES
         | QUEUE_TABLES
@@ -134,6 +148,11 @@ def test_upgrade_downgrade_upgrade(
         | WEBHOOK_TABLES
         | INCIDENT_TABLES
         | ACCOUNT_TABLES
+        | FETCH_PACE_TABLES
+        | AGENT_RECORD_TABLES
+        | MISSING_TABLES
+        | TEXT_CHECK_TABLES
+        | FETCH_COPY_TABLES
         | {"alembic_version"}
     )
     assert "vector" in upgraded["extensions"]
@@ -446,6 +465,76 @@ def test_0006_gives_each_watch_its_fairness_state(
     assert "(watch_id, id)" in index and "WHERE" in index and "'pending'" in index
     command.downgrade(config, "0005")
     assert not _schema(empty_database_url)["tables"] & WEBHOOK_TABLES
+
+
+def test_0011_keeps_the_sessions_of_before_and_their_money(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "0010")
+    engine = create_engine(_sync_url(empty_database_url), poolclass=NullPool)
+    money = text("SELECT status, spent_usd FROM agent_session WHERE session_key = 'before'")
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO agent_session (session_key, source_key, model, month, status, "
+                    "monthly_cap_usd, session_cap_usd, reserved_usd, spent_usd, started_at, "
+                    "finished_at) VALUES ('before', 'nl_bwb', 'm', '2026-12-01', 'finished', "
+                    "50, 5, 5, 1.25, now(), now())"
+                )
+            )
+        command.upgrade(config, "0011")
+        with engine.begin() as conn:
+            row = conn.execute(
+                text("SELECT ended, attempt, steps, steps_missing, spent_is_cap FROM agent_session")
+            ).one()
+            assert tuple(row) == (None, None, 0, 0, False)
+            conn.execute(
+                text(
+                    "INSERT INTO agent_step (session_id, nth, at, content) "
+                    "SELECT id, 1, now(), '{}' FROM agent_session"
+                )
+            )
+        command.downgrade(config, "0010")
+        assert not _schema(empty_database_url)["tables"] & AGENT_RECORD_TABLES
+        with engine.connect() as conn:
+            assert [str(value) for value in conn.execute(money).one()] == ["finished", "1.250000"]
+        command.upgrade(config, "0011")
+        assert _schema(empty_database_url)["tables"] >= AGENT_RECORD_TABLES
+    finally:
+        engine.dispose()
+
+
+def test_0014_downgrades_to_0013_and_back(
+    empty_database_url: str, make_alembic_config: Callable[[str], Config]
+) -> None:
+    """The table goes, and the files that the copies name keep their rows."""
+    config = make_alembic_config(empty_database_url)
+    command.upgrade(config, "head")
+    engine = create_engine(empty_database_url)
+    fill = (
+        "INSERT INTO source (key, name, jurisdiction) VALUES ('s', 's', 'XX')",
+        "INSERT INTO run (source_id, kind) SELECT id, 'scheduled' FROM source",
+        "INSERT INTO raw_snapshot (sha256, blob_key, size_bytes) VALUES (repeat('a', 64), 'k', 1)",
+        "INSERT INTO fetch_copy (run_id, source_id, fetched_at, status, outcome, request_key, "
+        "raw_sha256) SELECT id, source_id, now(), 200, 'ok', 'https://x.test/', repeat('a', 64) "
+        "FROM run",
+    )
+    try:
+        with engine.begin() as conn:
+            for statement in fill:
+                conn.execute(text(statement))
+            stored = conn.execute(text("SELECT request_hash::text FROM fetch_copy")).scalar_one()
+        assert stored.replace("-", "") == "4f793e245209fd3c03ca92eee59bb89d"  # md5 of the key
+        command.downgrade(config, "0013")
+        assert not _schema(empty_database_url)["tables"] & FETCH_COPY_TABLES
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT count(*) FROM raw_snapshot")).scalar_one() == 1
+        command.upgrade(config, "0014")
+        assert _schema(empty_database_url)["tables"] >= FETCH_COPY_TABLES
+    finally:
+        engine.dispose()
 
 
 def _diff(connection: Connection, metadata: MetaData) -> list[object]:

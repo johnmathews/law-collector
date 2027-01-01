@@ -1,0 +1,194 @@
+<OfficielePublicatie schemaversie="1.2.0" xmlns="https://standaarden.overheid.nl/lvbb/stop/uitlevering/">
+  <ExpressionIdentificatie xmlns="https://standaarden.overheid.nl/stop/imop/data/">
+    <FRBRWork>/akn/nl/officialGazette/stcrt/2026/45465</FRBRWork>
+    <FRBRExpression>/akn/nl/officialGazette/stcrt/2026/45465/nld@2026-12-17;1</FRBRExpression>
+    <soortWork>/join/id/stop/work_015</soortWork>
+  </ExpressionIdentificatie>
+  <OfficielePublicatieVersieMetadata xmlns="https://standaarden.overheid.nl/stop/imop/data/">
+    <gepubliceerdOp>2026-12-17</gepubliceerdOp>
+  </OfficielePublicatieVersieMetadata>
+  <OfficielePublicatieMetadata xmlns="https://standaarden.overheid.nl/stop/imop/data/">
+    <heeftCiteertitelInformatie>
+      <CiteertitelInformatie>
+	<citeertitel>Ontwerp-Projectbesluit KRW IJssel, maatregelen Fraterwaard</citeertitel>
+	<isOfficieel>false</isOfficieel>
+      </CiteertitelInformatie>
+    </heeftCiteertitelInformatie>
+    <eindverantwoordelijke>/tooi/id/ministerie/mnre1130</eindverantwoordelijke>
+    <informatieobjectRefs>
+      <informatieobjectRef>/join/id/regdata/mnre1130/2026/pb_KRW_Fraterwaard_projectgebied/nld@2026-08-28</informatieobjectRef>
+    </informatieobjectRefs>
+    <jaargang>2026</jaargang>
+    <maker>/tooi/id/ministerie/mnre1130</maker>
+    <officieleTitel>Ontwerp-Projectbesluit KRW IJssel, maatregelen Fraterwaard  </officieleTitel>
+    <onderwerpen>
+      <onderwerp>/tooi/def/concept/c_9af4b880</onderwerp>
+    </onderwerpen>
+    <publicatieIdentifier>stcrt-2026-45465</publicatieIdentifier>
+    <publicatienaam>Staatscourant 2026, 45465</publicatienaam>
+    <publicatieblad>/tooi/def/concept/c_0670bae1</publicatieblad>
+    <publicatienummer>45465</publicatienummer>
+    <publiceert>/akn/nl/bill/mnre1130/2026/000051/nld@2026-12-17</publiceert>
+    <soortProcedure>/join/id/stop/proceduretype_ontwerp</soortProcedure>
+    <rechtsgebieden>
+      <rechtsgebied>/tooi/def/concept/c_638d8062</rechtsgebied>
+    </rechtsgebieden>
+    <uitgever>/tooi/id/ministerie/mnre1034</uitgever>
+    <soortPublicatie>/join/id/stop/soortpublicatie_001</soortPublicatie>
+  </OfficielePublicatieMetadata>
+  <OfficielePublicatie xmlns="https://standaarden.overheid.nl/stop/imop/tekst/">
+    <Staatscourant>
+      <Bladaanduiding>
+	<Titelregel>Staatscourant</Titelregel>
+	<Titelregel>Officiële uitgave van het Koninkrijk der Nederlanden sinds 1814.</Titelregel>
+      </Bladaanduiding>
+      <BesluitCompact>
+	<RegelingOpschrift eId="longTitle" wId="longTitle">
+	  <Al>Ontwerp-Projectbesluit KRW IJssel, maatregelen Fraterwaard  </Al>
+	</RegelingOpschrift>
+	<Aanhef eId="formula_1" wId="formula_1">
+	  <Al>De Minister van Infrastructuur en Waterstaat,  </Al>
+	  <Al>Besluit:</Al>
+	</Aanhef>
+	<Lichaam eId="body" wId="body">
+	  <WijzigArtikel eId="art_1" wId="mnre1130_1-0__art_1">
+	    <Kop>
+	      <Label>Artikel</Label>
+	      <Nummer>1</Nummer>
+	    </Kop>
+	    <Wat>Op grond van artikel 5.44, eerste lid van de Omgevingswet wordt het Projectbesluit KRW IJssel, maatregelen Fraterwaard vastgesteld, zoals deze in <IntRef ref="cmp_1" scope="WijzigBijlage">Bijlage 1</IntRef> is opgenomen inclusief de daarbij behorende bijlagen I tot en met VII.</Wat>
+	  </WijzigArtikel>
+	  <Artikel eId="art_2" wId="mnre1130_1-0__art_2">
+	    <Kop>
+	      <Label>Artikel</Label>
+	      <Nummer>2</Nummer>
+	    </Kop>
+	    <Inhoud>
+	      <Al>Het projectbesluit treedt in werking 4 weken na de dag van bekendmaking. </Al>
+	    </Inhoud>
+	  </Artikel>
+	</Lichaam>
+	<Sluiting eId="formula_2" wId="formula_2">
+	  <Al>Aldus besloten op [datum],</Al>
+	  <Al>De Minister van Infrastructuur en Waterstaat</Al>
+	  <Al>Namens deze de (waarnemend) hoofdingenieur-directeur Rijkswaterstaat Oost-Nederland,</Al>
+	  <Al>Mevrouw mr. X. Voorbeeld</Al>
+	</Sluiting>
+	<WijzigBijlage eId="cmp_1" wId="mnre1130_1-0__cmp_1">
+	  <Kop>
+	    <Label>Bijlage</Label>
+	    <Nummer>1</Nummer>
+	    <Opschrift> Artikel 1</Opschrift>
+	  </Kop>
+	  <RegelingVrijetekst componentnaam="regeling" wordt="/akn/nl/act/mnre1130/2026/000051/nld@2026-12-17">
+	    <RegelingOpschrift eId="longTitle" wId="longTitle">
+	      <Al>Ontwerp-Projectbesluit KRW IJssel, maatregelen Fraterwaard  </Al>
+	    </RegelingOpschrift>
+	    <Lichaam eId="body" wId="body">
+	      <Divisie eId="div_1" wId="mnre1130_1-0__div_1">
+		<Kop>
+		  <Nummer>1.</Nummer>
+		  <Opschrift>Projectbesluit en projectgebied</Opschrift>
+		</Kop>
+		<Divisietekst eId="div_1__content_1" wId="mnre1130_1-0__div_1__content_1">
+		  <Inhoud>
+		    <Al>Het projectbesluit KRW IJssel, maatregelen Fraterwaard ziet toe op de uitvoering van de KRW maatregelen binnen de Fraterwaard, te weten het aanleggen van een meestromende nevengeul met een lengte van 1.100 meter en het aanleggen van een strang met een lengte van 1.220 meter. Het <IntIoRef eId="div_1__content_1__ref_o_1" wId="mnre1130_1-0__div_1__content_1__ref_o_1" ref="mnre1130_1-0__cmp_I__content_o_1__list_o_1__item_o_1__ref_o_1">projectgebied</IntIoRef> is gesitueerd langs de IJssel, tussen rivierkilometer 903 en 905, in de gemeente Doesburg.</Al>
+		    <Al>Bijlage I bevat de geometrische informatie van het <IntIoRef eId="div_1__content_1__ref_o_2" wId="mnre1130_1-0__div_1__content_1__ref_o_2" ref="mnre1130_1-0__cmp_I__content_o_1__list_o_1__item_o_1__ref_o_1">projectgebied</IntIoRef> waarop dit projectbesluit betrekking heeft.</Al>
+		  </Inhoud>
+		</Divisietekst>
+		<Divisie eId="div_1__div_1" wId="mnre1130_1-0__div_1__div_1">
+		  <Kop>
+		    <Nummer>1.1</Nummer>
+		    <Opschrift>Beschrijving KRW-maatregelen</Opschrift>
+		  </Kop>
+		  <Divisietekst eId="div_1__div_1__content_1" wId="mnre1130_1-0__div_1__div_1__content_1">
+		    <Inhoud>
+		      <Al>Door de aanleg van de KRW-maatregelen zal de ligging, vorm, afmeting en constructie van de rivier en de uiterwaard (het waterstaatswerk) wijzigen. Van de beschreven maatregelen zijn in bijlagen II t/m V ontwerptekeningen (op de legenda aangeduid als: overzichtstekeningen) en dwarsdoorprofielen opgenomen.</Al>
+		    </Inhoud>
+		  </Divisietekst>
+		  <Divisietekst eId="div_1__div_1__content_3" wId="mnre1130_1-0__div_1__div_1__content_3">
+		    <Kop>
+		      <Nummer>1.1.2</Nummer>
+		      <Opschrift>Realiseren van een strang</Opschrift>
+		    </Kop>
+		    <Inhoud>
+		      <Al>Deze maatregel omvat op hoofdlijnen de uitvoering van de volgende werkzaamheden:</Al>
+		      <Lijst eId="div_1__div_1__content_3__list_o_1" wId="mnre1130_1-0__div_1__div_1__content_3__list_o_1" type="ongemarkeerd">
+			<Li eId="div_1__div_1__content_3__list_o_1__item_1" wId="mnre1130_1-0__div_1__div_1__content_3__list_o_1__item_1">
+			  <Al><strong>Aanleg van een instroomopening. </strong>De strang is bereikbaar via een automatisch regelbaar inlaatwerk in de zomerkade, bestaande uit een duiker.</Al>
+			</Li>
+			<Li eId="div_1__div_1__content_3__list_o_1__item_2" wId="mnre1130_1-0__div_1__div_1__content_3__list_o_1__item_2">
+			  <Al><strong>Aanleg van een strang. </strong>Er wordt een strang (eenzijdig aangetakte watergang) gegraven.</Al>
+			</Li>
+			<Li eId="div_1__div_1__content_3__list_o_1__item_3" wId="mnre1130_1-0__div_1__div_1__content_3__list_o_1__item_3">
+			  <Al><strong>Aanpassing van poelen. </strong>De bestaande poelen worden geïntegreerd in de strang.</Al>
+			</Li>
+			<Li eId="div_1__div_1__content_3__list_o_1__item_4" wId="mnre1130_1-0__div_1__div_1__content_3__list_o_1__item_4">
+			  <Al><strong>Aanbrengen van rivierhout. </strong>In de strang zal een splitsing worden aangebracht in een noordelijke en zuidelijke aftakking. Op de plek waar de strang splitst wordt rivierhout aangebracht in het talud.</Al>
+			</Li>
+		      </Lijst>
+		      <Al>De werkzaamheden worden uitgevoerd volgens de in bijlagen II t/m V weergegeven ontwerptekeningen.</Al>
+		    </Inhoud>
+		  </Divisietekst>
+		</Divisie>
+	      </Divisie>
+	    </Lichaam>
+	    <Bijlage eId="cmp_I" wId="mnre1130_1-0__cmp_I">
+	      <Kop>
+		<Label>Bijlage</Label>
+		<Nummer>I</Nummer>
+		<Opschrift>Overzicht informatieobjecten</Opschrift>
+	      </Kop>
+	      <Divisietekst eId="cmp_I__content_o_1" wId="mnre1130_1-0__cmp_I__content_o_1">
+		<Inhoud>
+		  <Begrippenlijst eId="cmp_I__content_o_1__list_o_1" wId="mnre1130_1-0__cmp_I__content_o_1__list_o_1">
+		    <Begrip eId="cmp_I__content_o_1__list_o_1__item_o_1" wId="mnre1130_1-0__cmp_I__content_o_1__list_o_1__item_o_1">
+		      <Term>projectgebied</Term>
+		      <Definitie>
+			<Al>
+            <ExtIoRef eId="cmp_I__content_o_1__list_o_1__item_o_1__ref_o_1" wId="mnre1130_1-0__cmp_I__content_o_1__list_o_1__item_o_1__ref_o_1" ref="/join/id/regdata/mnre1130/2026/pb_KRW_Fraterwaard_projectgebied/nld@2026-08-28" xmlns:opera="http://koop.overheid.nl/apps/opera/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">/join/id/regdata/mnre1130/2026/pb_KRW_Fraterwaard_projectgebied/nld@2026-08-28</ExtIoRef>
+        </Al>
+		      </Definitie>
+		    </Begrip>
+		  </Begrippenlijst>
+		</Inhoud>
+	      </Divisietekst>
+	    </Bijlage>
+	  </RegelingVrijetekst>
+	</WijzigBijlage>
+	<Motivering eId="acc_I" wId="mnre1130_1-0__acc_I">
+	  <Kop>
+	    <Opschrift>Besluit Motivering</Opschrift>
+	  </Kop>
+	  <Divisie eId="acc_I__div_1" wId="mnre1130_1-0__acc_I__div_1">
+	    <Kop>
+	      <Nummer>1.</Nummer>
+	      <Opschrift>Inleiding</Opschrift>
+	    </Kop>
+	    <Divisietekst eId="acc_I__div_1__content_1" wId="mnre1130_1-0__acc_I__div_1__content_1">
+	      <Inhoud>
+		<Al>Dit document bevat de motivering voor het projectbesluit met de bijbehorende bijlagen en een overzicht van de voor het opstellen van de motivering gebruikte achtergronddocumenten. Het document biedt een compleet overzicht van zowel het besluitvormingsproces rondom het project als het project zelf. Hoofdstuk 1 beschrijft de aanleiding van de opgave, een toelichting op het programma en een introductie op de KRW-maatregelen. Hoofdstuk 2 geeft het wettelijk kader weer en hoofdstuk 3 het omgevingsproces. Hoofdstuk 4 behandelt het project, het projectgebied en de te treffen KRW-maatregelen. Hoofdstuk 5 bespreekt de impact op de fysieke leefomgeving. Hoofdstuk 6 gaat in op de verschillende belangen in het gebied en hoe deze worden beïnvloed en afgewogen. Hoofdstuk 7 behandelt de projectrealisatie. Hoofdstuk 8 behandelt de procedure van het projectbesluit en hoofdstuk 9 biedt een overzicht van de bijlagen behorend bij dit document en de achtergronddocumenten die voor de onderbouwing van dit projectbesluit zijn opgesteld.</Al>
+		<Al>In bijlage 1 is de Ontwerptoelichting Maatregelen Fraterwaard opgenomen en in bijlage 2 is de eigendomssituatie van de gronden waar de maatregelen worden gerealiseerd weergegeven.</Al>
+	      </Inhoud>
+	    </Divisietekst>
+	  </Divisie>
+	  <Divisie eId="acc_I__div_2" wId="mnre1130_1-0__acc_I__div_2">
+	    <Kop>
+	      <Nummer>2.</Nummer>
+	      <Opschrift>Wettelijk kader</Opschrift>
+	    </Kop>
+	    <Divisietekst eId="acc_I__div_2__content_2" wId="mnre1130_1-0__acc_I__div_2__content_2">
+	      <Kop>
+		<Nummer>2.2.</Nummer>
+		<Opschrift>Mer-beoordeling</Opschrift>
+	      </Kop>
+	      <Inhoud>
+		<Al>Voorafgaand aan het vaststellen van het projectbesluit moet worden beoordeeld of het de uitvoering van een project betreft waarvoor een milieueffectrapport (MER) of een mer-beoordeling moet worden gemaakt. De activiteiten waarin het projectbesluit voorziet zijn als project volgens bijlage V van het Omgevingsbesluit niet MER- of mer-beoordelingsplichtig.</Al>
+	      </Inhoud>
+	    </Divisietekst>
+	  </Divisie>
+	</Motivering>
+      </BesluitCompact>
+    </Staatscourant>
+  </OfficielePublicatie>
+</OfficielePublicatie>

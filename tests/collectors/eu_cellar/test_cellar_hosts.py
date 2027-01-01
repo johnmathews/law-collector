@@ -8,6 +8,7 @@ refuses a host without one, redirects included.
 
 from collections.abc import Callable
 from datetime import datetime
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 import httpx2
@@ -17,6 +18,7 @@ from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.base import DocRef, FetchFailedError
 from lawc.collectors.registry import RegisteredSource
 from lawc.fetch import Fetcher, FetchOutcome, HostNotAllowedError, ManualClock
+from lawc.fetch.pace import RUN_PATIENCE, MemoryPace
 
 if TYPE_CHECKING:
     from tests.collectors.eu_cellar.conftest import CellarApi, Kit, MakeCollector
@@ -42,13 +44,61 @@ def test_cellar_retries_three_times_after_a_real_pause(eu_cellar: RegisteredSour
     assert (retry.max_attempts, retry.base_delay_seconds) == (3, 5.0)
 
 
+async def test_a_run_waits_out_the_503_that_ended_a_backfill(eu_cellar: RegisteredSource) -> None:
+    """W49: the answer of 2026-12-26, 18:59 CET, that ended a backfill after 3.5 hours, under
+    the source's own settings."""
+    answers = [httpx2.Response(503, headers={"Retry-After": "1800"}), httpx2.Response(200)]
+    clock = ManualClock()
+    async with Fetcher(
+        eu_cellar.config.host_policies(),
+        InMemoryBlobStore(),
+        transport=httpx2.MockTransport(lambda request: answers.pop(0)),
+        clock=clock,
+        pace=MemoryPace(clock, RUN_PATIENCE),
+    ) as fetcher:
+        result = await fetcher.fetch(eu_cellar.config.endpoint("sparql"))
+    assert result.outcome is FetchOutcome.OK
+    assert sum(clock.sleeps) == pytest.approx(1800)
+
+
 def test_publications_europa_eu_is_asked_slowly_one_request_at_a_time(
     eu_cellar: RegisteredSource,
 ) -> None:
-    """W37: after the WAF block of 2026-12-19 the owner halved the rate for every run:
-    0.5 requests a second, no burst, one request at a time."""
+    """W55: the owner chose one request every 1.5 seconds on 2026-12-28, after 0.5 a second
+    since the WAF block of 2026-12-19 (W37). No burst, one request at a time."""
     policy = eu_cellar.config.host_policies()["publications.europa.eu"]
-    assert (policy.rate_per_second, policy.burst, policy.max_concurrency) == (0.5, 1, 1)
+    assert (policy.crawl_delay_seconds, policy.burst, policy.max_concurrency) == (1.5, 1, 1)
+    # The rate never adds to the gap, and without the delay it would still be about 1.5 s.
+    assert 1 / 1.5 < policy.rate_per_second < 0.68
+
+
+async def test_two_requests_start_at_least_a_second_and_a_half_apart(
+    eu_cellar: RegisteredSource,
+) -> None:
+    """Under the source's own settings: a document is a 303 and then the file, and both
+    count. The gap runs from start to start, so a slow answer is not waited for twice."""
+    clock = ManualClock()
+    starts: list[float] = []
+    answer_takes = [0.0, 0.4, 0.0, 3.0, 0.0, 0.0]
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        clock.now += answer_takes[len(starts)]
+        starts.append(clock.now - answer_takes[len(starts)])
+        if request.url.path.endswith("/file"):
+            return httpx2.Response(200, content=b"<xml/>")
+        return httpx2.Response(303, headers={"Location": f"{request.url}/file"})
+
+    async with Fetcher(
+        eu_cellar.config.host_policies(),
+        InMemoryBlobStore(),
+        transport=httpx2.MockTransport(answer),
+        clock=clock,
+    ) as fetcher:
+        for name in ("a", "b", "c"):
+            result = await fetcher.fetch(f"https://publications.europa.eu/resource/cellar/{name}")
+            assert result.outcome is FetchOutcome.OK
+    gaps = [later - earlier for earlier, later in pairwise(starts)]
+    assert gaps == pytest.approx([1.5, 1.5, 1.5, 3.0, 1.5])
 
 
 async def test_a_fetch_to_eur_lex_is_refused_before_any_request(

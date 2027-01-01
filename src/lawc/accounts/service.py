@@ -265,8 +265,9 @@ async def _wait(
 
 
 # Two-key advisory locks: the first key keeps emails and clients in separate spaces, so
-# an email's lock can never collide with a client's and the fixed order holds.
-_LOCK = text("SELECT pg_advisory_xact_lock(:space, hashtext(:key))")
+# an email's lock can never collide with a client's and the fixed order holds. The comment
+# names the table it guards: `lawc.db.session` shortens the errors of these tables.
+_LOCK = text("SELECT pg_advisory_xact_lock(:space, hashtext(:key)) /* login_attempt */")
 _EMAIL_LOCKS = 7101
 _CLIENT_LOCKS = 7102
 

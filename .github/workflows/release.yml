@@ -1,8 +1,12 @@
 # Builds the law-collector image and pushes it to GitHub Container Registry on every push
-# to main: ghcr.io/johnmathews/law-collector:latest and :sha-<short sha>.
-# The home server's What's Up Docker picks up new images from there (W18).
+# to main: ghcr.io/johnmathews/law-collector:main and :sha-<short sha>.
 # The repair agent's two images go the same way, with the same tags:
 # ghcr.io/johnmathews/law-collector-agent-runner and -egress-proxy (docs/repair-agent.md).
+#
+# Moving `latest` is what deploys: the home server's What's Up Docker watches that tag. This
+# workflow moves it only while the repository variable AUTO_DEPLOY is exactly `true`. With any
+# other value, or none, a merge builds and deploys nothing, and deploy.yml moves `latest` when
+# someone asks (ADR-0023, docs/operations.md section 2).
 name: Release
 
 on:
@@ -51,8 +55,10 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
+          flavor: latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=main,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ vars.AUTO_DEPLOY == 'true' && github.ref == 'refs/heads/main' }}
             type=sha,format=short,prefix=sha-
 
       - name: Build and push
@@ -101,8 +107,10 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ matrix.image }}
+          flavor: latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=main,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ vars.AUTO_DEPLOY == 'true' && github.ref == 'refs/heads/main' }}
             type=sha,format=short,prefix=sha-
 
       - name: Build and push

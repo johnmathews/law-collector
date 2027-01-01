@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<officiele-publicatie xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://repository.officiele-overheidspublicaties.nl/op-consolidated/OP/2020-10-12/xsd/OP.xsd">
+  <metadata>
+    <meta name="OVERHEIDop.externMetadataRecord" scheme="" content="https://zoek.officielebekendmakingen.nl/stb-2099-101/metadata.xml" />
+  </metadata>
+  <kop>
+    <titel>Staatsblad</titel>
+  </kop>
+  <staatsblad>
+    <wet-besluit>
+      <wettekst>
+        <artikel>
+          <kop>
+            <label>Artikel</label>
+            <nr>1</nr>
+          </kop>
+          <al>Dit synthetische besluit 101 bestaat alleen voor de tests van law-collector.</al>
+        </artikel>
+      </wettekst>
+    </wet-besluit>
+  </staatsblad>
+</officiele-publicatie>

@@ -90,6 +90,28 @@ async def test_put_skips_the_write_when_the_key_exists(client: S3Client, stubber
     assert blob.key == KEY
 
 
+@pytest.mark.parametrize("found_by", ["reading it", "its size"])
+async def test_a_damaged_object_is_written_over_without_the_condition(
+    client: S3Client, stubber: Stubber, found_by: str
+) -> None:
+    """`If-None-Match: *` would keep the damaged object on a server that honours it."""
+    size = len(DATA)
+    store = S3BlobStore(client, BUCKET)
+    if found_by == "reading it":
+        stubber.add_response("get_object", {"Body": _body(b"?" * size)})
+        with pytest.raises(BlobIntegrityError):
+            await store.get(DIGEST)
+    else:
+        size -= 1
+    stubber.add_response("head_object", {"ContentLength": size})
+    written = {"Bucket": BUCKET, "Key": KEY, "Body": DATA, "Metadata": {"sha256": DIGEST}}
+    stubber.add_response("put_object", {}, written)
+    assert (await store.put(DATA)).created is True
+    # Then it is as any other: one HEAD, and no write.
+    stubber.add_response("head_object", {"ContentLength": len(DATA)})
+    assert (await store.put(DATA)).created is False
+
+
 async def test_a_concurrent_writer_winning_the_race_is_not_an_error(
     client: S3Client, stubber: Stubber
 ) -> None:

@@ -3,12 +3,22 @@
 import asyncio
 from datetime import UTC, datetime
 
+import httpx2
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from lawc.blobstore import InMemoryBlobStore
+from lawc.collectors.base import SourceHttp
 from lawc.db.models import FetchState, RawSnapshot, Source
-from lawc.fetch import FetchOutcome, FetchResult, PriorSnapshot
+from lawc.fetch import (
+    Fetcher,
+    FetchOutcome,
+    FetchResult,
+    HostPolicy,
+    ManualClock,
+    PriorSnapshot,
+    request_key,
+)
 from lawc.runs.fetch_state import DbFetchState
 from lawc.runs.service import RunEnvironment
 
@@ -65,3 +75,29 @@ async def test_prior_comes_from_the_stored_state(
     assert await state.prior("https://x.test/doc") == PriorSnapshot(
         sha256=result.blob.sha256 if result.blob else "", etag='"e1"', last_modified=None
     )
+
+
+async def test_each_body_sent_to_one_address_keeps_a_state_of_its_own(
+    run_env: RunEnvironment, blobstore: InMemoryBlobStore
+) -> None:
+    source_id = await _source(run_env, "a")
+    url = "https://x.test/chapters"
+    bodies = [{"chapter": "1", "on": "2027"}, {"chapter": "2", "on": "2027"}]
+    fetcher = Fetcher(
+        {"x.test": HostPolicy(accept="*/*")},
+        blobstore,
+        transport=httpx2.MockTransport(
+            lambda request: httpx2.Response(200, content=b"answer to " + request.content)
+        ),
+        clock=ManualClock(),
+    )
+    async with fetcher:
+        http = SourceHttp(fetcher, blobstore, DbFetchState(run_env.session_factory, source_id))
+        for body in [*bodies, {"on": "2027", "chapter": "1"}]:
+            assert (await http.post_json(url, body)).ok
+        assert (await http.get(url)).ok
+    async with run_env.session_factory() as session:
+        rows = (await session.scalars(select(FetchState))).all()
+    stored = {row.url: row.raw_sha256 for row in rows}
+    assert set(stored) == {url, *(request_key(url, body) for body in bodies)}
+    assert len(set(stored.values())) == 3

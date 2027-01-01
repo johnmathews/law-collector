@@ -29,8 +29,9 @@ SOURCE_FORMAT = "template-json"
 class TemplateSourceCollector(BaseCollector):
     def routes(self) -> Sequence[Route]:
         # Primary route first. Add the fallbacks the source offers (an SRU query, a
-        # manifest sweep); never an HTML page. Mark a route backfill=True and override
-        # `backfill` if it reaches far back in history.
+        # manifest sweep). A route that reads web pages needs a person's decision first
+        # (ADR-0022). Mark a route backfill=True and override `backfill` if it reaches far
+        # back in history.
         return (Route(name="changes", description="the daily change feed", hosts=(HOST,)),)
 
     async def discover(self, since: datetime, *, route: str | None = None) -> AsyncIterator[DocRef]:

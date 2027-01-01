@@ -20,15 +20,22 @@ Prometheus.
 At start, once the queue's tables exist, it moves any incident whose repair session
 was lost with the last worker (`investigating` past twice the session timeout: a deploy
 killed it mid-session) to `unhealed` (`IncidentTracker.sweep_stale`), then sets the
-incident gauges from the `incident` table (`IncidentTracker.refresh_metrics`) and the
-last-good gauge of each enabled source from its runs (`restore_last_good`), so they are
-right after a restart and the stale alert can fire. Before it takes jobs it retries, or
+incident gauges from the `incident` table (`IncidentTracker.refresh_metrics`), the
+last-good gauge of each enabled source from its runs (`restore_last_good`) and its verdict
+gauge from its latest judged run (`restore_verdicts`, W42), so they are right after a
+restart: the stale alert can fire, and a firing quarantine, held or blocked alert keeps
+firing instead of resolving. Before it takes jobs it retries, or
 fails, the `doing` jobs whose worker has sent no heartbeat for
 `LAWC_WORKER_STALLED_AFTER_SECONDS` (`recover_stalled_jobs`, W18), and the same pass
 runs every five minutes. Right after a deploy the old worker's last heartbeat is seconds
 old, so the pass at start rarely finds anything: a job a killed worker left `doing` is
 recovered within 5-10 minutes (300 s with no heartbeat, then the next 5-minute tick).
-The staged-item retention runs every hour (`lawc.runs.jobs`).
+The staged-item retention runs every hour (`lawc.runs.jobs`). Every 30 seconds it reads
+which portals are closed (`lawc_fetch_host_closed`, W61), whichever process closed them,
+and the last-good and verdict gauges again (`health_shown`, W65), whichever process
+released a run. As often it reads the figures of Postgres and the job queue (`machine_shown`).
+Once an hour, apart from all of that, it counts the documents of every
+source (`documents_counted`, W67).
 
 `make up` starts the worker before anyone runs `make migrate` on a fresh volume. The
 worker then serves /metrics and waits for migration 0002 (procrastinate's tables),
@@ -39,7 +46,8 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable, Iterable
+from collections import defaultdict
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable
 from typing import Any
 
 import psycopg
@@ -47,10 +55,14 @@ from procrastinate import signals
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc import __version__
-from lawc.collectors.registry import Registry
+from lawc.collectors.registry import RegisteredSource, Registry
 from lawc.config import Settings
+from lawc.digest.jobs import DIGEST_QUEUE, DigestFactory, restore_last_sent
+from lawc.digest.service import DigestService
+from lawc.fetch import HostPolicy
 from lawc.healer.incidents import IncidentTracker
-from lawc.health.metrics import restore_last_good
+from lawc.healer.metrics import AGENT, show_agent
+from lawc.health.metrics import restore_last_good, restore_verdicts
 from lawc.metrics import start_metrics_server
 from lawc.runs.jobs import (
     HEAL_QUEUE,
@@ -63,13 +75,33 @@ from lawc.runs.jobs import (
     create_app,
     recover_stalled_jobs,
 )
+from lawc.runs.machine_metrics import MACHINE, show_machine
+from lawc.runs.rates import policies_by_host
+from lawc.runs.rates_metrics import PORTALS_READ, show_closed, show_key_ends, show_pace
 from lawc.runs.service import RunEnvironment
+from lawc.runs.source_metrics import (
+    DOCUMENT_COUNTS,
+    SOURCES,
+    count_documents,
+    show_facts,
+    show_sources,
+)
 from lawc.webhooks.jobs import DISPATCH_QUEUE, WEBHOOK_QUEUE
 from lawc.webhooks.runtime import WebhookRuntime
 
 log = logging.getLogger("lawc.worker")
 
 SCHEMA_POLL_SECONDS = 5.0
+PORTALS_SECONDS = 30.0
+PORTALS_READ_SECONDS = 10.0
+PORTALS_STUCK = 3
+"""How many readings of a kind may hang at once. Each can hold a connection."""
+READ_END_SECONDS = 1.0
+"""How long a worker that stops waits for a reading it cut off to close its connection."""
+COUNT_EVERY_SECONDS = 3600.0
+COUNT_AGAIN_SECONDS = 300.0
+COUNT_SECONDS = 60.0
+"""A count of every document takes seconds, so it has its own hour and its own time limit."""
 
 
 class QueueSchemaMissingError(RuntimeError):
@@ -116,11 +148,27 @@ def queue_workers(settings: Settings) -> list[dict[str, Any]]:
         {"name": "webhook-dispatch", "queues": [DISPATCH_QUEUE], "concurrency": 1},
         {"name": "healer-triage", "queues": [TRIAGE_QUEUE], "concurrency": 1},
         {"name": "healer", "queues": [HEAL_QUEUE], "concurrency": 1},
+        {"name": "digest", "queues": [DIGEST_QUEUE], "concurrency": 1},
     ]
     for options in workers:
         # After this, procrastinate cancels the jobs still in hand (reason: shutdown).
         options["shutdown_graceful_timeout"] = settings.worker_shutdown_grace_seconds
     return workers
+
+
+def daily_email(
+    settings: Settings, sessions: async_sessionmaker[AsyncSession], registry: Registry
+) -> DigestFactory | None:
+    """What sends the daily email, or None when its settings are not complete. Some without the
+    others is a mistake, so the log names what is missing; the worker collects all the same."""
+    if not settings.digest_configured:
+        missing = settings.digest_missing
+        some = bool(settings.digest_grafana_url) or len(missing) < 3
+        level = logging.WARNING if some else logging.INFO  # none at all: it is switched off
+        log.log(level, "no daily email is sent: %s not set", ", ".join(missing))
+        return None
+    service = DigestService(settings, sessions, registry)
+    return lambda: service
 
 
 async def sweep_lost_sessions(tracker: IncidentTracker) -> None:
@@ -156,6 +204,260 @@ async def restore_last_good_gauges(
         log.warning("last-good gauge not restored: %s", error)
         return
     log.info("last-good gauge restored", extra={"sources": sorted(restored)})
+
+
+async def restore_verdict_gauges(
+    sessions: async_sessionmaker[AsyncSession], sources: Iterable[str]
+) -> None:
+    """Set `lawc_health_run_verdict` from each of `sources`' latest judged run, so a firing
+    quarantine, held or blocked alert survives a restart; a failure is logged, not raised."""
+    try:
+        restored = await restore_verdicts(sessions, sources)
+    except Exception as error:  # the worker still collects; each judgement sets it again
+        log.warning("verdict gauge not restored: %s", error)
+        return
+    log.info(
+        "verdict gauge restored",
+        extra={"verdicts": {key: verdict.value for key, (_, verdict) in sorted(restored.items())}},
+    )
+
+
+async def _read(
+    what: str,
+    reading: Coroutine[object, object, object],
+    hanging: set[asyncio.Task[object]],
+    seconds: float | None = None,
+) -> BaseException | None:
+    """Wait for `reading`, but not for long; return what went wrong, if anything.
+
+    A reading that takes too long is cancelled and left behind, not waited for: when the
+    database falls silent while a session closes, a cancel does not end it for a while.
+    `hanging` remembers those from one pass to the next. When the worker stops, a reading
+    gets `READ_END_SECONDS` to close its connection."""
+    if len(hanging) >= PORTALS_STUCK:
+        reading.close()
+        return TimeoutError(f"{len(hanging)} readings hang")
+    task: asyncio.Task[object] = asyncio.create_task(reading, name=f"lawc read {what}")
+    hanging.add(task)
+    task.add_done_callback(hanging.discard)
+    try:
+        ended, _ = await asyncio.wait({task}, timeout=seconds or PORTALS_READ_SECONDS)
+    except asyncio.CancelledError:
+        task.cancel()
+        await asyncio.wait({task}, timeout=READ_END_SECONDS)
+        raise
+    if not ended:
+        task.cancel()
+        return TimeoutError("no answer from the database")
+    return task.exception()
+
+
+async def show_health(
+    sessions: async_sessionmaker[AsyncSession],
+    sources: Iterable[str],
+    hanging: defaultdict[str, set[asyncio.Task[object]]] | None = None,
+    failing: set[str] | None = None,
+) -> None:
+    """Set the last-good and verdict gauges of `sources` from the database again. When that
+    fails they keep their values. `failing` remembers what failed in the pass before, so an
+    outage is logged when it starts and when it ends, not every 30 seconds."""
+    hanging = defaultdict(set) if hanging is None else hanging
+    failing = set() if failing is None else failing
+    sources = list(sources)
+    for what, restore in (("last good runs", restore_last_good), ("verdicts", restore_verdicts)):
+        await _read_or_log(what, restore(sessions, sources), hanging[what], failing)
+
+
+async def _read_or_log(
+    what: str,
+    reading: Coroutine[object, object, object],
+    hanging: set[asyncio.Task[object]],
+    failing: set[str],
+    seconds: float | None = None,
+) -> bool:
+    """Wait for `reading` (`_read`), and log when an outage starts and when it ends. Return
+    whether it was read."""
+    error = await _read(what, reading, hanging, seconds)
+    if error is None:
+        if what in failing:
+            log.info("the %s are read again", what)
+        failing.discard(what)
+    elif what not in failing:
+        log.warning("the %s not read: %s: %s", what, type(error).__name__, error)
+        failing.add(what)
+    return error is None
+
+
+@contextlib.asynccontextmanager
+async def health_shown(
+    sessions: async_sessionmaker[AsyncSession],
+    sources: Iterable[str],
+    every: float = PORTALS_SECONDS,
+) -> AsyncIterator[None]:
+    """Keep the last-good and verdict gauges right while the worker runs. `lawc release` and
+    `lawc run` are processes of their own, so only the database tells the worker (W65)."""
+    sources = list(sources)
+    hanging: defaultdict[str, set[asyncio.Task[object]]] = defaultdict(set)
+    failing: set[str] = set()
+
+    async def show() -> None:
+        await show_health(sessions, sources, hanging, failing)
+
+    async with _repeated(show, every, "lawc health"):
+        yield
+
+
+@contextlib.asynccontextmanager
+async def _repeated(
+    show: Callable[[], Awaitable[None]], every: float, name: str
+) -> AsyncIterator[None]:
+    """Call `show` every `every` seconds, first after one such wait."""
+
+    async def watch() -> None:
+        while True:
+            await asyncio.sleep(every)
+            await show()
+
+    watching = asyncio.create_task(watch(), name=name)
+    try:
+        yield
+    finally:
+        watching.cancel()
+        await asyncio.gather(watching, return_exceptions=True)
+
+
+async def show_portals(
+    sessions: async_sessionmaker[AsyncSession],
+    policies: dict[str, HostPolicy],
+    hanging: defaultdict[str, set[asyncio.Task[object]]] | None = None,
+) -> None:
+    """Set the metrics of each portal; a failure is logged, and they keep their values."""
+    hanging = defaultdict(set) if hanging is None else hanging
+    # The closed portals first, and by themselves.
+    for what, show in (("closed", show_closed), ("pace", show_pace)):
+        error = await _read(what, show(sessions, policies), hanging[what])
+        if error is None:
+            PORTALS_READ.labels(what).set_to_current_time()
+        else:  # the worker still collects; the next pass tries again
+            log.warning("the portals' metrics not read: %s: %s", type(error).__name__, error)
+
+
+@contextlib.asynccontextmanager
+async def portals_shown(
+    sessions: async_sessionmaker[AsyncSession],
+    policies: dict[str, HostPolicy],
+    every: float = PORTALS_SECONDS,
+) -> AsyncIterator[None]:
+    """Keep the metrics of each portal right while the worker runs. A backfill container is
+    not scraped, so the worker reads from the tables what every process wrote."""
+    hanging: defaultdict[str, set[asyncio.Task[object]]] = defaultdict(set)
+    await show_portals(sessions, policies, hanging)
+    async with _repeated(lambda: show_portals(sessions, policies, hanging), every, "lawc portals"):
+        yield
+
+
+@contextlib.asynccontextmanager
+async def sources_shown(
+    sessions: async_sessionmaker[AsyncSession],
+    sources: Iterable[RegisteredSource],
+    hosts: Iterable[str],
+    every: float = PORTALS_SECONDS,
+) -> AsyncIterator[None]:
+    """Keep the figures of every source right while the worker runs (`source_metrics`). When a
+    reading fails they all keep their values, and the time of the last reading says how old
+    they are."""
+    sources, hosts = list(sources), list(hosts)
+    hanging: set[asyncio.Task[object]] = set()
+    failing: set[str] = set()
+
+    async def show() -> None:
+        reading = show_sources(sessions, sources, hosts)
+        await _read_or_log("sources' figures", reading, hanging, failing)
+
+    await show()
+    async with _repeated(show, every, "lawc sources"):
+        yield
+
+
+@contextlib.asynccontextmanager
+async def agent_shown(
+    sessions: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    every: float = PORTALS_SECONDS,
+) -> AsyncIterator[None]:
+    """Keep the repair agent's figures right while the worker runs (`lawc.healer.metrics`),
+    also while the agent is off. The first reading is done before any job starts, so a new
+    worker knows from its start that the money is spent. Until a first reading works, as while
+    the database is away, "budget exhausted" is 0, so that alert can end and come again."""
+    hanging: set[asyncio.Task[object]] = set()
+    failing: set[str] = set()
+
+    async def show() -> None:
+        reading = show_agent(sessions, settings)
+        await _read_or_log("repair agent's figures", reading, hanging, failing)
+
+    await show()
+    async with _repeated(show, every, "lawc agent"):
+        yield
+
+
+@contextlib.asynccontextmanager
+async def machine_shown(
+    sessions: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    hosts: Iterable[str],
+    every: float = PORTALS_SECONDS,
+) -> AsyncIterator[None]:
+    """Keep the figures of Postgres and the job queue right while the worker runs
+    (`lawc.runs.machine_metrics`). When a reading fails they keep their values, and the time
+    of the last reading says how old they are."""
+    hosts = list(hosts)
+    at_once = {
+        queue: options["concurrency"]
+        for options in queue_workers(settings)
+        for queue in options["queues"]
+    }
+    hanging: set[asyncio.Task[object]] = set()
+    failing: set[str] = set()
+
+    async def show() -> None:
+        reading = show_machine(sessions, hosts, at_once)
+        await _read_or_log("figures of the database and its jobs", reading, hanging, failing)
+
+    await show()
+    async with _repeated(show, every, "lawc machine"):
+        yield
+
+
+@contextlib.asynccontextmanager
+async def documents_counted(
+    sessions: async_sessionmaker[AsyncSession],
+    sources: Iterable[RegisteredSource],
+    every: float = COUNT_EVERY_SECONDS,
+    again: float = COUNT_AGAIN_SECONDS,
+) -> AsyncIterator[None]:
+    """Count the documents of every source while the worker runs: at once, then `every`
+    seconds, or `again` after a count that failed. Nothing waits for it: not the worker's
+    start, and not the readings above; a stop gives it a second to close (`_read`). A count
+    that fails leaves the last one, with its time."""
+    sources = list(sources)
+    hanging: set[asyncio.Task[object]] = set()
+    failing: set[str] = set()
+
+    async def watch() -> None:
+        while True:
+            counting = count_documents(sessions, sources)
+            counted = await _read_or_log(
+                "documents by type", counting, hanging, failing, COUNT_SECONDS
+            )
+            await asyncio.sleep(every if counted else again)
+
+    watching = asyncio.create_task(watch(), name="lawc documents")
+    try:
+        yield
+    finally:
+        watching.cancel()
+        await asyncio.gather(watching, return_exceptions=True)
 
 
 async def recover_stalled_jobs_at_start(app: RunApp, settings: Settings) -> None:
@@ -248,6 +550,9 @@ async def run_worker(
         blobs=environment.blobstore,
         registry=registry,
     )
+    # A local stack and the server can share an internet address, and each keeps its own
+    # pace: a portal would get twice the requests, and may block the address.
+    schedule_sources = settings.env != "local"
     app = create_app(
         conninfo=conninfo_from_url(settings.database_url),
         registry=registry,
@@ -259,7 +564,19 @@ async def run_worker(
         ),
         healer=lambda: healer,
         maintenance=Maintenance(settings=settings, sessions=environment.session_factory),
+        digest=daily_email(settings, environment.session_factory, registry),
+        schedule_sources=schedule_sources,
     )
+    for what in ("closed", "pace"):  # nothing read yet, also while it waits for Postgres
+        PORTALS_READ.labels(what).set(0)
+    SOURCES.show([], read_at=0)
+    DOCUMENT_COUNTS.show([], read_at=0)
+    AGENT.show([], read_at=0)
+    MACHINE.show([], read_at=0)
+    # Both from the settings, so also while the database is away.
+    show_facts(registry)
+    policies = policies_by_host(registry)
+    show_key_ends(policies, settings)
     server = start_metrics_server(settings.metrics_port)
     try:
         log.info(
@@ -268,21 +585,34 @@ async def run_worker(
                 "version": __version__,
                 "metrics_port": server.port,
                 "sources": registry.keys(),
-                "scheduled": [source.key for source in registry.enabled()],
+                "scheduled": [s.key for s in registry.enabled() if schedule_sources],
                 "queues": {
                     options["name"]: options["concurrency"] for options in queue_workers(settings)
                 },
             },
         )
+        if not schedule_sources:
+            log.info("LAWC_ENV=local: no source is scheduled; `lawc run <key>` runs one by hand")
         if on_started is not None:
             on_started(server.port)
         await wait_for_queue_schema(conninfo_from_url(settings.database_url))
         await sweep_lost_sessions(healer.tracker)
         await refresh_incident_metrics(healer.tracker)
-        await restore_last_good_gauges(
-            environment.session_factory, [source.key for source in registry.enabled()]
-        )
-        async with app.open_async():
+        # Those whose daily runs publish: of any other the age of a verdict says nothing.
+        enabled = [s.key for s in registry.enabled() if not s.config.collect_only]
+        await restore_last_good_gauges(environment.session_factory, enabled)
+        await restore_verdict_gauges(environment.session_factory, enabled)
+        if settings.digest_configured:
+            await restore_last_sent(environment.session_factory)
+        async with (
+            health_shown(environment.session_factory, enabled),
+            portals_shown(environment.session_factory, policies),
+            sources_shown(environment.session_factory, registry, policies),
+            agent_shown(environment.session_factory, settings),
+            machine_shown(environment.session_factory, settings, policies),
+            documents_counted(environment.session_factory, registry),
+            app.open_async(),
+        ):
             await recover_stalled_jobs_at_start(app, settings)
             await _run_queue_workers(
                 app, settings, wait=wait, install_signal_handlers=install_signal_handlers

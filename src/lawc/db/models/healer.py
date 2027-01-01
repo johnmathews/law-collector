@@ -1,4 +1,4 @@
-"""The healer's tables: `agent_session` (W11) and `incident` (W12).
+"""The healer's tables: `agent_session` (W11), `agent_step` (W69) and `incident` (W12).
 
 `agent_session` is the repair agent's budget record, one row per session. A session
 reserves its whole per-session cap before any container starts (`running`,
@@ -6,6 +6,11 @@ reserves its whole per-session cap before any container starts (`running`,
 `failed`, `spent_usd`). A session that would have crossed the monthly cap is recorded as
 `refused` and reserves nothing. `lawc.healer.budget` writes the rows; docs/repair-agent.md
 §7 explains the budget, and migration `0005` creates the table.
+
+Since W69 the row also says what the session was for and what came of it: the incident and
+attempt, how it ended, the outcome, the patch with its replay, the pull request and the
+tokens. `agent_step` holds what the agent did, step by step. The texts go after
+`LAWC_HEALER_TEXT_DAYS` days, the row stays (`lawc.healer.record`, migration `0011`).
 
 `incident` is one broken source being healed: opened from a run's triage, moved through
 its states by `lawc.healer.incidents`, with the agent's proposal, the host's replay of it
@@ -37,8 +42,28 @@ class AgentSessionStatus(StrEnum):
     REFUSED = "refused"  # would have crossed the monthly cap; no container started
 
 
+class IncidentState(StrEnum):
+    """Where an incident stands; `lawc.healer.incidents.TRANSITIONS` says how it moves."""
+
+    OPEN = "open"  # a run failed in a way the healer should look at; nothing tried yet
+    INVESTIGATING = "investigating"  # an agent session is running on it
+    FIX_PROPOSED = "fix_proposed"  # every fixture passes with the patch; a PR awaits review
+    PARTLY_HEALED = "partly_healed"  # some fixtures pass with the patch, some still fail
+    UNHEALED = "unhealed"  # the agent gave up, or could not run; a person must fix it
+    HEALED = "healed"  # the source published again; closed
+
+
+class SessionEnd(StrEnum):
+    """How a session stopped. NULL while it runs, and for a refused one."""
+
+    FINISHED = "finished"  # the agent ended its turn
+    FAILED = "failed"  # the runner, the proxy or the channel failed
+    TIMEOUT = "timeout"  # it ran past its time limit
+    STOPPED = "stopped"  # the worker stopped, or died, in the middle
+
+
 class AgentSession(Base):
-    """One repair-agent session, or one refused, and the money it reserved and spent."""
+    """One repair-agent session, or one refused: its money, and what came of it."""
 
     __tablename__ = "agent_session"
 
@@ -61,6 +86,31 @@ class AgentSession(Base):
     # The proxy's metered spend, once settled.
     spent_usd: Mapped[Decimal | None] = mapped_column(MONEY)
     refusal_reason: Mapped[str | None]
+    # The whole cap was charged because the real amount could not be read.
+    spent_is_cap: Mapped[bool] = mapped_column(server_default=text("false"))
+    # What the proxy counted: calls to the model, and their tokens. NULL: not known.
+    model_calls: Mapped[int | None] = mapped_column(Integer)
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    cache_read_tokens: Mapped[int | None]
+    cache_write_tokens: Mapped[int | None]
+    # What it was for. NULL for sessions from before migration 0011.
+    incident_id: Mapped[int | None] = mapped_column(ForeignKey("incident.id"))
+    attempt: Mapped[int | None] = mapped_column(Integer)
+    ended: Mapped[SessionEnd | None] = mapped_column(text_enum(SessionEnd, "ended"))
+    ended_detail: Mapped[str | None]
+    # What came of the attempt: the state it left the incident in, and why. NULL until then.
+    outcome: Mapped[IncidentState | None] = mapped_column(text_enum(IncidentState, "outcome"))
+    outcome_detail: Mapped[str | None]
+    proposal: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    replay: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    pr_number: Mapped[int | None] = mapped_column(Integer)
+    pr_url: Mapped[str | None]
+    # Steps saved in `agent_step`, and steps that were not (past a limit, or not written).
+    steps: Mapped[int] = mapped_column(Integer, server_default="0")
+    steps_missing: Mapped[int] = mapped_column(Integer, server_default="0")
+    # When the steps, the patch and the replay were deleted for their age.
+    texts_deleted_at: Mapped[datetime | None]
 
     __table_args__ = (
         CheckConstraint("session_key <> ''", name="session_key_not_empty"),
@@ -84,19 +134,29 @@ class AgentSession(Base):
             "(status = 'refused') = (refusal_reason IS NOT NULL)", name="reason_when_refused"
         ),
         CheckConstraint("status <> 'refused' OR reserved_usd = 0", name="refusal_reserves_nothing"),
+        CheckConstraint(
+            "ended IS NULL OR status IN ('finished', 'failed')", name="ended_when_settled"
+        ),
+        CheckConstraint("steps >= 0 AND steps_missing >= 0", name="steps_not_negative"),
         Index(None, "month"),
+        Index(None, "incident_id"),
     )
 
 
-class IncidentState(StrEnum):
-    """Where an incident stands; `lawc.healer.incidents.TRANSITIONS` says how it moves."""
+class AgentStep(Base):
+    """One step of a session: what the agent said, a tool it used, or the answer it got."""
 
-    OPEN = "open"  # a run failed in a way the healer should look at; nothing tried yet
-    INVESTIGATING = "investigating"  # an agent session is running on it
-    FIX_PROPOSED = "fix_proposed"  # every fixture passes with the patch; a PR awaits review
-    PARTLY_HEALED = "partly_healed"  # some fixtures pass with the patch, some still fail
-    UNHEALED = "unhealed"  # the agent gave up, or could not run; a person must fix it
-    HEALED = "healed"  # the source published again; closed
+    __tablename__ = "agent_step"
+
+    session_id: Mapped[int] = mapped_column(
+        ForeignKey("agent_session.id", ondelete="CASCADE"), primary_key=True
+    )
+    nth: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    at: Mapped[datetime]
+    # As the runner reported it, every text cut to 2,000 characters (`sandbox._clip`).
+    content: Mapped[dict[str, Any]]
+
+    __table_args__ = (CheckConstraint("nth >= 1", name="nth_from_one"),)
 
 
 class Incident(Base):

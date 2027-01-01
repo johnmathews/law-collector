@@ -32,14 +32,18 @@ class StoredBlob:
 
 @runtime_checkable
 class BlobStore(Protocol):
-    """Content-addressed, write-once storage for raw snapshots."""
+    """Content-addressed, write-once storage for raw snapshots. Only a damaged blob is written
+    over, by the bytes that its key names."""
 
     def key_for(self, sha256: str) -> str:
         """The object key a blob with this SHA-256 is stored under."""
         ...
 
     async def put(self, data: bytes, *, content_type: str | None = None) -> StoredBlob:
-        """Store `data` under its SHA-256, unless that key already exists."""
+        """Store `data` under its SHA-256, unless that key already exists.
+
+        A blob there is written over when it is known to be damaged: it has another size than
+        `data`, or `get` of this store found that its bytes do not match."""
         ...
 
     async def head(self, sha256: str) -> StoredBlob | None:

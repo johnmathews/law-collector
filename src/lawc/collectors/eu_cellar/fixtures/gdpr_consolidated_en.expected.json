@@ -123,6 +123,7 @@
         "32016R0679R(03)"
       ],
       "schema_file": "formex-05.56-20160701",
+      "deleted": {},
       "consolidation_period": {
         "start": "20160504",
         "end": "99999999"
@@ -730,5 +731,10 @@
       "heading": "Entry into force and application",
       "text": "1. This Regulation shall enter into force on the twentieth day following that of its publication in the Official Journal of the European Union.\n2. It shall apply from 25 May 2018."
     }
+  ],
+  "unstated": [
+    "work.metadata.titles",
+    "work.metadata.languages",
+    "expression.metadata.amending_acts"
   ]
 }

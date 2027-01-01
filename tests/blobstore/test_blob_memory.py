@@ -74,3 +74,27 @@ def test_prefix_applies_to_keys() -> None:
     store = InMemoryBlobStore(prefix="t/")
     digest = sha256_hex(b"x")
     assert store.key_for(digest) == f"t/sha256/{digest[:2]}/{digest[2:4]}/{digest}"
+
+
+async def test_a_file_found_damaged_is_written_over_by_its_own_bytes_only() -> None:
+    store = InMemoryBlobStore()
+    blob = await store.put(b"original")
+    store.corrupt(blob.sha256, b"tampered")  # the same size
+    assert (await store.put(b"original")).created is False  # nobody has read it yet
+    with pytest.raises(BlobIntegrityError):
+        await store.get(blob.sha256)
+    await store.put(b"something else")
+    with pytest.raises(BlobIntegrityError):
+        await store.get(blob.sha256)
+    assert (await store.put(b"original")).created is True
+    assert await store.get(blob.sha256) == b"original"
+    assert (await store.put(b"original")).created is False
+    assert store.writes == 3
+
+
+async def test_a_file_of_another_size_is_written_over_at_once() -> None:
+    store = InMemoryBlobStore()
+    blob = await store.put(b"original")
+    store.corrupt(blob.sha256, b"orig")
+    assert (await store.put(b"original")).created is True
+    assert await store.get(blob.sha256) == b"original"

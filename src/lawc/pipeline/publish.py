@@ -5,20 +5,27 @@
 1. lock the run's row (`FOR UPDATE`), check it finished and has no verdict yet, and take
    the source's publish lock (`pg_advisory_xact_lock(PUBLISH_LOCK_CLASS, source_id)`),
    so two publishes of one source never interleave;
-2. in a savepoint, apply every staged item in staging order against the state current
+2. in a savepoint, ask a `ScreeningProvider` whether the run's own statistics are enough
+   to reject it (`quarantined` or `blocked`). If so, go to step 6: nothing is applied;
+3. raise two settings for this transaction only (`_raise_write_settings`), so it writes
+   less to disk, then apply every staged item in staging order against the state current
    now (`lawc.pipeline.apply`): works, aliases, expressions, provisions, versions,
    tombstones. This yields the change set (`ChangeSummary`) and the change events it
    would emit;
-3. ask the `VerdictProvider`, inside the savepoint (it may read the applied state). An
-   item that cannot be applied, or a provider that raises, makes the run `quarantined`;
-4. keep the savepoint only for `publishable`, else roll it back;
-5. write `run.verdict`, `verdict_reason`, `changed_count` and `stats["publish"]`, then,
-   for a publishable run only, append the change events, last, so the change-event
+4. ask the `VerdictProvider`, inside the savepoint (it may read the applied state). An
+   item that cannot be applied, or a provider that raises (here or in step 2), makes the
+   run `quarantined`;
+5. keep the savepoint only for `publishable`, else roll it back;
+6. write `run.verdict`, `verdict_reason`, `changed_count` and `stats["publish"]`, then,
+   for a publishable run only, write down the versions it could not collect
+   (`lawc.db.missing`) and append the change events, last, so the change-event
    triggers (one writer at a time, publishable runs only) hold their lock briefly.
 
 After the commit, and only then, it counts the verdict and sets the `lawc_health_*`
 gauges from the verdict it stored (`lawc.health.record_judged`), so they never show a
-verdict the database does not hold (docs/health.md §7.1).
+verdict the database does not hold (docs/health.md §7.1). Last, if the run was applied,
+it merges the full-text index's pending list (`_merge_pending_list`), so searches stay
+fast (docs/pipeline.md §1.2).
 
 `release_run` publishes a held run the same way, against the state current at release,
 without asking for a verdict again. `quarantine_unpublished` gives the verdict
@@ -28,15 +35,18 @@ request, outside any run. docs/pipeline.md §3, §6 and §7 give the rules.
 """
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
 from prometheus_client import Counter as PromCounter
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import cast, func, insert, select, update
+from sqlalchemy.dialects.postgresql import REGCLASS
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lawc.collectors.source_config import SourceConfig
+from lawc.db.missing import failed_versions, record_missing
 from lawc.db.models import (
     ChangeEvent,
     Expression,
@@ -57,14 +67,37 @@ from lawc.pipeline.errors import (
     RunAlreadyJudgedError,
     RunNotFinishedError,
     UnknownRunError,
+    one_line,
 )
 from lawc.pipeline.staging import StagedItemError, stream_staged
-from lawc.pipeline.verdicts import ChangeSummary, RunFacts, RunReview, Verdict, VerdictProvider
+from lawc.pipeline.verdicts import (
+    CORRECTS,
+    ChangeSummary,
+    RunFacts,
+    RunReview,
+    RunScreening,
+    ScreeningProvider,
+    Verdict,
+    VerdictProvider,
+)
+from lawc.runs.copies import kept_copies, what_to_do
 
 log = logging.getLogger("lawc.pipeline")
 
+MAX_NAMED_TEXTS = 50
+"""How many documents with a kept text the log names."""
 PUBLISH_LOCK_CLASS = 0x6C617770
 """The first key of the per-source publish lock ("lawp"); the second is the source id."""
+
+TEXT_SEARCH_INDEX = "ix_provision_version_text_search"
+"""The full-text (GIN) index a publish fills: the largest index, far larger than the cache."""
+
+WRITE_SETTINGS = {"gin_pending_list_limit": "64MB", "work_mem": "64MB"}
+"""Postgres settings raised for a transaction that applies a run (docs/pipeline.md §1.2).
+
+New full-text entries wait in the index's pending list, and each time the list is full
+they are merged into the index, `work_mem` at a time. Small batches rewrite the same index
+pages many times over. Both are needed: one large and one small saves far less."""
 
 CHANGE_EVENTS = PromCounter(
     "lawc_pipeline_change_events", "Change events published by runs.", ["source", "kind"]
@@ -160,8 +193,56 @@ async def _lock_run(session: AsyncSession, run_id: int) -> _LockedRun | None:
     return _LockedRun(facts=facts, verdict=verdict, verdict_reason=row.verdict_reason)
 
 
-async def _source_lock(session: AsyncSession, source_id: int) -> None:
+async def _lock_to_judge(session: AsyncSession, run_id: int) -> RunFacts:
+    """The run, its row locked, if it still waits for a verdict; else raises why not."""
+    locked = await _lock_run(session, run_id)
+    if locked is None:
+        raise UnknownRunError(run_id)
+    if locked.facts.status is RunStatus.RUNNING:
+        raise RunNotFinishedError(run_id)
+    if locked.facts.status is RunStatus.CANCELLED:
+        # Imported here, not at the top: lawc.runs imports lawc.pipeline.
+        from lawc.runs.cancel import RunCancelledError
+
+        raise RunCancelledError(run_id)
+    if locked.verdict is not None:
+        raise RunAlreadyJudgedError(run_id, locked.verdict.value)
+    return locked.facts
+
+
+async def source_publish_lock(session: AsyncSession, source_id: int) -> None:
     await session.execute(select(func.pg_advisory_xact_lock(PUBLISH_LOCK_CLASS, source_id)))
+
+
+async def _raise_write_settings(session: AsyncSession) -> None:
+    """Set `WRITE_SETTINGS` until this transaction ends, as `SET LOCAL` would."""
+    await session.execute(
+        select(*(func.set_config(name, value, True) for name, value in WRITE_SETTINGS.items()))
+    )
+
+
+async def _merge_pending_list(
+    session_factory: async_sessionmaker[AsyncSession], *, source_key: str, run_id: int
+) -> None:
+    """Merge the full-text index's pending list, in a transaction of its own.
+
+    Every search reads the whole list, so a full one slows them all. Call it after the
+    transaction that applied a run ends, rolled back or not: a rollback leaves its entries
+    in the list. The run's outcome is already stored, so a merge that fails is only logged;
+    autovacuum merges the list later.
+    """
+    try:
+        async with session_factory.begin() as session:
+            await session.execute(
+                select(func.gin_clean_pending_list(cast(TEXT_SEARCH_INDEX, REGCLASS)))
+            )
+    except Exception:
+        log.warning(
+            "could not merge the full-text index's pending list: searches are slower until "
+            "autovacuum merges it",
+            exc_info=True,
+            extra={"source": source_key, "run_id": run_id},
+        )
 
 
 async def _published_works(session: AsyncSession, source_id: int) -> int:
@@ -190,7 +271,35 @@ async def _apply_all(publisher: Applier, run_id: int) -> str | None:
         return f"could not compute the change set: {error}"
     except Exception as error:  # reading the staged rows: no single item to name
         return f"could not compute the change set: {short_error(error)}"
+    publisher.changes.computed = True
     return None
+
+
+async def _screen(provider: VerdictProvider, screening: RunScreening) -> Verdict | None:
+    """The provider's verdict on a run it can reject before it is applied, else None."""
+    if not isinstance(provider, ScreeningProvider):
+        return None
+    verdict = await provider.screen(screening)
+    if verdict is not None and verdict.verdict not in (RunVerdict.QUARANTINED, RunVerdict.BLOCKED):
+        msg = f"screening can only reject a run, not find it {verdict.verdict.value}"
+        raise ValueError(msg)
+    return verdict
+
+
+async def _fail_closed[V: Verdict | None](
+    ask: Callable[[], Awaitable[V]], run_id: int
+) -> tuple[V | Verdict, FailedClosed | None]:
+    """The provider's answer; `quarantined`, and why, when it raises instead of answering."""
+    try:
+        return await ask(), None
+    except Exception as error:  # fail closed: no verdict, no publication
+        log.exception("the verdict provider failed", extra={"run_id": run_id})
+        verdict = Verdict(
+            RunVerdict.QUARANTINED,
+            f"the verdict provider failed ({short_error(error)}), so the run is "
+            "quarantined; nothing was published",
+        )
+        return verdict, "provider_error"
 
 
 async def _record(
@@ -200,12 +309,13 @@ async def _record(
     changes: ChangeSummary,
     events: list[PendingEvent],
 ) -> tuple[int, datetime | None]:
-    """Write the verdict on the run; for a publishable run, append its events.
+    """Write the verdict on the run; for a publishable run, append its events and write
+    down the versions it could not collect (`lawc.db.missing`).
 
     Returns the number of events written and the run's `finished_at`, which the
     last-good gauge takes once the transaction commits.
     """
-    stats = {**run.stats, "publish": changes.as_json()}
+    stats = {**run.stats, **verdict.marks, "publish": changes.as_json()}
     finished_at: datetime | None = await session.scalar(
         update(Run)
         .where(Run.id == run.id)
@@ -217,7 +327,10 @@ async def _record(
         )
         .returning(Run.finished_at)
     )
-    if verdict.verdict is not RunVerdict.PUBLISHABLE or not events:
+    if verdict.verdict is not RunVerdict.PUBLISHABLE:
+        return 0, finished_at
+    await record_missing(session, run.source_id, failed_versions(run.stats, run.id))
+    if not events:
         return 0, finished_at
     await session.flush()  # the verdict first: the trigger checks it at each insert
     await session.execute(
@@ -245,6 +358,13 @@ def _count(outcome: PublishOutcome) -> None:
     if outcome.published:
         for kind, count in outcome.changes.events.items():
             CHANGE_EVENTS.labels(outcome.source_key, kind).inc(count)
+    if texts := outcome.changes.kept_texts:
+        log.info(
+            "%d documents keep their text, because the new file is a second choice: %s",
+            len(texts),
+            ", ".join(texts[:MAX_NAMED_TEXTS]),
+            extra={"source": outcome.source_key, "run_id": outcome.run_id},
+        )
     log.info(
         "run judged: %s",
         outcome.verdict.value,
@@ -267,46 +387,37 @@ async def publish_run(
 ) -> PublishOutcome:
     """Judge a finished run and publish its staged items if the verdict is publishable.
 
-    Raises `UnknownRunError`, `RunNotFinishedError` or `RunAlreadyJudgedError` (nothing
-    is written then). A staged item that cannot be applied, or a provider that raises,
-    gives the verdict `quarantined`. The health gauges are set from the stored verdict
-    after the commit; a transaction that fails moves none of them.
+    Raises `UnknownRunError`, `RunNotFinishedError`, `RunAlreadyJudgedError`, or
+    `RunCancelledError` for a run that a person cancelled (nothing is written then).
+
+    A run that a `ScreeningProvider` rejects on its own statistics is never applied. A
+    staged item that cannot be applied, or a provider that raises, gives the verdict
+    `quarantined`. The health gauges are set from the stored verdict after the commit; a
+    transaction that fails moves none of them.
     """
-    failed_closed: FailedClosed | None = None
     async with session_factory() as session, session.begin():
-        locked = await _lock_run(session, run_id)
-        if locked is None:
-            raise UnknownRunError(run_id)
-        run = locked.facts
-        if run.status is RunStatus.RUNNING:
-            raise RunNotFinishedError(run_id)
-        if locked.verdict is not None:
-            raise RunAlreadyJudgedError(run_id, locked.verdict.value)
-        await _source_lock(session, run.source_id)
+        run = await _lock_to_judge(session, run_id)
+        await source_publish_lock(session, run.source_id)
 
         changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
         publisher = Applier(session, run, changes)
         savepoint = await session.begin_nested()
-        failure = await _apply_all(publisher, run_id)
-        if failure is not None:
-            failed_closed = "apply"
-            verdict = Verdict(
-                RunVerdict.QUARANTINED,
-                f"{failure}; nothing was published and the raw data stays staged",
-            )
+        screening = RunScreening(run=run, config=config, session=session)
+        rejected, failed_closed = await _fail_closed(lambda: _screen(provider, screening), run_id)
+        if rejected is not None:
+            verdict = rejected
         else:
-            try:
-                verdict = await provider.judge(
-                    RunReview(run=run, config=config, changes=changes, session=session)
-                )
-            except Exception as error:  # fail closed: no verdict, no publication
-                log.exception("the verdict provider failed", extra={"run_id": run_id})
-                failed_closed = "provider_error"
+            await _raise_write_settings(session)
+            failure = await _apply_all(publisher, run_id)
+            if failure is not None:
+                failed_closed = "apply"
                 verdict = Verdict(
                     RunVerdict.QUARANTINED,
-                    f"the verdict provider failed ({short_error(error)}), so the run is "
-                    "quarantined; nothing was published",
+                    f"{failure}; nothing was published and the raw data stays staged",
                 )
+            else:
+                review = RunReview(run=run, config=config, changes=changes, session=session)
+                verdict, failed_closed = await _fail_closed(lambda: provider.judge(review), run_id)
         if verdict.verdict is RunVerdict.PUBLISHABLE:
             await savepoint.commit()
         else:
@@ -327,6 +438,8 @@ async def publish_run(
     from lawc.health import record_judged
 
     record_judged(outcome, finished_at=finished_at, provider=provider, failed_closed=failed_closed)
+    if rejected is None:
+        await _merge_pending_list(session_factory, source_key=run.source_key, run_id=run_id)
     return outcome
 
 
@@ -342,19 +455,12 @@ async def quarantine_unpublished(
     For a run whose publish died again and again (docs/pipeline.md §8): publishing it
     once more would die too. Nothing is published and the staged items stay. The health
     metrics count it as a failed apply (`check="apply"`), so the verdict gauge, and the
-    "run quarantined" alert, show it. Raises `UnknownRunError`, `RunNotFinishedError` or
-    `RunAlreadyJudgedError` as `publish_run` does.
+    "run quarantined" alert, show it. Raises what `publish_run` raises for a run that does
+    not wait for a verdict.
     """
     async with session_factory() as session, session.begin():
-        locked = await _lock_run(session, run_id)
-        if locked is None:
-            raise UnknownRunError(run_id)
-        run = locked.facts
-        if run.status is RunStatus.RUNNING:
-            raise RunNotFinishedError(run_id)
-        if locked.verdict is not None:
-            raise RunAlreadyJudgedError(run_id, locked.verdict.value)
-        await _source_lock(session, run.source_id)
+        run = await _lock_to_judge(session, run_id)
+        await source_publish_lock(session, run.source_id)
         changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
         verdict = Verdict(RunVerdict.QUARANTINED, reason)
         written, finished_at = await _record(session, run, verdict, changes, [])
@@ -379,7 +485,8 @@ def _refusal(locked: _LockedRun | None, run_id: int) -> str | None:
     """Why `release_run` cannot release the run, or None for a held run."""
     if locked is None:
         return f"there is no run with id {run_id}; check the id (`lawc run` prints it as run_id)"
-    run, verdict, reason = locked.facts, locked.verdict, locked.verdict_reason
+    run, verdict = locked.facts, locked.verdict
+    cause = one_line(locked.verdict_reason or "not recorded")
     collect_again = f"`lawc run {run.source_key}`"
     if verdict is RunVerdict.HELD:
         return None
@@ -387,19 +494,44 @@ def _refusal(locked: _LockedRun | None, run_id: int) -> str | None:
         return "it is already published; there is nothing to release"
     if verdict is RunVerdict.QUARANTINED:
         return (
-            f"it is quarantined ({reason}), and a quarantined run is never published; "
-            f"fix the cause, then collect again with {collect_again}"
+            "it is quarantined, and a quarantined run is never published; fix the cause, then "
+            f"collect again with {collect_again}. The cause: {cause}"
         )
     if verdict is RunVerdict.BLOCKED:
         return (
-            f"it is blocked ({reason}): the source refused our requests, so what it found "
-            f"is incomplete; once the source answers again, collect with {collect_again}"
+            "it is blocked: the source refused a request, or its portal was closed, so what it "
+            "found is incomplete. Once the owner has opened the portal (`lawc rates` shows "
+            f"which are closed), collect again with {collect_again}. The cause: {cause}"
         )
+    if kept_copies(run.stats):
+        return what_to_do(run.source_key)
     if run.status is RunStatus.RUNNING:
         return "it is still running; wait for it to finish, then release it if it is held"
     return (
         "it was never judged (it ended before the pipeline gave it a verdict), so only a "
         f"held run can be released; collect again with {collect_again}"
+    )
+
+
+async def _newer_correction(session: AsyncSession, run: RunFacts) -> str | None:
+    """Why a held correction is too old to release, or None. A document that the newer one
+    read and did not have to change does not show it, so this looks at the runs."""
+    if CORRECTS not in run.stats:
+        return None
+    newer = await session.scalar(
+        select(func.max(Run.id)).where(
+            Run.source_id == run.source_id,
+            Run.id > run.id,
+            Run.verdict == RunVerdict.PUBLISHABLE,
+            Run.stats.has_key(CORRECTS),
+        )
+    )
+    if newer is None:
+        return None
+    return (
+        f"a newer correction of {run.source_key} is published (run {newer}), and this one could "
+        "put older text over it; correct its documents again, and release corrections in the "
+        "order they ran"
     )
 
 
@@ -414,27 +546,35 @@ async def release_run(
     The hold rule is not applied again: a person reviewed the run. After the commit the
     last-good gauge advances, and the verdict gauge shows `publishable` if it showed
     this run (docs/health.md §7.1). Raises
-    `ReleaseRefusedError` for a run that is not held, and `PublishFailedError` when a
+    `ReleaseRefusedError` for a run that is not held and for a correction older than a
+    published one, and `PublishFailedError` when a
     staged item cannot be applied (the run stays held, nothing is published).
     """
-    async with session_factory() as session, session.begin():
-        locked = await _lock_run(session, run_id)
-        refusal = _refusal(locked, run_id)
-        if refusal is not None or locked is None:
-            raise ReleaseRefusedError(run_id, refusal or "")
-        run = locked.facts
-        await _source_lock(session, run.source_id)
+    try:
+        async with session_factory() as session, session.begin():
+            locked = await _lock_run(session, run_id)
+            refusal = _refusal(locked, run_id)
+            if refusal is not None or locked is None:
+                raise ReleaseRefusedError(run_id, refusal or "")
+            run = locked.facts
+            await source_publish_lock(session, run.source_id)
+            if (refusal := await _newer_correction(session, run)) is not None:
+                raise ReleaseRefusedError(run_id, refusal)
+            await _raise_write_settings(session)
 
-        changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
-        publisher = Applier(session, run, changes)
-        failure = await _apply_all(publisher, run_id)
-        if failure is not None:
-            raise PublishFailedError(run_id, failure)
-        released = f"released by hand: {reason}" if reason else "released by hand"
-        verdict = Verdict(
-            RunVerdict.PUBLISHABLE, f"{released}; it was held: {locked.verdict_reason}"
-        )
-        written, finished_at = await _record(session, run, verdict, changes, publisher.events)
+            changes = ChangeSummary(published_works=await _published_works(session, run.source_id))
+            publisher = Applier(session, run, changes)
+            failure = await _apply_all(publisher, run_id)
+            if failure is not None:
+                raise PublishFailedError(run_id, failure)
+            released = f"released by hand: {reason}" if reason else "released by hand"
+            verdict = Verdict(
+                RunVerdict.PUBLISHABLE, f"{released}; it was held: {locked.verdict_reason}"
+            )
+            written, finished_at = await _record(session, run, verdict, changes, publisher.events)
+    except PublishFailedError:  # rolled back, but its entries are still in the list
+        await _merge_pending_list(session_factory, source_key=run.source_key, run_id=run_id)
+        raise
 
     outcome = PublishOutcome(
         run_id=run_id,
@@ -449,6 +589,7 @@ async def release_run(
     from lawc.health import record_released  # not at the top: see publish_run
 
     record_released(outcome, finished_at=finished_at)
+    await _merge_pending_list(session_factory, source_key=run.source_key, run_id=run_id)
     return outcome
 
 
@@ -493,7 +634,7 @@ async def takedown(
     if work is None:
         msg = f"there is no work with id {target_work_id}"
         raise LookupError(msg)
-    await _source_lock(session, work.source_id)
+    await source_publish_lock(session, work.source_id)
 
     target = (
         Tombstone.expression_id == expression_id

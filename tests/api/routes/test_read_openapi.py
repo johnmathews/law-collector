@@ -42,6 +42,7 @@ def test_the_shared_schemas_document_every_field() -> None:
         "Version",
         "Provision",
         "UnappliedEffect",
+        "MissingVersion",
         "WorkDocument",
         "WorkDiff",
         "DiffChange",

@@ -1,0 +1,50 @@
+{
+  "ref": {
+    "native_id": "stb-2006-390",
+    "url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stb/2006/stb-2006-390/1/xml/stb-2006-390.xml",
+    "expression_native_id": "stb-2006-390",
+    "language": "nl",
+    "route": "sru",
+    "hints": {
+      "collection": "stb",
+      "group": "2006",
+      "version": "1",
+      "metadata": [
+        [
+          "DC.title",
+          "",
+          "Besluit van 13 juli 2006, houdende regels voor akkerbouw- of tuinbouwbedrijven met open grondteelt, melkrundveehouderijen, gemechaniseerde loonbedrijven, witloftrekkerijen, teeltbedrijven met eetbare paddestoelen, paardenhouderijen, kinderboerderijen, kleinschalige veehouderijen, spoelbassins en opslagen van vaste mest (Besluit landbouw milieubeheer)"
+        ],
+        [
+          "OVERHEIDop.publicationName",
+          "",
+          "Staatsblad"
+        ],
+        [
+          "DCTERMS.language",
+          "DCTERMS.RFC4646",
+          "nl"
+        ],
+        [
+          "DCTERMS.available",
+          "DCTERMS.W3CDTF",
+          "2006-09-05"
+        ],
+        [
+          "DCTERMS.issued",
+          "DCTERMS.W3CDTF",
+          "2006-07-13"
+        ],
+        [
+          "DC.identifier",
+          "",
+          "stb-2006-390"
+        ]
+      ]
+    },
+    "note": "The Besluit landbouw milieubeheer, Staatsblad 2006, 390, in the pre-2009 SDU markup (root staatsbl, no declared schema; W43, backfill run 25). Trimmed by whole elements from 493,179 to 11,003 bytes; every kept byte is the stored publication's in order. Kept: the masthead and front matter (intitule, aanhef), Artikel 2 (art with two lid), Artikel 12, 14 and 15 (wart: one with seven wond, one with arttkst), Artikel 19, the back matter's nawerk (closing formula, history note, signature, issue line) and the annex's heading with its first paragraph of requirements and Tabel I. Left out: the other articles, the rest of the annex and the explanatory note. It names the Queen and the ministers who signed, in office. No stored metadata record was available for this file, so the metadata entries in hints are a minimal record built for the fixture from the file itself: its intitule, the date in its signature and the date in its issue line. The url follows the repository's path pattern, and retrieved_at is nominal."
+  },
+  "source_url": "https://repository.officiele-overheidspublicaties.nl/officielepublicaties/stb/2006/stb-2006-390/1/xml/stb-2006-390.xml",
+  "retrieved_at": "2026-12-23T00:00:00+00:00",
+  "media_type": "application/xml"
+}

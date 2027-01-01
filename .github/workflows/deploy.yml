@@ -1,0 +1,51 @@
+# Deploys on request: moves the `latest` tag of the three images to one build that release.yml
+# already published. The home server's What's Up Docker sees the new `latest` within a minute and
+# runs its deploy script. Nothing is built here. (ADR-0023, docs/operations.md section 2)
+#
+#   gh workflow run deploy.yml                  # the newest build of main
+#   gh workflow run deploy.yml -f sha=b487e16   # one commit's build
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The commit to deploy (7 to 40 characters). Empty for the newest build of main.
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+# One deploy at a time, and never cut off between two images.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  move-latest:
+    name: move-latest
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the script checks that the commit is on main
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Move latest
+        env:
+          SHA: ${{ inputs.sha }}
+        run: python3 scripts/move_latest.py --sha "$SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash # with pipefail, so a failure of the script fails the step

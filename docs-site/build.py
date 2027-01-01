@@ -6,8 +6,9 @@ that the API serves under `/guides`. This script:
 1. copies `docs-site/` (pages, config and the examples the pages include) to a
    temporary work folder, so a build never writes into the source tree;
 2. writes one coverage page per registered source, from its `source.toml`, and the
-   table of sources that `docs/coverage/index.md` includes, so a new source gets its
-   page without an edit here;
+   parts that `docs/coverage/index.md` includes: the table of sources, so a new source gets
+   its page without an edit here, and the updates page's figures and portals chart
+   (`lawc.api.landing.coverage`), so the two pages never disagree;
 3. runs `zensical build --strict`, which stops on any warning;
 4. moves every inline script into a same-origin file (`assets/javascripts/inline/`,
    named by its content's hash), so the API's policy for the guides runs no inline script
@@ -39,6 +40,7 @@ from collections.abc import Iterable, Sequence
 from html.parser import HTMLParser
 from pathlib import Path
 
+from lawc.api.landing.coverage import FIGURES, Figures, long_date, number, portals_chart
 from lawc.collectors.registry import RegisteredSource, Registry
 
 SITE_SOURCE = Path(__file__).resolve().parent
@@ -48,9 +50,17 @@ DEFAULT_OUT = ROOT / "src" / "lawc" / "api" / "guides"
 # pages include with `--8<--`.
 INPUTS = ("zensical.toml", "docs", "examples")
 COVERAGE = "coverage"
-# The table of sources, generated into the work folder and included by
-# docs/coverage/index.md (`--8<--`); outside docs/, so it is not a page of its own.
+# The parts of docs/coverage/index.md that are generated into the work folder and included
+# there (`--8<--`); outside docs/, so they are not pages of their own.
 COVERAGE_TABLE = "generated/coverage-table.md"
+COVERAGE_TOTALS = "generated/coverage-totals.md"
+COVERAGE_HOLDINGS = "generated/coverage-holdings.md"
+COVERAGE_CHART = "generated/coverage-chart.html"
+COVERAGE_GROWTH = "generated/coverage-growth.md"
+# The chart's styles: the updates page's own, with the light theme's values beside them (the
+# guides have one theme). `zensical.toml` names the file in `extra_css`.
+COVERAGE_STYLES = "docs/assets/coverage.css"
+LANDING_STATIC = ROOT / "src" / "lawc" / "api" / "static" / "landing"
 # The marks of a built guides folder: `--out` replaces only a folder that has them.
 BUILT_MARKS = ("index.html", "search.json")
 # Attributes through which a page loads something by itself; an <a href> is a link the
@@ -147,11 +157,87 @@ def _table(sources: Sequence[RegisteredSource]) -> str:
 """
 
 
-def coverage_pages(registry: Registry) -> dict[str, str]:
-    """The generated files, by path under the work folder: a page per source, and the
-    table of sources the coverage index includes."""
-    sources = sorted(registry, key=lambda s: s.key)
-    pages = {COVERAGE_TABLE: _table(sources)}
+def _totals(figures: Figures) -> str:
+    return (
+        f"**{number(figures.today.documents)} documents, in "
+        f"{number(sum(figures.texts.values()))} texts, from {len(figures.live)} official "
+        f"portals**, counted on {long_date(figures.counted)}.\n"
+    )
+
+
+def _holdings(figures: Figures, registry: Registry) -> str:
+    """What each portal that is collected every day holds, in the order they went live."""
+    rows = ""
+    for key, since in figures.live.items():
+        about = registry.get(key).config.about
+        day = long_date(since).replace(" ", "&nbsp;", 1)
+        rows += (
+            f"| [{_md(about.name)}]({key}.md) | {number(figures.today.by_source[key])} "
+            f"| {number(figures.texts[key])} | {figures.kinds[key]} "
+            f"| {_md(', '.join(about.languages))} | {day} |\n"
+        )
+    return f"""| Source | Documents | Texts | Kinds | Languages | Every day since |
+| --- | --- | --- | --- | --- | --- |
+{rows}"""
+
+
+def _chart(figures: Figures) -> str:
+    """The portals chart, as one HTML block: Markdown ends a block at an empty line."""
+    return f"""<div class="cov-card" markdown="0">
+<strong>Portals collected every day</strong>
+<div class="cov-stairs">{portals_chart(figures)}</div>
+</div>
+"""
+
+
+def _growth(figures: Figures) -> str:
+    counted = (
+        ("Documents", "documents", "laws, acts and publications in the API"),
+        ("Portals", "portals", "sources that Constanto collects every day"),
+        (
+            "Metadata fields",
+            "fields",
+            "fields that describe a law, its versions and its articles ([API reference](/docs))",
+        ),
+        ("Checks before publishing", "checks", "rules that run on each day's collection"),
+        ("Automated tests", "tests", "tests of the service, in its source code"),
+        ("Updates shipped", "updates", "changes merged into the service, documentation included"),
+    )
+    first, today = figures.first, figures.today
+    rows = "".join(
+        f"| {name} | {number(getattr(first, field))} | {number(getattr(today, field))} | {what} |\n"
+        for name, field, what in counted
+    )
+    return f"""| | {long_date(first.day)} | {long_date(today.day)} | What is counted |
+| --- | --- | --- | --- |
+{rows}"""
+
+
+def _styles() -> str:
+    tokens = (LANDING_STATIC / "tokens.css").read_text(encoding="utf-8")
+    light = re.search(r'^:root, \[data-theme="light"\] \{.*?^\}', tokens, re.MULTILINE | re.DOTALL)
+    scale = re.search(r"^:root \{.*?^\}", tokens, re.MULTILINE | re.DOTALL)
+    if light is None or scale is None:
+        msg = f"{LANDING_STATIC / 'tokens.css'}: the light theme or the scale is not where it was"
+        raise SiteCheckError(msg)
+    # The guides load no fonts of their own, so the chart takes the system's, like the page.
+    sans = ":root { --font-sans: system-ui, sans-serif; }"
+    styles = (LANDING_STATIC / "coverage.css").read_text(encoding="utf-8")
+    return "\n".join([light.group(), scale.group(), sans, styles])
+
+
+def coverage_pages(registry: Registry, figures: Figures = FIGURES) -> dict[str, str]:
+    """The generated files, by path under the work folder: a page per source that clients can
+    see, the parts that the coverage index includes, and the chart's styles."""
+    sources = sorted(registry.public(), key=lambda s: s.key)
+    pages = {
+        COVERAGE_TABLE: _table(sources),
+        COVERAGE_TOTALS: _totals(figures),
+        COVERAGE_HOLDINGS: _holdings(figures, registry),
+        COVERAGE_CHART: _chart(figures),
+        COVERAGE_GROWTH: _growth(figures),
+        COVERAGE_STYLES: _styles(),
+    }
     for source in sources:
         pages[f"docs/{COVERAGE}/{source.key}.md"] = _source_page(source)
     return pages
@@ -292,15 +378,20 @@ def _plain(text: str) -> str:
 
 
 def check_coverage(site: Path, registry: Registry) -> list[str]:
-    """Problems with the coverage pages: one line per missing page, licence or attribution."""
+    """Problems with the coverage pages: one line per missing page, licence or attribution, and
+    per page of a source that publishes nothing."""
     problems: list[str] = []
     index = site / COVERAGE / "index.html"
     index_links = _Page.read(index).links if index.is_file() else []
     if not index.is_file():
         problems.append(f"{COVERAGE}/index.html: the coverage index is missing")
     for source in registry:
-        name = f"{COVERAGE}/{source.key}.html"
+        name = f"{COVERAGE}/{source.key}/index.html"
         path = site / name
+        if not source.config.is_public:
+            if path.exists():
+                problems.append(f"{name}: {source.key} only keeps daily copies, so it has no page")
+            continue
         if not path.is_file():
             problems.append(f"{name}: no coverage page for source {source.key}")
             continue
@@ -313,7 +404,7 @@ def check_coverage(site: Path, registry: Registry) -> list[str]:
             problems.append(f"{name}: the page does not link the licence ({licence.url})")
         if _plain(licence.attribution) not in text:
             problems.append(f"{name}: the page lacks the attribution text {licence.attribution!r}")
-        if index.is_file() and f"{source.key}.html" not in index_links:
+        if index.is_file() and f"{source.key}/" not in index_links:
             problems.append(f"{COVERAGE}/index.html: the index does not link {source.key}")
     return problems
 
@@ -426,7 +517,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"FAIL: the Zensical build stopped (exit {error.returncode})", file=sys.stderr)
         return 2
     print(
-        f"OK: the guides at {target}: {len(registry)} sources, each with its coverage page; "
+        f"OK: the guides at {target}: {len(registry.public())} sources, each with its page; "
         "no HTML attribute or stylesheet loads anything from another host, and no page "
         "runs an inline script"
     )

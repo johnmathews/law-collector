@@ -4,13 +4,14 @@
 // Voice: brand/design-system/project/voice.md. Calm, plain and exact; "we" for the team,
 // "you" for the reader; sentence case; buttons are a verb and its object; an error says
 // what happened, then what to do; numbers in full; dates written out; no exclamation
-// marks. vue-i18n syntax: {name} interpolates and a pipe separates plural forms, so
-// neither braces, pipes nor the at sign appear as text.
+// marks. vue-i18n syntax: {name} interpolates, @:{'app.name'} puts in the product's name
+// and a pipe separates plural forms, so neither braces, pipes nor the at sign appear as text.
 
 const en = {
   app: {
-    // The product's name lives here and in tokens.json meta.productName only.
-    name: 'law-collector',
+    // The product's name, for both languages: every other message links to it. The copies
+    // outside the app are checked against each other in tests/api/test_product_name.py.
+    name: 'Constanto',
     cancel: 'Cancel',
   },
   lang: {
@@ -67,9 +68,9 @@ const en = {
       'This key has 25 watches, the most it can have. Delete one you no longer need, or choose another key.',
     webhooksUnavailable: 'Watches are switched off on this server. The change feed still works.',
     invalidRequest: 'Some details need changing. Check the fields marked below.',
-    serviceUnavailable: 'law-collector is briefly unavailable. Try again in a minute.',
+    serviceUnavailable: "@:{'app.name'} is briefly unavailable. Try again in a minute.",
     internalError: 'Something went wrong on our side. Try again, and if it keeps happening, let us know.',
-    network: "We couldn't reach law-collector. Check your connection and try again.",
+    network: "We couldn't reach @:{'app.name'}. Check your connection and try again.",
     generic: 'Something went wrong. Try again in a moment.',
   },
   overview: {
@@ -94,7 +95,7 @@ const en = {
   },
   keys: {
     title: 'API keys',
-    lead: 'A key lets your code read Dutch and EU law from law-collector. Keep it secret, like a password.',
+    lead: "A key lets your code read Dutch and EU law from @:{'app.name'}. Keep it secret, like a password.",
     create: 'Create a key',
     loading: 'Loading your keys…',
     listTitle: 'Your keys',

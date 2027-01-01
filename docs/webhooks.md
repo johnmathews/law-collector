@@ -1,6 +1,6 @@
 # Watches and signed webhooks
 
-**Status:** active. **Last updated:** 2026-12-15. **Last verified:** 2026-12-15 ([W15's tests against Postgres 17](#9-verification)). **Covers:** `src/lawc/webhooks/**`, `src/lawc/api/routes/watches.py`, `src/lawc/db/models/webhooks.py`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-01. **Last verified:** 2027-01-01 ([the webhook tests against Postgres 17](#9-verification); [a source that only keeps copies](../tests/api/test_api_copied_sources.py)). **Covers:** `src/lawc/webhooks/**`, `src/lawc/api/routes/watches.py`, `src/lawc/db/models/webhooks.py`. **Supersedes:** none.
 
 > Purpose
 >
@@ -499,6 +499,9 @@ Logs name a watch and a delivery by id; never a payload, a key or a signature.
   if a client's volume asks for it.
 
 ## 9. Verification
+
+On 2026-12-31 the webhook tests passed again, after the messages took the name Constanto.
+The User-Agent, the signature and the headers are unchanged.
 
 Verified on 2026-12-15 against Postgres 17.12 in the local stack with
 `LAWC_REQUIRE_STACK=1 make test` (the whole suite). The receiver is an

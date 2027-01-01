@@ -53,7 +53,7 @@ jobs:
           lycheeVersion: v0.24.2
           args: >-
             --config lychee.toml --root-dir ${{ github.workspace }}/_site --include-fragments
-            --no-progress '_site/guides/**/*.html'
+            --index-files index.html,. --no-progress '_site/guides/**/*.html'
           fail: true
           jobSummary: true
 
@@ -65,10 +65,10 @@ jobs:
           mkdir -p _bad _bad_page
           cp -R "$SITE_ROOT/guides" _bad/guides
           touch _bad/docs
-          sed -i 's|changes.html#4-withdrawals|changes.html#no-such-anchor|' _bad/guides/coverage/nl_bwb.html
-          grep -q 'changes.html#no-such-anchor' _bad/guides/coverage/nl_bwb.html
+          sed -i 's|changes/#4-withdrawals|changes/#no-such-anchor|' _bad/guides/coverage/nl_bwb/index.html
+          grep -q 'changes/#no-such-anchor' _bad/guides/coverage/nl_bwb/index.html
           cp -R "$SITE_ROOT/guides" _bad_page/guides
-          rm _bad_page/guides/coverage/nl_op.html
+          rm _bad_page/guides/coverage/nl_op/index.html
 
       - name: Run the link check on the broken copy
         id: known-bad-links
@@ -77,7 +77,7 @@ jobs:
           lycheeVersion: v0.24.2
           args: >-
             --config lychee.toml --root-dir ${{ github.workspace }}/_bad --include-fragments
-            --no-progress '_bad/guides/**/*.html'
+            --index-files index.html,. --no-progress '_bad/guides/**/*.html'
           fail: false
           jobSummary: false
 

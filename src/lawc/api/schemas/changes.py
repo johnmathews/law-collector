@@ -1,5 +1,6 @@
 """The change feed's event (docs/api.md §7.6), also the payload of webhooks (W15)."""
 
+from datetime import date
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
@@ -7,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from lawc.api.provenance import Provenance
 from lawc.api.schemas.common import VersionRef, WorkRef
 from lawc.db.models import ChangeKind, TombstoneReason
+from lawc.product import PRODUCT
 
 EventScope = Literal["work", "expression", "provision"]
 
@@ -23,6 +25,14 @@ class ProvisionChange(BaseModel):
     )
     similarity: float | None = Field(
         description="For `renumbered`: 1.0 for an exact move, lower when the text changed."
+    )
+    deleted_by: str | None = Field(
+        description="The act that deleted it, by its number in the source (`32025D1096`), when "
+        "the source says so. Its text is now a line that names the act."
+    )
+    deleted_since: date | None = Field(
+        description="With `deleted_by`: the start of the first version that has it deleted. "
+        "Null when that cannot be told, for example because the version before is not here."
     )
 
 
@@ -45,7 +55,7 @@ class ChangeEvent(BaseModel):
     scope: EventScope = Field(
         description="What it is about: a work, a version (`expression`) or a provision."
     )
-    recorded_at: AwareDatetime = Field(description="When law-collector published it (UTC).")
+    recorded_at: AwareDatetime = Field(description=f"When {PRODUCT} published it (UTC).")
     work: WorkRef = Field(description="The work it is about.")
     version: VersionRef | None = Field(
         description="The version it is about: the new one, or the withdrawn one (whose "
@@ -58,7 +68,10 @@ class ChangeEvent(BaseModel):
     provision: ProvisionChange | None = Field(
         description="For provision events: the provision before and after."
     )
-    correction: bool = Field(description="Whether the source corrected a version in place.")
+    correction: bool = Field(
+        description="Whether the text we showed was corrected and the law did not change: the "
+        "source corrected a version in place, or we read its file better."
+    )
     withdrawal: Withdrawal | None = Field(description="For `withdrawn`: why.")
     provenance: Provenance | None = Field(
         description="The version's provenance; null for `withdrawn`."

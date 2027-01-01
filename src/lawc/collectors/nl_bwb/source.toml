@@ -3,9 +3,10 @@
 key = "nl_bwb"
 name = "Basiswettenbestand (BWB)"
 jurisdiction = "NL"
-# Enable after the backfill (`lawc backfill nl_bwb --from 1800-01-01 --to 9999-12-30`),
-# so the hold rule measures daily changes against the whole collection.
-enabled = false
+# Enabled on 2026-12-21, after the backfill had published every version (runs 9, 11, 12
+# and 14; 47,177 regulations), so the hold rule measures daily changes against the whole
+# collection (docs/sources/nl-bwb.md §4.2).
+enabled = true
 description = "Dutch consolidated legislation: acts, decrees, regulations and treaties, every version."
 # The BWB-toestand XSD versions the parser understands (F15): read from each file's
 # xsi:noNamespaceSchemaLocation. The W35 survey (2026-12-19) found these two: files last
@@ -13,6 +14,40 @@ description = "Dutch consolidated legislation: acts, decrees, regulations and tr
 # (docs/sources/nl-bwb.md §5). Any other version stays a parse error and quarantines
 # the run: the format-drift alarm.
 schema_versions = ["toestand_2015-2", "toestand_2016-1"]
+
+# What the owner's dashboards say about the source (docs/collectors.md §2.1). The API never
+# returns this table: it keeps `name` above.
+[about]
+name = "Dutch laws and regulations"
+country = "Netherlands"
+holds = "Acts, decrees, ministerial regulations, treaties"
+description = "Every Dutch act, decree, ministerial regulation and treaty, as it reads after each amendment. The main source for Dutch law."
+publisher = "KOOP: Basiswettenbestand (BWB)"
+languages = ["Dutch"]
+website = "https://wetten.overheid.nl"
+
+# The `soort` of a regulation, in English. The set is open: these are the types of the
+# collection on 2026-12-29, and a new one is counted as "other".
+[about.types]
+wet = "Act of parliament"
+wet-BES = "Act of parliament, Caribbean Netherlands"
+rijkswet = "Act of the Kingdom"
+AMvB = "Order in council"
+AMvB-BES = "Order in council, Caribbean Netherlands"
+rijksAMvB = "Order in council of the Kingdom"
+KB = "Royal decree"
+rijksKB = "Royal decree of the Kingdom"
+ministeriele-regeling = "Ministerial regulation"
+ministeriele-regeling-BES = "Ministerial regulation, Caribbean Netherlands"
+ministeriele-regeling-archiefselectielijst = "Archive selection list"
+zbo = "Regulation of an independent public body"
+pbo = "Regulation of an industry body"
+beleidsregel = "Policy rule"
+beleidsregel-BES = "Policy rule, Caribbean Netherlands"
+circulaire = "Circular"
+circulaire-BES = "Circular, Caribbean Netherlands"
+reglement = "Rules of procedure"
+verdrag = "Treaty"
 
 [endpoints]
 # Event files (<repository>/_events/<day>.xml), manifests and toestand files.
@@ -24,12 +59,14 @@ sru = "https://zoekservice.overheid.nl/sru/Search"
 accept = "application/xml"
 rate_per_second = 2
 burst = 2
+ceiling_per_minute = 180
 max_concurrency = 2
 
 # SRU answers 406 without an Accept header (F13); 406 is never a success here.
 [hosts."zoekservice.overheid.nl"]
 accept = "application/xml"
 rate_per_second = 1
+ceiling_per_minute = 60
 max_concurrency = 1
 
 [schedule]

@@ -30,6 +30,7 @@ from lawc.db.models.webhooks import (
     WebhookAttempt,
     WebhookDelivery,
 )
+from lawc.product import PRODUCT
 from lawc.webhooks.dispatch import cursor_for_share
 from lawc.webhooks.ids import new_endpoint_id
 from lawc.webhooks.metrics import DELIVERIES_FINISHED
@@ -101,7 +102,7 @@ def checked_spec(body: WatchCreate, *, settings: Settings, registry: Registry) -
     """The checked watch, or WatchRequestError naming the field at fault.
 
     The URL goes through the guard deliveries use (`lawc.webhooks.targets`); the
-    jurisdiction and source must be ones the registry has. Work ids are checked against
+    jurisdiction and source must be ones that clients can see. Work ids are checked against
     the database by `check_watch_works`.
     """
     _no_nul("body.url", "url", body.url)
@@ -113,27 +114,28 @@ def checked_spec(body: WatchCreate, *, settings: Settings, registry: Registry) -
         url = check_url(body.url, allow_http=local_allowed(settings))
     except TargetRefusedError as refused:
         raise WatchRequestError(
-            "body.url", "is not a URL law-collector sends webhooks to", str(refused)
+            "body.url", f"is not a URL {PRODUCT} sends webhooks to", str(refused)
         ) from None
 
     jurisdiction = body.jurisdiction.strip().upper() if body.jurisdiction is not None else None
-    known = sorted({source.config.jurisdiction for source in registry})
+    public = registry.public()
+    known = sorted({source.config.jurisdiction for source in public})
     if jurisdiction is not None and jurisdiction not in known:
         raise WatchRequestError(
             "body.jurisdiction",
-            "is not a jurisdiction law-collector covers",
-            f"law-collector has no source for the jurisdiction {body.jurisdiction!r}. Send "
+            f"is not a jurisdiction {PRODUCT} covers",
+            f"{PRODUCT} has no source for the jurisdiction {body.jurisdiction!r}. Send "
             f"one of {', '.join(known)} (GET /v1/jurisdictions lists them), or leave it out.",
         )
     if body.source is not None:
         try:
-            registry.get(body.source)
+            public.get(body.source)
         except UnknownSourceError:
-            keys = sorted(source.key for source in registry)
+            keys = sorted(public.keys())
             raise WatchRequestError(
                 "body.source",
-                "is not a source law-collector has",
-                f"law-collector has no source {body.source!r}. Send one of {', '.join(keys)} "
+                f"is not a source {PRODUCT} has",
+                f"{PRODUCT} has no source {body.source!r}. Send one of {', '.join(keys)} "
                 "(GET /v1/sources lists them), or leave it out.",
             ) from None
     return WatchSpec(
@@ -156,8 +158,8 @@ async def check_watch_works(session: AsyncSession, spec: WatchSpec) -> None:
         missing = ", ".join(str(i) for i in check.unknown)
         raise WatchRequestError(
             "body.work_ids",
-            "names works law-collector does not have",
-            f"law-collector has no work with the id {missing}. GET /v1/resolve finds a "
+            f"names works {PRODUCT} does not have",
+            f"{PRODUCT} has no work with the id {missing}. GET /v1/resolve finds a "
             "work's id from a source's identifier.",
         )
     if check.withdrawn:

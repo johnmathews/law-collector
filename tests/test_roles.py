@@ -18,6 +18,7 @@ from lawc.api.app import create_app as api_create_app
 from lawc.config import Settings
 from lawc.metrics import MetricsServer
 from lawc.metrics import start_metrics_server as real_start_metrics_server
+from lawc.product import PRODUCT
 from lawc.roles import create_app, serve_app
 
 
@@ -191,4 +192,4 @@ def test_run_api_starts_uvicorn_with_settings(monkeypatch: pytest.MonkeyPatch) -
     assert seen["port"] == 8123
     assert seen["host"] == "0.0.0.0"
     assert seen["log_config"] is None
-    assert getattr(getattr(seen["app"], "app", None), "title", None) == "law-collector API"
+    assert getattr(getattr(seen["app"], "app", None), "title", None) == f"{PRODUCT} API"

@@ -1,10 +1,10 @@
 # Voice
 
-law-collector writes calmly, plainly and exactly, like a colleague who knows the law and the API and has time for you. Facts first, then the next step. It says what it does and what it doesn't, and never raises its voice. The same voice serves a developer wiring up a webhook and a compliance officer choosing which laws to follow, so every sentence works for both: no jargon that only one of them knows, and no hand-holding the other would skip.
+Constanto writes calmly, plainly and exactly, like a colleague who knows the law and the API and has time for you. Facts first, then the next step. It is sure of what it delivers, says so, and never raises its voice. The same voice serves a developer wiring up a webhook and a compliance officer choosing which laws to follow, so every sentence works for both: no jargon that only one of them knows, and no hand-holding the other would skip.
 
 ## Rules
 
-- **"We" for the team, "you" for the reader.** "We send every change that matches to your URL." The product is not a person: write "law-collector" or "we", never "I".
+- **"We" for the team, "you" for the reader.** "We send every change that matches to your URL." The product is not a person: write "Constanto" or "we", never "I".
 - **Dutch uses "je", never "u".** The brief asks for warm and approachable, and "je" is how Monzo, Wise and most Dutch software speak today. This is a call the owner can overrule. If the audience turns out to be mostly formal legal teams, switch every Dutch string to "u" in one change, never a mix.
 - **Plain words over legal or technical ones.** "Stops working at once", not "is invalidated with immediate effect". Where a technical word is the right one (webhook, URL, API key, UTC), use it and don't explain it twice.
 - **One idea per sentence.** Two sentences beat one with a semicolon. No semicolons and no em dashes in interface copy.
@@ -12,10 +12,29 @@ law-collector writes calmly, plainly and exactly, like a colleague who knows the
 - **Dates written out.** "2 December 2026", "2 december 2026". Quotas and usage are counted per UTC day and say so. A time shows in the reader's own zone with the zone's name: "16:40 CET".
 - **An error says what happened, then what to do.** Two sentences at most, no error code first, no blame. "We couldn't sign you in. Check your email address and password and try again."
 - **Say what stays, not only what goes.** A confirm dialog names what stops and what keeps working: "Code that uses this key stops working at once. Your other keys keep working."
-- **Say the limit plainly.** "The first one may take a day or more." "Guides (in English)." A stated limit earns more trust than a promise.
+- **Lead with what we deliver.** We sell reliable access to official documents and their history, and every public page says so with confidence. See [Limits and disclaimers](#limits-and-disclaimers).
+- **State a limit when it changes what the reader does next.** "The first one may take a day or more." "Guides (in English)." Say it once, where it matters, and stop.
 - **Never translate law text.** The interface speaks the reader's language. An article is shown in the language it was published in, with `lang` set.
 - **No exclamation marks, no hype.** Not "Success!", not "seamless", not "powerful". Quiet confirmation: "Watch created."
 - **Sentence case everywhere**, buttons, headings, tabs and email subjects included. Contractions are welcome in English ("you'll", "can't").
+
+## Name and taglines
+
+The name is Constanto, always with a capital C, in plain type and never as a logo.
+
+| Use | Copy |
+| --- | --- |
+| Main tagline | We handle upstream. |
+| Headline for legal and compliance readers | Sources change. Constanto doesn't. |
+| Description today | Constanto gives you Dutch and EU legislation through one reliable API, with every version kept and every change tracked, down to the article. |
+| Description once it covers other public documents | Constanto gives you public documents from official sources through one reliable API, with every version kept and every change tracked. |
+| What "upstream" means | Official sources go down, change format and publish quirks. We deal with that, so you don't have to. |
+
+- **Claim only what is true today.** Use the first description until the product collects more than Dutch and EU law.
+- **Never show "Sources change. Constanto doesn't." alone.** Put the description right under it, or it can read as if we miss changes.
+- **Explain "upstream" to readers who don't write code**, or use the other headline.
+- **"Reliable", not "guaranteed"**, until there are service levels we would pay out on.
+- **The Dutch versions are not written yet.** Don't translate the taglines on the fly. The owner approves them first.
 
 ## Instead of / Write
 
@@ -37,6 +56,26 @@ The left column is what the API or a template says today. The right columns are 
 | last_used: 2026-12-09 | Last used 9 December 2026 | Laatst gebruikt op 9 december 2026 |
 | Watch disabled (consecutive failures) | Stopped on 9 December 2026. This URL failed every request for three days. Create a new watch to start again. | Gestopt op 9 december 2026. Deze URL weigerde drie dagen lang elk verzoek. Maak een nieuwe volgopdracht om opnieuw te beginnen. |
 
+## Limits and disclaimers
+
+The owner's rule of 1 January 2027, after the landing page and the provenance guide spent more words on what Constanto isn't than on what it does. It covers every text a visitor or customer reads: public pages, guides, API descriptions, the app, emails.
+
+- **Don't tell readers what we are not.** Nobody mistakes Constanto for the government's portal. Say where the texts come from instead.
+- **Don't warn that a text can be wrong or late.** The owner took even one calm sentence about it out of the provenance guide. A known gap in one law is a fact, and stays where its field is explained.
+- **Don't send readers elsewhere to check our work.** Link to the original as a service, never as a warning.
+- **Don't add duties for customers** beyond what a source's licence asks: show the attribution, delete withdrawn texts.
+- **Keep facts that code depends on**, and word them neutrally. `missing_versions`, `authoritative` and a law's known gaps stay documented where the field is explained.
+- **Legal protection belongs in the terms of service**, not in product copy.
+- **Confident is still true.** Never promise that the data is complete or free of errors.
+
+| Instead of | Write |
+| --- | --- |
+| Our copy of a text is never the authentic version. | Every text comes from an official source. |
+| Onze kopie van een tekst is nooit de authentieke versie. | Elke tekst komt van een officiële bron. |
+| Before anyone relies on a text, check it against the authentic version. | Every answer names its official source and its licence. |
+
+Before you publish a page, read only its headings and first sentences. If they say more about what can go wrong than about what the reader gets, rewrite it.
+
 ## Words we use
 
 | English | Dutch | Note |
@@ -57,16 +96,17 @@ The left column is what the API or a template says today. The right columns are 
 
 - **Buttons** are a verb and its object: "Create a key", "Copy key", "Revoke key", "Create watch". The confirm button repeats the dialog's verb.
 - **Labels** are noun phrases with no colon: "Key name", "Webhook URL". An optional field says "(optional)" / "(niet verplicht)". Required is the default and isn't marked.
-- **Page headers** say what the page is for in one sentence: "A key lets your code read Dutch and EU law from law-collector. Keep it secret, like a password."
+- **Page headers** say what the page is for in one sentence: "A key lets your code read Dutch and EU law from Constanto. Keep it secret, like a password."
 - **Guides and the API reference** are in English. Dutch links to them say so: "Handleidingen (Engels)".
 
 ## Banned words
 
 These are in `checks.json` `forbidden_words`, so the gate fails a preview that uses them.
 
-- Hype: "seamless", "effortless", "powerful", "revolutionary", "cutting-edge", "real-time", "AI-powered", and in Dutch "naadloos", "moeiteloos", "krachtig". law-collector checks each source once a day, so "real-time" would also be false.
+- Hype: "seamless", "effortless", "powerful", "revolutionary", "cutting-edge", "real-time", "AI-powered", and in Dutch "naadloos", "moeiteloos", "krachtig". Constanto checks each source once a day, so "real-time" would also be false.
 - Cute errors: "oops", "whoops", "uh-oh", "oeps". An error is not a joke to someone whose compliance depends on it.
 - Unhelpful errors: "invalid input", "is invalid", "invalid email", "ongeldig". Say what to enter instead.
 - "click here", "klik hier": a link says where it goes.
 - The formal Dutch "alstublieft" and " uw ", because the product says "je".
 - "lorem": previews use real copy.
+- Disclaimers: "never the authentic", "not an official source", "nooit de authentieke", "geen officiële bron". `tests/api/test_product_voice.py` checks the landing pages, the guides and the API descriptions for these and a few more.

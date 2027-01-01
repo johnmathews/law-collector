@@ -37,8 +37,11 @@
   as a change; alignment and renumbering; the change events' kinds and payload;
   quarantine, held runs and `lawc release`; tombstones.
 - [Health checks, metrics and alerts](health.md): how a run's verdict is decided (signals,
-  the 28-day baseline, the order of the rules), triage, the `lawc_health_` metrics, and
-  the Grafana dashboard and alert rules that page the owner.
+  the 28-day baseline, the order of the rules), triage, the metrics, the Grafana alert
+  rules that page the owner, and the dashboards, with that of
+  [the machine, the database and the job queue](health.md#74-the-machine-the-database-and-the-job-queue).
+- [The daily email](daily-email.md): what it says, when a problem counts as resolved, how it
+  is sent and tried again, its settings, and `lawc digest preview`.
 - [API](api.md): API keys and how they are checked, daily quotas, `api_usage` and the
   rate-limit headers, the problem-details errors, provenance, the data endpoints
   (coverage, works as of a date, versions, provisions, diffs with a redline, the change
@@ -50,9 +53,9 @@
 - [Terms of service, draft](legal/terms-of-service-draft.md): a draft for legal review,
   not in force: no warranty, the liability cap, attribution duties, keys, quotas and
   acceptable use, with the open questions for the lawyer.
-- [Landing page](landing-page.md): the page at `/`: its words in English and Dutch,
-  how the server picks the language, how its action learns that the visitor is signed
-  in, and its headers and files.
+- [Landing page](landing-page.md): the public pages at `/`, `/how-it-works` and
+  `/updates`: their words in English and Dutch, how the server picks the language, how its action learns that the visitor is signed
+  in, their headers and files, and how the updates page's figures are counted.
 - [Subscriber web app](web-app.md): accounts and the `lawc accounts` command, sign-in
   and its throttling, sessions and their lifetimes, the cookie, the CSRF and `Origin`
   checks, the local demo account, the `/app/api` endpoints for keys, usage and watches,
@@ -72,6 +75,11 @@
   tools and the tool channel, the budget and its alert, and the threat model; incidents
   and their states, the worker's triage and heal jobs, the host-judged replay, and the
   agent's pull requests through a GitHub App (with its setup steps).
+- [The agent gate](specs/261229-agent-gate.md): how a session gets its containers without giving the
+  worker access to Docker, and the two counts of the month's money
+  ([ADR-0021](adr/0021-agent-gate.md)).
+- [Change summaries](specs/270101-change-summaries.md) and [law topics](specs/270101-law-topics.md): two designs
+  the owner approved on 2027-01-01. Nothing of them is built.
 - [Operations: the home server](operations.md): the production Compose file, deploys and
   upgrades, migrations, backups and a test restore, rotating keys, stopping a source,
   switching the repair agent on, the owner's steps, and Garage in one page.

@@ -18,6 +18,8 @@ from lawc.api.errors import INVALID_REQUEST, ProblemError
 from lawc.api.provenance import Provenance
 from lawc.collectors.source_config import SourceConfig
 from lawc.db import models as db
+from lawc.db.models.missing import MissingReason
+from lawc.product import PRODUCT
 
 # --- invalid parameters ------------------------------------------------------------ #
 
@@ -124,7 +126,7 @@ class Identifier(BaseModel):
 class Work(BaseModel):
     """A law or a publication, independent of version and language."""
 
-    id: int = Field(description="law-collector's id of the work, used in every path.")
+    id: int = Field(description=f"{PRODUCT}'s id of the work, used in every path.")
     source: str = Field(description="The key of the source it comes from (`GET /v1/sources`).")
     jurisdiction: str = Field(description="Its jurisdiction: ISO 3166-1 alpha-2, or `EU`.")
     type: str = Field(
@@ -144,7 +146,7 @@ class Work(BaseModel):
 class WorkRef(BaseModel):
     """A work, briefly: enough to name it and find it."""
 
-    id: int = Field(description="law-collector's id of the work.")
+    id: int = Field(description=f"{PRODUCT}'s id of the work.")
     source: str = Field(description="The key of the source it comes from.")
     jurisdiction: str = Field(description="Its jurisdiction.")
     type: str = Field(description="Its type as the source names it.")
@@ -175,7 +177,7 @@ class Version(BaseModel):
     Every `*_to` date is exclusive: the first day the version no longer holds.
     """
 
-    id: int = Field(description="law-collector's id of the version.")
+    id: int = Field(description=f"{PRODUCT}'s id of the version.")
     native_id: str | None = Field(description="The source's id of the version, if it has one.")
     language: str = Field(description="Its language, ISO 639-1.")
     title: str | None = Field(description="The work's title in this version.")
@@ -197,16 +199,14 @@ class Version(BaseModel):
     gazette_ref: str | None = Field(
         description="The gazette reference it was published under, for a publication."
     )
-    observed_at: AwareDatetime = Field(
-        description="When law-collector first saw this version (UTC)."
-    )
+    observed_at: AwareDatetime = Field(description=f"When {PRODUCT} first saw this version (UTC).")
     source_declared: bool = Field(
-        description="Whether the source declared the validity dates (false: law-collector "
+        description=f"Whether the source declared the validity dates (false: {PRODUCT} "
         "inferred them)."
     )
     provenance: Provenance = Field(
-        description="Where the text came from and on what terms. law-collector's copy is "
-        "never the authentic text: rely on `provenance.authentic_url` where one exists."
+        description="The official source the text came from, the original file, and the "
+        "licence and attribution."
     )
 
     @classmethod
@@ -231,7 +231,7 @@ class Version(BaseModel):
 class VersionRef(BaseModel):
     """A version, briefly."""
 
-    id: int = Field(description="law-collector's id of the version.")
+    id: int = Field(description=f"{PRODUCT}'s id of the version.")
     native_id: str | None = Field(description="The source's id of the version, if any.")
     language: str = Field(description="Its language, ISO 639-1.")
     valid_from: date = Field(description="First day the version is valid.")
@@ -263,7 +263,7 @@ class UnappliedEffect(BaseModel):
     version_id: int | None = Field(
         description="The version it concerns, when it concerns one version only."
     )
-    observed_at: AwareDatetime = Field(description="When law-collector learned of it (UTC).")
+    observed_at: AwareDatetime = Field(description=f"When {PRODUCT} learned of it (UTC).")
 
     @classmethod
     def of(cls, effect: db.UnappliedEffect) -> Self:
@@ -284,6 +284,39 @@ UNAPPLIED_EFFECTS = (
 )
 
 
+class MissingVersion(BaseModel):
+    """A version that the source lists and this API does not have (W75)."""
+
+    language: str = Field(description="Its language, ISO 639-1.")
+    valid_from: date = Field(description="First day the version is valid.")
+    name: str | None = Field(
+        description="What the source calls the version (a CELEX number), to find it there."
+    )
+    reason: MissingReason = Field(
+        description="Why it is missing: `not_readable` (the file is too large, or could not be "
+        "read), `not_delivered` (the source lists it and did not give the file) or "
+        f"`not_collected` ({PRODUCT} has no record of trying it)."
+    )
+
+
+MISSING_VERSIONS = (
+    f"Versions in the same language that {PRODUCT} knows of and does not have, newer than "
+    "the text shown and valid from a day up to the date asked for, oldest first: the text "
+    "shown is then not the law as it stands. Empty means that none is known, not that there "
+    "is none."
+)
+NEWEST_MISSING_VERSION = (
+    f"At most one: the newest version in the same language that {PRODUCT} knows of and does "
+    "not have, newer than the version shown. The work itself names them all. Empty means that "
+    "none is known, not that there is none."
+)
+ALL_MISSING_VERSIONS = (
+    f"Every version of the work that {PRODUCT} knows of and does not have, by language, "
+    "then validity start, future ones included. Empty means that none is known, not that "
+    "there is none."
+)
+
+
 class WorkItem(BaseModel):
     """A work in a list, with the version it is listed by."""
 
@@ -293,6 +326,7 @@ class WorkItem(BaseModel):
         "names it; null only when no version is left to serve."
     )
     unapplied_effects: list[UnappliedEffect] = Field(description=UNAPPLIED_EFFECTS)
+    missing_versions: list[MissingVersion] = Field(description=NEWEST_MISSING_VERSION)
 
 
 class WorkList(BaseModel):

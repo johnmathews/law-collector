@@ -76,6 +76,34 @@ def test_retry_policy_bounds() -> None:
         RetryPolicy(base_delay_seconds=2, max_delay_seconds=1)
 
 
+@pytest.mark.parametrize(
+    ("fields", "start"),
+    [
+        ({"rate_per_second": 0.67, "crawl_delay_seconds": 1.5}, 40),  # publications.europa.eu
+        ({"rate_per_second": 2, "burst": 2}, 120),  # the Dutch document server
+        ({"rate_per_second": 1}, 60),
+        ({"rate_per_second": 0.75}, 45),
+        ({"rate_per_second": 1 / 3}, 20),  # 19.999... in floating point
+    ],
+)
+def test_the_start_rate_in_requests_per_minute(fields: dict[str, float], start: int) -> None:
+    policy = HostPolicy(accept="*/*", **fields)
+    assert policy.start_per_minute == start
+    assert policy.ceiling == start  # without a ceiling the rate cannot go above its start
+
+
+def test_a_ceiling_is_kept_and_never_below_the_start_rate() -> None:
+    assert HostPolicy(accept="*/*", rate_per_second=2, ceiling_per_minute=180).ceiling == 180
+    with pytest.raises(ValidationError, match="ceiling_per_minute"):
+        HostPolicy(accept="*/*", rate_per_second=2, ceiling_per_minute=119)
+
+
+def test_a_rate_below_one_a_minute_is_refused() -> None:
+    """The shared pace counts in whole requests per minute, and must never round up."""
+    with pytest.raises(ValidationError, match="1 request a minute"):
+        HostPolicy(accept="*/*", crawl_delay_seconds=61)
+
+
 def test_policy_is_immutable() -> None:
     policy = HostPolicy(accept="*/*")
     with pytest.raises(ValidationError):
