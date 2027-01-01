@@ -1,6 +1,6 @@
 # ADR-0014: The fetch layer uses httpx2, the maintained successor of httpx
 
-**Status:** Accepted. **Date:** 2026-12-14. **Deciders:** the owner (on the lead engineer's recommendation, during W4). **Replaces:** the client choice in [ADR-0005](0005-httpx-fetch-layer-official-apis.md) §2. The rest of ADR-0005 stays in force.
+**Status:** Accepted. Since 2027-01-01, [ADR-0022](0022-web-pages-as-a-fallback.md) replaces the rule on web pages that §2 repeats. **Date:** 2026-12-14. **Deciders:** the owner (on the lead engineer's recommendation, during W4). **Replaces:** the client choice in [ADR-0005](0005-httpx-fetch-layer-official-apis.md) §2. The rest of ADR-0005 stays in force.
 
 > Purpose
 >

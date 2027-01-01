@@ -1,0 +1,94 @@
+{
+  "ref": {
+    "native_id": "194b13aa-f23a-4a19-85b5-ef8a4c2e2902",
+    "kind": "document",
+    "url": "https://publications.europa.eu/resource/cellar/194b13aa-f23a-4a19-85b5-ef8a4c2e2902",
+    "expression_native_id": "194b13aa-f23a-4a19-85b5-ef8a4c2e2902.nl",
+    "language": "nl",
+    "route": "sparql-acts-in-force",
+    "accept": "application/xhtml+xml",
+    "source_modified": "2022-10-24T18:15:18.927000Z",
+    "hints": {
+      "cellar_id": "194b13aa-f23a-4a19-85b5-ef8a4c2e2902",
+      "class": "resource_legal",
+      "language_code": "NLD",
+      "format": "xhtml",
+      "formats": [
+        "xhtml"
+      ],
+      "metadata": {
+        "celex": [
+          "32010D0652"
+        ],
+        "date_document": [
+          "2010-03-11"
+        ],
+        "date_end_of_validity": [
+          "9999-12-31"
+        ],
+        "date_entry_into_force": [
+          "2010-03-11"
+        ],
+        "eli": [
+          "http://data.europa.eu/eli/dec/2010/652/oj"
+        ],
+        "format": [
+          "DEU|xhtml",
+          "ENG|fmx4",
+          "ENG|xhtml",
+          "FRA|xhtml",
+          "NLD|xhtml"
+        ],
+        "id_document": [
+          "celex:32010D0652"
+        ],
+        "issue_collection": [
+          "http://publications.europa.eu/resource/authority/document-collection/OJ-L"
+        ],
+        "issue_date": [
+          "2010-10-29"
+        ],
+        "modified": [
+          "2022-10-24T20:15:18.927+02:00"
+        ],
+        "sector": [
+          "3"
+        ],
+        "title": [
+          "BUL|Решение на Съвета от 11 март 2010 година за подписване и временно прилагане на Споразумение за сътрудничество за спътникова навигация между Европейския съюз и неговите държави-членки и Кралство Норвегия",
+          "CES|Rozhodnutí Rady ze dne 11. března 2010 o podpisu a prozatímním uplatňování Dohody o spolupráci v oblasti družicové navigace mezi Evropskou unií a jejími členskými státy a Norským královstvím",
+          "DAN|Rådets afgørelse af 11. marts 2010 om undertegnelse og midlertidig anvendelse af samarbejdsaftalen om satellitnavigation mellem Den Europæiske Union og dens medlemsstater og Kongeriget Norge",
+          "DEU|Beschluss des Rates vom 11. März 2010 über die Unterzeichnung und vorläufige Anwendung eines Kooperationsabkommens über Satellitennavigation zwischen der Europäischen Union und ihren Mitgliedstaaten und dem Königreich Norwegen",
+          "ELL|Απόφαση του Συμβουλίου, της 11ης Μαρτίου 2010, σχετικά με την υπογραφή και την προσωρινή εφαρμογή της συμφωνίας συνεργασίας για δορυφορική πλοήγηση μεταξύ της Ευρωπαϊκής Ένωσης και των κρατών μελών της, αφενός, και του Βασιλείου της Νορβηγίας, αφετέρου",
+          "ENG|Council Decision of 11 March 2010 on the signing and provisional application of the Cooperation Agreement on Satellite Navigation between the European Union and its Member States and the Kingdom of Norway",
+          "EST|Nõukogu otsus, 11. märts 2010, Euroopa Liidu ja selle liikmesriikide ning Norra Kuningriigi vahelisele satelliitnavigatsiooni käsitlevale koostöölepingule allakirjutamise ja ajutise kohaldamise kohta",
+          "FIN|Neuvoston päätös, annettu 11 päivänä maaliskuuta 2010, Euroopan unionin ja sen jäsenvaltioiden sekä Norjan kuningaskunnan välisen satelliittinavigointia koskevan yhteistyösopimuksen allekirjoittamisesta ja väliaikaisesta soveltamisesta",
+          "FRA|Décision du Conseil du 11 mars 2010 relative à la signature et à l’application provisoire de l’accord de coopération concernant la navigation par satellite entre l’Union européenne et ses États membres et le Royaume de Norvège",
+          "HRV|2010/652/EU: Odluka Vijeća od 11. ožujka 2010. o potpisivanju i privremenoj primjeni Sporazuma o suradnji u području satelitske navigacije između Europske unije i njezinih država članica i Kraljevine Norveške",
+          "HUN|A Tanács határozata (2010. március 11.) az Európai Unió és tagállamai, valamint a Norvég Királyság közötti, a műholdas navigációról szóló együttműködési megállapodás aláírásáról és ideiglenes alkalmazásáról",
+          "ITA|Decisione del Consiglio, dell’11 marzo 2010, concernente la firma e l’applicazione provvisoria dell’accordo di cooperazione in materia di navigazione satellitare tra l’Unione europea e i suoi Stati membri e il Regno di Norvegia",
+          "LAV|Padomes Lēmums (2010. gada 11. marts) par to, lai parakstītu un provizoriski piemērotu Sadarbības nolīgumu satelītnavigācijas jomā starp Eiropas Savienību un tās dalībvalstīm un Norvēģijas Karalisti",
+          "LIT|2010 m. kovo 11 d. Tarybos sprendimas dėl Europos Sąjungos bei jos valstybių narių ir Norvegijos Karalystės bendradarbiavimo palydovinės navigacijos srityje susitarimo pasirašymo ir laikino taikymo",
+          "MLT|Deċiżjoni tal-Kunsill tal-11 ta’ Marzu 2010 dwar l-iffirmar u l-applikazzjoni proviżorja tal-Ftehim ta’ Kooperazzjoni dwar Navigazzjoni bis-Satellita bejn l-Unjoni Ewropea u l-Istati Membri tagħha u r-Renju tan-Norveġja",
+          "NLD|Besluit van de Raad van 11 maart 2010 betreffende de ondertekening en de voorlopige toepassing van de Samenwerkingsovereenkomst inzake satellietnavigatie tussen de Europese Unie en haar lidstaten en het Koninkrijk Noorwegen",
+          "POL|Decyzja Rady z dnia 11 marca 2010 r. w sprawie podpisania i tymczasowego stosowania Umowy o współpracy w zakresie nawigacji satelitarnej między Unią Europejską i jej państwami członkowskimi a Królestwem Norwegii",
+          "POR|Decisão do Conselho, de 11 de Março de 2010, relativa à assinatura e à aplicação provisória do Acordo de Cooperação sobre Navegação por Satélite entre a União Europeia e os seus Estados-Membros e o Reino da Noruega",
+          "RON|Decizia Consiliului din 11 martie 2010 privind semnarea și aplicarea provizorie a Acordului de cooperare în domeniul navigației prin satelit între Uniunea Europeană și statele sale membre și Regatul Norvegiei",
+          "SLK|Rozhodnutie Rady z 11. marca 2010 o podpise a predbežnom vykonávaní Dohody o spolupráci na systéme satelitnej navigácie medzi Európskou úniou a jej členskými štátmi a Nórskym kráľovstvom",
+          "SLV|Sklep Sveta z dne 11. marca 2010 o podpisu Sporazuma o sodelovanju med Evropsko unijo in njenimi državami članicami ter Kraljevino Norveško na področju satelitske navigacije in o njegovi začasni uporabi",
+          "SPA|Decisión del Consejo, de 11 de marzo de 2010, relativa a la firma y aplicación provisional de un Acuerdo de Cooperación sobre un sistema de navegación por satélite entre la Unión Europea y sus Estados miembros y el Reino de Noruega",
+          "SWE|Rådets beslut av den 11 mars 2010 om undertecknande och provisorisk tillämpning av samarbetsavtalet om satellitnavigering mellan Europeiska unionen och dess medlemsstater och Konungariket Norge"
+        ],
+        "type": [
+          "http://publications.europa.eu/ontology/cdm#decision",
+          "http://publications.europa.eu/ontology/cdm#legislation_secondary",
+          "http://publications.europa.eu/ontology/cdm#resource_legal",
+          "http://publications.europa.eu/ontology/cdm#work"
+        ]
+      }
+    }
+  },
+  "source_url": "http://publications.europa.eu/resource/cellar/194b13aa-f23a-4a19-85b5-ef8a4c2e2902.0014.02/zip",
+  "retrieved_at": "2026-12-27T09:13:50+00:00",
+  "media_type": "application/zip;charset=UTF-8"
+}

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Landing page with four new sections</title>
+<meta name="claude:search" content="A design mockup of the landing page of Constanto, a service that offers Dutch and EU law as data. The page as it is today, with four sections added below: what you can count on, what the data looks like, who it's for, and what a change looks like. Plain black on white, or white on black in the dark theme.">
+<meta name="description" content="Constanto collects Dutch and EU legislation and gazettes from the official sources every day and serves them through an API.">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="landing.css">
+<link rel="stylesheet" href="sections.css">
+<script src="theme.js"></script>
+</head>
+<body>
+<a class="lp-skip" href="#main">Skip to content</a>
+<div class="lp-wrap">
+<header class="lp-top">
+  <a class="lp-name" href="https://constanto.eu/?lang=en">Constanto</a>
+  <div class="lp-tools">
+    <nav class="lp-nav" aria-label="Main">
+      <a href="https://constanto.eu/how-it-works?lang=en">How it works</a>
+      <a href="https://constanto.eu/docs">API reference</a>
+      <a href="https://constanto.eu/guides/">Guides</a>
+    </nav>
+    <div class="lp-switch" role="group" aria-label="Language"><a href="#" aria-current="true">EN</a><a href="nl.html" lang="nl">NL</a></div>
+    <a class="lp-btn lp-btn--primary" href="https://constanto.eu/app/" data-account data-signed-in="Open your account">Sign in</a>
+  </div>
+</header>
+<main id="main">
+<section class="lp-hero" aria-labelledby="hero-h">
+  <p class="lp-kicker">Invite-only beta</p>
+  <h1 id="hero-h">Dutch and EU law, as data</h1>
+  <p class="lp-lead">We collect Dutch and EU legislation and gazettes from the official sources every day. We keep every version, track what changed article by article, and serve it all through an API.</p>
+  <p><a class="lp-more" href="https://constanto.eu/how-it-works?lang=en">How Constanto works</a></p>
+</section>
+<section class="lp-section" aria-labelledby="start-h">
+  <h2 id="start-h">Start here</h2>
+  <ul class="lp-grid">
+    <li><a class="lp-card" href="https://constanto.eu/docs"><h3>API reference <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Every endpoint, parameter and response.</p><span class="lp-path">/docs</span></a></li>
+    <li><a class="lp-card" href="https://constanto.eu/guides/"><h3>Guides <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Your first requests, then versions, changes, webhooks and where each text comes from.</p><span class="lp-path">/guides</span></a></li>
+    <li><a class="lp-card" href="https://constanto.eu/app/"><h3>Your account <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></h3><p>Sign in to manage your API keys, see your usage and choose the laws you follow.</p><span class="lp-path">/app</span></a></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="get-h">
+  <h2 id="get-h">What you get</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>Every version</h3><p>Read a law as it stood on any date we hold, with <code>as_of</code>.</p></li>
+    <li class="lp-fact"><h3>Changes by article</h3><p>Follow the change feed, or have each change sent to your webhook.</p></li>
+    <li class="lp-fact"><h3>Where each text came from</h3><p>Every answer names its official source and its licence.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="cover-h">
+  <h2 id="cover-h">What we cover</h2>
+  <dl class="lp-cover">
+    <dt>Netherlands</dt><dd>Consolidated legislation (BWB), the national gazettes and the parliamentary papers</dd>
+    <dt>European Union</dt><dd>Legislation and the Official Journal</dd>
+  </dl>
+</section>
+<section class="lp-section" aria-labelledby="count-h">
+  <h2 id="count-h">What you can count on</h2>
+  <div class="lp-panel">
+  <ul class="lp-grid hw-six">
+    <li class="lp-fact"><h3>Checked before it goes live</h3><p>A day that fails our checks is not published. Until that is solved, you keep the last good data.</p></li>
+    <li class="lp-fact"><h3>Changes sent the same day</h3><p>We send each change on the day we publish it. If your system is down, we keep trying for about three days.</p></li>
+    <li class="lp-fact"><h3>Every version kept</h3><p>A new version never replaces an old one. Read a law as it stood on any date we hold.</p></li>
+    <li class="lp-fact"><h3>A fixed address</h3><p>Each law and each article has an address of its own. It stays the same when the text changes.</p></li>
+    <li class="lp-fact"><h3>Official sources</h3><p>Every text names its official source and its licence.</p></li>
+    <li class="lp-fact"><h3>You can see how fresh it is</h3><p>For each source you can see when it was last updated, and if a day was held back.</p></li>
+  </ul>
+  </div>
+</section>
+<section class="lp-section" aria-labelledby="data-h">
+  <h2 id="data-h">What the data looks like</h2>
+  <p class="lp-intro">The same four things for every source.</p>
+  <ul class="lp-steps hw-plain">
+    <li><h3>Laws</h3><p>Title, type and dates, with the official numbers that name it, such as BWB and CELEX.</p></li>
+    <li><h3>Versions</h3><p>Each version with the dates it applies, so you can ask for the law on a given day.</p></li>
+    <li><h3>Articles</h3><p>The text article by article, each with its number and heading.</p></li>
+    <li><h3>Changes</h3><p>Which articles were added, changed, removed or renumbered. Compare any two versions.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="who-h">
+  <h2 id="who-h">Who it's for</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>Compliance and legal teams</h3><p>Follow the laws that matter to you and hear it when one of them changes.</p></li>
+    <li class="lp-fact"><h3>Legal software</h3><p>Build on clean, versioned law instead of keeping your own collectors running.</p></li>
+    <li class="lp-fact"><h3>Research and public bodies</h3><p>Study how the law changes over time, with every version and its source.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="shape-h">
+  <h2 id="shape-h">What a change looks like</h2>
+  <p class="lp-intro">A real change to the UK rules on contactless payments: the fixed £100 limit is gone.</p>
+  <div class="hw-example">
+    <article class="hw-change" aria-labelledby="ex-h">
+      <div><h3 id="ex-h">Technical Standards on Strong Customer Authentication and Common and Secure Methods of Communication</h3><p class="hw-caption">Article 11, Contactless payments at point of sale · in force 19 March 2026</p></div>
+      <p class="hw-law"><ins><span class="lp-sr">Added: </span>Subject to compliance with Article 2,<span class="lp-sr"> (end)</span></ins> payment service providers shall be allowed not to apply strong customer authentication<del><span class="lp-sr">Removed: </span>, subject to compliance with the requirements laid down in Article 2,<span class="lp-sr"> (end)</span></del> where the payer initiates a contactless electronic payment transaction <mark><span class="lp-sr">Changed: </span>identified by the payment service provider as posing a low level of risk.<span class="lp-sr"> (end)</span></mark> <del><span class="lp-sr">Removed: </span>(a) the individual amount of the contactless electronic payment transaction does not exceed £100; and …<span class="lp-sr"> (end)</span></del></p>
+      <p class="hw-caption">Before this change: <q>provided that the following conditions are met:</q></p>
+    </article>
+    <dl class="hw-facts">
+      <div><dt>What happened</dt><dd>Article changed</dd></div>
+      <div><dt>Official number of the change</dt><dd>FCA 2025/62</dd></div>
+      <div><dt>Source</dt><dd>Financial Conduct Authority (FCA)</dd></div>
+      <div><dt>Licence</dt><dd>Open Government Licence v3.0</dd></div>
+    </dl>
+  </div>
+</section>
+</main>
+<footer class="lp-foot">
+  <p>Constanto is in an invite-only beta. Accounts are by invitation.</p>
+  <p>Every text comes from an official source. <a href="https://constanto.eu/guides/provenance/">Read about provenance</a>.</p>
+</footer>
+</div>
+</body>
+</html>

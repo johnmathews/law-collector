@@ -16,7 +16,7 @@ test controls every field (retrieval time, version id, articles) without going t
 import importlib.util
 import json
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -28,7 +28,13 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from lawc.blobstore.keys import blob_key
-from lawc.collectors.base import DocRef, DocRefKind, NormalizedDocument, RawSnapshot
+from lawc.collectors.base import (
+    DocRef,
+    DocRefKind,
+    NormalizedDocument,
+    NormalizedProvision,
+    RawSnapshot,
+)
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import ChangeEvent, ChangeKind, Run, RunKind, RunStatus, RunVerdict, Work
 from lawc.db.models import RawSnapshot as RawSnapshotRow
@@ -154,6 +160,11 @@ class PipelineHarness:
     source: RegisteredSource
     now: datetime = NOW  # the default retrieval time of `document`
     later: datetime = LATER
+    # Staging reads the version before again (`test_read_again.py`), and what can go wrong.
+    reads_again: bool = False
+    cannot_read: Exception | None = None
+    reads: Sequence[NormalizedProvision] | None = None
+    sinks: list[StagingSink] = field(default_factory=list)
 
     async def source_id(self) -> int:
         return await ensure_source(self.env, self.source)
@@ -221,7 +232,13 @@ class PipelineHarness:
             session.add(run)
             await session.flush()
             run_id = run.id
-        sink = StagingSink(self.env.session_factory, now=lambda: staged_at)
+        sink = StagingSink(
+            self.env.session_factory,
+            now=lambda: staged_at,
+            blobstore=self.env.blobstore if self.reads_again else None,
+            reader=self if self.reads_again else None,
+        )
+        self.sinks.append(sink)
         for item in items:
             if isinstance(item, DocRef):
                 await sink.withdrawal(run_id, item)
@@ -231,7 +248,20 @@ class PipelineHarness:
             await sink.document(run_id, raw, document)
         return run_id
 
+    def stored_provisions(self, body: bytes) -> Sequence[NormalizedProvision]:
+        """What today's reader makes of a stored toy file."""
+        if self.cannot_read is not None:
+            raise self.cannot_read
+        if self.reads is not None:
+            return self.reads
+        version = json.loads(body)["version"]
+        ref = DocRef(native_id="A", url=f"https://{TOY_HOST}/A", expression_native_id=version)
+        raw = RawSnapshot.from_bytes(ref, body, source_url=ref.url or "", retrieved_at=NOW)
+        return self.source.create().parse(raw).provisions
+
     async def store_raw(self, raw: RawSnapshot) -> None:
+        if self.reads_again:
+            await self.env.blobstore.put(raw.body)
         async with self.env.session_factory.begin() as session:
             await session.execute(
                 pg_insert(RawSnapshotRow)

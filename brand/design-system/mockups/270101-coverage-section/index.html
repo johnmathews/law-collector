@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A coverage section for the landing page and the guides</title>
+<meta name="claude:search" content="A design mockup that compares three coverage sections for the landing page of a law data service: a bookshelf that fills by date, a growth chart, and a section written like a law. Each is shown on the full page at desktop and phone width in light and dark, with the matching guide page. A design review sheet.">
+<link rel="stylesheet" href="tokens.css">
+<!--
+  A mockup (design-system skill, references/mockups.md). Fill in, top to bottom:
+  1. The question: one sentence, and what stays as it is.
+  2. One <section class="option"> per option, two to four, lettered A, B, C. Mark one
+     data-recommended. Each changes only what the question is about.
+  3. Every proposed value as a --candidate-* custom property on its option (see the style block); everything
+     else from the system's tokens (var(--ink)), type classes (.body, .caption) and real copy.
+  4. The stage: the real screen or component the change lands in, at its real size, once per
+     theme (the two .pane elements). Add a close-up only beside it, never instead of it.
+  5. Measures: one <li data-fg data-bg data-min> per new colour pairing; the page computes them.
+  The frame (.mockup-*) is plain on purpose; the options are the design.
+-->
+<style>
+  body { margin: 0; background: var(--canvas); color: var(--ink); font-family: var(--font-sans); }
+  .mockup-page {
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: var(--space-8, 32px) var(--space-16, 64px);
+    max-width: 1200px; margin: 0 auto; display: grid; gap: var(--space-12, 48px);
+  }
+  .mockup-head { display: grid; gap: var(--space-2, 8px); max-width: 70ch; }
+  .mockup-head h1, .option h2 { margin: 0; text-wrap: balance; }
+  .mockup-head p, .option p { margin: 0; }
+  .mockup-meta { color: var(--ink-secondary); }
+  .option { display: grid; gap: var(--space-4, 16px); }
+  .option-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2, 8px) var(--space-3, 12px); }
+  .option-tag { color: var(--ink-secondary); }
+  .option[data-recommended] .option-tag::after { content: " · Recommended"; color: var(--ink); }
+  /* The same stage in light and in dark, side by side; stacked on a phone. Each pane is a
+     data-theme subtree, so the system's own tokens switch inside it. */
+  .panes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--space-4, 16px); }
+  .pane { min-width: 0; background: var(--canvas); color: var(--ink); border: 1px solid var(--line);
+          border-radius: var(--radius-lg, 10px); padding: var(--space-4, 16px); overflow-x: auto; }
+  .pane-label { color: var(--ink-secondary); margin: 0 0 var(--space-3, 12px); }
+  .measures { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); }
+  .measures li { border: 1px solid var(--line); border-radius: var(--radius-sm, 4px); padding: 2px var(--space-2, 8px); font-variant-numeric: tabular-nums; }
+  .measures li[data-pass="no"] { border-color: currentColor; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  /* ---- The options' own styles: build from var(--token) and the --candidate-* values. ----
+     Declare each candidate on the option AND its themed subtrees ("#a, #a [data-theme]"): a
+     custom property that names another resolves where it is declared, so declared on #a alone it
+     would keep the page theme's value inside the dark pane. A candidate with its own dark value
+     gets a second rule: #a [data-theme="dark"] { --candidate-pen: #f5c518; } */
+  .frames { display: flex; flex-wrap: wrap; gap: var(--space-4, 16px); align-items: flex-start; }
+  .frame { max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius-md, 10px); overflow: hidden; background: var(--canvas); }
+  .frame iframe { border: 0; display: block; transform-origin: 0 0; }
+  .frame.desk { width: 768px; height: 1060px; }
+  .frame.desk iframe { width: 1280px; height: 1767px; transform: scale(0.6); }
+  .frame.phone { width: 300px; height: 1060px; }
+  .frame.phone iframe { width: 375px; height: 1325px; transform: scale(0.8); }
+  .frame.strip { width: 640px; height: 350px; }
+  .frame.strip iframe { width: 100%; height: 350px; }
+  .mockup-page > *, .option > * , .frames > div { min-width: 0; max-width: 100%; }
+  .frame-label { margin: 0 0 var(--space-2, 8px); color: var(--ink-secondary); }
+  .copy { max-width: 70ch; display: grid; gap: var(--space-3, 12px); }
+  .copy ul, .copy ol { margin: 0; padding-left: 1.2em; display: grid; gap: var(--space-2, 8px); }
+  .shot { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius-md, 10px); }
+  a { color: var(--link); }
+</style>
+
+</head>
+<body>
+<main class="mockup-page">
+  <header class="mockup-head">
+    <p class="caption mockup-meta">Mockup · 1 January 2027 · Constanto</p>
+    <h1 class="title-1">A coverage section for the landing page and the guides</h1>
+    <p class="body">Which coverage section goes on <code>/</code>, right under the headline? It replaces the short “What we cover” list. The rest of the page stays as it is. Every figure is real and was counted on 1 January 2027.</p>
+  </header>
+  <section class="copy" aria-labelledby="q-h">
+    <h2 class="title-2" id="q-h">Two questions</h2>
+    <ol class="body">
+      <li><strong>Which option: A, B or C?</strong> All three have the portals chart, the document count and the growth figures. They differ in how they tell it.</li>
+      <li><strong>Does the portals chart show the United Kingdom as planned?</strong> See the picture under the options.</li>
+    </ol>
+  </section>
+  <section class="option" id="b" data-recommended aria-labelledby="b-h">
+    <div class="option-head"><h2 class="title-2" id="b-h">B. The bookshelf</h2><span class="label option-tag">Option B</span></div>
+    <p class="body">Three shelves, one per portal, and one book for every 1,000 documents. Drag the date or press “Play from day one”: the shelves fill, the portals chart climbs and the figures count up. Books that arrived on the chosen day are dark. Full size: <a href="b.html?theme=light">light</a>, <a href="b.html?theme=dark">dark</a>.</p>
+    <div class="frames"><div><p class="caption frame-label">Desktop, light</p><div class="frame desk"><iframe title="Option B, Desktop, light" src="b.html?theme=light" loading="lazy" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Phone, light</p><div class="frame phone"><iframe title="Option B, Phone, light" src="b.html?theme=light" loading="lazy" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Desktop, dark</p><div class="frame desk"><iframe title="Option B, Desktop, dark" src="b.html?theme=dark" loading="lazy" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Phone, dark</p><div class="frame phone"><iframe title="Option B, Phone, dark" src="b.html?theme=dark" loading="lazy" tabindex="-1"></iframe></div></div></div>
+  </section>
+  <section class="option" id="a" aria-labelledby="a-h">
+    <div class="option-head"><h2 class="title-2" id="a-h">A. The climb</h2><span class="label option-tag">Option A</span></div>
+    <p class="body">Charts only, nothing to operate. One large chart of documents, stacked by portal, with a numbered pin where each portal went live. Point at the chart to read any day. The quickest to read. Full size: <a href="a.html?theme=light">light</a>, <a href="a.html?theme=dark">dark</a>.</p>
+    <div class="frames"><div><p class="caption frame-label">Desktop, light</p><div class="frame desk"><iframe title="Option A, Desktop, light" src="a.html?theme=light" loading="lazy" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Phone, light</p><div class="frame phone"><iframe title="Option A, Phone, light" src="a.html?theme=light" loading="lazy" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Desktop, dark</p><div class="frame desk"><iframe title="Option A, Desktop, dark" src="a.html?theme=dark" loading="lazy" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Phone, dark</p><div class="frame phone"><iframe title="Option A, Phone, dark" src="a.html?theme=dark" loading="lazy" tabindex="-1"></iframe></div></div></div>
+  </section>
+  <section class="option" id="c" aria-labelledby="c-h">
+    <div class="option-head"><h2 class="title-2" id="c-h">C. Written like a law</h2><span class="label option-tag">Option C</span></div>
+    <p class="body">Our coverage as five articles that change over time. Pick a date and the words that changed that day carry the yellow marker, which is what the product does for real laws. It bends one rule of the design system: today the marker and the serif type are for law text only. Full size: <a href="c.html?theme=light">light</a>, <a href="c.html?theme=dark">dark</a>.</p>
+    <div class="frames"><div><p class="caption frame-label">Desktop, light</p><div class="frame desk"><iframe title="Option C, Desktop, light" src="c.html?theme=light" loading="lazy" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Phone, light</p><div class="frame phone"><iframe title="Option C, Phone, light" src="c.html?theme=light" loading="lazy" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Desktop, dark</p><div class="frame desk"><iframe title="Option C, Desktop, dark" src="c.html?theme=dark" loading="lazy" tabindex="-1"></iframe></div></div><div><p class="caption frame-label">Phone, dark</p><div class="frame phone"><iframe title="Option C, Phone, dark" src="c.html?theme=dark" loading="lazy" tabindex="-1"></iframe></div></div></div>
+  </section>
+  <section class="option" aria-labelledby="uk-h">
+    <div class="option-head"><h2 class="title-2" id="uk-h">The next portal, shown as planned</h2><span class="label option-tag">Question 2</span></div>
+    <p class="body">A dashed fourth step without a date. It shows where the line is going. It also names something that is not live yet, which the pages avoid today.</p>
+    <div class="frames"><div><p class="caption frame-label">Light</p><div class="frame strip"><iframe title="Portals chart with a planned step, light" src="portals.html?theme=light&amp;next=1" loading="lazy" tabindex="-1"></iframe></div></div></div>
+  </section>
+  <section class="option" aria-labelledby="g-h">
+    <div class="option-head"><h2 class="title-2" id="g-h">The coverage guide</h2><span class="label option-tag">The same for every option</span></div>
+    <p class="body">The page at <code>/guides/coverage/</code>, drawn in the guides’ own theme. It opens with the figures and the portals chart, says how each number is counted, and keeps the table of licences below.</p>
+    <div class="frames"><div><p class="caption frame-label">Desktop</p><img class="shot" src="guide-desktop.png" width="768" alt="The coverage guide on a desktop: a table of three sources, the portals chart, a growth table and the licences table"></div><div><p class="caption frame-label">Phone</p><img class="shot" src="guide-phone.png" width="300" alt="The coverage guide on a phone"></div></div>
+  </section>
+  <section class="option copy" aria-labelledby="n-h">
+    <h2 class="title-2" id="n-h">Contrast, measured</h2>
+    <ul class="measures caption">
+      <li data-fg="var(--chart-bar)" data-bg="var(--tile)" data-min="3">Books on the shelf panel</li>
+      <li data-fg="var(--chart-bar)" data-bg="var(--panel)" data-min="3">Chart line on a card</li>
+      <li data-fg="var(--ink-secondary)" data-bg="var(--panel)" data-min="4.5">Labels on a card</li>
+      <li data-fg="var(--ink-secondary)" data-bg="var(--tile)" data-min="4.5">Labels on the shelf panel</li>
+      <li data-fg="var(--ink)" data-bg="var(--changed-surface)" data-min="4.5">Marked words in C</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+  // Measures: for each <li data-fg data-bg data-min>, the WCAG contrast of the two colours in each
+  // theme, resolved inside the option (so --candidate-* values apply), written after the label.
+  (() => {
+    const rgb = (value, scope, theme) => {
+      const probe = document.createElement('span')
+      probe.dataset.theme = theme
+      probe.style.color = value
+      scope.append(probe)
+      const parts = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number)
+      probe.remove()
+      return parts.slice(0, 3)
+    }
+    const lum = ([r, g, b]) => [r, g, b]
+      .map((c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 })
+      .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
+    const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05) }
+    for (const li of document.querySelectorAll('.measures li[data-fg]')) {
+      const scope = li.closest('.option') || document.body
+      const min = Number(li.dataset.min || 0)
+      const results = ['light', 'dark'].map((theme) => {
+        const r = ratio(rgb(li.dataset.fg, scope, theme), rgb(li.dataset.bg, scope, theme))
+        return { theme, r, ok: !min || r >= min }
+      })
+      li.dataset.pass = results.every((x) => x.ok) ? 'yes' : 'no'
+      li.append(`: ${results.map((x) => `${x.theme} ${x.r.toFixed(1)}:1${x.ok ? '' : ' (below ' + min + ':1)'}`).join(', ')}`)
+    }
+  })()
+</script>
+</body>
+</html>

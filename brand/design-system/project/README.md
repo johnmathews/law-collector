@@ -1,16 +1,18 @@
-This is the law-collector design system. A design system is a product's design language (its colour, type, spacing, shapes and voice), the components built from it, and the rules for using them. law-collector collects Dutch and EU legislation and gazettes every day, tracks changes article by article, and serves them through an API. Its web app at `/app` is where subscribers manage their API keys, see their usage and set up watches, and its public landing page at `/` says what it is and links to the API reference, the guides and the app.
+This is the Constanto design system. A design system is a product's design language (its colour, type, spacing, shapes and voice), the components built from it, and the rules for using them. Constanto collects Dutch and EU legislation and gazettes every day, tracks changes article by article, and serves them through an API. Its web app at `/app` is where subscribers manage their API keys, see their usage and set up watches, and its public landing page at `/` says what it is and links to the API reference, the guides and the app.
 
 This document shows each part of that web app in light and dark, in English and Dutch. New screens are built from it, and the app is checked against it. It does not describe how the API works, the data model or the code. It is also not a picture of every screen. The published copy is the claude.ai artifact <https://claude.ai/artifact/FsVp9s4jZ9Xm49Lpnu482E>. The source lives in the repository under `brand/design-system/`.
 
-The direction is called Reading room. It is quiet, like Readwise and Notion: a warm paper canvas, near-black ink, good reading type for law text, and one marker yellow that always means "this changed". The warmth comes from the paper, the type and plain words, never from extra colour. It takes clear key and usage screens from Stripe's dashboard (without the gradients), plain friendly copy and generous space from Monzo and Wise (without the loud colours), and plain language and accessibility discipline from GOV.UK and overheid.nl (without the institutional look).
+The direction is called Reading room. It is quiet, like Readwise and Notion: a warm paper canvas, near-black ink, good reading type for law text, and one marker yellow that always means "this changed", with a green and a red beside it only where old and new words of a law stand together. The warmth comes from the paper, the type and plain words, never from extra colour. It takes clear key and usage screens from Stripe's dashboard (without the gradients), plain friendly copy and generous space from Monzo and Wise (without the loud colours), and plain language and accessibility discipline from GOV.UK and overheid.nl (without the institutional look).
 
 ## The name
 
-law-collector is a working name. It lives in one place in this system, `tokens.json` `meta.productName`, and in one string in the web app (`app.name` in its i18n files). Set it in plain type, lowercase with its hyphen, never as a logo. A rename changes those two values, the artifact's title, and the preview copy (`grep -rl law-collector brand/design-system/project`).
+The product's name is **Constanto**, with the tagline "We handle upstream." The Voice section has the taglines, the descriptions and when to use each. Set the name in plain type with a capital C, never as a logo.
+
+In this system the name is in `tokens.json` (`name` and `meta.productName`), the title in `design-system.json` and the preview copy. The web app takes it from `app.name` in `en.ts`. The repository's `tests/api/test_product_name.py` fails when a copy differs or a component preview shows a former name. law-collector is still the name of the repository and of identifiers in the code.
 
 ## Content fundamentals
 
-- Calm, plain and exact. "We" for the team behind law-collector, "you" for the reader. In Dutch, "je", never "u". The full rules and a table of real rewrites are in the Voice section.
+- Calm, plain and exact. "We" for the team behind Constanto, "you" for the reader. In Dutch, "je", never "u". The full rules and a table of real rewrites are in the Voice section.
 - Sentence case everywhere, buttons and headings included. Never uppercase letter-spaced labels.
 - Numbers in figures and in full: "1,000 requests", "25 watches", never "1k". Dutch writes "1.000".
 - Dates written out: "2 December 2026", "2 december 2026". Quotas and usage run on UTC days and say so ("resets at 00:00 UTC"). Other times show in the reader's own zone with its name ("16:40 CET").
@@ -26,9 +28,9 @@ law-collector is a working name. It lives in one place in this system, `tokens.j
 - Every control has a 1px `control-border` edge: inputs, selects, the secondary button, the language switch. `line` is for dividers only and is never a control's edge.
 - The primary button is an `ink` fill with `on-ink` text. There is no brand hue: ink is the brand.
 - `link` (a quiet blue) is for text links only, always underlined.
-- **The marker means one thing.** `changed-surface` with its `changed-edge` underline marks words of a law that changed (ChangeHighlight), and nothing else: not search hits, not selection, not warnings, not the cover.
+- **The marker means one thing.** `changed-surface` with its `changed-edge` underline marks words of a law that changed (ChangeHighlight), and nothing else: not search hits, not selection, not warnings, not the cover. The same holds for `added-surface` (words a change added) and `removed-surface` (words it removed).
 - `error-ink` is for errors and the danger button only, always with an icon and words. Success has no colour of its own: a done Notice is `tile` with a check icon.
-- `chart-bar` is the usage chart's bars only. The quota line is `ink`.
+- `chart-bar` is for charts only: the usage chart's bars, and the lines and one layer of the updates page's charts. The quota line is `ink`.
 - The dialog's scrim is `rgba(28, 27, 25, 0.45)` in both themes (a colour token can't carry alpha here).
 - Every pair is measured, not eyeballed. `checks.json` beside this system lists the pairs the gate checks in both themes.
 
@@ -63,7 +65,7 @@ law-collector is a working name. It lives in one place in this system, `tokens.j
 ### Accessibility
 
 - WCAG 2.2 AA is the floor: contrast as above, 44px targets for primary controls (36px for compact row actions), visible labels, errors in words linked to their fields, a skip link, landmarks, and `lang` on every piece of text in another language.
-- Nothing is told by colour alone: errors have icons and words, the marker has an underline and hidden "Changed:" text, a watch's state is written out, and the usage chart has a table.
+- Nothing is told by colour alone: errors have icons and words, the marker has an underline and hidden "Changed:" text, added words an underline and removed words a line through them, a watch's state is written out, and the usage chart has a table.
 
 ## Iconography
 

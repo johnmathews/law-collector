@@ -5,6 +5,12 @@ class PipelineError(Exception):
     """Base class for the pipeline's errors."""
 
 
+def one_line(text: str) -> str:
+    """A source's words, safe to print beside a command to copy: no line break or escape code
+    that would let them pose as one."""
+    return "".join(char if char.isprintable() else " " for char in text)
+
+
 class UnknownRunError(PipelineError, LookupError):
     """No `run` row has the id."""
 
@@ -52,6 +58,6 @@ class PublishFailedError(PipelineError):
         self.run_id = run_id
         self.why = why
         super().__init__(
-            f"run {run_id} stays held: {why}. Nothing was published; fix the cause "
-            f"(see the staged item named), then run `lawc release {run_id}` again"
+            f"run {run_id} stays held and nothing was published; fix the cause (see the staged "
+            f"item named), then run `lawc release {run_id}` again. The cause: {one_line(why)}"
         )

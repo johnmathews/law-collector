@@ -1,4 +1,4 @@
-The sign-in page: the product name and the LanguageSwitch along the top, a one-line headline of what law-collector is, and a Card with email, password and "Sign in", the only screen a signed-out visitor sees at `/app`.
+The sign-in page: the product name and the LanguageSwitch along the top, a one-line headline of what Constanto is, and a Card with email, password and "Sign in", the only screen a signed-out visitor sees at `/app`.
 
 ## Use
 

@@ -1,4 +1,4 @@
-<!-- @dsCard group="Watches and changes" height=700 subtitle="The marker: the one colour that means these words changed" -->
+<!-- @dsCard group="Watches and changes" height=1000 subtitle="Words of a law that changed, and old and new words together" -->
 <!doctype html>
 <html lang="en">
 <head>
@@ -36,6 +36,9 @@ a:hover, .lc-link:hover { text-decoration-thickness: 2px; }
 .lc-change h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
 .lc-law { margin: 0; font-family: var(--font-serif); font-size: 17px; line-height: 28px; max-width: 68ch; color: var(--ink); }
 .lc-law mark { background: var(--changed-surface); color: var(--ink); padding: 1px 3px; border-radius: var(--radius-sm); border-bottom: 2px solid var(--changed-edge); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.lc-law ins, .lc-law del { padding: 1px 3px; border-radius: var(--radius-sm); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.lc-law ins { background: var(--added-surface); color: var(--ink); border-bottom: 2px solid var(--added-edge); text-decoration: none; }
+.lc-law del { background: var(--removed-surface); color: var(--removed-ink); text-decoration: line-through; text-decoration-thickness: 2px; }
 .lc-before { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
 .lc-before q { font-family: var(--font-serif); font-size: 14px; }
 @media (max-width: 640px) { .lc-change { padding: var(--space-5); } }
@@ -54,6 +57,11 @@ a:hover, .lc-link:hover { text-decoration-thickness: 2px; }
     <p class="lc-law">De werkgever draagt er zorg voor dat de werknemer <mark><span class="lc-sr">Gewijzigd: </span>ten minste 11 uren<span class="lc-sr"> (einde wijziging)</span></mark> onafgebroken rust geniet in elke periode van 24 uren.</p>
     <p class="lc-before">Voor deze wijziging: <q>ten minste 10 uren</q></p>
     <a href="#">Het hele artikel lezen</a>
+  </article>
+  <article class="lc-card lc-change" lang="nl" aria-labelledby="cmp-h">
+    <header><h2 id="cmp-h">Hoe een wijziging eruitziet</h2><p class="lc-caption">Regeling maatregelen beschermings- en bewakingszone hoogpathogene vogelgriep Zegveld 2026 · artikel 3, onderdeel e · geldt vanaf 20 december 2026</p></header>
+    <p class="lc-law">e. voldoet de verplaatsing aan artikel <mark><span class="lc-sr">Gewijzigd: </span>43<span class="lc-sr"> (einde)</span></mark>, zesde lid, van verordening (EU) nr. 2020/687 indien <mark><span class="lc-sr">Gewijzigd: </span>dieren<span class="lc-sr"> (einde)</span></mark> of <del><span class="lc-sr">Vervallen: </span>artikel 43, zesde lid, van die verordening indien<span class="lc-sr"> (einde)</span></del> producten vanuit de <ins><span class="lc-sr">Toegevoegd: </span>beschermings- of<span class="lc-sr"> (einde)</span></ins> bewakingszone worden verplaatst.</p>
+    <p class="lc-before">Voor deze wijziging: <q>28</q> en <q>producten vanuit de beschermingszone worden verplaatst</q></p>
   </article>
 </div>
 </body>

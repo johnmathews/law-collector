@@ -1,25 +1,25 @@
 # Terms of service (draft for legal review)
 
-**Status:** draft for legal review, not in force. **Last updated:** 2026-12-15. **Last verified:** 2026-12-19 (re-read against W35's nl_bwb `source.toml` diff, which changes `schema_versions` only; licence tables unchanged; [the sources' licence tables](../../src/lawc/collectors/nl_bwb/source.toml)), the legal wording unreviewed. **Covers:** `src/lawc/collectors/*/source.toml`. **Supersedes:** none.
+**Status:** draft for legal review, not in force. **Last updated:** 2027-01-01 (section 5 no longer asks clients to say that a text is a copy). **Last verified:** 2027-01-01 (section 5's table compared with the three sources' licences and attributions, after the EU licence's public name lost its internal note; [the sources' licence tables](../../src/lawc/collectors/nl_bwb/source.toml)), the legal wording unreviewed. **Covers:** `src/lawc/collectors/*/source.toml`. **Supersedes:** none.
 
 > Purpose
 >
-> A first draft of the terms a client accepts to use the law-collector API. It exists so
+> A first draft of the terms a client accepts to use the Constanto API. It exists so
 > a lawyer has something concrete to review before the public launch (plan W16). It is
 > **not in force**, and no client has accepted it. Every point a lawyer must decide is
 > marked **[Q*n*]** and listed in section 14.
 
 ## 1. Who and what
 
-- **The operator** runs law-collector (working name). **[Q1]** names the legal entity.
+- **The operator** runs Constanto. **[Q1]** names the legal entity.
 - **You** are the organisation that holds an API key.
-- **The service** is the law-collector API: copies of laws and official publications
-  that law-collector collects from official public sources, with their versions,
+- **The service** is the Constanto API: copies of laws and official publications
+  that Constanto collects from official public sources, with their versions,
   changes, metadata and provenance, and change notifications by webhook.
 
 ## 2. Not an official source
 
-law-collector is not an official publisher of law, and its copy of a text is never the
+Constanto is not an official publisher of law, and its copy of a text is never the
 authentic version.
 
 - The authentic version is the one in the official publication: for the Netherlands the
@@ -28,7 +28,7 @@ authentic version.
   exists.
 - Consolidated texts (the Dutch Basiswettenbestand, EU consolidated legislation) are
   published by their sources for information only. They have no legal force.
-- law-collector's copy can lag the source, can contain errors made while converting it,
+- Constanto's copy can lag the source, can contain errors made while converting it,
   and can miss amendments the source has not yet applied (`unapplied_effects`).
 - Before you rely on a text for a legal decision, check it against the authentic
   version.
@@ -59,8 +59,6 @@ whenever you show, store or pass on data from the service.
 - **Show the attribution.** Each response gives the text to show in
   `provenance.attribution`, and the licence in `provenance.licence`. Show that text
   wherever you show the data, to your own users included.
-- **Say it is not official.** When you pass a text on, say that it is a copy and that
-  the authentic version is the official publication (section 2).
 - **Do not imply endorsement** by a source's owner, such as the Dutch government or the
   Publications Office of the European Union.
 - **Honour withdrawals.** A source can withdraw a text, where it signals withdrawals, and

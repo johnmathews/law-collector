@@ -54,6 +54,17 @@ async def test_events_route_finds_every_regulation_either_signal_names(
     assert {ref.route for ref in refs} == {"events"}
 
 
+async def test_every_request_says_who_asks(
+    online: "MakeCollector", day_api: "BwbApi", pin_today: Callable[[date], None]
+) -> None:
+    async with online(day_api) as collector:
+        assert [ref async for ref in collector.discover(SINCE)]
+    assert len(day_api.requests) > 1
+    for request in day_api.requests:
+        assert request.headers["user-agent"].startswith("Constanto/")
+        assert "(+https://constanto.eu; " in request.headers["user-agent"]
+
+
 async def test_the_sru_only_einddatum_change_is_found_with_its_dates(
     online: "MakeCollector", day_api: "BwbApi", pin_today: Callable[[date], None]
 ) -> None:

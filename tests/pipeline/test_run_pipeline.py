@@ -97,6 +97,33 @@ async def test_discovery_starts_from_the_last_published_run(
     assert _since_of_last_feed_request(toy_api) == published.started_at - overlap
 
 
+async def test_days_of_fallback_runs_do_not_move_the_next_primary_window(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """W46: a fallback route can miss what only the primary lists (nl_op's `event-files`
+    misses a metadata change). After three days of published fallback runs, more than the
+    overlap covers, the next primary run reads from the last primary run."""
+    toy_api.add("A")
+    now = datetime.now(UTC)
+    primary = await run_pipeline(run_env, toy, kind=RunKind.SCHEDULED)
+    started = {primary.run.run_id: now - timedelta(days=4)}
+    for days in (3, 2, 1):
+        fallback = await run_pipeline(run_env, toy, kind=RunKind.SCHEDULED, route="all")
+        assert fallback.publish is not None
+        assert fallback.publish.verdict is RunVerdict.PUBLISHABLE
+        started[fallback.run.run_id] = now - timedelta(days=days)
+    async with run_env.session_factory.begin() as session:
+        for run_id, at in started.items():
+            run = await session.get(Run, run_id)
+            assert run is not None
+            run.started_at = at
+
+    await run_pipeline(run_env, toy, kind=RunKind.SCHEDULED)
+
+    overlap = timedelta(hours=toy.config.schedule.overlap_hours)
+    assert _since_of_last_feed_request(toy_api) == now - timedelta(days=4) - overlap
+
+
 async def test_an_explicit_since_and_a_backfill_window_are_kept(
     run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
 ) -> None:

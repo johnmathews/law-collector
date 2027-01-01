@@ -1,6 +1,6 @@
 """SPARQL against CELLAR: the queries the collector sends and how it reads the answers.
 
-Three queries, all SELECT, all answered as `application/sparql-results+json`:
+Four queries, all SELECT, all answered as `application/sparql-results+json`:
 
 - `metadata_query(ids)`: everything `parse` needs about a batch of works, in long form,
   one distinct row per `(work, key, value)`: CDM types, identifiers, dates, the base act
@@ -21,6 +21,9 @@ Three queries, all SELECT, all answered as `application/sparql-results+json`:
   The collector makes each part a backfill route of its own; a further part is one more
   `ScopePart` in `SCOPE`. `scope_count_query(parts, start, end)` counts the distinct
   works of some parts.
+- `standing_query(ids)`: for `lawc compare` (W64), what decides whether the in-force parts
+  list a work: its in-force mark, its base act's, and the CELEX of each consolidation that
+  names it as its base. Rows in the metadata query's form, read by `group_metadata`.
 
 The CELLAR ids in a query are checked against a strict pattern first, so nothing from a
 feed or an earlier answer can change a query's meaning.
@@ -45,7 +48,7 @@ amending act of a consolidation); an answer with this many may have been cut by 
 endpoint, and the collector halves the batch instead of using it."""
 FULL_TEXT_LANGUAGES = ("NLD", "ENG", "DEU", "FRA")  # CELLAR's codes for nl, en, de, fr
 TEXT_FORMATS = ("fmx4", "xhtml")
-_CELLAR_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_CELLAR_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 
 PREFIXES = """PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>
 PREFIX cmr: <http://publications.europa.eu/ontology/cdm/cmr#>
@@ -130,6 +133,26 @@ def metadata_query(cellar_ids: Sequence[str], *, limit: int = METADATA_ROW_CAP) 
     BIND("format" AS ?k) BIND(CONCAT(?code, "|", STR(?mt)) AS ?v)
   }}
 }} LIMIT {limit}"""
+
+
+def standing_query(cellar_ids: Sequence[str]) -> str:
+    """What the in-force parts of the scope look at, for a batch of works: one distinct
+    `(work, k, v)` row per in-force mark (its own, its base act's) and per CELEX of a
+    consolidation based on it."""
+    values = " ".join(f"cellar:{value}" for value in _check_ids(cellar_ids))
+    return f"""{PREFIXES}SELECT DISTINCT ?work ?k ?v WHERE {{
+  VALUES ?work {{ {values} }}
+  {{
+    ?work cdm:resource_legal_in-force ?v . BIND("in_force" AS ?k)
+  }} UNION {{
+    ?work cdm:act_consolidated_based_on_resource_legal/cdm:resource_legal_in-force ?v .
+    BIND("base_in_force" AS ?k)
+  }} UNION {{
+    ?consolidation cdm:act_consolidated_based_on_resource_legal ?work ;
+        a cdm:act_consolidated ; cdm:resource_legal_id_celex ?v .
+    BIND("consolidated_as" AS ?k)
+  }}
+}} LIMIT {METADATA_ROW_CAP}"""
 
 
 def _datetime(value: datetime) -> str:
@@ -302,6 +325,15 @@ def cellar_id(uri: str) -> str | None:
     return candidate if _CELLAR_ID.match(candidate) else None
 
 
+def parse_modified(text: str) -> datetime | None:
+    """A `cmr:lastModificationDate` value in UTC, or None when it is not a time."""
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
+
+
 def group_metadata(rows: Iterable[dict[str, str]]) -> dict[str, dict[str, list[str]]]:
     """`{uuid: {key: [values]}}` from metadata rows, values sorted and unique."""
     grouped: defaultdict[str, defaultdict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
@@ -324,12 +356,5 @@ def parse_work_list(rows: Iterable[dict[str, str]]) -> list[tuple[str, datetime 
         work = cellar_id(row.get("work", ""))
         if work is None:
             continue
-        modified: datetime | None = None
-        if text := row.get("modified"):
-            try:
-                parsed = datetime.fromisoformat(text)
-                modified = (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
-            except ValueError:
-                modified = None
-        works.append((work, modified))
+        works.append((work, parse_modified(row.get("modified", ""))))
     return works

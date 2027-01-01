@@ -326,5 +326,16 @@
       "heading": null,
       "text": "This Directive is addressed to the Member States."
     }
+  ],
+  "unstated": [
+    "work.metadata.titles",
+    "work.metadata.languages",
+    "work.metadata.dates_entry_into_force",
+    "expression.title",
+    "expression.authentic_url",
+    "expression.published_on",
+    "expression.valid_from",
+    "expression.valid_to",
+    "expression.gazette_ref"
   ]
 }

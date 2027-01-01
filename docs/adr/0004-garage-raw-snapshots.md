@@ -17,7 +17,7 @@ An object store fits. It is a server that keeps files ("objects") under keys and
 Use **Garage**, an open-source object store built for self-hosting on modest hardware. It ships as a single binary, speaks the S3 API, and has regular releases (v2.6.0 was current on 2026-12-14). Its licence is AGPLv3, and law-collector runs it unmodified.
 
 - **Content-addressed keys:** `sha256/ab/cd/<hash>`, from the SHA-256 of the bytes. The same file is stored once, however often a source serves it.
-- **Written once:** a write is skipped when the key exists, and nothing overwrites or deletes a snapshot.
+- **Written once:** a write is skipped when the key exists, and nothing overwrites or deletes a snapshot. Since 2027-01-01 a damaged one is written over, with the bytes that its key names.
 - **Plain S3 calls only,** so a cloud deployment points the same code at R2 or S3 by configuration.
 
 ## 3. Consequences

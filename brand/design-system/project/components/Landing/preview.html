@@ -1,4 +1,4 @@
-<!-- @dsCard group="Layout" height=2600 subtitle="The public page at /: what law-collector is, three links, and Sign in or Open your account" -->
+<!-- @dsCard group="Layout" height=5600 subtitle="The public page at /: what Constanto is, three links, and Sign in or Open your account" -->
 <!doctype html>
 <html lang="en">
 <head>
@@ -29,6 +29,7 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 .lp-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); }
 .lp-nav a { font: 600 14px/20px var(--font-sans); color: var(--ink); text-decoration: none; padding-block: var(--space-3); }
 .lp-nav a:hover { text-decoration: underline; }
+.lp-nav a[aria-current="page"] { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
 
 .lp-btn { font: 600 15px/20px var(--font-sans); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; padding: 0 18px; border-radius: var(--radius-md); border: 1px solid transparent; text-decoration: none; white-space: nowrap; }
 .lp-btn--primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
@@ -45,6 +46,7 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 .lp-kicker { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
 .lp-hero h1 { font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.025em; }
 .lp-lead { font-size: 17px; line-height: 27px; color: var(--ink-secondary); max-width: 40rem; }
+.lp-more { font-weight: 600; }
 
 /* Sections. */
 .lp-section { padding-block: var(--space-8); border-top: 1px solid var(--line); display: grid; gap: var(--space-6); }
@@ -64,16 +66,57 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 .lp-fact p { color: var(--ink-secondary); }
 code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
 
+/* How it works: a section's one-line intro, the day as four numbered tiles (two by two on
+   a tablet, stacked on a phone), and the breakdown story in a tile panel, two by two. */
+.lp-intro { color: var(--ink-secondary); max-width: 40rem; margin-top: calc(var(--space-4) * -1); }
+.lp-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); }
+.lp-steps li { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-5); display: grid; gap: var(--space-2); align-content: start; }
+.lp-num { width: 32px; height: 32px; margin-bottom: var(--space-2); border-radius: var(--radius-full); background: var(--ink); color: var(--on-ink); display: grid; place-items: center; font: 600 14px/20px var(--font-sans); font-variant-numeric: tabular-nums; }
+.lp-steps h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.lp-steps p { color: var(--ink-secondary); }
+.lp-panel { background: var(--tile); border-radius: var(--radius-lg); padding: var(--space-8); display: grid; gap: var(--space-6); }
+.lp-panel-lead { font-size: 17px; line-height: 27px; max-width: 40rem; }
+.lp-grid--two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+
 /* Coverage. */
 .lp-cover { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-3) var(--space-8); margin: 0; }
 .lp-cover dt { font-weight: 600; }
 .lp-cover dd { margin: 0; color: var(--ink-secondary); }
 
+/* What you can count on: six promises in the panel, three across, then two, then one. */
+.lp-grid--six { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-6) var(--space-8); }
+
+/* What the data looks like: the steps' tiles without a number. */
+.lp-steps--plain li { gap: var(--space-1); }
+
+/* What a change looks like: the ChangeHighlight card, with its facts beside it. */
+.lp-example { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: var(--space-6); display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-8); }
+.lp-change { display: grid; gap: var(--space-3); align-content: start; }
+.lp-change h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.lp-caption { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lp-caption q { font-family: var(--font-serif); font-size: 14px; }
+.lp-law { font-family: var(--font-serif); font-size: 17px; line-height: 28px; max-width: 68ch; }
+.lp-law :is(mark, ins, del) { padding: 1px 3px; border-radius: var(--radius-sm); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.lp-law mark { background: var(--changed-surface); color: var(--ink); border-bottom: 2px solid var(--changed-edge); }
+.lp-law ins { background: var(--added-surface); color: var(--ink); border-bottom: 2px solid var(--added-edge); text-decoration: none; }
+.lp-law del { background: var(--removed-surface); color: var(--removed-ink); text-decoration: line-through; text-decoration-thickness: 2px; }
+.lp-details { margin: 0; display: grid; gap: var(--space-3); align-content: start; }
+.lp-details dt { font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
+.lp-details dd { margin: 0; overflow-wrap: anywhere; }
+
 .lp-foot { padding-block: var(--space-8) var(--space-12); border-top: 1px solid var(--line); display: grid; gap: var(--space-2); font-size: 13px; line-height: 20px; color: var(--ink-secondary); }
 
 @media (prefers-reduced-motion: no-preference) { .lp-btn, .lp-card, a { transition: background-color .12s, text-decoration-thickness .12s; } }
 
+@media (max-width: 1000px) { .lp-tools { column-gap: var(--space-4); } .lp-nav { column-gap: var(--space-3); } }
+@media (max-width: 860px) {
+  .lp-steps, .lp-grid--six { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lp-example { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+}
+
 @media (max-width: 640px) {
+  .lp-steps, .lp-grid--six { grid-template-columns: minmax(0, 1fr); }
+  .lp-panel, .lp-example { padding: var(--space-5); }
   .lp-wrap { padding: 0 var(--space-4); }
   .lp-top { padding-block: var(--space-4); }
   .lp-nav { display: none; }
@@ -95,9 +138,11 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
   <div class="lc-frame" lang="en">
 <div class="lp-wrap">
 <header class="lp-top">
-  <a class="lp-name" href="/">law-collector</a>
+  <a class="lp-name" href="/?lang=en">Constanto</a>
   <div class="lp-tools">
     <nav class="lp-nav" aria-label="Main">
+      <a href="/how-it-works?lang=en">How it works</a>
+      <a href="/updates?lang=en">Updates</a>
       <a href="/docs">API reference</a>
       <a href="/guides/">Guides</a>
     </nav>
@@ -110,6 +155,7 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
   <p class="lp-kicker">Invite-only beta</p>
   <h1 id="en-hero-h">Dutch and EU law, as data</h1>
   <p class="lp-lead">We collect Dutch and EU legislation and gazettes from the official sources every day. We keep every version, track what changed article by article, and serve it all through an API.</p>
+  <p><a class="lp-more" href="/how-it-works?lang=en">How Constanto works</a></p>
 </section>
 <section class="lp-section" aria-labelledby="en-start-h">
   <h2 id="en-start-h">Start here</h2>
@@ -124,7 +170,7 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
   <ul class="lp-grid">
     <li class="lp-fact"><h3>Every version</h3><p>Read a law as it stood on any date we hold, with <code>as_of</code>.</p></li>
     <li class="lp-fact"><h3>Changes by article</h3><p>Follow the change feed, or have each change sent to your webhook.</p></li>
-    <li class="lp-fact"><h3>Where each text came from</h3><p>Every answer names its source, its licence and where the authentic version is.</p></li>
+    <li class="lp-fact"><h3>Where each text came from</h3><p>Every answer names its official source and its licence.</p></li>
   </ul>
 </section>
 <section class="lp-section" aria-labelledby="en-cover-h">
@@ -133,11 +179,60 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
     <dt>Netherlands</dt><dd>Consolidated legislation (BWB), the national gazettes and the parliamentary papers</dd>
     <dt>European Union</dt><dd>Legislation and the Official Journal</dd>
   </dl>
+  <p><a class="lp-more" href="/updates?lang=en">See our latest updates</a></p>
+</section>
+<section class="lp-section" aria-labelledby="en-count-h">
+  <h2 id="en-count-h">What you can count on</h2>
+  <div class="lp-panel">
+  <ul class="lp-grid lp-grid--six">
+    <li class="lp-fact"><h3>Checked before it goes live</h3><p>A day that fails our checks is not published. Until that is solved, you keep the last good data.</p></li>
+    <li class="lp-fact"><h3>Changes sent the same day</h3><p>We send each change on the day we publish it. If your system is down, we keep trying for about three days.</p></li>
+    <li class="lp-fact"><h3>Every version kept</h3><p>A new version never replaces an old one. Read a law as it stood on any date we hold.</p></li>
+    <li class="lp-fact"><h3>A fixed address</h3><p>Each law and each article has an address of its own. It stays the same when the text changes.</p></li>
+    <li class="lp-fact"><h3>Official sources</h3><p>Every text names its official source and its licence.</p></li>
+    <li class="lp-fact"><h3>You can see how fresh it is</h3><p>For each source you can see when it was last updated, and if a day was held back.</p></li>
+  </ul>
+  </div>
+</section>
+<section class="lp-section" aria-labelledby="en-data-h">
+  <h2 id="en-data-h">What the data looks like</h2>
+  <p class="lp-intro">The same four things for every source.</p>
+  <ul class="lp-steps lp-steps--plain">
+    <li><h3>Laws</h3><p>Title, type and dates, with the official numbers that name it, such as BWB and CELEX.</p></li>
+    <li><h3>Versions</h3><p>Each version with the dates it applies, so you can ask for the law on a given day.</p></li>
+    <li><h3>Articles</h3><p>The text article by article, each with its number and heading.</p></li>
+    <li><h3>Changes</h3><p>Which articles were added, changed, removed or renumbered. Compare any two versions.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="en-who-h">
+  <h2 id="en-who-h">Who it's for</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>Compliance and legal teams</h3><p>Follow the laws that matter to you and hear it when one of them changes.</p></li>
+    <li class="lp-fact"><h3>Legal software</h3><p>Build on clean, versioned law instead of keeping your own collectors running.</p></li>
+    <li class="lp-fact"><h3>Research and public bodies</h3><p>Study how the law changes over time, with every version and its source.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="en-example-h">
+  <h2 id="en-example-h">What a change looks like</h2>
+  <p class="lp-intro">A real change to the UK rules on contactless payments: the fixed £100 limit is gone.</p>
+  <div class="lp-example">
+    <article class="lp-change" aria-labelledby="en-example-law">
+      <div><h3 id="en-example-law">Technical Standards on Strong Customer Authentication and Common and Secure Methods of Communication</h3><p class="lp-caption">Article 11, Contactless payments at point of sale · in force 19 March 2026</p></div>
+      <p class="lp-law"><ins><span class="lp-sr">Added: </span>Subject to compliance with Article 2,<span class="lp-sr"> (end)</span></ins> payment service providers shall be allowed not to apply strong customer authentication<del><span class="lp-sr">Removed: </span>, subject to compliance with the requirements laid down in Article 2,<span class="lp-sr"> (end)</span></del> where the payer initiates a contactless electronic payment transaction <mark><span class="lp-sr">Changed: </span>identified by the payment service provider as posing a low level of risk.<span class="lp-sr"> (end)</span></mark> <del><span class="lp-sr">Removed: </span>(a) the individual amount of the contactless electronic payment transaction does not exceed £100; and …<span class="lp-sr"> (end)</span></del></p>
+      <p class="lp-caption">Before this change: <q>provided that the following conditions are met:</q></p>
+    </article>
+    <dl class="lp-details">
+      <div><dt>What happened</dt><dd>Article changed</dd></div>
+      <div><dt>Official number of the change</dt><dd><a href="https://api-handbook.fca.org.uk/files/instrument/TECHNICAL%20STANDARD/FCA%202025/62-2026-03-19.pdf">FCA 2025/62</a></dd></div>
+      <div><dt>Source</dt><dd>Financial Conduct Authority (FCA)</dd></div>
+      <div><dt>Licence</dt><dd><a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/">Open Government Licence v3.0</a></dd></div>
+    </dl>
+  </div>
 </section>
 </main>
 <footer class="lp-foot">
-  <p>law-collector is in an invite-only beta. Accounts are by invitation.</p>
-  <p>Our copy of a text is never the authentic version. <a href="/guides/provenance.html">Read about provenance</a>.</p>
+  <p>Constanto is in an invite-only beta. Accounts are by invitation.</p>
+  <p>Every text comes from an official source. <a href="/guides/provenance/">Read about provenance</a>.</p>
 </footer>
 </div>
   </div>
@@ -145,9 +240,11 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
   <div class="lc-frame" lang="nl">
 <div class="lp-wrap">
 <header class="lp-top">
-  <a class="lp-name" href="/">law-collector</a>
+  <a class="lp-name" href="/?lang=nl">Constanto</a>
   <div class="lp-tools">
     <nav class="lp-nav" aria-label="Hoofdmenu">
+      <a href="/how-it-works?lang=nl">Zo werkt het</a>
+      <a href="/updates?lang=nl">Updates</a>
       <a href="/docs">API-referentie (Engels)</a>
       <a href="/guides/">Handleidingen (Engels)</a>
     </nav>
@@ -160,6 +257,7 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
   <p class="lp-kicker">Bèta op uitnodiging</p>
   <h1 id="nl-hero-h">Nederlands en Europees recht, als data</h1>
   <p class="lp-lead">We halen elke dag Nederlandse en Europese wetgeving en officiële bekendmakingen op bij de bronnen zelf. We bewaren elke versie, houden per artikel bij wat er veranderde en leveren alles via een API.</p>
+  <p><a class="lp-more" href="/how-it-works?lang=nl">Zo werkt Constanto</a></p>
 </section>
 <section class="lp-section" aria-labelledby="nl-start-h">
   <h2 id="nl-start-h">Begin hier</h2>
@@ -174,7 +272,7 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
   <ul class="lp-grid">
     <li class="lp-fact"><h3>Elke versie</h3><p>Lees een wet zoals die gold op elke datum die we hebben, met <code>as_of</code>.</p></li>
     <li class="lp-fact"><h3>Wijzigingen per artikel</h3><p>Volg de wijzigingenfeed, of laat elke wijziging naar je webhook sturen.</p></li>
-    <li class="lp-fact"><h3>Waar elke tekst vandaan komt</h3><p>Elk antwoord noemt de bron, de licentie en waar de authentieke versie staat.</p></li>
+    <li class="lp-fact"><h3>Waar elke tekst vandaan komt</h3><p>Elk antwoord noemt de officiële bron en de licentie.</p></li>
   </ul>
 </section>
 <section class="lp-section" aria-labelledby="nl-cover-h">
@@ -183,11 +281,60 @@ code { font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
     <dt>Nederland</dt><dd>Geconsolideerde wetgeving (BWB), de landelijke publicatiebladen en de Kamerstukken</dd>
     <dt>Europese Unie</dt><dd>Wetgeving en het Publicatieblad</dd>
   </dl>
+  <p><a class="lp-more" href="/updates?lang=nl">Bekijk onze laatste updates</a></p>
+</section>
+<section class="lp-section" aria-labelledby="nl-count-h">
+  <h2 id="nl-count-h">Waar je op kunt rekenen</h2>
+  <div class="lp-panel">
+  <ul class="lp-grid lp-grid--six">
+    <li class="lp-fact"><h3>Gecontroleerd voordat het live gaat</h3><p>Een dag die niet door onze controle komt, publiceren we niet. Tot dat is opgelost, houd je de laatste goede gegevens.</p></li>
+    <li class="lp-fact"><h3>Wijzigingen dezelfde dag verstuurd</h3><p>We sturen elke wijziging op de dag dat we die publiceren. Ligt je systeem eruit, dan blijven we het ongeveer drie dagen proberen.</p></li>
+    <li class="lp-fact"><h3>Elke versie bewaard</h3><p>Een nieuwe versie vervangt nooit een oude. Lees een wet zoals die gold op elke datum die we hebben.</p></li>
+    <li class="lp-fact"><h3>Een vast adres</h3><p>Elke wet en elk artikel heeft een eigen adres. Dat blijft hetzelfde als de tekst verandert.</p></li>
+    <li class="lp-fact"><h3>Officiële bronnen</h3><p>Elke tekst noemt de officiële bron en de licentie.</p></li>
+    <li class="lp-fact"><h3>Je ziet hoe actueel het is</h3><p>Per bron zie je wanneer die voor het laatst is bijgewerkt, en of er een dag is tegengehouden.</p></li>
+  </ul>
+  </div>
+</section>
+<section class="lp-section" aria-labelledby="nl-data-h">
+  <h2 id="nl-data-h">Hoe de data eruitziet</h2>
+  <p class="lp-intro">Voor elke bron dezelfde vier dingen.</p>
+  <ul class="lp-steps lp-steps--plain">
+    <li><h3>Wetten</h3><p>Titel, soort en datums, met de officiële nummers van de wet, zoals BWB en CELEX.</p></li>
+    <li><h3>Versies</h3><p>Elke versie met de datums waarop die geldt, zodat je de wet op een bepaalde dag kunt opvragen.</p></li>
+    <li><h3>Artikelen</h3><p>De tekst per artikel, elk met nummer en kop.</p></li>
+    <li><h3>Wijzigingen</h3><p>Welke artikelen zijn toegevoegd, gewijzigd, vervallen of vernummerd. Vergelijk twee versies naar keuze.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="nl-who-h">
+  <h2 id="nl-who-h">Voor wie</h2>
+  <ul class="lp-grid">
+    <li class="lp-fact"><h3>Compliance- en juridische teams</h3><p>Volg de wetten die voor jou belangrijk zijn en hoor het als er een verandert.</p></li>
+    <li class="lp-fact"><h3>Juridische software</h3><p>Bouw op schoon recht met elke versie, in plaats van zelf verzamelaars draaiend te houden.</p></li>
+    <li class="lp-fact"><h3>Onderzoek en overheid</h3><p>Bestudeer hoe het recht door de tijd verandert, met elke versie en de bron ervan.</p></li>
+  </ul>
+</section>
+<section class="lp-section" aria-labelledby="nl-example-h">
+  <h2 id="nl-example-h">Hoe een wijziging eruitziet</h2>
+  <p class="lp-intro">Een echte wijziging in de regels voor het vervoer van dieren bij een uitbraak van vogelgriep. Elke bron geeft je dezelfde velden.</p>
+  <div class="lp-example">
+    <article class="lp-change" aria-labelledby="nl-example-law">
+      <div><h3 id="nl-example-law">Regeling maatregelen beschermings- en bewakingszone hoogpathogene vogelgriep Zegveld 2026</h3><p class="lp-caption">Artikel 3, onderdeel e · geldt vanaf 20 december 2026</p></div>
+      <p class="lp-law">e. voldoet de verplaatsing aan artikel <mark><span class="lp-sr">Gewijzigd: </span>43<span class="lp-sr"> (einde)</span></mark>, zesde lid, van verordening (EU) nr. 2020/687 indien <mark><span class="lp-sr">Gewijzigd: </span>dieren<span class="lp-sr"> (einde)</span></mark> of <del><span class="lp-sr">Vervallen: </span>artikel 43, zesde lid, van die verordening indien<span class="lp-sr"> (einde)</span></del> producten vanuit de <ins><span class="lp-sr">Toegevoegd: </span>beschermings- of<span class="lp-sr"> (einde)</span></ins> bewakingszone worden verplaatst.</p>
+      <p class="lp-caption">Voor deze wijziging: <q>28</q> en <q>producten vanuit de beschermingszone worden verplaatst</q></p>
+    </article>
+    <dl class="lp-details">
+      <div><dt>Wat er gebeurde</dt><dd>Artikel gewijzigd</dd></div>
+      <div><dt>Officieel nummer van de wet</dt><dd><a href="https://wetten.overheid.nl/BWBR0053494/2026-12-20">BWBR0053494</a></dd></div>
+      <div><dt>Bron</dt><dd>Nederlandse wetgeving (BWB)</dd></div>
+      <div><dt>Licentie</dt><dd><a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a></dd></div>
+    </dl>
+  </div>
 </section>
 </main>
 <footer class="lp-foot">
   <p>Tijdens de bèta krijg je een account op uitnodiging.</p>
-  <p>Onze kopie van een tekst is nooit de authentieke versie. <a href="/guides/provenance.html" hreflang="en">Lees meer over herkomst (Engels)</a>.</p>
+  <p>Elke tekst komt van een officiële bron. <a href="/guides/provenance/" hreflang="en">Lees meer over herkomst (Engels)</a>.</p>
 </footer>
 </div>
   </div>

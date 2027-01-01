@@ -25,7 +25,9 @@ def test_blocked_wins_over_every_other_check(
     make_review: "MakeReview", make_stats: "MakeStats"
 ) -> None:
     stats = make_stats(documents=40, blank=ALL_BLANK, outcomes={"ok": 40, "blocked": 1})
-    review = make_review(volume=40, status=RunStatus.FAILED, error="blocked", stats=stats)
+    review = make_review(
+        volume=40, volume_min=60, status=RunStatus.FAILED, error="blocked", stats=stats
+    )
     assessment = assess(review, BASELINE)
     assert assessment.verdict.verdict is RunVerdict.BLOCKED
     assert {Check.BLOCKED, Check.COMPLETION, Check.NULL_RATE, Check.VOLUME} <= _checks(assessment)
@@ -73,7 +75,7 @@ def test_every_failed_check_is_named_in_the_reason(
         failures={"parse": 10},
         schema_drift={"toy-3": 40},
     )
-    review = make_review(volume=50, fetched=50, parsed=40, failed=10, stats=stats)
+    review = make_review(volume=50, volume_min=60, fetched=50, parsed=40, failed=10, stats=stats)
     assessment = assess(review, BASELINE)
     reason = assessment.verdict.reason
     assert assessment.verdict.verdict is RunVerdict.QUARANTINED
@@ -104,6 +106,59 @@ def test_the_parse_failure_limit_is_inclusive(
     assert assess(review, BASELINE).verdict.verdict is verdict
 
 
+@pytest.mark.parametrize(
+    ("documents", "failed", "works", "verdict"),
+    [
+        (20, 4, 1, RunVerdict.PUBLISHABLE),  # one act in four languages on a quiet day
+        (20, 4, 2, RunVerdict.PUBLISHABLE),
+        (20, 4, 3, RunVerdict.QUARANTINED),  # three laws: the format may have changed
+        (8, 4, 1, RunVerdict.PUBLISHABLE),  # exactly half
+        (6, 4, 1, RunVerdict.QUARANTINED),  # more than half: nothing says that the rest is right
+        (4, 4, 1, RunVerdict.QUARANTINED),
+        (100, 5, 5, RunVerdict.PUBLISHABLE),  # five laws, and not over the 5%
+        (20, 4, None, RunVerdict.QUARANTINED),  # a run stored before the works were counted
+    ],
+)
+def test_a_few_unreadable_laws_do_not_stop_a_quiet_day(
+    make_review: "MakeReview",
+    make_stats: "MakeStats",
+    documents: int,
+    failed: int,
+    works: int | None,
+    verdict: RunVerdict,
+) -> None:
+    parsed = documents - failed
+    stats = make_stats(documents=parsed, failures={"parse": failed})
+    if works is not None:
+        stats["unreadable_works"] = works
+    review = make_review(
+        volume=documents, fetched=documents, parsed=parsed, failed=failed, stats=stats
+    )
+    assert assess(review, Baseline()).verdict.verdict is verdict
+
+
+def test_the_reason_of_a_published_run_names_the_documents_that_it_leaves_out(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    stats = make_stats(documents=17, failures={"parse": 1, "fetch": 2}) | {"unreadable_works": 1}
+    review = make_review(volume=20, fetched=18, parsed=17, failed=3, stats=stats)
+    verdict = assess(review, Baseline()).verdict
+    assert verdict.verdict is RunVerdict.PUBLISHABLE
+    assert "left out: 2 could not be fetched and 1 could not be read" in verdict.reason
+    assert "left out" not in assess(make_review(), Baseline()).verdict.reason
+
+
+def test_a_backfill_stops_at_the_limit_however_few_laws_are_unreadable(
+    make_review: "MakeReview", make_stats: "MakeStats"
+) -> None:
+    """A person starts it and looks at the result; it has no quiet days."""
+    stats = make_stats(documents=16, failures={"parse": 4}) | {"unreadable_works": 1}
+    review = make_review(
+        volume=20, fetched=20, parsed=16, failed=4, stats=stats, kind=RunKind.BACKFILL
+    )
+    assert assess(review, Baseline()).verdict.verdict is RunVerdict.QUARANTINED
+
+
 @pytest.mark.parametrize(("blank", "verdict"), [(20, "publishable"), (21, "quarantined")])
 def test_the_null_rate_limit_is_inclusive(
     make_review: "MakeReview", make_stats: "MakeStats", blank: int, verdict: str
@@ -124,7 +179,7 @@ def test_fetch_failures_above_the_limit_quarantine(
     assert finding.transient
 
 
-def test_the_band_applies_until_the_baseline_has_enough_runs(
+def test_the_floor_of_a_source_always_applies_and_its_ceiling_only_names_a_busy_day(
     make_review: "MakeReview", toy: RegisteredSource
 ) -> None:
     health = Health(volume_min=50, volume_max=200, required_fields=("expression.title",))
@@ -133,10 +188,12 @@ def test_the_band_applies_until_the_baseline_has_enough_runs(
     low = assess(make_review(volume=40, config=config), thin)
     assert low.verdict.verdict is RunVerdict.QUARANTINED
     assert "below toy_source's volume_min of 50" in low.verdict.reason
-    assert "2 of the 3" in low.verdict.reason
+    enough = Baseline(volumes=(40, 41, 39), weekday=0)
+    assert assess(make_review(volume=40, config=config), enough).verdict == low.verdict
     high = assess(make_review(volume=500, config=config), thin)
     assert high.verdict.verdict is RunVerdict.PUBLISHABLE
     assert "above toy_source's volume_max of 200" in high.verdict.reason
+    assert "2 of the 3" in high.verdict.reason
 
 
 def test_a_backfill_is_not_judged_on_its_volume(make_review: "MakeReview") -> None:
@@ -155,7 +212,8 @@ def test_a_small_dip_is_publishable_and_says_what_was_compared(make_review: "Mak
     assert assessment.findings == ()
 
 
-def test_thresholds_can_be_tuned(make_review: "MakeReview") -> None:
-    lenient = HealthThresholds(volume_min_ratio=0.4)
-    assert assess(make_review(volume=50), BASELINE, lenient).verdict.verdict == "publishable"
-    assert assess(make_review(volume=30), BASELINE, lenient).verdict.verdict == "quarantined"
+def test_thresholds_can_be_tuned(make_review: "MakeReview", make_stats: "MakeStats") -> None:
+    review = make_review(volume=100, stats=make_stats(blank={"expression.title": 40}))
+    assert assess(review, BASELINE).verdict.verdict == "quarantined"
+    lenient = HealthThresholds(null_rate_max=0.5)
+    assert assess(review, BASELINE, lenient).verdict.verdict == "publishable"

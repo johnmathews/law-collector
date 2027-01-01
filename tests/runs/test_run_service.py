@@ -8,17 +8,25 @@ leaves `verdict` NULL for W10 and writes no expressions (W6).
 
 import asyncio
 import json
+import re
+import shlex
+from collections import Counter
+from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from prometheus_client import REGISTRY
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 
+from lawc import cli
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.base import DocRef, DocRefKind
 from lawc.collectors.registry import RegisteredSource
 from lawc.db.models import Expression, FetchOutcome, FetchState, RawSnapshot, Run, RunKind, Source
+from lawc.runs import service
 from lawc.runs.service import (
     CollectingSink,
     RunEnvironment,
@@ -152,6 +160,22 @@ async def test_document_failures_are_counted_and_the_run_still_succeeds(
     assert failed["BAD_HASH"]["stage"] == "hash_mismatch"
 
 
+async def test_the_laws_with_an_unreadable_document_are_counted_once_each(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    for language in ("nl", "en", "de"):
+        toy_api.add(f"A-{language}", b"{not json", work="A", version=f"A.{language}")
+    toy_api.add("B", b"{not json")
+    toy_api.add("GONE")
+    toy_api.statuses["GONE"] = 404  # not delivered: that says nothing about the format
+
+    await run_source(run_env, toy, kind=RunKind.MANUAL)
+
+    run = await _the_run(run_env)
+    assert run.stats["failures"] == {"fetch": 1, "parse": 4}
+    assert run.stats["unreadable_works"] == 2
+
+
 async def test_an_unverified_document_is_counted_but_not_failed(
     run_env: RunEnvironment,
     toy: RegisteredSource,
@@ -215,6 +239,29 @@ async def test_a_discovery_failure_fails_the_run(
     assert run.stats["fetch_outcomes"] == {"blocked": 1}
 
 
+async def test_a_run_that_fails_in_discovery_says_what_it_skipped(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    """The count can be the reason that it failed: works without a date, say."""
+    plain: Any = toy.collector_class
+
+    class Skips(plain):  # type: ignore[misc]
+        skipped: Counter[str]
+
+        async def discover(
+            self, since: datetime, *, route: str | None = None
+        ) -> AsyncIterator[DocRef]:
+            self.skipped = Counter(no_celex=2)
+            async for ref in super().discover(since, route=route):
+                yield ref
+
+    toy_api.feed_status = 500
+    outcome = await run_source(run_env, replace(toy, collector_class=Skips), kind=RunKind.MANUAL)
+
+    assert outcome.status == "failed"
+    assert (await _the_run(run_env)).stats["skipped"] == {"no_celex": 2}
+
+
 async def test_duplicate_refs_are_fetched_once(
     run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
 ) -> None:
@@ -239,6 +286,79 @@ async def test_since_follows_the_last_successful_run(
     assert second.since == first_run.started_at - timedelta(hours=48)
     query = [r for r in toy_api.requests if r.url.path == "/changes"][-1].url.params["since"]
     assert datetime.fromisoformat(query) == second.since
+
+
+async def _started(run_env: RunEnvironment, run_id: int, at: datetime, **stats: Any) -> None:
+    """Move a run's start, and set keys of its stats (None removes one)."""
+    async with run_env.session_factory.begin() as session:
+        run = await session.get(Run, run_id)
+        assert run is not None
+        run.started_at = at
+        merged = {**run.stats, **stats}
+        run.stats = {key: value for key, value in merged.items() if value is not None}
+
+
+async def test_a_run_on_another_route_does_not_move_since(
+    run_env: RunEnvironment, toy: RegisteredSource
+) -> None:
+    """W46: another route can miss what only the primary lists, so the next run reads from
+    the last primary run. A run without a recorded route went through the primary."""
+    now = datetime.now(UTC)
+    primary = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
+    await _started(run_env, primary.run_id, now - timedelta(days=5))
+    other = await run_source(run_env, toy, kind=RunKind.MANUAL, route="all")
+    await _started(run_env, other.run_id, now - timedelta(days=1))
+
+    after = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
+    assert after.since == now - timedelta(days=5) - timedelta(hours=48)
+
+    await _started(run_env, after.run_id, now - timedelta(days=3), route=None)
+    latest = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
+    assert latest.since == now - timedelta(days=3) - timedelta(hours=48)
+
+
+async def test_a_backfill_does_not_move_since(
+    run_env: RunEnvironment, toy: RegisteredSource
+) -> None:
+    """A backfill without `--route` records the primary route's name, but read only its
+    own window: the days since the last primary run are still to be read."""
+    now = datetime.now(UTC)
+    primary = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
+    await _started(run_env, primary.run_id, now - timedelta(days=5))
+    window = (date(2020, 1, 1), date(2020, 12, 31))
+    backfill = await run_source(run_env, toy, kind=RunKind.BACKFILL, window=window)
+    await _started(run_env, backfill.run_id, now - timedelta(days=1))
+    recorded = [run.stats["route"] for run in await _runs(run_env)]
+    assert recorded == ["changes", "changes"]
+
+    after = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
+    assert after.since == now - timedelta(days=5) - timedelta(hours=48)
+
+
+async def test_without_a_primary_run_the_first_runs_days_are_read_again(
+    run_env: RunEnvironment, toy: RegisteredSource
+) -> None:
+    """W46: a source whose primary never succeeded reads from the `since` of its earliest run,
+    so days that only another route has read are read again."""
+    now = datetime.now(UTC)
+    for days in (6, 1):
+        since = now - timedelta(days=days + 3)
+        run = await run_source(run_env, toy, kind=RunKind.MANUAL, since=since, route="all")
+        await _started(run_env, run.run_id, now - timedelta(days=days))
+    first = await run_source(run_env, toy, kind=RunKind.SCHEDULED)
+    assert first.since == now - timedelta(days=9)
+
+
+async def test_the_run_counts_its_fetch_outcomes_per_host(
+    run_env: RunEnvironment, toy: RegisteredSource, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("A")
+    toy_api.add("B")
+    toy_api.statuses["B"] = 404
+    await run_source(run_env, toy, kind=RunKind.MANUAL)
+    run = await _the_run(run_env)
+    assert run.stats["fetch_outcomes"] == {"ok": 2, "not_found": 1}
+    assert run.stats["fetch_outcomes_by_host"] == {"toy.example.test": {"ok": 2, "not_found": 1}}
 
 
 async def test_an_explicit_since_and_route(
@@ -348,6 +468,40 @@ async def test_off_policy_hosts_and_invalid_documents_are_counted_not_fatal(
     invalid = [f for f in run.stats["failed_documents"] if f["stage"] == "invalid_document"]
     assert "language" in invalid[0]["reason"]
     assert run.schema_versions == {"toy-1": 2}
+
+
+@pytest.mark.parametrize("stopped", ["", "while it collects", "while it closes"])
+async def test_a_run_that_cannot_be_closed_names_the_command_with_its_own_id(
+    stopped: str,
+    run_env: RunEnvironment,
+    toy: RegisteredSource,
+    toy_api: "ToyApi",
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await run_source(run_env, toy, kind=RunKind.MANUAL)  # so that this one is run 2
+    toy_api.feed_gate = asyncio.Event()
+
+    async def away(*args: object) -> None:
+        if stopped == "while it closes":
+            running.cancel()
+            await asyncio.sleep(10)
+        raise OperationalError("UPDATE run", {}, Exception("the database is starting up"))
+
+    monkeypatch.setattr(service, "_finish_run", away)
+    toy_api.feed_entered.clear()
+    running = asyncio.create_task(run_source(run_env, toy, kind=RunKind.MANUAL))
+    await asyncio.wait_for(toy_api.feed_entered.wait(), timeout=10)
+    if stopped == "while it collects":
+        running.cancel()
+    toy_api.feed_gate.set()
+    ended = asyncio.CancelledError if stopped == "while it closes" else OperationalError
+    with pytest.raises(ended):
+        await running
+    [line] = [r.getMessage() for r in caplog.records if "could not be confirmed" in r.getMessage()]
+    [command] = re.findall(r"`(lawc [^`]+)`", line)
+    args = cli._parser().parse_args(shlex.split(command)[1:])
+    assert (args.command, args.runs_command, args.run_id) == ("runs", "cancel", 2)
 
 
 async def test_a_cancelled_run_is_closed_as_cancelled(

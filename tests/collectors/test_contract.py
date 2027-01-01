@@ -10,6 +10,7 @@ live in `lawc.collectors.contract`:
 - discovery streams (async generators), and backfill is declared by a route;
 - an offline collector cannot fetch;
 - fixtures exist, and every declared schema version has one;
+- every work type of a fixture has an English name for the dashboards;
 - the golden replay matches every field value, with parse pure and deterministic (F24).
 """
 
@@ -19,7 +20,13 @@ from pathlib import Path
 
 import pytest
 
-from lawc.collectors.contract import ASYNC_CHECKS, CHECKS, source_dirs
+from lawc.collectors.contract import (
+    ASYNC_CHECKS,
+    CHECKS,
+    ContractError,
+    check_types_are_named,
+    source_dirs,
+)
 from lawc.collectors.registry import RegisteredSource, load_source_package
 from lawc.collectors.scaffold import COLLECTORS_DIR, TEMPLATE_DIR
 
@@ -65,6 +72,19 @@ async def test_contract_async(
     case: Case, check: Callable[[RegisteredSource], Awaitable[None]]
 ) -> None:
     await check(case.load())
+
+
+def test_a_type_without_an_english_name_breaks_the_contract(
+    toy_copy: Callable[[], RegisteredSource],
+) -> None:
+    source = toy_copy()
+    check_types_are_named(source)
+    path = source.path / "source.toml"
+    path.write_text(
+        path.read_text().replace('gazette_publication = "Toy gazette item"', 'law = "Toy law"')
+    )
+    with pytest.raises(ContractError, match=r"no name for \['gazette_publication'\]"):
+        check_types_are_named(toy_copy())
 
 
 def test_the_suite_covers_the_template_and_the_toy() -> None:

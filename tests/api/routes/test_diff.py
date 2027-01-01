@@ -1,6 +1,7 @@
 """Diffs between the versions valid on two dates: structured, plus a redline (W14)."""
 
 import asyncio
+import gc
 import json
 import threading
 import time
@@ -465,7 +466,10 @@ async def test_a_large_recodified_law_diffs_in_bounded_time_off_the_event_loop(
     """Thousands of provisions, some 3,000 words long, every one renumbered: the diff
     answers within DIFF_SECONDS, and while it is computed the event loop keeps running
     (a 10 ms timer is never late by LOOP_STALL_SECONDS), because the CPU work runs in a
-    worker thread. The app runs on this test's own event loop, so the timer shares it."""
+    worker thread. The app runs on this test's own event loop, so the timer shares it.
+
+    Time in which Python collects garbage does not count: it stops every thread, and in a
+    process that has run a thousand tests a full collection takes 0.3 s on CI (#148)."""
     from lawc.api.routes import works
 
     before, after = _recodified_law()
@@ -487,13 +491,27 @@ async def test_a_large_recodified_law_diffs_in_bounded_time_off_the_event_loop(
     monkeypatch.setattr(works, "diff_changes", recording_diff)
 
     done = asyncio.Event()
-    stalls: list[float] = []
+    ticks: list[tuple[float, float]] = []
+    collections: list[tuple[float, float]] = []
+    collecting_since = 0.0
+
+    def on_collection(phase: str, info: dict[str, int]) -> None:
+        nonlocal collecting_since
+        if phase == "start":
+            collecting_since = time.perf_counter()
+        else:
+            collections.append((collecting_since, time.perf_counter()))
 
     async def timer() -> None:
         while not done.is_set():
             started = time.perf_counter()
             await asyncio.sleep(0.01)
-            stalls.append(time.perf_counter() - started - 0.01)
+            ticks.append((started, time.perf_counter()))
+
+    def stall(started: float, ended: float) -> float:
+        """Worked out afterwards: the timer can wake before a collection is written down."""
+        collecting = sum(max(0.0, min(ended, e) - max(started, s)) for s, e in collections)
+        return ended - started - 0.01 - collecting
 
     async def diff(http: httpx2.AsyncClient) -> tuple[httpx2.Response, float]:
         try:
@@ -510,12 +528,17 @@ async def test_a_large_recodified_law_diffs_in_bounded_time_off_the_event_loop(
 
     transport = httpx2.ASGITransport(app=make_app())
     async with httpx2.AsyncClient(transport=transport, base_url="http://api.test") as http:
-        (response, seconds), _ = await asyncio.gather(diff(http), timer())
+        gc.callbacks.append(on_collection)
+        try:
+            (response, seconds), _ = await asyncio.gather(diff(http), timer())
+        finally:
+            gc.callbacks.remove(on_collection)
 
     assert response.status_code == 200, response.text[:500]
     assert seconds < DIFF_SECONDS, seconds
     assert threads and threading.get_ident() not in threads
-    assert max(stalls) < LOOP_STALL_SECONDS, (max(stalls), seconds)
+    longest = max(stall(*tick) for tick in ticks)
+    assert longest < LOOP_STALL_SECONDS, (longest, seconds)
     body = response.json()
     changed = LAW_ARTICLES // CHANGED_EVERY
     assert body["summary"] == {

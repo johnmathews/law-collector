@@ -120,10 +120,12 @@ be read, the whole cap is charged. So the spend is never under-counted.
 - Each session starts two containers and a volume and removes them after, a second or two
   of overhead.
 - **The process that runs sessions needs the Docker daemon**, which is root-equivalent on
-  the host. W18 decides how the worker gets it (a socket proxy that allows only the calls
-  the sandbox makes, or a dedicated host), and records it.
-- The bundle path and the key file path are paths on the Docker host. When the worker runs
-  in a container, it must see the bundle at the same path (W18).
+  the host. [ADR-0021](0021-agent-gate.md) decides who gets it: a small gate, and never the
+  worker. It also changes the end of a session (section 2): the proxy is stopped, not
+  killed, and writes its total as its last line.
+- The bundle path and the key file path are paths on the Docker host. The gate has
+  its folder at the same path in its container and on the host, and the worker sends it the
+  bundle (ADR-0021).
 - The per-session cap holds from outside the runner, at the price of stopping a session
   early: the proxy refuses a request once its worst-case cost would cross the cap, before
   the real cost is known.

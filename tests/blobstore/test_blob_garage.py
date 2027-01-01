@@ -4,7 +4,13 @@ import os
 
 import pytest
 
-from lawc.blobstore import BlobNotFoundError, S3BlobStore, blob_key, sha256_hex
+from lawc.blobstore import (
+    BlobIntegrityError,
+    BlobNotFoundError,
+    S3BlobStore,
+    blob_key,
+    sha256_hex,
+)
 
 
 def _keys_under_prefix(store: S3BlobStore) -> list[str]:
@@ -39,3 +45,24 @@ async def test_a_missing_blob_is_reported_as_missing(garage_store: S3BlobStore) 
     assert await garage_store.head(digest) is None
     with pytest.raises(BlobNotFoundError):
         await garage_store.get(digest)
+
+
+@pytest.mark.parametrize("same_size", [True, False])
+async def test_a_damaged_object_is_written_over_by_its_own_bytes(
+    garage_store: S3BlobStore, same_size: bool
+) -> None:
+    data = os.urandom(256)
+    blob = await garage_store.put(data, content_type="application/xml")
+    garage_store.client.put_object(
+        Bucket=garage_store.bucket, Key=blob.key, Body=b"?" * (256 if same_size else 9)
+    )
+    if same_size:  # only reading it shows the damage
+        assert (await garage_store.put(data)).created is False
+        with pytest.raises(BlobIntegrityError):
+            await garage_store.get(blob.sha256)
+    assert (await garage_store.put(data, content_type="application/xml")).created is True
+    assert await garage_store.get(blob.sha256) == data
+    meta = garage_store.client.head_object(Bucket=garage_store.bucket, Key=blob.key)
+    assert (meta["ContentType"], meta["Metadata"]) == ("application/xml", {"sha256": blob.sha256})
+    assert _keys_under_prefix(garage_store) == [blob.key]
+    assert (await garage_store.put(data)).created is False

@@ -89,6 +89,18 @@ async def test_only_good_runs_on_the_same_weekday_within_28_days_count(
     assert baseline.run_finished_at == monday + timedelta(minutes=10)
 
 
+async def test_a_run_that_got_too_little_is_no_measure(
+    run_env: RunEnvironment, toy: RegisteredSource, add_run: "AddRun", monday: datetime
+) -> None:
+    short = {"short": {"why": "empty", "due": 0, "back": 0, "missing": []}}
+    await add_run(started_at=monday - timedelta(weeks=1), volume=0, stats=short)
+    await add_run(started_at=monday - timedelta(weeks=2), volume=90)
+    run_id = await add_run(started_at=monday, verdict=None)
+    async with run_env.session_factory() as session:
+        baseline = await load_baseline(session, await _facts(run_env, run_id), toy.config, days=28)
+    assert baseline.volumes == (90,)
+
+
 async def test_the_weekday_is_the_one_in_the_sources_timezone(
     run_env: RunEnvironment, toy: RegisteredSource, add_run: "AddRun", monday: datetime
 ) -> None:
@@ -102,6 +114,40 @@ async def test_the_weekday_is_the_one_in_the_sources_timezone(
         baseline = await load_baseline(session, await _facts(run_env, run_id), toy.config, days=28)
     assert baseline.volumes == (11,)
     assert baseline.weekday == 0
+
+
+async def test_runs_of_one_day_are_one_sample_and_the_last_counts(
+    run_env: RunEnvironment, toy: RegisteredSource, add_run: "AddRun", monday: datetime
+) -> None:
+    """On 30 December 2026 the EU ran three times by hand, which looked like three Wednesdays."""
+    day = monday - WEEK
+    await add_run(started_at=day + timedelta(hours=2), volume=299)  # stored first, started last
+    await add_run(started_at=day, volume=307, kind=RunKind.MANUAL)
+    await add_run(started_at=day + timedelta(hours=1), volume=303, kind=RunKind.MANUAL)
+    run_id = await add_run(started_at=monday, volume=50, verdict=None)
+
+    async with run_env.session_factory() as session:
+        baseline = await load_baseline(session, await _facts(run_env, run_id), toy.config, days=28)
+
+    assert baseline.volumes == (299,)
+
+
+async def test_a_day_ends_at_midnight_in_the_sources_timezone(
+    run_env: RunEnvironment, toy: RegisteredSource, add_run: "AddRun", monday: datetime
+) -> None:
+    """In December that is 23:00 UTC."""
+    day = (monday - WEEK).replace(hour=0, minute=0)
+    # Monday 00:30 and 09:00 in Amsterdam: two dates in UTC, one day there.
+    await add_run(started_at=day - timedelta(minutes=30), volume=11)
+    await add_run(started_at=day + timedelta(hours=8), volume=12)
+    # Tuesday 00:30 in Amsterdam: the same date in UTC, the next day there.
+    await add_run(started_at=day + timedelta(hours=23, minutes=30), volume=13)
+    run_id = await add_run(started_at=monday, volume=50, verdict=None)
+
+    async with run_env.session_factory() as session:
+        baseline = await load_baseline(session, await _facts(run_env, run_id), toy.config, days=28)
+
+    assert baseline.volumes == (12,)
 
 
 async def test_a_first_run_has_no_baseline(

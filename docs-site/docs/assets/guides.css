@@ -1,0 +1,3 @@
+/* The theme draws the menu's current page, and a menu link under the pointer, in its accent
+   blue, which is 3.75:1 on the pale blue behind it. The theme's own link blue is 6:1. */
+.md-nav { --md-accent-fg-color: var(--md-typeset-a-color); }

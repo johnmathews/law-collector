@@ -6,10 +6,10 @@
 key = "nl_op"
 name = "Officiële publicaties: national gazettes and parliamentary papers"
 jurisdiction = "NL"
-# Enable after a backfill of at least two parliamentary years
-# (`lawc backfill nl_op --from 2025-01-01 --to <today>`), so the hold rule measures daily
-# replacements and withdrawals against the collection, not against a few days of it.
-enabled = false
+# Enabled after the backfill (2024-09-17 to 2026-12-21, 86,928 publications) and a hand
+# run from 2026-12-21, so the hold rule measures daily replacements and withdrawals against
+# the collection, not against a few days of it. docs/sources/nl-op.md §4.1.
+enabled = true
 description = "Staatsblad, Staatscourant, Tractatenblad, Kamerstukken, Handelingen and Kamervragen of the Tweede Kamer."
 # The schema each publication file declares, as <directory>/<version>
 # (publication.schema_from_location reads every spelling). The repository served the first
@@ -17,18 +17,71 @@ description = "Staatsblad, Staatscourant, Tractatenblad, Kamerstukken, Handeling
 # schema (two versions, three spellings), the 2012 op-xsd schemas, and STOP, the LVBB's
 # format, named by its delivery version and its text model (stop.py). A file that
 # declares nothing is named op-undeclared/stcrt-insolventies when it is a court's
-# insolvency list, else <none>, which is never listed: drift. docs/sources/nl-op.md §5.
+# insolvency list, else <none>, which is never listed: drift. BesluitCompact, a draft
+# project decision's text model, quarantined the backfill probe of 2026-12-17 (W39).
+# Backfill run 20 (window 1, W40) met the 2012-04-13 OP schema of the budget papers,
+# BesluitCompact 1.3.0, a Kennisgeving without a version, SDU's op-xsd-transitie URL and one
+# file that declares the officiele-publicaties DTD (publication.DTD_SCHEMA): one line each,
+# grouped by kind below so a later window adds a line to its group. Run 21 (window 2) added
+# op-xsd/2012-1, the schema of older Handelingen items. Runs 21, 22 and 25 (windows 2 to 4,
+# W43) added the pre-2009 SDU markup (op-sdu/<root>/<dtd>, sdu.py) and an officiele-publicatie
+# that declares nothing (op-undeclared/officiele-publicatie), and one shape nl_op names
+# but refuses: a ministry's editing-tool export (refused_schema_versions below), which
+# counts as a parse failure, not drift.
+# docs/sources/nl-op.md §5.
 schema_versions = [
+  # XSD files: <directory>/<version>.
   "op-consolidated/op-consolidated_2014-05-15",
   "OP/2020-10-12",
+  "OP/2012-04-13",
   "oproepingen_schema_hoofdstroom/2014-04-22",
   "oproepingen_schema_hoofdstroom/2014-04-28",
+  "op-xsd/2012-1",
   "op-xsd/2012-2",
   "op-xsd/2012-3",
+  "op-xsd-transitie/2014-05-15",
+  # STOP deliveries: stop-uitlevering/<delivery version>/<text model>[-<its version>].
   "stop-uitlevering/1.2.0/Kennisgeving-1.3.0",
+  "stop-uitlevering/1.2.0/Kennisgeving",
   "stop-uitlevering/1.2.0/BesluitKlassiek",
+  "stop-uitlevering/1.2.0/BesluitCompact",
+  "stop-uitlevering/1.2.0/BesluitCompact-1.3.0",
+  # Pre-2009 SDU markup: op-sdu/<root>/<dtd>, by the root and its frontm/versie/@dtd.
+  "op-sdu/stcart/1.5",
+  "op-sdu/staatsbl/axml_1.8",
+  # Files without an XSD: the one DTD nl_op accepts, the insolvency lists, and any other
+  # officiele-publicatie that declares nothing.
+  "op-dtd/offpublicatie-1.0",
   "op-undeclared/stcrt-insolventies",
+  "op-undeclared/officiele-publicatie",
 ]
+# Named but refused on purpose: parse raises, so a file counts as a parse failure, not as
+# drift. Each has a parse_error fixture.
+refused_schema_versions = [
+  # An editing-tool export (root tan:document), not the publication markup.
+  "op-refused/tangelo-document",
+]
+
+# What the owner's dashboards say about the source (docs/collectors.md §2.1). The API never
+# returns this table: it keeps `name` above.
+[about]
+name = "Dutch gazettes and parliamentary papers"
+country = "Netherlands"
+holds = "Staatsblad, Staatscourant, treaties, Tweede Kamer"
+description = "What the Dutch state publishes each day: new laws (Staatsblad), Staatscourant, treaties, and papers of the Tweede Kamer."
+publisher = "KOOP: officiële publicaties (OP)"
+languages = ["Dutch"]
+website = "https://www.officielebekendmakingen.nl"
+
+# Every work type of collections.py (a test checks it), in English.
+[about.types]
+staatsblad = "Staatsblad: new acts and decrees"
+staatscourant = "Staatscourant: decisions and notices"
+tractatenblad = "Tractatenblad: treaties"
+kamerstuk = "Parliamentary paper"
+handelingen = "Record of a parliamentary debate"
+aanhangsel = "Parliamentary questions with their answers"
+kamervragen = "Parliamentary questions"
 
 [endpoints]
 # Event files (<repository>/_events/<day>.xml) and each publication's xml and metadata.
@@ -40,11 +93,13 @@ sru = "https://repository.overheid.nl/sru"
 accept = "application/xml"
 rate_per_second = 2
 burst = 2
+ceiling_per_minute = 180
 max_concurrency = 2
 
 [hosts."repository.overheid.nl"]
 accept = "application/xml"
 rate_per_second = 1
+ceiling_per_minute = 60
 max_concurrency = 1
 
 [schedule]

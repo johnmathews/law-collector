@@ -37,6 +37,8 @@ from functools import lru_cache
 
 import httpx2
 
+from lawc.product import PRODUCT
+
 MAX_URL_LENGTH = 2048
 MAX_LABEL_LENGTH = 63
 MAX_NAME_LENGTH = 253
@@ -196,7 +198,7 @@ def _process_refused_hosts() -> RefusedHosts:
 
 def _own_host_refusal(host: str) -> TargetRefusedError:
     msg = (
-        f"The webhook URL's host {host!r} is law-collector's own: a webhook to it would loop "
+        f"The webhook URL's host {host!r} is {PRODUCT}'s own: a webhook to it would loop "
         "back to this server. Use a receiver on another host."
     )
     return TargetRefusedError(msg)
@@ -223,7 +225,7 @@ def check_url(url: str, *, allow_http: bool, refused: RefusedHosts | None = None
     if parsed.scheme not in schemes:
         allowed = "https:// (or http:// on a local stack)" if allow_http else "https://"
         msg = (
-            f"The webhook URL must start with {allowed}: law-collector only sends webhooks "
+            f"The webhook URL must start with {allowed}: {PRODUCT} only sends webhooks "
             "over TLS, so nobody between it and you can read them."
         )
         raise TargetRefusedError(msg)
@@ -249,7 +251,7 @@ def check_url(url: str, *, allow_http: bool, refused: RefusedHosts | None = None
         if not is_public_address(str(literal)):
             msg = (
                 f"The webhook URL points at {literal}, which is not a public internet address "
-                "(private, loopback, link-local or reserved). law-collector only sends webhooks "
+                f"(private, loopback, link-local or reserved). {PRODUCT} only sends webhooks "
                 "to the public internet."
             )
             raise TargetRefusedError(msg)
@@ -264,7 +266,7 @@ def check_url(url: str, *, allow_http: bool, refused: RefusedHosts | None = None
     if name == "localhost" or name.endswith(_INTERNAL_SUFFIXES):
         suffix = next((s for s in _INTERNAL_SUFFIXES if name.endswith(s)), "localhost")
         msg = (
-            f"The webhook URL's host {host!r} is an internal name ({suffix}). law-collector "
+            f"The webhook URL's host {host!r} is an internal name ({suffix}). {PRODUCT} "
             "only sends webhooks to the public internet; use a public host name."
         )
         raise TargetRefusedError(msg)
@@ -328,18 +330,18 @@ async def pin(
         # name DNS cannot carry; `check_url` refuses those first, so this is a backstop.
         except (OSError, TimeoutError, ValueError) as error:
             msg = (
-                f"law-collector could not resolve {host} ({type(error).__name__}). Check that "
+                f"{PRODUCT} could not resolve {host} ({type(error).__name__}). Check that "
                 "the name exists in public DNS."
             )
             raise TargetRefusedError(msg) from None
         if not addresses:
-            msg = f"law-collector could not resolve {host}: DNS gave no address."
+            msg = f"{PRODUCT} could not resolve {host}: DNS gave no address."
             raise TargetRefusedError(msg)
     if not allow_private:
         for address in addresses:
             if not is_public_address(address):
                 msg = (
-                    f"law-collector refused to send to {host}: it resolves to {address}, which "
+                    f"{PRODUCT} refused to send to {host}: it resolves to {address}, which "
                     "is not a public internet address. Webhook URLs must reach the public "
                     "internet."
                 )
@@ -347,8 +349,8 @@ async def pin(
     for address in addresses:
         if own.covers_address(address):
             msg = (
-                f"law-collector refused to send to {host}: it resolves to {address}, which is "
-                "law-collector's own address, so the request would loop back to this server. "
+                f"{PRODUCT} refused to send to {host}: it resolves to {address}, which is "
+                f"{PRODUCT}'s own address, so the request would loop back to this server. "
                 "Use a receiver on another host."
             )
             raise TargetRefusedError(msg)

@@ -10,24 +10,28 @@ import importlib.util
 import json
 import logging
 import shutil
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
+import httpx2
 import pytest
 from procrastinate import exceptions
 from procrastinate.jobs import Job, Status
 from prometheus_client import CollectorRegistry
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from lawc.collectors.base import Route
 from lawc.collectors.registry import RegisteredSource, Registry, load_source_package
 from lawc.config import Settings
 from lawc.db.models import ChangeEvent, FetchState, Run, RunKind, RunStatus, RunVerdict, Source
+from lawc.db.models.healer import AgentSession, AgentSessionStatus
 from lawc.db.models.staging import StagedItem, StagedItemKind
+from lawc.fetch import ManualClock
 from lawc.healer.bundle import BundleBuilder
 from lawc.healer.driver import HealDriver
 from lawc.healer.github import GitHubApp
@@ -40,13 +44,15 @@ from lawc.healer.incidents import (
     StaleIncidentError,
 )
 from lawc.healer.sandbox import SandboxConfigError
-from lawc.health import HealthEvaluator
+from lawc.health import HealthEvaluator, HealthMetrics
 from lawc.health.checks import Check
-from lawc.health.triage import DRIFT, TRANSIENT, TriageDecision
-from lawc.pipeline import Verdict
+from lawc.health.triage import DRIFT, TRANSIENT, Action, TriageDecision
+from lawc.pipeline import Verdict, run_pipeline
 from lawc.pipeline.verdicts import RunReview
 from lawc.runs import jobs as jobs_module
+from lawc.runs.cancel import RunCancelledError
 from lawc.runs.jobs import (
+    AGAIN_TASK,
     HEAL_QUEUE,
     HEAL_TASK,
     QUEUE,
@@ -56,6 +62,7 @@ from lawc.runs.jobs import (
     RETENTION_TASK,
     RUN_TASK,
     SCHEDULED_TASK,
+    STALLED_TASK,
     TRIAGE_QUEUE,
     TRIAGE_TASK,
     VERDICT_CHECKS,
@@ -64,6 +71,7 @@ from lawc.runs.jobs import (
     Maintenance,
     RunApp,
     _automatic_run,
+    _StoredRun,
     carry_out_triage,
     conninfo_from_url,
     create_app,
@@ -75,6 +83,7 @@ from lawc.runs.jobs import (
     heal_lock,
     next_route,
     prune_staged_items,
+    recent_failures,
     rerun_delay,
     run_lock,
 )
@@ -140,6 +149,22 @@ def test_one_periodic_job_per_enabled_source(
     assert task.configure_kwargs["task_kwargs"] == {"source": "toy_source"}
     assert {RUN_TASK, SCHEDULED_TASK} <= set(app.tasks)
     assert app.tasks[RUN_TASK].queue == QUEUE
+
+
+def test_without_a_schedule_the_other_jobs_stay(enabled_toy: RegisteredSource) -> None:
+    """A local stack: a run asked for by hand is queued and taken as before."""
+    app = create_app(
+        conninfo="postgresql://unused/x",
+        registry=Registry([enabled_toy]),
+        environment=None,
+        maintenance=Maintenance(settings=Settings(_env_file=None), sessions=async_sessionmaker()),
+        schedule_sources=False,
+    )
+    assert {task for task, _ in app.periodic_registry.periodic_tasks} == {
+        STALLED_TASK,
+        RETENTION_TASK,
+    }
+    assert {RUN_TASK, SCHEDULED_TASK} <= set(app.tasks)
 
 
 async def test_a_second_worker_cannot_take_a_run_of_a_running_source(app: RunApp) -> None:
@@ -241,6 +266,18 @@ async def test_a_job_that_finds_the_source_busy_ends_without_a_run(
 
     async with run_env.session_factory() as session:
         assert list((await session.scalars(select(Run))).all()) == []
+    assert [job.status for job in await app.job_manager.list_jobs_async()] == ["succeeded"]
+
+
+async def test_a_job_whose_run_was_cancelled_by_hand_ends_and_is_not_run_again(
+    app: RunApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def cancelled(*args: object, **options: object) -> None:
+        raise RunCancelledError(7)
+
+    monkeypatch.setattr("lawc.runs.jobs.run_pipeline", cancelled)
+    await defer_run(app, "toy_source")
+    await app.run_worker_async(wait=False, install_signal_handlers=False, listen_notify=False)
     assert [job.status for job in await app.job_manager.list_jobs_async()] == ["succeeded"]
 
 
@@ -366,6 +403,7 @@ async def stored_run(
     reason: str | None = REASON,
     kind: RunKind = RunKind.SCHEDULED,
     started_at: datetime | None = None,
+    stats: dict[str, Any] | None = None,
 ) -> int:
     """A finished run of the source, stored with `verdict` (None: not judged yet)."""
     source_id = await ensure_source(run_env, source)
@@ -379,6 +417,7 @@ async def stored_run(
             finished_at=now,
             verdict=verdict,
             verdict_reason=reason,
+            stats=stats or {},
         )
         session.add(run)
         await session.flush()
@@ -637,6 +676,383 @@ async def test_with_the_healer_off_a_transient_failure_is_retried_on_its_route(
     assert await jobs_of(healer_app, HEAL_TASK) == []
 
 
+# --- a run that got too little (W77) --------------------------------------------------- #
+
+TOO_FEW = {"short": {"why": "missing", "due": 30, "back": 20, "missing": ["W1"]}}
+
+
+async def short_run(
+    run_env: RunEnvironment, source: RegisteredSource, **arguments: Any
+) -> TriageDecision:
+    """The decision about a published run that missed known documents, stored with its row."""
+    arguments = {"verdict": RunVerdict.PUBLISHABLE, "stats": TOO_FEW, **arguments}
+    return replace(
+        drift(await stored_run(run_env, source, **arguments)),
+        verdict=RunVerdict.PUBLISHABLE,
+        actions=(Action.RETRY,),
+        checks=(),
+        short=True,
+    )
+
+
+def test_a_decision_queued_before_short_runs_still_loads() -> None:
+    decision = replace(drift(7), short=True)
+    data = decision_to_json(decision)
+    assert decision_from_json(json.loads(json.dumps(data))) == decision
+    del data["short"]
+    assert decision_from_json(data) == drift(7)
+
+
+async def test_a_short_daily_run_is_made_again_once_after_three_hours(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+) -> None:
+    """On the same route, as a daily run. While it waits it holds no lock of the source, so a
+    publish of the source goes on; then it takes the lock as every run does."""
+    decision = await short_run(run_env, enabled_toy)
+    result = await carry_out_triage(healer_app, healer, decision)
+    assert result["rerun"]["status"] == "queued"
+    assert await jobs_of(healer_app, RUN_TASK) == []
+    [waiting] = await jobs_of(healer_app, AGAIN_TASK)
+    assert (waiting.lock, waiting.queue) == (None, "healer-triage")
+    assert waiting.scheduled_at is not None
+    wait = waiting.scheduled_at - datetime.now(UTC)
+    assert timedelta(hours=2, minutes=59) < wait <= timedelta(hours=3)
+    twice = await carry_out_triage(healer_app, healer, decision)
+    assert twice["rerun"]["status"] == "already_waiting"
+
+    await healer_app.tasks[AGAIN_TASK](**waiting.task_kwargs)
+    [rerun] = await jobs_of(healer_app, RUN_TASK)
+    assert rerun.task_kwargs == {
+        "source": "toy_source",
+        "kind": "scheduled",
+        "route": "changes",
+        "again_after": decision.run_id,
+    }
+    assert rerun.lock == rerun.queueing_lock == run_lock("toy_source")
+    await healer_app.tasks[AGAIN_TASK](**waiting.task_kwargs)  # a run waits already: no error
+    assert len(await jobs_of(healer_app, RUN_TASK)) == 1
+
+
+async def test_a_source_switched_off_meanwhile_is_not_made_again(
+    healer_app: RunApp, enabled_toy: RegisteredSource
+) -> None:
+    config = enabled_toy.config.model_copy(update={"enabled": False})
+    healer_app.registry = Registry([replace(enabled_toy, config=config)])
+    result = await healer_app.tasks[AGAIN_TASK](source="toy_source", route=None, again_after=1)
+    assert result["status"] == "switched_off"
+    assert await jobs_of(healer_app, RUN_TASK) == []
+
+
+@pytest.mark.parametrize("decide", [transient, drift])
+async def test_the_retry_of_a_run_made_once_more_is_not_made_again_either(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+    decide: Callable[[int], TriageDecision],
+) -> None:
+    """A quarantined second run is retried as any other, and its retry still names the first run.
+    Without that a retry that is short would start another one."""
+    second = await stored_run(run_env, enabled_toy, stats={"again_after": 41})
+    result = await carry_out_triage(healer_app, healer, decide(second))
+    assert result["rerun"]["status"] == "queued"
+    [rerun] = await jobs_of(healer_app, RUN_TASK)
+    assert rerun.task_kwargs["again_after"] == 41
+
+
+async def test_a_run_made_once_more_says_so_in_its_row(
+    app: RunApp, run_env: RunEnvironment, toy_api: "ToyApi"
+) -> None:
+    toy_api.add("A")
+    await defer_run(app, "toy_source", kind=RunKind.SCHEDULED, again_after=41)
+    await app.run_worker_async(wait=False, install_signal_handlers=False, listen_notify=False)
+    async with run_env.session_factory() as session:
+        stats = (await session.scalars(select(Run.stats))).one()
+    assert stats["again_after"] == 41
+
+
+@pytest.mark.parametrize("earlier", ["blocked", "waiting", "switched-off"])
+async def test_a_short_run_is_not_always_made_again(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+    earlier: str,
+) -> None:
+    now = datetime.now(UTC)
+    expected = {"blocked": "blocked", "waiting": "already_waiting", "switched-off": "spent"}
+    if earlier == "blocked":
+        await stored_run(
+            run_env, enabled_toy, verdict=RunVerdict.BLOCKED, started_at=now - timedelta(hours=1)
+        )
+    elif earlier == "waiting":
+        await carry_out_triage(healer_app, healer, await short_run(run_env, enabled_toy))
+    else:
+        healer.settings = healer.settings.model_copy(update={"healer_retry_limit": 0})
+    decision = await short_run(run_env, enabled_toy)
+    result = await carry_out_triage(healer_app, healer, decision)
+    assert result["rerun"]["status"] == expected.get(earlier, "queued")
+
+
+async def test_a_short_run_does_not_reset_the_count_of_failures(
+    run_env: RunEnvironment, enabled_toy: RegisteredSource
+) -> None:
+    now = datetime.now(UTC)
+    await stored_run(run_env, enabled_toy, started_at=now - timedelta(hours=2))
+    await short_run(run_env, enabled_toy, started_at=now - timedelta(hours=1))
+    since = now - timedelta(hours=6)
+    failures = await recent_failures(run_env.session_factory, "toy_source", since=since)
+    assert failures.quarantined == 1
+
+
+@pytest.mark.parametrize("state", [IncidentState.OPEN, IncidentState.UNHEALED])
+async def test_an_open_incident_over_an_empty_weekend_costs_nothing(
+    healer_app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    enabled_toy: RegisteredSource,
+    state: IncidentState,
+) -> None:
+    """No second paid session and no repeated message: the incident's row does not change,
+    and the alert is one per state."""
+    switch_on(healer)
+    friday = datetime.now(UTC) - timedelta(days=2, hours=1)
+    broken = drift(await stored_run(run_env, enabled_toy, started_at=friday))
+    opened = await healer.tracker.on_triage(broken)
+    assert opened is not None
+    if state is IncidentState.UNHEALED:
+        opened = await healer.tracker.transition(opened, IncidentState.INVESTIGATING, detail="1")
+        opened = await healer.tracker.transition(opened, state, detail="no fix", attempts=1)
+    for day in (2, 1):
+        empty = await short_run(
+            run_env, enabled_toy, started_at=datetime.now(UTC) - timedelta(days=day)
+        )
+        result = await carry_out_triage(healer_app, healer, replace(empty, actions=()))
+        assert (result["incident"], result["rerun"], result["heal"]) == (None, None, None)
+    assert await healer.tracker.store.active_for("toy_source") == opened
+    assert await jobs_of(healer_app, HEAL_TASK) == []
+    assert await jobs_of(healer_app, RUN_TASK) == []
+
+
+SRU_HOST = "repository.overheid.nl"  # nl_op's
+BWB_SRU_HOST = "zoekservice.overheid.nl"
+FILES_HOST = "repository.officiele-overheidspublicaties.nl"
+
+
+def test_a_decision_queued_before_the_failing_host_was_recorded_still_loads() -> None:
+    decision = replace(transient(7), failing_host=SRU_HOST)
+    data = decision_to_json(decision)
+    assert decision_from_json(json.loads(json.dumps(data))) == decision
+    del data["failing_host"]
+    assert decision_from_json(data) == transient(7)
+
+
+def test_the_fallback_avoids_a_failing_host() -> None:
+    """W46: a route that needs the failing host fails the same way, so it is skipped."""
+    registry = Registry.discover()
+    nl_op, nl_bwb = registry.get("nl_op"), registry.get("nl_bwb")
+    assert next_route(nl_op, "events", avoid=SRU_HOST) == "event-files"
+    assert next_route(nl_bwb, "events", avoid=BWB_SRU_HOST) == "manifests"
+    # Every route downloads its documents from the repository's file host.
+    assert next_route(nl_op, "events", avoid=FILES_HOST) is None
+    assert next_route(nl_bwb, "events", avoid=FILES_HOST) is None
+    # Drift names no host: the order is as before.
+    assert next_route(nl_op, "events") == "sru"
+    assert next_route(nl_bwb, "events") == "sru"
+
+
+def test_the_fallback_skips_a_route_that_does_not_reach_the_window() -> None:
+    """W46: `event-files` reads at most 31 days back, and would leave out the rest."""
+    nl_op = Registry.discover().get("nl_op")
+    month = timedelta(days=31)
+    assert next_route(nl_op, "events", avoid=SRU_HOST, reach=month) == "event-files"
+    longer = month + timedelta(minutes=1)
+    assert next_route(nl_op, "events", avoid=SRU_HOST, reach=longer) is None
+    assert next_route(nl_op, "events", reach=longer) == "sru"  # it has no limit
+    assert next_route(nl_op, "sru", reach=longer) is None
+
+
+@pytest.fixture
+async def op_app(
+    fresh_database_url: str, run_env: RunEnvironment, healer: HealerRuntime
+) -> AsyncIterator[RunApp]:
+    """The worker's app with the real nl_op source: its three routes and two hosts."""
+    app = create_app(
+        conninfo=conninfo_from_url(fresh_database_url),
+        registry=Registry([Registry.discover().get("nl_op")]),
+        environment=lambda: run_env,
+        healer=lambda: healer,
+    )
+    async with app.open_async():
+        yield app
+
+
+async def op_failure(
+    app: RunApp,
+    healer: HealerRuntime,
+    run_env: RunEnvironment,
+    *,
+    host: str | None = SRU_HOST,
+    route: str = "events",
+    kind: RunKind = RunKind.SCHEDULED,
+) -> dict[str, object]:
+    """Triage one more transient failure of nl_op, and take its queued run away again."""
+    source = app.registry.get("nl_op")
+    run_id = await stored_run(run_env, source, kind=kind)
+    decision = replace(transient(run_id, route=route), source_key="nl_op", failing_host=host)
+    rerun = (await carry_out_triage(app, healer, decision))["rerun"]
+    assert isinstance(rerun, dict)
+    for job in await jobs_of(app, RUN_TASK):
+        assert job.task_kwargs["route"] == rerun["route"]
+        await app.job_manager.finish_job(job, status=Status.SUCCEEDED, delete_job=True)
+    return {key: rerun.get(key) for key in ("action", "route", "status", "delay")}
+
+
+def rerun_as(action: str, route: str, status: str, delay: int | None) -> dict[str, object]:
+    return {"action": action, "route": route, "status": status, "delay": delay}
+
+
+async def test_a_second_transient_failure_falls_back_past_the_failing_host(
+    op_app: RunApp, healer: HealerRuntime, run_env: RunEnvironment
+) -> None:
+    fail = [await op_failure(op_app, healer, run_env) for _ in range(4)]
+    assert fail == [
+        rerun_as("retry", "events", "queued", 300),
+        rerun_as("try_fallback_route", "event-files", "queued", 600),
+        rerun_as("try_fallback_route", "event-files", "queued", 1200),
+        rerun_as("try_fallback_route", "event-files", "spent", None),
+    ]
+
+
+@pytest.mark.parametrize("host", [FILES_HOST, None])
+async def test_a_transient_failure_no_route_avoids_is_only_retried(
+    op_app: RunApp, healer: HealerRuntime, run_env: RunEnvironment, host: str | None
+) -> None:
+    """The file host, which every route needs, or no single host: today's retries."""
+    fail = [await op_failure(op_app, healer, run_env, host=host) for _ in range(4)]
+    assert fail == [
+        rerun_as("retry", "events", "queued", 300),
+        rerun_as("retry", "events", "queued", 600),
+        rerun_as("retry", "events", "queued", 1200),
+        rerun_as("retry", "events", "spent", None),
+    ]
+
+
+async def test_an_old_window_gets_no_fallback_that_would_cut_it(
+    op_app: RunApp, healer: HealerRuntime, run_env: RunEnvironment
+) -> None:
+    """The last full run is 30 days old: with the 48-hour overlap, the window is longer
+    than the 31 days of `event-files`. A later fallback run does not shorten it."""
+    source, now = op_app.registry.get("nl_op"), datetime.now(UTC)
+    for days, route in ((30, "events"), (2, "event-files")):
+        run_id = await stored_run(
+            run_env,
+            source,
+            verdict=RunVerdict.PUBLISHABLE,
+            started_at=now - timedelta(days=days),
+        )
+        async with run_env.session_factory.begin() as session:
+            run = await session.get(Run, run_id)
+            assert run is not None
+            run.stats = {"route": route}
+    await op_failure(op_app, healer, run_env)
+    second = await op_failure(op_app, healer, run_env)
+    assert second == rerun_as("retry", "events", "queued", 600)
+
+
+async def test_drift_gets_no_fallback_that_would_cut_an_old_window(
+    op_app: RunApp, healer: HealerRuntime, run_env: RunEnvironment
+) -> None:
+    """After drift on `sru` the next route is `event-files`, unless the window is longer
+    than its 31 days: the job passes the window on, for drift as for a transient failure."""
+    source, now = op_app.registry.get("nl_op"), datetime.now(UTC)
+
+    async def rerun(days: int) -> object:
+        await stored_run(
+            run_env,
+            source,
+            verdict=RunVerdict.PUBLISHABLE,
+            started_at=now - timedelta(days=days),
+        )
+        failed = drift(await stored_run(run_env, source), route="sru")
+        result = await carry_out_triage(op_app, healer, replace(failed, source_key="nl_op"))
+        return result["rerun"]
+
+    assert await rerun(30) == {"action": "try_fallback_route", "status": "no_route_left"}
+    recent = await rerun(28)
+    assert isinstance(recent, dict)
+    assert (recent["route"], recent["status"]) == ("event-files", "queued")
+
+
+@pytest.mark.parametrize("judged", [RunVerdict.BLOCKED, RunVerdict.QUARANTINED])
+async def test_after_a_block_a_transient_failure_stays_on_its_route(
+    op_app: RunApp, healer: HealerRuntime, run_env: RunEnvironment, judged: RunVerdict
+) -> None:
+    """A block is never worked around: with one in the window, no other route is tried.
+    It shows as the run's verdict, or as a blocked request of a quarantined run."""
+    source, now = op_app.registry.get("nl_op"), datetime.now(UTC)
+
+    async def block(started_at: datetime) -> None:
+        run_id = await stored_run(run_env, source, verdict=judged, started_at=started_at)
+        async with run_env.session_factory.begin() as session:
+            run = await session.get(Run, run_id)
+            assert run is not None
+            refused = {"blocked": 1} if judged is RunVerdict.QUARANTINED else {}
+            run.stats = {"route": "events", "fetch_outcomes": {"ok": 1, **refused}}
+
+    await block(now - timedelta(hours=7))  # before the 6-hour window: no longer counts
+    await op_failure(op_app, healer, run_env)
+    assert (await op_failure(op_app, healer, run_env))["route"] == "event-files"
+
+    await block(now)
+    after = await op_failure(op_app, healer, run_env)
+    assert (after["action"], after["route"]) == ("retry", "events")
+
+
+async def test_a_transient_backfill_is_not_run_again_on_another_route(
+    op_app: RunApp, healer: HealerRuntime, run_env: RunEnvironment
+) -> None:
+    for _ in range(2):
+        failed = await op_failure(op_app, healer, run_env, route="sru", kind=RunKind.BACKFILL)
+        assert failed["status"] == "backfill"
+
+
+async def test_an_sru_outage_moves_nl_op_to_the_event_files(
+    op_app: RunApp, healer: HealerRuntime, run_env: RunEnvironment
+) -> None:
+    """The whole path on real runs: SRU answers 500 to the fetch layer, the run records
+    the host, health names it, and the second failure's run goes to `event-files`."""
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == SRU_HOST:
+            return httpx2.Response(500, text="down")
+        if request.url.path == "/":
+            return httpx2.Response(204)
+        return httpx2.Response(301, headers={"Location": f"https://{FILES_HOST}/"})
+
+    decisions: list[TriageDecision] = []
+
+    async def collect(decision: TriageDecision) -> None:
+        decisions.append(decision)
+
+    env = replace(run_env, transport=httpx2.MockTransport(answer), clock=ManualClock())
+    evaluator = HealthEvaluator(metrics=HealthMetrics(CollectorRegistry()), on_triage=collect)
+    routes = []
+    for _ in range(2):
+        await run_pipeline(
+            env, op_app.registry.get("nl_op"), kind=RunKind.SCHEDULED, verdicts=evaluator
+        )
+        result = await carry_out_triage(op_app, healer, decisions[-1])
+        routes.append(result["rerun"]["route"])
+        for job in await jobs_of(op_app, RUN_TASK):
+            await op_app.job_manager.finish_job(job, status=Status.SUCCEEDED, delete_job=True)
+    assert [decision.failing_host for decision in decisions] == [SRU_HOST] * 2
+    assert routes == ["events", "event-files"]
+
+
 async def test_with_the_healer_on_an_open_incident_gets_one_heal_job(
     healer_app: RunApp,
     healer: HealerRuntime,
@@ -856,7 +1272,8 @@ async def test_the_edges_of_triage_and_heal(
     assert await defer_triage(healer_app, drift(run_id)) is None
     # A fallback for a source the registry no longer knows queues nothing.
     gone = replace(drift(run_id), source_key="gone_source")
-    assert (await _automatic_run(healer_app, healer, gone, RunKind.SCHEDULED)) == {
+    stored = _StoredRun(RunVerdict.QUARANTINED, None, RunKind.SCHEDULED, None)
+    assert (await _automatic_run(healer_app, healer, gone, stored)) == {
         "action": "try_fallback_route",
         "status": "unknown_source",
     }
@@ -1002,7 +1419,10 @@ async def test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr(
     doubles = _load("lawc_tests_jobs_driver_doubles", TESTS / "healer" / "test_driver.py")
     switch_on(healer)
     github = doubles.FakeGitHub(files=doubles.main_branch_files())
-    agent = doubles.StubAgent(edit=doubles.comment_in_collector)
+    agent = doubles.StubAgent(edit=doubles.fix_with_fixture)
+    raw = await run_env.blobstore.put(doubles.FAILING, content_type="application/json")
+    unread = {"native_id": "A", "stage": "parse", "reason": "KeyError: 'articles'"}
+    unread["raw_sha256"] = raw.sha256
     async with GitHubApp(
         app_id="123456",
         installation_id="7890123",
@@ -1025,8 +1445,12 @@ async def test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr(
             github=app,
             tools=doubles.offline_tools([]),
         )
-        failed = await stored_run(run_env, enabled_toy)
-        assert await defer_triage(healer_app, drift(failed)) is not None
+        reason = "health checks failed: 1 of 1 fetched documents failed to parse (100%, limit 5%)"
+        failed = await stored_run(
+            run_env, enabled_toy, reason=reason, stats={"failed_documents": [unread]}
+        )
+        decision = replace(drift(failed), reason=reason, checks=(Check.PARSE_FAILURES,))
+        assert await defer_triage(healer_app, decision) is not None
 
         await healer_app.run_worker_async(
             queues=[TRIAGE_QUEUE], wait=False, install_signal_handlers=False, listen_notify=False
@@ -1053,7 +1477,7 @@ async def test_a_failing_run_goes_through_triage_and_heal_to_exactly_one_pr(
     assert pull["head"] == f"heal/toy_source/{incident.key}"
     assert pull["draft"] is False
     assert "The feed renamed `titel` to `title`" in pull["body"]  # the evidence report
-    assert "**4 of 4 fixtures pass**" in pull["body"]
+    assert "**5 of 5 fixtures pass**" in pull["body"]
     assert (incident.pr_number, incident.branch) == (1, pull["head"])
     assert not [r for r in github.requests if "merge" in r.url.path or r.method == "PUT"]
 
@@ -1235,7 +1659,25 @@ async def test_retention_is_an_hourly_job_on_the_triage_queue_using_the_setting(
     now, done, ok = datetime.now(UTC), RunStatus.SUCCEEDED, RunVerdict.PUBLISHABLE
     await _run_with_items(run_env, toy, status=done, verdict=ok, days_ago=8, now=now)
     latest = await _run_with_items(run_env, toy, status=done, verdict=ok, days_ago=0, now=now)
-    settings = Settings(_env_file=None, worker_staged_item_retention_days=7)
+    settings = Settings(_env_file=None, worker_staged_item_retention_days=7, healer_text_days=5)
+    async with run_env.session_factory.begin() as session:
+        for days in (6, 4):  # the texts of the repair agent go in the same job (W69)
+            then = now - timedelta(days=days)
+            money = dict.fromkeys(("monthly_cap_usd", "session_cap_usd", "reserved_usd"), 5)
+            session.add(
+                AgentSession(
+                    session_key=f"{days} days ago",
+                    source_key="toy_source",
+                    model="m",
+                    month=then.date().replace(day=1),
+                    status=AgentSessionStatus.FINISHED,
+                    spent_usd=1,
+                    started_at=then,
+                    finished_at=then,
+                    proposal={"diff": "d"},
+                    **money,
+                )
+            )
     app = create_app(
         conninfo=conninfo_from_url(fresh_database_url),
         registry=Registry([enabled_toy]),
@@ -1260,7 +1702,14 @@ async def test_retention_is_an_hourly_job_on_the_triage_queue_using_the_setting(
         ]
         assert job.status == "succeeded"
     assert set(await _staged_runs(run_env)) == {latest}
+    async with run_env.session_factory() as session:
+        kept = await session.scalars(
+            select(AgentSession.session_key).where(AgentSession.texts_deleted_at.is_(None))
+        )
+        assert list(kept) == ["4 days ago"]
 
 
-def test_staged_items_are_kept_two_weeks_by_default() -> None:
-    assert Settings(_env_file=None).worker_staged_item_retention_days == 14
+def test_staged_items_are_kept_three_days_by_default() -> None:
+    # The owner's choice on 2026-12-21 (docs/operations.md §10.5): the recovery of a dead
+    # publish needs minutes, and every finished backfill window's documents leave Postgres.
+    assert Settings(_env_file=None).worker_staged_item_retention_days == 3

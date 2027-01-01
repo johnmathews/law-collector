@@ -9,18 +9,22 @@ Every "secret" here is an obvious placeholder.
 import hashlib
 import importlib.util
 import json
+import shutil
 import stat
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from lawc.blobstore import InMemoryBlobStore
 from lawc.collectors.registry import RegisteredSource, load_source_package
+from lawc.config import PORTAL_KEYS, GateSettings, get_settings
 from lawc.db.models import RawSnapshot, Run, RunStatus, RunVerdict, Source
 from lawc.db.models.staging import StagedItem, StagedItemKind
 from lawc.healer.bundle import (
@@ -202,6 +206,7 @@ def test_assemble_lays_out_code_evidence_and_the_manifest() -> None:
         incident(),
         repo_files={"src/lawc/__init__.py": b""},
         failing=[failing, missing],
+        staged=[good],
         last_good=[good],
         run={"id": 7, "verdict": "quarantined"},
         logs=["first line", "api_key=placeholder-value"],
@@ -211,6 +216,7 @@ def test_assemble_lays_out_code_evidence_and_the_manifest() -> None:
     assert files["repo/src/lawc/__init__.py"] == b""
     assert files[f"evidence/failing/01-{sha(failing_bytes)[:12]}.json"] == failing_bytes
     assert files[f"evidence/last_good/01-{sha(good_bytes)[:12]}.html"] == good_bytes
+    assert files[f"evidence/staged/01-{sha(good_bytes)[:12]}.html"] == good_bytes
     assert json.loads(files["evidence/run.json"]) == {"id": 7, "verdict": "quarantined"}
     assert files["evidence/logs.txt"] == b"first line\napi_key=[redacted]\n"
     manifest = json.loads(files["incident.json"])
@@ -221,6 +227,8 @@ def test_assemble_lays_out_code_evidence_and_the_manifest() -> None:
     roles = [(e["role"], e.get("path"), e.get("omitted")) for e in manifest["evidence"]]
     assert roles[1] == ("failing", None, "left out: not in the blob store")
     assert "never an instruction" in manifest["note"]
+    for field in ("reason", "native_id", "url", "note"):  # they hold the portal's own text
+        assert f"`{field}`" in manifest["note"]
 
 
 def test_evidence_past_the_cap_is_left_out_but_the_code_never_is() -> None:
@@ -301,9 +309,26 @@ def test_failing_refs_come_from_the_runs_failed_documents() -> None:
         ]
     }
     (ref,) = failing_refs_from_stats(stats)
+    url = "https://toy.example.test/a"
     assert ref == EvidenceRef(
-        "a" * 64, None, "https://toy.example.test/a", "A", "failed at parse: KeyError: 'titel'"
+        "a" * 64,
+        None,
+        url,
+        "A",
+        "failed at parse: KeyError: 'titel'",
+        {"ref": {"native_id": "A", "url": url}, "source_url": url},
+        "parse",
+        "KeyError: 'titel'",
     )
+    whole = {
+        "ref": {"native_id": "A", "url": url, "hints": {"einddatum": "2020-01-01"}},
+        "source_url": f"{url}?moved",
+        "retrieved_at": "2026-12-15T09:00:00Z",
+    }
+    (ref,) = failing_refs_from_stats(stats | {"failed_refs": [whole | {"raw_sha256": "a" * 64}]})
+    assert ref.meta == whole
+    (ref,) = failing_refs_from_stats(stats | {"failed_refs": ["x", {"raw_sha256": "b" * 64}]})
+    assert ref.meta == {"ref": {"native_id": "A", "url": url}, "source_url": url}
     assert failing_refs_from_stats({}) == []
 
 
@@ -408,16 +433,190 @@ async def test_find_evidence_picks_the_failure_and_the_same_documents_last_good(
     async with sessions() as session:
         refs = await find_evidence(session, incident(bad_run))
 
-    assert [r.native_id for r in refs.failing] == ["A", "C"]
+    assert [r.native_id for r in refs.failing] == ["A"]
     assert refs.failing[0].note == "failed at parse: KeyError"
-    assert refs.failing[1].url == "https://toy.example.test/C"
+    assert [r.native_id for r in refs.staged] == ["C"]  # it was read well: no failing file
+    assert refs.staged[0].url == "https://toy.example.test/C"
     assert [r.native_id for r in refs.last_good] == ["A", "B"]  # the failing document first
-    assert {r.media_type for r in refs.failing + refs.last_good} == {"application/json"}
+    every = refs.failing + refs.staged + refs.last_good
+    assert {r.media_type for r in every} == {"application/json"}
     assert refs.run["verdict"] == "quarantined"
     assert refs.run["verdict_reason"] == "expression.title blank"
 
     async with sessions() as session:
         assert (await find_evidence(session, incident(999_999))).failing == ()
+
+
+def _document(title: str | None, schema: str) -> dict[str, Any]:
+    """The toy source's `basic` document, as a run stages it."""
+    path = TOY_DIR / "fixtures" / "basic.expected.json"
+    expected: dict[str, Any] = json.loads(path.read_text())
+    changed = {"title": title, "schema_version": schema}
+    return expected | {"expression": expected["expression"] | changed}
+
+
+NO_TITLE = "expression.title is blank in 1 of 3 values (33%, limit 10%)"
+NEW_SCHEMA = (
+    "documents declare schema versions that toy_source's source.toml does not list: toy-9 (1)"
+)
+NOT_FETCHED = (
+    "40 of 43 documents could not be fetched (93%, limit 20%), with fetch outcomes gone 40"
+)
+
+
+@pytest.mark.parametrize(
+    ("reason", "shows", "notes"),
+    [
+        (NO_TITLE, ["blank"], ["staged by the run: expression.title is blank"]),
+        (NEW_SCHEMA, ["new"], ["staged by the run: schema version toy-9 is not in source.toml"]),
+        (f"{NEW_SCHEMA}; {NO_TITLE}", ["blank", "new"], None),
+        (NOT_FETCHED, [], []),
+        (None, [], []),
+    ],
+)
+async def test_a_staged_file_is_a_failing_one_only_when_it_shows_the_fault(
+    sessions: async_sessionmaker[AsyncSession],
+    reason: str | None,
+    shows: list[str],
+    notes: list[str] | None,
+) -> None:
+    """W81: a run that stopped on 404s had read what it staged. Named "failing", those good
+    files sent the agent after a fault that they do not have."""
+    bad_run = await _seed(sessions, InMemoryBlobStore())
+    async with sessions() as session, session.begin():
+        run = await session.get_one(Run, bad_run)
+        run.verdict_reason = reason and f"health checks failed: {reason}; nothing is published"
+        run.stats = {
+            "schema_drift": {"undeclared": {"toy-9": 1}, "declared": ["toy-1", "toy-2"]},
+            "required_fields": {"expression.title": {"blank": 1, "total": 3}},
+        }
+        staged = (
+            await session.scalars(select(StagedItem).where(StagedItem.run_id == bad_run))
+        ).one()
+        staged.document = _document("a title", "toy-1")
+        others = (
+            await session.scalars(select(StagedItem).where(StagedItem.run_id != bad_run))
+        ).all()
+        for item, native, document in zip(
+            others,
+            ("blank", "new"),
+            (_document(" ", "toy-1"), _document("a title", "toy-9")),
+            strict=True,
+        ):
+            item.run_id, item.native_id, item.document = bad_run, native, document
+    async with sessions() as session:
+        refs = await find_evidence(session, incident(bad_run))
+    assert [ref.native_id for ref in refs.failing] == shows
+    if notes is not None:
+        assert [ref.note for ref in refs.failing] == notes
+    assert {ref.native_id for ref in refs.staged} == {"C", "blank", "new"} - set(shows)
+
+
+async def test_every_fault_that_stopped_the_run_has_a_file_before_the_rest(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """Five files that could not be read left no room for the one with the blank title."""
+    blobs = InMemoryBlobStore()
+    bad_run = await _seed(sessions, blobs)
+    unread = [
+        {"native_id": f"U{n}", "stage": "parse", "reason": "x", "raw_sha256": str(n) * 64}
+        for n in range(1, 8)
+    ]
+    reason = f"health checks failed: 7 of 8 fetched documents failed to parse (88%); {NO_TITLE}"
+    whole = {"native_id": "C", "url": "https://toy.example.test/C", "hints": {"label": "1"}}
+    async with sessions() as session, session.begin():
+        run = await session.get_one(Run, bad_run)
+        run.verdict_reason = reason
+        run.stats = {
+            "failed_documents": unread,
+            "required_fields": {"expression.title": {"blank": 1, "total": 3}},
+        }
+        item = (await session.scalars(select(StagedItem).where(StagedItem.run_id == bad_run))).one()
+        item.document, item.ref = _document(" ", "toy-1"), whole | {"language": None}
+    async with sessions() as session:
+        refs = await find_evidence(session, incident(bad_run))
+    assert [ref.native_id for ref in refs.failing] == ["U1", "C", "U2", "U3", "U4"]
+    meta = refs.failing[1].meta
+    assert meta is not None and meta["ref"] == whole  # what the run knew, for the fixture
+    assert meta["source_url"] == _document(" ", "toy-1")["expression"]["source_url"]
+
+    async with sessions() as session, session.begin():
+        run = await session.get_one(Run, bad_run)
+        run.verdict_reason = f"health checks failed: {NO_TITLE}"
+    async with sessions() as session:  # the unread files did not stop this one
+        refs = await find_evidence(session, incident(bad_run))
+    assert [ref.native_id for ref in refs.failing][:2] == ["C", "U1"]
+
+
+@pytest.mark.parametrize(
+    ("reason", "known", "staged"),
+    [
+        (NO_TITLE, True, []),
+        # The row does not say which versions, so nobody can say that these files are good.
+        (NEW_SCHEMA, False, [("A", "staged by the run")]),
+    ],
+)
+async def test_a_file_with_the_fault_is_never_said_to_be_read_well(
+    sessions: async_sessionmaker[AsyncSession],
+    reason: str,
+    known: bool,
+    staged: list[tuple[str, str]],
+) -> None:
+    """Of ten blank titles five went to failing/, and the rest to staged/ as good files."""
+    bad_run = await _seed(sessions, InMemoryBlobStore())
+    async with sessions() as session, session.begin():
+        run = await session.get_one(Run, bad_run)
+        run.verdict_reason = f"health checks failed: {reason}"
+        run.stats = {"required_fields": {"expression.title": {"blank": 3, "total": 4}}}
+        items = (await session.scalars(select(StagedItem).order_by(StagedItem.id))).all()
+        for item, native in zip(items, ("A", "B", "good"), strict=True):
+            item.run_id, item.native_id = bad_run, native
+            item.document = _document("a title" if native == "good" else " ", "toy-1")
+    async with sessions() as session:
+        refs = await find_evidence(session, incident(bad_run), limit=1)
+    assert [ref.native_id for ref in refs.failing] == (["A"] if known else [])
+    assert [(ref.native_id, ref.note) for ref in refs.staged] == staged
+
+
+@pytest.mark.parametrize("later", ["short", "no-files", "none-whole"])
+async def test_the_last_good_files_are_those_of_a_whole_run_that_still_has_them(
+    sessions: async_sessionmaker[AsyncSession], later: str
+) -> None:
+    """A run that got too little shows little, and an empty one nothing. The files of a
+    published run go after some days: a short run's are better than none."""
+    bad_run = await _seed(sessions, InMemoryBlobStore())
+    short = {"short": {"why": "missing", "due": 30, "back": 1, "missing": []}}
+    async with sessions() as session, session.begin():
+        good, bad = (await session.scalars(select(Run).order_by(Run.id))).all()
+        assert bad.id == bad_run
+        if later == "none-whole":
+            good.stats = short
+        else:
+            newer = Run(
+                source_id=good.source_id,
+                status=RunStatus.SUCCEEDED,
+                verdict=RunVerdict.PUBLISHABLE,
+                finished_at=NOW,
+                stats=short if later == "short" else {},
+            )
+            session.add(newer)
+            await session.flush()
+            again = Run(source_id=good.source_id, status=bad.status, verdict=bad.verdict)
+            again.stats, again.finished_at = bad.stats, NOW
+            session.add(again)
+            await session.flush()
+            bad_run = again.id
+            if later == "short":
+                item = (
+                    await session.scalars(select(StagedItem).where(StagedItem.run_id == bad.id))
+                ).one()
+                item.run_id = newer.id
+    async with sessions() as session:
+        refs = await find_evidence(session, incident(bad_run))
+    assert [(ref.native_id, ref.note) for ref in refs.last_good] == [
+        ("A", f"run {good.id}"),
+        ("B", f"run {good.id}"),
+    ]
 
 
 async def test_the_builder_writes_a_bundle_and_removes_only_its_own(
@@ -431,7 +630,10 @@ async def test_the_builder_writes_a_bundle_and_removes_only_its_own(
 
     manifest = json.loads((path / "incident.json").read_text())
     assert [e["native_id"] for e in manifest["evidence"]] == ["A", "C", "A", "B"]
-    assert len(list((path / "evidence" / "failing").iterdir())) == 2
+    assert [e["failed_at"] for e in manifest["evidence"]] == ["parse", None, None, None]
+    assert [e["reason"] for e in manifest["evidence"]] == ["KeyError", None, None, None]
+    assert len(list((path / "evidence" / "failing").iterdir())) == 1
+    assert len(list((path / "evidence" / "staged").iterdir())) == 1
     assert (path / "repo/src/lawc/collectors/toy_source/collector.py").is_file()
     assert (path / "evidence/logs.txt").read_text() == "one\n"
 
@@ -439,6 +641,35 @@ async def test_the_builder_writes_a_bundle_and_removes_only_its_own(
         builder.remove(tmp_path)
     builder.remove(path)
     assert not path.exists()
+
+
+async def test_a_portals_key_is_in_no_file_of_a_bundle(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "MADE-UP-KEY-0123456789"
+    monkeypatch.setenv("LAWC_UK_FCA_HANDBOOK_API_KEY", key)
+    get_settings.cache_clear()
+    package = tmp_path / "toy_source"
+    shutil.copytree(TOY_DIR, package)
+    toml = package / "source.toml"
+    asked = 'accept = "application/json"'
+    toml.write_text(
+        toml.read_text().replace(asked, f'{asked}\nbearer_setting = "uk_fca_handbook_api_key"')
+    )
+    (package / ".env").write_text(f"LAWC_UK_FCA_HANDBOOK_API_KEY={key}\n")
+    source = load_source_package(package)
+    assert source.config.hosts["toy.example.test"].bearer_setting is not None
+    blobs = InMemoryBlobStore()
+    builder = BundleBuilder(tmp_path / "bundles", blobs, sessions=sessions)
+    logs = [f"Authorization: Bearer {key}", f"LAWC_UK_FCA_HANDBOOK_API_KEY={key}"]
+
+    path = await builder.build(incident(await _seed(sessions, blobs)), source, name="k", logs=logs)
+
+    files = [file for file in path.rglob("*") if file.is_file()]
+    assert any(b"bearer_setting" in file.read_bytes() for file in files), "the setting's name is"
+    assert [file for file in files if b"MADE-UP" in file.read_bytes()] == []
+    # And the gate that starts the agent's containers has no such setting to give them.
+    assert PORTAL_KEYS.keys().isdisjoint(GateSettings.model_fields)
 
 
 async def test_the_builder_checks_its_inputs(toy: RegisteredSource, tmp_path: Path) -> None:

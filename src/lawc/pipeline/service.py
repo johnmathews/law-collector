@@ -2,9 +2,10 @@
 
 Scheduled jobs, `lawc run` and `lawc backfill` all go through it:
 
-1. `since` defaults to the start of the source's last *published* run (verdict
-   `publishable`, not a backfill) minus `overlap_hours`, or `initial_lookback_days` ago,
-   so the items of a held or quarantined run are discovered again by the next run;
+1. `since` defaults to the start of the source's last *published* run on its primary
+   route (verdict `publishable`, not a backfill) minus `overlap_hours`, or
+   `initial_lookback_days` ago (`lawc.runs.service.discovery_start`), so the items of a
+   held or quarantined run, and what a fallback route missed, are discovered again;
 2. `run_source` runs the collector with a `StagingSink`: what it finds goes to
    `staged_item`, nothing a client reads;
 3. `publish_run` asks the verdict provider (W6's default rules unless one is given)
@@ -23,25 +24,30 @@ safe (docs/pipeline.md §8).
 
 import asyncio
 import logging
-from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
 from typing import Any, Literal, NamedTuple
 
 from sqlalchemy import Text, cast, func, select, update
 
 from lawc.collectors.registry import RegisteredSource
-from lawc.db.models import Run, RunKind, RunStatus, RunVerdict, Source
+from lawc.db.models import Run, RunKind, RunStatus
 from lawc.pipeline.publish import PublishOutcome, publish_run, quarantine_unpublished
 from lawc.pipeline.staging import StagingSink, staging_cutoff
 from lawc.pipeline.verdicts import Verdict, VerdictProvider, default_verdict_provider
+from lawc.runs.cancel import RunCancelledError
+from lawc.runs.copies import COPIES
 from lawc.runs.locking import SourceBusyError
 from lawc.runs.service import (
     RunEnvironment,
     RunOutcome,
     check_arguments,
+    discovery_start,
     holding_source,
     run_source,
 )
+from lawc.runs.text_check import check_open
 
 log = logging.getLogger("lawc.pipeline")
 
@@ -85,28 +91,17 @@ class PipelineOutcome:
 
 
 async def published_since(env: RunEnvironment, source: RegisteredSource) -> datetime:
-    """Where discovery starts: the last published run's start minus the overlap.
+    """Where discovery starts: the last published primary run's start minus the overlap.
 
-    Without a published run (a new source, or none published yet), it is
-    `initial_lookback_days` ago. Reads only: it writes nothing.
+    `discovery_start` is the rule, shared with `run_source`. Reads only: it writes nothing.
     """
-    schedule = source.config.schedule
-    async with env.session_factory() as session:
-        last_start = await session.scalar(
-            select(Run.started_at)
-            .join(Source, Source.id == Run.source_id)
-            .where(
-                Source.key == source.key,
-                Run.status == RunStatus.SUCCEEDED,
-                Run.verdict == RunVerdict.PUBLISHABLE,
-                Run.kind != RunKind.BACKFILL,
-            )
-            .order_by(Run.started_at.desc())
-            .limit(1)
-        )
-    if last_start is None:
-        return datetime.now(UTC) - timedelta(days=schedule.initial_lookback_days)
-    return last_start - timedelta(hours=schedule.overlap_hours)
+    return await discovery_start(env.session_factory, source, published=True)
+
+
+def _with(
+    stats: Callable[[], dict[str, Any]], others: Callable[[], dict[str, Any]] | None
+) -> Callable[[], dict[str, Any]]:
+    return lambda: {**stats(), **(others() if others is not None else {})}
 
 
 async def run_pipeline(
@@ -117,6 +112,7 @@ async def run_pipeline(
     since: datetime | None = None,
     window: tuple[date, date] | None = None,
     route: str | None = None,
+    works: Sequence[str] | None = None,
     verdicts: VerdictProvider | None = None,
 ) -> PipelineOutcome:
     """Run `source` once, stage what it finds, judge the run and publish it if healthy.
@@ -127,8 +123,18 @@ async def run_pipeline(
     source's run lock is held until the publish ends, so a live publish is never taken
     for a dead one (`republish_run`).
     """
-    check_arguments(source, kind, since, window, route)  # before anything is written
-    async with holding_source(env, source):  # until the run is published (§8)
+    if source.config.collect_only:
+        msg = (
+            f"{source.key} only keeps daily copies (collect_only = true in its source.toml), so "
+            "its runs publish nothing: lawc.runs.collect_only.collect makes them"
+        )
+        raise ValueError(msg)
+    check_arguments(source, kind, since, window, route, works)  # before anything is written
+    sink = StagingSink(env.session_factory, blobstore=env.blobstore, reader=source.reader())
+    if env.seen_at is not None:
+        sink.now = env.seen_at
+    env = replace(env, extra_stats=_with(sink.stats, env.extra_stats))
+    async with holding_source(env, source) as lock:  # until the run is published (§8)
         if since is None and window is None and kind is not RunKind.BACKFILL:
             since = await published_since(env, source)
         run = await run_source(
@@ -138,8 +144,9 @@ async def run_pipeline(
             since=since,
             window=window,
             route=route,
-            sink=StagingSink(env.session_factory),
-            held=True,
+            works=works,
+            sink=sink,
+            held=lock,
         )
         publish = await publish_run(
             env.session_factory,
@@ -147,6 +154,17 @@ async def run_pipeline(
             config=source.config,
             provider=verdicts if verdicts is not None else default_verdict_provider(),
         )
+    if kind is not RunKind.BACKFILL:  # after the publish, with the texts that are live now
+        try:
+            await check_open(env.session_factory, env.blobstore, source)
+        except asyncio.CancelledError:
+            # The worker is stopping. This run is done and published, so its job ends as done
+            # and nobody runs it again. The open texts wait for the next run.
+            log.info(
+                "stopped while the open texts were compared again", extra={"source": source.key}
+            )
+            if (task := asyncio.current_task()) is not None:
+                task.uncancel()
     return PipelineOutcome(run=run, publish=publish)
 
 
@@ -182,7 +200,8 @@ async def _pending(
     env: RunEnvironment, run_id: int, source_id: int, cutoff: datetime
 ) -> _Pending | None:
     """The run's publish recoveries so far, and whether it finished before the staging
-    `cutoff`, if it is the source's, `succeeded` and unjudged; else None."""
+    `cutoff`, if it is the source's, `succeeded` and unjudged; else None. A run that only kept
+    copies waits for nothing."""
     async with env.session_factory() as session:
         row = (
             await session.execute(
@@ -191,6 +210,7 @@ async def _pending(
                     Run.source_id == source_id,
                     Run.status == RunStatus.SUCCEEDED,
                     Run.verdict.is_(None),
+                    ~Run.stats.has_key(COPIES),
                 )
             )
         ).one_or_none()
@@ -252,8 +272,8 @@ async def republish_run(
     job respects, so no item of a run it publishes is deleted meanwhile.
     """
     try:
-        async with holding_source(env, source) as source_id:
-            pending = await _pending(env, run_id, source_id, staging_cutoff(retention))
+        async with holding_source(env, source) as lock:
+            pending = await _pending(env, run_id, lock.source_id, staging_cutoff(retention))
             extra = {"source": source.key, "run_id": run_id}
             if pending is None:
                 log.info("republish skipped: the run is not waiting for a publish", extra=extra)
@@ -295,6 +315,9 @@ async def republish_run(
                 log.warning("republish cancelled: its attempt is not counted", extra=extra)
                 raise
             return Republished(run_id, "published", outcome)
+    except RunCancelledError as by_hand:  # after `_pending` looked
+        log.warning("%s", by_hand, extra={"source": source.key, "run_id": run_id})
+        return Republished(run_id, "not_pending")
     except SourceBusyError:
         log.info(
             "republish skipped: a run or publish of the source holds its lock",
