@@ -1,6 +1,6 @@
 # Law topics: what each document is about
 
-**Status:** approved by the owner on 2027-01-02. The list, the rule and the client for Jev are built (T1), and nothing runs them yet. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the rule and the client](../../tests/topics/test_topics_rule.py), [the research](../research/law-topics.md)). **Supersedes:** [topics from the publishers' values](../archive/270101-law-topics-from-publishers.md).
+**Status:** approved by the owner on 2027-01-02. The questions, the storage and the job are built (T1, T2) and switched off. No customer sees topics yet. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the job and the storage](../../tests/topics/test_topics_work.py), [the research](../research/law-topics.md)). **Supersedes:** [topics from the publishers' values](../archive/270101-law-topics-from-publishers.md).
 
 > Purpose
 >
@@ -79,20 +79,32 @@ has a copy of its own, because it runs without the package.
 
 ## 4. When Jev is asked
 
-- **New document:** after its run is published, a job on a queue of its own asks Jev. A run never waits for it.
-- **Changed document:** again, only if the title or the first 3,500 characters changed.
-- **Documents of today:** one command, `lawc topics fill`, in a slot that the coordinating session gives.
+- **New or changed document:** a job on a queue of its own looks every five minutes. It follows the change feed, so it sees published
+  changes only, and corrections too. A run knows nothing of it and never waits for it. It takes at most 500 documents a pass.
+- **The same text is paid for once.** If the title and the first 3,500 characters are those of an earlier answer, that answer counts.
+- **Documents of today:** `lawc topics fill` says how many have no topics and what they would cost. With `--max-dollars N` it
+  asks, and stops when all fills together have cost N. Started again, it goes on where it was. `--without FILE` leaves out a list of documents.
+- **The daily runs come first.** The job and the fill stand still from 06:00 to 07:45 in Amsterdam, and while a run is published
+  or released.
 - **New cut-off:** `lawc topics apply` counts the topics again from the stored probabilities, without a request.
+- **A text that changes while its question is out** keeps its old topics until the new text has an answer.
+
+**Known limit:** a version that is known in advance and starts later does not ask again on the day it starts. Its opening rarely differs.
+
+**What leaves the server:** the title and the first 3,500 characters of documents that are public at their publisher. Nothing about
+a customer, and no id.
 
 ## 5. What is stored
 
 | Table | Holds |
 | --- | --- |
-| `topic_answer` | for each request: the document, the model, the version of the questions, a hash of the text sent, its language, every probability, the tokens, the time |
-| `work_topic` | the topics of a document now, with the time each one started, and ended |
+| `topic_answer` | each answer: the document, the model, the version of the questions, a hash of the text sent, its language, every probability above zero, the tokens, the time |
+| `topic_lost_tokens` | what may have been paid for without an answer that can be used, so that the caps count it |
+| `work_topic` | the topics of a document, with the time each one started, and ended |
+| `topic_todo`, `topic_cursor` | the documents that wait, and how far the job has read the change feed |
 
 **A topic is not a change of the law.** Storing one writes no change event, moves no `retrieved_at` and no hash, and does not
-count in a run's share of changed documents. A test holds each of these.
+count in a run's share of changed documents. A test compares all works, versions and events before and after.
 
 ## 6. What a customer sees
 
@@ -122,13 +134,19 @@ All names and waiting times are proposals.
 | New documents | about $1 to $2 a month, estimated from 140 a day |
 | Time for all of today's | about two hours at the tested pace of 30 a second |
 
-- **Caps, a proposal:** $5 a month for the job and $40 for one fill, as settings. At a cap the job stops and the owner gets an alert.
-- **Switch:** topics are off until the key is set and a source is named in the settings.
-- **Key:** a file that only the worker reads, from the home server's vault.
+- **Caps, a proposal:** $5 a month for the job and $40 for one fill, the first in
+  `LAWC_TOPICS_MONTH_CAP_DOLLARS` and the second given to the command. At a cap the job stops and the owner gets an alert.
+  Each question first sets aside the most that all its tries can cost. An answer that cannot be used and a line that broke after
+  the question count as paid, at the dearest price when the real one is unknown.
+- **Switch:** topics are off until `LAWC_TOPICS_JEV_API_KEY` is set and `LAWC_TOPICS_SOURCES` names a source.
+- **Key:** only the worker gets it, from the home server's vault.
 - **Overloaded or over the limit (`429`, `529`):** wait as the answer says, and try again. After six tries, with at most a minute
-  between them, the document waits for the next hour.
+  between them, the pass ends and the next one tries again.
 - **Key refused or credit gone:** the job stops and the owner gets an alert. Documents keep the topics they have.
-- **An answer with another model id or a missing topic** is not stored.
+- **An answer from another model** is not stored, and the job stops: each next one would come from it too.
+- **An answer without one of the topics** is not stored. That document waits an hour, then twice as long each time, up to
+  a day.
+- **The alert** comes when a document has waited three hours, or when the job has not ended a pass for three hours ([health §7.6](../health.md#76-the-topics-of-documents)).
 - **The text is untrusted.** Jev returns only probabilities for the 31 topics, so a text that tries to give orders can at
   worst get a wrong topic.
 
@@ -139,6 +157,8 @@ given are right.
 
 1. **The real run.** After the fill, Claude Opus 5.6 reads 360 random documents, 120 from each source, none of them from
    the tests. The topics stay hidden until a source passes.
+   First, the hashes stored for the 960 tested documents are compared with the texts that were tested, so that the real run sends what
+   the test sent.
 2. **The UK.** Each UK source gets 120 documents of its own before topics are switched on there.
 3. **A new model, list or question** repeats the test on the 960 saved documents and on 360 new ones.
 
@@ -147,7 +167,7 @@ given are right.
 | Unit | What | Needs |
 | --- | --- | --- |
 | T1 | **built 2027-01-02:** the list (`model.py`), the rule (`rule.py`) and the client for Jev (`jev.py`) in `src/lawc/topics/` | nothing |
-| T2 | the two tables, the job, `lawc topics fill` and `apply`, settings, caps, metrics and the alert | T1, a migration |
+| T2 | **built 2027-01-02, switched off:** the tables, the job, `lawc topics fill` and `apply`, settings, caps, metrics and the alert | T1, a migration |
 | T3 | the key on the home server, the fill, and the first check of section 8 | T2, a deploy, the owner's go for the vault |
 | T4 | API: `topics`, `GET /v1/topics`, the filters, and their docs | T2 |
 | T5 | watches: `topics`, the cursor, `topics.changed` | T4, a migration |

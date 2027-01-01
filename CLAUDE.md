@@ -62,6 +62,7 @@ documents, consultation papers). So:
 | `uv run lawc new-source <key>` | scaffold a source package from `collectors/_template` |
 | `uv run lawc accounts create\|set-password\|disable\|list\|demo\|prune` | subscriber accounts for the web app (`docs/web-app.md` §2) |
 | `uv run lawc digest preview [--at TIME] --out DIR` | write the daily email to files and send nothing (`docs/daily-email.md` §8) |
+| `uv run lawc topics fill [--max-dollars N]` / `topics apply` | ask what each document is about (paid; without an amount it only counts), or count the topics again from the stored answers (`docs/operations.md` §2.6) |
 | `uv run lawc keys create\|list\|revoke\|demo` | API keys from the command line (`docs/api.md` §9) |
 | `uv run python scripts/coverage_figures.py --prometheus URL` or `--check` | count the updates page's figures again, or compare them with git (`docs/landing-page.md` §7) |
 
@@ -83,7 +84,8 @@ documents, consultation papers). So:
     `healer/`: the repair agent's sandbox and budget, incidents, the heal driver and the
     GitHub App pull requests (`docs/repair-agent.md`); `gate.py` is the agent gate, the only
     process with access to Docker (`python -m lawc.healer.gate`, ADR-0021). `webhooks/`: watches and signed
-    deliveries (`docs/webhooks.md`).
+    deliveries (`docs/webhooks.md`). `topics/`: what each document is about, asked of Jev on a
+    queue of its own (`docs/specs/270102-law-topics.md`).
 - `migrations/`: Alembic, one linear chain. A new revision takes the next number
   (`alembic revision --rev-id 0003 ...`) and must pass the up/down/up and model-drift tests.
   `0002` vendors procrastinate's schema; upgrading procrastinate needs a migration

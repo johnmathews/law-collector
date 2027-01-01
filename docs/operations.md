@@ -1,6 +1,6 @@
 # Operations: the home server
 
-**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the deploy tests](../tests/deploy/); §2.5: [the release](../tests/runs/test_batch_release.py); not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (§4, §10.2, §10.6 to §10.8); the rest 2026-12-21 (the deployed stack and the NFS tests, §11; §10.8's inventory and step 2 run on the deployed VM). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
+**Status:** active. **Last updated:** 2027-01-02. **Last verified:** 2027-01-02 ([the deploy tests](../tests/deploy/); §2.5: [the release](../tests/runs/test_batch_release.py); §2.6: [topics](../tests/topics/test_topics_jobs.py); not the deployed stack); 2026-12-28 (§2: [the correction](../tests/collectors/eu_cellar/test_cellar_correct.py)); 2026-12-27 (§4, §10.2, §10.6 to §10.8); the rest 2026-12-21 (the deployed stack and VM, §11). **Covers:** `deploy/compose.prod.yml`, `deploy/compose.agent-gate.yml`, `deploy/garage/garage.toml`, `deploy/README.md`. **Supersedes:** none.
 
 > Purpose
 >
@@ -724,6 +724,36 @@ lawc-prod batch release <source> --run N --by <who> --why '<what was checked, an
 **Until then a daily run is held as well** when it finds a new document for a batch that is full. So set `enabled = true`
 after the release.
 
+### 2.6 The topics of documents
+
+Jev, a service of TypeSafe AI, says what each document is about ([law topics](specs/270102-law-topics.md)). It is off until both
+settings have a value. The worker reads them, and the one-off containers started with `run worker`.
+
+| Setting | For |
+| --- | --- |
+| `LAWC_TOPICS_JEV_API_KEY` | the key. A secret: give it to the secret store, which writes `.env` (not `lawc.env`) |
+| `LAWC_TOPICS_SOURCES` | the sources whose documents get topics, such as `nl_bwb,nl_op,eu_cellar` |
+| `LAWC_TOPICS_MONTH_CAP_DOLLARS` | what new and changed documents may cost in a month (5) |
+
+**Switching it on.** The order matters: the job looks only at changes from its first pass on.
+
+1. Put the settings in the store and recreate the worker: `docker compose -f compose.prod.yml up --detach --wait worker`.
+2. Wait for the first pass, at most five minutes: `lawc_topics_last_pass_ended{reason="done"}` is 1.
+3. `lawc-prod topics fill` says how many documents have no topics and what they would cost. It asks nothing.
+4. With the owner's yes: `lawc-prod topics fill --max-dollars 40`. It takes about two hours and can be stopped and started again.
+
+**Switching it off:** empty `LAWC_TOPICS_SOURCES` and recreate the worker. Topics and answers stay.
+
+**The alert "documents wait for topics":** `lawc_topics_last_pass_ended` names the reason.
+
+| Reason | What to do |
+| --- | --- |
+| `cap` | the month's money is spent: raise the cap, or wait for the next month |
+| `stopped` | the key is refused, the credit is gone or another model answers (the log says which): look at the account with TypeSafe AI |
+| `made_way` | the daily runs or a publication come first: nothing, unless a publication hangs |
+| `busy` | the service gives no answer: nothing, the job tries again every five minutes |
+| `done` | single documents fail: the worker's log has `some documents got no topics`, and `topic_todo.last_error` says why |
+
 ## 3. Migrations
 
 `migrate` runs `alembic upgrade head` on every `up`; the API and the worker start only
@@ -831,6 +861,8 @@ Change the value there, let it write the file, then `up --detach --wait api work
 - **The repair agent's keys** are files, never variables (§7).
 - **Resend's key** (`LAWC_DIGEST_RESEND_API_KEY`): make a new one in Resend, put it in the secret store,
   recreate the worker, then delete the old one. Only the worker has it ([daily email §7](daily-email.md#7-set-it-up)).
+- **Jev's key** (`LAWC_TOPICS_JEV_API_KEY`): make a new one, put it in the secret store, recreate the worker, then
+  delete the old one. Only the worker has it (§2.6).
 - **A portal's key** (`LAWC_UK_FCA_HANDBOOK_API_KEY`): §2.3. Only the worker has it.
 
 ## 6. Disabling a source

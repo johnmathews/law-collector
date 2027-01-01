@@ -27,6 +27,10 @@ MODEL = "jev-1.16.0"
 """Pinned: another version gives other probabilities, and needs the test again."""
 TEXT_CHARACTERS = 3500
 TIMEOUT_SECONDS = 90.0
+DOLLARS_PER_TOKEN = 0.042 / 1_000_000
+"""TypeSafe's list price of `jev-1.16.0` on 2027-01-01. Its answers are free."""
+MOST_TOKENS = 64_000
+"""Of one request: the service refuses a longer one."""
 TRIES = 6
 LONGEST_WAIT_SECONDS = 60.0
 
@@ -43,9 +47,15 @@ _STOP = frozenset({401, 402, 403})
 class JevError(RuntimeError):
     """No answer for this document."""
 
+    def __init__(self, message: str, *, lost_tokens: int = 0) -> None:
+        super().__init__(message)
+        self.lost_tokens = lost_tokens
+        """What may have been paid for without an answer that can be used."""
+
 
 class JevStoppedError(JevError):
-    """The key is refused or the credit is gone: no other document gets an answer either."""
+    """The key is refused, the credit is gone or another model answers: no other document gets an
+    answer either."""
 
 
 class JevBusyError(JevError):
@@ -58,6 +68,8 @@ class JevAnswer:
 
     answer: Answer
     input_tokens: int
+    lost_tokens: int = 0
+    """What earlier tries of the same question may have cost."""
 
 
 def _questions() -> dict[str, dict[str, Any]]:
@@ -105,7 +117,15 @@ class _Body(BaseModel):
     usage: _Usage
 
 
-def _read(response: httpx2.Response) -> JevAnswer:
+def _tokens(response: httpx2.Response) -> int:
+    """What an answer that cannot be used cost: what it says itself, else the most."""
+    try:
+        return _Usage.model_validate(response.json()["usage"]).input_tokens
+    except (ValueError, LookupError, TypeError):
+        return MOST_TOKENS
+
+
+def _read(response: httpx2.Response, lost: int) -> JevAnswer:
     """The answer, or JevError when it is not whole or comes from another model."""
     try:
         body = _Body.model_validate_json(response.content)
@@ -115,11 +135,11 @@ def _read(response: httpx2.Response) -> JevAnswer:
         choice = None if main.choice == _NONE else _ID_BY_NAME[main.choice]
     except (ValidationError, LookupError) as error:
         msg = f"Jev's answer is not what was asked for: {type(error).__name__}"
-        raise JevError(msg) from None
+        raise JevError(msg, lost_tokens=lost + _tokens(response)) from None
     if body.model != MODEL:
         msg = f"the answer comes from another model than {MODEL}"
-        raise JevError(msg)
-    return JevAnswer(Answer(yes, choice, choices), body.usage.input_tokens)
+        raise JevStoppedError(msg, lost_tokens=lost + body.usage.input_tokens)
+    return JevAnswer(Answer(yes, choice, choices), body.usage.input_tokens, lost)
 
 
 def _wait(response: httpx2.Response | None, tries: int) -> float:
@@ -167,7 +187,7 @@ class JevClient:
             "state": {"title": title, "text": text[:TEXT_CHARACTERS]},
             "questions": QUESTIONS,
         }
-        said = ""
+        said, lost = "", 0
         for tries in range(TRIES):
             response: httpx2.Response | None = None
             try:
@@ -182,18 +202,22 @@ class JevClient:
                     )
             except (httpx2.HTTPError, TimeoutError, OSError) as error:
                 said = type(error).__name__
+                # Without a connection nothing was asked. After that the service may have answered,
+                # and counted it, before the line broke.
+                if not isinstance(error, httpx2.ConnectError | httpx2.ConnectTimeout):
+                    lost += MOST_TOKENS
             else:
                 status = response.status_code
                 if response.is_success:
-                    return _read(response)
+                    return _read(response, lost)
                 said = f"HTTP {status}"
                 if status in _STOP:
                     msg = f"Jev refused the key or the account: {said}"
-                    raise JevStoppedError(msg)
+                    raise JevStoppedError(msg, lost_tokens=lost)
                 if status != 429 and status < 500:
                     msg = f"Jev refused the request: {said}"
-                    raise JevError(msg)
+                    raise JevError(msg, lost_tokens=lost)
             if tries < TRIES - 1:
                 await self._sleep(_wait(response, tries))
         msg = f"Jev gave no answer in {TRIES} tries: {said}"
-        raise JevBusyError(msg)
+        raise JevBusyError(msg, lost_tokens=lost)

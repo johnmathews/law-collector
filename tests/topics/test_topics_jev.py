@@ -9,7 +9,14 @@ import pytest
 from pydantic import SecretStr
 
 from lawc.topics import jev
-from lawc.topics.jev import JevAnswer, JevBusyError, JevClient, JevError, JevStoppedError
+from lawc.topics.jev import (
+    MOST_TOKENS,
+    JevAnswer,
+    JevBusyError,
+    JevClient,
+    JevError,
+    JevStoppedError,
+)
 from lawc.topics.model import TOPIC_IDS, TOPICS
 from lawc.topics.rule import topics_of
 
@@ -103,10 +110,6 @@ def _above_one(body: dict[str, Any]) -> None:
     body["answers"]["tax"]["noul"] = 1.2
 
 
-def _another_model(body: dict[str, Any]) -> None:
-    body["model"] = "jev-1.17.0"
-
-
 @pytest.mark.parametrize(
     "broken",
     [
@@ -114,7 +117,6 @@ def _another_model(body: dict[str, Any]) -> None:
         _without_a_choice_probability,
         _with_an_unknown_choice,
         _above_one,
-        _another_model,
     ],
 )
 async def test_an_answer_that_is_not_whole_is_refused(
@@ -123,14 +125,33 @@ async def test_an_answer_that_is_not_whole_is_refused(
     body = _body()
     broken(body)
     service = _Service(httpx2.Response(200, json=body))
-    with pytest.raises(JevError):
+    with pytest.raises(JevError) as raised:
         await service.ask()
     assert len(service.requests) == 1
+    assert raised.value.lost_tokens == 4116
 
 
-async def test_an_answer_that_is_not_json_is_refused() -> None:
-    with pytest.raises(JevError, match="not what was asked for"):
-        await _Service(httpx2.Response(200, text="<html>")).ask()
+async def test_another_model_stops_at_once() -> None:
+    service = _Service(httpx2.Response(200, json=_body() | {"model": "jev-1.17.0"}))
+    with pytest.raises(JevStoppedError, match="another model") as raised:
+        await service.ask()
+    assert raised.value.lost_tokens == 4116
+
+
+@pytest.mark.parametrize("text", ["<html>", "[]", '{"usage": {"input_tokens": -1}}'])
+async def test_an_answer_that_does_not_say_its_cost_counts_as_the_dearest(text: str) -> None:
+    with pytest.raises(JevError, match="not what was asked for") as raised:
+        await _Service(httpx2.Response(200, text=text)).ask()
+    assert raised.value.lost_tokens == MOST_TOKENS
+
+
+async def test_a_line_that_breaks_after_the_question_counts_as_paid() -> None:
+    broken = [httpx2.ReadTimeout("slow"), httpx2.ConnectError("no route")]
+    result = await _Service(*broken, httpx2.Response(200, json=_body())).ask()
+    assert (result.input_tokens, result.lost_tokens) == (4116, MOST_TOKENS)
+    with pytest.raises(JevBusyError) as raised:
+        await _Service(httpx2.ReadTimeout("slow")).ask()
+    assert raised.value.lost_tokens == 6 * MOST_TOKENS
 
 
 @pytest.mark.parametrize("status", [401, 402, 403])

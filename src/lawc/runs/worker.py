@@ -6,7 +6,8 @@ until SIGTERM or SIGINT. It runs one procrastinate worker per queue on that app
 (`queue_workers`): `runs` one job at a time, `webhooks` (deliveries)
 `LAWC_WEBHOOK_CONCURRENCY` at a time, `webhook-dispatch` (the dispatcher) one at a time,
 `healer-triage` (W12's triage jobs) one at a time, and `healer` (heal sessions) one at a
-time. So a slow webhook receiver never holds up law collection or the dispatcher, a long
+time. The daily email (`digest`) and the topics of documents (`topics`) have one each as
+well. So a slow webhook receiver never holds up law collection or the dispatcher, a long
 run never holds up webhooks or triage, and a heal session of up to 30 minutes holds up
 nothing but the next heal: the dispatcher and triage have workers of their own because
 the runs worker's one slot can be taken by a run for an hour. A signal stops them all:
@@ -86,6 +87,7 @@ from lawc.runs.source_metrics import (
     show_facts,
     show_sources,
 )
+from lawc.topics.jobs import TOPICS_QUEUE, TopicsRuntime
 from lawc.webhooks.jobs import DISPATCH_QUEUE, WEBHOOK_QUEUE
 from lawc.webhooks.runtime import WebhookRuntime
 
@@ -149,6 +151,7 @@ def queue_workers(settings: Settings) -> list[dict[str, Any]]:
         {"name": "healer-triage", "queues": [TRIAGE_QUEUE], "concurrency": 1},
         {"name": "healer", "queues": [HEAL_QUEUE], "concurrency": 1},
         {"name": "digest", "queues": [DIGEST_QUEUE], "concurrency": 1},
+        {"name": "topics", "queues": [TOPICS_QUEUE], "concurrency": 1},
     ]
     for options in workers:
         # After this, procrastinate cancels the jobs still in hand (reason: shutdown).
@@ -565,6 +568,7 @@ async def run_worker(
         healer=lambda: healer,
         maintenance=Maintenance(settings=settings, sessions=environment.session_factory),
         digest=daily_email(settings, environment.session_factory, registry),
+        topics=TopicsRuntime.from_settings(settings, environment.session_factory),
         schedule_sources=schedule_sources,
     )
     for what in ("closed", "pace"):  # nothing read yet, also while it waits for Postgres

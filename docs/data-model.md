@@ -22,7 +22,7 @@
 > lets `fetch_state.last_outcome` hold `no_content`; `0008` adds `account`,
 > `account_session` and `login_attempt`, the web app's accounts, sessions and sign-in
 > attempts, and `api_key.account_id` ([web app](web-app.md)); `0011` adds `agent_step` and
-> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`; `0014` adds `fetch_copy`; `0015` adds `fetch_host.slow_percent`; `0016` adds `first_batch_release`. Why the model looks like this:
+> what a repair session did to `agent_session`; `0012` adds `missing_version` and an index on `expression.native_id`; `0013` adds `text_check`; `0014` adds `fetch_copy`; `0015` adds `fetch_host.slow_percent`; `0016` adds `first_batch_release`; `0017` adds the five tables of [law topics](specs/270102-law-topics.md#5-what-is-stored). Why the model looks like this:
 > [ADR-0006](adr/0006-document-model-four-date-kinds.md) and
 > [ADR-0007](adr/0007-change-detection-content-hash.md).
 
@@ -238,6 +238,10 @@ database.
 | `unapplied_effect` | Known, unapplied amendments | Empty in M1 |
 | `missing_version` | A document that a source lists and lawc does not have: `native_id` and `work_native_id` (the source's ids), `language`, `valid_from`, `name`, `reason` (`not_readable`, `not_delivered`, `not_collected`), `run_id` (the run that last tried it, and for a re-parse the run it read again; NULL when none is known to have), `observed_at` (when first noted) | (`source_id`, `native_id`) unique; (`source_id`, `work_native_id`) indexed |
 | `text_check` | A text that a run compared with its file and that differs or could not be compared: `run_id`, `native_id` (the document), `raw_sha256` (the file), `shown_sha256` (our text as it was compared; NULL: not known), `state` (`differs`, `failed`, `not_checked`, `contradicts`; only the first two are ever open), `kinds` (such as `{"extra": 1240}`; of a `contradicts` row `number`, `other_number` or both), `detail` (a piece of the text, or the reason), `found_at`, `checked_at`, and `settled_at`, `settled_how` (`same`, `right`, `by_hand`), `settled_by`, `settled_why` | (`run_id`, `native_id`) unique; (`source_id`, `native_id`) indexed; `right` and `by_hand` need who and why |
+| `topic_answer` | What Jev said of one text of a work: each probability above zero (`yes`, `choices`), its `choice` (NULL: none), the version of the questions, `sent_sha256` (of the title and opening text), the tokens, and what it was paid for (`job` or `fill`) | (`work_id`, `questions_version`, `sent_sha256`) unique; at most one `current` per work |
+| `topic_lost_tokens` | Tokens that may have been paid for without an answer that can be used: `asked_for`, the version of the questions, `input_tokens`, `asked_at` | the caps count them |
+| `work_topic` | The topics of a work: `topic`, `position` (1 is the main one), `since`, `until` (NULL: now) | each topic at most once per work at a time |
+| `topic_todo`, `topic_cursor` | The works that the topics' job still has to look at, and the last change event it read | one row per work; one row |
 | `tombstone` | Withdrawn works and expressions | Exactly one of `work_id`, `expression_id`; at most one per target |
 | `change_event` | The change feed | Append-only; `id` is the cursor; a withdrawal carries no provision text; a modification changes the version |
 | `staged_item` | What a run found, in order, until it is judged: each document (`DocRef`, raw snapshot, parsed document as JSON) and each withdrawal | `run_id` required; a document has a raw snapshot and a parsed document, a withdrawal neither; deleted 3 days after the run finished, unless the run is held, quarantined or its source's latest publishable run. A run that stopped at a closed portal keeps them until 3 days after it opened |
@@ -338,6 +342,7 @@ Verified on 2027-01-01 against Postgres 17.12 (pgvector 1.0.0) in the local stac
 - `0014` down to `0013` and back, and `fetch_copy`: one row per request in a run, a better
   answer replacing a worse one, and no row from a run that publishes
   (`test_db_migrations.py`, `tests/runs/test_collect_only.py`)
+- the topics of a document, which change no work, expression or change event (`tests/topics/test_topics_work.py`)
 - `as_of` before, at and after each boundary of a future-dated EU consolidation and of
   an NL version closed later, the overlap rule and efficacy (`test_db_as_of.py`)
 - a tombstoned work left out of every read path (`test_db_tombstones.py`)
